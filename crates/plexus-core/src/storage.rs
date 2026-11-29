@@ -31,7 +31,8 @@ use crate::withdraw::{
 };
 
 /// Build the writer descriptor for a live Plexus store or an offline copy.
-/// SUBC gives the registered `plexus` module the `default` storage namespace.
+/// The supervisor daemon launches Plexus as module `plexus` with storage
+/// namespace `default`, and every offline tool must claim the same pair.
 /// Both values are part of the persisted owner and the writer lease key.
 pub fn plexus_store_descriptor(path: impl Into<String>) -> StorageDescriptor {
     const MODULE_ID: &str = "plexus";
