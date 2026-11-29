@@ -51,11 +51,16 @@ pub(crate) fn safe_log_layer(
 ) -> Result<(cortexkit_log::LogLayer, cortexkit_log::Handle), cortexkit_log::InitError> {
     // The logger gives every dependency a separate namespace and default WARN
     // cap. Only these compiled Plexus crates keep the module's own namespaces.
+    // The NATS client stays at WARN, and its connector module stays silent:
+    // routine credential rotations redial through it, and its per-retry ERROR
+    // lines would otherwise read as placement faults. The bus client's own
+    // one-line WARN still reports each real outage.
     let crates = cortexkit_log::Crates::new()
         .own(OWN_CRATE_NAMES.iter().copied())
         .ceiling("tungstenite", cortexkit_log::LevelFilter::OFF)
         .ceiling("tokio_tungstenite", cortexkit_log::LevelFilter::OFF)
-        .ceiling("async_nats", cortexkit_log::LevelFilter::INFO);
+        .ceiling("async_nats", cortexkit_log::LevelFilter::WARN)
+        .ceiling("async_nats::connector", cortexkit_log::LevelFilter::OFF);
     let (layer, handle) = cortexkit_log::layer(config)?;
     Ok((layer.with_crates(crates), handle))
 }

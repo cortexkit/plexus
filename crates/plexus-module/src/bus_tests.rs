@@ -323,6 +323,92 @@ fn ck_log_cannot_raise_transport_crates_past_their_ceilings() {
     }
 }
 
+#[test]
+fn async_nats_connector_retry_lines_stay_out_while_bus_client_warn_passes() {
+    // A routine ck-bus credential rotation redials through async-nats's
+    // connector, which logs ERROR- and WARN-level retry lines ("expected
+    // INFO, got nothing", "auth callback failed", "max reconnection
+    // attempts reached"). The crate policy caps async-nats at WARN and drops the
+    // connector module, so those retries stay out even when CK_LOG tries to
+    // raise async-nats. The bus client's own one-line WARN still reports
+    // each real outage, and plexus's own INFO still passes.
+    for spec in ["info", "plexus.dep.async-nats=trace"] {
+        let scratch = Scratch::database("nats-connector-ceiling");
+        let logs = scratch.path().with_extension("logs");
+        let mut config = cortexkit_log::Config::in_dir("plexus", &logs);
+        config.spec = Some(spec.into());
+        let (layer, handle) = safe_log_layer(config).unwrap();
+        tracing::subscriber::with_default(
+            tracing_subscriber::Registry::default().with(layer),
+            || {
+                dependency_event!(
+                    "async_nats::connector",
+                    tracing::Level::ERROR,
+                    "expected INFO, got nothing connector-error-must-stay-out"
+                );
+                dependency_event!(
+                    "async_nats::connector",
+                    tracing::Level::ERROR,
+                    "auth callback failed connector-auth-must-stay-out"
+                );
+                dependency_event!(
+                    "async_nats::connector",
+                    tracing::Level::ERROR,
+                    "max reconnection attempts reached connector-max-must-stay-out"
+                );
+                dependency_event!(
+                    "async_nats::connector",
+                    tracing::Level::WARN,
+                    "connector reconnect retry connector-warn-must-stay-out"
+                );
+                dependency_event!(
+                    "async_nats::client",
+                    tracing::Level::WARN,
+                    "async-nats-client-warn-kept"
+                );
+                dependency_event!(
+                    "async_nats::client",
+                    tracing::Level::INFO,
+                    "async-nats-client-info-must-stay-out"
+                );
+                dependency_event!(
+                    "cortexkit_bus_client::outage",
+                    tracing::Level::WARN,
+                    "bus connection to nats://ck-bus lost; reconnecting bus-client-warn-kept"
+                );
+                eprintln!(info bus: "plexus-own-info-kept");
+            },
+        );
+        let text = std::fs::read_to_string(handle.path()).unwrap();
+        std::fs::remove_dir_all(&logs).unwrap();
+        for marker in [
+            "connector-error-must-stay-out",
+            "connector-auth-must-stay-out",
+            "connector-max-must-stay-out",
+            "connector-warn-must-stay-out",
+            "async-nats-client-info-must-stay-out",
+        ] {
+            assert!(
+                !text.contains(marker),
+                "CK_LOG={spec}: {marker} must stay out of the module log: {text}"
+            );
+        }
+        let client_warn = line_with(&text, "async-nats-client-warn-kept").unwrap_or_else(|| {
+            panic!("CK_LOG={spec}: async-nats WARN outside the connector must be written: {text}")
+        });
+        assert_eq!(client_warn.level, cortexkit_log::ParsedLevel::Warn);
+        assert_eq!(client_warn.logger, "plexus.dep.async-nats");
+        let bus_warn = line_with(&text, "bus-client-warn-kept")
+            .unwrap_or_else(|| panic!("CK_LOG={spec}: bus-client WARN must be written: {text}"));
+        assert_eq!(bus_warn.level, cortexkit_log::ParsedLevel::Warn);
+        assert_eq!(bus_warn.logger, "plexus.dep.cortexkit-bus-client");
+        let own = line_with(&text, "plexus-own-info-kept")
+            .unwrap_or_else(|| panic!("CK_LOG={spec}: plexus INFO must be written: {text}"));
+        assert_eq!(own.level, cortexkit_log::ParsedLevel::Info);
+        assert_eq!(own.logger, "plexus.bus");
+    }
+}
+
 fn line_with<'a>(text: &'a str, marker: &str) -> Option<cortexkit_log::ParsedLine<'a>> {
     text.lines()
         .find(|line| line.contains(marker))
