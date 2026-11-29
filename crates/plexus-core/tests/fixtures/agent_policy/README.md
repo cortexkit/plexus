@@ -20,3 +20,12 @@ The table below is from `CortexKit-scratch/shared-bot-permissions/aft-extractor-
 | `sha` | `[0-9a-f]{40}` or `[0-9a-f]{64}` | A full commit or object id, lowercase only. Abbreviated ids don't match. |
 | `name` | 1 to 255 bytes of UTF-8, with no `/`, `\` or control character, except `.` and `..` | A label, environment, workflow file, tag, branch segment or similar single segment. |
 | `{param*}` (tail) | One or more segments, each a `name` value, at most 1024 bytes in total joined with `/` | Only as the last template segment. For git refs (`/git/refs/{ref*}`) and file paths (`/contents/{path*}`). |
+
+# GitHub rules release 2026.11.3
+
+`github-rules-2026.11.3.json` is a byte-for-byte copy of the vault's published
+GitHub rules release `cortexkit-defaults-2026.11.3` (claustrum commit
+`ef974cc3`, `crates/credentials-core/policy-defaults/github-2026.11.3.json`).
+A test checks that it loads against the shipped catalog.
+
+SHA-256: `e7676294619e771cce4a16b2abcf22d0309fa11f05473e42c90b8a9304c2ba5f`

@@ -105,6 +105,47 @@ fn draft_suffix_kinds_are_served_by_repo_get() {
     refused(&result, "node_repository", "policy_kind_not_catalogued");
 }
 
+/// The vault's GitHub rules release 2026.11.3 must load against the shipped
+/// catalog before a policy is signed on it: every action is served, and the
+/// only unserved kind is `node_repository`, which no plexus catalog action
+/// implements. The release adds pull-request permissions to `add_reaction`
+/// and `github.issue.get`, so both kinds must still be served.
+#[test]
+fn rules_release_2026_11_3_loads_against_the_shipped_catalog() {
+    let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.11.3.json");
+    let sha256 = "e7676294619e771cce4a16b2abcf22d0309fa11f05473e42c90b8a9304c2ba5f";
+    assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.11.3","sha256":sha256});
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules.clone();
+    let result = checked(&document);
+    let actions: Vec<&str> = rules["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions.len(), 21);
+    for action in &actions {
+        assert!(
+            result.served.iter().any(|served| served == action),
+            "{action} unserved: {:?}",
+            result.unserved
+        );
+    }
+    for kind in ["add_reaction", "github.issue.get"] {
+        assert!(result.serves_kind(kind), "{kind}: {:?}", result.unserved);
+    }
+    assert_eq!(
+        result.unserved,
+        vec![Unserved {
+            name: "node_repository".into(),
+            reason: "policy_kind_not_catalogued"
+        }]
+    );
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();
