@@ -31,13 +31,17 @@ impl PlexusStore {
                         appended_at_ms, revoked_at_ms
                  FROM web_search_auto_connections WHERE principal = ?1 ORDER BY provider, credential_id, incarnation, record_version",
             )?;
-            let rows = statement.query_map([principal], |row| Ok(AutoSearchConnection {
-                key: SearchKey {
-                    provider: row.get(0)?, credential_id: row.get(1)?,
-                    incarnation: row.get(2)?, record_version: row.get(3)?,
-                },
-                connection_id: row.get(4)?, appended_at_ms: row.get(5)?, revoked_at_ms: row.get(6)?,
-            }))?.collect();
+            let rows = statement.query_map([principal], |row| {
+                let version: i64 = row.get(3)?;
+                Ok(AutoSearchConnection {
+                    key: SearchKey {
+                        provider: row.get(0)?, credential_id: row.get(1)?,
+                        incarnation: row.get(2)?, record_version: u64::try_from(version)
+                            .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, version))?,
+                    },
+                    connection_id: row.get(4)?, appended_at_ms: row.get(5)?, revoked_at_ms: row.get(6)?,
+                })
+            })?.collect();
             rows
         })
     }
@@ -52,6 +56,8 @@ impl PlexusStore {
         connection_id: &str,
     ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            let version = i64::try_from(key.record_version)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             conn.execute(
                 "INSERT INTO web_search_auto_connections
                     (principal, provider, credential_id, incarnation, record_version, connection_id)
@@ -61,7 +67,7 @@ impl PlexusStore {
                     key.provider,
                     key.credential_id,
                     key.incarnation,
-                    key.record_version,
+                    version,
                     connection_id
                 ],
             )?;
@@ -77,6 +83,8 @@ impl PlexusStore {
         key: &SearchKey,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            let version = i64::try_from(key.record_version)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             let id: Option<String> = conn.query_row(
                 "SELECT a.connection_id FROM web_search_auto_connections a
                  JOIN connections c ON c.principal=a.principal AND c.connection_id=a.connection_id
@@ -84,7 +92,7 @@ impl PlexusStore {
                    AND a.incarnation=?4 AND a.record_version=?5
                    AND a.appended_at_ms IS NULL AND a.revoked_at_ms IS NULL
                    AND c.status NOT IN ('revoked','pending','disabled')",
-                params![principal, key.provider, key.credential_id, key.incarnation, key.record_version],
+                params![principal, key.provider, key.credential_id, key.incarnation, version],
                 |row| row.get(0),
             ).optional()?;
             let Some(id) = id else { return Ok(false) };
@@ -100,7 +108,7 @@ impl PlexusStore {
             conn.execute(
                 "UPDATE web_search_auto_connections SET appended_at_ms=?6
                  WHERE principal=?1 AND provider=?2 AND credential_id=?3 AND incarnation=?4 AND record_version=?5",
-                params![principal, key.provider, key.credential_id, key.incarnation, key.record_version, now_ms()],
+                params![principal, key.provider, key.credential_id, key.incarnation, version, now_ms()],
             )?;
             let mut audit = AuditRecord::ceremony(principal, None, Some(&id), "auto_connected", "read", None);
             audit.actor = "plexus".into();
@@ -123,11 +131,13 @@ impl PlexusStore {
         key_removed: bool,
     ) -> Result<Option<String>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            let version = i64::try_from(key.record_version)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             let id: Option<String> = conn.query_row(
                 "SELECT connection_id FROM web_search_auto_connections
                  WHERE principal=?1 AND provider=?2 AND credential_id=?3 AND incarnation=?4
                    AND record_version=?5 AND revoked_at_ms IS NULL",
-                params![principal, key.provider, key.credential_id, key.incarnation, key.record_version],
+                params![principal, key.provider, key.credential_id, key.incarnation, version],
                 |row| row.get(0),
             ).optional()?;
             let Some(id) = id else { return Ok(None) };
@@ -140,7 +150,7 @@ impl PlexusStore {
             conn.execute(
                 "UPDATE web_search_auto_connections SET revoked_at_ms=?6
                  WHERE principal=?1 AND provider=?2 AND credential_id=?3 AND incarnation=?4 AND record_version=?5",
-                params![principal, key.provider, key.credential_id, key.incarnation, key.record_version, now],
+                params![principal, key.provider, key.credential_id, key.incarnation, version, now],
             )?;
             let operation = if key_removed && !already_revoked { "auto_key_removed" } else { "auto_person_revoked" };
             let mut audit = AuditRecord::ceremony(principal, None, Some(&id), operation, "read", None);

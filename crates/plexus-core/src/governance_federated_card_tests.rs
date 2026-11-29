@@ -748,25 +748,16 @@ fn malformed_readback_and_unoffered_standing_choices_refuse() {
     db.execute("DELETE FROM federated_rows WHERE id=?1", [&id])
         .unwrap();
     let path = db.path().unwrap().to_owned();
-    let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_request_id(),
-            isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite { path },
-        })
-        .unwrap(),
-    );
-    let engine = GovernanceEngine::new(
-        store,
-        engine.credential_source().clone(),
-        engine.transport().clone(),
-    )
-    .with_consent_cards(Arc::new(ConsentCards::new(requester.clone())))
-    .with_scope_reader(Arc::new(Reader {
-        status: Mutex::new(ScopeStatus::Live),
-        calls: AtomicUsize::new(0),
-    }));
+    let credentials = engine.credential_source().clone();
+    let transport = engine.transport().clone();
+    drop(engine);
+    let store = Arc::new(PlexusStore::open(&plexus_store_descriptor(path)).unwrap());
+    let engine = GovernanceEngine::new(store, credentials, transport)
+        .with_consent_cards(Arc::new(ConsentCards::new(requester.clone())))
+        .with_scope_reader(Arc::new(Reader {
+            status: Mutex::new(ScopeStatus::Live),
+            calls: AtomicUsize::new(0),
+        }));
     requester.answer(0, "answered", Some("allow_always"));
     assert_eq!(
         run(&engine, req(None)).unwrap_err().reason_code(),
@@ -790,15 +781,7 @@ fn revoked_two_choice_card_cannot_mint_after_store_reopens() {
     let credentials = engine.credential_source().clone();
     let transport = engine.transport().clone();
     drop(engine);
-    let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_request_id(),
-            isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite { path },
-        })
-        .unwrap(),
-    );
+    let store = Arc::new(PlexusStore::open(&plexus_store_descriptor(path)).unwrap());
     let engine = GovernanceEngine::new(store, credentials, transport)
         .with_consent_cards(Arc::new(ConsentCards::new(requester.clone())))
         .with_scope_reader(reader);

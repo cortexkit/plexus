@@ -125,11 +125,6 @@ pub(super) fn anonymous_handle_credentials(
 /// path, the way most fixtures open theirs.
 pub(crate) fn open_file_store(path: &Path) -> PlexusStore {
     let location = path.to_string_lossy().into_owned();
-    plexus_core::PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
-        module_id: crate::DEFAULT_MODULE_ID.to_string(),
-        storage_namespace: location.clone(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: cortexkit_store_types::StorageBackend::Sqlite { path: location },
-    })
-    .expect("open the test store file")
+    plexus_core::PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(location))
+        .expect("open the test store file")
 }

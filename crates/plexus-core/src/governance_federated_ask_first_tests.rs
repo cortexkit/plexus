@@ -382,17 +382,8 @@ fn two_held_answers_absorb_then_revoke_and_restore_cannot_remint() {
     let transport = engine.transport().clone();
     drop(engine);
     drop(db);
-    let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_request_id(),
-            isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: snapshot.to_str().unwrap().into(),
-            },
-        })
-        .unwrap(),
-    );
+    let store =
+        Arc::new(PlexusStore::open(&plexus_store_descriptor(snapshot.to_str().unwrap())).unwrap());
     let restored_db = rusqlite::Connection::open(&snapshot).unwrap();
     assert_eq!(count(&restored_db, "federated_processed_cards"), 2);
     let restored = GovernanceEngine::new(store, credentials, transport)

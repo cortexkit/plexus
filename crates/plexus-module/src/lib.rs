@@ -214,14 +214,8 @@ pub async fn handle_control_request_for_test(
     // Declared before the store so it outlives it: the guard removes the
     // directory the store's file sits in.
     let scratch = Scratch::database("handler-test-store");
-    let descriptor = StorageDescriptor {
-        module_id: DEFAULT_MODULE_ID.to_string(),
-        storage_namespace: "test".to_string(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: cortexkit_store_types::StorageBackend::Sqlite {
-            path: scratch.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor =
+        plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
     let store = Arc::new(
         PlexusStore::open(&descriptor)
             .map_err(|error| ModuleError::Message(format!("open test plexus store: {error}")))?,

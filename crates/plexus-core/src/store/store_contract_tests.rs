@@ -1,17 +1,100 @@
 use super::*;
 use crate::test_scratch::Scratch;
-use cortexkit_store_types::Isolation;
 use serde_json::json;
 use std::sync::Arc;
 
+#[test]
+fn bundled_sqlite_includes_the_wal_reset_fix() {
+    let version: String = Connection::open_in_memory()
+        .unwrap()
+        .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+        .unwrap();
+    let parts: Vec<u32> = version
+        .split('.')
+        .map(|part| part.parse().unwrap())
+        .collect();
+    assert!(
+        parts.as_slice() >= [3, 51, 3].as_slice(),
+        "SQLite {version} lacks the WAL-reset fix"
+    );
+}
+
+#[test]
+fn legacy_store_claims_its_owner_and_keeps_existing_rows() {
+    // The fixture was made by cortexkit-store 0.2.5 with migration 23,
+    // one synthetic connection, and VACUUM INTO after a fenced write.
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/store-0.2.5.db");
+    let source = Connection::open_with_flags(fixture, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("open the store 0.2.5 fixture");
+    let copy = Scratch::database("legacy-owner-claim");
+    let path = copy.to_str().expect("UTF-8 scratch path");
+    source.execute("VACUUM INTO ?1", [path]).unwrap();
+
+    let read_only =
+        || Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let previously_owned: bool = read_only()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='cortexkit_owner')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!previously_owned);
+
+    drop(store(path));
+    let conn = read_only();
+    let owner: (String, String) = conn
+        .query_row(
+            "SELECT module_id, storage_namespace FROM cortexkit_owner",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("the first writer must record its owner");
+    assert_eq!(owner, ("plexus".into(), "default".into()));
+    let legacy_rows = conn
+        .prepare("SELECT connection_id, principal, app_key, status, resource_filters, created_at_ms, updated_at_ms FROM connections")
+        .unwrap()
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, i64>(5)?, row.get::<_, i64>(6)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        legacy_rows,
+        vec![(
+            "legacy-connection".into(),
+            "direct".into(),
+            "fixture".into(),
+            "active".into(),
+            r#"{"sentinel":7}"#.into(),
+            1234,
+            5678
+        )]
+    );
+}
+
+#[test]
+fn writer_with_a_different_owner_is_refused() {
+    let copy = Scratch::database("owner-mismatch");
+    let path = copy.to_str().expect("UTF-8 scratch path");
+    drop(store(path));
+    let mut other = plexus_store_descriptor(path);
+    other.module_id = "other-module".into();
+    other.storage_namespace = "other-namespace".into();
+    assert!(matches!(
+        PlexusStore::open(&other),
+        Err(StoreError::OwnershipMismatch {
+            recorded_module_id,
+            recorded_storage_namespace,
+            requested_module_id,
+            requested_storage_namespace,
+        }) if recorded_module_id == "plexus" && recorded_storage_namespace == "default"
+            && requested_module_id == "other-module" && requested_storage_namespace == "other-namespace"
+    ));
+}
+
 fn store(path: &str) -> PlexusStore {
-    PlexusStore::open(&StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: new_id("store-contract-tests"),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite { path: path.into() },
-    })
-    .unwrap()
+    PlexusStore::open(&crate::storage::plexus_store_descriptor(path)).unwrap()
 }
 // File-backed like production, including for the ignored measurements.
 fn fixture() -> PlexusStore {

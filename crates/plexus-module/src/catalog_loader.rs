@@ -1,11 +1,30 @@
 //! Startup store initialization and catalog file validation and ingestion.
 
 use super::*;
+use cortexkit_store_types::StorageBackend;
+use plexus_core::storage::plexus_store_descriptor;
 
 pub(super) fn initialize_store(
     hello_ack: &ModuleHelloAckBody,
 ) -> Result<(PlexusStore, Option<PathBuf>), ModuleError> {
-    let descriptor = storage_descriptor(hello_ack)?;
+    let offered = storage_descriptor(hello_ack)?;
+    let StorageBackend::Sqlite { path } = offered.backend else {
+        return Err(ModuleError::Message(
+            "plexus requires SQLite storage".into(),
+        ));
+    };
+    let descriptor = plexus_store_descriptor(path);
+    if offered.module_id != descriptor.module_id
+        || offered.storage_namespace != descriptor.storage_namespace
+    {
+        return Err(ModuleError::Message(format!(
+            "plexus store owner from HELLO_ACK is ({}, {}); expected ({}, {})",
+            offered.module_id,
+            offered.storage_namespace,
+            descriptor.module_id,
+            descriptor.storage_namespace,
+        )));
+    }
     let data_directory = engram_catalog::data_directory(&descriptor);
     let store = PlexusStore::open(&descriptor)
         .map_err(|error| ModuleError::Message(format!("open plexus store: {error}")))?;

@@ -153,22 +153,56 @@ async fn reply(responses: &mut mpsc::Receiver<Frame>, corr: u64) -> Frame {
 async fn hello(
     input: &mut tokio::io::DuplexStream,
     responses: &mut mpsc::Receiver<Frame>,
-    namespace: &str,
 ) -> ModuleHelloBody {
     let hello = reply(responses, HELLO_CORRELATION).await;
     assert_eq!(hello.header.ty, FrameType::Hello);
     let body: ModuleHelloBody = serde_json::from_slice(&hello.body).unwrap();
     assert_eq!(body.manifest.ready, Some(false));
-    let descriptor = StorageDescriptor {
-        module_id: DEFAULT_MODULE_ID.into(),
-        storage_namespace: namespace.into(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: cortexkit_store_types::StorageBackend::Sqlite {
-            path: plexus_core::test_scratch::store_path(),
-        },
-    };
+    let descriptor =
+        plexus_core::storage::plexus_store_descriptor(plexus_core::test_scratch::store_path());
     hello_ack(input, Some(serde_json::to_value(descriptor).unwrap())).await;
     body
+}
+
+#[test]
+fn startup_accepts_the_subc_owner_and_refuses_a_different_pair_before_open() {
+    use subc_daemon::daemon_config::StorageConfig;
+
+    let data = Scratch::directory("startup-store-owner");
+    let setup = StorageConfig::Sqlite {
+        data_home: data.path().to_owned(),
+    };
+    let mut offered = setup.descriptor_for("plexus");
+    let path = PathBuf::from(offered["backend"]["path"].as_str().unwrap());
+    let ack = |storage| ModuleHelloAckBody {
+        negotiated_ver: PROTOCOL_VERSION,
+        storage: Some(storage),
+        subc_ops: vec![],
+        subc_capabilities: vec![],
+        machine_id: None,
+        resume_token: None,
+    };
+    let (store, directory) = catalog_loader::initialize_store(&ack(offered.clone())).unwrap();
+    assert!(path.exists());
+    assert_eq!(directory.as_deref(), path.parent());
+    drop(store);
+
+    for (module, namespace) in [("other-plexus", "default"), ("plexus", "other-namespace")] {
+        offered["module_id"] = json!(module);
+        offered["storage_namespace"] = json!(namespace);
+        let wrong_path = data.join(format!("{module}-{namespace}.db"));
+        offered["backend"]["path"] = json!(wrong_path);
+        let error = catalog_loader::initialize_store(&ack(offered.clone()))
+            .err()
+            .expect("startup must reject a different owner");
+        assert!(
+            error.to_string().contains(&format!(
+                "({module}, {namespace}); expected (plexus, default)"
+            )),
+            "{error}"
+        );
+        assert!(!wrong_path.exists());
+    }
 }
 
 async fn hello_ack(input: &mut tokio::io::DuplexStream, storage: Option<Value>) {
@@ -353,7 +387,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
         )
         .await
     });
-    let hello = hello(&mut input, &mut responses, "delayed-startup").await;
+    let hello = hello(&mut input, &mut responses).await;
     recv_within(
         async { composing.await.ok() },
         RESPONSE_DEADLINE,
@@ -544,7 +578,7 @@ async fn readiness_refusals_are_bounded_and_keep_health_warming_until_ack() {
             )
             .await
         });
-        let hello = hello(&mut input, &mut responses, "refused-ready").await;
+        let hello = hello(&mut input, &mut responses).await;
         for attempt in 1..=3 {
             let update = ready_update(&mut responses, &hello).await;
             write_frame(&mut input, &bind(90)).await.unwrap();
@@ -624,7 +658,7 @@ async fn stop_while_waiting_for_readiness_ack_closes_without_retry() {
         )
         .await
     });
-    let hello = hello(&mut input, &mut responses, "stopped-ready").await;
+    let hello = hello(&mut input, &mut responses).await;
     let _update = ready_update(&mut responses, &hello).await;
     write_frame(&mut input, &stop_notice()).await.unwrap();
     tokio::time::timeout(RESPONSE_DEADLINE, module)
@@ -745,7 +779,7 @@ async fn stop_notice_during_warmup_exits_without_waiting_for_startup() {
         )
         .await
     });
-    hello(&mut input, &mut responses, "stopped-startup").await;
+    hello(&mut input, &mut responses).await;
     recv_within(
         async { composing.await.ok() },
         RESPONSE_DEADLINE,
@@ -786,18 +820,12 @@ async fn managed_settings_are_reviewed_while_warming_and_applied_before_readines
         include_bytes!("../../../catalog/deepwiki.jsonc"),
     )
     .unwrap();
-    let descriptor = StorageDescriptor {
-        module_id: DEFAULT_MODULE_ID.into(),
-        storage_namespace: "managed-startup".into(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: cortexkit_store_types::StorageBackend::Sqlite {
-            path: data
-                .join("plexus.db")
-                .into_os_string()
-                .into_string()
-                .unwrap(),
-        },
-    };
+    let descriptor = plexus_core::storage::plexus_store_descriptor(
+        data.join("plexus.db")
+            .into_os_string()
+            .into_string()
+            .unwrap(),
+    );
     let (mut input, mut reader) = tokio::io::duplex(8192);
     let (writer, mut responses) = mpsc::channel(16);
     let module = tokio::spawn(async move {

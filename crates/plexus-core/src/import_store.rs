@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cortexkit_store::{open_sqlite, StorageDescriptor};
-use cortexkit_store_types::{Isolation, StorageBackend};
 use rusqlite::{params, types::Value, Connection, OptionalExtension};
 
-use crate::storage::{CATALOG_PRINCIPAL, MIGRATIONS};
+use crate::storage::{plexus_store_descriptor, CATALOG_PRINCIPAL, MIGRATIONS};
 
 type Result<T> = std::result::Result<T, String>;
 type Record = BTreeMap<String, Value>;
@@ -125,6 +124,10 @@ pub(crate) const EXCLUDED_TABLES: &[(&str, &str)] = &[
         "cortexkit_fence",
         "the writer fence belongs to the destination file and its own lease",
     ),
+    (
+        "cortexkit_owner",
+        "the destination writer claims its own owner row when it opens the file",
+    ),
     ("sqlite_sequence", "SQLite's own AUTOINCREMENT bookkeeping"),
     (
         "github_bot_read_ledger",
@@ -151,14 +154,9 @@ pub(crate) const EXCLUDED_TABLES: &[(&str, &str)] = &[
 ];
 
 fn descriptor(path: &Path) -> Result<StorageDescriptor> {
-    Ok(StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "plexus".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_str().ok_or("store path is not UTF-8")?.to_owned(),
-        },
-    })
+    Ok(plexus_store_descriptor(
+        path.to_str().ok_or("store path is not UTF-8")?,
+    ))
 }
 
 struct TemporaryDirectory(PathBuf);
@@ -311,9 +309,10 @@ fn copy_store(
             table: table.into(),
             ..Default::default()
         };
-        summary.read = old
+        let count: i64 = old
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .map_err(|e| format!("{table}: {e}"))?;
+        summary.read = u64::try_from(count).map_err(|e| format!("{table}: {e}"))?;
         let predicate = match table {
             "reservations" | "binding_tickets" | "audit_journal" => {
                 summary.scrubbed = summary.read;
@@ -344,7 +343,6 @@ fn copy_store(
             .map_err(|e| format!("{table}: {e}"))?;
         let columns = statement
             .column_names()
-            .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let legacy_project_source =

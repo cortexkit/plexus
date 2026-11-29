@@ -2,14 +2,7 @@ use crate::storage::MIGRATIONS;
 
 #[test]
 fn migration_59_forward_rollback_and_reforward_preserves_consent() {
-    let descriptor = cortexkit_store_types::StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "search-auto-migration".into(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: cortexkit_store_types::StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
     let boundary = MIGRATIONS
         .iter()

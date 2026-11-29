@@ -1,9 +1,8 @@
 use super::*;
 use crate::credentials::StubCredentialSource;
 use crate::federated::FederatedCaller;
-use crate::storage::CatalogActionInput;
+use crate::storage::{plexus_store_descriptor, CatalogActionInput};
 use crate::transport::MockTransport;
-use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use serde_json::json;
 use subc_protocol::scope::{FederatedAttributes, FederatedPeerClass};
 
@@ -17,15 +16,7 @@ mod cards;
 
 fn fixture() -> (Engine, rusqlite::Connection) {
     let path = crate::test_scratch::store_path();
-    let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_request_id(),
-            isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite { path: path.clone() },
-        })
-        .unwrap(),
-    );
+    let store = Arc::new(PlexusStore::open(&plexus_store_descriptor(&path)).unwrap());
     super::tests::install_system_manifest(&store, "mock", "S1");
     store
         .insert_connection("direct", "connection", "mock", "active", &json!({}))

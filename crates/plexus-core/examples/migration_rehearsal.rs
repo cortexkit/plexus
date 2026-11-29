@@ -17,6 +17,8 @@
 
 use std::collections::BTreeMap;
 
+use plexus_core::storage::plexus_store_descriptor;
+
 const USAGE: &str = "usage: migration_rehearsal <store-copy.db> [--seed-declared-changes] | --backup-live <live-store.db>";
 
 fn main() {
@@ -158,10 +160,9 @@ fn seed_declared_variants(path: &str) {
         "seeding writes pre-48 recipient rows into the table migration 43 creates; this copy is at {}",
         version(path)
     );
-    let conn =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .expect("open existing private copy to seed");
-    conn.execute_batch(
+    let store = cortexkit_store::open_sqlite(&plexus_store_descriptor(path))
+        .expect("open existing private copy to seed");
+    store.with_conn(|conn| conn.execute_batch(
         r#"
 INSERT OR IGNORE INTO connections (connection_id, principal, app_key, status, resource_filters, created_at_ms, updated_at_ms)
     VALUES ('rehearsal-shared', 'direct', 'rehearsal', 'active', '{}', 1, 1),
@@ -179,7 +180,7 @@ INSERT INTO policies (policy_id, principal, connection_id, action_selector, effe
            ('rehearsal-policy-d', 'direct', 'rehearsal-solo', 'read', 'ask_first', 1),
            ('rehearsal-policy-e', 'direct', 'rehearsal-solo', 'read', 'block', 1);
 "#,
-    )
+    ))
     .expect("seed the declared variants");
     println!("  seeded: 2 owners of rehearsal-shared, 4 recipient rows, 5 policies in 2 scopes");
 }
@@ -275,14 +276,7 @@ fn run_with(path: &str, seed: bool) {
     // Opened through PlexusStore rather than by replaying the SQL by hand, so the
     // rehearsal exercises the real migration path. A hand-replayed copy proves
     // the SQL works and says nothing about the code that chooses to run it.
-    let descriptor = cortexkit_store_types::StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: "rehearsal".to_string(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: cortexkit_store_types::StorageBackend::Sqlite {
-            path: path.to_string(),
-        },
-    };
+    let descriptor = plexus_store_descriptor(path);
     let store = plexus_core::PlexusStore::open(&descriptor).expect("migrations must apply");
     drop(store);
 
@@ -513,7 +507,7 @@ fn run_with(path: &str, seed: bool) {
     drop(store);
     // Count markers directly to check the upgrade without loading event bodies.
     if version_before < 44 {
-        let conn = rusqlite::Connection::open(path).expect("reopen the copy");
+        let conn = open_existing(path).expect("reopen the copy");
         let pending: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM event_outbox WHERE published_at_ms IS NULL",
@@ -712,14 +706,8 @@ mod tests {
             return;
         }
         let scratch = Scratch::database("migration42-rehearsal");
-        let descriptor = cortexkit_store_types::StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "rehearsal42".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
         let migrations = plexus_core::storage::MIGRATIONS;
         let boundary = migrations.iter().position(|m| m.version == 42).unwrap();
@@ -777,14 +765,8 @@ mod tests {
         }
 
         let path = Scratch::database("migration-rehearsal-ahead");
-        let descriptor = cortexkit_store_types::StorageDescriptor {
-            module_id: "plexus".to_string(),
-            storage_namespace: "rehearsal".to_string(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: path.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            plexus_core::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
         drop(plexus_core::PlexusStore::open(&descriptor).expect("create current store"));
         {
             let connection = rusqlite::Connection::open(path.path()).expect("open current store");
@@ -871,14 +853,9 @@ mod declared_change_tests {
             return;
         }
         let scratch = plexus_core::test_scratch::Scratch::database("declared-changes");
-        let inner = cortexkit_store::open_sqlite(&cortexkit_store_types::StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "declared-changes".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        })
+        let inner = cortexkit_store::open_sqlite(&plexus_core::storage::plexus_store_descriptor(
+            scratch.to_string_lossy().into_owned(),
+        ))
         .unwrap();
         let migrations = plexus_core::MIGRATIONS;
         let boundary = migrations.iter().position(|m| m.version == 48).unwrap();
@@ -923,14 +900,9 @@ mod seeded_rehearsal_tests {
             return;
         }
         let scratch = plexus_core::test_scratch::Scratch::database("seeded-schema-49");
-        let inner = cortexkit_store::open_sqlite(&cortexkit_store_types::StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "seeded-schema-49".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        })
+        let inner = cortexkit_store::open_sqlite(&plexus_core::storage::plexus_store_descriptor(
+            scratch.to_string_lossy().into_owned(),
+        ))
         .unwrap();
         let migrations = plexus_core::MIGRATIONS;
         let boundary = migrations.iter().position(|m| m.version == 50).unwrap();
@@ -986,14 +958,8 @@ mod seeded_rehearsal_tests {
             return;
         }
         let scratch = plexus_core::test_scratch::Scratch::database("seeded-schema-43");
-        let descriptor = cortexkit_store_types::StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "seeded-schema-43".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
         let migrations = plexus_core::MIGRATIONS;
         let boundary = migrations.iter().position(|m| m.version == 44).unwrap();

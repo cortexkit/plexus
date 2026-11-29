@@ -680,7 +680,11 @@ impl PlexusStore {
             conn.query_row(
                 "SELECT COUNT(DISTINCT event_key) FROM event_outbox_failures",
                 [],
-                |row| row.get(0),
+                |row| {
+                    let count: i64 = row.get(0)?;
+                    u64::try_from(count)
+                        .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, count))
+                },
             )
         })
     }
@@ -1304,14 +1308,8 @@ mod tests {
     #[test]
     fn dead_letters_are_durable_versioned_and_keep_unpublished_bodies() {
         let scratch = crate::test_scratch::Scratch::database("outbox-failure-reopen");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("dead-letters"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: scratch.path().to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.path().to_string_lossy().into_owned());
         {
             let store = PlexusStore::open(&descriptor).unwrap();
             old_row(&store, "ci_runs", 0, None);
@@ -2080,14 +2078,9 @@ mod tests {
 
     // File-backed like production, including for the ignored measurement.
     fn store() -> PlexusStore {
-        PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("outbox-test"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: crate::test_scratch::store_path(),
-            },
-        })
+        PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
         .unwrap()
     }
 
@@ -2224,7 +2217,7 @@ mod tests {
             .with_conn(|conn| {
                 let query = conn.prepare(LOOKUP_METADATA)?;
                 assert_eq!(
-                    query.column_names(),
+                    query.column_names().collect::<Vec<_>>(),
                     ["repo", "principal", "connection_id", "subscription_id"],
                     "access metadata must never select payload"
                 );
@@ -3067,14 +3060,8 @@ mod tests {
     #[ignore = "measurement: 25,000 published rows, 100 idle passes before/after migration 50"]
     fn idle_outbox_25000_rows_before_and_after() {
         let scratch = crate::test_scratch::Scratch::database("idle-outbox-bench");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("idle-bench"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let inner = open_sqlite(&descriptor).unwrap();
         let boundary = MIGRATIONS.iter().position(|m| m.version == 50).unwrap();
         inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
@@ -3150,14 +3137,8 @@ mod tests {
     #[ignore = "measurement: hourly retention at production scale"]
     fn measure_hourly_event_retention_at_production_scale() {
         let scratch = crate::test_scratch::Scratch::database("hourly-retention-scale");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("retention-scale"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let store = PlexusStore::open(&descriptor).unwrap();
         let now = now_ms();
         seed_idle_scale_store(&store, now);
@@ -3367,14 +3348,8 @@ mod tests {
     #[ignore = "measurement: production-scale idle housekeeping"]
     fn measure_idle_housekeeping_at_production_scale() {
         let scratch = crate::test_scratch::Scratch::database("idle-housekeeping-scale");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("idle-scale"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let store = std::sync::Arc::new(PlexusStore::open(&descriptor).unwrap());
         let now = now_ms();
         seed_idle_scale_store(&store, now);
@@ -4089,14 +4064,8 @@ mod tests {
     #[test]
     fn migration_47_forward_rollback_and_reforward_without_backfill() {
         let scratch = crate::test_scratch::Scratch::database("envelope-migration");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "envelope-migration".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let inner = open_sqlite(&descriptor).unwrap();
         let prior = &MIGRATIONS[..24];
         // Stop at migration 47, the version this test exercises.
@@ -4708,14 +4677,8 @@ mod tests {
     #[test]
     fn migrations_preserve_rows_admit_ci_runs_and_are_idempotent() {
         let scratch = crate::test_scratch::Scratch::database("event-migrations");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "migration-test".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let inner = open_sqlite(&descriptor).unwrap();
         let boundary = MIGRATIONS.iter().position(|m| m.version == 44).unwrap();
         inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();

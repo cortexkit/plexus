@@ -3,12 +3,8 @@
 use super::*;
 use crate::poller::CursorStrategy;
 use crate::test_scratch::Scratch;
-use cortexkit_store_types::Isolation;
 use rusqlite::Connection;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TRIGGER_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 include!("../storage_api_tests.rs");
 
@@ -19,18 +15,7 @@ fn empty_schema() -> Connection {
 }
 
 fn audit_store() -> PlexusStore {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!(
-            "audit-retention-test-{}-{}",
-            now_ms(),
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     PlexusStore::open(&descriptor).expect("open audit retention store")
 }
 
@@ -157,14 +142,7 @@ fn searxng_instance_manifest_storage_errors_never_become_no_instance() {
 
 #[test]
 fn searxng_migration_57_is_additive_across_forward_rollback_and_forward_again() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "searxng-migration".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 57).unwrap();
     inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
@@ -272,18 +250,7 @@ fn searxng_migration_57_is_additive_across_forward_rollback_and_forward_again() 
 }
 
 fn reservation_store() -> PlexusStore {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!(
-            "reservation-retention-test-{}-{}",
-            now_ms(),
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     PlexusStore::open(&descriptor).expect("open reservation retention store")
 }
 
@@ -371,14 +338,7 @@ fn a_selector_grant_authorizes_exactly_its_named_actions() {
 
 #[test]
 fn migration_41_adds_nullable_flow_columns_without_changing_rows() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "migration41".into(),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..18]).unwrap().recorded,
@@ -434,17 +394,9 @@ fn a_generation_23_store_migrates_to_24_without_losing_other_tables() {
         "the table removal belongs to generation 24"
     );
 
-    let serial = TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
     let directory = Scratch::directory("schema-generation");
     let path = directory.join("store.db");
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!("schema-generation-{serial}"),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
     let store = open_sqlite(&descriptor).expect("open schema test store");
     let initial = store
         .migrate("plexus", &MIGRATIONS[..1])
@@ -488,17 +440,7 @@ fn a_generation_23_store_migrates_to_24_without_losing_other_tables() {
 
 #[test]
 fn migration_25_preserves_live_grants_and_records_only_future_revocations() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "revocation-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..2]).unwrap().recorded,
@@ -566,17 +508,7 @@ fn migration_25_preserves_live_grants_and_records_only_future_revocations() {
 
 #[test]
 fn migration_26_narrows_only_the_audit_delete_trigger_and_preserves_rows() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "audit-retention-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = open_sqlite(&descriptor).expect("open migration store");
     assert_eq!(
         store
@@ -648,17 +580,7 @@ fn migration_26_narrows_only_the_audit_delete_trigger_and_preserves_rows() {
 
 #[test]
 fn migration_27_adds_only_the_terminal_reservation_index_and_preserves_rows() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "reservation-retention-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = open_sqlite(&descriptor).expect("open migration store");
     assert_eq!(
         store
@@ -723,17 +645,7 @@ fn migration_27_adds_only_the_terminal_reservation_index_and_preserves_rows() {
 
 #[test]
 fn migration_28_adds_reserved_lookup_without_changing_reservations() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "reserved-lookup-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = open_sqlite(&descriptor).expect("open migration store");
     assert_eq!(
         store.migrate("plexus", &MIGRATIONS[..5]).unwrap().recorded,
@@ -780,17 +692,7 @@ fn migration_28_adds_reserved_lookup_without_changing_reservations() {
 
 #[test]
 fn migration_31_adds_the_actor_reason_and_old_rows_stay_readable() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "actor-reason-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..8]).unwrap().recorded,
@@ -876,17 +778,7 @@ fn migration_31_adds_the_actor_reason_and_old_rows_stay_readable() {
 #[test]
 fn migration_32_adds_web_search_columns_and_limits_additively() {
     use crate::storage::web_search_store::WebSearchLimits;
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "web-search-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..9]).unwrap().recorded,
@@ -981,17 +873,7 @@ fn migration_32_adds_web_search_columns_and_limits_additively() {
 /// scoped audit row and approval request read back with their scope.
 #[test]
 fn migration_35_adds_scope_columns_additively() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "scope-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..12]).unwrap().recorded,
@@ -1109,17 +991,7 @@ fn migration_35_adds_scope_columns_additively() {
 /// is unique per carrier (`requester`) only.
 #[test]
 fn migration_36_keeps_every_request_and_keys_calls_per_carrier() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "call-key-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..13]).unwrap().recorded,
@@ -1211,17 +1083,7 @@ fn migration_36_keeps_every_request_and_keys_calls_per_carrier() {
 /// inserting.
 #[test]
 fn migration_37_adds_a_settled_outcome_without_touching_existing_requests() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "settled-outcome-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..14]).unwrap().recorded,
@@ -1288,17 +1150,7 @@ fn migration_37_adds_a_settled_outcome_without_touching_existing_requests() {
 /// inserting.
 #[test]
 fn migration_38_adds_origin_columns_additively() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "relay-origin-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..15]).unwrap().recorded,
@@ -1404,17 +1256,7 @@ fn migration_38_adds_origin_columns_additively() {
 /// than failing) and keeps inserting requests.
 #[test]
 fn migration_39_adds_the_consent_card_column_and_cursor_additively() {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: format!(
-            "consent-card-migration-{}",
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let inner = open_sqlite(&descriptor).unwrap();
     assert_eq!(
         inner.migrate("plexus", &MIGRATIONS[..16]).unwrap().recorded,
@@ -1640,15 +1482,7 @@ fn reserved_invalidation_refresh_preserves_nonmatching_and_terminal_rows() {
 /// later is covered without anyone remembering to extend this test.
 #[test]
 fn both_catalog_reads_project_a_row_identically() {
-    let serial = TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!("projection-parity-{serial}"),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = PlexusStore::open(&descriptor).expect("open store");
     store
         .insert_connection(
@@ -1727,15 +1561,7 @@ fn catalog_action_with_no_stored_ask_first_fails_closed() {
     // existed — would then read as non-ask-first and proceed silently. The
     // default must fail closed: an unknown ask-first status asks, never
     // proceeds.
-    let serial = TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!("ask-first-closed-{serial}"),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = PlexusStore::open(&descriptor).expect("open store");
     store
         .insert_connection(
@@ -1872,7 +1698,6 @@ fn trigger_manifest() -> Value {
 fn the_store_file_and_its_wal_are_owner_only_on_disk() {
     use std::os::unix::fs::PermissionsExt;
 
-    let serial = TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
     let directory = Scratch::directory("perm");
     let path = directory.join("store.db");
 
@@ -1882,14 +1707,7 @@ fn the_store_file_and_its_wal_are_owner_only_on_disk() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
         .expect("set permissive mode");
 
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!("perm-{serial}"),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
     let store = PlexusStore::open(&descriptor).expect("open store");
 
     let mode = std::fs::metadata(&path)
@@ -2004,18 +1822,7 @@ fn poll_and_probe_principals_unions_authoritative_owners_and_excludes_audit_only
 }
 
 fn trigger_store(authority_kind: &str) -> PlexusStore {
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!(
-            "trigger-test-{}-{}",
-            now_ms(),
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = PlexusStore::open(&descriptor).expect("open trigger store");
     store
         .insert_connection(
@@ -2885,14 +2692,9 @@ fn one_policy_per_scope_and_set_policy_reports_the_stored_generation() {
 #[test]
 fn migration_49_resolves_duplicate_policies_to_the_governing_row() {
     let scratch = Scratch::database("policy-scope-migration");
-    let inner = open_sqlite(&StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "policy-scope-migration".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: scratch.to_string_lossy().into_owned(),
-        },
-    })
+    let inner = open_sqlite(&crate::storage::plexus_store_descriptor(
+        scratch.to_string_lossy().into_owned(),
+    ))
     .expect("open");
     let boundary = MIGRATIONS.iter().position(|m| m.version == 49).unwrap();
     inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
@@ -2943,15 +2745,7 @@ fn migration_49_resolves_duplicate_policies_to_the_governing_row() {
 /// the severity assertion.
 #[test]
 fn seeding_skips_unclassifiable_actions_and_gates_unknown_tiers() {
-    let serial = TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!("seed-backstop-{serial}"),
-        isolation: cortexkit_store_types::Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = PlexusStore::open(&descriptor).expect("open store");
     store
         .insert_connection(
@@ -6153,18 +5947,7 @@ fn prune_failure_after_commit_does_not_fail_the_poll_cycle() {
     // Build a sync_token store with a credentialed connection, mirroring
     // the poll_engine helper in poller.rs but from this module so the
     // test can access `store.inner` to install the trigger.
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!(
-            "prune-fail-test-{}-{}",
-            now_ms(),
-            TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = PlexusStore::open(&descriptor).expect("open store");
     store
         .insert_connection(
@@ -6491,18 +6274,7 @@ fn probe_registration_refuses_an_action_outside_the_grant() {
     // Narrow the grant to one action so the second is a real miss, not a
     // wildcard that would make this test pass for the wrong reason.
     let store = {
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".to_string(),
-            storage_namespace: format!(
-                "probe-grant-{}-{}",
-                now_ms(),
-                TRIGGER_TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ),
-            isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: crate::test_scratch::store_path(),
-            },
-        };
+        let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
         let store = PlexusStore::open(&descriptor).expect("open");
         store
             .insert_connection(

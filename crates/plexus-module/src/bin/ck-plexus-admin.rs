@@ -2539,6 +2539,44 @@ mod tests {
         assert!(online.message.contains("unknown import-store flag"));
     }
 
+    #[test]
+    fn import_store_shares_the_subc_writer_lease_and_owner() {
+        use plexus_core::{storage::plexus_store_descriptor, test_scratch::Scratch, PlexusStore};
+        use subc_daemon::daemon_config::StorageConfig;
+
+        let data = Scratch::directory("admin-import-owner");
+        let target = Scratch::database("admin-import-target");
+        let descriptor: cortexkit_store_types::StorageDescriptor = serde_json::from_value(
+            StorageConfig::Sqlite {
+                data_home: data.path().to_owned(),
+            }
+            .descriptor_for("plexus"),
+        )
+        .unwrap();
+        let cortexkit_store_types::StorageBackend::Sqlite { path } = &descriptor.backend else {
+            panic!("SUBC must provide SQLite storage");
+        };
+        let target_path = target.to_str().unwrap();
+        let args = ["import-store", "--from", path, "--to", target_path].map(str::to_owned);
+        let daemon_writer = PlexusStore::open(&descriptor).unwrap();
+        assert!(daemon_writer.observe_connector_home_generation(7).unwrap());
+        let error = run(&args).unwrap_err();
+        assert_eq!(error.code, EXIT_REFUSED);
+        assert!(
+            error.message.to_lowercase().contains("lease")
+                && error.message.contains("stop the plexus module"),
+            "{}",
+            error.message
+        );
+        assert!(!target.path().exists());
+
+        drop(daemon_writer);
+        run(&args).unwrap_or_else(|error| panic!("offline store import: {}", error.message));
+        let destination = PlexusStore::open(&plexus_store_descriptor(target_path)).unwrap();
+        assert!(!destination.observe_connector_home_generation(6).unwrap());
+        assert!(destination.observe_connector_home_generation(8).unwrap());
+    }
+
     fn flags(pairs: &[&str]) -> Flags {
         Flags::parse(
             &pairs

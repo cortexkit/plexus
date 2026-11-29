@@ -1,7 +1,6 @@
 //! The store an integration test opens: an empty SQLite database in a scratch
 //! directory of its own, removed when the returned guard drops.
 
-use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::test_scratch::Scratch;
 use plexus_core::PlexusStore;
 
@@ -15,14 +14,8 @@ use plexus_core::PlexusStore;
 /// while nothing reopens the file by path.
 pub fn open(label: &str) -> (Scratch, PlexusStore) {
     let path = Scratch::database(label);
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: label.to_string(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor =
+        plexus_core::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
     let store = PlexusStore::open(&descriptor).expect("open test store");
     (path, store)
 }

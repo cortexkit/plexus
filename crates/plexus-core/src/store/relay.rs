@@ -370,9 +370,11 @@ fn cursor(conn: &rusqlite::Connection, source: &str) -> rusqlite::Result<Option<
         "SELECT stream_id, committed_seq FROM relay_cursor WHERE source=?1",
         [source],
         |row| {
+            let seq: i64 = row.get(1)?;
             Ok(Cursor {
                 stream_id: row.get(0)?,
-                committed_seq: row.get(1)?,
+                committed_seq: u64::try_from(seq)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, seq))?,
             })
         },
     )
@@ -512,6 +514,8 @@ impl PlexusStore {
                 watches += reconcile(conn, None)?;
                 committed = floor.max(hello.last_acked_seq);
             }
+            let committed = i64::try_from(committed)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             conn.execute("INSERT INTO relay_cursor(source,stream_id,committed_seq) VALUES (?1,?2,?3)
                 ON CONFLICT(source) DO UPDATE SET stream_id=excluded.stream_id,committed_seq=excluded.committed_seq",
                 (source, &hello.stream_id, committed))?;
@@ -591,7 +595,9 @@ impl PlexusStore {
             if current.stream_id != stream { return Err(protocol_error()); }
             if event.seq <= current.committed_seq { return Ok(()); }
             if event.seq != current.committed_seq + 1 { return Err(protocol_error()); }
-            let advance = || conn.execute("UPDATE relay_cursor SET committed_seq=?1 WHERE source=?2 AND stream_id=?3", (event.seq, source, stream)).map(|_| ());
+            let seq = i64::try_from(event.seq)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let advance = || conn.execute("UPDATE relay_cursor SET committed_seq=?1 WHERE source=?2 AND stream_id=?3", (seq, source, stream)).map(|_| ());
             let admitted = match app {
                 Some((app_id, metadata)) => app_admission(conn, event, app_id, metadata)?,
                 None => Ok(Vec::new()),
@@ -1471,14 +1477,9 @@ mod tests {
     /// every event it will send and discarding them all as already committed.
     #[test]
     fn a_relay_sequence_that_goes_backwards_resets_the_cursor() {
-        let store = PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("relay-rewind"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: crate::test_scratch::store_path(),
-            },
-        })
+        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
         .unwrap();
         store
             .relay_hello("github", &hello("stream", 11, 1, 0))
@@ -1520,14 +1521,9 @@ mod tests {
         let commit_wait = std::time::Duration::from_secs(10);
         let wake_wait = std::time::Duration::from_secs(3);
         let inserted = tokio::task::spawn_blocking(|| {
-            let store = PlexusStore::open(&StorageDescriptor {
-                module_id: "plexus".into(),
-                storage_namespace: new_id("relay-release-only"),
-                isolation: cortexkit_store_types::Isolation::Module,
-                backend: cortexkit_store_types::StorageBackend::Sqlite {
-                    path: crate::test_scratch::store_path(),
-                },
-            })
+            let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+                crate::test_scratch::store_path(),
+            ))
             .unwrap();
             store
                 .insert_connection("direct", "conn-1", "github", "active", &json!({}))
@@ -1646,14 +1642,9 @@ mod tests {
     }
 
     fn ci_relay_store() -> PlexusStore {
-        let store = PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: new_id("relay-ci-run-cache"),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: crate::test_scratch::store_path(),
-            },
-        })
+        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
         .unwrap();
         store
             .insert_connection("direct", "conn-1", "github_actions", "active", &json!({}))
@@ -1906,14 +1897,8 @@ mod tests {
     #[test]
     fn migration_46_forward_rollback_and_reforward_preserve_cursor_and_prior_writes() {
         let scratch = crate::test_scratch::Scratch::database("relay-migration");
-        let descriptor = StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: "relay-migration".into(),
-            isolation: cortexkit_store_types::Isolation::Module,
-            backend: cortexkit_store_types::StorageBackend::Sqlite {
-                path: scratch.to_string_lossy().into_owned(),
-            },
-        };
+        let descriptor =
+            crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
         let inner = open_sqlite(&descriptor).unwrap();
         let prior = &MIGRATIONS[..23];
         assert_eq!(inner.migrate("plexus", prior).unwrap().recorded, 45);

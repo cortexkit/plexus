@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(not(test))]
 use cortexkit_store::{open_sqlite, SqliteStore};
 use cortexkit_store::{Migration, StorageDescriptor, StoreError};
-use cortexkit_store_types::StorageBackend;
+use cortexkit_store_types::{Isolation, StorageBackend};
 #[cfg(test)]
 use counted_store::{open_sqlite, SqliteStore};
 use rusqlite::{Connection, OptionalExtension};
@@ -29,6 +29,20 @@ use crate::withdraw::{
     WithdrawAnswer, WITHDRAW_OUTCOME_UNKNOWN, WITHDRAW_REFUSED_DENIED, WITHDRAW_REFUSED_EXPIRED,
     WITHDRAW_REFUSED_SCOPE_ENDED,
 };
+
+/// Build the writer descriptor for a live Plexus store or an offline copy.
+/// SUBC gives the registered `plexus` module the `default` storage namespace.
+/// Both values are part of the persisted owner and the writer lease key.
+pub fn plexus_store_descriptor(path: impl Into<String>) -> StorageDescriptor {
+    const MODULE_ID: &str = "plexus";
+    const STORAGE_NAMESPACE: &str = "default";
+    StorageDescriptor {
+        module_id: MODULE_ID.into(),
+        storage_namespace: STORAGE_NAMESPACE.into(),
+        isolation: Isolation::Module,
+        backend: StorageBackend::Sqlite { path: path.into() },
+    }
+}
 
 /// A scope epoch is an unsigned 64-bit number and SQLite stores signed 64-bit
 /// integers, so the bits are stored as they are. The round trip through

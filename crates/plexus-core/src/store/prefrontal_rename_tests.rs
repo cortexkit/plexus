@@ -1,16 +1,8 @@
 use super::*;
-use cortexkit_store_types::Isolation;
 use serde_json::{json, Value};
 
-fn descriptor(label: &str) -> StorageDescriptor {
-    StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: label.into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: crate::test_scratch::store_path(),
-        },
-    }
+fn descriptor() -> StorageDescriptor {
+    crate::storage::plexus_store_descriptor(crate::test_scratch::store_path())
 }
 
 fn seed(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -105,14 +97,7 @@ fn prefrontal_rename_pre63_store_import_backfills_both_id_shapes() {
     let directory = crate::test_scratch::Scratch::directory("prefrontal-old-store-move");
     let from = directory.join("old.db");
     let to = directory.join("new.db");
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "prefrontal-old-store-move".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: from.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(from.to_string_lossy().into_owned());
     let source = cortexkit_store::open_sqlite(&descriptor).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();
     source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
@@ -150,14 +135,7 @@ fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
     let directory = crate::test_scratch::Scratch::directory("prefrontal-restore");
     let path = directory.join("store.db");
     let backup = directory.join("pre63.db");
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "prefrontal-restore".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
     let source = cortexkit_store::open_sqlite(&descriptor).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();
     source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
@@ -166,8 +144,10 @@ fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
         conn.execute("INSERT INTO app_manifests(principal,key,schema_version,content_hash,manifest_json,ingested_at_ms,status) VALUES ('system','github_rest',1,'hash','{}',1,'retired')", [])?;
         Ok(())
     }).unwrap();
+    source
+        .with_conn(|conn| conn.execute("VACUUM INTO ?1", [backup.to_str().unwrap()]))
+        .unwrap();
     drop(source);
-    std::fs::copy(&path, &backup).unwrap();
     let store = PlexusStore::open(&descriptor).unwrap();
     let ids = [
         "github-import:bot:reserved-prefrontal",
@@ -177,7 +157,11 @@ fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
         assert!(store.revoke_grant("direct", id).unwrap(), "{id}");
     }
     drop(store);
-    std::fs::copy(&backup, &path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    rusqlite::Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
     let restored = PlexusStore::open(&descriptor).unwrap();
     let rows = grants(&rusqlite::Connection::open(&path).unwrap()).unwrap();
     for id in ids {
@@ -218,14 +202,9 @@ fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
 
 fn seed_v62_restore(label: &str) -> (crate::test_scratch::Scratch, StorageDescriptor) {
     let directory = crate::test_scratch::Scratch::directory(label);
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: label.into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: directory.join("store.db").to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor = crate::storage::plexus_store_descriptor(
+        directory.join("store.db").to_string_lossy().into_owned(),
+    );
     let source = cortexkit_store::open_sqlite(&descriptor).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();
     source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
@@ -336,7 +315,7 @@ fn prefrontal_rename_open_v63_replays_legacy_revocation_without_touching_twin() 
 
 #[test]
 fn prefrontal_rename_migration_63_forward_rollback_reforward_serves_grants() {
-    let inner = cortexkit_store::open_sqlite(&descriptor("prefrontal-rollback")).unwrap();
+    let inner = cortexkit_store::open_sqlite(&descriptor()).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();
     let older = &MIGRATIONS[..boundary];
     let through_63 = &MIGRATIONS[..=boundary];
@@ -374,13 +353,8 @@ fn prefrontal_rename_migration_63_copies_survive_store_move_and_connection_delet
     let directory = crate::test_scratch::Scratch::directory("prefrontal-store-move");
     let from = directory.join("old.db");
     let to = directory.join("new.db");
-    let descriptor = |path: &std::path::Path| StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "prefrontal-store-move".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_string_lossy().into_owned(),
-        },
+    let descriptor = |path: &std::path::Path| {
+        crate::storage::plexus_store_descriptor(path.to_string_lossy().into_owned())
     };
     let source = cortexkit_store::open_sqlite(&descriptor(&from)).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();

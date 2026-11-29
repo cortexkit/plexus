@@ -66,11 +66,10 @@ fn authority(case: &Case) -> Vec<Vec<String>> {
         let mut statement = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
         let columns: Vec<_> = statement
             .column_names()
-            .iter()
             .enumerate()
             .filter_map(|(index, name)| {
                 (!matches!(
-                    *name,
+                    name,
                     "grant_id"
                         | "policy_id"
                         | "created_at_ms"
@@ -152,7 +151,7 @@ async fn all_handles_seven_writes_match_26_single_handle_applies_with_one_confir
         "bulk authority differs from per-handle applies"
     );
     let db = rusqlite::Connection::open(&bulk.path).unwrap();
-    let audits: usize = db.query_row("SELECT count(*) FROM audit_journal WHERE action='github.handle.grant' AND outcome='applied'",[],|row| row.get(0)).unwrap();
+    let audits: i64 = db.query_row("SELECT count(*) FROM audit_journal WHERE action='github.handle.grant' AND outcome='applied'",[],|row| row.get(0)).unwrap();
     assert_eq!(audits, 26);
     let before = bulk.snapshot(true);
     let repeated = ceremony_with_peer(&bulk, Ok(()), true).await;

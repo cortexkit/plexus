@@ -378,8 +378,6 @@ mod tests {
 
     #[test]
     fn store_paths_isolate_databases_and_contain_leases() {
-        use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
-
         let first = store_path();
         let second = store_path();
         let first_dir = Path::new(&first).parent().unwrap();
@@ -388,13 +386,7 @@ mod tests {
         assert!(first_dir.starts_with(root()));
         assert!(second_dir.starts_with(root()));
         let open = |path: &str| {
-            cortexkit_store::open_sqlite(&StorageDescriptor {
-                module_id: "plexus".into(),
-                storage_namespace: "scratch-regression".into(),
-                isolation: Isolation::Module,
-                backend: StorageBackend::Sqlite { path: path.into() },
-            })
-            .unwrap()
+            cortexkit_store::open_sqlite(&crate::storage::plexus_store_descriptor(path)).unwrap()
         };
         let first_store = open(&first);
         first_store

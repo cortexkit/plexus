@@ -506,14 +506,9 @@ fn previous_migrator_can_open_the_policy_apply_tables() {
 #[test]
 fn every_schema_table_is_imported_or_deliberately_excluded() {
     let scratch = crate::test_scratch::Scratch::database("import-table-coverage");
-    let store = crate::storage::PlexusStore::open(&StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: "import-table-coverage".into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: scratch.to_string_lossy().into_owned(),
-        },
-    })
+    let store = crate::storage::PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        scratch.to_string_lossy().into_owned(),
+    ))
     .unwrap();
     // Writes that create SQLite's own bookkeeping tables lazily (for example
     // `sqlite_sequence` on the first AUTOINCREMENT insert).
@@ -731,8 +726,8 @@ fn production_v23_round_trip_dispositions_and_routing() {
             carried
         };
         assert_eq!(
-            scalar::<u64>(&new, &format!("SELECT count(*) FROM {}", row.table)),
-            stored
+            scalar::<i64>(&new, &format!("SELECT count(*) FROM {}", row.table)),
+            i64::try_from(stored).unwrap()
         );
     }
     assert_eq!(
@@ -970,16 +965,16 @@ fn journal_append_is_durable_before_delete() {
     );
     assert_eq!(entries[0].grant_id, "g");
     let conn = Connection::open(&f.from).unwrap();
-    assert_eq!(scalar::<u64>(&conn, "SELECT count(*) FROM grants"), 1);
+    assert_eq!(scalar::<i64>(&conn, "SELECT count(*) FROM grants"), 1);
     assert_eq!(
-        scalar::<u64>(&conn, "SELECT count(*) FROM grant_revocations"),
+        scalar::<i64>(&conn, "SELECT count(*) FROM grant_revocations"),
         0
     );
     conn.execute_batch("DROP TRIGGER fail_delete").unwrap();
     assert!(store.revoke_grant("direct", "g").unwrap());
-    assert_eq!(scalar::<u64>(&conn, "SELECT count(*) FROM grants"), 0);
+    assert_eq!(scalar::<i64>(&conn, "SELECT count(*) FROM grants"), 0);
     assert_eq!(
-        scalar::<u64>(&conn, "SELECT count(*) FROM grant_revocations"),
+        scalar::<i64>(&conn, "SELECT count(*) FROM grant_revocations"),
         1
     );
     assert_eq!(
@@ -994,9 +989,9 @@ fn journal_import_reapplies_revocation() {
     write_revocation(&f, "g");
     let report = f.import();
     let conn = f.destination();
-    assert_eq!(scalar::<u64>(&conn, "SELECT count(*) FROM grants"), 0);
+    assert_eq!(scalar::<i64>(&conn, "SELECT count(*) FROM grants"), 0);
     assert_eq!(
-        scalar::<u64>(&conn, "SELECT count(*) FROM grant_revocations"),
+        scalar::<i64>(&conn, "SELECT count(*) FROM grant_revocations"),
         1
     );
     let grants = report.iter().find(|s| s.table == "grants").unwrap();
@@ -1022,7 +1017,7 @@ fn cross_directory_import_carries_source_and_destination_revocations() {
     let to = destination.join("store.db");
     import_store(&f.from, &to).unwrap();
     let conn = Connection::open(&to).unwrap();
-    assert_eq!(scalar::<u64>(&conn, "SELECT count(*) FROM grants"), 0);
+    assert_eq!(scalar::<i64>(&conn, "SELECT count(*) FROM grants"), 0);
     let entries = crate::grant_journal::read(&journal).unwrap();
     assert!(entries.iter().any(|entry| entry.grant_id == "g"));
     assert!(entries
@@ -1066,7 +1061,7 @@ fn journal_absent_grant_is_harmless() {
     write_revocation(&f, "missing");
     f.import();
     assert_eq!(
-        scalar::<u64>(&f.destination(), "SELECT count(*) FROM grants"),
+        scalar::<i64>(&f.destination(), "SELECT count(*) FROM grants"),
         1
     );
 }
@@ -1085,15 +1080,15 @@ fn journal_canonical_restore_reapplies_before_serving() {
     write_revocation(&f, "g");
     let store = crate::storage::PlexusStore::open(&descriptor(&f.from).unwrap()).unwrap();
     let conn = Connection::open(&f.from).unwrap();
-    assert_eq!(scalar::<u64>(&conn, "SELECT count(*) FROM grants"), 0);
+    assert_eq!(scalar::<i64>(&conn, "SELECT count(*) FROM grants"), 0);
     assert_eq!(
-        scalar::<u64>(&conn, "SELECT count(*) FROM grant_revocations"),
+        scalar::<i64>(&conn, "SELECT count(*) FROM grant_revocations"),
         1
     );
     drop(store);
     let reopened = crate::storage::PlexusStore::open(&descriptor(&f.from).unwrap()).unwrap();
     assert_eq!(
-        scalar::<u64>(&conn, "SELECT count(*) FROM grant_revocations"),
+        scalar::<i64>(&conn, "SELECT count(*) FROM grant_revocations"),
         1
     );
     drop(reopened);
@@ -1116,7 +1111,10 @@ fn journal_absent_or_empty_open_takes_no_write_fence() {
     for empty_file in [false, true] {
         let f = Fixture::new();
         f.mutate_source("CREATE TABLE cortexkit_fence (id INTEGER PRIMARY KEY CHECK (id = 0), epoch INTEGER NOT NULL); INSERT INTO cortexkit_fence VALUES (0, 98);");
-        std::fs::copy(&f.from, &f.to).unwrap();
+        Connection::open_with_flags(&f.from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .execute("VACUUM INTO ?1", [f.to.to_str().unwrap()])
+            .unwrap();
         assert!(!journal_path(&f).exists());
         if empty_file {
             std::fs::write(journal_path(&f), b"").unwrap();
@@ -1128,10 +1126,10 @@ fn journal_absent_or_empty_open_takes_no_write_fence() {
             .expect("opening without revocations must not take the write fence");
         let conn = f.destination();
         assert_eq!(
-            scalar::<u64>(&conn, "SELECT epoch FROM cortexkit_fence WHERE id=0"),
+            scalar::<i64>(&conn, "SELECT epoch FROM cortexkit_fence WHERE id=0"),
             98
         );
-        assert_eq!(scalar::<u64>(&conn, "SELECT count(*) FROM grants"), 1);
+        assert_eq!(scalar::<i64>(&conn, "SELECT count(*) FROM grants"), 1);
         assert_eq!(std::fs::read(journal_path(&f)).unwrap(), b"");
         drop(conn);
         drop(store);
@@ -1144,7 +1142,7 @@ fn journal_absent_or_empty_open_takes_no_write_fence() {
         drop(raw);
         let conn = f.destination();
         assert!(
-            scalar::<u64>(&conn, "SELECT epoch FROM cortexkit_fence WHERE id=0") > 98,
+            scalar::<i64>(&conn, "SELECT epoch FROM cortexkit_fence WHERE id=0") > 98,
             "a fenced write must move the copied epoch, or the check above proves nothing"
         );
     }

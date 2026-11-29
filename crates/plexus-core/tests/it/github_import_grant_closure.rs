@@ -3,7 +3,6 @@
 //! store, and each request runs the real facade and governance path against a
 //! recording transport.
 use crate::scope_support::{delegating_scope, LiveScopeReader};
-use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::credentials::ResolvedCredential;
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
@@ -142,14 +141,9 @@ fn poll_regrant_survives_restart_while_restored_issuance_stays_revoked() {
     } = fixture;
     drop(engine);
     drop(store);
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".into(),
-        storage_namespace: label.into(),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: scratch.path().to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor = plexus_core::storage::plexus_store_descriptor(
+        scratch.path().to_string_lossy().into_owned(),
+    );
     let store = PlexusStore::open(&descriptor).unwrap();
     assert!(store
         .list_grants("direct", "github-handle-app-fixture")
@@ -158,7 +152,8 @@ fn poll_regrant_survives_restart_while_restored_issuance_stays_revoked() {
         .any(|row| row.grant_id == new && row.revoked_at_ms.is_none()));
     assert_ne!(old, new, "a regrant must not reuse a journaled issuance id");
     drop(store);
-    std::fs::copy(&backup, scratch.path()).unwrap();
+    std::fs::remove_file(scratch.path()).unwrap();
+    std::fs::rename(&backup, scratch.path()).unwrap();
     let restored = PlexusStore::open(&descriptor).unwrap();
     assert!(restored
         .list_grants("direct", "github-handle-app-fixture")
@@ -198,14 +193,9 @@ fn a_second_single_use_import_refuses_without_duplicate_grants() {
 fn imported_with(label: &str, inventory: &Inventory, reader: &dyn InstallationReader) -> Imported {
     let scratch = plexus_core::test_scratch::Scratch::database(label);
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
-            module_id: "plexus".into(),
-            storage_namespace: label.into(),
-            isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: scratch.path().to_string_lossy().into_owned(),
-            },
-        })
+        PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+            scratch.path().to_string_lossy().into_owned(),
+        ))
         .unwrap(),
     );
     store

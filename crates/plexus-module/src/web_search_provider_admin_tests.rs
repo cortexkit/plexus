@@ -134,11 +134,7 @@ pub(super) fn rows(path: &Path, table: &str, filter: &str) -> Vec<Vec<(String, S
     let mut statement = db
         .prepare(&format!("SELECT * FROM {table} {filter}"))
         .unwrap();
-    let names: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let volatile = |name: &str| {
         name.ends_with("_ms")
             || matches!(

@@ -1,12 +1,10 @@
 //! Conformance runner: one ordered checklist, typed evidence per step.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use crate::artifact::Scratch;
-use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::{
     AppManifest, AuthorizationRequest, CatalogDenial, CatalogReconciler, CatalogRefreshPolicy,
     ConnectionDenial, CredentialSource, Denial, GovernanceEngine, GrantDenial, GrantInput,
@@ -146,7 +144,7 @@ pub fn run_fixture_with_options(
         }
     };
 
-    let (store_path, store) = open_store(&fixture.name)?;
+    let (store_path, store) = open_store()?;
     let store = Arc::new(store);
 
     // Choose the credential source and the reference that ticket redemption
@@ -1460,29 +1458,10 @@ fn grant_defaults(
     Ok(())
 }
 
-fn open_store(label: &str) -> Result<(Scratch, PlexusStore), String> {
-    // Unique path + namespace so parallel fixture tests do not contend on the
-    // storage writer lease (namespace is part of the lease key).
-    static RUN_SEQ: AtomicU64 = AtomicU64::new(0);
-    let unique = format!(
-        "{}-{}-{}-{}",
-        label,
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0),
-        RUN_SEQ.fetch_add(1, Ordering::Relaxed)
-    );
+fn open_store() -> Result<(Scratch, PlexusStore), String> {
     let path = Scratch::database().map_err(|error| format!("create store directory: {error}"))?;
-    let descriptor = StorageDescriptor {
-        module_id: "plexus".to_string(),
-        storage_namespace: format!("conformance-{unique}"),
-        isolation: Isolation::Module,
-        backend: StorageBackend::Sqlite {
-            path: path.to_string_lossy().into_owned(),
-        },
-    };
+    let descriptor =
+        plexus_core::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
     let store = PlexusStore::open(&descriptor).map_err(|error| format!("open store: {error}"))?;
     Ok((path, store))
 }
