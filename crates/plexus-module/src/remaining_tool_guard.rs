@@ -33,7 +33,7 @@ pub(super) fn early(frame: &Frame, reply: Value, enabled: bool) -> Value {
     let request: Value = serde_json::from_slice(&frame.body).unwrap_or(Value::Null);
     let tool = request.get("name").and_then(Value::as_str);
     if request.get("method").is_none() && covers(tool) {
-        guard(tool, reply.clone(), reply)
+        guard(tool, reply.clone(), reply, false)
     } else {
         reply
     }
@@ -50,7 +50,12 @@ pub(super) fn error_frame(body: Value) -> Value {
     body
 }
 
-pub(super) fn guard(tool: Option<&str>, facade: Value, rendered: Value) -> Value {
+pub(super) fn guard(
+    tool: Option<&str>,
+    facade: Value,
+    rendered: Value,
+    event_v1_has_v2: bool,
+) -> Value {
     // None of these tools advertises result_format. Route capabilities alone
     // cannot negotiate ToolResultV1, even though the legacy body has MCP fields.
     let format = EffectiveFormat::Legacy;
@@ -97,6 +102,11 @@ pub(super) fn guard(tool: Option<&str>, facade: Value, rendered: Value) -> Value
     let event_read = tool == Some(manifest::EVENTS_GET_TOOL)
         || (tool == Some(manifest::EVENTS_TOOL) && facade["result"]["body"].is_string());
     let mut fallback = completed_fallback();
+    if tool == Some(manifest::EVENTS_GET_TOOL) && event_v1_has_v2 && !format.fits(&facade) {
+        fallback["error"]["message"] = json!(
+            "The event's version 1 body is too large to return; read it with version 2 for the normalized envelope."
+        );
+    }
     if event_read {
         fallback = super::with_event_get_retryable(fallback);
     }

@@ -45,6 +45,7 @@ impl FlowRuntime {
             )
         })
         .unwrap()
+        .body
     }
 
     pub fn would_ask(&self, scope: &CallScope, request: &Value) -> Value {

@@ -742,6 +742,7 @@ pub(super) fn event_get_reply(
     principal_key: &str,
     route_scope: Option<&CallScope>,
     audience: Option<&flow_audience::Audience>,
+    event_v1_has_v2: &mut bool,
 ) -> Value {
     let is_basal_flow = principal_key == principal::BASAL_PRINCIPAL
         && route_scope.is_some_and(|scope| scope.flow_id.is_some());
@@ -852,6 +853,8 @@ pub(super) fn event_get_reply(
                     ),
                 )
             } else {
+                *event_v1_has_v2 =
+                    version == 1 && event.envelope_v2.is_some() && event.digest_v2.is_some();
                 json!({
                     "result": {
                         "body": body,

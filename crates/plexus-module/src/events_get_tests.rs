@@ -1892,13 +1892,15 @@ fn hostile_argument_agent_id_never_overrides_stamp() {
     {
         // Exercise the reader itself with hostile input. The public
         // events_get schema rejects this field before reaching the reader.
+        let mut event_v1_has_v2 = false;
         let reply = event_get_reply(&store,
                 json!({"event_key":issue_key, "event_name":"github_issue_changed", "agent_id":argument}).as_object().unwrap(),
-                "reserved:basal", Some(&basal_flow_scope(Some(stamp))), None);
+                "reserved:basal", Some(&basal_flow_scope(Some(stamp))), None, &mut event_v1_has_v2);
         if visible {
             assert!(reply.get("result").is_some(), "{reply}");
         } else {
             assert_eq!(reply["error"]["code"], "event_not_visible");
+            assert!(!event_v1_has_v2);
         }
     }
 }

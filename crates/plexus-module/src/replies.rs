@@ -249,7 +249,7 @@ pub(super) async fn send_tool_error(
     // results. Keep their old bytes while measuring their final legacy body.
     let reply = with_event_get_retryable(tool_error(code, message));
     let reply = if remaining_tool_guard::ENABLED {
-        remaining_tool_guard::guard(None, reply.clone(), reply)
+        remaining_tool_guard::guard(None, reply.clone(), reply, false)
     } else {
         reply
     };
@@ -356,8 +356,8 @@ pub(super) fn with_call_tool_result_with_repo(
 }
 
 /// Full envelopes remain JSON text for relays. Large events/catalog listings
-/// keep their full legacy result but summarize text and omit structuredContent.
-/// Other tools keep the MCP fields and legacy facade envelope they already serve.
+/// and `events_get` replies keep their full legacy result but summarize text
+/// and omit `structuredContent`.
 ///
 /// Model-facing callers, such as Broca routing a model's tool call here, read
 /// only `content[].text`, `structuredContent` and `isError`; relays that
@@ -365,8 +365,8 @@ pub(super) fn with_call_tool_result_with_repo(
 /// AFT's gh-shim relay, read `result`/`error`. Web search keeps these members
 /// for Prefrontal's relay until Core's reader is ready, then omits them only on
 /// negotiated routes; code search has no legacy-envelope consumer.
-/// A success adds `content`, `isError: false` and `structuredContent` (a copy
-/// of `result`, when it is a JSON object, as MCP requires). For web search the
+/// A success normally adds `content`, `isError: false` and `structuredContent`
+/// (a copy of `result`, when it is a JSON object, as MCP requires). For web search the
 /// text is a readable listing, and code search renders its parsed matches.
 /// For other tools the text is the WHOLE facade
 /// reply as JSON, not just `result`, because relays that predate these fields
@@ -411,35 +411,54 @@ pub(super) fn with_call_tool_result_for_route(
         };
         return search_content_result(tool, reply, code_search_repo, format);
     }
-    let listing = matches!(tool, Some(manifest::EVENTS_TOOL | manifest::CATALOG_TOOL))
-        && ["events", "actions", "apps"]
-            .into_iter()
-            .any(|key| reply["result"][key].is_array());
-    let bounded_listing = listing && !json_fits(&reply, 64 * 1024);
-    let text = if let Some(error) = reply.get("error") {
-        if error.get("detail").is_some() {
+    if let Some(error) = reply.get("error") {
+        let text = if error.get("detail").is_some() {
             pretty_json(&reply)
         } else {
             refusal_text(error)
-        }
-    } else if bounded_listing {
-        json!({"result":{"summary":"Listing is large; read result for full data or request an events page.",
-            "next_after":reply["result"]["next_after"]}}).to_string()
-    } else {
-        pretty_json(&reply)
-    };
-    let Some(fields) = reply.as_object_mut() else {
+        };
+        reply["content"] = text_content(text);
+        reply["isError"] = Value::Bool(true);
+        return reply;
+    }
+    let Some(result) = reply.get("result") else {
         return reply;
     };
-    if fields.contains_key("error") {
-        fields.insert("content".to_string(), text_content(text));
-        fields.insert("isError".to_string(), Value::Bool(true));
-    } else if let Some(result) = fields.get("result") {
-        let structured = (!bounded_listing && result.is_object()).then(|| result.clone());
-        fields.insert("content".to_string(), text_content(text));
-        fields.insert("isError".to_string(), Value::Bool(false));
+    let listing = matches!(tool, Some(manifest::EVENTS_TOOL | manifest::CATALOG_TOOL))
+        && ["events", "actions", "apps"]
+            .into_iter()
+            .any(|key| result[key].is_array());
+    let bounded_listing = listing && !json_fits(&reply, 64 * 1024);
+    if !bounded_listing {
+        let structured = result.is_object().then(|| result.clone());
+        reply["content"] = text_content(pretty_json(&reply));
         if let Some(structured) = structured {
-            fields.insert("structuredContent".to_string(), structured);
+            reply["structuredContent"] = structured;
+        }
+    }
+    reply["isError"] = Value::Bool(false);
+
+    // Measure the rendered event reply, including the escaped JSON in the text
+    // block. Keep the legacy result intact; the guard still checks the final size.
+    let event_get = tool == Some(manifest::EVENTS_GET_TOOL);
+    let bounded =
+        bounded_listing || (event_get && !reply_guard::EffectiveFormat::Legacy.fits(&reply));
+    if bounded {
+        let result = &reply["result"];
+        let summary = if event_get {
+            format!(
+                "Large event: event_key={}, event_name={}, body size={} bytes. The full body is in result.",
+                result["event_key"].as_str().unwrap_or_default(),
+                result["event_name"].as_str().unwrap_or_default(),
+                result["body"].as_str().map_or(0, str::len),
+            )
+        } else {
+            json!({"result":{"summary":"Listing is large; read result for full data or request an events page.",
+                "next_after":result["next_after"]}}).to_string()
+        };
+        if let Some(fields) = reply.as_object_mut() {
+            fields.insert("content".to_string(), text_content(summary));
+            fields.remove("structuredContent");
         }
     }
     reply

@@ -271,6 +271,7 @@ pub(crate) fn facade_tool_reply(
         route_bindings,
         crate::request_execution::RequestBudget::new(),
     )
+    .map(|reply| reply.body)
 }
 
 /// One health-probe pass over every principal the scheduler would probe.

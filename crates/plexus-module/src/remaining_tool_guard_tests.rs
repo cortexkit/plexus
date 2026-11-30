@@ -128,21 +128,40 @@ impl Fixture {
     }
 
     fn event(&self, large: bool) -> (String, String) {
+        let sample = if large {
+            "🦀\\\"".repeat(14_000)
+        } else {
+            "small".into()
+        };
+        self.event_with_sample(&sample)
+    }
+
+    fn event_with_sample(&self, sample: &str) -> (String, String) {
         let (key, _) = events_get_tests::seed_test_events(&self.path, &self.store);
-        let raw = format!(
-            "{{ \"sample\": \"{}\" }}\n",
-            if large {
-                "🦀\\\"".repeat(14_000)
-            } else {
-                "small".into()
-            }
-        );
+        let raw = format!("{{ \"sample\": \"{sample}\" }}\n");
         let digest = format!("{:x}", Sha256::digest(raw.as_bytes()));
-        assert_eq!(self.sql().execute(
-            "UPDATE event_outbox SET body_v1=?1,digest_v1=?2,envelope_v2=?1,digest_v2=?2 WHERE event_key=?3",
-            (&raw, &digest, &key),
-        ).unwrap(), 1);
+        assert_eq!(
+            self.sql()
+                .execute(
+                    "UPDATE event_outbox SET body_v1=?1,digest_v1=?2 WHERE event_key=?3",
+                    (&raw, &digest, &key),
+                )
+                .unwrap(),
+            1
+        );
         (key, raw)
+    }
+
+    fn remove_event_v2(&self, key: &str) {
+        assert_eq!(
+            self.sql()
+                .execute(
+                    "UPDATE event_outbox SET envelope_v2=NULL,digest_v2=NULL WHERE event_key=?1",
+                    [key],
+                )
+                .unwrap(),
+            1
+        );
     }
 
     async fn send(&self, request: Value, negotiated: bool, enabled: bool) -> Vec<u8> {
@@ -302,6 +321,100 @@ fn sample_case(tool: &str, large: bool) -> (Fixture, Value) {
     (fixture, request)
 }
 
+fn single_copy_event_case() -> (Fixture, Value, Value) {
+    let fixture = Fixture::new();
+    let (key, body) = fixture.event_with_sample(&"🦀\\\"".repeat(4_166));
+    let name = "github_issue_changed";
+    let request = call(
+        manifest::EVENTS_GET_TOOL,
+        json!({"event_key":key,"event_name":name,"version":1}),
+    );
+    let result = json!({
+        "digest": format!("{:x}", Sha256::digest(body.as_bytes())),
+        "body": body,
+        "event_key": key,
+        "event_name": name,
+        "published_at": null,
+        "repo": "owner/repo",
+    });
+    (fixture, request, result)
+}
+
+#[tokio::test]
+async fn events_get_keeps_a_large_v1_body_as_one_copy() {
+    let (fixture, request, expected) = single_copy_event_case();
+    for negotiated in [false, true] {
+        let bytes = fixture.send(request.clone(), negotiated, true).await;
+        let reply = parsed(&bytes);
+        assert_eq!(reply["isError"], false, "error: {}", reply["error"]);
+        assert!(bytes.len() <= 65_536);
+        assert_eq!(reply["result"], expected);
+        assert!(reply.get("structuredContent").is_none());
+        let content = reply["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["type"], "text");
+        let text = content[0]["text"].as_str().unwrap();
+        let size = expected["body"].as_str().unwrap().len();
+        assert!(text.len() < 512, "event summary must be short");
+        for expected_text in [
+            expected["event_key"].as_str().unwrap(),
+            expected["event_name"].as_str().unwrap(),
+            &format!("{size} bytes"),
+            "full body is in result",
+        ] {
+            assert!(
+                text.contains(expected_text),
+                "missing {expected_text:?}: {text}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn oversized_events_get_v1_points_to_v2_only_when_stored() {
+    let (fixture, default) = sample_case(manifest::EVENTS_GET_TOOL, true);
+    let mut explicit = default.clone();
+    explicit["arguments"]["version"] = json!(1);
+    let mut v2 = default.clone();
+    v2["arguments"]["version"] = json!(2);
+    let v2_reply = parsed(&fixture.send(v2, false, true).await);
+    assert_eq!(
+        v2_reply["isError"], false,
+        "expected a readable v2 envelope"
+    );
+
+    let refusal = |message| {
+        json!({
+            "content": [{"type": "text", "text": format!("response_too_large: {message}")}],
+            "error": {
+                "code": "response_too_large",
+                "message": message,
+                "output_discarded": true,
+                "retryable": false,
+                "transmission": "completed",
+            },
+            "isError": true,
+        })
+    };
+    let hint = refusal(
+        "The event's version 1 body is too large to return; read it with version 2 for the normalized envelope.",
+    );
+    for request in [&default, &explicit] {
+        assert_eq!(
+            parsed(&fixture.send(request.clone(), false, true).await),
+            hint
+        );
+    }
+
+    fixture.remove_event_v2(default["arguments"]["event_key"].as_str().unwrap());
+    let generic = refusal(
+        "The operation completed, but its output was too large to return and was discarded.",
+    );
+    for request in [default, explicit] {
+        assert_eq!(parsed(&fixture.send(request, false, true).await), generic);
+    }
+}
+
 #[tokio::test]
 async fn handler_reply_fixtures_match_bytes() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reply-too-large-v1");
@@ -326,6 +439,10 @@ async fn handler_reply_fixtures_match_bytes() {
                     "{tool}: {reply}"
                 );
                 if large {
+                    if *tool == manifest::EVENTS_GET_TOOL {
+                        let result_only = json!({"result": parsed(&disabled)["result"]});
+                        assert!(!reply_guard::EffectiveFormat::Legacy.fits(&result_only));
+                    }
                     assert!(
                         !reply_guard::EffectiveFormat::Legacy.fits(&parsed(&disabled)),
                         "{tool}: fixture must overflow without the guard"
@@ -355,6 +472,26 @@ async fn handler_reply_fixtures_match_bytes() {
             }
         }
     }
+    let (fixture, request, _) = single_copy_event_case();
+    samples.insert(
+        "events_get-single-copy-legacy.json".into(),
+        fixture.send(request, false, true).await,
+    );
+    let (fixture, mut request) = sample_case(manifest::EVENTS_GET_TOOL, true);
+    request["arguments"]["version"] = json!(1);
+    samples.insert(
+        "events_get-oversized-v1-explicit-legacy.json".into(),
+        fixture.send(request.clone(), false, true).await,
+    );
+    request["arguments"]
+        .as_object_mut()
+        .unwrap()
+        .remove("version");
+    fixture.remove_event_v2(request["arguments"]["event_key"].as_str().unwrap());
+    samples.insert(
+        "events_get-oversized-no-v2-legacy.json".into(),
+        fixture.send(request, false, true).await,
+    );
     let mut sums = String::new();
     for (name, bytes) in samples {
         sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
@@ -387,6 +524,13 @@ async fn stored_event_bodies_are_never_modified_by_the_guard() {
     for version in [1, 2] {
         let fixture = Fixture::new();
         let (key, raw) = fixture.event(true);
+        fixture
+            .sql()
+            .execute(
+                "UPDATE event_outbox SET envelope_v2=body_v1, digest_v2=digest_v1 WHERE event_key=?1",
+                [&key],
+            )
+            .unwrap();
         let stored = || {
             fixture.sql().query_row(
             "SELECT body_v1,digest_v1,envelope_v2,digest_v2 FROM event_outbox WHERE event_key=?1", [&key],
@@ -405,6 +549,12 @@ async fn stored_event_bodies_are_never_modified_by_the_guard() {
             let guarded = parsed(&fixture.send(call(tool, args), true, true).await);
             assert_eq!(guarded["error"]["code"], "response_too_large");
             assert_eq!(guarded["error"]["retryable"], false);
+            if version == 2 || tool == manifest::EVENTS_TOOL {
+                assert_eq!(
+                    guarded["error"]["message"],
+                    "The operation completed, but its output was too large to return and was discarded."
+                );
+            }
             assert!(reply_guard::EffectiveFormat::Legacy.fits(&guarded));
         }
         assert_eq!(stored(), before, "neither body nor digest may change");
@@ -472,7 +622,7 @@ fn refusal_detail_and_pending_identity_are_not_completed_output() {
             None,
             false,
         );
-        remaining_tool_guard::guard(Some(manifest::INVOKE_TOOL), facade, rendered)
+        remaining_tool_guard::guard(Some(manifest::INVOKE_TOOL), facade, rendered, false)
     };
     let refusal = guard(json!({"error": {
         "code":"permission_denied", "retryable":false, "retry_after_ms":17,
@@ -512,7 +662,8 @@ fn dispatch_states_and_execution_evidence_survive_discarded_output() {
             None,
             false,
         );
-        let guarded = remaining_tool_guard::guard(Some(manifest::INVOKE_TOOL), facade, rendered);
+        let guarded =
+            remaining_tool_guard::guard(Some(manifest::INVOKE_TOOL), facade, rendered, false);
         assert_eq!(guarded["result"]["transmission"], transmission);
         assert_eq!(guarded["result"]["reservation_id"], "reservation-sample");
         assert_eq!(guarded["result"]["retryability"], "terminal");

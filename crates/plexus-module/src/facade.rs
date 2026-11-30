@@ -14,22 +14,40 @@ use super::*;
 // consent card), and with no owning flow on the audit row.
 pub(super) const ADMITTED_FLOW_CARRIERS: &[&str] = &[principal::BASAL_PRINCIPAL];
 
+pub(super) struct FacadeReply {
+    pub(super) body: Value,
+    // The size guard can suggest the version 2 event envelope without adding
+    // metadata to a success reply.
+    pub(super) event_v1_has_v2: bool,
+}
+
 /// Serve one facade tool call (a `{name, arguments}` request naming one of
 /// the tools in `manifest`, as opposed to a `{method, params}` management
 /// request) and return its reply body,
-/// `{"result": ...}` or `{"error": ...}`. The caller sends it, adding the MCP
-/// `CallToolResult` fields in one place, so every early refusal below returns
-/// its body rather than sending a frame of its own.
+/// `{"result": ...}` or `{"error": ...}`, with any internal reply metadata.
+/// The caller adds the MCP `CallToolResult` fields and sends the body, so every
+/// early refusal below returns its body rather than sending its own frame.
 pub(super) fn facade_tool_reply_with_budget(
     frame: &Frame,
     object: &serde_json::Map<String, Value>,
     state: &Arc<ModuleState>,
     route_bindings: &Arc<RouteBindings>,
     budget: Arc<request_execution::RequestBudget>,
-) -> Result<Value, ModuleError> {
-    let reply = facade_tool_reply_inner(frame, object, state, route_bindings, budget)?;
+) -> Result<FacadeReply, ModuleError> {
+    let mut event_v1_has_v2 = false;
+    let reply = facade_tool_reply_inner(
+        frame,
+        object,
+        state,
+        route_bindings,
+        budget,
+        &mut event_v1_has_v2,
+    )?;
     if federated::is_admission_refusal(&reply) {
-        return Ok(reply);
+        return Ok(FacadeReply {
+            body: reply,
+            event_v1_has_v2,
+        });
     }
     let reply = if is_event_get_call(object) {
         with_event_get_retryable(reply)
@@ -69,7 +87,10 @@ pub(super) fn facade_tool_reply_with_budget(
             log_tool_provider_refusal(frame, object, route_bindings, name, error)?;
         }
     }
-    Ok(reply)
+    Ok(FacadeReply {
+        body: reply,
+        event_v1_has_v2,
+    })
 }
 
 pub(super) fn federated_invoke_reply(mut reply: Value) -> Value {
@@ -134,6 +155,7 @@ fn facade_tool_reply_inner(
     state: &Arc<ModuleState>,
     route_bindings: &Arc<RouteBindings>,
     budget: Arc<request_execution::RequestBudget>,
+    event_v1_has_v2: &mut bool,
 ) -> Result<Value, ModuleError> {
     let held_deadline = budget.deadline;
     let channel = frame.header.channel;
@@ -979,6 +1001,7 @@ fn facade_tool_reply_inner(
             &principal_key,
             route_scope.as_ref(),
             audience.as_ref(),
+            event_v1_has_v2,
         ),
         (manifest::EVENTS_TOOL, Some("resume")) => return facade_events_resume(&call),
         (manifest::EVENTS_TOOL, Some("list")) => return facade_events_list(&call),

@@ -415,7 +415,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         // shape; this method is not a tool invocation.
         let reply = blocking_section(|| {
             facade_tool_reply_with_budget(&frame, object, state, route_bindings, budget)
-        })?;
+        })?
+        .body;
         let reply = if federated::is_admission_refusal(&reply) {
             reply
         } else {
@@ -486,9 +487,10 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         .await;
     }
     let tool = object.get("name").and_then(Value::as_str);
-    let reply = blocking_section(|| {
+    let facade_reply = blocking_section(|| {
         facade_tool_reply_with_budget(&frame, object, state, route_bindings, budget)
     })?;
+    let reply = facade_reply.body;
     if federated::is_admission_refusal(&reply) {
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
             .await;
@@ -584,7 +586,9 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         reply["structuredContent"] = error;
     }
     let reply = match guarded_facade {
-        Some(facade) => remaining_tool_guard::guard(tool, facade, reply),
+        Some(facade) => {
+            remaining_tool_guard::guard(tool, facade, reply, facade_reply.event_v1_has_v2)
+        }
         None => reply,
     };
     send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply).await
