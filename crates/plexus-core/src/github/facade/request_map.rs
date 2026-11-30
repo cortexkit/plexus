@@ -407,7 +407,7 @@ pub fn map(
         let parsed = number
             .as_u64()
             .or_else(|| number.as_str().and_then(|s| s.parse().ok()))
-            .ok_or("request_kind_unmapped")?;
+            .ok_or("request_field_forbidden{field: number}")?;
         // The review endpoint addresses the pull request as pull_number.
         let field = if matches!(
             kind,
@@ -429,7 +429,7 @@ pub fn map(
         let parsed = id
             .as_u64()
             .or_else(|| id.as_str().and_then(|s| s.parse().ok()))
-            .ok_or("request_kind_unmapped")?;
+            .ok_or("request_field_forbidden{field: comment_id}")?;
         body.insert("comment_id".into(), Value::from(parsed));
     }
     if let Some(id) = request.pointer("/target/thread_id") {

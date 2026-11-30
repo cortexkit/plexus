@@ -199,9 +199,14 @@ the speech kinds (comments, review, reaction, issue create and edit,
 close/reopen) or for `pr create`'s body: `map` has no closed field list for
 them and copies only each kind's declared fields towards GitHub
 (`resolver::RequestKind::body_fields`), so an unknown field there is dropped,
-not refused. And a target number that is not a number refuses as
-`request_kind_unmapped` on the speech and `pr ready` kinds, but as
-`request_field_forbidden{field: number}` on the closed nested kinds.
+not refused. And a number (top-level or `target.number`) that is not a non-negative
+integer or a string of ASCII digits refuses as
+`request_field_forbidden{field: number}` on every kind, as does a
+non-numeric `target.comment_id` with
+`request_field_forbidden{field: comment_id}`. A digit string with leading
+zeros parses exactly as its numeric value (so `"007"` is 7), and `"0"`
+parses at this gate; the closed-shape kinds additionally require a positive
+identifier and refuse zero there.
 
 What `map` does not decide is not here: the facade looks up the binding for
 `repository` before calling `map`, so an unbound repository refuses earlier
