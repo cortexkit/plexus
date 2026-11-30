@@ -22,7 +22,8 @@ that invoking the guard never dispatches a second vendor request.
 25 KB stored v1 body that would overflow if included in `result`, the text
 block, and `structuredContent`. The complete body is in `result`, the text
 identifies the event and its body size, and `structuredContent` is omitted.
-Both route types use the same size rule.
+A route that negotiated `tool-result/v1` and a legacy route use the same size
+rule.
 
 Oversized witnesses:
 
@@ -33,7 +34,7 @@ Oversized witnesses:
 | `requests` | Request list with a large stored `args_snapshot` | Same completed error |
 | `events` | `op:get` of an exact immutable stored body | Completed error, `retryable:false`, as `events_get`. `op:list` cuts event rows by the final rendered byte budget, preserving `next_after`; oversized metadata receives the completed error |
 | `invoke` | Completed mock vendor output | Keep dispatch envelope; replace only `result.response` with a nested error |
-| `events_get` | Exact immutable stored version-1 body that cannot fit in `result` alone | Completed error, `retryable:false`; suggests version 2 if the envelope is stored |
+| `events_get` | Exact immutable stored version-1 body that cannot fit in `result` alone | Completed error, `retryable:false`; the message suggests reading version 2 when plexus has stored that event's version 2 envelope (the small normalized summary `events_get` returns for `version: 2`) |
 | `tool.withdraw` | Oversized malformed-preset refusal before withdrawal | Preserve `invalid_request` and `field`; bound the preset echo |
 
 The new completed error is
@@ -46,7 +47,8 @@ reconciliation remain execution evidence. Its message explicitly forbids replay.
 
 `events_get-oversized-v1-explicit-legacy.json` pins the same version-2 hint as
 the default version-1 request. `events_get-oversized-no-v2-legacy.json` pins
-the generic completed error for an older row without the normalized envelope.
+the generic completed error for an older event that has no stored version 2
+envelope, so there is nothing smaller to suggest.
 
 Oversized refusals retain their own error code, retry hints and other operational
 members. Caller-controlled string echoes are bounded with `refusal_echo`. If
