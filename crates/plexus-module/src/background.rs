@@ -274,6 +274,7 @@ pub(super) fn spawn_trigger_scheduler_every(
         // reads less than the interval, as it can shortly after boot.
         let mut last_sweep: Option<std::time::Instant> = None;
         let mut last_health_probe: Option<std::time::Instant> = None;
+        let mut poll_diagnostics = PollPassDiagnostics::default();
         loop {
             tokio::select! {
                 biased;
@@ -332,68 +333,8 @@ pub(super) fn spawn_trigger_scheduler_every(
                         let report = scheduler.run_pass_report(&principals, now);
                         state.health.stamp_scheduler_selection_failures(report.selection_failures);
                         let (attempted, completed) = report.poll_counts();
-                        let outcomes = report.outcomes;
                         let elapsed_ms = started.elapsed().as_millis() as u64;
-                        // NAME THE UNCOMPLETED OUTCOMES, because the counters
-                        // cannot.
-                        //
-                        // `schedulerPollsAttempted` and `schedulerPollsCompleted`
-                        // are deliberately unclassified -- the useful reading of
-                        // a healthy poller needs no judgement about why. But a
-                        // persistent gap between them then has no explanation
-                        // anywhere: twice now a restart has left a frozen
-                        // shortfall (20, then 59) with every subscription active
-                        // and zero vendor failures, and neither the gauges nor
-                        // the store could say what the difference was.
-                        //
-                        // Logged per pass rather than counted per variant, so
-                        // the numbers stay judgement-free and the DIAGNOSIS
-                        // lives in the log where an operator reads it. Silent
-                        // when every poll completes, which is the normal case,
-                        // so this costs nothing on a healthy module.
-                        if completed < attempted {
-                            let mut reasons: Vec<String> = outcomes
-                                .iter()
-                                .filter(|outcome| {
-                                    !matches!(outcome.cycle, PollCycle::Completed { .. } | PollCycle::Deferred { .. })
-                                })
-                                .map(|outcome| {
-                                    let cause = match &outcome.cycle {
-                                         PollCycle::Completed { .. } | PollCycle::Deferred { .. } => unreachable!("filtered outcomes"),
-                                        PollCycle::VendorFailed { code } => {
-                                            format!("vendor_failed:{code}")
-                                        }
-                                        PollCycle::Inconclusive { code } => {
-                                            format!("inconclusive:{code}")
-                                        }
-                                        PollCycle::Suspended { reason } => {
-                                            format!("suspended:{reason}")
-                                        }
-                                        PollCycle::NotEligible { reason } => {
-                                            format!("not_eligible:{reason}")
-                                        }
-                                        PollCycle::StoreFailed { reason } => {
-                                            format!("store_failed:{reason}")
-                                        }
-                                    };
-                                    format!("{}={}", outcome.subscription_id, cause)
-                                })
-                                .collect();
-                            // Bounded: a pass over every subscription could
-                            // otherwise write one enormous line into a shared
-                            // fleet log. The count is reported in full even when
-                            // the list is truncated, so the number is never a
-                            // sample.
-                            let total = reasons.len();
-                            reasons.truncate(8);
-                            eprintln!(warn scheduler:
-                                "scheduler pass: {} of {} polls did not complete: {}{}",
-                                total,
-                                attempted,
-                                reasons.join(" "),
-                                if total > 8 { " ..." } else { "" }
-                            );
-                        }
+                        poll_diagnostics.log(attempted, completed, &report.outcomes);
                         // Re-read after the pass because it may have suspended the
                         // final active subscription. Reporting the pre-pass count
                         // would briefly turn a deliberate circuit-breaker state into
@@ -446,6 +387,56 @@ pub(super) fn spawn_trigger_scheduler_every(
             }
         }
     })
+}
+
+#[derive(Default)]
+struct PollPassDiagnostics {
+    all_failed_causes: std::collections::BTreeSet<String>,
+}
+
+impl PollPassDiagnostics {
+    fn log(&mut self, attempted: u64, completed: u64, outcomes: &[plexus_core::PassOutcome]) {
+        if completed > 0 {
+            self.all_failed_causes.clear();
+        }
+        if completed == attempted {
+            return;
+        }
+
+        // The counters do not say why polls were incomplete. Keep the reasons
+        // in the log, but compare causes independently of which subscriptions
+        // are due on each pass. An idle pass does not prove recovery.
+        let mut causes = std::collections::BTreeSet::new();
+        let mut examples = Vec::new();
+        for outcome in outcomes {
+            let cause = match &outcome.cycle {
+                PollCycle::Completed { .. } | PollCycle::Deferred { .. } => continue,
+                PollCycle::VendorFailed { code } => format!("vendor_failed:{code}"),
+                PollCycle::Inconclusive { code } => format!("inconclusive:{code}"),
+                PollCycle::Suspended { reason } => format!("suspended:{reason}"),
+                PollCycle::NotEligible { reason } => format!("not_eligible:{reason}"),
+                PollCycle::StoreFailed { reason } => format!("store_failed:{reason}"),
+            };
+            if examples.len() < 8 {
+                examples.push(format!("{}={cause}", outcome.subscription_id));
+            }
+            if completed == 0 {
+                causes.insert(cause);
+            }
+        }
+        let repeated = completed == 0 && causes == self.all_failed_causes;
+        if completed == 0 {
+            self.all_failed_causes = causes;
+        }
+        let total = attempted - completed;
+        let details = examples.join(" ");
+        let suffix = if total > 8 { " ..." } else { "" };
+        if repeated {
+            plexus_core::diag!(debug scheduler: "scheduler pass: {total} of {attempted} polls did not complete: {details}{suffix}");
+        } else {
+            plexus_core::diag!(warn scheduler: "scheduler pass: {total} of {attempted} polls did not complete: {details}{suffix}");
+        }
+    }
 }
 
 /// Build the last observed health report without doing store or vendor IO.
@@ -652,16 +643,16 @@ pub(super) fn run_health_probes_for(
             if summary.status == "degraded" {
                 degraded += 1;
             }
-            if let Err(error) = state.runtime.reconciler.health_probe_connection(
+            let result = state.runtime.reconciler.health_probe_connection(
                 principal,
                 &summary.connection_id,
                 state.runtime.credential_source().as_ref(),
-            ) {
-                eprintln!(warn health:
-                    "health probe failed for principal {principal}, connection {}: {error}",
-                    summary.connection_id
-                );
-            }
+            );
+            state.health.log_connection_probe(
+                principal,
+                &summary.connection_id,
+                result.map(|_| ()),
+            );
         }
     }
     // Counted BEFORE probing, from the rows as they stood, so the numbers
@@ -695,4 +686,68 @@ pub(super) fn health_probe_principals(state: &ModuleState) -> Vec<String> {
         ),
     }
     principals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cortexkit_log::ParsedLevel::{Debug, Warn};
+
+    #[test]
+    fn all_failed_poll_passes_warn_on_new_reasons_or_after_completion() {
+        const TEST: &str =
+            "background::tests::all_failed_poll_passes_warn_on_new_reasons_or_after_completion";
+        if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_some() {
+            crate::test_logging::init_child_at("debug");
+            let failed = |id: &str, code: &str| plexus_core::PassOutcome {
+                principal: "direct".into(),
+                subscription_id: id.into(),
+                cycle: PollCycle::Inconclusive { code: code.into() },
+            };
+            let mut diagnostics = PollPassDiagnostics::default();
+            diagnostics.log(1, 0, &[failed("one", "transport_transient")]);
+            diagnostics.log(0, 0, &[]);
+            diagnostics.log(
+                2,
+                0,
+                &[
+                    failed("two", "transport_transient"),
+                    failed("three", "transport_transient"),
+                ],
+            );
+            diagnostics.log(1, 0, &[failed("one", "http_request_failed")]);
+            diagnostics.log(
+                2,
+                1,
+                &[
+                    failed("one", "http_request_failed"),
+                    plexus_core::PassOutcome {
+                        principal: "direct".into(),
+                        subscription_id: "two".into(),
+                        cycle: PollCycle::Completed {
+                            inserted: 0,
+                            duplicates: 0,
+                        },
+                    },
+                ],
+            );
+            diagnostics.log(1, 0, &[failed("one", "http_request_failed")]);
+            return;
+        }
+        let output = crate::bounded::child_test_output(
+            TEST,
+            &[("PLEXUS_LOG_STDERR_CHILD", "1")],
+            std::time::Duration::from_secs(30),
+            "scheduler outage diagnostic child",
+        );
+        crate::test_support::assert_exactly_one_test_passed(TEST, &output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let levels: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("polls did not complete:"))
+            .map(|line| cortexkit_log::parse_line(line).unwrap().level)
+            .collect();
+        assert_eq!(levels, [Warn, Debug, Warn, Warn, Warn], "{stderr}");
+        assert!(stderr.contains("2 of 2 polls did not complete: two=inconclusive:transport_transient three=inconclusive:transport_transient"), "{stderr}");
+    }
 }

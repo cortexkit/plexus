@@ -7,8 +7,10 @@
 //! dropping the blocking client's runtime on an async worker panics and kills
 //! the module mid-request.
 
+use std::collections::HashMap;
+use std::fmt;
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
@@ -203,6 +205,141 @@ pub(crate) fn classify_reqwest_error(error: &reqwest::Error) -> HttpAttemptFailu
         HttpAttemptFailure::Upgrade
     } else {
         HttpAttemptFailure::Unknown
+    }
+}
+
+/// Operator-log state shared by the daemon's ordinary HTTP vendor transports.
+#[derive(Clone, Default)]
+pub struct VendorConnectDiagnostics(Arc<Mutex<ConnectOutages>>);
+
+#[derive(Clone, Copy)]
+pub(crate) enum ConnectTarget<'a> {
+    PublicEndpoint(&'a str),
+    PrivateConnection(&'a str),
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+enum ConnectKey {
+    Host(String),
+    Connection(String),
+}
+
+impl ConnectTarget<'_> {
+    fn key(self) -> Option<ConnectKey> {
+        Some(match self {
+            Self::PublicEndpoint(endpoint) => {
+                // Only the host, never userinfo, ports, paths or query values.
+                ConnectKey::Host(reqwest::Url::parse(endpoint).ok()?.host_str()?.to_owned())
+            }
+            Self::PrivateConnection(id) => ConnectKey::Connection(id.to_owned()),
+        })
+    }
+}
+
+impl fmt::Display for ConnectKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Host(host) => write!(f, "host {host}"),
+            Self::Connection(id) => write!(f, "connection {id}"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ConnectOutages {
+    active: HashMap<ConnectKey, ConnectOutage>,
+    last_summary: Option<Instant>,
+}
+
+struct ConnectOutage {
+    failed: u64,
+    started: Instant,
+    started_ms: i64,
+}
+
+impl VendorConnectDiagnostics {
+    pub(crate) fn request_failed(
+        &self,
+        target: ConnectTarget<'_>,
+        is_connect: bool,
+        failure: HttpAttemptFailure,
+        now: Instant,
+        message: fmt::Arguments<'_>,
+    ) {
+        // Use the HTTP stack's connect flag for logging only. A connect timeout
+        // also sets the timeout flag; its transmission classification stays Timeout.
+        let Some(key) = is_connect.then(|| target.key()).flatten() else {
+            crate::diag!(warn transport: "{message}");
+            return;
+        };
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let outage = state
+            .active
+            .entry(key.clone())
+            .or_insert_with(|| ConnectOutage {
+                failed: 0,
+                started: now,
+                started_ms: crate::storage::now_ms(),
+            });
+        let first = outage.failed == 0;
+        outage.failed = outage.failed.saturating_add(1);
+        let class = if failure == HttpAttemptFailure::Timeout {
+            ", connect timeout"
+        } else {
+            ""
+        };
+        if first {
+            crate::diag!(warn transport: "{message} ({key}{class})");
+        } else {
+            crate::diag!(debug transport: "{message} ({key}{class})");
+        }
+        let last = state.last_summary.get_or_insert(now);
+        if now.saturating_duration_since(*last) >= Duration::from_secs(10 * 60) {
+            *last = now;
+            state.warn_summary();
+        }
+    }
+
+    pub(crate) fn answered(&self, target: ConnectTarget<'_>) {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if state.active.is_empty() {
+            return;
+        }
+        if let Some(key) = target.key() {
+            if let Some(outage) = state.active.remove(&key) {
+                let failed = outage.failed;
+                crate::diag!(info transport: "{key} reachable again after {failed} failed connects");
+            }
+        }
+        if state.active.is_empty() {
+            state.last_summary = None;
+        }
+    }
+}
+
+impl ConnectOutages {
+    fn warn_summary(&self) {
+        let Some(oldest) = self.active.values().min_by_key(|outage| outage.started) else {
+            return;
+        };
+        let failed = self
+            .active
+            .values()
+            .map(|outage| outage.failed)
+            .fold(0_u64, u64::saturating_add);
+        let hosts = self
+            .active
+            .keys()
+            .filter(|key| matches!(key, ConnectKey::Host(_)))
+            .count();
+        let private = self.active.len() - hosts;
+        let minutes = oldest.started_ms.div_euclid(60_000).rem_euclid(24 * 60);
+        let (hh, mm) = (minutes / 60, minutes % 60);
+        if private == 0 {
+            crate::diag!(warn transport: "still unreachable: {failed} failed connects across {hosts} hosts since {hh:02}:{mm:02}Z");
+        } else {
+            crate::diag!(warn transport: "still unreachable: {failed} failed connects across {hosts} hosts and {private} private connections since {hh:02}:{mm:02}Z");
+        }
     }
 }
 

@@ -272,6 +272,7 @@ pub use governance::{
     Reservation, ResourceDenial, Severity, SeverityDenial, TransportOutcome,
     AUTHORITY_EVENTS_CONSUME, AUTHORITY_INVOKE, AUTHORITY_POLL, OUTCOME_REPORT_ATTEMPTS,
 };
+pub use http_support::VendorConnectDiagnostics;
 pub use jcs::{jcs_sha256, JcsError};
 pub use manifest::{
     ingest_value, ActionBaseline, AppManifest, CursorKind, HttpMethod, HttpOperation,

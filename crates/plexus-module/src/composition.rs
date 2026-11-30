@@ -132,9 +132,17 @@ impl ModuleRuntime {
             connection_file,
         ));
         let leg_gate = connector_home.vendor_gate();
-        let mcp_transport =
-            Arc::new(McpRemoteTransport::default().with_vendor_leg_gate(leg_gate.clone()));
-        let rest_transport = Arc::new(RestTransport::default().with_vendor_leg_gate(leg_gate));
+        let connect_diagnostics = plexus_core::VendorConnectDiagnostics::default();
+        let mcp_transport = Arc::new(
+            McpRemoteTransport::default()
+                .with_vendor_leg_gate(leg_gate.clone())
+                .with_connect_diagnostics(connect_diagnostics.clone()),
+        );
+        let rest_transport = Arc::new(
+            RestTransport::default()
+                .with_vendor_leg_gate(leg_gate)
+                .with_connect_diagnostics(connect_diagnostics),
+        );
         let (credentials, vault_peer) = production_credential_source(connection_file);
         let agent_registry = production_agent_registry(connection_file);
         let github_handle_credentials = production_handle_credential_provider(connection_file);

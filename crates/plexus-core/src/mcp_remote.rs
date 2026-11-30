@@ -21,9 +21,9 @@ use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
     read_body_bounded, redact_value, redacted_endpoint, redirect_location_for_log,
     reqwest_error_cause, response_throttle, throttle_deadline, throttle_gate, throttle_refusal,
-    with_request_deadline, BodyReadFailure, HttpAttemptFailure, ThrottleGate, TransportClock,
-    DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT,
-    MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
+    with_request_deadline, BodyReadFailure, ConnectTarget, HttpAttemptFailure, ThrottleGate,
+    TransportClock, VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
 };
 use crate::manifest::CredentialBinding;
 #[cfg(test)]
@@ -397,6 +397,7 @@ pub struct McpRemoteTransport {
     /// [`TransportClock`].
     clock: TransportClock,
     leg_gate: crate::transport::VendorLegGate,
+    connect_diagnostics: VendorConnectDiagnostics,
     #[cfg(test)]
     lookup_pause: Arc<Mutex<Option<LookupPause>>>,
 }
@@ -418,6 +419,7 @@ impl McpRemoteTransport {
             panic_recoveries: Arc::new(AtomicU64::new(0)),
             clock: TransportClock::real(),
             leg_gate: Default::default(),
+            connect_diagnostics: VendorConnectDiagnostics::default(),
             #[cfg(test)]
             lookup_pause: Arc::new(Mutex::new(None)),
         }
@@ -425,6 +427,11 @@ impl McpRemoteTransport {
 
     pub fn with_vendor_leg_gate(mut self, gate: crate::transport::VendorLegGate) -> Self {
         self.leg_gate = gate;
+        self
+    }
+
+    pub fn with_connect_diagnostics(mut self, diagnostics: VendorConnectDiagnostics) -> Self {
+        self.connect_diagnostics = diagnostics;
         self
     }
 
@@ -854,15 +861,13 @@ impl McpRemoteTransport {
             AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
         })?;
         let deadline = leg.deadline(deadline);
-        let response = with_request_deadline(builder, deadline)
-            .send()
-            .map_err(AttemptError::Request)?;
+        let response = self.send_leg(builder, deadline, &config.endpoint)?;
         let responder = SseResponder {
             client: &state.client,
             endpoint: &config.endpoint,
             headers,
             deadline,
-            gate: &self.leg_gate,
+            transport: self,
         };
         let signals = if body.get("method").and_then(Value::as_str) == Some("tools/call") {
             body.pointer("/params/name")
@@ -907,9 +912,11 @@ impl McpRemoteTransport {
         let leg = self.leg_gate.enter().map_err(|message| {
             AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
         })?;
-        let response = with_request_deadline(notification_builder, leg.deadline(deadline))
-            .send()
-            .map_err(AttemptError::Request)?;
+        let response = self.send_leg(
+            notification_builder,
+            leg.deadline(deadline),
+            &config.endpoint,
+        )?;
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
             return Ok(None);
@@ -917,6 +924,36 @@ impl McpRemoteTransport {
         let mut reply = decode_response(response, None, None, &[])?;
         reply.sent_session = state.session_id.is_some();
         Ok(Some(reply))
+    }
+
+    fn send_leg(
+        &self,
+        builder: reqwest::blocking::RequestBuilder,
+        deadline: Instant,
+        endpoint: &str,
+    ) -> Result<Response, AttemptError> {
+        let target = ConnectTarget::PublicEndpoint(endpoint);
+        match with_request_deadline(builder, deadline).send() {
+            Ok(response) => {
+                // Even an HTTP refusal proves the host answered. Don't wait
+                // until body decoding or JSON-RPC classification succeeds.
+                self.connect_diagnostics.answered(target);
+                Ok(response)
+            }
+            Err(error) => {
+                let failure = classify_reqwest_error(&error);
+                let is_connect = error.is_connect();
+                let cause = reqwest_error_cause(error);
+                self.connect_diagnostics.request_failed(
+                    target,
+                    is_connect,
+                    failure,
+                    self.clock.now(),
+                    format_args!("MCP HTTP transport failed: {failure:?}: {cause}"),
+                );
+                Err(AttemptError::Http(failure))
+            }
+        }
     }
 }
 
@@ -1220,9 +1257,7 @@ struct HttpReply {
 }
 
 enum AttemptError {
-    Request(reqwest::Error),
-    /// A failure already classified and logged, such as a body that ended
-    /// early.
+    /// A failure classified at the HTTP send or response boundary.
     Http(HttpAttemptFailure),
     Local(McpRemoteError),
 }
@@ -1490,7 +1525,7 @@ struct SseResponder<'a> {
     endpoint: &'a str,
     headers: HeaderMap,
     deadline: Instant,
-    gate: &'a crate::transport::VendorLegGate,
+    transport: &'a McpRemoteTransport,
 }
 
 impl SseResponder<'_> {
@@ -1514,12 +1549,13 @@ impl SseResponder<'_> {
             .headers(self.headers.clone())
             .json(&body);
         let leg = self
-            .gate
+            .transport
+            .leg_gate
             .enter()
             .map_err(|_| AttemptError::Local(McpRemoteError::OutcomeUnknown))?;
-        let response = with_request_deadline(builder, leg.deadline(self.deadline))
-            .send()
-            .map_err(AttemptError::Request)?;
+        let response =
+            self.transport
+                .send_leg(builder, leg.deadline(self.deadline), self.endpoint)?;
         if !response.status().is_success() {
             return Err(AttemptError::Local(McpRemoteError::Protocol));
         }
@@ -1734,12 +1770,6 @@ fn attempt_error(error: AttemptError) -> McpCallError {
     match error {
         AttemptError::Local(error) => McpCallError::Remote(error),
         AttemptError::Http(failure) => McpCallError::Http(failure),
-        AttemptError::Request(error) => {
-            let failure = classify_reqwest_error(&error);
-            let cause = reqwest_error_cause(error);
-            eprintln!(warn transport: "MCP HTTP transport failed: {failure:?}: {cause}");
-            McpCallError::Http(failure)
-        }
     }
 }
 

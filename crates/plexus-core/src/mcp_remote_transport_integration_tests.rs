@@ -1114,6 +1114,102 @@ fn full_http_catalog_governance_path_quarantines_schema_drift() {
 }
 
 #[test]
+fn connect_outage_logs_host_transitions_and_periodic_summaries() {
+    const TEST: &str =
+        "mcp_remote::transport_integration_tests::connect_outage_logs_host_transitions_and_periodic_summaries";
+    if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_some() {
+        crate::test_logging::init_child();
+        let clock = TransportClock::manual();
+        let transport = McpRemoteTransport::default().with_clock(clock.clone());
+        for (id, host) in [("one", "127.0.0.1"), ("two", "127.0.0.2")] {
+            transport.register_config(
+                id,
+                config(format!("http://{host}:0/mcp?exaApiKey=CONNECT_CANARY")),
+            );
+        }
+        let credential = ResolvedCredential::new(b"credential".to_vec(), None, 1);
+        for attempt in 0..100 {
+            let id = if attempt % 2 == 0 { "one" } else { "two" };
+            let result = transport.dispatch(request(id, "read_tool"), &credential);
+            assert_eq!(result.transmission, TransmissionState::NotSent);
+            assert_eq!(result.error_code.as_deref(), Some("transport_transient"));
+            clock.sleep(Duration::from_secs(15));
+        }
+        let (endpoint, task) = start_server(4, |_, req| {
+            if req.contains("notifications/initialized") {
+                return notification_response();
+            }
+            if req.contains("initialize") {
+                return response(200, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#, "");
+            }
+            response(500, "{}", "")
+        });
+        transport.register_config("one", config(endpoint));
+        for _ in 0..2 {
+            let result = transport.dispatch(request("one", "read_tool"), &credential);
+            assert_eq!(result.error_code.as_deref(), Some("http_500"));
+        }
+        task.join().expect("server exits");
+        return;
+    }
+
+    let output = crate::test_http::bounded::child_test_output(
+        TEST,
+        &[("PLEXUS_LOG_STDERR_CHILD", "1"), ("NO_PROXY", "*")],
+        Duration::from_secs(30),
+        "MCP connect outage diagnostic child",
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains(" WARN  plexus.transport:"))
+        .collect();
+    assert_eq!(
+        lines.len(),
+        6,
+        "expected two first failures, two summaries, and two HTTP 500s: {stderr}"
+    );
+    assert!(
+        lines[0].contains("MCP HTTP transport failed: Connect:")
+            && lines[0].contains("host 127.0.0.1"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].contains("MCP HTTP transport failed: Connect:")
+            && lines[1].contains("host 127.0.0.2"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[2].contains("still unreachable: 41 failed connects across 2 hosts since "),
+        "{}",
+        lines[2]
+    );
+    assert!(
+        lines[3].contains("still unreachable: 81 failed connects across 2 hosts since "),
+        "{}",
+        lines[3]
+    );
+    assert!(
+        lines[4..].iter().all(|line| line.contains("status=500")),
+        "{stderr}"
+    );
+    let recoveries: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("reachable again"))
+        .collect();
+    assert_eq!(recoveries.len(), 1, "{stderr}");
+    assert!(
+        recoveries[0].contains(" INFO  plexus.transport:")
+            && recoveries[0].contains("host 127.0.0.1 reachable again after 50 failed connects"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("CONNECT_CANARY"), "{stderr}");
+}
+
+#[test]
 fn mcp_http_failure_writes_mcp_operator_diagnostic() {
     const TEST: &str =
         "mcp_remote::transport_integration_tests::mcp_http_failure_writes_mcp_operator_diagnostic";

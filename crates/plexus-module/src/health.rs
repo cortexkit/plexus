@@ -100,6 +100,7 @@ pub struct HealthState {
     /// `store_metrics`; `None` until read, or after a failed read.
     pub(crate) web_search: std::sync::Mutex<Option<crate::web_search_health::Snapshot>>,
     publish_error: std::sync::Mutex<Option<String>>,
+    probe_failures: std::sync::Mutex<BTreeMap<(String, String), String>>,
     started_at_ms: u64,
     /// Wall-clock instant when the dispatch loop last showed it was responsive.
     /// This drives the operator-facing age gauge, not the health verdict.
@@ -305,6 +306,7 @@ impl HealthState {
             outbox_health: std::sync::Mutex::new(None),
             web_search: std::sync::Mutex::new(None),
             publish_error: std::sync::Mutex::new(None),
+            probe_failures: std::sync::Mutex::default(),
             bus_outage_since: std::sync::Mutex::new(None),
             started_at_ms: now,
             last_heartbeat_ms: AtomicU64::new(now),
@@ -363,6 +365,34 @@ impl HealthState {
 
     pub fn stamp_heartbeat(&self) {
         self.last_heartbeat_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
+    pub(super) fn log_connection_probe(
+        &self,
+        principal: &str,
+        connection: &str,
+        result: Result<(), plexus_core::CatalogError>,
+    ) {
+        let mut failures = self
+            .probe_failures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let key = (principal.to_owned(), connection.to_owned());
+        match result {
+            Err(error) => {
+                let reason = error.to_string();
+                if failures.get(&key) == Some(&reason) {
+                    plexus_core::diag!(debug health: "health probe failed for principal {principal}, connection {connection}: {reason}");
+                } else {
+                    plexus_core::diag!(warn health: "health probe failed for principal {principal}, connection {connection}: {reason}");
+                    failures.insert(key, reason);
+                }
+            }
+            Ok(()) if failures.remove(&key).is_some() => {
+                plexus_core::diag!(info health: "health probe recovered for principal {principal}, connection {connection}");
+            }
+            Ok(()) => {}
+        }
     }
 
     /// Record what the health probe saw, so an operator can confirm a claim

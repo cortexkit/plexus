@@ -541,10 +541,10 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
             },
         );
         let mut config = RestConfig::from_manifest(&manifest().manifest);
-        config.base_url = format!("{endpoint}/secret-instance-path");
-        let transport = RestTransport::new(config);
-        for _ in 0..2 {
-            let response = crate::transport::Transport::dispatch(
+        config.base_url = "http://127.0.0.2:0/secret-instance-path".into();
+        let transport = RestTransport::new(config.clone());
+        let dispatch = || {
+            crate::transport::Transport::dispatch(
                 &transport,
                 TransportRequest {
                     request_id: "diagnostic-request".into(),
@@ -554,8 +554,18 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
                     args: json!({"q":"weather","format":"json","language":"all"}),
                 },
                 &ResolvedCredential::anonymous(),
+            )
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                dispatch().transmission,
+                crate::transport::TransmissionState::NotSent
             );
-            assert!(response.error_code.is_some());
+        }
+        config.base_url = format!("{endpoint}/secret-instance-path");
+        transport.register_config(CONNECTION, config);
+        for _ in 0..2 {
+            assert!(dispatch().error_code.is_some());
         }
         server.join().unwrap();
         crate::diag!(warn transport: "private diagnostic fixture finished");
@@ -563,7 +573,7 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
     }
     let output = crate::test_http::bounded::child_test_output(
         TEST,
-        &[("PLEXUS_LOG_STDERR_CHILD", "1")],
+        &[("PLEXUS_LOG_STDERR_CHILD", "1"), ("NO_PROXY", "*")],
         std::time::Duration::from_secs(45),
         "SearXNG diagnostic child",
     );
@@ -582,10 +592,18 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
         "private-instance-canary",
         "secret-instance-path",
         "127.0.0.1",
+        "127.0.0.2",
     ] {
         assert!(
             !stderr.contains(private),
             "private instance leaked in diagnostics: {stderr}"
         );
     }
+    let connect_lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("REST private endpoint request failed"))
+        .collect();
+    assert_eq!(connect_lines.len(), 1, "{stderr}");
+    assert!(connect_lines[0].contains(" WARN  plexus.transport: REST private endpoint request failed: Connect (connection searxng-rest)"), "{stderr}");
+    assert_eq!(stderr.lines().filter(|line| line.contains(" INFO  plexus.transport: connection searxng-rest reachable again after 2 failed connects")).count(), 1, "{stderr}");
 }

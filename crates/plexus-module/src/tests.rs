@@ -532,7 +532,7 @@ fn health_probe_scenario(scenario: &str) {
             // Owner enumeration still succeeds; only this owner's summary cannot decode.
             conn.execute("UPDATE connections SET generation = 'broken-generation' WHERE principal = 'probe-owner'", []).unwrap();
         }
-        "probe" => {
+        "probe" | "flap" => {
             // Summaries still decode, but loading this connection for refresh fails.
             conn.execute("UPDATE connections SET health_state = 'broken-json' WHERE connection_id = 'probe-owner-a'", []).unwrap();
         }
@@ -550,7 +550,7 @@ fn health_probe_scenario(scenario: &str) {
             for suffix in ["a", "b"] {
                 let id = format!("{principal}-{suffix}");
                 let expected = if (scenario == "listing" && principal == "probe-owner")
-                    || (scenario == "probe" && id == "probe-owner-a")
+                    || (matches!(scenario, "probe" | "flap") && id == "probe-owner-a")
                 {
                     "degraded"
                 } else {
@@ -566,6 +566,24 @@ fn health_probe_scenario(scenario: &str) {
                 assert_eq!(status, expected, "{scenario}: {id}");
             }
         }
+    }
+    if scenario == "flap" {
+        run_health_probes(&state);
+        conn.execute(
+            "UPDATE connections SET health_state = '{}' WHERE connection_id = 'probe-owner-a'",
+            [],
+        )
+        .unwrap();
+        run_health_probes(&state);
+        run_health_probes(&state);
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM connections WHERE connection_id = 'probe-owner-a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "active");
     }
     drop(conn);
     drop(state);
@@ -587,6 +605,15 @@ fn health_probe_connection_error_fixture() {
         return;
     }
     health_probe_scenario("probe");
+}
+
+#[test]
+fn health_probe_flap_fixture() {
+    if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
+        return;
+    }
+    logging::init_child_at("debug");
+    health_probe_scenario("flap");
 }
 
 #[test]
@@ -715,6 +742,31 @@ fn health_probe_store_failure_logs_the_underlying_cause() {
     assert!(
         !cause_after(line, prefix).is_empty(),
         "the probe failure must name the store error that caused it: {line}"
+    );
+}
+
+#[test]
+fn health_probe_flap_logs_warn_then_debug_then_info() {
+    let stderr = module_diagnostic_output("tests::health_probe_flap_fixture");
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| {
+            line.contains("plexus.health: health probe ")
+                && line.contains("connection probe-owner-a")
+        })
+        .collect();
+    assert_eq!(lines.len(), 3, "{stderr}");
+    assert!(
+        lines[0].contains(" WARN  plexus.health: health probe failed"),
+        "{stderr}"
+    );
+    assert!(
+        lines[1].contains(" DEBUG plexus.health: health probe failed"),
+        "{stderr}"
+    );
+    assert!(
+        lines[2].contains(" INFO  plexus.health: health probe recovered"),
+        "{stderr}"
     );
 }
 
@@ -1875,6 +1927,7 @@ fn module_diagnostic_output(test: &str) -> String {
     let prepared = match test {
             "tests::health_probe_listing_error_fixture"
             | "tests::health_probe_connection_error_fixture"
+            | "tests::health_probe_flap_fixture"
             | "tests::health_probe_principals_error_fixture" => {
                 Some(DiagnosticStorePath::Owned(prepare_health_probe_fixture()))
             }

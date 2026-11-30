@@ -27,9 +27,9 @@ use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
     read_body_bounded, redacted_endpoint, redirect_location_for_log, reqwest_error_cause,
     response_throttle, throttle_deadline, throttle_gate, throttle_refusal, with_request_deadline,
-    BodyReadFailure, HttpAttemptFailure, ThrottleGate, TransportClock, DEFAULT_CONNECT_TIMEOUT,
-    DEFAULT_IDLE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES,
-    POOLED_CONNECTION_IDLE_LIMIT,
+    BodyReadFailure, ConnectTarget, HttpAttemptFailure, ThrottleGate, TransportClock,
+    VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
 };
 use crate::manifest::{
     AppManifest, CredentialBinding, HttpMethod, HttpOperation, RestParameterLocation,
@@ -316,6 +316,7 @@ pub struct RestTransport {
     /// [`TransportClock`].
     clock: TransportClock,
     leg_gate: crate::transport::VendorLegGate,
+    connect_diagnostics: VendorConnectDiagnostics,
 }
 
 impl RestTransport {
@@ -327,11 +328,17 @@ impl RestTransport {
             panic_recoveries: Arc::new(AtomicU64::new(0)),
             clock: TransportClock::real(),
             leg_gate: Default::default(),
+            connect_diagnostics: VendorConnectDiagnostics::default(),
         }
     }
 
     pub fn with_vendor_leg_gate(mut self, gate: crate::transport::VendorLegGate) -> Self {
         self.leg_gate = gate;
+        self
+    }
+
+    pub fn with_connect_diagnostics(mut self, diagnostics: VendorConnectDiagnostics) -> Self {
+        self.connect_diagnostics = diagnostics;
         self
     }
 
@@ -715,13 +722,33 @@ impl RestTransport {
             Ok(permit) => permit,
             Err(message) => return TransportResponse::connector_home_refusal(message),
         };
+        let target = if config.private_endpoint {
+            ConnectTarget::PrivateConnection(&request.connection_id)
+        } else {
+            ConnectTarget::PublicEndpoint(&config.base_url)
+        };
         let response = match with_request_deadline(builder, leg.deadline(deadline)).send() {
-            Ok(response) => response,
-            Err(error) => {
-                if config.private_endpoint {
-                    return private_request_failure(error);
+            Ok(response) => {
+                if !github_facade {
+                    self.connect_diagnostics.answered(target);
                 }
-                return request_failure_response(error, prepared_method, prepared_path);
+                response
+            }
+            Err(error) => {
+                let diagnostic = (!github_facade).then_some((
+                    &self.connect_diagnostics,
+                    target,
+                    self.clock.now(),
+                ));
+                if config.private_endpoint {
+                    return private_request_failure(error, diagnostic);
+                }
+                return request_failure_with_diagnostic(
+                    error,
+                    prepared_method,
+                    prepared_path,
+                    diagnostic,
+                );
             }
         };
         #[cfg(test)]
@@ -749,9 +776,19 @@ fn timeout_response() -> TransportResponse {
     TransportResponse::timeout("REST")
 }
 
-fn private_request_failure(error: reqwest::Error) -> TransportResponse {
+type ConnectDiagnostic<'a> = (&'a VendorConnectDiagnostics, ConnectTarget<'a>, Instant);
+
+fn private_request_failure(
+    error: reqwest::Error,
+    diagnostic: Option<ConnectDiagnostic<'_>>,
+) -> TransportResponse {
     let failure = classify_reqwest_error(&error);
-    eprintln!(warn transport: "REST private endpoint request failed: {failure:?}");
+    log_request_failure(
+        diagnostic,
+        error.is_connect(),
+        failure,
+        format_args!("REST private endpoint request failed: {failure:?}"),
+    );
     match failure {
         HttpAttemptFailure::Timeout => timeout_response(),
         HttpAttemptFailure::Connect => local_not_sent(),
@@ -766,15 +803,46 @@ fn request_failure_response(
     method: &reqwest::Method,
     path: &str,
 ) -> TransportResponse {
+    request_failure_with_diagnostic(error, method, path, None)
+}
+
+fn request_failure_with_diagnostic(
+    error: reqwest::Error,
+    method: &reqwest::Method,
+    path: &str,
+    diagnostic: Option<ConnectDiagnostic<'_>>,
+) -> TransportResponse {
     let failure = classify_reqwest_error(&error);
+    let is_connect = error.is_connect();
     let cause = reqwest_error_cause(error);
-    eprintln!(warn transport: "REST transport failed on {method} {}: {failure:?}: {cause}", path.split('?').next().unwrap_or(path));
+    log_request_failure(
+        diagnostic,
+        is_connect,
+        failure,
+        format_args!(
+            "REST transport failed on {method} {}: {failure:?}: {cause}",
+            path.split('?').next().unwrap_or(path)
+        ),
+    );
     match failure {
         HttpAttemptFailure::Timeout => timeout_response(),
         HttpAttemptFailure::Connect => TransportResponse::transient_not_sent(),
         failure => failure
             .outcome_unknown_response()
             .unwrap_or_else(TransportResponse::unknown),
+    }
+}
+
+fn log_request_failure(
+    diagnostic: Option<ConnectDiagnostic<'_>>,
+    is_connect: bool,
+    failure: HttpAttemptFailure,
+    message: fmt::Arguments<'_>,
+) {
+    if let Some((diagnostics, target, now)) = diagnostic {
+        diagnostics.request_failed(target, is_connect, failure, now, message);
+    } else {
+        crate::diag!(warn transport: "{message}");
     }
 }
 

@@ -2,6 +2,10 @@
 /// A file cannot contain a log directory, so this exercises its stderr fallback
 /// without writing to the operator's module data directory.
 pub fn init_child() {
+    init_child_at("info");
+}
+
+pub fn init_child_at(spec: &str) {
     if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
         return;
     }
@@ -9,7 +13,7 @@ pub fn init_child() {
     INIT.call_once(|| {
         let mut config =
             cortexkit_log::Config::in_dir("plexus", std::env::current_exe().unwrap().join("logs"));
-        config.spec = Some("info".into());
+        config.spec = Some(spec.into());
         let handle = cortexkit_log::init(config).unwrap();
         assert!(handle.fallback_active());
     });
