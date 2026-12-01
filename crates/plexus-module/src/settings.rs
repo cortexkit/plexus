@@ -28,7 +28,7 @@ fn settings_schema() -> Value {
             "audit_retention_days": {
                 "type": "integer",
                 "title": "Audit record retention (days)",
-                "description": "Days to keep audit records. The store already keeps at least 7 days, so this setting must be longer than that.",
+                "description": "How many days to keep the audit history; at least 8.",
                 "default": DEFAULT_AUDIT_RETENTION_DAYS,
                 "minimum": MIN_RETENTION_DAYS,
                 "maximum": MAX_RETENTION_DAYS,
@@ -38,7 +38,7 @@ fn settings_schema() -> Value {
             "catalog_dir": {
                 "type": "string",
                 "title": "Vendor catalog folder",
-                "description": "Directory containing the vendor catalog. Relative paths are resolved from the Plexus data directory.",
+                "description": "Folder of service catalog files, relative to Plexus's data folder.",
                 "default": "catalog",
                 "minLength": 1,
                 "x-ck-apply": "module_restart",
