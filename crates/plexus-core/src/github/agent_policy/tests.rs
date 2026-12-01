@@ -146,6 +146,108 @@ fn rules_release_2026_11_3_loads_against_the_shipped_catalog() {
     );
 }
 
+/// The rules candidate for revision 5 (2026.12.2) adds six Actions reads that
+/// plexus serves through `github.repo.get` suffix matching. Each must load,
+/// and each real `gh` path, with the query flags `gh` sends, must match its
+/// kind uniquely, so those reads leave the broad installation key.
+#[test]
+fn rules_candidate_2026_12_2_serves_the_actions_list_reads() {
+    let rules =
+        include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.2.candidate.json");
+    let sha256 = "7b24b175b7bbbafcb0617d8900dae12c479463ce753138037b2c28d321547fb8";
+    assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.2","sha256":sha256});
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules.clone();
+    let result = checked(&document);
+    let new_kinds = [
+        "github.actions.run.attempt_jobs",
+        "github.actions.runs.list",
+        "github.actions.run.artifacts",
+        "github.actions.workflows.list",
+        "github.actions.workflow.get",
+        "github.actions.workflow.runs",
+    ];
+    for kind in new_kinds {
+        assert!(result.serves_kind(kind), "{kind}: {:?}", result.unserved);
+    }
+    assert_eq!(
+        result.unserved,
+        vec![Unserved {
+            name: "node_repository".into(),
+            reason: "policy_kind_not_catalogued"
+        }]
+    );
+    let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+    for (path, query, expected) in [
+        (
+            "actions/runs/123/attempts/2/jobs",
+            json!({"per_page":"100","page":"1"}),
+            "github.actions.run.attempt_jobs",
+        ),
+        (
+            "actions/runs",
+            json!({"per_page":"20","branch":"main","status":"failure"}),
+            "github.actions.runs.list",
+        ),
+        (
+            "actions/runs/123/artifacts",
+            json!({"per_page":"100"}),
+            "github.actions.run.artifacts",
+        ),
+        (
+            "actions/workflows",
+            json!({"per_page":"100"}),
+            "github.actions.workflows.list",
+        ),
+        (
+            "actions/workflows/ci.yml",
+            json!({}),
+            "github.actions.workflow.get",
+        ),
+        (
+            "actions/workflows/12345",
+            json!({}),
+            "github.actions.workflow.get",
+        ),
+        (
+            "actions/workflows/ci.yml/runs",
+            json!({"per_page":"20","event":"push"}),
+            "github.actions.workflow.runs",
+        ),
+        (
+            "actions/workflows/12345/runs",
+            json!({}),
+            "github.actions.workflow.runs",
+        ),
+        ("actions/runs/123", json!({}), "github.actions.run.get"),
+        (
+            "actions/runs/123/jobs",
+            json!({}),
+            "github.actions.run.jobs",
+        ),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::Unique(expected),
+            "{path} {query}"
+        );
+    }
+    for path in [
+        "actions/artifacts/9/zip",
+        "actions/runs/123/attempts/x/jobs",
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":{}});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::None,
+            "{path}"
+        );
+    }
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();
