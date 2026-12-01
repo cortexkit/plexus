@@ -4176,6 +4176,17 @@ where
         thread::Builder::new()
             .name("plexus-probe".to_string())
             .spawn(move || {
+                // A vendor call holding credentials does not run on a thread
+                // other same-user programs can tamper with; the refusal comes
+                // back as this action's failure instead.
+                if let Err(error) = crate::thread_protection::protect_current_thread() {
+                    drop(in_flight);
+                    let _ = sender.send(Err(ProbeActionFailure::Inconclusive {
+                        code: "probe_action_failed".to_string(),
+                        message: error.to_string(),
+                    }));
+                    return;
+                }
                 let result = budget::with_deadline(deadline, || {
                     dispatch_probe_action(
                         &engine,

@@ -28,7 +28,7 @@ tracing = "0.1"
 # protocol from the module it tests. Keep these pins together so both sides
 # share the same frame and control message types.
 subc-protocol = "=0.37.11"
-subc-os = "=0.1.55"
+subc-os = "=0.1.60"
 subc-transport = "=0.18.2"
 subc-control = "=0.43.1"
 subc-daemon = "=0.54.6"

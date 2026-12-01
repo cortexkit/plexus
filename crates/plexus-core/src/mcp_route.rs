@@ -377,6 +377,7 @@ impl SubcMcpRoutePeer {
     ) -> Result<Self, McpRouteError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
+            .on_thread_start(crate::thread_protection::protect_runtime_thread)
             .enable_all()
             .build()
             .map(Arc::new)

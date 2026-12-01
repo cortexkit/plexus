@@ -10,6 +10,8 @@ repository = "https://github.com/cortexkit/plexus"
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Protects the sandbox's own worker threads from other same-user programs.
+subc-os = { workspace = true }
 # `pulley` adds Wasmtime's portable bytecode interpreter. The sandbox executes
 # guests on it rather than as native machine code, because a binary signed with
 # macOS hardened runtime and no entitlements is killed the first time it runs

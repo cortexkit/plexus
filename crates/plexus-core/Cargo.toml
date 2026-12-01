@@ -45,6 +45,8 @@ zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate
 httpdate = { workspace = true }
 subc-client-rs = { workspace = true }
 subc-protocol = { workspace = true }
+# Thread protection for every thread plexus starts (see `thread_protection`).
+subc-os = { workspace = true }
 tokio = { workspace = true }
 plexus-probe = { path = "../plexus-probe" }
 

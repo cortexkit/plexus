@@ -478,10 +478,21 @@ fn runtime_artifacts() -> Result<&'static RuntimeArtifacts, ProbeError> {
         let pre = linker
             .instantiate_pre(&module)
             .map_err(|error| error.to_string())?;
+        // Each worker reports whether it protected itself before it takes any
+        // work, so a refusal fails sandbox start-up instead of leaving a worker
+        // running unprotected.
+        let (protected_tx, protected) = mpsc::channel::<Result<(), String>>();
         let (executor, requests) = mpsc::sync_channel::<ExecutionRequest>(0);
+        let execution_protected = protected_tx.clone();
         thread::Builder::new()
             .name("plexus-probe-execution".to_owned())
             .spawn(move || {
+                let protection = protect_current_thread();
+                let refused = protection.is_err();
+                let _ = execution_protected.send(protection);
+                if refused {
+                    return;
+                }
                 while let Ok(request) = requests.recv() {
                     let result = catch_unwind(AssertUnwindSafe(|| {
                         let _guard = execution_guard(&EXECUTION_LOCK);
@@ -506,6 +517,12 @@ fn runtime_artifacts() -> Result<&'static RuntimeArtifacts, ProbeError> {
         thread::Builder::new()
             .name("plexus-probe-epoch".to_owned())
             .spawn(move || {
+                let protection = protect_current_thread();
+                let refused = protection.is_err();
+                let _ = protected_tx.send(protection);
+                if refused {
+                    return;
+                }
                 let mut active = false;
                 loop {
                     let command = if active {
@@ -521,6 +538,11 @@ fn runtime_artifacts() -> Result<&'static RuntimeArtifacts, ProbeError> {
                 }
             })
             .map_err(|error| error.to_string())?;
+        for _ in 0..2 {
+            protected
+                .recv()
+                .map_err(|_| "probe worker thread stopped before starting".to_owned())??;
+        }
         Ok(RuntimeArtifacts {
             engine,
             pre,
@@ -535,6 +557,21 @@ fn runtime_artifacts() -> Result<&'static RuntimeArtifacts, ProbeError> {
     Ok(RUNTIME_ARTIFACTS
         .get()
         .expect("runtime initialized under lock"))
+}
+
+/// Protect the calling worker thread from other programs running as the same
+/// user, which on Windows could otherwise suspend it or rewrite its registers
+/// and so take over guest execution. A no-op on macOS and Linux.
+///
+/// This mirrors `plexus_core::thread_protection::protect_current_thread`,
+/// message included; it cannot use that helper because plexus-core depends on
+/// this crate.
+fn protect_current_thread() -> Result<(), String> {
+    subc_os::protect_current_thread().map_err(|error| {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("<unnamed>");
+        format!("could not protect thread '{name}' from other programs running as the same user: {error}")
+    })
 }
 
 struct TickerRun<'a>(&'a mpsc::Sender<bool>);

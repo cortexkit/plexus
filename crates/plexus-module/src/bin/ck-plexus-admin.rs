@@ -1772,6 +1772,7 @@ fn call_module(
     let options = admin_call_options(confirmation);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
+        .on_thread_start(plexus_core::thread_protection::protect_runtime_thread)
         .enable_all()
         .build()
         .map_err(|error| Failure::transport(format!("start runtime: {error}")))?;

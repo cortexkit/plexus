@@ -18,7 +18,7 @@ fn thread_name(sequence: usize) -> String {
 }
 
 /// The daemon runtime builder: a multi-thread runtime with every driver
-/// enabled and named worker and blocking threads. Thread counts are Tokio's
+/// enabled and named, protected worker and blocking threads. Thread counts are Tokio's
 /// defaults, exactly as `#[tokio::main]` built before; only the names are new.
 pub fn builder() -> tokio::runtime::Builder {
     let spawned = Arc::new(AtomicUsize::new(0));
@@ -28,6 +28,10 @@ pub fn builder() -> tokio::runtime::Builder {
         let sequence = spawned.fetch_add(1, Ordering::SeqCst);
         thread_name(sequence)
     });
+    // Every pool thread, async or blocking, guards itself against other
+    // same-user programs before it runs any task; one that cannot stops the
+    // process.
+    builder.on_thread_start(plexus_core::thread_protection::protect_runtime_thread);
     builder
 }
 
@@ -75,6 +79,24 @@ mod tests {
                 "{role} work runs on a numbered daemon runtime thread, got {name:?}",
             );
         }
+    }
+
+    #[test]
+    fn daemon_runtime_protects_workers_and_blocking_threads() {
+        use plexus_core::thread_protection::current_thread_is_protected;
+        let runtime = build().expect("daemon test runtime builds");
+        let worker = runtime.block_on(async {
+            tokio::task::spawn(async { current_thread_is_protected() })
+                .await
+                .expect("worker probe runs")
+        });
+        let blocking = runtime.block_on(async {
+            tokio::task::spawn_blocking(current_thread_is_protected)
+                .await
+                .expect("blocking probe runs")
+        });
+        assert!(worker, "async work runs on a protected runtime thread");
+        assert!(blocking, "blocking work runs on a protected runtime thread");
     }
 
     #[test]

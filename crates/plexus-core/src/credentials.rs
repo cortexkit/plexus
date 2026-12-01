@@ -631,6 +631,14 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
             let spawned = std::thread::Builder::new()
                 .name("ckcred-auth-failure-report".into())
                 .spawn(move || {
+                    // Talk to the vault only from a thread other same-user
+                    // programs cannot tamper with. Ending here drops the queue,
+                    // so queued reports are logged as dropped and the next
+                    // report tries a new thread.
+                    if let Err(error) = crate::thread_protection::protect_current_thread() {
+                        eprintln!(error transport: "credential auth-failure reporting thread stopped: {error}");
+                        return;
+                    }
                     for mut params in receiver {
                         if let Err(error) = peer.call("credential.report_auth_failure", params.0.take()) {
                             eprintln!(warn transport: "credential auth-failure report failed: {error:?}");
@@ -907,6 +915,7 @@ impl SubcCkcredRoutePeer {
     ) -> Result<Self, CkcredRouteError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
+            .on_thread_start(crate::thread_protection::protect_runtime_thread)
             .enable_all()
             .build()
             .map(std::sync::Arc::new)

@@ -233,6 +233,7 @@ pub fn log_ownership_test_info() {
     diag!(info storage: "plexus-core-ownership-positive-control");
 }
 pub mod text;
+pub mod thread_protection;
 pub mod transport;
 pub mod web_search;
 pub mod withdraw;

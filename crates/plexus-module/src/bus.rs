@@ -658,6 +658,7 @@ pub(crate) fn session_factory(path: Option<PathBuf>) -> Arc<dyn SessionFactory> 
 async fn build_session(path: PathBuf) -> Result<BusSession, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
+        .on_thread_start(plexus_core::thread_protection::protect_runtime_thread)
         .enable_all()
         .build()
         .map_err(|_| "bus_runtime_failed")?;

@@ -104,6 +104,12 @@ pub(super) fn spawn(
     std::thread::Builder::new()
         .name("plexus-startup".into())
         .spawn(move || {
+            // Startup must not run on a thread other same-user programs can
+            // tamper with; a refusal fails startup like any other phase.
+            if let Err(error) = plexus_core::thread_protection::protect_current_thread() {
+                let _ = sender.send(Err(ModuleError::Message(error.to_string())));
+                return;
+            }
             let _entered = runtime.enter();
             let initialize = || {
                 let check_cancelled = || {
