@@ -32,6 +32,12 @@ const EXIT_USAGE: u8 = 64;
 
 fn main() -> ExitCode {
     install_diagnostics();
+    // The main thread waits on the operator's confirmation and carries the
+    // reply, so it is protected like the runtime threads it starts.
+    if let Err(error) = plexus_core::thread_protection::protect_current_thread() {
+        eprintln!("ck-plexus-admin: {error}");
+        return ExitCode::FAILURE;
+    }
     // This is a standalone operator client, never a supervised module. When it
     // runs from a shell that is itself inside the fleet (an agent session), the
     // parent module's identity leaks in through the environment; the subc client
