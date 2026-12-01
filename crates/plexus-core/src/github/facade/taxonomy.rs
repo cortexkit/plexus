@@ -73,7 +73,7 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
         }
         TransportOutcome::VendorFailed { code, message } => {
             if code == "http_422" {
-                let errors = super::validation::errors(&message);
+                let errors = super::validation::diagnostic_errors(&message);
                 if !errors.is_empty() {
                     return Err(format!(
                         "vendor_rejected{{status: 422, errors: {}}}",

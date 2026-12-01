@@ -1,0 +1,51 @@
+{
+  "github_reads": [],
+  "github_writes": [
+    {
+      "request_body": {
+        "base": "main",
+        "head": "feature",
+        "title": "Add the thing"
+      },
+      "request_line": "POST /repos/org/repo/pulls HTTP/1.1",
+      "response": {
+        "errors": [
+          {
+            "code": "custom",
+            "message": "A pull request already exists for org:feature.",
+            "resource": "PullRequest"
+          }
+        ],
+        "message": "Validation Failed"
+      },
+      "status": 422
+    }
+  ],
+  "name": "pr-create-already-exists",
+  "reply": {
+    "repo_binding_generation": 1,
+    "result": {
+      "refusal_code": "vendor_rejected{status: 422, errors: [{\"code\":\"custom\",\"reason\":\"pull_request_already_exists\",\"resource\":\"PullRequest\"}]}",
+      "retry_same_nonce": false,
+      "status": "refused"
+    }
+  },
+  "request": {
+    "action": "pr create",
+    "body": {
+      "base": "main",
+      "head": "feature",
+      "title": "Add the thing"
+    },
+    "gh_route_schema": 1,
+    "manifest_version": 22,
+    "metadata": {
+      "agent_id": "alfonso-aft",
+      "pid": 4242
+    },
+    "operation": "gh.route",
+    "repository": "org/repo",
+    "rung_as_of_unix_secs": 1793066213,
+    "target": {}
+  }
+}

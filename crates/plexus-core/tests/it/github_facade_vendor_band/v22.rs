@@ -39,6 +39,7 @@ impl Run {
                 ("add_issue_comment", "write"),
                 ("github.issue_comment.get", "read"),
                 ("update_issue_comment", "write"),
+                ("create_pull_request", "write"),
                 ("github.pull_request.get", "read"),
                 ("github.review_thread.get", "read"),
                 ("github.stack.get", "read"),
@@ -990,8 +991,25 @@ fn pr_ready_request(undo: bool) -> Value {
 }
 
 /// One reply contract case: file name, request, and GitHub's answers (status
-/// and body) to the facade's reads in the order it makes them.
+/// and body) to the facade's requests in the order it makes them.
 type ReplyCase = (&'static str, Value, Vec<(u16, Value)>);
+
+fn pr_create_validation_reply_case(name: &'static str, message: &str) -> ReplyCase {
+    (
+        name,
+        request(
+            "pr create",
+            json!({}),
+            json!({"title":"Add the thing", "base":"main", "head":"feature"}),
+        ),
+        vec![(
+            422,
+            json!({"message":"Validation Failed", "errors":[
+                {"resource":"PullRequest", "code":"custom", "message":message},
+            ]}),
+        )],
+    )
+}
 
 fn reply_contract_cases() -> Vec<ReplyCase> {
     let pr_edit = request("pr edit", json!({"number":"7"}), json!({"title":"T"}));
@@ -1030,6 +1048,15 @@ fn reply_contract_cases() -> Vec<ReplyCase> {
     let mut unowned_stack = stack();
     unowned_stack["pull_requests"] = json!([pr(7), human_pr(8)]);
     vec![
+        pr_create_validation_reply_case("pr-create-refs-not-readable", "not all refs are readable"),
+        pr_create_validation_reply_case(
+            "pr-create-already-exists",
+            "A pull request already exists for org:feature.",
+        ),
+        pr_create_validation_reply_case(
+            "pr-create-no-commits-between-branches",
+            "No commits between main and feature",
+        ),
         (
             "comment-edit-pre-read-unknown",
             request(
@@ -1279,7 +1306,11 @@ fn v22_reply_contract_files_match_the_facade() {
                     .unwrap_or_else(|| panic!("{name}: {reply}"))
                     .to_owned(),
             );
-            Vec::new()
+            if request["action"] == "pr create" {
+                vec![reads.pop().unwrap()]
+            } else {
+                Vec::new()
+            }
         };
         let rendered = reply_contract_file(name, &request, Value::Array(reads), writes, &reply);
         let path = directory.join(format!("{name}.json"));
