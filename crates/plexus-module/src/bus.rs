@@ -672,13 +672,19 @@ async fn build_session(path: PathBuf) -> Result<BusSession, String> {
                     .await
                     .map_err(|_| "ckbus_route_connect_failed")?,
             );
-            BusClient::connect(
-                consumer,
-                BusClientOptions::new("plexus").map_err(|_| "ckbus_options_failed")?,
-            )
-            .await
-            .map(Arc::new)
-            .map_err(|_| "ckbus_connect_failed")
+            let mut options =
+                BusClientOptions::new("plexus").map_err(|_| "ckbus_options_failed")?;
+            // Plexus retries a failed session open itself, with its own
+            // backoff, and reports the bus unreachable after 60 s of failed
+            // opens. The library's default startup grace would hold one open
+            // for up to 60 s instead, so that health rule would never see a
+            // failure while the server is down. One attempt per open keeps
+            // both working.
+            options.startup_grace = Duration::ZERO;
+            BusClient::connect(consumer, options)
+                .await
+                .map(Arc::new)
+                .map_err(|_| "ckbus_connect_failed")
         })
         .await
         .map_err(|_| "bus_connect_join_failed")??;
