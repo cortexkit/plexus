@@ -18,8 +18,9 @@ pub struct EnvelopeContext {
     pub ci_run: Option<CiRunAttribution>,
 }
 
-/// The four run-level values every `ci_run` and `ci_job` v2 envelope carries.
-/// `None` becomes JSON `null`.
+/// Run-level values a `ci_job` v2 envelope takes from the job's workflow run.
+/// The first four are also on every `ci_run` envelope, read from the run
+/// itself. `None` becomes JSON `null`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CiRunAttribution {
     /// `actor.login`: who pushed the commit or opened the change.
@@ -32,6 +33,12 @@ pub struct CiRunAttribution {
     /// Whether the run's head repository differs from its base repository,
     /// compared ASCII case-insensitively. `None` when either name is missing.
     pub head_repo_is_fork: Option<bool>,
+    /// The run's `created_at`, exactly as GitHub sent it. GitHub can leave a
+    /// run unfinished for weeks and then end it, so a job's own times can be
+    /// recent while its run is old; this lets a reader see the run's age. A job
+    /// object does not carry it. A `ci_run` envelope reads `created_at` from
+    /// the run directly and does not use this value.
+    pub run_created_at: Option<String>,
 }
 
 impl CiRunAttribution {
@@ -54,6 +61,7 @@ impl CiRunAttribution {
             head_repo_is_fork: head
                 .zip(base)
                 .map(|(head, base)| !head.eq_ignore_ascii_case(&base)),
+            run_created_at: text("/created_at"),
         }
     }
 }
@@ -138,6 +146,11 @@ pub(crate) fn envelope(
         } else {
             Value::Null
         };
+        // GitHub can leave a run unfinished for weeks and then end it, giving
+        // it a fresh completion time. The run's own creation and start times
+        // let a reader recognise such a run as old. Copied verbatim.
+        body["created_at"] = timestamp_text(&item["created_at"]);
+        body["run_started_at"] = timestamp_text(&item["run_started_at"]);
     }
     if matches!(event_kind, GithubEventKind::CiRun | GithubEventKind::CiJob) {
         let ci = if matches!(event_kind, GithubEventKind::CiRun) {
@@ -149,6 +162,11 @@ pub(crate) fn envelope(
         body["triggering_actor"] = json!(ci.triggering_actor);
         body["event"] = json!(ci.event);
         body["head_repo_is_fork"] = json!(ci.head_repo_is_fork);
+        if matches!(event_kind, GithubEventKind::CiJob) {
+            // A job of a run that GitHub ended weeks late can itself look
+            // recent; its run's creation time shows how old the run is.
+            body["run_created_at"] = json!(ci.run_created_at);
+        }
     }
     if matches!(event_kind, GithubEventKind::CiJob) {
         body["workflow_name"] = item["workflow_name"]
@@ -168,6 +186,7 @@ pub(crate) fn envelope(
                 .filter(|step| step["conclusion"].as_str().is_some())
                 .count())
             .unwrap_or_default());
+        body["started_at"] = timestamp_text(&item["started_at"]);
         for field in ["run_id", "run_attempt", "head_branch"] {
             if body[field].is_null() {
                 body[field] = item["run"][field].clone();
@@ -255,6 +274,16 @@ pub(crate) fn envelope(
     crate::jcs::canonicalize_exact_integers(&body)
         .map(|bytes| String::from_utf8(bytes).expect("JCS is UTF-8"))
         .map_err(EventKeyError::Canonicalization)
+}
+
+/// A GitHub timestamp string copied exactly as sent, or `null` when it is
+/// missing, empty or not a string.
+fn timestamp_text(value: &Value) -> Value {
+    value
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(|text| json!(text))
+        .unwrap_or(Value::Null)
 }
 
 fn comment_excerpt(text: &str) -> Option<String> {
@@ -565,6 +594,86 @@ mod tests {
         }
     }
 
+    fn ci_body(event: &str, item: &Value, ci_run: Option<CiRunAttribution>) -> String {
+        envelope(
+            KEY,
+            event,
+            "org/repo",
+            item,
+            &ActorAttribution::NotEnriched,
+            &EnvelopeContext {
+                ci_run,
+                ..Default::default()
+            },
+            OBSERVED_AT_MS,
+        )
+        .unwrap()
+    }
+
+    /// A run GitHub ended a month after creating it: the times are copied
+    /// exactly as sent, without reformatting, so a reader can compare them.
+    #[test]
+    fn ci_times_are_copied_verbatim_from_github() {
+        let run = json!({"id":7,"status":"completed","updated_at":"2026-11-12T03:00:00Z",
+            "created_at":"2026-10-12T01:02:03Z","run_started_at":"2026-10-12T01:02:09+00:00"});
+        let body: Value =
+            serde_json::from_str(&ci_body(GITHUB_CI_RUN_COMPLETED, &run, None)).unwrap();
+        assert_eq!(body["created_at"], "2026-10-12T01:02:03Z");
+        assert_eq!(body["run_started_at"], "2026-10-12T01:02:09+00:00");
+        assert_eq!(body["completed_at"], "2026-11-12T03:00:00Z");
+        for field in ["started_at", "run_created_at"] {
+            assert!(body.get(field).is_none(), "a run envelope has no {field}");
+        }
+
+        let job = json!({"id":8,"created_at":"2026-11-12T02:59:00Z",
+            "started_at":"2026-11-12T02:59:30Z","completed_at":"2026-11-12T03:00:00Z"});
+        let body: Value = serde_json::from_str(&ci_body(
+            GITHUB_CI_JOB_FAILED,
+            &job,
+            Some(CiRunAttribution::from_run(&run)),
+        ))
+        .unwrap();
+        assert_eq!(body["started_at"], "2026-11-12T02:59:30Z");
+        assert_eq!(
+            body["run_created_at"], "2026-10-12T01:02:03Z",
+            "a job carries its run's created_at, not its own"
+        );
+        for field in ["created_at", "run_started_at"] {
+            assert!(body.get(field).is_none(), "a job envelope has no {field}");
+        }
+    }
+
+    #[test]
+    fn ci_times_are_null_when_github_lacks_them() {
+        for value in [None, Some(Value::Null), Some(json!("")), Some(json!(7))] {
+            let mut run = json!({"id":7,"status":"completed","updated_at":"2026-11-12T03:00:00Z"});
+            let mut job = json!({"id":8,"completed_at":"2026-11-12T03:00:00Z"});
+            if let Some(value) = value {
+                for field in ["created_at", "run_started_at"] {
+                    run[field] = value.clone();
+                }
+                job["started_at"] = value;
+            }
+            let run_body = ci_body(GITHUB_CI_RUN_COMPLETED, &run, None);
+            for field in ["created_at", "run_started_at"] {
+                assert!(
+                    run_body.contains(&format!(r#""{field}":null"#)),
+                    "{field} must be present and null: {run_body}"
+                );
+            }
+            // Both with no run context and with a run lacking created_at.
+            for ci_run in [None, Some(CiRunAttribution::from_run(&run))] {
+                let job_body = ci_body(GITHUB_CI_JOB_COMPLETED, &job, ci_run);
+                for field in ["started_at", "run_created_at"] {
+                    assert!(
+                        job_body.contains(&format!(r#""{field}":null"#)),
+                        "{field} must be present and null: {job_body}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn unknown_envelope_event_is_an_error_not_a_panic() {
         assert!(
@@ -765,10 +874,12 @@ mod tests {
                 "head_branch":"train/callgraph-dirty-restart","head_sha":"e56c0d525fa9f387dc8fa00354851e90cf52ed0e",
                 "url":"https://github.com/cortexkit/aft/actions/runs/38098639025/job/114349743680",
                 "run_id":38098639025_i64,"run_attempt":1,"completed_at":"2026-10-11T00:45:44Z",
+                "started_at":"2026-10-11T00:30:15Z",
                 "workflow_name":"Tests","runner_name":"GitHub Actions 1000008996","steps_run":11,
                 // No run context was supplied: a job whose run the relay has
-                // not cached keeps all four run fields, as nulls.
-                "actor":null,"triggering_actor":null,"event":null,"head_repo_is_fork":null
+                // not cached keeps all five run fields, as nulls.
+                "actor":null,"triggering_actor":null,"event":null,"head_repo_is_fork":null,
+                "run_created_at":null
             }),
         );
     }
@@ -785,8 +896,10 @@ mod tests {
                 "head_branch":"fix/pi-model-discovery-readiness","head_sha":"f65b17d9d2bcd48126557b3afbe9df84691852e9",
                 "url":"https://github.com/cortexkit/magic-context/actions/runs/38083735257/job/114305774943",
                 "run_id":38083735257_i64,"run_attempt":1,"completed_at":"2026-10-10T20:26:10Z",
+                "started_at":"2026-10-10T20:26:10Z",
                 "workflow_name":"Design gate","runner_name":null,"steps_run":0,
-                "actor":null,"triggering_actor":null,"event":null,"head_repo_is_fork":null
+                "actor":null,"triggering_actor":null,"event":null,"head_repo_is_fork":null,
+                "run_created_at":null
             }),
         );
     }
@@ -803,6 +916,8 @@ mod tests {
                 "head_branch":"train/check-persist-wait","head_sha":"3c8a2c3c7ca8e3407c60b7953c1267920b482a1b",
                 "url":"https://github.com/cortexkit/aft/actions/runs/38097281838","run_id":38097281838_i64,
                 "run_attempt":2,"completed_at":"2026-10-11T00:41:42Z",
+                // Attempt 2 started half an hour after the run was created.
+                "created_at":"2026-10-11T00:06:14Z","run_started_at":"2026-10-11T00:36:20Z",
                 "workflow_id":271019280,"workflow_path":".github/workflows/tests.yml",
                 // A push run inside the repository.
                 "actor":"octo-lantern","triggering_actor":"octo-lantern","event":"push",
@@ -823,6 +938,7 @@ mod tests {
                 "head_branch":"fix/pi-model-discovery-readiness","head_sha":"f65b17d9d2bcd48126557b3afbe9df84691852e9",
                 "url":"https://github.com/cortexkit/magic-context/actions/runs/38083743687","run_id":38083743687_i64,
                 "run_attempt":1,"completed_at":"2026-10-10T20:26:40Z",
+                "created_at":"2026-10-10T20:26:18Z","run_started_at":"2026-10-10T20:26:18Z",
                 "workflow_id":362227872,"workflow_path":".github/workflows/harness-coverage-check.yml",
                 // A pull request from the octo-quartz fork.
                 "actor":"octo-checks[bot]","triggering_actor":"octo-checks[bot]",
@@ -853,9 +969,11 @@ mod tests {
                 "head_branch":"fix/pi-model-discovery-readiness","head_sha":"f65b17d9d2bcd48126557b3afbe9df84691852e9",
                 "url":"https://github.com/cortexkit/magic-context/actions/runs/38083735257/job/114305774943",
                 "run_id":38083735257_i64,"run_attempt":1,"completed_at":"2026-10-10T20:26:10Z",
+                "started_at":"2026-10-10T20:26:10Z",
                 "workflow_name":"Design gate","runner_name":null,"steps_run":0,
                 "actor":"octo-checks[bot]","triggering_actor":"octo-checks[bot]",
-                "event":"pull_request_target","head_repo_is_fork":true
+                "event":"pull_request_target","head_repo_is_fork":true,
+                "run_created_at":"2026-10-10T20:26:18Z"
             }),
         );
     }
@@ -877,9 +995,10 @@ mod tests {
                 "head_branch":"train/callgraph-dirty-restart","head_sha":"e56c0d525fa9f387dc8fa00354851e90cf52ed0e",
                 "url":"https://github.com/cortexkit/aft/actions/runs/38098639025/job/114349743680",
                 "run_id":38098639025_i64,"run_attempt":1,"completed_at":"2026-10-11T00:45:44Z",
+                "started_at":"2026-10-11T00:30:15Z",
                 "workflow_name":"Tests","runner_name":"GitHub Actions 1000008996","steps_run":11,
                 "actor":"octo-lantern","triggering_actor":"octo-lantern","event":"push",
-                "head_repo_is_fork":false
+                "head_repo_is_fork":false,"run_created_at":"2026-10-11T00:06:14Z"
             }),
         );
     }
@@ -900,6 +1019,7 @@ mod tests {
                 triggering_actor: Some("ualtinok".into()),
                 event: Some("push".into()),
                 head_repo_is_fork: Some(false),
+                run_created_at: Some("2026-10-11T00:06:14Z".into()),
             },
             "a re-run must keep the pusher as actor and name the re-runner as triggering_actor"
         );

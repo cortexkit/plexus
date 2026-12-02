@@ -500,8 +500,8 @@ where
             }) {
                 return Err(invalid());
             }
-            // Jobs carry the run's actor, event and fork status in their v2
-            // envelope. Take them from this run read; no extra request.
+            // Jobs carry the run's actor, event, fork status and creation time
+            // in their v2 envelope. Take them from this run read; no extra request.
             let run_attribution = crate::event_envelope::CiRunAttribution::from_run(&run);
             let attempt_started_at = timestamp(&run, "run_started_at");
             // A replacement watch must keep following attempts still in flight
@@ -2124,6 +2124,105 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// GitHub can end a run weeks after creating it. The run envelope carries
+    /// the run's creation and start times, and the job envelope its own start
+    /// and its run's creation time, all from reads the poll already makes.
+    /// Missing values are `null`, and none of them feed the event keys.
+    #[test]
+    fn polled_ci_times_come_from_existing_reads_and_leave_event_keys_alone() {
+        let mut keys = Vec::new();
+        for has_times in [true, false] {
+            let f = Fixture::new();
+            let listed = run(1, 1, f.now, "completed", Some("failure"));
+            let mut read = listed.clone();
+            let mut failed = job(5, f.now, Some("failure"));
+            let created_at = json!(iso8601::format_millis(f.now));
+            let run_started_at = json!(iso8601::format_millis(f.now + 5_000));
+            let started_at = json!(iso8601::format_millis(f.now + 10_000));
+            if has_times {
+                read["run_started_at"] = run_started_at.clone();
+                failed["started_at"] = started_at.clone();
+            } else {
+                // Only the per-attempt run read, which the envelopes use,
+                // lacks the times; the run list still needs created_at.
+                for field in ["created_at", "run_started_at"] {
+                    read.as_object_mut().unwrap().remove(field);
+                }
+            }
+            f.add(listed, vec![failed], true);
+            f.script
+                .lock()
+                .unwrap()
+                .attempts
+                .insert((1, 1), read.clone());
+            assert_eq!(f.poll_checked(0), 2);
+            assert_eq!(
+                f.requests()
+                    .iter()
+                    .map(|request| request.action.as_str())
+                    .collect::<Vec<_>>(),
+                vec![
+                    "list_workflow_runs",
+                    "list_workflow_runs",
+                    RUN_READ,
+                    JOBS_READ
+                ],
+                "CI times must come from reads the poll already makes"
+            );
+            let markers = f.markers();
+            let envelope = |kind: &str| {
+                let marker = markers
+                    .iter()
+                    .find(|marker| {
+                        serde_json::from_str::<Value>(marker.envelope_v2.as_deref().unwrap())
+                            .unwrap()["kind"]
+                            == kind
+                    })
+                    .unwrap();
+                (
+                    marker,
+                    serde_json::from_str::<Value>(marker.envelope_v2.as_deref().unwrap()).unwrap(),
+                )
+            };
+            let (run_marker, run_envelope) = envelope("ci_run");
+            let (job_marker, job_envelope) = envelope("ci_job");
+            assert_eq!(
+                serde_json::from_str::<Value>(&run_marker.body).unwrap(),
+                read,
+                "the run v1 body is the run read, unchanged"
+            );
+            let null = Value::Null;
+            let expect = |value: &Value| {
+                if has_times {
+                    value.clone()
+                } else {
+                    null.clone()
+                }
+            };
+            assert_eq!(run_envelope.get("created_at"), Some(&expect(&created_at)));
+            assert_eq!(
+                run_envelope.get("run_started_at"),
+                Some(&expect(&run_started_at))
+            );
+            assert_eq!(job_envelope.get("started_at"), Some(&expect(&started_at)));
+            assert_eq!(
+                job_envelope.get("run_created_at"),
+                Some(&expect(&created_at)),
+                "a job carries its run's created_at from the run read"
+            );
+            let job_body: Value = serde_json::from_str(&job_marker.body).unwrap();
+            assert!(
+                job_body.get("run_created_at").is_none(),
+                "the v1 job body gains nothing"
+            );
+            keys.push((run_marker.event_key.clone(), job_marker.event_key.clone()));
+        }
+        assert_eq!(
+            keys[0], keys[1],
+            "event keys must not depend on the CI times"
+        );
     }
 
     /// An older plexus binary deserializes the CI cursor and its run metadata

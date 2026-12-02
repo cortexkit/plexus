@@ -59,9 +59,10 @@ const CI_RUN_CACHE_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 /// (lowercase repository full name, run id, run attempt)
 type CiRunKey = (String, i64, i64);
 
-/// The actor, triggering actor, event and fork status of recent workflow run
-/// attempts, taken from `workflow_run` webhooks. A `workflow_job` webhook
-/// carries none of these values, so its v2 envelope takes them from here.
+/// The actor, triggering actor, event, fork status and run creation time of
+/// recent workflow run attempts, taken from `workflow_run` webhooks. A
+/// `workflow_job` webhook carries none of these values, so its v2 envelope
+/// takes them from here.
 /// A job whose run attempt is not remembered gets nulls. The cache lives in
 /// memory only and is bounded by count and by receipt age; the oldest entry
 /// is evicted first.
@@ -1746,6 +1747,51 @@ mod tests {
         }
     }
 
+    /// The run's own creation and start times, which show a run GitHub ended
+    /// long after creating it, are copied from the `workflow_run` webhook, or
+    /// `null` when it lacks them. They do not feed the event key.
+    #[test]
+    fn ci_run_webhook_carries_run_times_or_nulls_with_an_unchanged_event_key() {
+        let mut keys = Vec::new();
+        for has_times in [true, false] {
+            let store = ci_relay_store();
+            let mut run = capture("webhook_ci_run");
+            if !has_times {
+                for field in ["created_at", "run_started_at"] {
+                    run.as_object_mut().unwrap().remove(field);
+                }
+            }
+            store
+                .commit_relay_event(
+                    "github",
+                    "stream",
+                    &ci_webhook(
+                        1,
+                        "completed",
+                        "workflow_run",
+                        run,
+                        "2030-10-08T09:00:00.000Z",
+                    ),
+                )
+                .unwrap();
+            let envelope = envelope_for(&store, "ci-1");
+            assert_eq!(envelope["kind"], "ci_run");
+            let (created_at, run_started_at) = if has_times {
+                (json!("2026-10-11T00:06:14Z"), json!("2026-10-11T00:36:20Z"))
+            } else {
+                (Value::Null, Value::Null)
+            };
+            assert_eq!(envelope.get("created_at"), Some(&created_at));
+            assert_eq!(envelope.get("run_started_at"), Some(&run_started_at));
+            keys.push(envelope["event_key"].clone());
+        }
+        assert!(keys[0].is_string());
+        assert_eq!(
+            keys[0], keys[1],
+            "a run's event key must not depend on its created_at or run_started_at"
+        );
+    }
+
     /// `workflow_run` webhooks that are not completed publish nothing, but the
     /// relay remembers their run values. A later job webhook for the same run
     /// attempt carries them in its v2 envelope; a job for an unseen run gets
@@ -1804,6 +1850,7 @@ mod tests {
         let mut uncached_job = job.clone();
         uncached_job["id"] = json!(114349743682_i64);
         uncached_job["run_id"] = json!(38098639026_i64);
+        uncached_job.as_object_mut().unwrap().remove("started_at");
         let mut fork_job_event = ci_webhook(8, "completed", "workflow_job", fork_job, time);
         fork_job_event.body["repository"]["full_name"] = json!("CortexKit/Magic-Context");
         for event in [
@@ -1844,6 +1891,30 @@ mod tests {
             "a job whose run was not seen carries nulls"
         );
         for field in ["actor", "triggering_actor", "event", "head_repo_is_fork"] {
+            assert!(uncached.get(field).is_some(), "{field} must be present");
+        }
+        // The job's own start time comes from the job webhook; its run's
+        // creation time from the remembered run webhook.
+        let times = |delivery: &str| {
+            let envelope = envelope_for(&store, delivery);
+            json!([envelope.get("started_at"), envelope.get("run_created_at")])
+        };
+        assert_eq!(
+            times("ci-5"),
+            json!(["2026-10-11T00:30:15Z", "2026-10-11T00:06:14Z"]),
+            "{CACHED}"
+        );
+        assert_eq!(
+            times("ci-8"),
+            json!(["2026-10-10T20:26:10Z", "2026-10-10T20:26:18Z"]),
+            "{CACHED}"
+        );
+        assert_eq!(
+            times("ci-7"),
+            json!([null, null]),
+            "a job without started_at and an unseen run carries nulls"
+        );
+        for field in ["started_at", "run_created_at"] {
             assert!(uncached.get(field).is_some(), "{field} must be present");
         }
     }

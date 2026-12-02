@@ -3987,6 +3987,7 @@ mod tests {
                         triggering_actor: Some("ualtinok".into()),
                         event: Some("push".into()),
                         head_repo_is_fork: Some(false),
+                        run_created_at: Some("2026-10-11T00:06:14Z".into()),
                     }),
                 };
                 keyed
@@ -4000,7 +4001,7 @@ mod tests {
                 "a new {item_kind} envelope carries the run values"
             );
             // Rebuild the envelope an older binary, before run attribution,
-            // workflow identity and job execution fields, would have stored.
+            // workflow identity, job execution fields and CI times, would have stored.
             for field in [
                 "actor",
                 "triggering_actor",
@@ -4010,6 +4011,10 @@ mod tests {
                 "workflow_path",
                 "runner_name",
                 "steps_run",
+                "created_at",
+                "run_started_at",
+                "started_at",
+                "run_created_at",
             ] {
                 older.as_object_mut().unwrap().remove(field);
             }

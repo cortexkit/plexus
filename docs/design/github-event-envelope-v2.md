@@ -164,6 +164,8 @@ CI-run envelopes additionally always contain:
 | --- | --- | --- |
 | `workflow_id` | integer | The run object's `workflow_id`, identifying the workflow independently of its display name. |
 | `workflow_path` | string | The run object's `path`, for example `.github/workflows/ci.yml`. |
+| `created_at` | string | The run object's `created_at`, copied exactly as GitHub sent it. |
+| `run_started_at` | string | The run object's `run_started_at` (when this run attempt started), copied exactly as GitHub sent it. |
 
 Both webhook and polling envelopes copy these values from the GitHub run object
 already available, without additional requests or fallback values. Missing fields
@@ -177,9 +179,29 @@ CI-job envelopes additionally always contain:
 | `workflow_name` | string | Webhooks: `workflow_job.workflow_name`; polling: `workflow_name` on the job object. Missing, empty, or non-string values are `null`. |
 | `runner_name` | string or null | The job object's `runner_name`. Missing, empty, or non-string values are `null`. |
 | `steps_run` | integer | Number of entries in the job object's `steps` array whose `conclusion` is a non-null string. Missing, empty, or non-array `steps` produce `0`. |
+| `started_at` | string | The job object's own `started_at`, copied exactly as GitHub sent it. |
+| `run_created_at` | string | The `created_at` of the workflow run the job belongs to, copied exactly as GitHub sent it. Not the job's own `created_at`, which is not included. |
 
 Both webhook and polling job objects carry `runner_name` and `steps`; these
 fields are normalized from the stored job without additional GitHub requests.
+
+#### CI times
+
+GitHub can leave a workflow run unfinished for weeks and then end it, often as
+a failure. Such a run is published as a new completion because its completion
+time is recent. The run's `created_at` and `run_started_at`, and on a job its
+own `started_at` and its run's `run_created_at`, let a consumer recognise a run
+that finished long after it was created.
+
+A missing, `null`, empty or non-string source value is `null`. The run fields
+and the job's `started_at` are read from the stored run or job object, by
+webhook and by polling. A job object does not carry its run's `created_at`, so
+`run_created_at` comes from the same run values as the job's `actor` (see
+below): the run read before the jobs when polling, the relay's remembered
+`workflow_run` webhook otherwise, and `null` when that run was not remembered.
+No GitHub request is added. These fields are not part of the event key, and
+envelopes stored before they were added do not acquire them; their stored bytes
+and digests remain unchanged.
 
 #### Run actor, event and fork status
 
