@@ -972,6 +972,28 @@ fn record_retention_work(query: &rusqlite::Statement<'_>) {
     });
 }
 
+fn prunable_event_range_sql(aged: bool) -> String {
+    let comparison = if aged { "<" } else { ">=" };
+    // Retention protects event bodies for seven days after creation or the last
+    // publication, whichever is later. Events created after the ?3 cutoff are
+    // always protected, so SQLite can skip that part of the index.
+    format!(
+        "SELECT e.event_id,
+            CASE WHEN e.kind='gap' THEN COALESCE(e.gap_from_ms,e.observed_at_ms) ELSE e.observed_at_ms END AS coverage_from,
+            e.acked_at_ms IS NULL AND (o.published_at_ms IS NULL OR (o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL)) AS undelivered,
+            CASE WHEN e.kind='gap' THEN COALESCE(e.gap_to_ms,e.observed_at_ms) ELSE e.observed_at_ms END AS coverage_to
+             FROM trigger_events e LEFT JOIN event_outbox o ON o.event_id=e.event_id
+             LEFT JOIN trigger_subscriptions s ON s.subscription_id=e.subscription_id
+             WHERE e.principal=?1 AND e.subscription_id=?2 AND e.created_at_ms {comparison} ?5
+             AND e.created_at_ms <= ?3
+             AND NOT COALESCE((o.event_id IS NOT NULL AND {PENDING_NOTICE})
+            OR max(e.created_at_ms,COALESCE(o.published_at_ms,e.created_at_ms),COALESCE(o.published_v2_at_ms,e.created_at_ms))>?3
+            OR (s.status <> 'retired' AND e.activity_at_ms IS NOT NULL AND ((s.cursor_kind='ordered_timestamp' AND e.activity_at_ms>=json_extract(s.cursor_state,'$.watermark_ms')-?4)
+                OR (s.cursor_kind='sorted_head' AND e.activity_at_ms>=json_extract(s.cursor_state,'$.watermark_ms')-?7))),0)
+             ORDER BY e.created_at_ms,e.event_id LIMIT ?6"
+    )
+}
+
 /// Select at most one retention batch in SQLite, then delete that id set.
 /// Publication, body-floor and cursor protections still contribute to the row
 /// cap, but are never removed just to meet it. The caller owns the transaction.
@@ -986,21 +1008,7 @@ pub(super) fn prune_events(
     let cutoff = now.saturating_sub(max_age_ms.max(0));
     let cap = i64::try_from(max_rows).unwrap_or(i64::MAX);
     let select = |aged: bool, limit: usize| -> rusqlite::Result<Vec<(String, i64, bool, i64)>> {
-        let comparison = if aged { "<" } else { ">=" };
-        let mut query = conn.prepare(&format!(
-            "SELECT e.event_id,
-            CASE WHEN e.kind='gap' THEN COALESCE(e.gap_from_ms,e.observed_at_ms) ELSE e.observed_at_ms END AS coverage_from,
-            e.acked_at_ms IS NULL AND (o.published_at_ms IS NULL OR (o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL)) AS undelivered,
-            CASE WHEN e.kind='gap' THEN COALESCE(e.gap_to_ms,e.observed_at_ms) ELSE e.observed_at_ms END AS coverage_to
-            FROM trigger_events e LEFT JOIN event_outbox o ON o.event_id=e.event_id
-            LEFT JOIN trigger_subscriptions s ON s.subscription_id=e.subscription_id
-            WHERE e.principal=?1 AND e.subscription_id=?2 AND e.created_at_ms {comparison} ?5
-             AND NOT COALESCE((o.event_id IS NOT NULL AND {PENDING_NOTICE})
-            OR max(e.created_at_ms,COALESCE(o.published_at_ms,e.created_at_ms),COALESCE(o.published_v2_at_ms,e.created_at_ms))>?3
-            OR (s.status <> 'retired' AND e.activity_at_ms IS NOT NULL AND ((s.cursor_kind='ordered_timestamp' AND e.activity_at_ms>=json_extract(s.cursor_state,'$.watermark_ms')-?4)
-                OR (s.cursor_kind='sorted_head' AND e.activity_at_ms>=json_extract(s.cursor_state,'$.watermark_ms')-?7))),0)
-            ORDER BY e.created_at_ms,e.event_id LIMIT ?6"
-        ))?;
+        let mut query = conn.prepare(&prunable_event_range_sql(aged))?;
         let rows = query
             .query_map(
                 rusqlite::params![
@@ -1258,6 +1266,141 @@ mod tests {
             (11, 99),
             "retention must preserve vendor-time coverage, not observation time"
         );
+    }
+
+    #[test]
+    fn retention_created_at_bound_is_exact_for_age_and_cap() {
+        let store = store();
+        subscription(&store, "a", "ordered_timestamp");
+        let floor = 33 * AUDIT_MILLIS_PER_DAY;
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "UPDATE trigger_subscriptions SET cursor_state=?1 WHERE subscription_id='a'",
+                    [json!({"watermark_ms": floor}).to_string()],
+                )?;
+                for (id, created, activity) in [
+                    ("aged", floor - 100, None),
+                    ("below-floor", floor - 1, None),
+                    ("on-floor", floor, None),
+                    ("above-floor", floor + 1, None),
+                    ("pending", floor - 100, None),
+                    ("recent-publication", floor - 100, None),
+                    ("cursor-window", floor - 100, Some(floor)),
+                ] {
+                    conn.execute(
+                        "INSERT INTO trigger_events (event_id, principal, connection_id,
+                         subscription_id, vendor_event_id, payload_hash, payload, kind,
+                         observed_at_ms, created_at_ms, activity_at_ms)
+                         VALUES (?1, 'direct', 'a', 'a', ?1, 'hash', '{}', 'event', ?2, ?2, ?3)",
+                        rusqlite::params![id, created, activity],
+                    )?;
+                }
+                for (id, published) in [("pending", None), ("recent-publication", Some(floor + 1))] {
+                    conn.execute(
+                        "INSERT INTO event_outbox (event_key, event_id, event_name, repo_id, repo,
+                         created_at_ms, published_at_ms) VALUES (?1, ?1, 'event', 1, 'o/r', ?2, ?3)",
+                        rusqlite::params![id, floor - 100, published],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        store
+            .inner
+            .with_read(|conn| {
+                for (aged, cutoff, expected) in [
+                    (true, floor - 10, vec!["aged"]),
+                    (false, floor - 10, vec!["below-floor", "on-floor"]),
+                    (true, floor + 10, vec!["aged", "below-floor", "on-floor"]),
+                    (false, floor + 10, vec![]),
+                ] {
+                    let bounded = prunable_event_range_sql(aged);
+                    let original = bounded.replace("AND e.created_at_ms <= ?3", "");
+                    let params = rusqlite::params![
+                        "direct",
+                        "a",
+                        floor,
+                        RETENTION_MAX_WINDOW_MS,
+                        cutoff,
+                        1000,
+                        SORTED_HEAD_REPLAY_WINDOW_MS,
+                    ];
+                    let ids = |sql: &str| -> rusqlite::Result<Vec<String>> {
+                        conn.prepare(sql)?
+                            .query_map(params, |row| row.get(0))?
+                            .collect()
+                    };
+                    assert_eq!(ids(&bounded)?, expected);
+                    assert_eq!(ids(&bounded)?, ids(&original)?);
+                    if !aged {
+                        let plan: Vec<String> = conn
+                            .prepare(&format!("EXPLAIN QUERY PLAN {bounded}"))?
+                            .query_map(params, |row| row.get(3))?
+                            .collect::<rusqlite::Result<_>>()?;
+                        assert!(
+                            plan.iter().any(|line| {
+                                line.contains("idx_trigger_events_subscription")
+                                    && line.contains("created_at_ms>? AND created_at_ms<?")
+                            }),
+                            "cap selection must seek both ends of the eligible range: {plan:?}"
+                        );
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn queued_audit_commits_between_retention_writes() {
+        let store = store();
+        old_row(&store, "ci_runs", 0, Some(8 * AUDIT_MILLIS_PER_DAY));
+        std::thread::scope(|scope| {
+            let (start_audit, wait_for_start) = std::sync::mpsc::channel();
+            let audit_store = &store;
+            let audit = scope.spawn(move || {
+                wait_for_start.recv().unwrap();
+                audit_store
+                    .audit_github_control(
+                        "direct",
+                        None,
+                        None,
+                        "github.bindings.read_for_agent",
+                        "audit-between-retention-writes",
+                        None,
+                    )
+                    .unwrap();
+            });
+            store
+                .inner
+                .with_conn_fenced(move |conn| {
+                    start_audit.send(()).unwrap();
+                    assert!(
+                        audit_store.inner.wait_for_queued_writer_for_test(),
+                        "audit must queue while the first retention transaction holds the writer"
+                    );
+                    cleanup_orphans(conn, None)
+                })
+                .unwrap();
+            // Ask for the next turn immediately, without sleeping or yielding.
+            let removed = store
+                .inner
+                .with_conn_fenced(|conn| {
+                    let audit_rows: i64 = conn.query_row(
+                        "SELECT count(*) FROM audit_journal WHERE request_id='audit-between-retention-writes'",
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    assert_eq!(audit_rows, 1, "the already queued audit must commit first");
+                    prune_events(conn, "direct", "a", 30 * AUDIT_MILLIS_PER_DAY, 1000, now_ms())
+                })
+                .unwrap();
+            assert_eq!(removed, 1);
+            audit.join().unwrap();
+        });
     }
 
     #[test]

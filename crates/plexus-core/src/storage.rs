@@ -11,12 +11,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(not(test))]
-use cortexkit_store::{open_sqlite, SqliteStore};
 use cortexkit_store::{Migration, StorageDescriptor, StoreError};
 use cortexkit_store_types::{Isolation, StorageBackend};
-#[cfg(test)]
-use counted_store::{open_sqlite, SqliteStore};
+use queued_store::{open_sqlite, SqliteStore};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -186,6 +183,9 @@ mod exact_argument_tests;
 #[cfg(test)]
 #[path = "store/counted_store_tests.rs"]
 mod counted_store;
+
+#[path = "store/queued_store.rs"]
+mod queued_store;
 
 #[path = "store/relay.rs"]
 pub mod relay;
