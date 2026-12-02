@@ -248,6 +248,63 @@ fn rules_candidate_2026_12_2_serves_the_actions_list_reads() {
     }
 }
 
+/// Rules release 2026.12.3 (revision 6) adds the pull request file list that
+/// `gh pr diff` and `gh pr view --json files` read. It must load, and that
+/// read must match its own kind rather than the pull request itself, so it
+/// stops using the broad installation key.
+#[test]
+fn rules_release_2026_12_3_serves_the_pull_request_file_list() {
+    let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.3.json");
+    let sha256 = "f3dcb21a72dbdbc6b83c2a64d13baf765cb213a7ccb6fce48546690ac11d05eb";
+    assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.3","sha256":sha256});
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules;
+    let result = checked(&document);
+    assert!(
+        result.serves_kind("github.pull_request.files"),
+        "{:?}",
+        result.unserved
+    );
+    assert_eq!(
+        result.unserved,
+        vec![Unserved {
+            name: "node_repository".into(),
+            reason: "policy_kind_not_catalogued"
+        }]
+    );
+    let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+    for (path, query, expected) in [
+        (
+            "pulls/42/files",
+            json!({"per_page":"100","page":"2"}),
+            "github.pull_request.files",
+        ),
+        ("pulls/42/files", json!({}), "github.pull_request.files"),
+        ("pulls/42", json!({}), "github.pull_request.get"),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::Unique(expected),
+            "{path} {query}"
+        );
+    }
+    for (path, query) in [
+        ("pulls/42/files", json!({"state":"open"})),
+        ("pulls/x/files", json!({})),
+        ("pulls/42/requested_reviewers", json!({})),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::None,
+            "{path} {query}"
+        );
+    }
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();
