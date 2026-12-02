@@ -191,6 +191,9 @@ fn build_git_sha_source(build_commit: &str) -> subc_protocol::manifest::BuildGit
 /// This manifest does not say how the module received its launch code. The
 /// running module's HELLO reports that, so it uses
 /// [`build_with_launch_nonce_source`] instead.
+/// The name the apps and `ck` show for plexus.
+pub const DISPLAY_NAME: &str = "Service Connections";
+
 pub fn build(module_id: &str) -> ModuleManifest {
     build_with_launch_nonce_source(module_id, None)
 }
@@ -214,6 +217,11 @@ pub fn build_with_launch_nonce_source(
     // module claims about itself. A field nobody reads is not documentation,
     // it is an assertion that invites a reader to believe it means something.
     ModuleManifest::builder(module_id, env!("CARGO_PKG_VERSION"))
+        // The plain name people see for this module in `ck`, the desktop and
+        // the phone. The setter checks it is short plain text, so a constant
+        // that fails is a build mistake, caught by the manifest test.
+        .display_name(Some(DISPLAY_NAME.to_owned()))
+        .expect("plexus's display name is short plain text")
         .registration_channel(true)
         // Keep the legacy flow opt-in, flow-scopes/v1, alongside
         // call-modes/v1. Both promise flow behavior: flows never acquire owner

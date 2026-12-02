@@ -977,3 +977,11 @@ fn declares_registration_channel_without_changing_capabilities() {
         .iter()
         .any(|value| value == "bind-no-project/v1"));
 }
+
+#[test]
+fn manifest_declares_the_plain_display_name() {
+    assert_eq!(
+        super::build("plexus").display_name.as_deref(),
+        Some("Service Connections")
+    );
+}
