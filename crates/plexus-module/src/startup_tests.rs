@@ -37,9 +37,15 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(raw.matches(&provenance).count(), 1);
     let comparable = raw.replacen(&provenance, "\"provenance\":null", 1);
+    // The pin moved once on purpose, when the manifest gained its display
+    // name; the line below shows that member is the addition.
+    assert_eq!(
+        body.manifest.display_name.as_deref(),
+        Some("Service Connections")
+    );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "b353e9378196ae97a5e93af978b9d69b3a5f70bce862a35b74e420795dd32948",
+        "7a396c78f9a8d7fece24cbed89e0102a4df24e950ea66982e19dc684bd9db519",
         "registration HELLO bytes outside build provenance changed"
     );
 }
