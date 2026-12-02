@@ -158,8 +158,13 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         .authorize(request)
         .map_err(|denial| taxonomy::denied(&denial, "G8"))?;
     check_lease()?;
-    let result =
-        engine.revalidate_and_dispatch_github_leg(&reservation, &row.agent_id, repository, None);
+    let result = engine.revalidate_and_dispatch_github_leg(
+        &reservation,
+        &row.agent_id,
+        &handle.app_handle_id,
+        repository,
+        None,
+    );
     check_lease()?;
     taxonomy::dispatched(result)
 }
@@ -1399,6 +1404,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         let dispatch = engine.revalidate_and_dispatch_github_leg(
             &reservation,
             &agent,
+            &handle.app_handle_id,
             repository,
             run_deadline_ms,
         );

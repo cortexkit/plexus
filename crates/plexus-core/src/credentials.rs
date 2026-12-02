@@ -479,6 +479,66 @@ pub enum CkcredRouteError {
     Transport,
 }
 
+/// A classified failure plus the vault's diagnostic fields, if a vault read
+/// produced the failure. These fields must not affect the caller's refusal.
+pub struct CredentialFailure<E> {
+    pub error: E,
+    pub(crate) vault_refusal: Option<VaultRefusal>,
+}
+
+impl<E: std::fmt::Debug> std::fmt::Debug for CredentialFailure<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Keep ordinary error diagnostics on the classified error. Only the
+        // bot dispatch warning should render fields from the vault reply.
+        self.error.fmt(f)
+    }
+}
+
+impl<E> CredentialFailure<E> {
+    fn from_vault(error: E, refusal: VaultRefusal) -> Self {
+        Self {
+            error,
+            vault_refusal: Some(refusal),
+        }
+    }
+
+    pub(crate) fn after_vault_read(mut self) -> Self {
+        self.vault_refusal.get_or_insert_with(VaultRefusal::default);
+        self
+    }
+
+    pub fn map_error<F>(self, map: impl FnOnce(E) -> F) -> CredentialFailure<F> {
+        CredentialFailure {
+            error: map(self.error),
+            vault_refusal: self.vault_refusal,
+        }
+    }
+}
+
+impl<E> From<E> for CredentialFailure<E> {
+    fn from(error: E) -> Self {
+        Self {
+            error,
+            vault_refusal: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct VaultRefusal {
+    pub(crate) code: Option<String>,
+    pub(crate) class: Option<String>,
+}
+
+impl VaultRefusal {
+    fn from_error(error: &serde_json::Value) -> Self {
+        Self {
+            code: error["code"].as_str().map(str::to_owned),
+            class: error["class"].as_str().map(str::to_owned),
+        }
+    }
+}
+
 /// Narrow route seam used by the vault credential adapter. Production code can implement
 /// it with a subc route client; tests use a route-peer mock rather than mocking
 /// the credential source itself.
@@ -488,6 +548,14 @@ pub trait CkcredRoutePeer: Send + Sync {
         operation: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, CkcredRouteError>;
+
+    fn call_with_refusal(
+        &self,
+        operation: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, CredentialFailure<CkcredRouteError>> {
+        Ok(self.call(operation, params)?)
+    }
 
     /// Hold the scoped metadata watch on the same authenticated vault route.
     fn watch_scoped(&self) -> Result<CkcredWatch, CkcredRouteError> {
@@ -512,14 +580,14 @@ pub trait CkcredRoutePeer: Send + Sync {
         kind: &str,
         resource: &str,
         policy_version: i64,
-    ) -> Result<ResolvedCredential, PolicyTokenFailure> {
-        policy_token::decode(WipingValue(
-            self.call(
-                policy_token::OPERATION,
-                policy_token::params(identity, kind, resource, policy_version),
-            )
-            .map_err(|_| PolicyTokenFailure::Unavailable)?,
-        ))
+    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+        self.call_with_refusal(
+            policy_token::OPERATION,
+            policy_token::params(identity, kind, resource, policy_version),
+        )
+        .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))
+        .and_then(|reply| policy_token::decode(WipingValue(reply)))
+        .map_err(CredentialFailure::after_vault_read)
     }
 
     /// Manifest replies contain no credentials. Transport Error frames have
@@ -695,13 +763,25 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
     /// GitHub's choice, and a vault can serve one that is neither `ghs_`
     /// prefixed nor 40 characters, so nothing here inspects its shape.
     pub fn get_scoped(&self, credential_id: &str) -> Result<ScopedCredential, CredentialError> {
-        let response = self
+        self.get_scoped_with_refusal(credential_id)
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn get_scoped_with_refusal(
+        &self,
+        credential_id: &str,
+    ) -> Result<ScopedCredential, CredentialFailure<CredentialError>> {
+        let mut response = self
             .peer
-            .call(
+            .call_with_refusal(
                 "credential.get_scoped",
                 serde_json::json!({ "credential_id": credential_id }),
             )
-            .map_err(route_error_to_credential_error)?;
+            .map_err(|failure| {
+                failure
+                    .map_error(route_error_to_credential_error)
+                    .after_vault_read()
+            })?;
         let resolved_id = response
             .get("result")
             .and_then(|result| result.get("credential_id"))
@@ -712,10 +792,16 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
             .and_then(|result| result.get("account_id"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
-        let credential = parse_credential_get_response(response)?;
-        let resolved_id = resolved_id.ok_or(CredentialError::Permanent(
-            PermanentCredentialError::Corrupt,
-        ))?;
+        let credential = take_credential(&mut response).map_err(|error| {
+            let refusal = response["result"].get("error").unwrap_or(&response);
+            CredentialFailure::from_vault(error, VaultRefusal::from_error(refusal))
+        })?;
+        let resolved_id = resolved_id.ok_or_else(|| {
+            CredentialFailure::from_vault(
+                CredentialError::Permanent(PermanentCredentialError::Corrupt),
+                VaultRefusal::default(),
+            )
+        })?;
         Ok(ScopedCredential {
             credential_id: resolved_id,
             credential,
@@ -741,12 +827,6 @@ fn route_error_to_credential_error(error: CkcredRouteError) -> CredentialError {
             CredentialError::Transient(TransientCredentialError::RefreshFailed)
         }
     }
-}
-
-fn parse_credential_get_response(
-    mut response: serde_json::Value,
-) -> Result<ResolvedCredential, CredentialError> {
-    take_credential(&mut response)
 }
 
 /// Read the credential out of a `credential.get` style response and then
@@ -1060,13 +1140,14 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         kind: &str,
         resource: &str,
         policy_version: i64,
-    ) -> Result<ResolvedCredential, PolicyTokenFailure> {
+    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
         self.call_policy_token(policy_token::params(
             identity,
             kind,
             resource,
             policy_version,
         ))
+        .map_err(CredentialFailure::after_vault_read)
     }
 
     fn manifest_call(
@@ -1092,6 +1173,15 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         operation: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, CkcredRouteError> {
+        self.call_with_refusal(operation, params)
+            .map_err(|failure| failure.error)
+    }
+
+    fn call_with_refusal(
+        &self,
+        operation: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, CredentialFailure<CkcredRouteError>> {
         // ReadRequest on the module side keys the operation as `method`
         // (credentials-module main.rs read dispatch), not `op`.
         let params = WipingValue(params);
@@ -1112,10 +1202,10 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         let identity = self.identity.clone();
         // Execute on the connection-owning runtime (see the `runtime` field).
         let Some(runtime) = self.runtime.as_ref() else {
-            return Err(CkcredRouteError::Transport);
+            return Err(CkcredRouteError::Transport.into());
         };
         let bytes = Zeroizing::new(run_on(runtime, async move {
-            consumer
+            Ok(consumer
                 .call(
                     target,
                     identity,
@@ -1126,12 +1216,19 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
                 )
                 .await
                 .map_err(|error| match error {
-                    subc_client_rs::CallError::NotSent(_) => CkcredRouteError::NotSent,
-                    _ => CkcredRouteError::OutcomeUnknown,
-                })
-        })?);
+                    subc_client_rs::CallError::Module(body) => CredentialFailure::from_vault(
+                        CkcredRouteError::OutcomeUnknown,
+                        VaultRefusal {
+                            code: Some(body.code),
+                            class: None,
+                        },
+                    ),
+                    subc_client_rs::CallError::NotSent(_) => CkcredRouteError::NotSent.into(),
+                    _ => CkcredRouteError::OutcomeUnknown.into(),
+                }))
+        })??);
         // The reply body can carry a token; `bytes` is zeroized when dropped.
-        serde_json::from_slice(&bytes).map_err(|_| CkcredRouteError::Transport)
+        serde_json::from_slice(&bytes).map_err(|_| CkcredRouteError::Transport.into())
     }
 }
 

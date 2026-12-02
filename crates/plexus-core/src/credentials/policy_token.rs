@@ -1,4 +1,6 @@
-use super::{run_on, ResolvedCredential, SubcCkcredRoutePeer, WipingValue};
+use super::{
+    run_on, CredentialFailure, ResolvedCredential, SubcCkcredRoutePeer, VaultRefusal, WipingValue,
+};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -26,27 +28,34 @@ fn unsupported(code: &str) -> bool {
     matches!(code, "unknown_method" | "unsupported_method")
 }
 
-pub(super) fn decode(reply: WipingValue) -> Result<ResolvedCredential, PolicyTokenFailure> {
+pub(super) fn decode(
+    reply: WipingValue,
+) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
     use PolicyTokenFailure::*;
     let body = &reply.0;
     if body.get("result").is_none() && body["code"].as_str().is_some_and(unsupported) {
-        return Err(Unsupported);
+        return Err(Unsupported.into());
     }
-    let result = body["result"].as_object().ok_or(InvalidReply)?;
+    let result = body["result"].as_object().ok_or_else(|| {
+        CredentialFailure::from_vault(InvalidReply, VaultRefusal::from_error(body))
+    })?;
     if let Some(error) = result.get("error") {
-        if result.len() != 1 {
-            return Err(InvalidReply);
-        }
-        return Err(match (error["code"].as_str(), error["class"].as_str()) {
-            (Some("not_found"), Some("permanent")) => NotFound,
-            (Some("policy_version_not_active"), Some("permanent")) => VersionNotActive,
-            (Some("approval_required"), Some("permanent")) => ApprovalRequired,
-            (Some("approval_policy_changed"), Some("permanent")) => ApprovalPolicyChanged,
-            (Some("github_unavailable" | "store_error"), Some("transient")) => Unavailable,
-            (Some("needs_reauth"), Some("auth_required")) => AuthRequired,
-            (Some("not_installed"), Some("permanent")) => NotInstalled,
-            _ => InvalidReply,
-        });
+        let refusal = VaultRefusal::from_error(error);
+        let failure = if result.len() == 1 {
+            match (refusal.code.as_deref(), refusal.class.as_deref()) {
+                (Some("not_found"), Some("permanent")) => NotFound,
+                (Some("policy_version_not_active"), Some("permanent")) => VersionNotActive,
+                (Some("approval_required"), Some("permanent")) => ApprovalRequired,
+                (Some("approval_policy_changed"), Some("permanent")) => ApprovalPolicyChanged,
+                (Some("github_unavailable" | "store_error"), Some("transient")) => Unavailable,
+                (Some("needs_reauth"), Some("auth_required")) => AuthRequired,
+                (Some("not_installed"), Some("permanent")) => NotInstalled,
+                _ => InvalidReply,
+            }
+        } else {
+            InvalidReply
+        };
+        return Err(CredentialFailure::from_vault(failure, refusal));
     }
     if result.len() != 4
         || !body["result"]["permissions"]
@@ -56,7 +65,7 @@ pub(super) fn decode(reply: WipingValue) -> Result<ResolvedCredential, PolicyTok
             .as_array()
             .is_some_and(|repositories| repositories.iter().all(Value::is_string))
     {
-        return Err(InvalidReply);
+        return Err(InvalidReply.into());
     }
     let token = body["result"]["token"]
         .as_str()
@@ -81,7 +90,7 @@ impl SubcCkcredRoutePeer {
     pub(super) fn call_policy_token(
         &self,
         params: Value,
-    ) -> Result<ResolvedCredential, PolicyTokenFailure> {
+    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
         use PolicyTokenFailure::{Unavailable, Unsupported};
         let runtime = self.runtime.as_ref().ok_or(Unavailable)?;
         let consumer = self.consumer.clone();
@@ -101,7 +110,7 @@ impl SubcCkcredRoutePeer {
             .map_err(|_| Unavailable)?
             == Some(route)
         {
-            return Err(Unsupported);
+            return Err(Unsupported.into());
         }
         let body = serde_json::to_vec(&json!({"method": OPERATION, "params": params}))
             .map_err(|_| Unavailable)?;
@@ -111,18 +120,33 @@ impl SubcCkcredRoutePeer {
                     Ok(bytes) => {
                         let bytes = Zeroizing::new(bytes);
                         serde_json::from_slice(&bytes)
-                            .map_err(|_| Unavailable)
+                            .map_err(|_| Unavailable.into())
                             .and_then(|reply| decode(WipingValue(reply)))
                     }
                     Err(subc_client_rs::CallError::Module(error)) if unsupported(&error.code) => {
-                        Err(Unsupported)
+                        Err(Unsupported.into())
                     }
-                    Err(_) => Err(Unavailable),
+                    Err(subc_client_rs::CallError::Module(error)) => {
+                        Err(CredentialFailure::from_vault(
+                            Unavailable,
+                            VaultRefusal {
+                                code: Some(error.code),
+                                class: None,
+                            },
+                        ))
+                    }
+                    Err(_) => Err(Unavailable.into()),
                 },
             )
         })
         .map_err(|_| Unavailable)?;
-        if matches!(response, Err(Unsupported)) {
+        if matches!(
+            response,
+            Err(CredentialFailure {
+                error: Unsupported,
+                ..
+            })
+        ) {
             // The route handle changes when the vault reconnects; only this
             // connection is allowed to fall back without probing again.
             let mut previous = self
@@ -186,7 +210,12 @@ mod tests {
                 "issue_provider_error" | "issue_store_error" => Unavailable,
                 _ => panic!("unrecognized vector {name}"),
             };
-            assert_eq!(result.unwrap_err(), expected, "{name}");
+            let failure = result.unwrap_err();
+            assert_eq!(failure.error, expected, "{name}");
+            let refusal = failure.vault_refusal.expect("vault refusal fields");
+            let error = &case["body"]["result"]["error"];
+            assert_eq!(refusal.code.as_deref(), error["code"].as_str(), "{name}");
+            assert_eq!(refusal.class.as_deref(), error["class"].as_str(), "{name}");
         }
     }
 
@@ -213,7 +242,7 @@ mod tests {
         let reply =
             WipingValue(json!({"result":{"token":"canary-never-print-me", "expires_at_ms":"bad"}}));
         let failure = decode(reply).unwrap_err();
-        assert_eq!(failure, PolicyTokenFailure::InvalidReply);
+        assert_eq!(failure.error, PolicyTokenFailure::InvalidReply);
         crate::diag!(warn transport: "policy token diagnostic control: {failure:?}");
     }
 }

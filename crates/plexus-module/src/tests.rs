@@ -1915,12 +1915,12 @@ use crate::test_logging as logging;
 /// with its stderr logging set up. A `*_fixture` test exists to be run and
 /// observed from its parent; in the ordinary run it returns at once rather
 /// than repeat, unobserved, the scenario the child runs anyway.
-fn diagnostic_child() -> bool {
+pub(super) fn diagnostic_child() -> bool {
     logging::init_child();
     std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_some()
 }
 
-fn module_diagnostic_output(test: &str) -> String {
+pub(super) fn module_diagnostic_output(test: &str) -> String {
     // Cold migrations and fixture imports can stall on shared storage. They
     // are not log-observation work; prepare them before timing the child.
     // Keep the scratch owner alive until the child has closed the database.

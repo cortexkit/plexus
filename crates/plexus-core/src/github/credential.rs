@@ -5,8 +5,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::credentials::{
-    CkcredCredentialSource, CkcredRoutePeer, CredentialError, ResolvedCredential,
+    CkcredCredentialSource, CkcredRoutePeer, CredentialError, CredentialFailure, ResolvedCredential,
 };
+
+mod refusal_log;
+pub(crate) use refusal_log::{VaultKeyPath, VaultRefusalLog};
 
 const EXPIRY_MARGIN_MS: i64 = 60_000;
 
@@ -21,6 +24,7 @@ const EXPIRY_MARGIN_MS: i64 = 60_000;
 pub const UNRESOLVABLE_TRANSIENT: &str = "handle_credential_unresolvable{class: transient}";
 pub const UNRESOLVABLE_AUTH_REQUIRED: &str = "handle_credential_unresolvable{class: auth_required}";
 pub const UNRESOLVABLE_PERMANENT: &str = "handle_credential_unresolvable{class: permanent}";
+pub type BotCredentialFailure = CredentialFailure<&'static str>;
 pub(crate) const APP_PREFIX: &str = "github_app:";
 
 pub(crate) fn app_reference(app_handle_id: &str) -> String {
@@ -53,6 +57,16 @@ pub trait HandleCredentialProvider: Send + Sync {
         generation: i64,
         reference: &str,
     ) -> Result<ResolvedCredential, &'static str>;
+
+    fn prepare_bot_leg(
+        &self,
+        app_handle_id: &str,
+        generation: i64,
+        reference: &str,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        Ok(self.prepare(app_handle_id, generation, reference)?)
+    }
+
     fn vendor_status(&self, app_handle_id: &str, generation: i64, reference: &str, status: u16);
 }
 
@@ -65,7 +79,7 @@ pub trait GithubPolicyTokens: Send + Sync {
         identity: &str,
         kind: &str,
         repository: &str,
-    ) -> Result<Option<ResolvedCredential>, &'static str>;
+    ) -> Result<Option<ResolvedCredential>, BotCredentialFailure>;
 
     fn prepare_repo_get_suffix(
         &self,
@@ -73,7 +87,7 @@ pub trait GithubPolicyTokens: Send + Sync {
         identity: &str,
         repository: &str,
         args: &serde_json::Value,
-    ) -> Result<RepoGetToken, &'static str>;
+    ) -> Result<RepoGetToken, BotCredentialFailure>;
 
     fn record_leg(&self, narrowed: bool, broad_suffix: Option<BroadSuffix>);
 }
@@ -118,8 +132,19 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
         credential_generation: i64,
         reference: &str,
     ) -> Result<ResolvedCredential, &'static str> {
+        self.prepare_inner(app_handle_id, credential_generation, reference, true)
+            .map_err(|failure| failure.error)
+    }
+
+    fn prepare_inner(
+        &self,
+        app_handle_id: &str,
+        credential_generation: i64,
+        reference: &str,
+        log_legacy_diagnostic: bool,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
         if !reference.starts_with(APP_PREFIX) || reference.len() <= APP_PREFIX.len() {
-            return Err(UNRESOLVABLE_PERMANENT);
+            return Err(UNRESOLVABLE_PERMANENT.into());
         }
         let key = (app_handle_id.to_owned(), credential_generation);
         let mut cache = self.cache.lock().map_err(|_| UNRESOLVABLE_TRANSIENT)?;
@@ -136,39 +161,40 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
         drop(cache);
         // Vault I/O must not hold the cache lock: unrelated handles can prepare
         // their credentials while this handle waits for its token.
-        // The caller sees only the failure class, so the reason goes to the
-        // operator log. Without it an unregistered vault record, a caller the
-        // vault does not recognise and an expired token are indistinguishable.
-        // CredentialError carries no secret material.
-        let scoped = self.source.get_scoped(reference).map_err(|error| {
-            eprintln!(
-                warn transport:
-                "scoped credential read failed for handle {app_handle_id} ({reference}): {error}"
-            );
-            unresolvable_for_vault_error(&error)
+        // The governance engine logs failures for GitHub bot requests because
+        // it knows the repository. Other callers still need a diagnostic here.
+        let scoped = self.source.get_scoped_with_refusal(reference).map_err(|failure| {
+            failure.map_error(|error| {
+                if log_legacy_diagnostic {
+                    crate::diag!(warn transport:
+                        "scoped credential read failed for handle {app_handle_id} ({reference}): {error}");
+                }
+                unresolvable_for_vault_error(&error)
+            })
         })?;
         if scoped.credential_id != reference {
-            eprintln!(
-                warn transport:
-                "scoped credential read for handle {app_handle_id} asked for {reference} but the vault resolved {}",
-                scoped.credential_id
-            );
-            return Err(UNRESOLVABLE_PERMANENT);
+            if log_legacy_diagnostic {
+                crate::diag!(warn transport:
+                    "scoped credential read for handle {app_handle_id} asked for {reference} but the vault resolved {}",
+                    scoped.credential_id);
+            }
+            return Err(BotCredentialFailure::from(UNRESOLVABLE_PERMANENT).after_vault_read());
         }
         if !scoped
             .credential
             .expires_at_ms
             .is_some_and(|expiry| expiry.saturating_sub(EXPIRY_MARGIN_MS) > (self.now_ms)())
         {
-            eprintln!(
-                warn transport:
-                "scoped credential for handle {app_handle_id} ({reference}) has no expiry or expires within the refresh margin"
-            );
-            return Err(if scoped.credential.expires_at_ms.is_some() {
+            if log_legacy_diagnostic {
+                crate::diag!(warn transport:
+                    "scoped credential for handle {app_handle_id} ({reference}) has no expiry or expires within the refresh margin");
+            }
+            let code = if scoped.credential.expires_at_ms.is_some() {
                 UNRESOLVABLE_TRANSIENT
             } else {
                 UNRESOLVABLE_PERMANENT
-            });
+            };
+            return Err(BotCredentialFailure::from(code).after_vault_read());
         }
         let mut cache = self.cache.lock().map_err(|_| UNRESOLVABLE_TRANSIENT)?;
         cache.retain(|(id, generation), _| {
@@ -211,6 +237,15 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialProvider for HandleCredential
         reference: &str,
     ) -> Result<ResolvedCredential, &'static str> {
         HandleCredentialPreparer::prepare(self, app_handle_id, generation, reference)
+    }
+
+    fn prepare_bot_leg(
+        &self,
+        app_handle_id: &str,
+        generation: i64,
+        reference: &str,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        self.prepare_inner(app_handle_id, generation, reference, false)
     }
 
     fn vendor_status(&self, app_handle_id: &str, generation: i64, reference: &str, status: u16) {

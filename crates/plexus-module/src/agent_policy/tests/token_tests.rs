@@ -41,6 +41,7 @@ fn vector(name: &str) -> Value {
 struct TokenVault {
     active: Vault,
     reply: Mutex<Result<Value, CkcredRouteError>>,
+    scoped_refusal: Mutex<Option<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
 }
 
@@ -62,10 +63,17 @@ impl CkcredRoutePeer for TokenVault {
         self.calls.lock().unwrap().push((op.into(), args));
         match op {
             "credential.policy_token" => self.reply.lock().unwrap().clone(),
-            "credential.get_scoped" => Ok(json!({"result":{
-                "credential_id":IDENTITY,"record_version":1,
-                "expires_at_ms":4_102_444_800_000_i64,"payload":[98,114,111,97,100]
-            }})),
+            "credential.get_scoped" => Ok(self
+                .scoped_refusal
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| {
+                    json!({"result":{
+                        "credential_id":IDENTITY,"record_version":1,
+                        "expires_at_ms":4_102_444_800_000_i64,"payload":[98,114,111,97,100]
+                    }})
+                })),
             _ => panic!("unexpected vault operation {op}"),
         }
     }
@@ -92,6 +100,7 @@ impl Fixture {
         let vault = Arc::new(TokenVault {
             active: Vault::new(active),
             reply: Mutex::new(Ok(vector("issue_none_kind"))),
+            scoped_refusal: Mutex::default(),
             calls: Mutex::default(),
         });
         let provider = Arc::new(HandleCredentialPreparer::new(
@@ -264,7 +273,7 @@ fn draft_timeline_narrows_as_a_named_catalog_leg() {
         json!({"owner":"org","repo":"repo","issue_number":7,"page":1}),
     );
     let dispatch = engine
-        .authorize_and_dispatch_github_leg_for_test(request, AGENT, REPO)
+        .authorize_and_dispatch_github_leg_for_test(request, AGENT, "app-fixture", REPO)
         .unwrap();
     assert!(
         matches!(
@@ -357,6 +366,116 @@ async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
         health(&f.state)["token_legs"],
         json!({"narrowed":3,"broad":0})
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn narrowed_refusal_log_fixture() {
+    if !crate::tests::diagnostic_child() {
+        return;
+    }
+    let f = Fixture::new(true);
+    f.vault.set_token_reply(json!({"result":{"error":{
+        "code":"not_installed", "class":"permanent", "message":"vault-message-canary"
+    }}}));
+    for _ in 0..2 {
+        let reply = f.read_repo(REPO, "issues/42", json!({})).await;
+        assert_eq!(
+            reply["error"],
+            json!({"code":"read_dispatch_failed","transmission":"not_sent",
+                "outcome":{"transmission":"not_sent",
+                    "code":"handle_credential_unresolvable{class: permanent}",
+                    "message":"GitHub read dispatch did not complete"}})
+        );
+    }
+    assert_eq!(
+        f.vault.calls(),
+        [
+            narrowed("github.issue.get", 1),
+            narrowed("github.issue.get", 1)
+        ]
+    );
+    assert!(f.transport.requests().is_empty());
+    let rows = f.state.store().list_audit("operator").unwrap();
+    let denials: Vec<_> = rows
+        .iter()
+        .filter(|row| row.outcome.as_deref() == Some("not_sent"))
+        .collect();
+    assert_eq!(denials.len(), 2);
+    for row in denials {
+        assert_eq!(row.action.as_deref(), Some("github.repo.get"));
+        assert_eq!(
+            row.reason_code,
+            "handle_credential_unresolvable{class: permanent}"
+        );
+    }
+}
+
+#[test]
+fn narrowed_vault_refusal_is_logged_once_without_changing_the_read_refusal() {
+    let fixture = "agent_policy::tests::token_tests::narrowed_refusal_log_fixture";
+    let stderr = crate::tests::module_diagnostic_output(fixture);
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("GitHub bot credential refused"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    crate::test_logging::assert_diagnostic(
+        lines[0],
+        cortexkit_log::ParsedLevel::Warn,
+        "plexus.governance",
+        "GitHub bot credential refused: handle=app-fixture action=github.repo.get repository=org/repo key_path=narrowed operation=credential.policy_token vault_code=\"not_installed\" vault_class=\"permanent\" count=1",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn broad_refusal_log_fixture() {
+    if !crate::tests::diagnostic_child() {
+        return;
+    }
+    let f = Fixture::new(false);
+    for error in [
+        json!({"code":"installation_ambiguous","class":"auth_required"}),
+        json!({"class":"auth_required"}),
+    ] {
+        *f.vault.scoped_refusal.lock().unwrap() = Some(json!({"result":{"error":error}}));
+        let reply = f.read_root("").await;
+        assert_eq!(
+            reply["error"],
+            json!({"code":"read_dispatch_failed","transmission":"not_sent",
+                "outcome":{"transmission":"not_sent",
+                    "code":"handle_credential_unresolvable{class: auth_required}",
+                    "message":"GitHub read dispatch did not complete"}})
+        );
+    }
+    assert_eq!(f.vault.calls(), [broad(), broad()]);
+    assert!(f.transport.requests().is_empty());
+}
+
+#[test]
+fn broad_vault_refusal_logs_wire_code_or_marks_it_absent() {
+    let stderr = crate::tests::module_diagnostic_output(
+        "agent_policy::tests::token_tests::broad_refusal_log_fixture",
+    );
+    assert!(
+        !stderr.contains("scoped credential read failed"),
+        "{stderr}"
+    );
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("GitHub bot credential refused"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    for (line, code) in lines
+        .into_iter()
+        .zip(["installation_ambiguous", "<absent>"])
+    {
+        crate::test_logging::assert_diagnostic(
+            line,
+            cortexkit_log::ParsedLevel::Warn,
+            "plexus.governance",
+            &format!("GitHub bot credential refused: handle=app-fixture action=github.repo.get repository=org/repo key_path=broad operation=credential.get_scoped vault_code={code:?} vault_class=\"auth_required\" count=1"),
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

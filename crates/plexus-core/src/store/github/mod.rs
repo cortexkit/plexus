@@ -2,7 +2,7 @@
 
 use super::PlexusStore;
 use crate::credentials::ResolvedCredential;
-use crate::github::credential::HandleCredentialProvider;
+use crate::github::credential::{BotCredentialFailure, HandleCredentialProvider};
 use crate::github::receipt::{
     has_uncertain_effect, lease_expires_at, Claim, Effect, Receipt, RETENTION_MS,
 };
@@ -385,6 +385,32 @@ pub struct GithubGovernanceSeams<S: std::ops::Deref<Target = PlexusStore>> {
     pub credential_provider: Option<Arc<dyn HandleCredentialProvider>>,
 }
 
+impl<S: std::ops::Deref<Target = PlexusStore>> GithubGovernanceSeams<S> {
+    fn credential_request<'a>(
+        &'a self,
+        connection: &ConnectionRecord,
+        handle: &'a HandleAuthority,
+    ) -> Result<(&'a dyn HandleCredentialProvider, String, &'a str), &'static str> {
+        use crate::github::credential::{UNRESOLVABLE_PERMANENT, UNRESOLVABLE_TRANSIENT};
+        // No provider wired in is a plexus setup fault; a failed store read may
+        // clear on retry; a non-UTF-8 reference is malformed.
+        let provider = self
+            .credential_provider
+            .as_deref()
+            .ok_or(UNRESOLVABLE_PERMANENT)?;
+        let app_handle_id: String = self.store.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT app_handle_id FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
+                params![connection.principal, connection.connection_id],
+                |row| row.get(0),
+            )
+        }).map_err(|_| UNRESOLVABLE_TRANSIENT)?;
+        let reference = std::str::from_utf8(&handle.credential_reference)
+            .map_err(|_| UNRESOLVABLE_PERMANENT)?;
+        Ok((provider, app_handle_id, reference))
+    }
+}
+
 impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
     for GithubGovernanceSeams<S>
 {
@@ -539,24 +565,17 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
         connection: &ConnectionRecord,
         handle: &HandleAuthority,
     ) -> Result<ResolvedCredential, &'static str> {
-        use crate::github::credential::{UNRESOLVABLE_PERMANENT, UNRESOLVABLE_TRANSIENT};
-        // No provider wired in is a plexus setup fault; a failed store read may
-        // clear on retry; a non-UTF-8 reference is malformed. The provider's
-        // own refusal already names its class and passes through unchanged.
-        let provider = self
-            .credential_provider
-            .as_ref()
-            .ok_or(UNRESOLVABLE_PERMANENT)?;
-        let app_handle_id: String = self.store.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT app_handle_id FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
-                params![connection.principal, connection.connection_id],
-                |row| row.get(0),
-            )
-        }).map_err(|_| UNRESOLVABLE_TRANSIENT)?;
-        let reference = std::str::from_utf8(&handle.credential_reference)
-            .map_err(|_| UNRESOLVABLE_PERMANENT)?;
+        let (provider, app_handle_id, reference) = self.credential_request(connection, handle)?;
         provider.prepare(&app_handle_id, handle.credential_generation, reference)
+    }
+
+    fn prepare_bot_handle_credential(
+        &self,
+        connection: &ConnectionRecord,
+        handle: &HandleAuthority,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        let (provider, app_handle_id, reference) = self.credential_request(connection, handle)?;
+        provider.prepare_bot_leg(&app_handle_id, handle.credential_generation, reference)
     }
 
     fn handle_auth_failure(&self, connection: &ConnectionRecord, handle: &HandleAuthority) {

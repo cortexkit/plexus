@@ -29,6 +29,7 @@ use crate::decision_plane::{
     DecisionPlane, DecisionPlaneError, GrantHashInput, OutcomeReport, OutcomeTerminal, Verdict,
 };
 use crate::fingerprint;
+use crate::github::credential::{BotCredentialFailure, VaultKeyPath, VaultRefusalLog};
 use crate::jcs;
 use crate::manifest::{Risk, Tier};
 use crate::scope::{
@@ -1482,6 +1483,14 @@ pub trait GovernanceSeams: Send + Sync {
         Err(crate::github::credential::UNRESOLVABLE_PERMANENT)
     }
 
+    fn prepare_bot_handle_credential(
+        &self,
+        connection: &ConnectionRecord,
+        handle: &HandleAuthority,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        Ok(self.prepare_handle_credential(connection, handle)?)
+    }
+
     fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {}
 }
 
@@ -1495,6 +1504,7 @@ where
     transport: Arc<T>,
     gmail: Option<Arc<crate::gmail::GmailBackend>>,
     github_policy_tokens: Option<Arc<dyn crate::github::credential::GithubPolicyTokens>>,
+    github_vault_refusals: Arc<VaultRefusalLog>,
     decision_plane: Option<Arc<dyn DecisionPlane>>,
     seams: Option<Arc<dyn GovernanceSeams>>,
     /// Asks the daemon for a scope's current state when a stored approval
@@ -1520,6 +1530,13 @@ where
     now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
+#[derive(Clone, Copy)]
+struct GithubBotLeg<'a> {
+    agent: &'a str,
+    handle: &'a str,
+    repository: &'a str,
+}
+
 /// The pre-dispatch check that an authorized call's target is still current.
 /// `Err((code, message))` refuses the call as not sent with that code.
 pub type FreshnessCheck = Arc<dyn Fn(&Reservation) -> Result<(), (String, String)> + Send + Sync>;
@@ -1543,6 +1560,7 @@ where
             transport: Arc::clone(&self.transport),
             gmail: self.gmail.clone(),
             github_policy_tokens: self.github_policy_tokens.clone(),
+            github_vault_refusals: Arc::clone(&self.github_vault_refusals),
             decision_plane: self.decision_plane.clone(),
             seams: self.seams.clone(),
             scope_reader: self.scope_reader.clone(),
@@ -1567,6 +1585,7 @@ where
             transport,
             gmail: None,
             github_policy_tokens: None,
+            github_vault_refusals: Arc::default(),
             decision_plane: None,
             seams: None,
             scope_reader: None,
@@ -1912,10 +1931,19 @@ where
         &self,
         reservation: &Reservation,
         agent: &str,
+        handle: &str,
         repository: &str,
         run_deadline_ms: Option<u64>,
     ) -> DispatchOutcome {
-        self.dispatch_reserved(reservation, run_deadline_ms, Some((agent, repository)))
+        self.dispatch_reserved(
+            reservation,
+            run_deadline_ms,
+            Some(GithubBotLeg {
+                agent,
+                handle,
+                repository,
+            }),
+        )
     }
 
     #[cfg(feature = "test-support")]
@@ -1924,6 +1952,7 @@ where
         &self,
         request: AuthorizationRequest,
         agent: &str,
+        handle: &str,
         repository: &str,
     ) -> Result<DispatchOutcome, Denial> {
         let reservation = self.authorize(
@@ -1931,14 +1960,14 @@ where
                 .with_resolved_repository(repository)
                 .with_attributed_agent(agent),
         )?;
-        Ok(self.revalidate_and_dispatch_github_leg(&reservation, agent, repository, None))
+        Ok(self.revalidate_and_dispatch_github_leg(&reservation, agent, handle, repository, None))
     }
 
     fn dispatch_reserved(
         &self,
         reservation: &Reservation,
         run_deadline_ms: Option<u64>,
-        github_leg: Option<(&str, &str)>,
+        github_leg: Option<GithubBotLeg<'_>>,
     ) -> DispatchOutcome {
         if let Some(outcome) = self.check_dispatch_home(reservation, false) {
             return outcome;
@@ -2169,10 +2198,16 @@ where
         let mut broad_suffix = None;
         let credential = match (handle_authority.as_ref(), handle.as_ref()) {
             (Some(authority), _) => {
-                let mut prepare = || {
-                    if let (Some(tokens), Some((agent, repository))) =
-                        (&self.github_policy_tokens, github_leg)
+                let mut key_path = VaultKeyPath::Broad;
+                let mut prepare = || -> Result<_, BotCredentialFailure> {
+                    if let (
+                        Some(tokens),
+                        Some(GithubBotLeg {
+                            agent, repository, ..
+                        }),
+                    ) = (&self.github_policy_tokens, github_leg)
                     {
+                        key_path = VaultKeyPath::Narrowed;
                         let suffix = reservation.action == "github.repo.get"
                             && reservation
                                 .args
@@ -2204,16 +2239,32 @@ where
                             return Ok(token);
                         }
                     }
-                    self.seams
-                        .as_ref()
-                        .expect("handle came from seams")
-                        .prepare_handle_credential(&connection, authority)
+                    key_path = VaultKeyPath::Broad;
+                    let seams = self.seams.as_ref().expect("handle came from seams");
+                    if github_leg.is_some() {
+                        seams.prepare_bot_handle_credential(&connection, authority)
+                    } else {
+                        Ok(seams.prepare_handle_credential(&connection, authority)?)
+                    }
                 };
                 match prepare() {
                     Ok(token) => token,
-                    Err(code) => {
+                    Err(failure) => {
+                        // The vault does not log these refusals at INFO, and
+                        // the caller and audit only see the Plexus refusal.
+                        // Preserve the vault's reason for operators without
+                        // adding it to the caller's reply.
+                        if let (Some(leg), Some(refusal)) = (github_leg, failure.vault_refusal) {
+                            self.github_vault_refusals.log(
+                                leg.handle,
+                                &reservation.action,
+                                leg.repository,
+                                key_path,
+                                refusal,
+                            );
+                        }
                         self.abandon_marked_transmit(reservation);
-                        return self.deny_before_transmit(reservation, code.into());
+                        return self.deny_before_transmit(reservation, failure.error.into());
                     }
                 }
             }

@@ -4,8 +4,8 @@ use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure};
 use plexus_core::diag;
 use plexus_core::github::agent_policy::{repo_get_suffix_template, SuffixMatch};
 use plexus_core::github::credential::{
-    BroadSuffix, GithubPolicyTokens, RepoGetToken, UNRESOLVABLE_AUTH_REQUIRED,
-    UNRESOLVABLE_PERMANENT, UNRESOLVABLE_TRANSIENT,
+    BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetToken,
+    UNRESOLVABLE_AUTH_REQUIRED, UNRESOLVABLE_PERMANENT, UNRESOLVABLE_TRANSIENT,
 };
 use plexus_core::{PlexusStore, ResolvedCredential};
 use serde::Serialize;
@@ -80,7 +80,7 @@ impl Tokens {
         kind: &str,
         repository: &str,
         active: &ActivePolicy,
-    ) -> Result<Option<ResolvedCredential>, &'static str> {
+    ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
         let version = active.policy.version;
         let applied = || {
             self.store
@@ -110,20 +110,27 @@ impl Tokens {
                         .expires_at_ms
                         .is_none_or(|expiry| expiry <= plexus_core::now_ms())
                 {
-                    return Err(UNRESOLVABLE_TRANSIENT);
+                    return Err(UNRESOLVABLE_TRANSIENT.into());
                 }
                 Ok(Some(token))
             }
-            Err(Unsupported) => Ok(None),
-            Err(VersionNotActive) => {
-                self.health.agent_policy_wakes.read.notify_one();
-                Err(UNRESOLVABLE_TRANSIENT)
+            Err(failure) => {
+                let code = match failure.error {
+                    Unsupported => return Ok(None),
+                    VersionNotActive => {
+                        self.health.agent_policy_wakes.read.notify_one();
+                        UNRESOLVABLE_TRANSIENT
+                    }
+                    Unavailable => UNRESOLVABLE_TRANSIENT,
+                    AuthRequired => UNRESOLVABLE_AUTH_REQUIRED,
+                    NotFound
+                    | NotInstalled
+                    | ApprovalRequired
+                    | ApprovalPolicyChanged
+                    | InvalidReply => UNRESOLVABLE_PERMANENT,
+                };
+                Err(failure.map_error(|_| code))
             }
-            Err(Unavailable) => Err(UNRESOLVABLE_TRANSIENT),
-            Err(AuthRequired) => Err(UNRESOLVABLE_AUTH_REQUIRED),
-            Err(
-                NotFound | NotInstalled | ApprovalRequired | ApprovalPolicyChanged | InvalidReply,
-            ) => Err(UNRESOLVABLE_PERMANENT),
         }
     }
 }
@@ -135,7 +142,7 @@ impl GithubPolicyTokens for Tokens {
         identity: &str,
         kind: &str,
         repository: &str,
-    ) -> Result<Option<ResolvedCredential>, &'static str> {
+    ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
         let active = self
             .snapshot()
             .checked
@@ -154,7 +161,7 @@ impl GithubPolicyTokens for Tokens {
         identity: &str,
         repository: &str,
         args: &Value,
-    ) -> Result<RepoGetToken, &'static str> {
+    ) -> Result<RepoGetToken, BotCredentialFailure> {
         let (active, catalog, kind, unmatched) = {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {

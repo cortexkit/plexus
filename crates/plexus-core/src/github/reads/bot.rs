@@ -425,6 +425,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> BotCall<'_, C, T> {
             .revalidate_and_dispatch_github_leg(
                 &reservation,
                 self.identity.agent(),
+                &self.handle.app_handle_id,
                 &self.repository,
                 None,
             )
