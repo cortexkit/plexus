@@ -42,17 +42,17 @@ impl PlexusStore {
     pub fn github_policy_applied_version(
         &self,
         agent: &str,
-        version: i64,
-        sha256: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<(i64, String)>, StoreError> {
         self.inner.with_read(|conn| {
+            // The apply switch controls grant and binding writes. Turning it
+            // off does not undo the grants and bindings already applied.
             conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM policy_applied AS p JOIN policy_apply_switch AS s
-                 ON s.service=p.service AND s.enabled=1 WHERE p.service='github' AND p.agent=?1
-                 AND p.policy_version=?2 AND p.policy_sha256=?3)",
-                params![agent, version, sha256],
-                |row| row.get(0),
+                "SELECT policy_version, policy_sha256 FROM policy_applied
+                 WHERE service='github' AND agent=?1",
+                [agent],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
+            .optional()
         })
     }
 

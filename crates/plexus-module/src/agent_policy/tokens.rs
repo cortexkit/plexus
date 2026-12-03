@@ -11,9 +11,12 @@ use plexus_core::{PlexusStore, ResolvedCredential};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::{Arc, MutexGuard, Once};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::time::{Duration, Instant};
 
 const MAX_SUFFIX_TEMPLATES: usize = 32;
+const MAX_LOGGED_AGENTS: usize = 256;
+const REFUSAL_LOG_WINDOW: Duration = Duration::from_secs(60);
 static WARN_AMBIGUOUS_SUFFIX: Once = Once::new();
 
 #[derive(Default, Serialize)]
@@ -56,6 +59,7 @@ pub(crate) fn configure_tokens(runtime: &mut ModuleRuntime, health: &Arc<HealthS
         peer: runtime.vault_peer.clone(),
         store: Arc::clone(&runtime.store),
         health: Arc::clone(health),
+        policy_refusals: Mutex::default(),
     }));
 }
 
@@ -63,6 +67,7 @@ struct Tokens {
     peer: Option<Arc<dyn CkcredRoutePeer>>,
     store: Arc<PlexusStore>,
     health: Arc<HealthState>,
+    policy_refusals: Mutex<BTreeMap<String, Instant>>,
 }
 
 impl Tokens {
@@ -71,6 +76,47 @@ impl Tokens {
             .agent_policy
             .lock()
             .unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn refuse_policy(&self, agent: &str, reason: &str) -> BotCredentialFailure {
+        self.health.agent_policy_wakes.read.notify_one();
+        let log = {
+            let now = Instant::now();
+            let mut last = self
+                .policy_refusals
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            last.retain(|_, time| now.duration_since(*time) < REFUSAL_LOG_WINDOW);
+            if last.len() < MAX_LOGGED_AGENTS && !last.contains_key(agent) {
+                last.insert(agent.to_owned(), now);
+                true
+            } else {
+                false
+            }
+        };
+        if log {
+            diag!(warn governance: "GitHub bot credential refused: agent={agent:?} reason={reason}");
+        }
+        UNRESOLVABLE_TRANSIENT.into()
+    }
+
+    fn applied_version(&self, agent: &str) -> Result<Option<(i64, String)>, BotCredentialFailure> {
+        self.store
+            .github_policy_applied_version(agent)
+            .map_err(|_| self.refuse_policy(agent, "could not read applied agent policy"))
+    }
+
+    fn allow_broad_without_policy(
+        &self,
+        agent: &str,
+        reason: &str,
+    ) -> Result<(), BotCredentialFailure> {
+        // After a restart the vault may report no active policy, but the
+        // agent's policy-derived permissions are still applied in the store.
+        if self.applied_version(agent)?.is_some() {
+            return Err(self.refuse_policy(agent, reason));
+        }
+        Ok(())
     }
 
     fn prepare_selected(
@@ -82,14 +128,30 @@ impl Tokens {
         active: &ActivePolicy,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
         let version = active.policy.version;
-        let applied = || {
-            self.store
-                .github_policy_applied_version(agent, version, &active.policy_sha256)
-                .map_err(|_| UNRESOLVABLE_TRANSIENT)
+        let matches_active = |(applied_version, sha256): (i64, String)| {
+            applied_version == version && sha256 == active.policy_sha256
         };
-        if !applied()? {
+        let Some(applied) = self.applied_version(agent)? else {
             return Ok(None);
+        };
+        if !matches_active(applied) {
+            return Err(
+                self.refuse_policy(agent, "loaded agent policy does not match applied policy")
+            );
         }
+        // Minting may wait on GitHub. Do not use its answer if the
+        // checked policy or the applied row moved during that wait.
+        let require_current = || {
+            let current = self.snapshot().checked.as_ref().is_some_and(|c| {
+                c.active.policy_sha256 == active.policy_sha256 && c.github.serves_kind(kind)
+            });
+            if !current || !self.applied_version(agent)?.is_some_and(matches_active) {
+                return Err(
+                    self.refuse_policy(agent, "agent policy changed during credential preparation")
+                );
+            }
+            Ok(())
+        };
         let resource = if kind == "node_repository" {
             "binding"
         } else {
@@ -99,16 +161,10 @@ impl Tokens {
         let peer = self.peer.as_ref().ok_or(UNRESOLVABLE_TRANSIENT)?;
         match peer.policy_token(identity, kind, resource, version) {
             Ok(token) => {
-                // Minting may wait on GitHub. Do not use its answer if the
-                // checked policy or the applied row moved during that wait.
-                let current = self.snapshot().checked.as_ref().is_some_and(|c| {
-                    c.active.policy_sha256 == active.policy_sha256 && c.github.serves_kind(kind)
-                });
-                if !current
-                    || !applied()?
-                    || token
-                        .expires_at_ms
-                        .is_none_or(|expiry| expiry <= plexus_core::now_ms())
+                require_current()?;
+                if token
+                    .expires_at_ms
+                    .is_none_or(|expiry| expiry <= plexus_core::now_ms())
                 {
                     return Err(UNRESOLVABLE_TRANSIENT.into());
                 }
@@ -116,7 +172,10 @@ impl Tokens {
             }
             Err(failure) => {
                 let code = match failure.error {
-                    Unsupported => return Ok(None),
+                    Unsupported => {
+                        require_current()?;
+                        return Ok(None);
+                    }
                     VersionNotActive => {
                         self.health.agent_policy_wakes.read.notify_one();
                         UNRESOLVABLE_TRANSIENT
@@ -150,6 +209,7 @@ impl GithubPolicyTokens for Tokens {
             .filter(|checked| checked.github.serves_kind(kind))
             .map(|checked| Arc::clone(&checked.active));
         let Some(active) = active else {
+            self.allow_broad_without_policy(agent, "no loaded agent policy serves this kind")?;
             return Ok(None);
         };
         self.prepare_selected(agent, identity, kind, repository, &active)
@@ -166,6 +226,7 @@ impl GithubPolicyTokens for Tokens {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {
                 drop(snapshot);
+                self.allow_broad_without_policy(agent, "agent policy not loaded")?;
                 let catalog = self.store.cached_manifest(super::GITHUB_CATALOG).ok();
                 return Ok(RepoGetToken::Broad(BroadSuffix {
                     template: repo_get_suffix_template(
@@ -182,7 +243,7 @@ impl GithubPolicyTokens for Tokens {
                 .match_repo_get_suffix(repository, args)
             {
                 SuffixMatch::Unique(kind) => (
-                    checked.github.serves_kind(kind).then(|| kind.to_owned()),
+                    Some((kind.to_owned(), checked.github.serves_kind(kind))),
                     false,
                 ),
                 SuffixMatch::None => (None, true),
@@ -199,11 +260,18 @@ impl GithubPolicyTokens for Tokens {
             )
         };
         // Use the exact policy that selected the kind, not a fresh snapshot.
-        if let Some(kind) = kind {
-            if let Some(token) =
-                self.prepare_selected(agent, identity, &kind, repository, &active)?
-            {
-                return Ok(RepoGetToken::Narrowed(token));
+        if let Some((kind, served)) = kind {
+            if served {
+                if let Some(token) =
+                    self.prepare_selected(agent, identity, &kind, repository, &active)?
+                {
+                    return Ok(RepoGetToken::Narrowed(token));
+                }
+            } else {
+                self.allow_broad_without_policy(
+                    agent,
+                    "loaded agent policy does not serve this suffix kind",
+                )?;
             }
         }
         Ok(RepoGetToken::Broad(BroadSuffix {

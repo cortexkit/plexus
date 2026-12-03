@@ -87,7 +87,7 @@ struct Fixture {
     state: Arc<ModuleState>,
     transport: Arc<MockTransport>,
     vault: Arc<TokenVault>,
-    _scratch: Scratch,
+    scratch: Scratch,
 }
 
 impl Fixture {
@@ -156,7 +156,7 @@ impl Fixture {
             state,
             transport,
             vault,
-            _scratch: scratch,
+            scratch,
         }
     }
 
@@ -192,6 +192,22 @@ impl Fixture {
             json!({"repository":repository,"action":"github.repo.get","args":{"path":path,"query":query}}),
         )
         .await
+    }
+
+    fn restart_without_active_policy(&self) {
+        *self.state.health.agent_policy.lock().unwrap() = Snapshot::default();
+        self.vault.active.reply(no_policy());
+        assert!(refresh(&self.state, self.vault.as_ref()));
+        assert_eq!(health(&self.state)["state"], "none");
+    }
+
+    async fn assert_reader_woken(&self) {
+        tokio::time::timeout(
+            std::time::Duration::ZERO,
+            self.state.health.agent_policy_wakes.read.notified(),
+        )
+        .await
+        .expect("credential refusal should wake the policy reader");
     }
 }
 
@@ -314,8 +330,56 @@ fn broad() -> (String, Value) {
     )
 }
 
+fn assert_transient_read_refusal(reply: Value) {
+    assert_eq!(
+        reply["error"],
+        json!({"code":"read_dispatch_failed","transmission":"not_sent",
+            "outcome":{"transmission":"not_sent",
+                "code":"handle_credential_unresolvable{class: transient}",
+                "message":"GitHub read dispatch did not complete"}}),
+        "{reply}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn each_write_leg_uses_its_own_kind_only_while_apply_is_enabled() {
+async fn applied_agent_refuses_bot_legs_after_restart_without_active_policy() {
+    let f = Fixture::new(true);
+    f.restart_without_active_policy();
+    let reads_before = f.vault.active.calls();
+
+    let reply = f.write("restart-no-policy", comment()).await;
+    assert_eq!(
+        reply["result"],
+        json!({"status":"refused",
+            "refusal_code":"handle_credential_unresolvable{class: transient}",
+            "retry_same_nonce":true}),
+        "{reply}"
+    );
+    f.assert_reader_woken().await;
+    assert_transient_read_refusal(f.read_root("issues/42").await);
+    f.assert_reader_woken().await;
+    assert_eq!(f.vault.active.calls(), reads_before);
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unapplied_agent_keeps_broad_bot_legs_without_active_policy() {
+    let f = Fixture::new(false);
+    f.restart_without_active_policy();
+    let reply = f.write("restart-unapplied", comment()).await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let reply = f.read_root("issues/42").await;
+    assert!(reply.get("result").is_some(), "{reply}");
+    assert_eq!(f.vault.calls(), [broad()]);
+    assert_eq!(
+        health(&f.state)["token_legs"],
+        json!({"narrowed":0,"broad":2})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_write_leg_uses_its_own_kind_only_after_policy_is_applied() {
     for apply in [true, false] {
         let f = Fixture::new(apply);
         let reply = f.write("issue-edit", issue_edit()).await;
@@ -345,6 +409,15 @@ async fn each_write_leg_uses_its_own_kind_only_while_apply_is_enabled() {
             }
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn applied_agent_still_narrows_when_automatic_apply_is_disabled() {
+    let f = Fixture::new(true);
+    f.state.store().set_github_policy_apply(false).unwrap();
+    let reply = f.write("apply-disabled", comment()).await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 1)]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -485,7 +558,10 @@ async fn an_unapplied_checked_version_keeps_the_scoped_path() {
     let reply = f.read_root("").await;
     assert!(reply.get("result").is_some(), "{reply}");
     assert_eq!(f.vault.calls(), [broad()]);
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn applied_agent_refuses_while_a_newer_checked_policy_is_pending() {
     let f = Fixture::new(true);
     f.vault.active.reply(ready_for(2, AGENT, IDENTITY, REPO));
     f.state.health.agent_policy.lock().unwrap().observe(
@@ -494,9 +570,46 @@ async fn an_unapplied_checked_version_keeps_the_scoped_path() {
     );
     assert_eq!(health(&f.state)["version"], 2);
     assert_eq!(health(&f.state)["apply"]["applied_version"], 1);
-    let reply = f.read_root("").await;
-    assert!(reply.get("result").is_some(), "{reply}");
-    assert_eq!(f.vault.calls(), [broad()]);
+    assert_transient_read_refusal(f.read_root("").await);
+    f.assert_reader_woken().await;
+    assert_transient_read_refusal(f.read_root("issues/42").await);
+    f.assert_reader_woken().await;
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn applied_agent_refuses_when_checked_policy_no_longer_serves_the_kind() {
+    let f = Fixture::new(true);
+    {
+        let mut snapshot = f.state.health.agent_policy.lock().unwrap();
+        let checked = snapshot.checked.as_mut().unwrap();
+        checked.github = check_github(&checked.active.policy, &[]);
+    }
+
+    assert_transient_read_refusal(f.read_root("").await);
+    f.assert_reader_woken().await;
+    assert_transient_read_refusal(f.read_root("issues/42").await);
+    f.assert_reader_woken().await;
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unreadable_applied_policy_store_never_falls_back_to_broad() {
+    let f = Fixture::new(false);
+    f.restart_without_active_policy();
+    rusqlite::Connection::open(f.scratch.path())
+        .unwrap()
+        .execute("DROP TABLE policy_applied", [])
+        .unwrap();
+
+    assert_transient_read_refusal(f.read_root("").await);
+    f.assert_reader_woken().await;
+    assert_transient_read_refusal(f.read_root("issues/42").await);
+    f.assert_reader_woken().await;
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
