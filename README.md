@@ -173,9 +173,10 @@ block. The module entry itself is subconscious's format and is documented in
 that repository; plexus does not yet document a complete entry.
 
 Plexus resolves credentials through the `claustrum` vault. When a workflow with
-no agent of its own calls plexus, plexus asks `prefrontal` which workspace or
-projects that workflow serves (its audience) and limits the workflow to those
-repositories. If that route is unavailable, the lookup fails closed.
+no agent of its own calls plexus, plexus asks `basal`, which approves workflows,
+which workspace or projects that workflow serves (its audience) and limits the
+workflow to those repositories. If that route is unavailable, the lookup fails
+closed.
 
 Approval cards are filed with the module named `cingulate`. If that route
 cannot be opened, plexus logs it and starts without approval cards.
@@ -189,8 +190,8 @@ target/debug/ck-plexus-admin --help
 target/debug/ck-plexus-admin list-grants --subc <connection file>
 ```
 
-An operator intent that takes several authority-widening steps costs one Touch
-ID confirmation when it runs as one composite command. Each previews by default
+An operator intent that takes several steps, each giving agents more access,
+costs one operator confirmation when it runs as one composite command. Each previews by default
 (writing nothing and contacting no vendor beyond what planning reads), refuses
 before asking if anything in its plan is wrong, asks once with a summary naming
 every change, and is safe to rerun:
@@ -218,6 +219,9 @@ target the maintainer's own installation and are not that recipe.
 
 ## Documentation
 
+- [docs/module/plexus.md](docs/module/plexus.md): the user-facing module page
+  (what it does, security, settings, commands, troubleshooting), published on
+  the CortexKit documentation site.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the governance pipeline, transports,
   triggers, probes, GitHub bot writes and the rules that bite.
 - [STRUCTURE.md](STRUCTURE.md): directory layout and where new code goes.

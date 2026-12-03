@@ -16,6 +16,9 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 BINARIES = ("ck-plexus", "ck-plexus-admin")
 TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
 CATALOG = "ck-plexus-catalog"
+# The documentation site takes each module's page from its newest release.
+MODULE_PAGE_SOURCE = "docs/module/plexus.md"
+MODULE_PAGE = "module-plexus.md"
 TRIPLET = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
 
@@ -143,6 +146,16 @@ def assemble_catalog(output, revision, targets):
         path.with_suffix(".zip.sha256").write_bytes(copy_checksum)
 
 
+def assemble_module_page(output, revision):
+    # Like the catalog, read the page from the release commit, not the checkout.
+    content = subprocess.check_output(["git", "show", f"{revision}:{MODULE_PAGE_SOURCE}"])
+    if not content.strip():
+        raise ValueError(f"{MODULE_PAGE_SOURCE}: module page is empty")
+    page = output / MODULE_PAGE
+    page.write_bytes(content)
+    (output / f"{MODULE_PAGE}.sha256").write_bytes(checksum(page))
+
+
 def assemble(args):
     validate_revision(args.revision)
     floor = core_floor(args.dry_run)
@@ -169,6 +182,7 @@ def assemble(args):
                 shutil.copyfile(sidecar, args.output / sidecar.name)
 
     assemble_catalog(args.output, args.revision, publish_targets)
+    assemble_module_page(args.output, args.revision)
     manifest: dict[str, object] = {"binaries": {binary: {"reports": args.revision} for binary in BINARIES}}
     if floor is not None:
         manifest["requires_core"] = floor

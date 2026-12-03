@@ -39,11 +39,16 @@ class ReleaseAssetsTests(Scratch):
         for name, contents in manifests.items():
             (catalog / name).write_bytes(contents)
         (catalog / "README.md").write_text("Not a manifest")
-        self.git("add", "catalog")
+        page = self.tmp / "docs" / "module" / "plexus.md"
+        page.parent.mkdir(parents=True)
+        page_bytes = b"# Service Connections\n\nReviewed page.\n"
+        page.write_bytes(page_bytes)
+        self.git("add", "catalog", "docs")
         self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "catalog")
         revision = self.git("rev-parse", "HEAD")
         (catalog / "first.jsonc").write_text("not committed")
         (catalog / "untracked.jsonc").write_text("not committed")
+        page.write_text("not committed")
 
         built = self.tmp / "built"
         built.mkdir()
@@ -67,7 +72,13 @@ class ReleaseAssetsTests(Scratch):
                 output = self.tmp / name
                 result = self.invoke("assemble", built, output, revision, *flags, floor=floor)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                expected = {"release-manifest.json"}
+                expected = {"release-manifest.json", "module-plexus.md", "module-plexus.md.sha256"}
+                # The module page comes from the release commit, not the edited checkout.
+                self.assertEqual((output / "module-plexus.md").read_bytes(), page_bytes)
+                self.assertEqual(
+                    (output / "module-plexus.md.sha256").read_text(),
+                    f"{hashlib.sha256(page_bytes).hexdigest()}  module-plexus.md\n",
+                )
                 copies = []
                 for target in targets:
                     for asset in (*BINARIES, "ck-plexus-catalog"):

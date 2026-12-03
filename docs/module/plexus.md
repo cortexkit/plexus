@@ -1,0 +1,80 @@
+# Service Connections
+
+Service Connections (module id `plexus`) lets your agents use outside services, such as GitHub, web search, Linear, Notion and Gmail, without ever holding a password, key or token. Agents ask Service Connections to do something; it checks that the agent is allowed to, gets the credential from the Credential Vault for that one request, sends it, and records what happened. Your keys never reach an agent.
+
+## What it does
+
+- **Web and code search for agents.** Agents search the public web through the search providers you have connected (for example Exa, Brave, Tavily or Kagi), and search public code on GitHub. AI Model Routing picks which connected provider answers each search.
+- **One GitHub bot per agent.** Each agent can have its own GitHub App bot. Through Service Connections the bot comments, opens and updates pull requests, closes issues, adds reactions and reads CI results, only on the repositories you bound to that agent and only within the permissions you approved.
+- **Outside services as tools.** Each connected service offers a reviewed list of actions. An agent can call only the actions you granted it.
+- **Events from GitHub.** Service Connections watches your repositories (through the CortexKit webhook relay, with polling as a backup) and publishes issue, pull request and CI events that Automations and agents act on.
+- **Approvals for risky actions.** An action you set to "ask first" shows an approval card in the Alfonso apps before it runs.
+- **Services for your other computers.** With your permission, agents on another of your computers can use this computer's connected services.
+
+Agent Coordination, Model Runner, Third-Party Harnesses and Automations call it for their agents. It uses the Credential Vault for credentials, Agents and Projects for which repositories belong to which agent, Approvals for approval cards, AI Model Routing for choosing search providers, and Automations for which projects an automation may reach.
+
+## How to use it
+
+Most of it works without any steps once it is installed.
+
+- **Install:** `ck setup` installs Service Connections, its operator tool `ck-plexus-admin`, and the reviewed service catalog.
+- **Add a web search provider:** store the provider's API key in the Credential Vault. Service Connections connects it on its own and adds it to the providers agents can search with.
+- **Give an agent a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections imports it on its own, with no repositories or permissions. The bot gets its repositories and permissions from the bot policy you approve, which Service Connections applies once it is active on every computer.
+- **Connect another service:** use `ck-plexus-admin add-write-connection` (actions that change things) or `add-poll-connection` (watching for events). Each previews what it would do by default and asks for one confirmation at this computer before it changes anything.
+- **See and remove permissions:** the Permissions page in the Alfonso apps lists what each agent and module may do, and removes a permission with one tap.
+
+## Features
+
+Service Connections works the same way on macOS, Linux and Windows. The differences are how its files are protected (see Security) and which release targets are published for your system.
+
+- Connected service types: REST APIs and remote MCP servers, each described by a reviewed catalog file.
+- Search: 14 web search providers, plus public code search.
+- GitHub: per-agent bots with per-request keys narrowed to one repository and one permission set, merge queue support for bots' own pull requests, and issue, pull request, review and CI events.
+- Probes: small author-written scripts that check a service for a condition, run in a sandbox.
+
+## Security
+
+- **Credentials stay in the vault.** Service Connections stores only references to vault entries. It fetches a credential for one outgoing request and never returns it, logs it or shows it to an agent. A tool call that contains something that looks like a credential is refused.
+- **Who is asking comes from the daemon.** The calling agent and module are taken only from the CortexKit daemon's record of the connection, never from the request itself.
+- **Everything needs an explicit grant.** Each call needs a grant for the calling module, and actions taken as an agent also need a grant for that agent. An empty grant allows nothing.
+- **Widening needs you at the computer.** Adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks for a confirmation at this computer. Removing or narrowing never asks.
+- **Reviewed actions only.** Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again.
+- **GitHub bots are fenced.** A bot posts only on its own agent's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions come from a policy you approved, and each request uses a key narrowed to that request.
+- **One computer talks to outside services.** If you have several computers, only the one holding the connector role sends requests to outside services, so nothing is posted twice.
+- **Audit history.** Every call records what was asked, what was decided and what was sent. Search queries that look like they contain a secret are recorded with that word replaced by `[redacted]`.
+- **What it stores:** its database, audit history and logs are in its data folder (`~/.local/share/cortexkit/plexus` on macOS and Linux). On macOS and Linux these files are readable only by your user account. On Windows they rely on the protection of your user's data folder.
+- **Known limits:** an action set to "allow" runs without asking you. Grants have no expiry unless you set one. The probe sandbox has no network access, but it can read the services its probe declares.
+
+## Settings
+
+### `/audit_retention_days`
+
+How many days of audit history Service Connections keeps. Default: 30.
+
+Each time an agent asks Service Connections to act on an outside service, it writes audit records: what was asked, what was decided, and what was sent. A cleanup pass deletes records older than this setting. The store always keeps at least the last 7 days whatever the setting says, so the value must be 8 or more. A change applies at the next cleanup pass, with no restart.
+
+### `/catalog_dir`
+
+The folder that holds the service catalog: one reviewed `.jsonc` file per service, which says what Service Connections may ask that service to do. Default: `catalog`.
+
+A relative path is resolved from Service Connections' data folder, so the default is the `catalog` folder inside it. `ck setup` installs the catalog files there. Change this only when developing Service Connections. Release builds never read catalog files from a source checkout.
+
+## Commands
+
+Service Connections has no `ck` commands of its own. Its operator tool is `ck-plexus-admin`, installed beside it. Run `ck-plexus-admin --help` for the full list. The most used:
+
+- `ck-plexus-admin connector-home status`: whether this computer holds the connector role and is sending requests to outside services.
+- `ck-plexus-admin list-grants`: every grant, with its service and state.
+- `ck-plexus-admin agent-policy preview`: what the approved GitHub bot policy would change.
+- `ck-plexus-admin add-web-search-provider`, `add-write-connection`, `add-poll-connection`, `onboard-github-bot`: add something under one confirmation. Each previews by default.
+- `ck-plexus-admin revoke-grant`: remove a grant. It never asks for confirmation.
+
+## Troubleshooting
+
+`ck doctor` and `ck health plexus` show whether Service Connections is running and healthy.
+
+- **Agents get "connector home not held":** this computer doesn't hold the connector role, or it is passing the role to another computer. Run `ck-plexus-admin connector-home status`. Requests are refused without being sent, so they are safe to retry once the role is held.
+- **A GitHub bot request is refused with "credential unresolvable":** the vault refused the bot's key for that request. The Service Connections log names the bot, the repository and the vault's reason. A bot can't act on a repository its GitHub App isn't installed on.
+- **A search is refused with "rate limited" or "backend unavailable":** the provider is throttling or down, or AI Model Routing can't be reached. Retry after the time the reply gives.
+- **Health shows "degraded" just after a restart:** the first health checks run before the connector role is held. It clears within a minute.
+- **Logs:** `~/.local/share/cortexkit/plexus/logs/` on macOS and Linux.
