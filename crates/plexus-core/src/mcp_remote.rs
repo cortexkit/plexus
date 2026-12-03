@@ -321,7 +321,7 @@ impl ConnectionEntry {
 /// origin and never lets one turn its POST into a GET (see
 /// `credentialed_redirect_policy`).
 fn build_client(config: &McpRemoteConfig) -> Result<Client, McpRemoteError> {
-    Client::builder()
+    crate::http_support::client_builder()
         .user_agent(crate::http_support::USER_AGENT)
         .connect_timeout(config.connect_timeout)
         .timeout(config.request_timeout)

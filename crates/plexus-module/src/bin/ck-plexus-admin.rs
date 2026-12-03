@@ -31,6 +31,7 @@ const EXIT_UNKNOWN: u8 = 3;
 const EXIT_USAGE: u8 = 64;
 
 fn main() -> ExitCode {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     install_diagnostics();
     // The main thread waits on the operator's confirmation and carries the
     // reply, so it is protected like the runtime threads it starts.

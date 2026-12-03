@@ -30,6 +30,7 @@ use subc_protocol::BindIdentity;
 use zeroize::Zeroizing;
 
 fn main() -> ExitCode {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // If a supervised CortexKit process launches this CLI, the inherited
     // SUBC_* variables identify that parent process to subc. Remove them so
     // this new process connects independently, not with its parent's credentials.

@@ -48,6 +48,20 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
     assert_eq!(serde_json::to_string(&declaration).unwrap(), expected);
 }
 
+#[test]
+fn settings_docs_cover_declared_schema() {
+    let page = include_str!("../../../../docs/module/plexus.md");
+    let coverage = subc_config::settings_coverage(&settings_schema(), page).unwrap();
+    assert!(coverage.section_found, "missing ## Settings section");
+    assert!(
+        coverage.missing.is_empty() && coverage.unknown.is_empty() && coverage.duplicate.is_empty(),
+        "settings headings: missing {:?}, unknown {:?}, duplicate {:?}",
+        coverage.missing,
+        coverage.unknown,
+        coverage.duplicate
+    );
+}
+
 fn review(bytes: &[u8], base: Option<ConfigView>) -> ConfigReviewReply {
     config_review(
         "plexus",

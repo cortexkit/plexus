@@ -239,6 +239,7 @@ pub mod web_search;
 pub mod withdraw;
 
 mod http_support;
+pub mod tls;
 
 pub use actor_attribution::{ActorAttribution, ActorUnknown, ActorUnknownClass, ActorUnknownCode};
 #[cfg(any(test, feature = "test-support"))]

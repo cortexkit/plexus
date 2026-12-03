@@ -803,6 +803,7 @@ async fn dial(url: &str, credential: &[u8], home: &Arc<ConnectorHome>) -> Result
         .map_err(|_| Failure::Rejected(RejectionCause::InvalidAuthorizationHeader))?;
     header.set_sensitive(true);
     request.headers_mut().insert("Authorization", header);
+    plexus_core::tls::install_provider();
     // Do not format transport errors: peer replies may echo the Authorization header.
     let connect = connect_async_with_config(
         request,

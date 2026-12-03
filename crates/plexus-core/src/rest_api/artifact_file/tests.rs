@@ -561,7 +561,12 @@ fn decompressed_file_over_64_mib_is_refused() {
 fn expired_artifact_body_deadline_is_refused() {
     let (api, server) =
         super::super::tests::start_server(1, |_, _| response(200, "Content-Length: 3\r\n", "zip"));
-    let response = Client::new().get(api).send().unwrap();
+    let response = crate::http_support::client_builder()
+        .build()
+        .unwrap()
+        .get(api)
+        .send()
+        .unwrap();
     assert_eq!(
         read_archive(
             response,

@@ -30,7 +30,7 @@ impl Storage {
             listener.local_addr().unwrap().port()
         );
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -457,7 +457,15 @@ fn signed_url_never_appears_in_operator_diagnostics() {
 
 fn body_response(body: String) -> (Response, crate::test_http::FixedRequestServer) {
     let (url, server) = super::super::tests::start_server(1, move |_, _| response(200, "", &body));
-    (Client::new().get(url).send().unwrap(), server)
+    (
+        crate::http_support::client_builder()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .unwrap(),
+        server,
+    )
 }
 
 #[test]
@@ -532,7 +540,7 @@ fn credentialed_download_leg_preserves_auth_throttle_and_gateway_failures() {
         };
         let mut throttle = None;
         let result = api_redirect(
-            &Client::builder()
+            &crate::http_support::client_builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap(),
@@ -588,7 +596,12 @@ fn storage_requires_the_standard_https_port_and_redacts_leading_token_suffixes()
 #[test]
 fn tail_reader_uses_the_configured_deadline() {
     let (endpoint, server) = super::super::tests::start_server(1, |_, _| response(200, "", "body"));
-    let response = Client::new().get(endpoint).send().unwrap();
+    let response = crate::http_support::client_builder()
+        .build()
+        .unwrap()
+        .get(endpoint)
+        .send()
+        .unwrap();
     let result = read_tail(
         response,
         16,

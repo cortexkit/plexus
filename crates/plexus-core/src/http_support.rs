@@ -21,6 +21,11 @@ use crate::credentials::ResolvedCredential;
 use crate::manifest::CredentialBinding;
 use crate::transport::{Retryability, TransmissionState, TransportResponse};
 
+pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
+    crate::tls::install_provider();
+    reqwest::blocking::Client::builder()
+}
+
 /// Connect phase budget shared by the HTTP vendor transports.
 pub(crate) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Whole-request budget shared by the HTTP vendor transports.
@@ -1029,9 +1034,27 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn vendor_https_offers_hybrid_key_exchange_first() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("https://{}/", listener.local_addr().unwrap());
+        let request = tokio::task::spawn_blocking(move || {
+            let client = client_builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            // The loopback peer only observes the offer; it does not finish TLS.
+            assert!(client.get(endpoint).send().is_err());
+        });
+        crate::tls::assert_hybrid_client_hello(listener).await;
+        request.await.unwrap();
+    }
+
     #[test]
     fn reachable_reqwest_failures_have_distinct_codes_and_safe_transmission() {
-        let build_error = reqwest::blocking::Client::new()
+        let client = client_builder().build().unwrap();
+        let build_error = client
             .get("not a valid URL")
             .send()
             .expect_err("invalid URL must fail request construction");
@@ -1043,14 +1066,14 @@ mod tests {
             "Connection: close\r\n\r\n"
         );
         let (redirect_endpoint, redirect_task) = start_failure_server(11, redirect_response);
-        let redirect_error = reqwest::blocking::Client::new()
+        let redirect_error = client
             .get(redirect_endpoint)
             .send()
             .expect_err("default redirect limit must reject the loop");
         redirect_task.join().expect("redirect server exits");
 
         let (request_endpoint, request_task) = start_failure_server(1, "");
-        let request_error = reqwest::blocking::Client::new()
+        let request_error = client
             .get(request_endpoint)
             .send()
             .expect_err("closing after request receipt must fail the send");

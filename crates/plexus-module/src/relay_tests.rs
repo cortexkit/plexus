@@ -216,6 +216,22 @@ fn credential_transport_faults_are_not_missing_credentials() {
 }
 
 #[tokio::test]
+async fn relay_wss_offers_hybrid_key_exchange_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "wss://{}/v1/relay/github/ws",
+        listener.local_addr().unwrap()
+    );
+    let home = Arc::new(ConnectorHome::test_admitted());
+    let (result, ()) = tokio::join!(
+        dial(&url, b"opaque-token", &home),
+        plexus_core::tls::assert_hybrid_client_hello(listener)
+    );
+    // The loopback peer closes after reading the ClientHello.
+    assert!(matches!(result, Err(Failure::Reconnecting)));
+}
+
+#[tokio::test]
 async fn local_hello_store_failure_does_not_blame_relay_protocol() {
     let (scratch, store, _) = fixture("local-relay-store-failure");
     sql(&scratch, "DROP TABLE relay_cursor");

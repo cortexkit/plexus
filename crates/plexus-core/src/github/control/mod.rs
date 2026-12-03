@@ -138,7 +138,7 @@ const INSTALLATION_READ_BOUND: std::time::Duration = std::time::Duration::from_s
 impl Default for GithubApiReader {
     fn default() -> Self {
         Self {
-            client: reqwest::blocking::Client::builder()
+            client: crate::http_support::client_builder()
                 .timeout(INSTALLATION_READ_BOUND)
                 // Drop idle keep-alive connections well before a server's own
                 // keep-alive timeout could close them; see

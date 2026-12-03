@@ -250,7 +250,7 @@ struct RestConnectionEntry {
 impl RestConnectionEntry {
     fn build(config: &RestConfig, clock: TransportClock) -> Result<Self, RestError> {
         let client = |follow_method_changing| {
-            Client::builder()
+            crate::http_support::client_builder()
                 .user_agent(crate::http_support::USER_AGENT)
                 .connect_timeout(config.connect_timeout)
                 .timeout(config.request_timeout)
@@ -277,7 +277,7 @@ impl RestConnectionEntry {
         if let Some(client) = &self.download_client {
             return Ok(client.clone());
         }
-        let download_client = Client::builder()
+        let download_client = crate::http_support::client_builder()
             .user_agent(crate::http_support::USER_AGENT)
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout.min(Duration::from_secs(30)))

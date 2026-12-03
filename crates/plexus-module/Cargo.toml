@@ -58,6 +58,8 @@ cortexkit-bus-trait = "=0.3.1"
 cortexkit-bus-naming = "=0.5.5"
 cortexkit-bus-nats = "=0.5.9"
 cortexkit-bus-client = "=0.3.0"
+# Keep the bus adapter's ring feature for local NATS; internet TLS uses the
+# explicitly installed aws-lc-rs provider even when both providers are linked.
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
 async-trait = "0.1"
 base64 = "0.22"
@@ -65,12 +67,14 @@ getrandom = "0.3"
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1", features = ["time"] }
 
 [dev-dependencies]
+subc-config = "0.1.14"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 plexus-module = { path = ".", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
