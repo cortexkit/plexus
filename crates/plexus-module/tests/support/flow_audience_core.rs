@@ -45,12 +45,15 @@ impl Drop for Core {
         self.task.abort();
     }
 }
+/// The module plexus asks for `flow.audience` in production.
+pub(super) const FLOW_AUDIENCE_MODULE: &str = "basal";
+
 impl Core {
     pub(super) async fn new(reply: Value) -> Self {
         Self::with_call_timeout(reply, ANSWERED_CALL_TIMEOUT).await
     }
     pub(super) async fn with_call_timeout(reply: Value, call_timeout: Duration) -> Self {
-        Self::with_module("prefrontal", reply, call_timeout).await
+        Self::with_module(FLOW_AUDIENCE_MODULE, reply, call_timeout).await
     }
     pub(super) async fn with_module(
         core_module: &str,
@@ -114,9 +117,12 @@ impl Core {
                 output("plexus")
             );
         });
+        // Plexus always dials the module that serves flow.audience, whichever
+        // module the fixture registered, so a fixture under another name
+        // shows that plexus never asks it.
         let peer = SubcPrefrontalRoutePeer::connect(
             &connection,
-            "prefrontal",
+            FLOW_AUDIENCE_MODULE,
             subc_protocol::BindIdentity::new("plexus", "module"),
         )
         .unwrap()

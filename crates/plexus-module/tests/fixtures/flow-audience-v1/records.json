@@ -130,22 +130,6 @@
     },
     {
       "caller": "reserved:plexus",
-      "name": "flow-audience-conflict",
-      "reply": {
-        "error": {
-          "code": "flow_audience_conflict",
-          "message": "approved versions disagree on audience: 1, 2"
-        }
-      },
-      "request": {
-        "method": "flow.audience",
-        "params": {
-          "flow_id": "flow-x"
-        }
-      }
-    },
-    {
-      "caller": "reserved:plexus",
       "name": "membership-unavailable",
       "reply": {
         "error": {
@@ -157,6 +141,22 @@
         "method": "flow.audience",
         "params": {
           "flow_id": "flow-x"
+        }
+      }
+    },
+    {
+      "caller": "reserved:plexus",
+      "name": "no-audience",
+      "reply": {
+        "error": {
+          "code": "flow_not_approved",
+          "message": "flow no-audience's approved version declares no delivery audience"
+        }
+      },
+      "request": {
+        "method": "flow.audience",
+        "params": {
+          "flow_id": "no-audience"
         }
       }
     }

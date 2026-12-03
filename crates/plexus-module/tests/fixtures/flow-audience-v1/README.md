@@ -1,19 +1,23 @@
-# Flow audience v1 wire vectors
+# Flow audience v1 wire samples
 
-`records.json` pins the `flow.audience` request and reply shapes. The `caller` field is fixture metadata representing the verified connection identity; it is not part of the operation body. Each request body contains the `flow_id` object supplied to the query. The workspace example uses the fixture projects consumer's enumeration of registered workspaces and projects, then pins the sorted, deduplicated projects whose workspace ID matches the flow audience.
+`records.json` contains requests and replies from Basal's `flow.audience`
+handler. `caller` identifies the daemon-stamped principal on an unscoped
+route; it is not part of the request body.
 
-The refusals cover callers other than `reserved:plexus` (the daemon-verified identity of Plexus, which alone may read flow audiences), an unknown request field, an unknown flow, a flow with only a declined install, conflicting approved versions, and unavailable workspace membership. Refusal replies contain the operation's stable error code and message.
+The first eight samples match the Plexus reference captured from Prefrontal,
+including the success revisions and refusal codes. The reference case for
+`flow_audience_conflict` is not recorded here: Basal enforces a single
+approved head for each flow, so two approved versions cannot disagree.
+The additional `no-audience` sample shows that an approved flow without a
+declared delivery audience receives `flow_not_approved`, never global reach.
 
-Regenerate the records by running the fixture-backed query test with:
+Run the real-handler comparison and checksum test with:
 
 ```sh
-UPDATE_FLOW_AUDIENCE_VECTOR=1 cargo nextest run -p prefrontal-core-module --test it -E 'test(/flow_audiences::flow_audience_vectors_pin_real_requests_and_replies/)'
+cargo test -p basal-module --locked --test audience audience_op_vectors_match_plexus_records -- --exact
 ```
 
-Verify the pinned file from this directory with:
-
-```sh
-shasum -a 256 -c SHA256SUMS
-```
-
-The test runs the real core query against a migrated fixture store and a projects consumer configured with a fixed workspace/project listing (or an unavailable response), then compares the serialized bytes with `records.json`.
+To regenerate, run the same command with `BASAL_READER_VECTOR_OUTPUT` set to
+a writable output directory. The test writes `records.json` and `SHA256SUMS`
+under its `flow-audience-v1` subdirectory. Verify both together with
+`shasum -a 256 -c SHA256SUMS` from this sample directory.

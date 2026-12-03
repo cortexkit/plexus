@@ -186,7 +186,7 @@ impl FlowAudiences {
         let peer = self
             .peer
             .as_ref()
-            .ok_or_else(|| unavailable("prefrontal route not configured"))?;
+            .ok_or_else(|| unavailable("basal route not configured"))?;
         // Like agent.resolve, this lookup acts as Plexus itself without borrowing
         // the flow's scope. The route peer preserves ERROR-frame refusal details,
         // including the approved versions whose audiences conflict.

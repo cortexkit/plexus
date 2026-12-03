@@ -133,7 +133,8 @@ async fn agentless_routes_require_core_before_dispatch() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flow_audience_does_not_dial_the_retired_module() {
-    let mut legacy = Core::with_module("prefrontal-core", global(), ANSWERED_CALL_TIMEOUT).await;
+    // Prefrontal served flow.audience before Basal took over flow approvals.
+    let mut legacy = Core::with_module("prefrontal", global(), ANSWERED_CALL_TIMEOUT).await;
     let (state, _, transport, scratch) = setup(legacy.audiences());
     quiet_refusal(
         &state,
@@ -676,11 +677,10 @@ async fn upstream_flow_audience_vectors_decode_through_plexus() {
                     "{name}"
                 );
             }
-            "flow-unknown" | "flow-not-approved" | "flow-audience-conflict" => {
+            "flow-unknown" | "flow-not-approved" | "no-audience" => {
                 let expected = match name {
                     "flow-unknown" => "flow_unknown",
-                    "flow-not-approved" => "flow_not_approved",
-                    "flow-audience-conflict" => "flow_audience_conflict",
+                    "flow-not-approved" | "no-audience" => "flow_not_approved",
                     _ => unreachable!(),
                 };
                 let refusal = parsed.unwrap_err();

@@ -194,7 +194,7 @@ impl ModuleRuntime {
             rest_transport,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::new(
-                production_prefrontal_peer(connection_file)
+                production_flow_audience_peer(connection_file)
                     .map(|peer| peer.with_call_timeout(std::time::Duration::from_secs(3))),
             ),
             repository_registry: production_repository_registry(connection_file),
@@ -506,18 +506,23 @@ fn production_agent_registry(connection_file: &Path) -> Arc<dyn AgentRegistry> {
     }
 }
 
-fn production_prefrontal_peer(connection_file: &Path) -> Option<SubcPrefrontalRoutePeer> {
-    use plexus_core::github::PREFRONTAL_MODULE_ID;
+/// Basal approves automation flows, so it answers which projects an agentless
+/// flow may reach (`flow.audience`). The route type is the generic daemon
+/// route peer that the other first-party lookups use.
+fn production_flow_audience_peer(connection_file: &Path) -> Option<SubcPrefrontalRoutePeer> {
     configured_peer(
         SubcPrefrontalRoutePeer::connect(
             connection_file,
-            PREFRONTAL_MODULE_ID,
+            FLOW_AUDIENCE_MODULE_ID,
             plexus_bind_identity(),
         ),
         "flow audience",
-        PREFRONTAL_MODULE_ID,
+        FLOW_AUDIENCE_MODULE_ID,
     )
 }
+
+/// The module that serves `flow.audience`.
+pub(crate) const FLOW_AUDIENCE_MODULE_ID: &str = "basal";
 
 /// Filing, reading, withdrawing and detaching a card each get five seconds,
 /// so a stalled approval service cannot exhaust the held tool call's budget.
