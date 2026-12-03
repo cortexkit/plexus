@@ -71,7 +71,7 @@ Service Connections has no `ck` commands of its own. Its operator tool is `ck-pl
 
 ## Troubleshooting
 
-`ck doctor` and `ck health plexus` show whether Service Connections is running and healthy.
+`ck doctor` has no checks of its own for Service Connections, but it still checks that its program is installed and that it runs healthy. `ck health plexus` shows its current health.
 
 - **Agents get "connector home not held":** this computer doesn't hold the connector role, or it is passing the role to another computer. Run `ck-plexus-admin connector-home status`. Requests are refused without being sent, so they are safe to retry once the role is held.
 - **A GitHub bot request is refused with "credential unresolvable":** the vault refused the bot's key for that request. The Service Connections log names the bot, the repository and the vault's reason. A bot can't act on a repository its GitHub App isn't installed on.
