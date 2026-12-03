@@ -42,7 +42,7 @@ Service Connections works the same way on macOS, Linux and Windows. The differen
 - **GitHub bots are fenced.** A bot posts only on its own agent's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions come from a policy you approved, and each request uses a key narrowed to that request.
 - **One computer talks to outside services.** If you have several computers, only the one holding the connector role sends requests to outside services, so nothing is posted twice.
 - **Audit history.** Every call records what was asked, what was decided and what was sent. Search queries that look like they contain a secret are recorded with that word replaced by `[redacted]`.
-- **What it stores:** its database, audit history and logs are in its data folder (`~/.local/share/cortexkit/plexus` on macOS and Linux). On macOS and Linux these files are readable only by your user account. On Windows they rely on the protection of your user's data folder.
+- **What it stores:** its database, audit history and logs are in its data folder (`~/.local/share/cortexkit/plexus` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus` on Windows). On macOS and Linux these files are readable only by your user account. On Windows they rely on the protection of your user's data folder.
 - **Known limits:** an action set to "allow" runs without asking you. Grants have no expiry unless you set one. The probe sandbox has no network access, but it can read the services its probe declares.
 
 ## Settings
@@ -77,4 +77,4 @@ Service Connections has no `ck` commands of its own. Its operator tool is `ck-pl
 - **A GitHub bot request is refused with "credential unresolvable":** the vault refused the bot's key for that request. The Service Connections log names the bot, the repository and the vault's reason. A bot can't act on a repository its GitHub App isn't installed on.
 - **A search is refused with "rate limited" or "backend unavailable":** the provider is throttling or down, or AI Model Routing can't be reached. Retry after the time the reply gives.
 - **Health shows "degraded" just after a restart:** the first health checks run before the connector role is held. It clears within a minute.
-- **Logs:** `~/.local/share/cortexkit/plexus/logs/` on macOS and Linux.
+- **Logs:** the `logs` folder inside the data folder: `~/.local/share/cortexkit/plexus/logs/` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus\logs\` on Windows.
