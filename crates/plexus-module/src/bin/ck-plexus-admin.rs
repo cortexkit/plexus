@@ -633,14 +633,16 @@ fn preview_then_apply(
     let digest = preview["plan_digest"]
         .as_str()
         .ok_or_else(|| Failure::unknown("preview did not return a plan digest"))?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(preview).expect("preview is JSON")
-    );
-    std::io::Write::flush(&mut std::io::stdout()).map_err(Failure::unknown)?;
+    let rendered = serde_json::to_string_pretty(preview).expect("preview is JSON");
+    // With --dry-run the plan is the result, so it goes to stdout. Otherwise it is
+    // shown before the confirmation prompt on stderr, and stdout keeps only what
+    // was applied (for issue-ticket, the ticket), so scripts that read the result
+    // never read a plan for a change that may then be refused.
     if flags.has("--dry-run") {
+        println!("{rendered}");
         return Ok(());
     }
+    eprintln!("{rendered}");
     params["dry_run"] = json!(false);
     params["plan_digest"] = json!(digest);
     let response = call_management(connection_file, module_id, method, params)?;
