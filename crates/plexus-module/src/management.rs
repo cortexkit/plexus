@@ -24,6 +24,9 @@ pub(super) async fn handle_management_request(
         method,
         manifest::ADMIN_ISSUE_TICKET_OP
             | manifest::ADMIN_GRANT_OP
+            | manifest::ADMIN_LABEL_ADD_OP
+            | manifest::ADMIN_LABEL_REMOVE_OP
+            | manifest::ADMIN_GRANT_LABEL_OP
             | manifest::ADMIN_WIDEN_CEILING_OP
             | manifest::ADMIN_REVOKE_GRANT_OP
             | manifest::ADMIN_LIST_GRANTS_OP
@@ -139,7 +142,6 @@ pub(super) async fn handle_management_request(
         manifest::GITHUB_IMPORT_OP
             | manifest::GITHUB_PROBE_OP
             | manifest::GITHUB_BIND_OP
-            | manifest::ADMIN_ISSUE_TICKET_OP
             | manifest::ADMIN_REBIND_CREDENTIAL_OP
             | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
     ) {
@@ -372,7 +374,27 @@ pub(super) async fn handle_management_request(
         manifest::GITHUB_UNBIND_OP => {
             github_handle_unbind(state, &principal_key, params, &fresh_request_id())
         }
-        manifest::ADMIN_ISSUE_TICKET_OP => ceremony::issue_ticket(state, &principal_key, params),
+        manifest::ADMIN_ISSUE_TICKET_OP
+        | manifest::ADMIN_LABEL_ADD_OP
+        | manifest::ADMIN_GRANT_LABEL_OP => {
+            let caller = composite_admin::Caller {
+                route,
+                writer,
+                state,
+                route_bindings,
+                method: match method {
+                    manifest::ADMIN_ISSUE_TICKET_OP => manifest::ADMIN_ISSUE_TICKET_OP,
+                    manifest::ADMIN_LABEL_ADD_OP => manifest::ADMIN_LABEL_ADD_OP,
+                    _ => manifest::ADMIN_GRANT_LABEL_OP,
+                },
+            };
+            if method == manifest::ADMIN_ISSUE_TICKET_OP {
+                label_admin::issue_ticket(caller, &principal_key, params).await?
+            } else {
+                label_admin::change(caller, &principal_key, params).await?
+            }
+        }
+        manifest::ADMIN_LABEL_REMOVE_OP => label_admin::remove(state, &principal_key, params),
         manifest::ADMIN_REBIND_CREDENTIAL_OP => {
             ceremony::rebind_credential(state, &principal_key, params)
         }

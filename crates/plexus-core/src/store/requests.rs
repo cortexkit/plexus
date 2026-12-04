@@ -1056,11 +1056,11 @@ impl PlexusStore {
                                       AND c.args_digest=reservations.approved_args_hash
                                       AND c.schema_hash=reservations.schema_hash)
                                   THEN 0 ELSE -1 END ELSE -1 END
-                            ELSE COALESCE((SELECT generation FROM grants
-                             WHERE principal = ?1 AND (expires_at IS NULL OR expires_at > ?5) AND grant_id = (
-                                 SELECT grant_id FROM reservations
-                                 WHERE principal = ?1 AND reservation_id = ?4
-                         )), -1) END,
+                             ELSE COALESCE((SELECT generation FROM call_grants
+                              WHERE principal = ?1 AND connection_id = ?2
+                                AND (expires_at IS NULL OR expires_at > ?5)
+                                AND grant_id = reservations.grant_id
+                              ORDER BY label_priority LIMIT 1), -1) END,
                             approval_request_id,
                             -- The agent grant of a call made as an agent, pinned
                             -- the same way. NULL when the call named no agent

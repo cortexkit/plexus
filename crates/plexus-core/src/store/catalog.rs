@@ -1250,7 +1250,7 @@ impl PlexusStore {
                             WHERE ca.principal=trigger_subscriptions.principal AND ca.connection_id=trigger_subscriptions.connection_id
                             AND ca.name=trigger_subscriptions.action AND ca.status='active' AND ca.risk='read'
                             AND ca.schema_hash=trigger_subscriptions.schema_hash)
-                        AND EXISTS (SELECT 1 FROM grants g JOIN json_each(g.action_selectors) selector
+                         AND EXISTS (SELECT 1 FROM call_grants g JOIN json_each(g.action_selectors) selector
                             WHERE g.principal=trigger_subscriptions.principal AND g.connection_id=trigger_subscriptions.connection_id
                             AND g.grantee_principal=trigger_subscriptions.principal AND g.authority_kind='poll'
                             AND (g.expires_at IS NULL OR g.expires_at>?2)
@@ -1261,7 +1261,7 @@ impl PlexusStore {
                                 WHERE NOT EXISTS (SELECT 1 FROM catalog_actions ca WHERE ca.principal=trigger_subscriptions.principal
                                     AND ca.connection_id=trigger_subscriptions.connection_id AND ca.name=a.value
                                     AND ca.status='active' AND ca.risk='read')
-                                OR NOT EXISTS (SELECT 1 FROM grants g JOIN json_each(g.action_selectors) selector
+                                 OR NOT EXISTS (SELECT 1 FROM call_grants g JOIN json_each(g.action_selectors) selector
                                     WHERE g.principal=trigger_subscriptions.principal AND g.connection_id=trigger_subscriptions.connection_id
                                     AND g.grantee_principal=p.registered_by AND g.authority_kind='poll'
                                     AND (g.expires_at IS NULL OR g.expires_at>?2) AND (selector.value=a.value OR selector.value='*'))))))

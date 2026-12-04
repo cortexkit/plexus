@@ -26,8 +26,10 @@ pub struct TableSummary {
 const TABLES: &[&str] = &[
     "app_manifests",
     "connections",
+    "connection_labels",
     "recipient_allowlist",
     "grants",
+    "label_grants",
     "policies",
     "catalog_actions",
     "probe_subscriptions",
@@ -199,6 +201,22 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
     if source_journal != destination_journal {
         revocations.extend(crate::grant_journal::read(&source_journal)?);
     }
+    let destination_labels = parent.join(crate::label_journal::NAME);
+    let source_labels = source_journal.with_file_name(crate::label_journal::NAME);
+    let mut label_narrowings = Vec::new();
+    crate::label_journal::scan(&destination_labels, |entry| {
+        label_narrowings.push(entry);
+        Ok(())
+    })?;
+    let existing_narrowings = label_narrowings.len();
+    if source_labels != destination_labels {
+        crate::label_journal::scan(&source_labels, |entry| {
+            if !label_narrowings[..existing_narrowings].contains(&entry) {
+                label_narrowings.push(entry);
+            }
+            Ok(())
+        })?;
+    }
     let source = open_sqlite(&descriptor(&from)?).map_err(|e| {
         format!("cannot acquire source store: {e}; stop the plexus module before import-store")
     })?;
@@ -228,7 +246,8 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
     let summary = source
         .with_conn(|old| {
             old.execute_batch("PRAGMA query_only = ON; BEGIN")?;
-            let result = destination.with_conn(|new| Ok(copy_store(old, new, &revocations)));
+            let result = destination
+                .with_conn(|new| Ok(copy_store(old, new, &revocations, &label_narrowings)));
             old.execute_batch("ROLLBACK")?;
             Ok(result)
         })
@@ -262,6 +281,12 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
             crate::grant_journal::append(&destination_journal, entry).map_err(|e| e.to_string())?;
         }
     }
+    crate::grant_journal::ensure(&destination_labels).map_err(|e| e.to_string())?;
+    crate::label_journal::append(
+        &destination_labels,
+        &label_narrowings[existing_narrowings..],
+    )
+    .map_err(|e| e.to_string())?;
     // Reserve the final name with a hard link to the COMPLETE database. Unlike
     // an exists-then-rename check this cannot overwrite a concurrent creator.
     // Both names contain the same complete file even if the final rename fails.
@@ -282,6 +307,7 @@ fn copy_store(
     old: &Connection,
     new: &Connection,
     revocations: &[crate::grant_journal::Revocation],
+    label_narrowings: &[crate::label_journal::Narrowing],
 ) -> Result<Vec<TableSummary>> {
     let tx = new.unchecked_transaction().map_err(|e| e.to_string())?;
     let mut summaries = Vec::new();
@@ -424,6 +450,13 @@ fn copy_store(
     for entry in revocations {
         let removed = crate::grant_journal::apply(&tx, entry).map_err(|e| e.to_string())?;
         if let Some(summary) = summaries.iter_mut().find(|s| s.table == "grants") {
+            summary.carried -= removed as u64;
+            summary.scrubbed += removed as u64;
+        }
+    }
+    for entry in label_narrowings {
+        let removed = entry.apply(&tx).map_err(|e| e.to_string())?;
+        if let Some(summary) = summaries.iter_mut().find(|s| s.table == entry.table()) {
             summary.carried -= removed as u64;
             summary.scrubbed += removed as u64;
         }

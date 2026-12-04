@@ -350,9 +350,9 @@ impl PlexusStore {
             let mut statement = conn.prepare(
                 "SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
                         action_selectors, authority_kind, expires_at, generation, agent_id
-                 FROM grants WHERE principal=?1 AND connection_id=?2 AND authority_kind='invoke'
+                 FROM call_grants WHERE principal=?1 AND connection_id=?2 AND authority_kind='invoke'
                    AND ((agent_id IS NULL AND grantee_principal=?3 AND grantee_principal<>'*')
-                        OR agent_id=?4) ORDER BY grant_id",
+                         OR agent_id=?4) ORDER BY label_priority, grant_id",
             )?;
             let rows = statement
                 .query_map(

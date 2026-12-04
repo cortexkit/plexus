@@ -530,7 +530,7 @@ impl PlexusStore {
                     bot_bound || watching
                 }
                 EventReader::Consumer { principal } => {
-                    let mut query = conn.prepare("SELECT g.action_selectors, s.action FROM grants g
+                     let mut query = conn.prepare("SELECT g.action_selectors, s.action FROM call_grants g
                         JOIN trigger_subscriptions s ON s.subscription_id = ?1
                             AND s.principal = g.principal AND s.connection_id = g.connection_id
                         WHERE g.principal = ?2 AND g.connection_id = ?3 AND g.authority_kind = 'events_consume'

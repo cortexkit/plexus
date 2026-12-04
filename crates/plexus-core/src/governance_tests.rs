@@ -19,6 +19,67 @@ fn ordinary_request() -> AuthorizationRequest {
     )
 }
 
+#[test]
+fn label_grant_is_audited_and_a_label_change_stops_reserved_dispatch() {
+    use crate::storage::labels::{LabelChange, LabelGrantSpec};
+    let engine = ordinary_test_engine();
+    let store = engine.store();
+    store.sql_for_test(|conn| conn.execute(
+        "UPDATE connections SET ceiling_risk='write', ceiling_selectors='[\"write_item\"]' WHERE connection_id='connection'",
+        [],
+    ));
+    let request = || {
+        AuthorizationRequest::new(
+            "reserved:basal",
+            "connection",
+            "write_item",
+            ordinary_request().args,
+        )
+    };
+    let change = LabelChange {
+        label: "github".into(),
+        label_connections: ["connection".into()].into(),
+        widen: Default::default(),
+        grant: Some(LabelGrantSpec {
+            grantee_principal: "reserved:basal".into(),
+            authority_kind: "invoke".into(),
+            actions: vec!["write_item".into()],
+            expires_at: None,
+        }),
+    };
+    let plan = store.plan_label_change("direct", &change).unwrap().unwrap();
+    let grant = store.apply_label_change(&plan).unwrap().unwrap().unwrap();
+    let sent = engine.authorize(request()).unwrap();
+    assert_eq!(sent.grant_id, grant);
+    assert_eq!(
+        engine.revalidate_and_dispatch(&sent).transmission,
+        TransmissionState::Sent
+    );
+    assert!(store
+        .list_audit("direct")
+        .unwrap()
+        .iter()
+        .any(|row| row.reason_code == "dispatched"
+            && row
+                .args_redaction_summary
+                .as_deref()
+                .is_some_and(|summary| summary.contains(&format!("grant_id:{grant}")))));
+    let pending = engine.authorize(request()).unwrap();
+    let unrelated = LabelChange {
+        label: "new-label".into(),
+        grant: None,
+        ..change
+    };
+    let plan = store
+        .plan_label_change("direct", &unrelated)
+        .unwrap()
+        .unwrap();
+    store.apply_label_change(&plan).unwrap().unwrap();
+    let outcome = engine.revalidate_and_dispatch(&pending);
+    assert_eq!(outcome.transmission, TransmissionState::NotSent);
+    assert_eq!(engine.transport().requests().len(), 1);
+}
+
 fn pending_request(
     engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
     ceiling: &str,

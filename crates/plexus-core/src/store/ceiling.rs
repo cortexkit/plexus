@@ -127,7 +127,7 @@ impl PlexusStore {
 
 /// A widening must name each action it adds: an empty name or a wildcard is
 /// refused before any transaction opens.
-fn unnamed_actions_refusal(actions: &[String]) -> Option<CeremonyRefusal> {
+pub(super) fn unnamed_actions_refusal(actions: &[String]) -> Option<CeremonyRefusal> {
     if actions.is_empty() || actions.iter().any(|action| action.trim().is_empty()) {
         return Some(CeremonyRefusal::EmptyActionSelectors);
     }
@@ -139,7 +139,7 @@ fn unnamed_actions_refusal(actions: &[String]) -> Option<CeremonyRefusal> {
 
 /// [`PlexusStore::widen_connection_ceiling`] on `conn`, the caller's
 /// transaction. A refusal writes nothing.
-fn widen_connection_ceiling_on_conn(
+pub(super) fn widen_connection_ceiling_on_conn(
     conn: &rusqlite::Connection,
     principal: &str,
     connection_id: &str,
@@ -151,13 +151,7 @@ fn widen_connection_ceiling_on_conn(
         Ok(ceiling) => ceiling,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let backs_handle: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM github_app_handle
-         WHERE connection_principal=?1 AND connection_id=?2)",
-        (principal, connection_id),
-        |row| row.get(0),
-    )?;
-    if backs_handle || connection_id.starts_with(GITHUB_HANDLE_CONNECTION_PREFIX) {
+    if connections_store::bot_connection_on_conn(conn, principal, connection_id)? {
         return Ok(Err(CeremonyRefusal::HandleCeilingRequiresHandleGrant));
     }
     let mut added = Vec::new();

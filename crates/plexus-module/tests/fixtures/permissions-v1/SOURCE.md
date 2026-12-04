@@ -53,3 +53,18 @@ PLEXUS_REGENERATE_PERMISSIONS_FIXTURES=1 cargo test --locked -p plexus-module --
 
 Return the three generated files from the remote job, then check without
 the regeneration variable using the same command.
+
+## Plexus-generated label grant samples
+
+`plexus-label-grant-list` shows one `label_poll` row held by Basal. Its scope
+label reports the number of named actions and connections with the label.
+`plexus-label-grant-revoke` revokes the same row by id, after one connection
+has lost the label. The id belongs to the grant and is independent of the
+number of matching connections.
+
+Generate the `.json`, `.jcs`, and `.sha256` files for both samples from the
+real handler on the Linux build server:
+
+```sh
+PLEXUS_REGENERATE_PERMISSIONS_FIXTURES=1 cargo test --locked -p plexus-module --lib permissions_tests::plexus_label_grant_vectors_match_handler -- --exact --nocapture
+```

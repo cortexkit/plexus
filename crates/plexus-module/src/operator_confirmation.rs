@@ -49,8 +49,8 @@ impl Refusal {
 /// The admin client uses this to leave enough time for a person's response.
 pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
     match method {
-        manifest::ADMIN_ISSUE_TICKET_OP
-        | manifest::ADMIN_GRANT_OP
+        manifest::ADMIN_ISSUE_TICKET_OP => params["dry_run"] != true,
+        manifest::ADMIN_GRANT_OP
         | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
         manifest::ADMIN_SET_POLICY_OP => params["effect"] == "allow",
@@ -64,6 +64,8 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | manifest::ADMIN_ADD_WRITE_CONNECTION_OP
         | manifest::ADMIN_ADD_POLL_CONNECTION_OP
         | manifest::ADMIN_WIDEN_AND_GRANT_OP
+        | manifest::ADMIN_LABEL_ADD_OP
+        | manifest::ADMIN_GRANT_LABEL_OP
         | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP => params["dry_run"] == false,
         _ => false,
     }
@@ -96,10 +98,6 @@ pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
     };
     let connection = label("connection_id", "the connection");
     Some(match method {
-        manifest::ADMIN_ISSUE_TICKET_OP => format!(
-            "issue a binding ticket for {} on {connection}",
-            label("app_key", "the app")
-        ),
         manifest::ADMIN_GRANT_OP => format!(
             "grant {} {} on {connection}",
             label("grantee_principal", "direct"),
@@ -145,6 +143,9 @@ fn is_composite(method: &str) -> bool {
     matches!(
         method,
         manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP
+            | manifest::ADMIN_ISSUE_TICKET_OP
+            | manifest::ADMIN_LABEL_ADD_OP
+            | manifest::ADMIN_GRANT_LABEL_OP
             | manifest::ADMIN_ADD_WRITE_CONNECTION_OP
             | manifest::ADMIN_ADD_POLL_CONNECTION_OP
             | manifest::ADMIN_WIDEN_AND_GRANT_OP

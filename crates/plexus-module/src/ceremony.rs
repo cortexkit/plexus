@@ -202,6 +202,7 @@ pub(crate) fn refusal_response(refusal: &CeremonyRefusal) -> Value {
         CeremonyRefusal::ConnectionAppMismatch { .. } => "connection_app_mismatch",
         CeremonyRefusal::ConnectionRevoked => "connection_revoked",
         CeremonyRefusal::ConnectionExists => "connection_exists",
+        CeremonyRefusal::BindingLabelsChanged => "stale_plan",
         CeremonyRefusal::WildcardGrantee => "wildcard_grantee",
     };
     json!({"error": {"code": code, "message": refusal.to_string()}})
@@ -256,6 +257,15 @@ fn boolean_flag(params: &Value, name: &str, default: bool) -> Result<bool, Value
 /// Prove a vault reference, store it, and issue the ticket that activates it.
 /// Credential-free vendors require no vault read and persist no binding.
 pub(crate) fn issue_ticket(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+    issue_ticket_with_labels(state, principal_key, params, None)
+}
+
+pub(crate) fn issue_ticket_with_labels(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    labels: Option<&plexus_core::storage::labels::BindingLabels>,
+) -> Value {
     if let Some(error) = invalid_optional_strings(params, &["risk_ceiling", "connection_id"]) {
         return error;
     }
@@ -422,11 +432,16 @@ pub(crate) fn issue_ticket(state: &Arc<ModuleState>, principal_key: &str, params
         )
     };
     let issued = if let Some(mailbox) = mailbox {
-        state
-            .store()
-            .issue_gmail_ticket(principal_key, &connection_id, &mailbox, &ceiling, &audit)
+        state.store().issue_gmail_ticket_with_labels(
+            principal_key,
+            &connection_id,
+            &mailbox,
+            &ceiling,
+            &audit,
+            labels,
+        )
     } else {
-        state.store().issue_binding_ticket_audited_at_instance(
+        state.store().issue_binding_ticket_with_labels(
             principal_key,
             &connection_id,
             app_key,
@@ -435,6 +450,7 @@ pub(crate) fn issue_ticket(state: &Arc<ModuleState>, principal_key: &str, params
             &ceiling,
             &audit,
             instance.as_ref(),
+            labels,
         )
     };
     match issued {
@@ -608,7 +624,44 @@ pub(crate) fn list_grants(state: &Arc<ModuleState>, principal_key: &str, params:
             if let Some(connection_id) = connection_id {
                 grants.retain(|grant| grant.connection_id == connection_id);
             }
-            json!({"result": {"grants": grants}})
+            let labels = connection_id
+                .map(|id| state.store().connection_labels(principal_key, id))
+                .transpose();
+            let (labels, label_grants) = match (
+                labels,
+                state.store().list_label_grants(Some(principal_key), None),
+            ) {
+                (Ok(labels), Ok(label_grants)) => (labels, label_grants),
+                (Err(error), _) | (_, Err(error)) => {
+                    return crate::wire::store_failure(
+                        "grants listed",
+                        "label grants could not be read",
+                        &error,
+                    )
+                }
+            };
+            let mut rows = serde_json::to_value(grants).expect("connection grants serialize");
+            let rows = rows.as_array_mut().expect("grants are an array");
+            let now = plexus_core::storage::now_ms();
+            rows.extend(
+                label_grants
+                    .into_iter()
+                    .filter(|grant| {
+                        labels
+                            .as_ref()
+                            .is_none_or(|labels| labels.contains(&grant.label))
+                    })
+                    .map(|grant| {
+                        let mut row = json!(grant);
+                        row["state"] = json!(match grant.expires_at {
+                            Some(at) if at <= now => "expired",
+                            Some(_) => "live",
+                            None => "until_revoked",
+                        });
+                        row
+                    }),
+            );
+            json!({"result": {"grants": rows}})
         }
         Err(error) => {
             crate::wire::store_failure("grants listed", "grants could not be read", &error)
@@ -620,6 +673,23 @@ pub(crate) fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params
     let Some(grant_id) = params.get("grant_id").and_then(Value::as_str) else {
         return json!({"error": {"code": "invalid_request", "message": "revoke_grant requires grant_id"}});
     };
+    if grant_id.starts_with("lg_") {
+        let mut audit =
+            AuditRecord::ceremony(principal_key, None, None, "revoke_label_grant", "", None);
+        audit.risk = None;
+        audit.args_redaction_summary = Some(format!("label grant {grant_id} revoked"));
+        return match state
+            .store()
+            .revoke_label_grant(principal_key, grant_id, &audit)
+        {
+            Ok(removed) => json!({"result":{"revoked":removed}}),
+            Err(error) => crate::wire::store_failure(
+                "label grant revoked",
+                "label grant could not be revoked",
+                &error,
+            ),
+        };
+    }
     // The store reads the grant and writes the audit row naming it inside the
     // revoke's own transaction, so the record always names what was removed
     // and a revoke never commits without it.

@@ -268,6 +268,7 @@ fn module_rows(grants: &[LiveModuleGrant]) -> Vec<ModuleSearchRow> {
 pub enum ListedRow {
     Agent(PermissionRow),
     Module(ModuleSearchRow),
+    Label(String, crate::storage::labels::LabelGrant),
 }
 
 impl ListedRow {
@@ -275,6 +276,7 @@ impl ListedRow {
         match self {
             Self::Agent(row) => &row.id,
             Self::Module(row) => &row.id,
+            Self::Label(id, _) => id,
         }
     }
 
@@ -282,6 +284,7 @@ impl ListedRow {
         match self {
             Self::Agent(row) => &row.grants,
             Self::Module(row) => &row.grants,
+            Self::Label(..) => &[],
         }
     }
 
@@ -289,6 +292,30 @@ impl ListedRow {
         let row = match self {
             Self::Agent(row) => return row.to_wire(),
             Self::Module(row) => row,
+            Self::Label(id, grant) => {
+                let kind = match grant.authority_kind.as_str() {
+                    "invoke" => "invoke",
+                    "poll" => "poll",
+                    "events_consume" => "consume events for",
+                    _ => unreachable!("label grants have a checked authority kind"),
+                };
+                let actions = grant.action_selectors.len();
+                let connections = grant.connection_count;
+                let mut wire = json!({
+                    "id": id,
+                    "holder": {"kind":"module", "module_id":grant.module_id()},
+                    "module": MODULE,
+                    "subject_label": format!("{} connections", grant.label),
+                    "scope": format!("label_{}", grant.authority_kind),
+                    "scope_label": format!("Can {kind} {actions} named action{} across {connections} connection{}.",
+                        if actions == 1 { "" } else { "s" }, if connections == 1 { "" } else { "s" }),
+                    "granted_at_ms": grant.created_at_ms,
+                });
+                if let Some(expires_at) = grant.expires_at {
+                    wire["expires_at_ms"] = json!(expires_at);
+                }
+                return wire;
+            }
         };
         let (subject, scope) = match row.capability {
             SearchCapability::Web => ("Web search", "Can search the web."),
@@ -392,6 +419,21 @@ pub fn list(
                 .into_iter()
                 .map(ListedRow::Module),
         );
+        listed.extend(
+            store
+                .list_label_grants(None, Some(now))?
+                .into_iter()
+                .map(|grant| {
+                    let id = hashed_row_id(&[
+                        CAPABILITY,
+                        "label",
+                        &grant.principal,
+                        &grant.grant_id,
+                        "v1",
+                    ]);
+                    ListedRow::Label(id, grant)
+                }),
+        );
     }
     Ok(listed)
 }
@@ -434,6 +476,7 @@ pub fn list_with_scope_reader(
 pub enum RevokeOutcome {
     /// At least one live grant of the row was revoked; these are the ones.
     Revoked(Vec<HeldGrant>),
+    LabelRevoked,
     /// The federated row was deleted and outstanding consent requests for
     /// its caller identity, subject and scope were retired.
     FederatedRevoked,
@@ -484,6 +527,25 @@ pub fn revoke(
     else {
         return Ok(RevokeOutcome::NotFound);
     };
+    if let ListedRow::Label(_, grant) = &row {
+        let mut audit =
+            AuditRecord::ceremony(&grant.principal, None, None, "revoke_label_grant", "", None);
+        audit.risk = None;
+        audit.acting_principal = caller.to_string();
+        audit.reason_code = "permissions_revoke".to_string();
+        audit.gate = Some("permissions_v1".to_string());
+        audit.args_redaction_summary = Some(format!(
+            "label grant {} revoked with permissions row {id}",
+            grant.grant_id
+        ));
+        return Ok(
+            if store.revoke_label_grant(&grant.principal, &grant.grant_id, &audit)? {
+                RevokeOutcome::LabelRevoked
+            } else {
+                RevokeOutcome::NotFound
+            },
+        );
+    }
     let mut revoked = Vec::new();
     for grant in row.grants() {
         // `revoke_grant` returns false when the grant is no longer in
@@ -496,7 +558,7 @@ pub fn revoke(
                 &grant.principal,
                 match &row {
                     ListedRow::Agent(row) => Some(&row.agent_id),
-                    ListedRow::Module(_) => None,
+                    ListedRow::Module(_) | ListedRow::Label(..) => None,
                 },
                 &grant.connection_id,
                 &grant.grant_id,

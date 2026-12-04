@@ -843,10 +843,10 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(
                 "SELECT principal, connection_id, action_selectors, expires_at
-                 FROM grants
+                 FROM call_grants
                  WHERE authority_kind = ?1
                    AND grantee_principal = ?2 AND grantee_principal <> '*'
-                 ORDER BY grant_id",
+                 ORDER BY label_priority, grant_id",
             )?;
             let rows = statement.query_map(
                 (crate::governance::AUTHORITY_EVENTS_CONSUME, grantee),

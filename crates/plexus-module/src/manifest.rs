@@ -83,6 +83,9 @@ pub const WITHDRAW_TOOL: &str = "tool.withdraw";
 // pair of naming schemes.
 pub const ADMIN_ISSUE_TICKET_OP: &str = "plexus.admin.issue_ticket";
 pub const ADMIN_GRANT_OP: &str = "plexus.admin.grant";
+pub const ADMIN_LABEL_ADD_OP: &str = "plexus.admin.label_add";
+pub const ADMIN_LABEL_REMOVE_OP: &str = "plexus.admin.label_remove";
+pub const ADMIN_GRANT_LABEL_OP: &str = "plexus.admin.grant_label";
 pub const ADMIN_WIDEN_CEILING_OP: &str = "plexus.admin.widen_ceiling";
 pub const ADMIN_REVOKE_GRANT_OP: &str = "plexus.admin.revoke_grant";
 /// Read-only: what authority currently exists. Separate from the mutating ops
@@ -255,6 +258,8 @@ pub fn build_with_launch_nonce_source(
         .confirm_operations(Some(vec![
             ADMIN_ISSUE_TICKET_OP.to_owned(),
             ADMIN_GRANT_OP.to_owned(),
+            ADMIN_LABEL_ADD_OP.to_owned(),
+            ADMIN_GRANT_LABEL_OP.to_owned(),
             ADMIN_WIDEN_CEILING_OP.to_owned(),
             ADMIN_SET_POLICY_OP.to_owned(),
             ADMIN_REPIN_ACTION_OP.to_owned(),
@@ -394,6 +399,21 @@ pub fn build_with_launch_nonce_source(
                     name: ADMIN_WIDEN_CEILING_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
                     description: Some("Add named active reviewed actions within a connection's risk ceiling; preview by default, Direct only; grants are separate".to_string()),
+                },
+                ManagementOperation {
+                    name: ADMIN_LABEL_ADD_OP.to_string(),
+                    kind: ManagementOperationKind::Mutate,
+                    description: Some("Confirm adding a label and granting access to the modules that hold its label grants".to_string()),
+                },
+                ManagementOperation {
+                    name: ADMIN_LABEL_REMOVE_OP.to_string(),
+                    kind: ManagementOperationKind::Mutate,
+                    description: Some("Remove a connection label immediately, without confirmation".to_string()),
+                },
+                ManagementOperation {
+                    name: ADMIN_GRANT_LABEL_OP.to_string(),
+                    kind: ManagementOperationKind::Mutate,
+                    description: Some("Confirm a named-action module grant on a label, optionally labeling connections and widening reviewed ceilings in the same transaction".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_REVOKE_GRANT_OP.to_string(),

@@ -23,7 +23,7 @@ fn poll_grants_on_conn(
     connection: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<PollGrants> {
-    let mut statement=conn.prepare("SELECT grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,expires_at,generation FROM grants WHERE principal=?1 AND (?2 IS NULL OR connection_id=?2) AND authority_kind='poll' AND grantee_principal<>'*' ORDER BY grant_id")?;
+    let mut statement=conn.prepare("SELECT grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,expires_at,generation FROM call_grants WHERE principal=?1 AND (?2 IS NULL OR connection_id=?2) AND authority_kind='poll' AND grantee_principal<>'*' ORDER BY label_priority, grant_id")?;
     let rows = statement.query_map(rusqlite::params![principal, connection], |row| {
         map_grant_row(row, now)
     })?;
@@ -540,10 +540,18 @@ impl PlexusStore {
                     return Ok(Some(refusal));
                 }
                 let grant_live: bool = conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM grants
-                        WHERE principal = ?1 AND grant_id = ?2
-                          AND (expires_at IS NULL OR expires_at > ?3))",
-                    rusqlite::params![principal, authorizing.grant_id, now_ms()],
+                    "SELECT EXISTS(SELECT 1 FROM call_grants g, json_each(g.action_selectors) a
+                         WHERE principal = ?1 AND grant_id = ?2
+                           AND connection_id=?4 AND generation=?5 AND a.value IN (?6, '*')
+                           AND (expires_at IS NULL OR expires_at > ?3))",
+                    rusqlite::params![
+                        principal,
+                        authorizing.grant_id,
+                        now_ms(),
+                        connection_id,
+                        authorizing.generation,
+                        action
+                    ],
                     |row| row.get(0),
                 )?;
                 if !grant_live {
@@ -766,7 +774,7 @@ impl PlexusStore {
             if let Some(refusal) = recheck_watch_preconditions(conn, owner, connection_id, &pins)? {
                 return Ok(Some(refusal));
             }
-            let mut grants = conn.prepare("SELECT action_selectors FROM grants WHERE principal=?1 AND connection_id=?2 AND grantee_principal=?3 AND authority_kind='poll' AND (expires_at IS NULL OR expires_at>?4)")?;
+             let mut grants = conn.prepare("SELECT action_selectors FROM call_grants WHERE principal=?1 AND connection_id=?2 AND grantee_principal=?3 AND authority_kind='poll' AND (expires_at IS NULL OR expires_at>?4)")?;
             let selectors: Vec<Vec<String>> = grants.query_map(rusqlite::params![owner,connection_id,registrant,now_ms()], |row| parse_string_list(&row.get::<_, String>(0)?))?.collect::<rusqlite::Result<_>>()?;
             for action in pinned_actions.keys() {
                 if !selectors.iter().flatten().any(|selector| selector == action || selector == "*") {
@@ -860,10 +868,10 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(
                 "SELECT principal, connection_id, action_selectors, expires_at
-                 FROM grants
+                 FROM call_grants
                  WHERE authority_kind = ?1
                    AND grantee_principal = ?2 AND grantee_principal <> '*'
-                 ORDER BY grant_id",
+                 ORDER BY label_priority, grant_id",
             )?;
             let rows =
                 statement.query_map((crate::governance::AUTHORITY_POLL, grantee), |row| {
@@ -1191,7 +1199,7 @@ impl PlexusStore {
                 "SELECT {TRIGGER_SUBSCRIPTION_COLUMNS} FROM trigger_subscriptions
                  WHERE (?2 IS NULL OR connection_id=?2) AND (?3 IS NULL OR subscription_id=?3)
                  AND (principal=?1 OR EXISTS (
-                    SELECT 1 FROM grants g, json_each(g.action_selectors) selector
+                     SELECT 1 FROM call_grants g, json_each(g.action_selectors) selector
                     WHERE g.principal=trigger_subscriptions.principal
                     AND g.connection_id=trigger_subscriptions.connection_id
                     AND g.grantee_principal=?1 AND g.grantee_principal<>'*'
@@ -1213,10 +1221,10 @@ impl PlexusStore {
         let grants = self.inner.with_read(|conn| {
             let mut query = conn.prepare(
                 "SELECT grant_id,principal,connection_id,grantee_principal,risk_ceiling,
-                 action_selectors,authority_kind,expires_at,generation FROM grants
+                  action_selectors,authority_kind,expires_at,generation FROM call_grants
                  WHERE authority_kind='poll' AND grantee_principal<>'*'
                  AND (principal,connection_id) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?1))
-                 ORDER BY grant_id"
+                  ORDER BY label_priority, grant_id"
             )?;
             let rows = query.query_map([lanes], |row| map_grant_row(row, now_ms_value))?;
             let mut owners: std::collections::BTreeMap<String, PollGrants> = Default::default();

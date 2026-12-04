@@ -6,6 +6,21 @@ use super::*;
 /// (`github-handle-<app_handle_id>`).
 pub(super) const GITHUB_HANDLE_CONNECTION_PREFIX: &str = "github-handle-";
 
+pub(super) fn bot_connection_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+) -> rusqlite::Result<bool> {
+    if id.starts_with(GITHUB_HANDLE_CONNECTION_PREFIX) {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2)",
+        (owner, id),
+        |row| row.get(0),
+    )
+}
+
 /// Every table whose rows belong to one connection, with the `WHERE` clause
 /// that selects that connection's rows given `?1` = principal and
 /// `?2` = connection id. `PlexusStore::delete_connection` deletes in this
@@ -28,6 +43,7 @@ pub(super) const GITHUB_HANDLE_CONNECTION_PREFIX: &str = "github-handle-";
 /// here or among those exceptions.
 pub(crate) const CONNECTION_KEYED_TABLES: &[(&str, &str)] = &[
     ("gmail_accounts", "principal=?1 AND connection_id=?2"),
+    ("connection_labels", "principal=?1 AND connection_id=?2"),
     ("sent_text", "principal=?1 AND connection_id=?2"),
     (
         "probe_subscriptions",
@@ -325,7 +341,7 @@ impl PlexusStore {
                  FROM connections AS connection
                  WHERE connection.connection_id = ?2
                    AND EXISTS (
-                       SELECT 1 FROM grants AS grant
+                       SELECT 1 FROM call_grants AS grant
                        WHERE grant.principal = connection.principal
                          AND grant.connection_id = connection.connection_id
                          AND grant.authority_kind = 'invoke'
@@ -844,7 +860,16 @@ impl PlexusStore {
         principal: &str,
         ticket_id: &str,
     ) -> Result<Option<ConnectionSummary>, StoreError> {
-        type TicketRow = (String, i64, String, String, String, String, Option<String>);
+        type TicketRow = (
+            String,
+            i64,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+        );
         let app_key: Option<String> = self.inner.with_read(|conn| {
             conn.query_row(
                 "SELECT c.app_key FROM binding_tickets t JOIN connections c
@@ -864,7 +889,7 @@ impl PlexusStore {
             let ticket: Option<TicketRow> = conn
                 .query_row(
                     "SELECT connection_id, expires_at, status, risk_ceiling, action_selectors,
-                            ref_role, instance_url
+                            ref_role, instance_url, label_grant_snapshot
                      FROM binding_tickets
                      WHERE principal = ?1 AND ticket_id = ?2",
                     (principal, ticket_id),
@@ -877,6 +902,7 @@ impl PlexusStore {
                             row.get(4)?,
                             row.get(5)?,
                             row.get(6)?,
+                            row.get(7)?,
                         ))
                     },
                 )
@@ -889,6 +915,7 @@ impl PlexusStore {
                 ceiling_selectors,
                 ref_role,
                 instance_address,
+                label_grant_snapshot,
             )) = ticket
             else {
                 return Ok(None);
@@ -906,6 +933,15 @@ impl PlexusStore {
                 Err(_) => return Ok(None),
             };
             if takes_instance_url != instance.is_some() {
+                return Ok(None);
+            }
+            let (approved_labels, approved_grants): (BTreeSet<String>, std::collections::BTreeMap<String, i64>) =
+                label_grant_snapshot.as_deref().map(parse_json_column).transpose()?.unwrap_or_default();
+            let current_labels = labels::binding_labels_on_conn(conn, principal, &connection_id, &app_key)?;
+            // A ticket can survive removals, but never activate under a label
+            // or grant that wasn't included in the operator's approval.
+            if !current_labels.labels.is_subset(&approved_labels)
+                || current_labels.grant_pins().iter().any(|(id, generation)| approved_grants.get(id) != Some(generation)) {
                 return Ok(None);
             }
             // A credentialed enrollment must have written its binding before it

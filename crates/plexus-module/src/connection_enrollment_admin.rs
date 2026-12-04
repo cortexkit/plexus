@@ -170,6 +170,7 @@ struct Plan {
     /// already records.
     ceiling_risk: String,
     ceiling_actions: Vec<String>,
+    binding_labels: plexus_core::storage::labels::BindingLabels,
     step: ConnectionStep,
     steps: Vec<Step>,
     statuses: Vec<Status>,
@@ -509,6 +510,12 @@ fn plan_enrollment(
         credential: credential_id.clone(),
         ceiling_risk: risk.to_string(),
         ceiling_actions: actions,
+        binding_labels: crate::label_admin::binding_labels(
+            state,
+            principal,
+            app_key,
+            &connection_id,
+        )?,
         step: ConnectionStep::Create,
         steps: Vec::new(),
         statuses: Vec::new(),
@@ -731,6 +738,8 @@ impl Plan {
         });
         if self.step == ConnectionStep::Reuse {
             plan["ceiling_note"] = json!("the existing connection keeps its recorded ceiling");
+        } else if !self.binding_labels.labels.is_empty() {
+            plan["binding_labels"] = json!(self.binding_labels);
         }
         plan
     }
@@ -808,13 +817,47 @@ impl Composite for Plan {
         if policies > 0 {
             steps.push(format!("allow {policies} without asking"));
         }
-        format!(
+        let base = format!(
             "{} {} for {}: {connect}, {auth}; {ceiling}; {}",
             self.purpose.operation().replace('_', " "),
             prompt_label(&self.connection_id),
             prompt_label(&self.app_key),
             steps.join("; "),
-        )
+        );
+        if self.step == ConnectionStep::Reuse || self.binding_labels.labels.is_empty() {
+            return base;
+        }
+        let holders: std::collections::BTreeSet<_> = self
+            .binding_labels
+            .grants
+            .iter()
+            .map(plexus_core::storage::labels::LabelGrant::module_id)
+            .collect();
+        let labels = self
+            .binding_labels
+            .labels
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let named = format!(
+            "{base}; labels: {labels}; module grant holders: {}",
+            if holders.is_empty() {
+                "none".into()
+            } else {
+                holders.iter().copied().collect::<Vec<_>>().join(", ")
+            }
+        );
+        if crate::operator_confirmation::valid_summary(&named) {
+            named
+        } else {
+            format!(
+                "{connect}; {ceiling}; {}; {} labels, {} module grant holders (see preview)",
+                steps.join("; "),
+                self.binding_labels.labels.len(),
+                holders.len()
+            )
+        }
     }
 }
 
@@ -835,7 +878,12 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
             if let Some(credential) = &plan.credential {
                 ticket["credential_id"] = json!(credential);
             }
-            match composite_admin::issue_and_connect(state, principal, &ticket) {
+            match composite_admin::issue_and_connect(
+                state,
+                principal,
+                &ticket,
+                Some(&plan.binding_labels),
+            ) {
                 Ok(discovery) => discovery,
                 Err((stage, response)) => {
                     return composite_admin::step_failure(

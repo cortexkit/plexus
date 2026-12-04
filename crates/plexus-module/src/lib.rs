@@ -107,6 +107,7 @@ use test_support::{
     with_call_tool_result,
 };
 mod agent_policy;
+mod label_admin;
 mod manifest_binding;
 mod tool_provider;
 mod web_search_auto;

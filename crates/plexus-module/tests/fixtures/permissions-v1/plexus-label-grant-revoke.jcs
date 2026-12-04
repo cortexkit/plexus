@@ -1,0 +1,1 @@
+{"method":"permissions.revoke","reply":{"outcome":"revoked"},"request":{"id":"plx_c094316356e25f0e7c5d1e5c"},"route":{"call_mode":"classic","principal":"reserved:cingulate"},"tag":"plexus-label-grant-revoke"}

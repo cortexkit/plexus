@@ -597,7 +597,7 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
             if let Some(instance) = &plan.instance {
                 ticket["instance_url"] = json!(instance.as_str());
             }
-            match composite_admin::issue_and_connect(state, principal, &ticket) {
+            match composite_admin::issue_and_connect(state, principal, &ticket, None) {
                 Ok(discovery) => discovery,
                 Err((stage, response)) => {
                     return step_failure(state, principal, connection_id, stage, &response)

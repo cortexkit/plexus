@@ -499,6 +499,7 @@ where
                 connection.map(|connection| connection.app_key.as_str()),
                 &request.action,
                 &request.args,
+                grant.map(|value| value.grant_id.as_str()),
             )),
             outcome: None,
             latency_ms: None,
@@ -579,6 +580,7 @@ where
                     Some(&reservation.app_key),
                     &reservation.action,
                     &reservation.approved_args,
+                    Some(&reservation.grant_id),
                 )),
                 outcome: Some("not_sent".to_string()),
                 credential_fingerprint: Some(credential_fingerprint.to_string()),
@@ -653,6 +655,7 @@ where
                     Some(&reservation.app_key),
                     &reservation.action,
                     &reservation.approved_args,
+                    Some(&reservation.grant_id),
                 )),
                 outcome: Some(outcome.to_string()),
                 credential_fingerprint: Some(reservation.credential_fingerprint.clone()),
@@ -676,8 +679,12 @@ where
         app_key: Option<&str>,
         action: &str,
         args: &Value,
+        grant_id: Option<&str>,
     ) -> String {
         let mut summary = format!("args_hash:{hash}");
+        if let Some(id) = grant_id.filter(|id| id.starts_with("lg_")) {
+            summary.push_str(&format!(" grant_id:{id}"));
+        }
         if let Some(app_key) = app_key {
             if let Ok(Some(pointers)) = self.store.recipient_pointers(app_key, action) {
                 match crate::recipients::collect_recipients(&pointers, args) {

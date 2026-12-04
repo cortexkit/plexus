@@ -23,6 +23,8 @@ pub struct AppManifest {
     pub transport: Transport,
     pub auth: Auth,
     pub credential_bindings: Vec<CredentialBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
     pub resource_filters: ResourceFilters,
     pub actions_baseline: Vec<ActionBaseline>,
     pub defaults: ManifestDefaults,
@@ -765,6 +767,15 @@ pub fn ingest_value(value: Value) -> Result<IngestedManifest, ManifestError> {
     })
 }
 
+pub(crate) fn valid_connection_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    (2..=32).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
     if manifest.schema_version != 1 {
         return Err(ManifestError::InvalidField(format!(
@@ -780,6 +791,15 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
         return Err(ManifestError::InvalidField(
             "key must be a non-empty lowercase vendor key".to_string(),
         ));
+    }
+    if let Some(label) = manifest
+        .labels
+        .iter()
+        .find(|label| !valid_connection_label(label))
+    {
+        return Err(ManifestError::InvalidField(format!(
+            "labels contains an invalid connection label: {label:?}"
+        )));
     }
     // A fixed base URL may carry the connection's credential, so a plaintext
     // scheme could put a bearer token on the wire in clear. Checking
@@ -2978,6 +2998,40 @@ mod tests {
             .as_ref()
             .expect("poll shape");
         assert_eq!(poll.request_since_field.as_deref(), Some("after"));
+    }
+
+    #[test]
+    fn connection_label_defaults_parse_and_use_the_store_label_grammar() {
+        for (file, expected) in [
+            ("github.jsonc", vec!["github"]),
+            ("github_actions.jsonc", vec!["github"]),
+            ("github_rest.jsonc", vec![]),
+        ] {
+            assert_eq!(
+                ingest_value(load_catalog(file)).unwrap().manifest.labels,
+                expected,
+                "{file}"
+            );
+        }
+        for label in [
+            "a",
+            "1a",
+            "Two",
+            "a_b",
+            "aö",
+            "valid\n",
+            "abcdefghijklmnopqrstuvwxyzabcdefg",
+        ] {
+            let mut value = rest_manifest_value();
+            value["labels"] = serde_json::json!([label]);
+            assert!(
+                matches!(ingest_value(value), Err(ManifestError::InvalidField(message)) if message.contains("label")),
+                "accepted {label:?}"
+            );
+        }
+        let mut value = rest_manifest_value();
+        value["labels"] = serde_json::json!(["a0", "ab-", "abcdefghijklmnopqrstuvwxyzabcdef"]);
+        assert!(ingest_value(value).is_ok());
     }
 }
 

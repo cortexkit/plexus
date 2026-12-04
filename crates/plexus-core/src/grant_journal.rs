@@ -56,7 +56,15 @@ pub(crate) fn read(path: &Path) -> Result<Vec<Revocation>, String> {
 /// Visit one record at a time so lifetime revocations need not fit in memory.
 pub(crate) fn scan(
     path: &Path,
-    mut visit: impl FnMut(Revocation) -> Result<(), String>,
+    visit: impl FnMut(Revocation) -> Result<(), String>,
+) -> Result<usize, String> {
+    scan_records(path, parse_record, visit)
+}
+
+pub(crate) fn scan_records<T>(
+    path: &Path,
+    parse: impl Fn(&[u8]) -> Result<T, String>,
+    mut visit: impl FnMut(T) -> Result<(), String>,
 ) -> Result<usize, String> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -79,7 +87,7 @@ pub(crate) fn scan(
         if complete {
             line.pop();
         }
-        match parse_record(&line) {
+        match parse(&line) {
             Ok(entry) => {
                 visit(entry)?;
                 count += 1;
@@ -125,6 +133,14 @@ pub(crate) fn append(path: &Path, entry: &Revocation) -> rusqlite::Result<()> {
 }
 
 pub(crate) fn append_all(path: &Path, entries: &[Revocation]) -> rusqlite::Result<()> {
+    append_records(path, entries, |tail| parse_record(tail).is_ok())
+}
+
+pub(crate) fn append_records<T: Serialize>(
+    path: &Path,
+    entries: &[T],
+    valid: impl FnOnce(&[u8]) -> bool,
+) -> rusqlite::Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
@@ -134,7 +150,7 @@ pub(crate) fn append_all(path: &Path, entries: &[Revocation]) -> rusqlite::Resul
             serde_json::to_writer(&mut bytes, entry)?;
             bytes.push(b'\n');
         }
-        drop_torn_tail(path)?;
+        drop_torn_tail(path, valid)?;
         let mut file = OpenOptions::new().append(true).open(path)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
@@ -147,7 +163,7 @@ pub(crate) fn append_all(path: &Path, entries: &[Revocation]) -> rusqlite::Resul
 /// tail may already have revoked a grant during replay, so preserve it by
 /// terminating its line. Only an unparseable tail can be discarded. The caller
 /// holds the database write lock to serialize journal writers.
-fn drop_torn_tail(path: &Path) -> std::io::Result<()> {
+fn drop_torn_tail(path: &Path, valid: impl FnOnce(&[u8]) -> bool) -> std::io::Result<()> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let length = file.metadata()?.len();
     if length == 0 {
@@ -179,7 +195,7 @@ fn drop_torn_tail(path: &Path) -> std::io::Result<()> {
         }
     };
     let tail: Vec<u8> = chunks.into_iter().rev().flatten().collect();
-    if parse_record(&tail).is_ok() {
+    if valid(&tail) {
         file.seek(SeekFrom::End(0))?;
         file.write_all(b"\n")?;
         return file.sync_all();

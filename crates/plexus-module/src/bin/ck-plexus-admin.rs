@@ -120,6 +120,9 @@ ck-plexus-admin — operator ceremony for the connectors plane
 usage: ck-plexus-admin <command> --subc <connection file> [flags]
 
 commands:
+  label-add          confirm adding a label to a connection (or --dry-run)
+  label-remove       remove a connection label without confirmation
+  grant-label        confirm a named-action module grant for a label (or --dry-run)
   recipients-add     widen send authority (preview by default, --apply to write)
   recipients-remove narrow send authority (preview by default, --apply to write)
   recipients-list   read a connection and agent's allowlist
@@ -385,6 +388,11 @@ add-poll-connection --app <key> --actions a,b [--connection <id>]
     --consume-actions do, with one operator confirmation.
     Preview, discovery, failure and rerun rules are add-write-connection's.
 
+label-add --connection <id> --label <label> [--dry-run]
+label-remove --connection <id> --label <label>
+grant-label --grantee <module> --label <label> --kind <invoke|poll|events_consume>
+  --actions a,b,c [--label-connections c1,c2] [--widen c:action,...] [--dry-run]
+
 widen-and-grant --connection <id> --actions a,b --grantee <principal>...
                 [--kind invoke|poll|events_consume] [--risk ...] [--apply]
     Does what widen-ceiling --apply and one grant per --grantee on exactly
@@ -532,14 +540,21 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         let (auth_mode, takes_instance_url) =
             catalog_app_requirements(Path::new(connection_file), module_id, app)?;
         let (method, params) = issue_ticket_request(&flags, &auth_mode, takes_instance_url)?;
-        let response = call_management(Path::new(connection_file), module_id, method, params)?;
-        return report(command, &response, &flags);
+        return preview_then_apply(
+            command,
+            Path::new(connection_file),
+            module_id,
+            method,
+            params,
+            &flags,
+        );
     }
 
     let (method, params) = match command.as_str() {
         "connector-home" => connector_home_request(subcommand.unwrap(), &flags)?,
         "agent-policy" => agent_policy_request(subcommand.unwrap())?,
         "grant" => grant_request(&flags)?,
+        "label-add" | "label-remove" | "grant-label" => label_request(command, &flags)?,
         "widen-ceiling" => widen_ceiling_request(&flags)?,
         "revoke-grant" => revoke_grant_request(&flags)?,
         "list-grants" => list_grants_request(&flags)?,
@@ -579,8 +594,93 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     };
     let connection_file = flags.required("--subc")?;
     let module_id = flags.value("--module").unwrap_or(DEFAULT_MODULE_ID);
+    if matches!(command.as_str(), "label-add" | "grant-label") {
+        return preview_then_apply(
+            command,
+            Path::new(connection_file),
+            module_id,
+            method,
+            params,
+            &flags,
+        );
+    }
     let response = call_management(Path::new(connection_file), module_id, method, params)?;
     report(command, &response, &flags)
+}
+
+fn preview_then_apply(
+    command: &str,
+    connection_file: &Path,
+    module_id: &str,
+    method: &'static str,
+    mut params: Value,
+    flags: &Flags,
+) -> Result<(), Failure> {
+    params["dry_run"] = json!(true);
+    let response = call_management(connection_file, module_id, method, params.clone())?;
+    if response.get("error").is_some() {
+        return report(command, &response, flags);
+    }
+    let preview = &response["result"];
+    let digest = preview["plan_digest"]
+        .as_str()
+        .ok_or_else(|| Failure::unknown("preview did not return a plan digest"))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(preview).expect("preview is JSON")
+    );
+    std::io::Write::flush(&mut std::io::stdout()).map_err(Failure::unknown)?;
+    if flags.has("--dry-run") {
+        return Ok(());
+    }
+    params["dry_run"] = json!(false);
+    params["plan_digest"] = json!(digest);
+    let response = call_management(connection_file, module_id, method, params)?;
+    report(command, &response, flags)
+}
+
+fn label_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), Failure> {
+    use plexus_module::manifest::*;
+    let label = flags.required("--label")?;
+    if command != "grant-label" {
+        let method = if command == "label-add" {
+            ADMIN_LABEL_ADD_OP
+        } else {
+            ADMIN_LABEL_REMOVE_OP
+        };
+        return Ok((
+            method,
+            json!({"connection_id":flags.required("--connection")?,"label":label}),
+        ));
+    }
+    let grantee = flags.required("--grantee")?;
+    let module = grantee.strip_prefix("reserved:").unwrap_or(grantee);
+    let actions = flags.action_selectors()?;
+    let connections = flags
+        .value("--label-connections")
+        .map(|list| list.split(',').map(str::trim).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if connections.contains(&"") {
+        return Err(Failure::usage("--label-connections must name connections"));
+    }
+    let mut widen = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for pair in flags
+        .value("--widen")
+        .into_iter()
+        .flat_map(|list| list.split(','))
+    {
+        let (id, action) = pair
+            .trim()
+            .split_once(':')
+            .filter(|(id, action)| !id.is_empty() && !action.is_empty())
+            .ok_or_else(|| Failure::usage("--widen requires connection:action pairs"))?;
+        widen.entry(id).or_default().push(action);
+    }
+    Ok((
+        ADMIN_GRANT_LABEL_OP,
+        json!({"grantee_principal":format!("reserved:{module}"), "label":label,
+          "kind": flags.required("--kind")?, "actions":actions, "label_connections":connections,"widen":widen}),
+    ))
 }
 
 fn recipients_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), Failure> {
@@ -658,6 +758,18 @@ fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
             "--risk",
             "--connection",
             "--handle-file",
+            "--dry-run",
+        ],
+        "label-add" => &["--connection", "--label", "--dry-run"],
+        "label-remove" => &["--connection", "--label"],
+        "grant-label" => &[
+            "--grantee",
+            "--label",
+            "--kind",
+            "--actions",
+            "--label-connections",
+            "--widen",
+            "--dry-run",
         ],
         "grant" => &[
             "--connection",
@@ -749,6 +861,7 @@ const BARE_FLAGS: &[&str] = &[
     "--all-handles",
     "--apply",
     "--clear",
+    "--dry-run",
     "--with-key",
     "--shim-manifest-maps-repo",
 ];
@@ -1875,6 +1988,9 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
         "recipients-add"
         | "recipients-remove"
         | "recipients-list"
+        | "label-add"
+        | "label-remove"
+        | "grant-label"
         | "sent-text-read"
         | "sent-text-retention" => println!(
             "{}",
@@ -1923,6 +2039,19 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             // WHAT TO REVOKE: the vendor and what it authorizes are the fields an
             // operator scans, and the id is what they then paste into revoke-grant.
             for grant in &shown {
+                if let Some(label) = grant["label"].as_str() {
+                    println!(
+                        "{}  label:{}  {}  {}  {}  {} ({} connections)",
+                        text(&grant["grant_id"]),
+                        label,
+                        text(&grant["grantee_principal"]),
+                        text(&grant["authority_kind"]),
+                        text(&grant["state"]),
+                        list(&grant["action_selectors"]),
+                        text(&grant["connection_count"])
+                    );
+                    continue;
+                }
                 println!(
                     "{}  {}  {}  {}  {}",
                     text(&grant["grant_id"]),

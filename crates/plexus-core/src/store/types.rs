@@ -199,6 +199,7 @@ pub enum CeremonyRefusal {
     /// new connection under a new id.
     ConnectionRevoked,
     ConnectionExists,
+    BindingLabelsChanged,
     WildcardGrantee,
 }
 
@@ -223,6 +224,7 @@ impl std::fmt::Display for CeremonyRefusal {
             Self::UnreviewedAction(action) => write!(f, "action '{action}' has no active reviewed catalog row on this connection"),
             Self::ExplicitActionsRequired => f.write_str("name each action explicitly; wildcard selectors are refused"),
             Self::HandleCeilingRequiresHandleGrant => f.write_str("GitHub bot handle connections must use handle-grant to widen their ceiling"),
+            Self::BindingLabelsChanged => f.write_str("connection labels or their grants changed; preview and confirm a new binding ticket"),
             Self::OutsideConnectionCeiling { action, ceiling } => write!(
                 f,
                 "action '{action}' is outside this connection's ceiling [{}]",
@@ -1037,6 +1039,9 @@ impl GrantRecord {
 ///
 /// None of this changes WHETHER the request is refused. All three fallbacks
 /// are refusals; the ordering only decides which reason the caller reports.
+/// For call authorization, order per-connection grants before label grants,
+/// then by grant id within each group. A live per-connection grant that covers
+/// the action and risk therefore takes priority over a live label grant.
 pub(crate) fn grant_candidate<'a>(
     rows: impl IntoIterator<Item = &'a GrantRecord>,
     action: &str,

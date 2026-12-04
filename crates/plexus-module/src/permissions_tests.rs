@@ -1249,6 +1249,112 @@ async fn plexus_module_search_list_vector_matches_handler() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plexus_label_grant_vectors_match_handler() {
+    let f = fixture();
+    let db = sql(&f.scratch);
+    db.execute("UPDATE grants SET created_at_ms = 1000", [])
+        .unwrap();
+    db.execute_batch("INSERT INTO connections(principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+        VALUES ('direct','watch-a','github','active',1,1), ('direct','watch-b','github','active',1,1);
+        INSERT INTO connection_labels VALUES ('direct','watch-a','github','membership-a'),
+                                          ('direct','watch-b','github','membership-b');
+        INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,action_selectors,created_at_ms)
+        VALUES ('lg_permissions_sample','direct','reserved:basal','github','poll','[\"list_issues\",\"issue_read\"]',5000);").unwrap();
+    let unfiltered = list(&f.state, json!({})).await;
+    let row = unfiltered
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["scope"] == "label_poll")
+        .unwrap();
+    assert_eq!(row["holder"], json!({"kind":"module","module_id":"basal"}));
+    assert_eq!(row["subject_label"], "github connections");
+    assert_eq!(
+        row["scope_label"],
+        "Can poll 2 named actions across 2 connections."
+    );
+    assert!(row.get("agent_id").is_none());
+    let id = row["id"].as_str().unwrap();
+    assert!(list(&f.state, json!({"agent_id": ALL_AGENT}))
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != id));
+    let list_reply = json!({"grants": unfiltered});
+    assert!(f
+        .store
+        .remove_connection_label("direct", "watch-b", "github")
+        .unwrap());
+    let changed = list(&f.state, json!({})).await;
+    let same_row = changed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(
+        same_row["scope_label"],
+        "Can poll 2 named actions across 1 connection."
+    );
+    let revoke_reply = revoke(&f.state, id).await;
+    assert_eq!(revoke_reply, json!({"result":{"outcome":"revoked"}}));
+    assert_eq!(
+        revoke(&f.state, id).await,
+        json!({"result":{"outcome":"not_found"}})
+    );
+    assert!(
+        std::fs::read_to_string(f.scratch.path().with_file_name("label-narrowings.jsonl"))
+            .unwrap()
+            .contains("lg_permissions_sample")
+    );
+
+    for (tag, method, request, reply) in [
+        (
+            "plexus-label-grant-list",
+            "permissions.list",
+            json!({}),
+            list_reply,
+        ),
+        (
+            "plexus-label-grant-revoke",
+            "permissions.revoke",
+            json!({"id":id}),
+            revoke_reply["result"].clone(),
+        ),
+    ] {
+        let sample = json!({"tag":tag,"method":method,"route":{"principal":"reserved:cingulate","call_mode":"classic"},"request":request,"reply":reply});
+        check_label_sample(tag, &sample);
+    }
+}
+
+fn check_label_sample(tag: &str, sample: &Value) {
+    use sha2::{Digest, Sha256};
+    let canonical = plexus_core::jcs::canonicalize(sample).unwrap();
+    let mut pretty = serde_json::to_vec_pretty(sample).unwrap();
+    pretty.push(b'\n');
+    let digest = format!("{}\n", hex_lower(&Sha256::digest(&canonical)));
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/permissions-v1");
+    for (extension, expected) in [
+        ("json", pretty),
+        ("jcs", canonical),
+        ("sha256", digest.into_bytes()),
+    ] {
+        let path = directory.join(format!("{tag}.{extension}"));
+        if std::env::var("PLEXUS_REGENERATE_PERMISSIONS_FIXTURES").as_deref() == Ok("1") {
+            std::fs::write(&path, expected).unwrap();
+        } else {
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                expected,
+                "{} must match the real handler",
+                path.display()
+            );
+        }
+    }
+}
+
 struct FederatedListReader {
     calls: std::sync::atomic::AtomicUsize,
 }

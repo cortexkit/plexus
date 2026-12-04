@@ -161,7 +161,33 @@ impl PlexusStore {
         audit: &dyn Fn(&BindingTicket) -> AuditRecord,
         instance: Option<&crate::instance_url::InstanceUrl>,
     ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
-        self.write_binding_ticket(
+        self.issue_binding_ticket_with_labels(
+            principal,
+            connection_id,
+            app_key,
+            ref_role,
+            credential_id_bytes,
+            ceiling,
+            audit,
+            instance,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_binding_ticket_with_labels(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        app_key: &str,
+        ref_role: &str,
+        credential_id_bytes: &[u8],
+        ceiling: &Ceiling,
+        audit: &dyn Fn(&BindingTicket) -> AuditRecord,
+        instance: Option<&crate::instance_url::InstanceUrl>,
+        confirmed_labels: Option<&labels::BindingLabels>,
+    ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
+        self.write_binding_ticket_with_mailbox(
             principal,
             connection_id,
             Some(app_key),
@@ -170,6 +196,8 @@ impl PlexusStore {
             ceiling,
             Some(audit),
             instance,
+            None,
+            confirmed_labels,
         )
     }
 
@@ -195,6 +223,7 @@ impl PlexusStore {
             audit,
             instance,
             None,
+            None,
         )
     }
 
@@ -207,6 +236,18 @@ impl PlexusStore {
         ceiling: &Ceiling,
         audit: &dyn Fn(&BindingTicket) -> AuditRecord,
     ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
+        self.issue_gmail_ticket_with_labels(principal, connection_id, mailbox, ceiling, audit, None)
+    }
+
+    pub fn issue_gmail_ticket_with_labels(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        mailbox: &str,
+        ceiling: &Ceiling,
+        audit: &dyn Fn(&BindingTicket) -> AuditRecord,
+        confirmed_labels: Option<&labels::BindingLabels>,
+    ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
         self.write_binding_ticket_with_mailbox(
             principal,
             connection_id,
@@ -217,6 +258,7 @@ impl PlexusStore {
             Some(audit),
             None,
             Some(mailbox),
+            confirmed_labels,
         )
     }
 
@@ -232,6 +274,7 @@ impl PlexusStore {
         audit: AuditFor<'_, BindingTicket>,
         instance: Option<&crate::instance_url::InstanceUrl>,
         mailbox: Option<&str>,
+        confirmed_labels: Option<&labels::BindingLabels>,
     ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
         if create_for_app == Some("gmail") && mailbox.is_none() {
             return Err(StoreError::Backend(
@@ -299,6 +342,14 @@ impl PlexusStore {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
+            let app = create_for_app.or_else(|| existing.as_ref().map(|row| row.0.as_str()));
+            let binding_labels = match app {
+                Some(app) => labels::binding_labels_on_conn(conn, principal, connection_id, app)?,
+                None => labels::BindingLabels::default(),
+            };
+            if confirmed_labels.map_or(!binding_labels.grants.is_empty(), |expected| expected != &binding_labels) {
+                return Ok(Some(CeremonyRefusal::BindingLabelsChanged));
+            }
             match (existing, create_for_app) {
                 (None, None) => return Ok(Some(CeremonyRefusal::ConnectionNotFound)),
                 (None, Some(app_key)) => {
@@ -309,6 +360,7 @@ impl PlexusStore {
                          VALUES (?1, ?2, ?3, 'pending', '{}', ?4, ?4)",
                         rusqlite::params![connection_id, principal, app_key, now],
                     )?;
+                    labels::seed_binding_labels(conn, principal, connection_id, &binding_labels)?;
                 }
                 (Some((app_key, status, ceiling_risk, ceiling_selectors)), requested_app) => {
                     if let Some(requested_app) = requested_app.filter(|app| *app != app_key) {
@@ -353,8 +405,8 @@ impl PlexusStore {
             conn.execute(
                 "INSERT INTO binding_tickets
                     (ticket_id, principal, connection_id, ref_role, expires_at, status,
-                     created_at_ms, risk_ceiling, action_selectors, instance_url)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'issued', ?6, ?7, ?8, ?9)",
+                     created_at_ms, risk_ceiling, action_selectors, instance_url, label_grant_snapshot)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'issued', ?6, ?7, ?8, ?9, ?10)",
                 rusqlite::params![
                     ticket_id,
                     principal,
@@ -364,7 +416,9 @@ impl PlexusStore {
                     now,
                     risk,
                     selectors,
-                    instance.map(|url| url.as_str())
+                    instance.map(|url| url.as_str()),
+                    serde_json::to_string(&(&binding_labels.labels, binding_labels.grant_pins()))
+                        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?,
                 ],
             )?;
             append_audit_for(conn, audit, &ticket)?;

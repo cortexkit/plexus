@@ -85,7 +85,7 @@ const MAX_DIAGNOSTIC_ACTION_CHARS: usize = 80;
 /// Maximum ids processed under one acknowledgement transaction, not a request cap.
 pub const MAX_EVENT_ACK_IDS: usize = 500;
 const EVENT_ACK_AUTHORITY: &str = "(principal=?1 OR EXISTS (
-    SELECT 1 FROM grants g JOIN trigger_subscriptions s
+    SELECT 1 FROM call_grants g JOIN trigger_subscriptions s
     ON s.subscription_id=trigger_events.subscription_id
     AND s.principal=trigger_events.principal AND s.connection_id=trigger_events.connection_id
     JOIN json_each(g.action_selectors) selector
@@ -128,7 +128,6 @@ mod connections_store;
 mod connector_home_generation;
 use connections_store::{
     connection_admin_grant_on_conn, encode_reference_binding, revoke_connection_on_conn,
-    GITHUB_HANDLE_CONNECTION_PREFIX,
 };
 #[cfg(test)]
 use connections_store::{decode_connection_binding, CONNECTION_KEYED_TABLES};
@@ -158,6 +157,8 @@ use events_store::{insert_gap_row, insert_keyed_event_row, merge_intervals};
 
 #[path = "store/grants.rs"]
 mod grants_store;
+#[path = "store/labels.rs"]
+pub mod labels;
 use grants_store::{governing_policy, grant_ceiling_on_conn, map_grant_row, PollGrants};
 pub(crate) use grants_store::{insert_policy_on_conn, mint_grants_bounded_on_conn};
 
@@ -312,6 +313,9 @@ impl PlexusStore {
         let federated_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::federated_journal::NAME));
+        let label_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(crate::label_journal::NAME));
         // Parse before opening SQLite: malformed restore evidence must cause no writes.
         let revocations = grant_journal
             .as_deref()
@@ -325,11 +329,20 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let label_narrowings = label_journal
+            .as_deref()
+            .map(|path| crate::label_journal::scan(path, |_| Ok(())))
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let store = open_sqlite(descriptor)?;
         if let Some(path) = &grant_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &federated_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &label_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         // Migration 63 copies every legacy prefrontal grant to the renamed
@@ -417,6 +430,16 @@ impl PlexusStore {
                             .map(|_| ())
                             .map_err(|e| e.to_string())
                     },
+                )
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+                Ok(())
+            })?;
+        }
+        if label_narrowings != 0 {
+            store.with_conn_fenced(|conn| {
+                crate::label_journal::scan(
+                    label_journal.as_deref().expect("journal was scanned"),
+                    |entry| entry.apply(conn).map(|_| ()).map_err(|e| e.to_string()),
                 )
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
                 Ok(())

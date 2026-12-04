@@ -1249,6 +1249,63 @@ CREATE INDEX idx_github_outside_watches_subscription ON github_outside_watches (
 CREATE INDEX idx_github_outside_watches_repository ON github_outside_watches (repository, kind);
 "#,
     },
+    Migration {
+        version: 68,
+        statements: r#"
+CREATE TABLE connection_labels (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    label TEXT NOT NULL CHECK(length(label) BETWEEN 2 AND 32
+        AND label GLOB '[a-z]*' AND label NOT GLOB '*[^a-z0-9-]*'),
+    membership_id TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (principal, connection_id, label),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections(principal, connection_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_connection_labels_label ON connection_labels(principal, label, connection_id);
+
+CREATE TABLE label_grants (
+    grant_id TEXT NOT NULL CHECK(grant_id GLOB 'lg_*'),
+    principal TEXT NOT NULL,
+    grantee_principal TEXT NOT NULL CHECK(grantee_principal GLOB 'reserved:?*' AND instr(grantee_principal, '*') = 0),
+    label TEXT NOT NULL CHECK(length(label) BETWEEN 2 AND 32
+        AND label GLOB '[a-z]*' AND label NOT GLOB '*[^a-z0-9-]*'),
+    authority_kind TEXT NOT NULL CHECK(authority_kind IN ('invoke','poll','events_consume')),
+    action_selectors TEXT NOT NULL CHECK(json_valid(action_selectors) AND json_type(action_selectors) = 'array'),
+    expires_at INTEGER,
+    generation INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (principal, grant_id)
+);
+CREATE INDEX idx_label_grants_label ON label_grants(principal, label);
+CREATE INDEX idx_label_grants_grantee ON label_grants(grantee_principal, authority_kind);
+
+ALTER TABLE binding_tickets ADD COLUMN label_grant_snapshot TEXT;
+
+-- Project label authority onto the connection as it exists now, never onto bot
+-- handles. Only named actions within the current connection ceiling survive.
+CREATE VIEW call_grants AS
+SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
+       action_selectors, authority_kind, expires_at, generation, agent_id, 0 AS label_priority
+FROM grants
+UNION ALL
+SELECT g.grant_id, c.principal, c.connection_id, g.grantee_principal, c.ceiling_risk,
+       (SELECT json_group_array(a.value) FROM json_each(g.action_selectors) a
+        JOIN catalog_actions ca ON ca.principal=c.principal AND ca.connection_id=c.connection_id
+                                AND ca.name=a.value
+        WHERE a.type='text' AND a.value<>'' AND instr(a.value, '*')=0
+          AND EXISTS (SELECT 1 FROM json_each(c.ceiling_selectors) s WHERE s.value IN (a.value, '*'))
+          AND (ca.risk='read' OR (ca.risk='write' AND c.ceiling_risk IN ('write','destructive'))
+                              OR (ca.risk='destructive' AND c.ceiling_risk='destructive'))),
+       g.authority_kind, g.expires_at, g.generation, NULL, 1
+FROM label_grants g
+JOIN connection_labels l ON l.principal=g.principal AND l.label=g.label
+JOIN connections c ON c.principal=l.principal AND c.connection_id=l.connection_id
+WHERE c.status='active' AND c.ceiling_risk IN ('read','write','destructive')
+  AND c.connection_id NOT GLOB 'github-handle-*'
+  AND NOT EXISTS (SELECT 1 FROM github_app_handle h
+                  WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

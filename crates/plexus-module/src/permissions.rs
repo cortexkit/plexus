@@ -118,6 +118,10 @@ pub(super) fn run(
             plexus_core::diag!(info governance: "permissions.revoke by {caller}: federated row {id} revoked");
             json!({"result": {"outcome": "revoked"}})
         }
+        Ok(RevokeOutcome::LabelRevoked) => {
+            plexus_core::diag!(info governance: "permissions.revoke by {caller}: label grant row {id} revoked");
+            json!({"result": {"outcome": "revoked"}})
+        }
         Ok(RevokeOutcome::NotFound) => json!({"result": {"outcome": "not_found"}}),
         Err(error) => crate::wire::store_failure(
             "permissions revoked",

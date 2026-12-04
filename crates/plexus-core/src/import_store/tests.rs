@@ -170,6 +170,69 @@ fn scalar<T: rusqlite::types::FromSql>(c: &Connection, sql: &str) -> T {
 }
 
 #[test]
+fn connection_labels_and_grants_survive_cutover_without_revived_authority() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO connection_labels VALUES
+        ('direct','c','github','keep'), ('direct','c','removed','discard');
+        INSERT INTO label_grants VALUES
+        ('lg_keep','direct','reserved:basal','github','poll','[\"a\"]',NULL,4,123),
+        ('lg_revoked','direct','reserved:basal','github','invoke','[\"a\"]',NULL,0,124);",
+            )
+        })
+        .unwrap();
+    drop(source);
+    let source_journal = f.directory.join(crate::label_journal::NAME);
+    crate::grant_journal::ensure(&source_journal).unwrap();
+    crate::label_journal::append(
+        &source_journal,
+        &[
+            crate::label_journal::Narrowing::RevokeGrant {
+                principal: "direct".into(),
+                grant_id: "lg_revoked".into(),
+                at_ms: 200,
+            },
+            crate::label_journal::Narrowing::RemoveLabel {
+                principal: "direct".into(),
+                connection_id: "c".into(),
+                label: "removed".into(),
+                membership_id: "discard".into(),
+                at_ms: 200,
+            },
+        ],
+    )
+    .unwrap();
+    let destination = crate::test_scratch::Scratch::directory("label-import-destination");
+    let to = destination.path().join("store.db");
+    let report = import_store(&f.from, &to).unwrap();
+    for table in ["connection_labels", "label_grants"] {
+        let summary = report.iter().find(|row| row.table == table).unwrap();
+        assert_eq!((summary.read, summary.carried, summary.scrubbed), (2, 1, 1));
+    }
+    let store = Connection::open(to).unwrap();
+    assert_eq!(
+        scalar::<String>(&store, "SELECT membership_id FROM connection_labels"),
+        "keep"
+    );
+    assert_eq!(
+        scalar::<String>(&store, "SELECT grant_id FROM label_grants"),
+        "lg_keep"
+    );
+    assert_eq!(
+        scalar::<i64>(&store, "SELECT generation FROM label_grants"),
+        4
+    );
+    assert_eq!(
+        std::fs::read(destination.path().join(crate::label_journal::NAME)).unwrap(),
+        std::fs::read(source_journal).unwrap()
+    );
+}
+
+#[test]
 fn recipient_allowlist_is_carried_on_current_store_cutover() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();

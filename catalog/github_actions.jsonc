@@ -8,6 +8,7 @@
 {
   "schema_version": 1,
   "key": "github_actions",
+  "labels": ["github"],
   "name": "GitHub Actions",
   "description": "Read-only workflow run attempts, jobs, artifact files, and repository identity.",
   "reuse_path": "openapi_shim",

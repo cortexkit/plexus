@@ -68,6 +68,16 @@ impl Case {
             manifest::ADMIN_GRANT_OP => {
                 json!({"connection_id":CONNECTION,"grantee_principal":"reserved:basal","action_selectors":["search"]})
             }
+            manifest::ADMIN_LABEL_ADD_OP => {
+                json!({"connection_id":CONNECTION,"label":"github","dry_run":false})
+            }
+            manifest::ADMIN_GRANT_LABEL_OP => {
+                database
+                    .execute("UPDATE connections SET ceiling_selectors = '[]'", [])
+                    .unwrap();
+                json!({"grantee_principal":"reserved:basal","kind":"poll","label":"github",
+                    "actions":["search"],"label_connections":[CONNECTION],"widen":{(CONNECTION):["search"]},"dry_run":false})
+            }
             manifest::ADMIN_WIDEN_CEILING_OP => {
                 database
                     .execute("UPDATE connections SET ceiling_selectors = '[]'", [])
@@ -217,11 +227,27 @@ impl Case {
             })
             .collect()
     }
+
+    async fn with_preview(mut self) -> Self {
+        if matches!(
+            self.method,
+            manifest::ADMIN_LABEL_ADD_OP | manifest::ADMIN_GRANT_LABEL_OP
+        ) {
+            self.params["dry_run"] = json!(true);
+            let preview = ceremony_with_peer(&self, Ok(()), false).await;
+            assert!(preview["result"]["plan_digest"].is_string(), "{preview}");
+            self.params["dry_run"] = json!(false);
+            self.params["plan_digest"] = preview["result"]["plan_digest"].clone();
+        }
+        self
+    }
 }
 
 const WIDENING: &[&str] = &[
     manifest::ADMIN_ISSUE_TICKET_OP,
     manifest::ADMIN_GRANT_OP,
+    manifest::ADMIN_LABEL_ADD_OP,
+    manifest::ADMIN_GRANT_LABEL_OP,
     manifest::ADMIN_WIDEN_CEILING_OP,
     manifest::ADMIN_SET_POLICY_OP,
     manifest::ADMIN_REPIN_ACTION_OP,
@@ -419,6 +445,15 @@ fn answer(frame: &Frame, response: Result<(), &str>) -> Frame {
 }
 
 async fn ceremony_with_peer(case: &Case, decision: Result<(), &str>, expect_prompt: bool) -> Value {
+    ceremony_with_peer_edit(case, decision, expect_prompt, |_| {}).await
+}
+
+async fn ceremony_with_peer_edit(
+    case: &Case,
+    decision: Result<(), &str>,
+    expect_prompt: bool,
+    while_confirming: impl FnOnce(&OperatorConfirmRequest),
+) -> Value {
     let (writer, mut frames) = mpsc::channel(4);
     let bindings = Arc::new(RouteBindings::new());
     bindings
@@ -481,6 +516,7 @@ async fn ceremony_with_peer(case: &Case, decision: Result<(), &str>, expect_prom
                 "{} wrote before confirmation",
                 case.method
             );
+            while_confirming(&request);
             assert!(bindings.control_replies.complete(answer(&frame, decision)));
             frame = recv_within(
                 frames.recv(),
@@ -517,7 +553,7 @@ async fn all_widening_ceremonies_refuse_without_confirmation() {
                 "operator_confirmation_unavailable",
             ),
         ] {
-            let case = Case::new(method);
+            let case = Case::new(method).with_preview().await;
             let before = case.snapshot(false);
             let response = ceremony_with_peer(&case, Err(reason), true).await;
             assert_eq!(response["error"]["code"], code, "{method}: {response}");
@@ -540,7 +576,7 @@ async fn all_widening_ceremonies_refuse_without_confirmation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_widening_ceremonies_write_only_after_confirmation() {
     for method in WIDENING {
-        let case = Case::new(method);
+        let case = Case::new(method).with_preview().await;
         let before = case.snapshot(false);
         let response = ceremony_with_peer(&case, Ok(()), true).await;
         assert!(response.get("result").is_some(), "{method}: {response}");
@@ -580,6 +616,152 @@ async fn agent_policy_enable_checks_connector_home_before_confirmation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grant_label_applies_labels_ceiling_and_grant_under_one_confirmation() {
+    let case = Case::new(manifest::ADMIN_GRANT_LABEL_OP)
+        .with_preview()
+        .await;
+    let reply = ceremony_with_peer_edit(&case, Ok(()), true, |prompt| {
+        assert!(
+            prompt.summary.contains("1 named actions"),
+            "{}",
+            prompt.summary
+        );
+        assert!(
+            prompt.summary.contains("1 ceiling adds"),
+            "{}",
+            prompt.summary
+        );
+        assert!(prompt
+            .summary
+            .contains(case.params["plan_digest"].as_str().unwrap()));
+    })
+    .await;
+    assert_eq!(reply["result"]["applied"], true, "{reply}");
+    let store = case.state.store();
+    assert_eq!(
+        store.connection_labels("direct", CONNECTION).unwrap(),
+        ["github".into()].into()
+    );
+    assert_eq!(
+        store
+            .connection_ceiling("direct", CONNECTION)
+            .unwrap()
+            .unwrap()
+            .action_selectors,
+        ["search"]
+    );
+    let grants = store.list_label_grants(Some("direct"), None).unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(reply["result"]["grant_id"], grants[0].grant_id);
+    assert_eq!(grants[0].grantee_principal, "reserved:basal");
+    assert_eq!(grants[0].authority_kind, "poll");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grant_label_refuses_stale_plan_before_and_after_the_prompt() {
+    let case = Case::new(manifest::ADMIN_GRANT_LABEL_OP)
+        .with_preview()
+        .await;
+    let reply = ceremony_with_peer_edit(&case, Ok(()), true, |_| {
+        let db = rusqlite::Connection::open(&case.path).unwrap();
+        db.execute("INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,action_selectors,created_at_ms)
+                    VALUES ('lg_new','direct','reserved:broca','github','invoke','[\"search\"]',1)", []).unwrap();
+    }).await;
+    assert_eq!(reply["error"]["code"], "stale_plan");
+    let store = case.state.store();
+    assert!(store
+        .connection_labels("direct", CONNECTION)
+        .unwrap()
+        .is_empty());
+    assert!(store
+        .connection_ceiling("direct", CONNECTION)
+        .unwrap()
+        .unwrap()
+        .action_selectors
+        .is_empty());
+    let grants = store.list_label_grants(Some("direct"), None).unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].grant_id, "lg_new");
+    let after = case.snapshot(false);
+    let reply = ceremony_with_peer(&case, Ok(()), false).await;
+    assert_eq!(reply["error"]["code"], "stale_plan");
+    assert_eq!(case.snapshot(false), after);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grant_label_checks_connector_home_and_rejects_wildcards_before_prompting() {
+    let mut case = Case::new(manifest::ADMIN_GRANT_LABEL_OP)
+        .with_preview()
+        .await;
+    Arc::get_mut(&mut case.state)
+        .unwrap()
+        .runtime
+        .connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    assert_eq!(
+        ceremony_with_peer(&case, Ok(()), false).await["error"]["code"],
+        "connector_home_not_held"
+    );
+    for (field, value) in [
+        ("grantee_principal", json!("reserved:*")),
+        ("actions", json!(["*"])),
+    ] {
+        let mut case = Case::new(manifest::ADMIN_GRANT_LABEL_OP);
+        case.params[field] = value;
+        let before = case.snapshot(false);
+        let reply = ceremony_with_peer(&case, Ok(()), false).await;
+        assert!(
+            reply["error"].is_object() && reply["error"]["code"] != "stale_plan",
+            "{reply}"
+        );
+        assert_eq!(case.snapshot(false), before);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn labeled_binding_ticket_names_holders_and_only_applies_its_preview() {
+    let mut case = Case::new(manifest::ADMIN_ISSUE_TICKET_OP);
+    install_catalog_manifest(
+        case.state.store(),
+        include_str!("../../../catalog/github_actions.jsonc"),
+    );
+    let db = rusqlite::Connection::open(&case.path).unwrap();
+    db.execute("INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,action_selectors,created_at_ms)
+                VALUES ('lg_existing','direct','reserved:basal','github','poll','[\"list_workflow_runs\"]',1)", []).unwrap();
+    case.params = json!({"app_key":"github_actions","connection_id":"actions", "credential_id":"apikey:github",
+        "action_selectors":["list_workflow_runs"],"dry_run":true});
+    let preview = ceremony_with_peer(&case, Ok(()), false).await;
+    assert_eq!(
+        preview["result"]["binding_labels"]["labels"],
+        json!(["github"])
+    );
+    assert_eq!(
+        preview["result"]["binding_labels"]["grants"][0]["grantee_principal"],
+        "reserved:basal"
+    );
+    case.params["dry_run"] = json!(false);
+    case.params["plan_digest"] = preview["result"]["plan_digest"].clone();
+    let result = ceremony_with_peer_edit(&case, Ok(()), true, |prompt| {
+        assert!(
+            prompt.summary.contains("github") && prompt.summary.contains("basal"),
+            "{}",
+            prompt.summary
+        );
+        assert!(prompt
+            .summary
+            .contains(case.params["plan_digest"].as_str().unwrap()));
+    })
+    .await;
+    assert!(result["result"]["ticket_id"].is_string(), "{result}");
+    assert_eq!(
+        case.state
+            .store()
+            .connection_labels("direct", "actions")
+            .unwrap(),
+        ["github".into()].into()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn previews_never_request_confirmation() {
     for method in [
         manifest::ADMIN_WIDEN_CEILING_OP,
@@ -592,6 +774,8 @@ async fn previews_never_request_confirmation() {
         manifest::ADMIN_ADD_WRITE_CONNECTION_OP,
         manifest::ADMIN_ADD_POLL_CONNECTION_OP,
         manifest::ADMIN_WIDEN_AND_GRANT_OP,
+        manifest::ADMIN_LABEL_ADD_OP,
+        manifest::ADMIN_GRANT_LABEL_OP,
         manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
     ] {
         for explicit_preview in [true, false] {

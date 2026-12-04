@@ -76,7 +76,7 @@ fn poll_grant(
     now: i64,
 ) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM grants g, json_each(g.action_selectors) a
+        "SELECT EXISTS (SELECT 1 FROM call_grants g, json_each(g.action_selectors) a
          WHERE g.principal=?1 AND g.connection_id=?2 AND g.grantee_principal=?3
            AND g.authority_kind='poll' AND g.agent_id IS NULL
            AND (g.expires_at IS NULL OR g.expires_at>?4) AND a.value=?5)",

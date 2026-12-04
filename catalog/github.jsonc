@@ -9,6 +9,7 @@
 {
   "schema_version": 1,
   "key": "github",
+  "labels": ["github"],
   "name": "GitHub",
   "description": "Repositories, issues, pull requests, code search, and users (read-only via /readonly).",
   "reuse_path": "mcp_direct",

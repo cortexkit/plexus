@@ -598,6 +598,9 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
                      risk_ceiling, authority_kind, expires_at, created_at_ms)
                   VALUES ('grant-live', 'direct', 'conn-target', 'direct', 'read', 'invoke',
                       NULL, 1);
+                  INSERT INTO connection_labels VALUES
+                      ('direct', 'conn-target', 'github', 'target-membership'),
+                      ('direct', 'conn-sibling', 'github', 'sibling-membership');
                   INSERT INTO policy_applied (service, agent, policy_version, policy_sha256, manifest_version, grant_ids, applied_at_ms)
                   VALUES ('github', 'agent', 7, 'signed-policy-hash', 9, '[\"policy:github:agent:conn-target:v7\"]', 1);",
             )

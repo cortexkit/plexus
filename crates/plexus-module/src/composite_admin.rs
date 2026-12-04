@@ -300,8 +300,12 @@ pub(crate) fn issue_and_connect(
     state: &Arc<ModuleState>,
     principal: &str,
     ticket: &Value,
+    labels: Option<&plexus_core::storage::labels::BindingLabels>,
 ) -> Result<Discovery, (&'static str, Value)> {
-    let issued = ceremony::issue_ticket(state, principal, ticket);
+    let issued = match labels {
+        Some(labels) => ceremony::issue_ticket_with_labels(state, principal, ticket, Some(labels)),
+        None => ceremony::issue_ticket(state, principal, ticket),
+    };
     let Some(ticket_id) = issued.pointer("/result/ticket_id").and_then(Value::as_str) else {
         return Err(("ticket", issued));
     };
