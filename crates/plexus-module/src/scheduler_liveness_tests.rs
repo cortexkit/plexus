@@ -141,6 +141,7 @@ async fn a_failing_scheduler_is_distinguishable_from_an_idle_one() {
             status,
             detail,
             metrics,
+            ..
         } => (status, detail, metrics.expect("metrics present")),
         other => panic!("expected a health check, got {other:?}"),
     };

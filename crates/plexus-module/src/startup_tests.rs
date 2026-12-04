@@ -27,7 +27,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         serde_json::to_value(provides).unwrap()
     );
 
-    // Pin the old registration HELLO bytes. Build provenance changes with
+    // Pin the registration HELLO bytes. Build provenance changes with
     // the checkout and dependency pins, so mask just its value in the raw JSON.
     let body: ModuleHelloBody = serde_json::from_slice(&frame.body).unwrap();
     let raw = std::str::from_utf8(&frame.body).unwrap();
@@ -37,15 +37,14 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(raw.matches(&provenance).count(), 1);
     let comparable = raw.replacen(&provenance, "\"provenance\":null", 1);
-    // The pin moved once on purpose, when the manifest gained its display
-    // name; the line below shows that member is the addition.
     assert_eq!(
         body.manifest.display_name.as_deref(),
         Some("Service Connections")
     );
+    assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "7a396c78f9a8d7fece24cbed89e0102a4df24e950ea66982e19dc684bd9db519",
+        "d97b96260ff86817aff1be45618493eae2164b7f62bbe933759973f90b00484b",
         "registration HELLO bytes outside build provenance changed"
     );
 }
@@ -417,6 +416,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
         status,
         detail,
         metrics,
+        ..
     } = serde_json::from_slice(&response.body).unwrap()
     else {
         panic!("expected warming health report");
@@ -472,6 +472,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
     let warming: Value = serde_json::from_slice(&reply(&mut responses, 83).await.body).unwrap();
     assert_eq!(warming["detail"], "module_warming");
     assert_eq!(warming["metrics"]["ready"], false);
+    assert!(warming.get("summary").is_none());
     ready_ack(&mut input, &update).await;
     assert!(
         recv_within(polled.recv(), RESPONSE_DEADLINE, "first scheduler poll").await,
@@ -512,6 +513,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
         status,
         detail,
         metrics,
+        ..
     } = serde_json::from_slice(&response.body).unwrap()
     else {
         panic!("expected ready health")

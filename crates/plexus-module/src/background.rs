@@ -451,6 +451,7 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
         status,
         detail,
         metrics,
+        ..
     } = &mut report
     {
         if !state.runtime.connector_home.held() {

@@ -222,6 +222,8 @@ pub fn build_with_launch_nonce_source(
         // that fails is a build mistake, caught by the manifest test.
         .display_name(Some(DISPLAY_NAME.to_owned()))
         .expect("plexus's display name is short plain text")
+        .module_name(Some("Plexus".to_owned()))
+        .expect("plexus's module name is short plain text")
         .registration_channel(true)
         // Keep the legacy flow opt-in, flow-scopes/v1, alongside
         // call-modes/v1. Both promise flow behavior: flows never acquire owner

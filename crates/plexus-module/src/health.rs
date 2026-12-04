@@ -870,6 +870,7 @@ impl HealthState {
         ModuleControlResponse::HealthCheck {
             status,
             detail,
+            summary: None,
             metrics: Some(json!({
                 "githubPolling": self.relay.polling_status(),
                 "agentPolicy": self.agent_policy.lock().unwrap_or_else(|p| p.into_inner()).status(),

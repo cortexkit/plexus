@@ -979,9 +979,11 @@ fn declares_registration_channel_without_changing_capabilities() {
 }
 
 #[test]
-fn manifest_declares_the_plain_display_name() {
+fn manifest_declares_the_module_and_display_names() {
+    let manifest = super::build("plexus");
+    assert_eq!(manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
-        super::build("plexus").display_name.as_deref(),
+        manifest.display_name.as_deref(),
         Some("Service Connections")
     );
 }

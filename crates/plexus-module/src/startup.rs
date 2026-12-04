@@ -374,6 +374,7 @@ pub(super) async fn handle_warming_frame(
                         let body = ModuleControlResponse::HealthCheck {
                             status: subc_protocol::session::HealthStatus::Degraded,
                             detail: Some(subc_protocol::error_codes::MODULE_WARMING.into()),
+                            summary: None,
                             metrics: Some(metrics),
                         };
                         let response = Frame::build_with_version(

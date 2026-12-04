@@ -81,12 +81,15 @@ async fn a_health_check_reports_without_probing_recoverable_connections() {
         "health response frame",
     )
     .await;
+    let wire: Value = serde_json::from_slice(&response.body).expect("health response JSON");
+    assert!(wire.get("summary").is_none());
     let body: ModuleControlResponse =
         serde_json::from_slice(&response.body).expect("health response body");
     let ModuleControlResponse::HealthCheck {
         status,
         detail,
         metrics,
+        ..
     } = body
     else {
         panic!("expected a health check response");
