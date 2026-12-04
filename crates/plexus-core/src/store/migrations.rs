@@ -1283,6 +1283,7 @@ ALTER TABLE binding_tickets ADD COLUMN label_grant_snapshot TEXT;
 
 -- Project label authority onto the connection as it exists now, never onto bot
 -- handles. Only named actions within the current connection ceiling survive.
+-- Leave temporary connection states to the same gates that check per-connection grants.
 CREATE VIEW call_grants AS
 SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
        action_selectors, authority_kind, expires_at, generation, agent_id, 0 AS label_priority
@@ -1300,7 +1301,9 @@ SELECT g.grant_id, c.principal, c.connection_id, g.grantee_principal, c.ceiling_
 FROM label_grants g
 JOIN connection_labels l ON l.principal=g.principal AND l.label=g.label
 JOIN connections c ON c.principal=l.principal AND c.connection_id=l.connection_id
-WHERE c.status='active' AND c.ceiling_risk IN ('read','write','destructive')
+WHERE c.status <> 'revoked'
+  -- Pending and older connections can lack a valid recorded risk ceiling.
+  AND c.ceiling_risk IN ('read','write','destructive')
   AND c.connection_id NOT GLOB 'github-handle-*'
   AND NOT EXISTS (SELECT 1 FROM github_app_handle h
                   WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id);

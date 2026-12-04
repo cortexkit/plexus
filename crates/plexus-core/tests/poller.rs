@@ -302,6 +302,131 @@ fn fixture(
     (path, poller, engine, subscription.subscription_id)
 }
 
+#[test]
+fn label_grant_poll_survives_degraded_connection_recovery() {
+    use plexus_core::storage::labels::{LabelChange, LabelGrantSpec};
+
+    const MODULE: &str = "reserved:poller";
+    let (_scratch, store) = test_store("label-grant-connection-recovery");
+    store
+        .upsert_manifest(
+            plexus_core::CATALOG_PRINCIPAL,
+            &ingest_value(manifest_value()).unwrap(),
+        )
+        .unwrap();
+    let connections = ["connection-grant", "label-grant"];
+    for id in connections {
+        store
+            .insert_connection(MODULE, id, "mock", "pending", &json!({}))
+            .unwrap();
+        let ticket = store
+            .create_binding_ticket(MODULE, id, BINDING_HANDLE)
+            .unwrap();
+        store
+            .connect_with_ticket(MODULE, &ticket.ticket_id)
+            .unwrap()
+            .unwrap();
+        store
+            .upsert_catalog_action(&CatalogActionInput {
+                connection_id: id.into(),
+                principal: MODULE.into(),
+                name: FEED.into(),
+                title: None,
+                schema: json!({"type":"object"}),
+                schema_hash: schema_hash(),
+                risk: "read".into(),
+                severity: "S2".into(),
+                ask_first: false,
+                status: "active".into(),
+                quarantine_reason: None,
+                reconciliation: None,
+            })
+            .unwrap();
+    }
+    store
+        .insert_grant(&GrantInput {
+            grant_id: "per-connection-poll".into(),
+            principal: MODULE.into(),
+            connection_id: connections[0].into(),
+            grantee_principal: MODULE.into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec![FEED.into()],
+            authority_kind: AUTHORITY_POLL.into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let label_plan = store
+        .plan_label_change(
+            MODULE,
+            &LabelChange {
+                label: "test-feed".into(),
+                label_connections: [connections[1].into()].into(),
+                widen: Default::default(),
+                grant: Some(LabelGrantSpec {
+                    grantee_principal: MODULE.into(),
+                    authority_kind: AUTHORITY_POLL.into(),
+                    actions: vec![FEED.into()],
+                    expires_at: None,
+                }),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    store
+        .apply_label_change(&label_plan)
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let subscriptions = connections.map(|id| {
+        store
+            .subscribe(MODULE, id, FEED, 30)
+            .unwrap()
+            .unwrap()
+            .subscription_id
+    });
+    let credentials = StubCredentialSource::default();
+    credentials.set_success(BINDING_HANDLE, b"vendor-token".to_vec(), None, 1);
+    let transport = MockTransport::default();
+    transport.set_response(MockResponse::Success(
+        json!({"items":[],"next_cursor":"next"}),
+    ));
+    let store = Arc::new(store);
+    let poller = Poller::new(GovernanceEngine::new(
+        store.clone(),
+        Arc::new(credentials),
+        Arc::new(transport),
+    ));
+
+    for phase in ["before degradation", "degraded", "after recovery"] {
+        for (id, subscription_id) in connections.into_iter().zip(&subscriptions) {
+            match phase {
+                // A failed catalog refresh leaves the last reviewed action usable
+                // while the scheduler retries discovery.
+                "degraded" => assert!(store
+                    .set_connection_health(MODULE, id, "degraded", &json!({"healthy_enough":true}))
+                    .unwrap()),
+                "after recovery" => assert!(store.clear_connection_degraded(MODULE, id).unwrap()),
+                _ => {}
+            }
+            let cycle = poller.poll_once(MODULE, subscription_id);
+            assert!(
+                matches!(cycle, PollCycle::Completed { .. }),
+                "{id} {phase}: {cycle:?}"
+            );
+            let rows = store
+                .list_subscriptions(MODULE, Some(id), Some(subscription_id))
+                .unwrap();
+            let [sub] = rows.as_slice() else {
+                panic!("expected one subscription on {id}");
+            };
+            assert_eq!(sub.status, "active", "{id} {phase}");
+            assert_eq!(sub.authority_state, "live", "{id} {phase}");
+            assert!(sub.suspended_reason.is_none());
+            assert_eq!(sub.consecutive_vendor_failures, 0);
+        }
+    }
+}
+
 fn actor_subscription(
     engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
     watched_action: &str,
