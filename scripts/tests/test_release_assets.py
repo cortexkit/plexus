@@ -5,7 +5,7 @@ import json
 import sys
 from zipfile import ZipFile
 
-from test_scripts import SCRIPTS, Scratch, git, run, write_executable
+from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_executable
 
 
 ASSETS = SCRIPTS / "release" / "assets.py"
@@ -104,6 +104,51 @@ class ReleaseAssetsTests(Scratch):
         result = self.invoke("check-floor", floor="1.2.3")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "requires_core: 1.2.3")
+
+    def check_glibc(self, versions):
+        # Feed GNU readelf output through the real command without needing ELF
+        # binaries from different Linux distributions on the test host.
+        readelf = write_executable(self.tmp / "readelf", """
+            #!/bin/sh
+            test "$#" = 4 && test "$1 $2 $3" = '--wide --version-info --' || exit 2
+            cat "$4"
+        """)
+        for binary, output in versions.items():
+            (self.tmp / binary).write_text(output)
+        return run([sys.executable, ASSETS, "check-glibc", *versions], cwd=self.tmp, env={"PATH": f"{readelf.parent}:{SYSTEM_PATH}"})
+
+    def test_glibc_requirements_are_compared_numerically(self):
+        result = self.check_glibc({
+            "ck-plexus": """
+Version definition section '.gnu.version_d' contains 1 entry:
+  0x0000: Rev: 1  Flags: none  Index: 2  Cnt: 1  Name: GLIBC_2.38
+
+Version needs section '.gnu.version_r' contains 1 entry:
+  0x0000: Version: 1  File: libc.so.6  Cnt: 2
+  0x0010:   Name: GLIBC_2.28  Flags: none  Version: 3
+  0x0020:   Name: GLIBC_2.4  Flags: none  Version: 4
+""",
+            "ck-plexus-admin": "No version information found in this file.\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "ck-plexus: requires GLIBC_2.28 (limit GLIBC_2.28)",
+            "ck-plexus-admin: no GLIBC version requirements",
+        ])
+
+    def test_glibc_gate_rejects_requirements_above_the_floor(self):
+        result = self.check_glibc({
+            "ck-plexus": "No version information found in this file.\n",
+            "ck-plexus-admin": """
+Version needs section '.gnu.version_r' contains 1 entry:
+  0x0000: Version: 1  File: libc.so.6  Cnt: 2
+  0x0010:   Name: GLIBC_2.4  Flags: none  Version: 3
+  0x0020:   Name: GLIBC_2.38  Flags: none  Version: 4
+""",
+        })
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ck-plexus-admin: requires GLIBC_2.38", result.stdout)
+        self.assertIn("glibc requirement exceeds GLIBC_2.28: ck-plexus-admin", result.stderr)
 
     def verify_archives(self, target, *, result=42, admin_version=VERSION):
         output = self.tmp / "assets"

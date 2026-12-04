@@ -16,8 +16,20 @@ if [ -n "$dirty" ]; then
 fi
 
 echo "building at $REV"
-# The ordinary Cargo build embeds the checked-in probe guest without rebuilding it.
-cargo build --locked --release -p plexus-module --bin ck-plexus --bin ck-plexus-admin
+release_dir=target/release
+build=(build --locked --release)
+case "${1:-}" in
+  '') ;;
+  x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu)
+    # aws-lc-sys builds C code against the build machine's glibc by default.
+    # Link against glibc 2.28 to keep the Linux release usable on older distributions.
+    build=(zigbuild --locked --release --target "$1.2.28")
+    release_dir="target/$1/release"
+    ;;
+  *) echo "unsupported Linux release target: $1" >&2; exit 1 ;;
+esac
+# Cargo embeds the checked-in plexus-probe-guest.wasm used by the sandbox smoke test.
+cargo "${build[@]}" -p plexus-module --bin ck-plexus --bin ck-plexus-admin
 
 after_rev=$(git rev-parse HEAD)
 dirty=$(git status --porcelain)
@@ -51,7 +63,7 @@ case "$(uname -s)" in
 esac
 paths=()
 for bin in ck-plexus ck-plexus-admin; do
-  built="target/release/$bin$suffix"
+  built="$release_dir/$bin$suffix"
   paths+=("$built")
   link="$probe_dir/ckdev-${bin#ck-}$suffix"
   ln "$built" "$link" 2>/dev/null || cp "$built" "$link"
@@ -71,9 +83,9 @@ echo "sha256:"
 # Report build hashes on runners with either checksum tool. The release
 # workflow hashes the final archives separately, after signing on macOS.
 if command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 "${paths[@]}" | sed 's|target/release/||'
+  shasum -a 256 "${paths[@]}" | sed "s|$release_dir/||"
 elif command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "${paths[@]}" | sed 's|target/release/||'
+  sha256sum "${paths[@]}" | sed "s|$release_dir/||"
 else
   echo "no sha256 tool found (looked for shasum, sha256sum)" >&2
   exit 1

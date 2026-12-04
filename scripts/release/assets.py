@@ -20,6 +20,7 @@ CATALOG = "ck-plexus-catalog"
 MODULE_PAGE_SOURCE = "docs/module/plexus.md"
 MODULE_PAGE = "module-plexus.md"
 TRIPLET = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+GLIBC_FLOOR = (2, 28)
 
 
 def archive_path(directory, target, name):
@@ -59,6 +60,29 @@ def archive_member(archive, target, binary):
 
 def probe(path, flag):
     return subprocess.check_output([str(path), flag], text=True, timeout=15).strip()
+
+
+def check_glibc(args):
+    floor = ".".join(map(str, GLIBC_FLOOR))
+    incompatible = []
+    for binary in args.binaries:
+        version_info = subprocess.check_output(
+            ["readelf", "--wide", "--version-info", "--", str(binary)],
+            env=dict(os.environ, LC_ALL="C"), text=True,
+        )
+        # In readelf's version needs entries, Name precedes Flags. Version
+        # definitions are exports, not requirements, and have Flags first.
+        versions = re.findall(r"^\s*0x[0-9a-f]+:\s+Name: GLIBC_([0-9]+(?:\.[0-9]+)+)\s+Flags:", version_info, re.M)
+        required = max((tuple(map(int, version.split("."))) for version in versions), default=None)
+        if required is None:
+            print(f"{binary}: no GLIBC version requirements")
+            continue
+        version = ".".join(map(str, required))
+        print(f"{binary}: requires GLIBC_{version} (limit GLIBC_{floor})")
+        if required > GLIBC_FLOOR:
+            incompatible.append(str(binary))
+    if incompatible:
+        raise ValueError(f"glibc requirement exceeds GLIBC_{floor}: {', '.join(incompatible)}")
 
 
 def verify_target(args):
@@ -210,6 +234,8 @@ def main():
     assembly.add_argument("--dry-run", action="store_true")
     assembly.add_argument("--publish-windows", action="store_true")
     commands.add_parser("check-floor")
+    glibc = commands.add_parser("check-glibc")
+    glibc.add_argument("binaries", type=Path, nargs="+")
     args = parser.parse_args()
     try:
         if args.command == "pack":
@@ -220,6 +246,8 @@ def main():
             assemble(args)
         elif args.command == "check-floor":
             print(f"requires_core: {core_floor(dry_run=False)}")
+        elif args.command == "check-glibc":
+            check_glibc(args)
     except (BadZipFile, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"release assets: {error}\n")
 
