@@ -615,6 +615,53 @@ fn entorhinal_hub_reads_through_real_reader() {
     }
 }
 
+/// On a computer with no hub yet, Entorhinal answers `role.read` from the lease
+/// it granted locally (`source: "local"`). Plexus serves on the read only while
+/// it reports this computer holding the role, and never reads `role.fence`.
+#[test]
+fn entorhinal_local_lease_reads_through_real_reader() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/entorhinal-roles/role-local-read-1204/local-read-fence.json");
+    let records: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let reply = |case: &str| -> Value {
+        let record = records
+            .iter()
+            .find(|record| record["case"] == case)
+            .unwrap_or_else(|| panic!("missing Entorhinal case {case}"));
+        assert_eq!(record["outcome"], "response", "{case}");
+        let bytes = record["reply_bytes"].as_str().unwrap();
+        connector_home::role_reply(serde_json::from_str(bytes).unwrap()).unwrap()
+    };
+    for (case, expected_state, may_serve) in [
+        ("held_read", "held", true),
+        ("released_read", "not_held", false),
+    ] {
+        let answer = reply(case);
+        let home = Arc::new(ConnectorHome::new(Double::new(vec![Ok(answer.clone())])));
+        let (_scratch, state) = fixture(home.clone());
+        assert_eq!(home.refresh().unwrap(), answer);
+        assert_eq!(home.held(), may_serve, "{case}");
+        let health = serde_json::to_value(connector_home_health(&state)).unwrap();
+        let claim = &health["metrics"]["connectorHome"];
+        assert_eq!(claim["state"], expected_state, "{case}");
+        assert_eq!(claim["source"], "local", "{case}");
+        assert_eq!(claim["epoch"], 1, "{case}");
+    }
+    // A never-granted role answers for the role the request named, so the
+    // sample carries a placeholder role. Plexus refuses a reply for any role but
+    // connector_home, and serves nothing on it once retargeted either.
+    let never = reply("never_granted_read");
+    let home = ConnectorHome::new(Double::new(vec![Ok(never.clone())]));
+    assert_eq!(home.refresh().unwrap_err().code, "peer_protocol_error");
+    let mut retargeted = never;
+    retargeted["role"] = json!(connector_home::ROLE);
+    let home = ConnectorHome::new(Double::new(vec![Ok(retargeted)]));
+    home.refresh().unwrap();
+    assert!(!home.held());
+    assert_eq!(home.status()["state"], "not_held");
+    assert_eq!(home.status()["epoch"], 0);
+}
+
 #[test]
 fn entorhinal_handback_request_does_not_admit_effects() {
     let vectors = entorhinal_role_vectors("handback-requested.json");
