@@ -514,10 +514,20 @@ where
     /// that was suspended or polled, in selection order, together with the
     /// selection-failure count for this pass only, not since boot.
     pub fn run_pass_report(&self, principals: &[String], now_ms: i64) -> PassReport {
+        self.run_pass_report_with_clock(principals, now_ms, None)
+    }
+
+    fn run_pass_report_with_clock(
+        &self,
+        principals: &[String],
+        now_ms: i64,
+        test_clock: Option<&dyn Fn() -> std::time::Instant>,
+    ) -> PassReport {
         if self.stop_requested() {
             return PassReport::default();
         }
-        let deadline = std::time::Instant::now() + self.pass_budget;
+        let budget_now = test_clock.unwrap_or(&std::time::Instant::now);
+        let deadline = budget_now() + self.pass_budget;
         if let Some(registry) = &self.repository_registry {
             if self.ownership_throttle.due(now_ms) {
                 crate::repository_ownership::run_and_report(
@@ -658,12 +668,12 @@ where
         // restart). Each retry asks the daemon once; the bound keeps one pass
         // from queuing many daemon round trips, and the time budget leaves the
         // rest of the pass to due watches.
-        let approvals_deadline =
-            deadline.min(std::time::Instant::now() + self.approval_retry_budget);
-        let retried = self.engine.retry_waiting_approvals_until(
-            WAITING_APPROVAL_RETRIES_PER_PASS,
-            Some(approvals_deadline),
-        );
+        let approvals_deadline = deadline.min(budget_now() + self.approval_retry_budget);
+        let retried = self
+            .engine
+            .retry_waiting_approvals_until(WAITING_APPROVAL_RETRIES_PER_PASS, || {
+                budget_now() >= approvals_deadline
+            });
         if retried > 0 {
             eprintln!(debug scheduler: "retried {retried} approval(s) waiting on a scope");
         }
@@ -704,7 +714,7 @@ where
             }
         }
         for (principal, subscription) in candidates {
-            if self.stop_requested() || std::time::Instant::now() >= deadline {
+            if self.stop_requested() || budget_now() >= deadline {
                 break;
             }
             let decision = self.classify_subscription(&subscription, now_ms, &mut cadences);
@@ -744,9 +754,12 @@ where
                 DueDecision::InBackoff => {}
 
                 DueDecision::Poll => {
+                    // A simulated deadline cannot bound real transport I/O.
+                    // The scheduler still uses it to decide when to start a poll.
+                    let poll_deadline = test_clock.is_none().then_some(deadline);
                     let cycle = self
                         .poller
-                        .poll_loaded(&principal, &subscription, Some(deadline));
+                        .poll_loaded(&principal, &subscription, poll_deadline);
                     let lost_home = matches!(&cycle, PollCycle::Deferred { reason }
                         if reason == crate::poller::CONNECTOR_HOME_NOT_HELD);
                     // A miss discovered by this poll releases the remaining
@@ -772,7 +785,7 @@ where
         // After the polls, not beside the other housekeeping above: the sweep
         // makes one registry round trip per agent, and running it first would
         // hold this pass's polls behind that traffic once an hour.
-        if !self.stop_requested() && std::time::Instant::now() < deadline {
+        if !self.stop_requested() && budget_now() < deadline {
             self.sweep_retired_agents_if_due(now_ms);
         }
         PassReport {
@@ -1044,23 +1057,27 @@ mod tests {
 
     #[test]
     fn unanswered_approval_retries_leave_the_pass_to_due_watches() {
-        struct SlowScope(std::sync::atomic::AtomicUsize);
-        impl crate::scope::ScopeReader for SlowScope {
+        use std::sync::atomic::AtomicU32;
+        use std::time::{Duration, Instant};
+
+        const READ_TIME: Duration = Duration::from_millis(50);
+        struct UnansweredScope(AtomicU32);
+        impl crate::scope::ScopeReader for UnansweredScope {
             fn describe(
                 &self,
                 _: &str,
                 _: &str,
             ) -> Result<crate::scope::ScopeDescription, crate::scope::ScopeReadError> {
                 self.0.fetch_add(1, Ordering::SeqCst);
-                std::thread::sleep(std::time::Duration::from_millis(60));
                 Err(crate::scope::ScopeReadError("no answer".into()))
             }
         }
         let (store, _, engine) = scheduler_engine(json!({"items":[]}));
-        subscribe(&store, 30);
-        let reader = Arc::new(SlowScope(Default::default()));
+        let watch = subscribe(&store, 30);
+        let reader = Arc::new(UnansweredScope(Default::default()));
+        let now = now_ms();
+        let engine = engine.with_clock(Arc::new(move || now));
         let mut scheduler = Scheduler::new(engine.with_scope_reader(reader.clone()), 86_400_000);
-        scheduler.run_pass(&[], now_ms());
         let scope = crate::scope::CallScope {
             owner: "reserved:prefrontal".into(),
             scope_ref: "head-1".into(),
@@ -1082,7 +1099,7 @@ mod tests {
                     &json!({"n": index}),
                     "hash-read",
                     "direct",
-                    now_ms() + 600_000,
+                    now + 600_000,
                     Some(&scope),
                     None,
                 )
@@ -1094,15 +1111,23 @@ mod tests {
                 )
             });
         }
-        // Sixteen 60 ms reads take longer than the whole pass budget.
-        scheduler.pass_budget = std::time::Duration::from_millis(400);
-        scheduler.approval_retry_budget = std::time::Duration::from_millis(100);
-        let polled = scheduler.run_pass(&principals(), now_ms());
+        // Only unanswered reads spend time on this clock. Two reads reach the
+        // retry deadline exactly; all sixteen would exhaust the whole pass.
+        scheduler.pass_budget = Duration::from_millis(400);
+        scheduler.approval_retry_budget = Duration::from_millis(100);
+        let started = Instant::now();
+        let budget_clock = || started + READ_TIME * reader.0.load(Ordering::SeqCst);
+        let polled = scheduler
+            .run_pass_report_with_clock(&principals(), now, Some(&budget_clock))
+            .outcomes;
+        let tried = reader.0.load(Ordering::SeqCst) as usize;
+        assert_eq!(tried, 2, "retries stop at their budget");
         assert_eq!(polled.len(), 1, "the due watch still runs");
-        let tried = reader.0.load(Ordering::SeqCst);
+        assert_eq!(polled[0].subscription_id, watch);
         assert!(
-            (1..WAITING_APPROVAL_RETRIES_PER_PASS).contains(&tried),
-            "retries stop at their budget: {tried}"
+            matches!(polled[0].cycle, PollCycle::Completed { .. }),
+            "the due watch did not complete: {:?}",
+            polled[0].cycle
         );
         let released: Vec<String> = store.sql_for_test(|conn| {
             conn.prepare("SELECT request_id FROM action_requests WHERE scope_checked_at_ms=0")?

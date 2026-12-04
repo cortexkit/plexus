@@ -2452,18 +2452,18 @@ where
     /// retired, and one past its own expiry is refused `scope_unverifiable`.
     /// Returns how many were tried.
     pub fn retry_waiting_approvals(&self, limit: usize) -> usize {
-        self.retry_waiting_approvals_until(limit, None)
+        self.retry_waiting_approvals_until(limit, || false)
     }
 
-    /// As [`Self::retry_waiting_approvals`], but start no retry once
-    /// `deadline` has passed. Each retry can wait on a daemon read, so a batch
-    /// of unanswered scopes must not use up the scheduler pass that follows.
+    /// As [`Self::retry_waiting_approvals`], but check the caller's time budget
+    /// before starting each retry. Each retry can wait on a daemon read, so a
+    /// batch of unanswered scopes must not use up the scheduler pass that follows.
     /// Approvals selected but not reached go back to the front of the
     /// rotation, so the next pass tries them first.
     pub(crate) fn retry_waiting_approvals_until(
         &self,
         limit: usize,
-        deadline: Option<std::time::Instant>,
+        budget_expired: impl Fn() -> bool,
     ) -> usize {
         let waiting = match self.store.waiting_scoped_approvals(limit) {
             Ok(waiting) => waiting,
@@ -2475,7 +2475,7 @@ where
         let mut tried = 0;
         let mut waiting = std::collections::VecDeque::from(waiting);
         while let Some(request) = waiting.pop_front() {
-            if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+            if budget_expired() {
                 let untried: Vec<(String, String)> = std::iter::once(request)
                     .chain(waiting.drain(..))
                     .map(|request| (request.principal, request.request_id))

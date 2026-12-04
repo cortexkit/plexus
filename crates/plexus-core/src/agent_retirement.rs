@@ -170,11 +170,21 @@ fn revoke_agent(
 /// Run one sweep and write its diagnostics. Never fails: like the scheduler's
 /// other housekeeping, a problem here is logged and polling carries on.
 pub fn run_and_report(store: &PlexusStore, registry: &dyn AgentRegistry, resume: &SweepResume) {
+    run_and_report_with_sweep(store, resume, |after| {
+        sweep_retired_agents_from(store, registry, after)
+    });
+}
+
+fn run_and_report_with_sweep(
+    store: &PlexusStore,
+    resume: &SweepResume,
+    sweep: impl FnOnce(Option<&str>) -> Result<RetirementSweep, StoreError>,
+) {
     let mut resume_after = resume
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let sweep = match sweep_retired_agents_from(store, registry, resume_after.as_deref()) {
+    let sweep = match sweep(resume_after.as_deref()) {
         Ok(sweep) => sweep,
         Err(error) => {
             eprintln!(warn governance: "agent retirement sweep failed: {error}");
@@ -212,6 +222,17 @@ mod tests {
     use crate::test_scratch::Scratch;
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    fn sweep_with_frozen_clock(
+        store: &PlexusStore,
+        registry: &dyn AgentRegistry,
+        resume_after: Option<&str>,
+    ) -> Result<RetirementSweep, StoreError> {
+        // These tests check registry and revocation behavior. A slow journal
+        // fsync must not make them stop before reaching the remaining agents.
+        sweep_retired_agents_with_budget(store, registry, resume_after, || Duration::ZERO)
+    }
 
     struct ReplyPeer(serde_json::Value);
     impl crate::github_identity::PrefrontalRoutePeer for ReplyPeer {
@@ -251,7 +272,7 @@ mod tests {
         let registry = crate::agent_registry::EntorhinalAgentRegistry::new(std::sync::Arc::new(
             ReplyPeer(reply),
         ));
-        let sweep = sweep_retired_agents(&store, &registry).unwrap();
+        let sweep = sweep_with_frozen_clock(&store, &registry, None).unwrap();
         assert_eq!(sweep.grants_revoked, usize::from(retired));
         assert_eq!(sweep.agents_unresolved > 0, unresolved);
         assert_eq!(
@@ -404,20 +425,17 @@ mod tests {
 
     #[test]
     fn retirement_pass_budget_resumes_without_waiting_on_every_agent() {
-        let (_, store) = file_store("retirement-budget");
+        let (_scratch, store) = file_store("retirement-budget");
         grant(&store, "direct", "connection", "grant-a", "agent-a");
         grant(&store, "direct", "connection", "grant-z", "agent-z");
         let registry = StubAgentRegistry::with_default_response(AgentLookup::Known);
-        let first = sweep_retired_agents_with_budget(&store, &registry, None, || {
-            std::time::Duration::from_secs(2)
-        })
-        .unwrap();
+        let at_budget = || Duration::from_secs(2);
+        let first = sweep_retired_agents_with_budget(&store, &registry, None, at_budget).unwrap();
         assert_eq!(first.stopped_at.as_deref(), Some("agent-a"));
+        assert_eq!(first.agents_unresolved, 1);
         assert_eq!(registry.requests(), ["agent-a"]);
-        sweep_retired_agents_with_budget(&store, &registry, first.stopped_at.as_deref(), || {
-            std::time::Duration::from_secs(2)
-        })
-        .unwrap();
+        sweep_retired_agents_with_budget(&store, &registry, first.stopped_at.as_deref(), at_budget)
+            .unwrap();
         assert_eq!(registry.requests(), ["agent-a", "agent-z"]);
     }
 
@@ -442,7 +460,7 @@ mod tests {
             .unwrap();
         rusqlite::Connection::open(scratch.path()).unwrap().execute_batch("CREATE TRIGGER fail_retirement BEFORE UPDATE ON github_app_handle WHEN OLD.agent_id='agent-a' BEGIN SELECT RAISE(FAIL,'unavailable'); END;").unwrap();
         let registry = StubAgentRegistry::with_default_response(AgentLookup::Retired);
-        let sweep = sweep_retired_agents(&store, &registry).unwrap();
+        let sweep = sweep_with_frozen_clock(&store, &registry, None).unwrap();
         assert_eq!(sweep.revocation_failures, 1);
         assert_eq!(sweep.grants_revoked, 1);
         assert!(store.grants_held_by_agent("agent-z").unwrap().is_empty());
@@ -569,7 +587,7 @@ mod tests {
         let registry = StubAgentRegistry::with_default_response(AgentLookup::Known);
         registry.set_response("agent-gone", AgentLookup::Retired);
 
-        let sweep = sweep_retired_agents(&store, &registry).expect("sweep");
+        let sweep = sweep_with_frozen_clock(&store, &registry, None).expect("sweep");
 
         assert_eq!(sweep.agents_gone, vec!["agent-gone".to_string()]);
         assert_eq!(sweep.grants_revoked, 3);
@@ -631,7 +649,9 @@ mod tests {
         let denied: i64 = db.query_row("SELECT COUNT(*) FROM action_requests WHERE agent_id='agent-gone' AND status='denied'",[],|row|row.get(0)).unwrap();
         assert_eq!(denied, 2);
         assert_eq!(
-            sweep_retired_agents(&store, &registry).unwrap().agents_gone,
+            sweep_with_frozen_clock(&store, &registry, None)
+                .unwrap()
+                .agents_gone,
             ["agent-gone"]
         );
     }
@@ -661,7 +681,7 @@ mod tests {
         registry.set_response("agent-answered-unknown", AgentLookup::Unknown);
         let before = directory_bytes(scratch.owned_directory());
 
-        let sweep = sweep_retired_agents(&store, &registry).expect("sweep");
+        let sweep = sweep_with_frozen_clock(&store, &registry, None).expect("sweep");
 
         assert_eq!(
             registry.requests(),
@@ -696,7 +716,7 @@ mod tests {
         registry.set_response("agent-a-unavailable", AgentLookup::Unavailable);
         registry.set_response("agent-b-retired", AgentLookup::Retired);
 
-        let sweep = sweep_retired_agents(&store, &registry).expect("sweep");
+        let sweep = sweep_with_frozen_clock(&store, &registry, None).expect("sweep");
 
         assert_eq!(
             registry.requests(),
@@ -727,9 +747,14 @@ mod tests {
         registry.set_response("agent-b-retired", AgentLookup::Retired);
         let resume = SweepResume::default();
 
-        run_and_report(&store, &registry, &resume);
+        let run = || {
+            run_and_report_with_sweep(&store, &resume, |after| {
+                sweep_with_frozen_clock(&store, &registry, after)
+            });
+        };
+        run();
         assert_eq!(registry.requests(), ["agent-a-unavailable"]);
-        run_and_report(&store, &registry, &resume);
+        run();
 
         assert_eq!(
             registry.requests(),
@@ -749,7 +774,7 @@ mod tests {
             "the retired agent behind the stuck one was never revoked"
         );
         let sweep =
-            sweep_retired_agents_from(&store, &registry, Some("agent-a-unavailable")).unwrap();
+            sweep_with_frozen_clock(&store, &registry, Some("agent-a-unavailable")).unwrap();
         assert_eq!(sweep.stopped_at.as_deref(), Some("agent-a-unavailable"));
         assert_eq!(sweep.agents_unresolved, 1);
     }
