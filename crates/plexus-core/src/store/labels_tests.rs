@@ -3,8 +3,8 @@ use super::*;
 const OWNER: &str = "direct";
 const MODULE: &str = "reserved:basal";
 
-fn memory() -> PlexusStore {
-    PlexusStore::open(&plexus_store_descriptor(":memory:")).unwrap()
+fn test_store() -> PlexusStore {
+    PlexusStore::open(&plexus_store_descriptor(crate::test_scratch::store_path())).unwrap()
 }
 
 fn connection(store: &PlexusStore, owner: &str, id: &str) {
@@ -56,7 +56,7 @@ fn selected(
 
 #[test]
 fn named_actions_match_only_their_owners_current_labels_and_ceiling() {
-    let store = memory();
+    let store = test_store();
     connection(&store, OWNER, "lane");
     connection(&store, "other-owner", "lane");
     let grant = apply(&store, OWNER, &change("lane", "invoke", None)).unwrap();
@@ -86,7 +86,7 @@ fn named_actions_match_only_their_owners_current_labels_and_ceiling() {
 
 #[test]
 fn per_connection_grants_win_and_expired_label_grants_never_admit() {
-    let store = memory();
+    let store = test_store();
     connection(&store, OWNER, "lane");
     apply(&store, OWNER, &change("lane", "invoke", Some(1)));
     assert!(selected(&store, OWNER, "lane", "named", "invoke").is_none());
@@ -113,7 +113,7 @@ fn per_connection_grants_win_and_expired_label_grants_never_admit() {
 
 #[test]
 fn bot_labels_are_refused_and_corrupt_membership_never_matches() {
-    let store = memory();
+    let store = test_store();
     connection(&store, OWNER, "github-handle-bot");
     let attempted = change("github-handle-bot", "invoke", None);
     assert!(matches!(
@@ -136,7 +136,7 @@ fn bot_labels_are_refused_and_corrupt_membership_never_matches() {
 
 #[test]
 fn poll_and_event_consumption_share_current_label_bounds() {
-    let store = memory();
+    let store = test_store();
     connection(&store, OWNER, "lane");
     let poll = apply(&store, OWNER, &change("lane", "poll", None)).unwrap();
     apply(&store, OWNER, &change("lane", "events_consume", None));
@@ -257,7 +257,7 @@ fn malformed_label_journal_refuses_startup() {
 
 #[test]
 fn catalog_labels_seed_once_and_new_grants_stale_the_ticket() {
-    let store = memory();
+    let store = test_store();
     let catalog = crate::manifest::catalog_fixture("github.jsonc");
     let mut catalog = catalog;
     catalog["labels"] = serde_json::json!(["github", "github"]);

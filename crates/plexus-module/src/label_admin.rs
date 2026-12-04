@@ -344,8 +344,10 @@ fn ticket_plan(state: &Arc<ModuleState>, owner: &str, params: &Value) -> Result<
     fields.remove("dry_run");
     fields.remove("plan_digest");
     let digest = digest(&(owner, &snapshot, &labels))?;
+    // Older clients can still request a ticket when no module gains access.
+    // If they did preview it, honor that digest even for an unlabeled ticket.
     if !dry_run
-        && (!labels.labels.is_empty() || params.get("plan_digest").is_some())
+        && (!labels.grants.is_empty() || params.get("plan_digest").is_some())
         && params["plan_digest"].as_str() != Some(&digest)
     {
         return Err(stale());
