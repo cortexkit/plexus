@@ -59,7 +59,11 @@ fn main() -> ExitCode {
     match run(&arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("{}", failure.message);
+            if failure.code == EXIT_USAGE && !failure.message.contains("--help") {
+                eprintln!("{}; see --help", failure.message);
+            } else {
+                eprintln!("{}", failure.message);
+            }
             ExitCode::from(failure.code)
         }
     }
@@ -150,7 +154,9 @@ commands:
   delete-connection
                  delete a connection that has no live grants left
   set-web-search-limit
-                 set a web search backend's calls per minute
+                  set a web search backend's calls per minute
+  set-web-search-order set the web search provider order
+  set-web-search-allowance set a web search provider allowance
   add-web-search-provider
                  connect a web search provider and grant its callers under one
                  confirmation (preview by default)
@@ -180,6 +186,9 @@ import-store --from <old.db> --to <new.db>
 common flags (online commands):
   --subc <path>      daemon connection file (required)
   --module <id>      plexus module id (default: plexus)
+
+top-level options:
+  -h, --help        print help without contacting the daemon
   --version         print the client version without contacting the daemon
 
 Grant, set-policy and remove-policy apply immediately; they do not support a
@@ -437,7 +446,18 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         println!("{USAGE}");
         return Ok(());
     }
+    if command_spec(command).is_none()
+        && arguments
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
     if command == "--version" {
+        if let Some(extra) = arguments.get(1) {
+            return Err(Failure::usage(format!("unexpected argument '{extra}'")));
+        }
         println!(
             "ck-plexus-admin {} (commit {}, lock {})",
             env!("CARGO_PKG_VERSION"),
@@ -445,6 +465,29 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             env!("PLEXUS_LOCK_DIGEST")
         );
         return Ok(());
+    }
+    let Some(spec) = command_spec(command) else {
+        return Err(Failure::usage(format!(
+            "unknown command or option '{command}'"
+        )));
+    };
+    if arguments
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        let child = arguments.iter().skip(1).find_map(|arg| {
+            spec.subcommands
+                .iter()
+                .find(|(name, _)| *name == arg)
+                .copied()
+        });
+        print_command_help(spec, child);
+        return Ok(());
+    }
+    if arguments.iter().skip(1).any(|arg| arg == "--json") {
+        return Err(Failure::usage(
+            "--json is not supported; output format is command-specific",
+        ));
     }
     let subcommand_position = if matches!(command.as_str(), "connector-home" | "agent-policy") {
         let mut index = 1;
@@ -478,6 +521,18 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             "connector-home claim was removed; use ck roles take connector_home",
         ));
     }
+    if let Some(name) = subcommand {
+        if !spec.subcommands.iter().any(|(known, _)| *known == name) {
+            let hint = if command == "connector-home" {
+                "; use ck roles take connector_home to take the role"
+            } else {
+                ""
+            };
+            return Err(Failure::usage(format!(
+                "unknown {command} subcommand '{name}'{hint}"
+            )));
+        }
+    }
     let flag_arguments: Vec<String> = arguments
         .iter()
         .enumerate()
@@ -493,10 +548,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     } else {
         Flags::parse(&flag_arguments)?
     };
-    if flags.help {
-        println!("{USAGE}");
-        return Ok(());
-    }
     if command == "import-store" {
         if let Some(flag) = flags.bare.first() {
             return Err(Failure::usage(format!("unknown import-store flag {flag}")));
@@ -756,11 +807,34 @@ fn agent_policy_subcommands_use_separate_management_operations() {
     assert!(agent_policy_request("apply").is_err());
 }
 
-fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
-    Some(match command {
-        "connector-home" | "agent-policy" => &[],
-        // Accept --handle-file only to explain that --credential-id replaced it.
-        "issue-ticket" => &[
+struct CommandSpec {
+    name: &'static str,
+    description: &'static str,
+    flags: &'static [&'static str],
+    subcommands: &'static [(&'static str, &'static str)],
+}
+
+macro_rules! command {
+    ($name:literal, $description:literal, [$($flag:literal),* $(,)?]) => {
+        CommandSpec { name: $name, description: $description, flags: &[$($flag),*], subcommands: &[] }
+    };
+    ($name:literal, $description:literal, [$($flag:literal),* $(,)?], [$($sub:literal => $detail:literal),* $(,)?]) => {
+        CommandSpec { name: $name, description: $description, flags: &[$($flag),*], subcommands: &[$(($sub, $detail)),*] }
+    };
+}
+
+const COMMANDS: &[CommandSpec] = &[
+    command!("connector-home", "Manage the connector home role", [], ["status" => "Read the live connector home role"]),
+    command!("agent-policy", "Manage the agent policy gate", [], ["preview" => "Preview the agent policy gate", "enable" => "Enable the agent policy gate", "disable" => "Disable the agent policy gate"]),
+    command!(
+        "import-store",
+        "Import an old store offline",
+        ["--from", "--to"]
+    ),
+    command!(
+        "issue-ticket",
+        "Issue a connection binding ticket",
+        [
             "--app",
             "--actions",
             "--credential-id",
@@ -768,52 +842,125 @@ fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
             "--risk",
             "--connection",
             "--handle-file",
-            "--dry-run",
-        ],
-        "label-add" => &["--connection", "--label", "--dry-run"],
-        "label-remove" => &["--connection", "--label"],
-        "grant-label" => &[
+            "--dry-run"
+        ]
+    ),
+    command!(
+        "label-add",
+        "Add a label to a connection",
+        ["--connection", "--label", "--dry-run"]
+    ),
+    command!(
+        "label-remove",
+        "Remove a connection label",
+        ["--connection", "--label"]
+    ),
+    command!(
+        "grant-label",
+        "Grant authority for a label",
+        [
             "--grantee",
             "--label",
             "--kind",
             "--actions",
             "--label-connections",
             "--widen",
-            "--dry-run",
-        ],
-        "grant" => &[
+            "--dry-run"
+        ]
+    ),
+    command!(
+        "grant",
+        "Mint authority for a connection",
+        [
             "--connection",
             "--actions",
             "--grantee",
             "--kind",
             "--risk",
-            "--expires-ms",
-        ],
-        "revoke-grant" => &["--grant"],
-        "widen-ceiling" => &["--connection", "--actions", "--apply"],
-        "list-grants" => &["--connection", "--all"],
-        "set-policy" => &["--connection", "--action", "--effect", "--expires-ms"],
-        "list-policies" => &["--connection", "--all"],
-        "remove-policy" => &["--policy"],
-        "review-action" => &["--connection", "--action"],
-        "repin-action" => &["--connection", "--action", "--expected-hash"],
-        "handle-grant" => &[
+            "--expires-ms"
+        ]
+    ),
+    command!("revoke-grant", "Remove a grant", ["--grant"]),
+    command!(
+        "widen-ceiling",
+        "Add actions to a connection ceiling",
+        ["--connection", "--actions", "--apply"]
+    ),
+    command!("list-grants", "List grants", ["--connection", "--all"]),
+    command!(
+        "set-policy",
+        "Create or update a policy",
+        ["--connection", "--action", "--effect", "--expires-ms"]
+    ),
+    command!("list-policies", "List policies", ["--connection", "--all"]),
+    command!("remove-policy", "Remove a policy", ["--policy"]),
+    command!(
+        "review-action",
+        "Review an action schema",
+        ["--connection", "--action"]
+    ),
+    command!(
+        "repin-action",
+        "Repin a reviewed action schema",
+        ["--connection", "--action", "--expected-hash"]
+    ),
+    command!(
+        "handle-grant",
+        "Grant authority to GitHub handles",
+        [
             "--handle",
             "--all-handles",
             "--actions",
             "--kind",
             "--carrier",
             "--effect",
-            "--apply",
-        ],
-        "handle-bind" => &["--handle", "--repositories", "--apply"],
-        "handle-unbind" => &["--handle", "--repo", "--apply"],
-        "delete-connection" => &["--connection", "--apply"],
-        "rebind-credential" => &["--connection", "--credential-id", "--apply"],
-        "set-web-search-limit" => &["--backend", "--per-caller", "--per-backend", "--apply"],
-        "set-web-search-order" | "set-web-search-allowance" => &["--clear", "--apply"],
-        "add-web-search-provider" => &["--grantee", "--instance-url", "--with-key", "--apply"],
-        "add-write-connection" => &[
+            "--apply"
+        ]
+    ),
+    command!(
+        "handle-bind",
+        "Bind repositories to a GitHub handle",
+        ["--handle", "--repositories", "--apply"]
+    ),
+    command!(
+        "handle-unbind",
+        "Unbind a repository from a GitHub handle",
+        ["--handle", "--repo", "--apply"]
+    ),
+    command!(
+        "delete-connection",
+        "Delete a connection",
+        ["--connection", "--apply"]
+    ),
+    command!(
+        "rebind-credential",
+        "Replace a connection credential",
+        ["--connection", "--credential-id", "--apply"]
+    ),
+    command!(
+        "set-web-search-limit",
+        "Set web search call limits",
+        ["--backend", "--per-caller", "--per-backend", "--apply"]
+    ),
+    command!(
+        "set-web-search-order",
+        "Set web search provider order",
+        ["--clear", "--apply"]
+    ),
+    command!(
+        "set-web-search-allowance",
+        "Set a web search provider allowance",
+        ["--clear", "--apply"]
+    ),
+    command!(
+        "add-web-search-provider",
+        "Connect a web search provider",
+        ["--grantee", "--instance-url", "--with-key", "--apply"]
+    ),
+    command!(
+        "add-write-connection",
+        "Enroll a write-capable connection",
+        [
             "--app",
             "--actions",
             "--grantee",
@@ -823,26 +970,38 @@ fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
             "--invoke-actions",
             "--resource-filters",
             "--allow",
-            "--apply",
-        ],
-        "add-poll-connection" => &[
+            "--apply"
+        ]
+    ),
+    command!(
+        "add-poll-connection",
+        "Enroll a polled connection",
+        [
             "--app",
             "--actions",
             "--connection",
             "--credential-id",
             "--consumer",
             "--consume-actions",
-            "--apply",
-        ],
-        "widen-and-grant" => &[
+            "--apply"
+        ]
+    ),
+    command!(
+        "widen-and-grant",
+        "Widen a ceiling and grant its actions",
+        [
             "--connection",
             "--actions",
             "--grantee",
             "--kind",
             "--risk",
-            "--apply",
-        ],
-        "onboard-github-bot" => &[
+            "--apply"
+        ]
+    ),
+    command!(
+        "onboard-github-bot",
+        "Import and grant a GitHub bot handle",
+        [
             "--inventory",
             "--actions",
             "--carrier",
@@ -851,16 +1010,130 @@ fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
             "--read-actions",
             "--poll-actions",
             "--shim-manifest-maps-repo",
-            "--apply",
-        ],
-        "recipients-add" | "recipients-remove" => {
-            &["--connection", "--agent", "--recipient", "--apply"]
+            "--apply"
+        ]
+    ),
+    command!(
+        "recipients-add",
+        "Add a recipient to an allowlist",
+        ["--connection", "--agent", "--recipient", "--apply"]
+    ),
+    command!(
+        "recipients-remove",
+        "Remove a recipient from an allowlist",
+        ["--connection", "--agent", "--recipient", "--apply"]
+    ),
+    command!(
+        "recipients-list",
+        "Read a recipient allowlist",
+        ["--connection", "--agent"]
+    ),
+    command!("sent-text-read", "Read an archived sent message", ["--row"]),
+    command!(
+        "sent-text-retention",
+        "Set sent message retention",
+        ["--days"]
+    ),
+];
+
+fn command_spec(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|spec| spec.name == name)
+}
+
+fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
+    command_spec(command).map(|spec| spec.flags)
+}
+
+fn option_description(flag: &str) -> &'static str {
+    match flag {
+        "--subc" => "Daemon connection file (required)",
+        "--module" => "Plexus module id (default: plexus)",
+        "--from" => "Source store path",
+        "--to" => "Destination store path",
+        "--app" => "Catalog app key",
+        "--actions" => "Comma-separated action selectors",
+        "--action" => "Action selector",
+        "--credential-id" => "Vault credential reference",
+        "--handle-file" => "Removed; use --credential-id instead",
+        "--instance-url" => "Provider instance URL",
+        "--risk" => "Authority risk ceiling",
+        "--connection" => "Connection id",
+        "--dry-run" => "Preview without applying",
+        "--label" => "Connection label",
+        "--grantee" => "Principal receiving authority",
+        "--kind" => "Authority kind",
+        "--label-connections" => "Comma-separated connection ids for the label",
+        "--widen" => "Comma-separated connection:action ceiling additions",
+        "--expires-ms" => "Expiry as epoch milliseconds",
+        "--grant" => "Grant id",
+        "--apply" => "Apply the change instead of previewing",
+        "--all" => "Include expired entries",
+        "--effect" => "Policy effect",
+        "--policy" => "Policy id",
+        "--expected-hash" => "Reviewed schema hash",
+        "--handle" => "GitHub handle id",
+        "--all-handles" => "Select every handle",
+        "--carrier" => "GitHub carrier selection",
+        "--repositories" => "Comma-separated repositories",
+        "--repo" => "Repository to unbind",
+        "--backend" => "Web search backend",
+        "--per-caller" => "Per-caller calls per minute",
+        "--per-backend" => "Per-backend calls per minute",
+        "--clear" => "Clear the configured value",
+        "--with-key" => "Use the provider's vault key",
+        "--invoke-actions" => "Comma-separated invoke actions",
+        "--resource-filters" => "Resource filters for the grant",
+        "--allow" => "Policy allowance",
+        "--consumer" => "Principal receiving consume authority",
+        "--consume-actions" => "Comma-separated consume actions",
+        "--inventory" => "GitHub handle inventory path",
+        "--read-actions" => "Comma-separated read actions",
+        "--poll-actions" => "Comma-separated poll actions",
+        "--shim-manifest-maps-repo" => "Assert that the shim manifest maps repositories",
+        "--agent" => "Agent id (omit for the module-only key)",
+        "--recipient" => "Recipient id",
+        "--row" => "Archived message row id",
+        "--days" => "Retention period in days",
+        _ => "",
+    }
+}
+
+fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
+    let child_name = child
+        .map(|(name, _)| format!(" {name}"))
+        .unwrap_or_default();
+    let positional = match spec.name {
+        "set-web-search-order" => " <name>...",
+        "set-web-search-allowance" => " <name> [count]",
+        "add-web-search-provider" => " <name>",
+        _ if !spec.subcommands.is_empty() && child.is_none() => " <subcommand>",
+        _ => "",
+    };
+    println!(
+        "usage: ck-plexus-admin {}{child_name}{positional} [options]\n\n{}",
+        spec.name,
+        child.map_or(spec.description, |(_, description)| description)
+    );
+    if child.is_none() && !spec.subcommands.is_empty() {
+        println!("\nsubcommands:");
+        for (name, description) in spec.subcommands {
+            println!("  {name:<20} {description}");
         }
-        "recipients-list" => &["--connection", "--agent"],
-        "sent-text-read" => &["--row"],
-        "sent-text-retention" => &["--days"],
-        _ => return None,
-    })
+    }
+    println!("\noptions:\n  -h, --help           Show this help");
+    let common = if spec.name == "import-store" {
+        &[][..]
+    } else {
+        COMMON_FLAGS
+    };
+    for flag in spec.flags.iter().chain(common) {
+        let value = if BARE_FLAGS.contains(flag) {
+            ""
+        } else {
+            " <value>"
+        };
+        println!("  {flag}{value:<12} {}", option_description(flag));
+    }
 }
 
 /// Parsed command line: flags with values, plus bare `--help`.
@@ -888,7 +1161,6 @@ fn repeatable_flags(command: &str) -> &'static [&'static str] {
 struct Flags {
     values: Vec<(String, String)>,
     bare: Vec<String>,
-    help: bool,
     positionals: Vec<String>,
 }
 
@@ -900,13 +1172,11 @@ impl Flags {
     fn parse_positionals(arguments: &[String], allow_positionals: bool) -> Result<Self, Failure> {
         let mut values = Vec::new();
         let mut bare = Vec::new();
-        let mut help = false;
         let mut positionals = Vec::new();
         let mut index = 0;
         while index < arguments.len() {
             let argument = &arguments[index];
             if argument == "--help" || argument == "-h" {
-                help = true;
                 index += 1;
                 continue;
             }
@@ -941,7 +1211,6 @@ impl Flags {
         Ok(Self {
             values,
             bare,
-            help,
             positionals,
         })
     }
@@ -2635,6 +2904,35 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn command_table_and_top_level_usage_list_the_same_commands() {
+        let listing = USAGE
+            .split_once("commands:\n")
+            .unwrap()
+            .1
+            .split("\n\n")
+            .next()
+            .unwrap();
+        let listed: BTreeSet<_> = listing
+            .lines()
+            .filter_map(|line| line.strip_prefix("  "))
+            .filter(|line| !line.starts_with(' '))
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        let registered: BTreeSet<_> = COMMANDS.iter().map(|spec| spec.name).collect();
+        assert_eq!(listed, registered);
+        assert_eq!(registered.len(), COMMANDS.len(), "duplicate command name");
+        for spec in COMMANDS {
+            for flag in spec.flags {
+                assert!(
+                    !option_description(flag).is_empty(),
+                    "{}: {flag}",
+                    spec.name
+                );
+            }
+        }
+    }
 
     #[test]
     fn value_flags_cannot_consume_the_following_flag() {

@@ -6,6 +6,7 @@ mod fixture_launcher;
 mod rust_sources;
 
 mod check_catalog;
+mod cli_help;
 mod connector_home_cutover;
 mod consent_requester;
 mod consumer_identity_source_scan;

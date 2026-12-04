@@ -62,7 +62,18 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // `args_os`, not `args`: `args` panics on an argument that is not UTF-8,
     // which would turn a bad command line into a crash with no usable message.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe]\n\n  -h, --help             Show this help\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--version") {
+        if args.len() != 1 {
+            std::eprintln!(
+                "ck-plexus: unexpected argument {}; see --help",
+                args[1].to_string_lossy()
+            );
+            std::process::exit(2);
+        }
         println!("{}", version_line());
         return Ok(());
     }
@@ -73,15 +84,23 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // environment or opens a store.
     if args.first().is_some_and(|arg| arg == "--manifest") {
         if args.len() != 1 {
-            std::eprintln!("usage: ck-plexus --manifest");
+            std::eprintln!(
+                "ck-plexus: unexpected argument {}; see --help",
+                args[1].to_string_lossy()
+            );
             std::process::exit(2);
         }
         println!("{}", printed_manifest());
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--check-catalog") {
-        if args.len() != 2 {
-            std::eprintln!("usage: ck-plexus --check-catalog <dir>");
+        if args.len() != 2 || args[1].to_string_lossy().starts_with('-') {
+            let detail = args
+                .get(2)
+                .or_else(|| args.get(1))
+                .map(|arg| format!(" (got {})", arg.to_string_lossy()))
+                .unwrap_or_default();
+            std::eprintln!("ck-plexus: --check-catalog requires one directory{detail}; see --help");
             std::process::exit(2);
         }
         std::process::exit(check_catalog(Path::new(&args[1])));
@@ -91,7 +110,10 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // before the logger and module config read any supervisor environment.
     if args.first().is_some_and(|arg| arg == "--smoke-probe") {
         if args.len() != 1 {
-            std::eprintln!("usage: ck-plexus --smoke-probe");
+            std::eprintln!(
+                "ck-plexus: unexpected argument {}; see --help",
+                args[1].to_string_lossy()
+            );
             std::process::exit(2);
         }
         // Inside `blocking_section`, like the scheduler's real probe runs: the
@@ -108,12 +130,12 @@ pub async fn run_entry() -> Result<(), ModuleError> {
             }
         }
     }
-    if args
-        .first()
-        .is_some_and(|arg| arg == "--help" || arg == "-h")
-    {
-        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe]\n\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
-        return Ok(());
+    if let Some(argument) = args.first() {
+        std::eprintln!(
+            "ck-plexus: unknown option {}; see --help",
+            argument.to_string_lossy()
+        );
+        std::process::exit(2);
     }
     // Only the executable owns the subscriber; library hosts install their own.
     let _logger = crate::bus::init_logger_from_env()
