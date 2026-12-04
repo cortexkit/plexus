@@ -144,7 +144,13 @@ pub fn run_fixture_with_options(
         }
     };
 
-    let (store_path, store) = open_store()?;
+    // Built-in stubs do not reopen the store after a run. Keep the same
+    // schema and transactions without flushing a disposable store to disk.
+    let in_memory = !live && stub_server.is_some();
+    // The fault-injection hook edits the database from a separate connection.
+    #[cfg(test)]
+    let in_memory = in_memory && options.before_store_operation.is_none();
+    let (store_path, store) = open_store(in_memory)?;
     let store = Arc::new(store);
 
     // Choose the credential source and the reference that ticket redemption
@@ -217,7 +223,7 @@ pub fn run_fixture_with_options(
         manifest: &ingested.manifest,
         store: &store,
         #[cfg(test)]
-        store_path: &store_path,
+        store_path: store_path.as_ref(),
         engine: &engine,
         reconciler: &reconciler,
         credentials: &credentials,
@@ -274,7 +280,7 @@ struct RunContext<'a> {
     manifest: &'a AppManifest,
     store: &'a Arc<PlexusStore>,
     #[cfg(test)]
-    store_path: &'a Scratch,
+    store_path: Option<&'a Scratch>,
     engine: &'a GovernanceEngine<dyn CredentialSource, dyn Transport>,
     reconciler: &'a CatalogReconciler,
     credentials: &'a Arc<dyn CredentialSource>,
@@ -366,7 +372,10 @@ fn step_connect(ctx: &mut RunContext<'_>) -> Result<(), String> {
         }
         #[cfg(test)]
         if let Some(hook) = options.before_store_operation {
-            hook("seed catalog", store_path);
+            hook(
+                "seed catalog",
+                store_path.expect("fault injection uses a disk store"),
+            );
         }
         store
             .seed_catalog_from_manifest(principal, &connection_id, app_key)
@@ -914,7 +923,10 @@ fn step_denied_calls(ctx: &mut RunContext<'_>) -> Result<(), String> {
         if quarantine_target != fixture.read_action {
             #[cfg(test)]
             if let Some(hook) = options.before_store_operation {
-                hook("grant quarantine action", store_path);
+                hook(
+                    "grant quarantine action",
+                    store_path.expect("fault injection uses a disk store"),
+                );
             }
             store
                 .insert_grant(&GrantInput {
@@ -1025,7 +1037,10 @@ fn step_stale_authorization_abort(ctx: &mut RunContext<'_>) -> Result<(), String
         if read_row.status != "active" {
             #[cfg(test)]
             if let Some(hook) = options.before_store_operation {
-                hook("reactivate read action", store_path);
+                hook(
+                    "reactivate read action",
+                    store_path.expect("fault injection uses a disk store"),
+                );
             }
             reactivate_action(store.as_ref(), principal, &connection_id, read_row)?;
         }
@@ -1097,7 +1112,10 @@ fn step_revoke(ctx: &mut RunContext<'_>) -> Result<(), String> {
         if let Some(row) = actions.iter().find(|row| row.name == action) {
             #[cfg(test)]
             if let Some(hook) = options.before_store_operation {
-                hook("reactivate read action", store_path);
+                hook(
+                    "reactivate read action",
+                    store_path.expect("fault injection uses a disk store"),
+                );
             }
             reactivate_action(store.as_ref(), principal, &connection_id, row)?;
         }
@@ -1458,10 +1476,17 @@ fn grant_defaults(
     Ok(())
 }
 
-fn open_store() -> Result<(Scratch, PlexusStore), String> {
-    let path = Scratch::database().map_err(|error| format!("create store directory: {error}"))?;
-    let descriptor =
-        plexus_core::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
+fn open_store(in_memory: bool) -> Result<(Option<Scratch>, PlexusStore), String> {
+    let path = if in_memory {
+        None
+    } else {
+        Some(Scratch::database().map_err(|error| format!("create store directory: {error}"))?)
+    };
+    let location = match &path {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => ":memory:".to_owned(),
+    };
+    let descriptor = plexus_core::storage::plexus_store_descriptor(location);
     let store = PlexusStore::open(&descriptor).map_err(|error| format!("open store: {error}"))?;
     Ok((path, store))
 }
@@ -1604,7 +1629,7 @@ fn finalize(
     mut evidence: RunEvidence,
     // The store and its engine/reconciler owners have closed before this
     // directory is removed, including their SQLite write-ahead logs.
-    _store_path: Scratch,
+    _store_path: Option<Scratch>,
     _stub_server: Option<StubServerHandle>,
 ) -> Result<RunEvidence, String> {
     evidence.finish();

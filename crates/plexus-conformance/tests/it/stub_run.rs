@@ -1,24 +1,29 @@
 //! CI gate: every registered stub-target fixture must complete every conformance
 //! checklist step green.
 
-use plexus_conformance::{run_fixture, run_fixture_with_options, ConnectorFixture, RunOptions};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use plexus_conformance::{
+    run_fixture, run_fixture_with_options, ConnectorFixture, RunEvidence, RunOptions,
+    StubMcpServer, TransportTarget,
+};
 use plexus_core::test_scratch::Scratch;
 
-fn evidence_for(name: &str) -> &'static plexus_conformance::RunEvidence {
-    static RUNS: std::sync::OnceLock<
-        std::collections::BTreeMap<String, plexus_conformance::RunEvidence>,
-    > = std::sync::OnceLock::new();
-    &RUNS.get_or_init(|| {
+fn evidence_for(name: &str) -> &'static RunEvidence {
+    // Share evidence for the same fixture without making a test wait for
+    // fixtures it doesn't check.
+    static RUNS: OnceLock<BTreeMap<&'static str, OnceLock<RunEvidence>>> = OnceLock::new();
+    let runs = RUNS.get_or_init(|| {
         ConnectorFixture::known_names()
             .iter()
-            .map(|name| {
-                let fixture = ConnectorFixture::by_name(name).expect("registered fixture");
-                let evidence =
-                    run_fixture(&fixture).unwrap_or_else(|error| panic!("fixture {name}: {error}"));
-                ((*name).to_owned(), evidence)
-            })
+            .map(|&name| (name, OnceLock::new()))
             .collect()
-    })[name]
+    });
+    runs[name].get_or_init(|| {
+        let fixture = ConnectorFixture::by_name(name).expect("registered fixture");
+        run_fixture(&fixture).unwrap_or_else(|error| panic!("fixture {name}: {error}"))
+    })
 }
 
 #[test]
@@ -74,10 +79,13 @@ fn all_registered_fixtures_run_end_to_end_green() {
 fn schema_out_writes_the_observed_tool_schemas() {
     let fixture = ConnectorFixture::stub();
     let path = Scratch::file("schema-out", "schema.json");
+    // An explicit endpoint keeps an end-to-end loopback run on the disk store.
+    let server = StubMcpServer::start(fixture.stub_tools()).expect("start MCP stub server");
 
     let evidence = run_fixture_with_options(
         &fixture,
         RunOptions {
+            transport_override: Some(TransportTarget::Endpoint(server.endpoint().into())),
             schema_out: Some(path.to_path_buf()),
             ..RunOptions::default()
         },
@@ -126,19 +134,30 @@ fn schema_out_writes_the_observed_tool_schemas() {
 fn no_schema_file_is_written_without_the_flag() {
     let dir = Scratch::file("no-schema-output", "unused");
     let directory = dir.parent().unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_plexus-conformance"));
+    command
+        .current_dir(directory)
+        .args(["run", "--fixture", "stub"]);
+    // A built-in stub should not create a durable scratch store. Make the
+    // fallback to disk fail outright rather than testing a wall-clock budget.
+    #[cfg(unix)]
+    let unusable_tmpdir = {
+        let path = Scratch::file("offline-stub-no-temp", "not-a-directory");
+        std::fs::write(&path, b"not a directory").unwrap();
+        command.env("TMPDIR", path.to_path_buf());
+        path
+    };
     let output = super::bounded::child_output(
-        std::process::Command::new(env!("CARGO_BIN_EXE_plexus-conformance"))
-            .current_dir(directory)
-            .args(["run", "--fixture", "stub"]),
+        &mut command,
         std::time::Duration::from_secs(30),
         "relocated CLI",
     )
     .expect("run relocated CLI");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    #[cfg(unix)]
+    drop(unusable_tmpdir);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("fixture=stub overall=PASS"), "{stderr}");
     assert!(
         output.stdout.is_empty(),
         "evidence must not default to stdout"
@@ -152,13 +171,19 @@ fn no_schema_file_is_written_without_the_flag() {
 
 #[cfg(unix)]
 #[test]
-fn an_unusable_temp_directory_is_a_reported_error_not_a_panic() {
+fn an_unusable_temp_directory_is_a_reported_error_for_explicit_endpoints() {
     let path = Scratch::file("unusable-temp-directory", "not-a-directory");
     std::fs::write(&path, b"not a directory").unwrap();
     let output = super::bounded::child_output(
         std::process::Command::new(env!("CARGO_BIN_EXE_plexus-conformance"))
             .env("TMPDIR", path.to_path_buf())
-            .args(["run", "--fixture", "stub"]),
+            .args([
+                "run",
+                "--fixture",
+                "stub",
+                "--endpoint",
+                "http://127.0.0.1:1",
+            ]),
         std::time::Duration::from_secs(30),
         "unusable scratch root",
     )
