@@ -305,6 +305,113 @@ fn rules_release_2026_12_3_serves_the_pull_request_file_list() {
     }
 }
 
+/// Rules release 2026.12.4 (revision 7) adds the Actions cache list that
+/// `gh cache list` pages through, the cache usage total, issue events and pull
+/// request commits, and opens the issue comment list's query so `gh api
+/// --paginate`'s first page (sent with no `page`) matches. Each must load and
+/// match its own kind, so these reads stop using the broad installation key,
+/// while plexus's own comment pre-read shape and the earlier reads keep
+/// their matches.
+#[test]
+fn rules_release_2026_12_4_serves_the_cache_issue_and_commit_reads() {
+    let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.4.json");
+    let sha256 = "c991bf642ae9751ccbfef499d6d4fee7fc9931cb28565308d5228b2151f22c21";
+    assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.4","sha256":sha256});
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules;
+    let result = checked(&document);
+    for kind in [
+        "github.actions.caches.list",
+        "github.actions.cache.usage",
+        "github.issue_events.list",
+        "github.pull_request.commits",
+        "github.issue_comments.list",
+    ] {
+        assert!(result.serves_kind(kind), "{kind} {:?}", result.unserved);
+    }
+    assert_eq!(
+        result.unserved,
+        vec![Unserved {
+            name: "node_repository".into(),
+            reason: "policy_kind_not_catalogued"
+        }]
+    );
+    let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+    for (path, query, expected) in [
+        (
+            "actions/caches",
+            json!({"per_page":"100","page":"81"}),
+            "github.actions.caches.list",
+        ),
+        (
+            "actions/caches",
+            json!({"key":"cargo-","ref":"refs/heads/main","sort":"size_in_bytes","direction":"desc"}),
+            "github.actions.caches.list",
+        ),
+        ("actions/caches", json!({}), "github.actions.caches.list"),
+        (
+            "actions/cache/usage",
+            json!({}),
+            "github.actions.cache.usage",
+        ),
+        // Neither cache kind lists its query, which leaves the query open.
+        (
+            "actions/cache/usage",
+            json!({"page":"2"}),
+            "github.actions.cache.usage",
+        ),
+        ("pulls/42/files", json!({}), "github.pull_request.files"),
+        (
+            "issues/949/comments",
+            json!({}),
+            "github.issue_comments.list",
+        ),
+        (
+            "issues/949/comments",
+            json!({"per_page":"100","page":"3"}),
+            "github.issue_comments.list",
+        ),
+        ("issues/949/events", json!({}), "github.issue_events.list"),
+        (
+            "issues/949/events",
+            json!({"page":"2"}),
+            "github.issue_events.list",
+        ),
+        (
+            "pulls/949/commits",
+            json!({}),
+            "github.pull_request.commits",
+        ),
+        ("pulls/949", json!({}), "github.pull_request.get"),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::Unique(expected),
+            "{path} {query}"
+        );
+    }
+    for (path, query) in [
+        ("actions/caches/123", json!({})),
+        ("actions/cache/usage-policy", json!({})),
+        ("issues/949/events", json!({"state":"open"})),
+        ("pulls/949/commits", json!({"sha":"abc"})),
+        (
+            "issues/949/comments",
+            json!({"since":"2026-12-01T00:00:00Z"}),
+        ),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::None,
+            "{path} {query}"
+        );
+    }
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();
