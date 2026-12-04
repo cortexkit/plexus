@@ -389,9 +389,17 @@ add-poll-connection --app <key> --actions a,b [--connection <id>]
     Preview, discovery, failure and rerun rules are add-write-connection's.
 
 label-add --connection <id> --label <label> [--dry-run]
+    Adds a label to a connection. Modules holding grants on that label gain
+    access to it, so this asks for one operator confirmation and names them.
+
 label-remove --connection <id> --label <label>
+    Removes a label at once, without confirmation, like every narrowing.
+
 grant-label --grantee <module> --label <label> --kind <invoke|poll|events_consume>
   --actions a,b,c [--label-connections c1,c2] [--widen c:action,...] [--dry-run]
+    Grants a module the named actions on every connection carrying the label,
+    optionally labelling connections and widening ceilings in the same
+    transaction, with one operator confirmation.
 
 widen-and-grant --connection <id> --actions a,b --grantee <principal>...
                 [--kind invoke|poll|events_consume] [--risk ...] [--apply]
