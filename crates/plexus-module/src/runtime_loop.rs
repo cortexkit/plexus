@@ -63,7 +63,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // which would turn a bad command line into a crash with no usable message.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe]\n\n  -h, --help             Show this help\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
+        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--version") {
@@ -130,7 +130,11 @@ pub async fn run_entry() -> Result<(), ModuleError> {
             }
         }
     }
-    if let Some(argument) = args.first() {
+    // The supervisor starts the module with its connection file, as `--subc
+    // <file>` or `--subc=<file>`. That is the only form a real start takes, so
+    // anything else is refused by name here, before the logger and module config
+    // read any supervisor environment.
+    if let Some(argument) = unexpected_launch_argument(&args) {
         std::eprintln!(
             "ck-plexus: unknown option {}; see --help",
             argument.to_string_lossy()
@@ -576,6 +580,34 @@ where
     }
 }
 
+/// The first argument that isn't part of the supervisor's launch form
+/// (`--subc <file>` or `--subc=<file>`, once), if any.
+fn unexpected_launch_argument(args: &[OsString]) -> Option<&OsString> {
+    match args {
+        [] => None,
+        // A bare `--subc` is left to the connection-file parser, which says
+        // it needs a value.
+        [flag] if flag == "--subc" => None,
+        [flag, _] if flag == "--subc" => None,
+        [flag]
+            if flag
+                .to_str()
+                .is_some_and(|value| value.starts_with("--subc=")) =>
+        {
+            None
+        }
+        [flag, _, extra, ..] if flag == "--subc" => Some(extra),
+        [flag, extra, ..]
+            if flag
+                .to_str()
+                .is_some_and(|value| value.starts_with("--subc=")) =>
+        {
+            Some(extra)
+        }
+        [first, ..] => Some(first),
+    }
+}
+
 fn parse_subc_arg(args: impl IntoIterator<Item = OsString>) -> Result<PathBuf, ModuleError> {
     let mut args = args.into_iter();
     while let Some(argument) = args.next() {
@@ -598,4 +630,48 @@ fn parse_subc_arg(args: impl IntoIterator<Item = OsString>) -> Result<PathBuf, M
     Err(ModuleError::Message(
         "--subc <connection-file> is required".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod launch_argument_tests {
+    use super::unexpected_launch_argument;
+    use std::ffi::OsString;
+
+    fn args(values: &[&str]) -> Vec<OsString> {
+        values.iter().map(OsString::from).collect()
+    }
+
+    /// The supervisor's launch forms must start the module; the help fix once
+    /// refused `--subc <file>` and every daemon-started plexus exited at once.
+    #[test]
+    fn supervisor_launch_forms_are_accepted() {
+        for launch in [
+            &[][..],
+            &["--subc", "/run/subc-connection.json"][..],
+            &["--subc=/run/subc-connection.json"][..],
+            &["--subc"][..],
+        ] {
+            assert_eq!(
+                unexpected_launch_argument(&args(launch)),
+                None,
+                "{launch:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn anything_else_is_named() {
+        for (launch, named) in [
+            (&["--bogus"][..], "--bogus"),
+            (&["--subc", "/f", "--bogus"][..], "--bogus"),
+            (&["--subc=/f", "extra"][..], "extra"),
+            (&["/f"][..], "/f"),
+        ] {
+            assert_eq!(
+                unexpected_launch_argument(&args(launch)).map(|a| a.to_string_lossy().into_owned()),
+                Some(named.to_string()),
+                "{launch:?}"
+            );
+        }
+    }
 }
