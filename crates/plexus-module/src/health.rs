@@ -242,7 +242,7 @@ pub struct HealthState {
     outbox_drain_stopped: AtomicBool,
     /// Outbox rows the drain found it can never publish and now skips.
     outbox_unpublishable: AtomicU64,
-    bus_outage_since: std::sync::Mutex<Option<tokio::time::Instant>>,
+    bus: std::sync::Mutex<BusHealth>,
     /// Origin for the monotonic half of the sample above. Never used as a wall
     /// clock: it deliberately does not count suspended time. Verdict stamps use
     /// the same elapsed clock, anchored numerically at `started_at_ms` so tests
@@ -266,6 +266,14 @@ pub struct HealthState {
     poller_credential_repair: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+enum BusHealth {
+    #[default]
+    NoOutage,
+    NotSetUp,
+    UnreachableSince(tokio::time::Instant),
+}
+
 impl HealthState {
     pub fn record_publish_error(&self, error: impl Into<String>) {
         *self.publish_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(error.into());
@@ -281,17 +289,19 @@ impl HealthState {
     }
 
     pub(crate) fn note_bus_connect_failed(&self) {
-        self.bus_outage_since
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_or_insert_with(tokio::time::Instant::now);
+        let mut bus = self.bus.lock().unwrap_or_else(|p| p.into_inner());
+        if !matches!(*bus, BusHealth::UnreachableSince(_)) {
+            *bus = BusHealth::UnreachableSince(tokio::time::Instant::now());
+        }
+    }
+
+    pub(crate) fn note_bus_not_set_up(&self) {
+        // Time spent with no configured hub is not part of a hub outage.
+        *self.bus.lock().unwrap_or_else(|p| p.into_inner()) = BusHealth::NotSetUp;
     }
 
     pub(crate) fn note_bus_connected(&self) {
-        *self
-            .bus_outage_since
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = None;
+        *self.bus.lock().unwrap_or_else(|p| p.into_inner()) = BusHealth::NoOutage;
     }
 
     pub fn new() -> Self {
@@ -307,7 +317,7 @@ impl HealthState {
             web_search: std::sync::Mutex::new(None),
             publish_error: std::sync::Mutex::new(None),
             probe_failures: std::sync::Mutex::default(),
-            bus_outage_since: std::sync::Mutex::new(None),
+            bus: std::sync::Mutex::default(),
             started_at_ms: now,
             last_heartbeat_ms: AtomicU64::new(now),
             scheduler_alive: AtomicBool::new(true),
@@ -785,17 +795,14 @@ impl HealthState {
         if self.last_publish_error().is_some() {
             failures.push("event notice publishing is failing; see lastPublishError".into());
         }
-        let bus_outage_secs = self
-            .bus_outage_since
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .map(|since| since.elapsed().as_secs());
-        if let Some(seconds) =
-            bus_outage_secs.filter(|seconds| *seconds >= BUS_UNREACHABLE_AFTER_SECS)
-        {
-            failures.push(format!(
-                "bus_unreachable: the shared outbox, route fact, and wake reader connection has been unreachable for {seconds} s"
-            ));
+        let bus = *self.bus.lock().unwrap_or_else(|p| p.into_inner());
+        if let BusHealth::UnreachableSince(since) = bus {
+            let seconds = since.elapsed().as_secs();
+            if seconds >= BUS_UNREACHABLE_AFTER_SECS {
+                failures.push(format!(
+                    "bus_unreachable: the shared outbox, route fact, and wake reader connection has been unreachable for {seconds} s"
+                ));
+            }
         }
         if outbox_unpublishable > 0 {
             failures.push(format!(
@@ -867,11 +874,8 @@ impl HealthState {
         } else {
             (Value::Null, Value::Null)
         };
-        ModuleControlResponse::HealthCheck {
-            status,
-            detail,
-            summary: None,
-            metrics: Some(json!({
+        let metrics = {
+            let mut metrics = json!({
                 "githubPolling": self.relay.polling_status(),
                 "agentPolicy": self.agent_policy.lock().unwrap_or_else(|p| p.into_inner()).status(),
                 "githubAppsRelay": self.relay.apps_state(),
@@ -935,7 +939,17 @@ impl HealthState {
                 // Embedded source identity and dependency-lock digest identify the build.
                 "buildCommit": env!("PLEXUS_BUILD_COMMIT"),
                 "lockDigest": env!("PLEXUS_LOCK_DIGEST"),
-            })),
+            });
+            if matches!(bus, BusHealth::NotSetUp) {
+                metrics["bus"] = json!("not_set_up");
+            }
+            metrics
+        };
+        ModuleControlResponse::HealthCheck {
+            status,
+            detail,
+            summary: None,
+            metrics: Some(metrics),
         }
     }
 }

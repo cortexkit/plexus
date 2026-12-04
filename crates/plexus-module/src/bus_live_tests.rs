@@ -636,7 +636,7 @@ impl SessionFactory for TrackedSessions {
     fn needs_idle_session(&self) -> bool {
         true
     }
-    async fn open(&self) -> Result<BusSession, String> {
+    async fn open(&self) -> Result<BusSession, BusConnectError> {
         let session = build_session(self.path.clone()).await?;
         *self.client.lock().unwrap() = session.client.as_ref().map(Arc::downgrade);
         Ok(session)

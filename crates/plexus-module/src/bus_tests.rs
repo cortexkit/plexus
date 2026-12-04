@@ -748,7 +748,7 @@ struct FixtureSessions {
 }
 #[async_trait]
 impl SessionFactory for FixtureSessions {
-    async fn open(&self) -> Result<BusSession, String> {
+    async fn open(&self) -> Result<BusSession, BusConnectError> {
         if self.flip_at_setup {
             self.claim
                 .0
@@ -831,7 +831,7 @@ async fn task_stop_cancels_connection_setup() {
     struct Pending(Arc<tokio::sync::Notify>);
     #[async_trait]
     impl SessionFactory for Pending {
-        async fn open(&self) -> Result<BusSession, String> {
+        async fn open(&self) -> Result<BusSession, BusConnectError> {
             self.0.notify_one();
             std::future::pending().await
         }
@@ -911,7 +911,7 @@ async fn idle_fallback_waits_thirty_seconds_and_wakes_do_not_defeat_backoff() {
 }
 #[async_trait]
 impl SessionFactory for CountingSessions {
-    async fn open(&self) -> Result<BusSession, String> {
+    async fn open(&self) -> Result<BusSession, BusConnectError> {
         Ok(BusSession {
             wakes: None,
             client: None,
@@ -940,7 +940,7 @@ async fn idle_reader_setup_failure_keeps_publisher_healthy() {
         fn needs_idle_session(&self) -> bool {
             true
         }
-        async fn open(&self) -> Result<BusSession, String> {
+        async fn open(&self) -> Result<BusSession, BusConnectError> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Err("nats_connect_failed".into())
         }
@@ -966,32 +966,58 @@ async fn idle_reader_setup_failure_keeps_publisher_healthy() {
     task.await.unwrap();
 }
 
+struct OutageSessions {
+    reason: HubUnavailableReason,
+    ready: std::sync::atomic::AtomicBool,
+    attempts: mpsc::UnboundedSender<(tokio::time::Instant, bool)>,
+}
+
+impl OutageSessions {
+    fn new(
+        reason: HubUnavailableReason,
+    ) -> (
+        Arc<Self>,
+        mpsc::UnboundedReceiver<(tokio::time::Instant, bool)>,
+    ) {
+        let (attempts, results) = mpsc::unbounded_channel();
+        let factory = Arc::new(Self {
+            reason,
+            ready: std::sync::atomic::AtomicBool::new(false),
+            attempts,
+        });
+        (factory, results)
+    }
+}
+
+#[async_trait]
+impl SessionFactory for OutageSessions {
+    fn needs_idle_session(&self) -> bool {
+        true
+    }
+    async fn open(&self) -> Result<BusSession, BusConnectError> {
+        let ready = self.ready.load(std::sync::atomic::Ordering::SeqCst);
+        self.attempts
+            .send((tokio::time::Instant::now(), ready))
+            .unwrap();
+        if !ready {
+            return Err(BusConnectError::Client(BusClientError::HubUnavailable(
+                self.reason,
+            )));
+        }
+        Ok(BusSession {
+            wakes: None,
+            client: None,
+            account: AccountNames::derive("box_test").unwrap(),
+            publisher: Box::new(MockPublisher::default()),
+            _transport: None,
+        })
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use subc_protocol::session::HealthStatus;
-
-    struct OutageSessions {
-        ready: AtomicBool,
-        attempts: mpsc::UnboundedSender<bool>,
-    }
-    #[async_trait]
-    impl SessionFactory for OutageSessions {
-        async fn open(&self) -> Result<BusSession, String> {
-            let ready = self.ready.load(Ordering::SeqCst);
-            self.attempts.send(ready).unwrap();
-            if !ready {
-                return Err("nats_connect_failed".into());
-            }
-            Ok(BusSession {
-                wakes: None,
-                client: None,
-                account: AccountNames::derive("box_test").unwrap(),
-                publisher: Box::new(MockPublisher::default()),
-                _transport: None,
-            })
-        }
-    }
 
     let (_scratch, store) = test_store("demand-health-boundary");
     let sub = seed_connection_and_subscription(&store, "conn-1");
@@ -1007,11 +1033,7 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
         runtime: crate::runtime_for_test(store.clone()),
         health: Arc::new(crate::health::HealthState::new()),
     });
-    let (attempts, mut results) = mpsc::unbounded_channel();
-    let factory = Arc::new(OutageSessions {
-        ready: AtomicBool::new(false),
-        attempts,
-    });
+    let (factory, mut results) = OutageSessions::new(HubUnavailableReason::Unreachable);
     let (shutdown, stop) = mpsc::channel(1);
     let task = spawn_outbox_drain(state.clone(), stop, factory.clone());
     let check = || {
@@ -1026,7 +1048,8 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
     assert_eq!(
         tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
             .await
-            .expect("initial connection attempt"),
+            .expect("initial connection attempt")
+            .map(|(_, ready)| ready),
         Some(false)
     );
     tokio::time::advance(Duration::from_secs(59)).await;
@@ -1049,6 +1072,7 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
         .await
         .expect("drain attempted to reconnect")
         .expect("drain task is still running")
+        .1
     {}
     assert_eq!(check(), (HealthStatus::Ok, None));
     drop(shutdown);
@@ -1056,6 +1080,88 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
         .await
         .expect("drain stopped")
         .unwrap();
+}
+
+fn bus_health(
+    state: &ModuleState,
+) -> (subc_protocol::session::HealthStatus, Option<String>, Value) {
+    let subc_protocol::session::ModuleControlResponse::HealthCheck {
+        status,
+        detail,
+        summary,
+        metrics,
+    } = current_health(state)
+    else {
+        panic!("expected a health report");
+    };
+    assert!(summary.is_none());
+    (status, detail, metrics.unwrap())
+}
+
+async fn next_open_attempt(
+    results: &mut mpsc::UnboundedReceiver<(tokio::time::Instant, bool)>,
+) -> (tokio::time::Instant, bool) {
+    tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+        .await
+        .expect("drain attempted to connect")
+        .expect("drain task is still running")
+}
+
+#[tokio::test(start_paused = true)]
+async fn bus_not_set_up_stays_healthy_past_sixty_seconds_and_retries() {
+    use subc_protocol::session::HealthStatus;
+
+    let (_scratch, store) = test_store("bus-no-hub-health");
+    let state = Arc::new(ModuleState {
+        runtime: crate::runtime_for_test(store),
+        health: Arc::new(HealthState::new()),
+    });
+    let (factory, mut results) = OutageSessions::new(HubUnavailableReason::NotSetUp);
+    let (shutdown, stop) = mpsc::channel(1);
+    let task = spawn_outbox_drain(state.clone(), stop, factory);
+
+    let (first, ready) = next_open_attempt(&mut results).await;
+    assert!(!ready);
+    let (second, ready) = next_open_attempt(&mut results).await;
+    assert!(!ready);
+    assert_eq!(
+        (second - first).as_secs(),
+        2,
+        "use the usual first retry delay"
+    );
+    tokio::time::advance(Duration::from_secs(61)).await;
+
+    let (status, detail, metrics) = bus_health(&state);
+    assert_eq!((status, detail), (HealthStatus::Ok, None));
+    assert_eq!(metrics["bus"], "not_set_up");
+    drop(shutdown);
+    task.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn bus_setup_after_start_connects_and_clears_the_metric() {
+    use std::sync::atomic::Ordering;
+    use subc_protocol::session::HealthStatus;
+
+    let (_scratch, store) = test_store("bus-hub-added");
+    let state = Arc::new(ModuleState {
+        runtime: crate::runtime_for_test(store),
+        health: Arc::new(HealthState::new()),
+    });
+    let (factory, mut results) = OutageSessions::new(HubUnavailableReason::NotSetUp);
+    let (shutdown, stop) = mpsc::channel(1);
+    let task = spawn_outbox_drain(state.clone(), stop, factory.clone());
+
+    assert!(!next_open_attempt(&mut results).await.1);
+    assert_eq!(bus_health(&state).2["bus"], "not_set_up");
+    factory.ready.store(true, Ordering::SeqCst);
+    assert!(next_open_attempt(&mut results).await.1);
+
+    let (status, detail, metrics) = bus_health(&state);
+    assert_eq!((status, detail), (HealthStatus::Ok, None));
+    assert!(metrics.get("bus").is_none());
+    drop(shutdown);
+    task.await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -1300,7 +1406,7 @@ async fn task_stop_cancels_real_ack_wait_and_leaves_marker_pending() {
     }
     #[async_trait]
     impl SessionFactory for RealFixture {
-        async fn open(&self) -> Result<BusSession, String> {
+        async fn open(&self) -> Result<BusSession, BusConnectError> {
             let transport = SessionRuntime(Some(
                 tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(1)

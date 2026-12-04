@@ -14,7 +14,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use cortexkit_bus_client::{BusClient, BusClientOptions};
+use cortexkit_bus_client::{
+    BusClient, BusClientOptions, Error as BusClientError, HubUnavailableReason,
+};
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_nats::{NatsConnection, NatsConnectionState};
 use cortexkit_bus_trait::{BusError, ContentDigest, Headers, PublishReceipt, Stream};
@@ -645,7 +647,28 @@ pub(crate) trait SessionFactory: Send + Sync {
     fn needs_idle_session(&self) -> bool {
         false
     }
-    async fn open(&self) -> Result<BusSession, String>;
+    async fn open(&self) -> Result<BusSession, BusConnectError>;
+}
+
+#[derive(Debug)]
+pub(crate) enum BusConnectError {
+    Client(BusClientError),
+    Other(String),
+}
+
+impl From<&str> for BusConnectError {
+    fn from(code: &str) -> Self {
+        Self::Other(code.into())
+    }
+}
+
+impl BusConnectError {
+    fn log_code(&self) -> &str {
+        match self {
+            Self::Client(_) => "ckbus_connect_failed",
+            Self::Other(code) => code,
+        }
+    }
 }
 
 struct ProductionSessions {
@@ -655,7 +678,7 @@ pub(crate) fn session_factory(path: Option<PathBuf>) -> Arc<dyn SessionFactory> 
     Arc::new(ProductionSessions { path })
 }
 
-async fn build_session(path: PathBuf) -> Result<BusSession, String> {
+async fn build_session(path: PathBuf) -> Result<BusSession, BusConnectError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .on_thread_start(plexus_core::thread_protection::protect_runtime_thread)
@@ -685,7 +708,7 @@ async fn build_session(path: PathBuf) -> Result<BusSession, String> {
             BusClient::connect(consumer, options)
                 .await
                 .map(Arc::new)
-                .map_err(|_| "ckbus_connect_failed")
+                .map_err(BusConnectError::Client)
         })
         .await
         .map_err(|_| "bus_connect_join_failed")??;
@@ -704,7 +727,7 @@ impl SessionFactory for ProductionSessions {
     fn needs_idle_session(&self) -> bool {
         true
     }
-    async fn open(&self) -> Result<BusSession, String> {
+    async fn open(&self) -> Result<BusSession, BusConnectError> {
         let path = self.path.as_ref().ok_or("ckbus_connection_file_absent")?;
         build_session(path.clone()).await
     }
@@ -811,7 +834,7 @@ async fn watch_bus_connection(
 }
 
 enum OutboxPassError {
-    Connect(String),
+    Connect(BusConnectError),
     Work(String),
 }
 
@@ -837,6 +860,7 @@ pub(crate) fn spawn_outbox_drain(
         let mut delay = Duration::ZERO;
         let mut failures = 0u32;
         let mut connect_failure_logged = false;
+        let mut no_setup_logged = false;
         let mut claim = state.runtime.connector_home.decisions();
         loop {
             tokio::select! {
@@ -942,10 +966,20 @@ pub(crate) fn spawn_outbox_drain(
                 }
                 Err(error) => {
                     let error = match error {
+                        OutboxPassError::Connect(BusConnectError::Client(
+                            BusClientError::HubUnavailable(HubUnavailableReason::NotSetUp),
+                        )) => {
+                            state.health.note_bus_not_set_up();
+                            if !no_setup_logged {
+                                plexus_core::diag!(info bus: "no hub configured; will retry the shared bus session");
+                                no_setup_logged = true;
+                            }
+                            None
+                        }
                         OutboxPassError::Connect(error) => {
                             state.health.note_bus_connect_failed();
                             if !connect_failure_logged {
-                                plexus_core::diag!(info bus: "shared bus session unavailable ({error}); timers remain active");
+                                plexus_core::diag!(info bus: "shared bus session unavailable ({}); timers remain active", error.log_code());
                                 connect_failure_logged = true;
                             }
                             None
@@ -983,7 +1017,7 @@ fn classify_pass_error(client: Option<&BusClient>, error: String) -> OutboxPassE
             NatsConnectionState::Disconnected | NatsConnectionState::Closed
         ) || client.connection_changes().has_changed().is_err()
     }) {
-        OutboxPassError::Connect(error)
+        OutboxPassError::Connect(BusConnectError::Other(error))
     } else {
         OutboxPassError::Work(error)
     }
