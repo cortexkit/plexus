@@ -835,7 +835,12 @@ async fn events_get_store_failure_is_retryable() {
     let (key, _) = seed_test_events(&path, &store);
     rusqlite::Connection::open(&path)
         .unwrap()
-        .execute_batch("ALTER TABLE grants RENAME TO unavailable_grants")
+        // Grant reads go through the `call_grants` view. A modern RENAME would
+        // rewrite the view to follow the table, so keep the old rename rule and
+        // leave the view pointing at a missing table, making the read fail.
+        .execute_batch(
+            "PRAGMA legacy_alter_table=ON; ALTER TABLE grants RENAME TO unavailable_grants",
+        )
         .unwrap();
     let state = Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),

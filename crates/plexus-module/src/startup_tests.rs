@@ -44,7 +44,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "d97b96260ff86817aff1be45618493eae2164b7f62bbe933759973f90b00484b",
+        // Moved when the manifest gained the connection-label operator
+        // operations (label add, label remove, grant on a label).
+        "9552c8db9c56945e41d51f0390edc56e3d0a38753fc0c4679f5833ddd6b72841",
         "registration HELLO bytes outside build provenance changed"
     );
 }
