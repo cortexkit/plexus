@@ -106,6 +106,7 @@ struct RoleAnswer {
     epoch: u64,
     known: bool,
     held_here: bool,
+    held_elsewhere: bool,
     stale: bool,
     holder_name: Option<String>,
     source: Option<String>,
@@ -143,6 +144,11 @@ impl RoleAnswer {
                 .get("held_here")
                 .and_then(Value::as_bool)
                 .ok_or_else(malformed)?,
+            // Older peers omit this field and cannot confirm a peer hold.
+            held_elsewhere: match value.get("held_elsewhere") {
+                Some(field) => field.as_bool().ok_or_else(malformed)?,
+                None => false,
+            },
             stale: value
                 .get("stale")
                 .and_then(Value::as_bool)
@@ -164,6 +170,7 @@ impl RoleAnswer {
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
     state: &'static str,
+    held_elsewhere: bool,
     epoch: Option<u64>,
     holder_name: Option<String>,
     code: Option<String>,
@@ -174,12 +181,18 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             state: "unknown",
+            held_elsewhere: false,
             epoch: None,
             holder_name: None,
             code: None,
             source: None,
             checked_at: None,
         }
+    }
+}
+impl Snapshot {
+    fn status(&self) -> Value {
+        json!({"state":self.state, "epoch":self.epoch, "holder_name":self.holder_name, "code":self.code, "source":self.source, "checkedAt":self.checked_at})
     }
 }
 pub struct ConnectorHome {
@@ -246,15 +259,21 @@ impl ConnectorHome {
                     } else {
                         "not_held"
                     };
+                    next.held_elsewhere = answer.held_elsewhere;
                     next.epoch = Some(answer.epoch);
                     next.holder_name = answer.holder_name;
                     next.source = answer.source;
                     next.code = None;
                     next.checked_at = Some(plexus_core::storage::now_ms());
+                } else {
+                    // Preserve confirmed role state, but a stale hub view no
+                    // longer confirms that a peer's lease is live.
+                    next.held_elsewhere = false;
                 }
             }
             Err(error) if error.code == "claim_integrity_failed" => {
                 next.state = "integrity_failed";
+                next.held_elsewhere = false;
                 next.code = Some(error.code.clone());
                 next.checked_at = Some(plexus_core::storage::now_ms());
             }
@@ -303,11 +322,12 @@ impl ConnectorHome {
         }
     }
     pub fn status(&self) -> Value {
-        let s = self.snapshot.lock().unwrap();
-        json!({"state":s.state, "epoch":s.epoch, "holder_name":s.holder_name, "code":s.code, "source":s.source, "checkedAt":s.checked_at})
+        self.snapshot.lock().unwrap().status()
     }
     pub(crate) fn health_status(&self) -> Value {
-        let mut status = self.status();
+        let snapshot = self.snapshot.lock().unwrap();
+        let mut status = snapshot.status();
+        status["held_elsewhere"] = json!(snapshot.held_elsewhere);
         status["lease"] = self.gate.status();
         status
     }
@@ -356,7 +376,8 @@ impl ConnectorHome {
     /// field that answers "is plexus acting".
     pub fn live_status(&self) -> Value {
         let live = self.refresh();
-        let mut status = self.health_status();
+        let mut status = self.status();
+        status["lease"] = self.gate.status();
         status["admitted"] = json!(self.held());
         match live {
             Ok(role) => json!({"result":{"role":role, "connectorHome":status}}),

@@ -1,0 +1,3 @@
+[
+  {"op":"role.read","request":{"role":"connector_home"},"reply":{"result":{"epoch":1,"held_elsewhere":true,"held_here":false,"holder":"0123456789abcdef0123456789abcdef","holder_name":null,"known":true,"role":"connector_home","source":"hub","stale":false}}}
+]

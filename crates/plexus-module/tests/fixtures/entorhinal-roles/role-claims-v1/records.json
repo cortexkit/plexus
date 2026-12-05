@@ -1,4 +1,4 @@
 [
-  {"case":"never_read","request_bytes":"{\"method\":\"role.read\",\"params\":{\"role\":\"x\"}}","principal":{"kind":"reserved","moduleId":"plexus"},"outcome":"response","reply_bytes":"{\"result\":{\"epoch\":0,\"held_here\":false,\"holder\":null,\"holder_name\":null,\"known\":false,\"role\":\"x\",\"source\":null,\"stale\":true}}"},
+  {"case":"never_read","request_bytes":"{\"method\":\"role.read\",\"params\":{\"role\":\"x\"}}","principal":{"kind":"reserved","moduleId":"plexus"},"outcome":"response","reply_bytes":"{\"result\":{\"epoch\":0,\"held_elsewhere\":false,\"held_here\":false,\"holder\":null,\"holder_name\":null,\"known\":false,\"role\":\"x\",\"source\":null,\"stale\":true}}"},
   {"case":"take_reserved_plexus","request_bytes":"{\"method\":\"role.take\",\"params\":{\"expected_epoch\":0,\"reason\":\"run coordinator\",\"request_id\":\"22222222222222222222222222222222\",\"role\":\"x\"}}","principal":{"kind":"reserved","moduleId":"plexus"},"outcome":"error","reply_bytes":"{\"code\":\"caller_forbidden\",\"detail\":null,\"message\":\"role.take requires Direct\"}"}
 ]

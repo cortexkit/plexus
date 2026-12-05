@@ -454,25 +454,33 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
         metrics,
     } = &mut report
     {
-        // A released role can still name this computer as its holder. Until
-        // Entorhinal confirms that another computer holds the role, report
-        // a computer that cannot serve connections as not active.
-        if !state.runtime.connector_home.held() {
-            if *status == subc_protocol::session::HealthStatus::Ok {
-                *status = subc_protocol::session::HealthStatus::Degraded;
+        let home = &state.runtime.connector_home;
+        let connector_home = home.health_status();
+        if !home.held() {
+            // A released role can still name its former holder. Standby means
+            // Entorhinal has confirmed that a peer still holds a live lease.
+            if connector_home["held_elsewhere"] == true {
+                let holder = connector_home["holder_name"]
+                    .as_str()
+                    .unwrap_or("another computer");
+                *summary = Some(format!("Standing by: {holder} runs service connections."));
+            } else {
+                if *status == subc_protocol::session::HealthStatus::Ok {
+                    *status = subc_protocol::session::HealthStatus::Degraded;
+                }
+                match detail {
+                    Some(detail) => detail.push_str("; connector_home_not_held"),
+                    None => *detail = Some("connector_home_not_held".into()),
+                }
+                *summary = Some(
+                    "Not active yet: Agents and Projects hasn't given this computer the service connections role."
+                        .into(),
+                );
             }
-            match detail {
-                Some(detail) => detail.push_str("; connector_home_not_held"),
-                None => *detail = Some("connector_home_not_held".into()),
-            }
-            *summary = Some(
-                "Not active yet: Agents and Projects hasn't given this computer the service connections role."
-                    .into(),
-            );
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
-            metrics["connectorHome"] = state.runtime.connector_home.health_status();
+            metrics["connectorHome"] = connector_home;
             let cached = state
                 .health
                 .store_metrics

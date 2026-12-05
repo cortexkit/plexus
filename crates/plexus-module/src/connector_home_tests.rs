@@ -240,6 +240,7 @@ fn health_reports_unknown_degraded_and_held_state() {
     assert!(value["detail"].is_null());
     assert!(value["summary"].is_null());
     assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
+    assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
     assert_eq!(value["metrics"]["connectorHome"]["epoch"], 7);
     assert_eq!(value["metrics"]["connectorHome"]["source"], "cloud");
     assert!(value["metrics"]["connectorHome"]["checkedAt"].is_i64());
@@ -551,6 +552,114 @@ fn entorhinal_role_vectors(file: &str) -> Value {
         .join("tests/fixtures/entorhinal-roles/role-claims-v1")
         .join(file);
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+fn peer_held_answer() -> Value {
+    let vectors = entorhinal_role_vectors("read-hub-peer-held.json");
+    let [record] = vectors.as_array().unwrap().as_slice() else {
+        panic!("expected one Entorhinal peer-held role read");
+    };
+    assert_eq!(record["op"], "role.read");
+    assert_eq!(record["request"], json!({"role": connector_home::ROLE}));
+    connector_home::role_reply(record["reply"].clone()).unwrap()
+}
+
+#[test]
+fn health_reports_standby_with_anonymous_and_named_peer_holder() {
+    let anonymous = peer_held_answer();
+    let mut named = anonymous.clone();
+    named["holder_name"] = json!("Studio Mac");
+    let home = Arc::new(ConnectorHome::new(Double::new(vec![
+        Ok(anonymous),
+        Ok(named),
+    ])));
+    let (_scratch, state) = fixture(home.clone());
+    for summary in [
+        "Standing by: another computer runs service connections.",
+        "Standing by: Studio Mac runs service connections.",
+    ] {
+        home.refresh().unwrap();
+        assert!(!home.held(), "standby must not admit connector effects");
+        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        assert_eq!(value["status"], "ok");
+        assert!(value["detail"].is_null());
+        assert_eq!(value["summary"], summary);
+        assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], true);
+    }
+}
+
+#[test]
+fn health_reports_not_active_for_stale_peer_hold_even_after_standby() {
+    let fresh = peer_held_answer();
+    let mut stale = fresh.clone();
+    stale["stale"] = json!(true);
+    let home = Arc::new(ConnectorHome::new(Double::new(vec![
+        Ok(stale.clone()),
+        Ok(fresh),
+        Ok(stale),
+    ])));
+    let (_scratch, state) = fixture(home.clone());
+    for expected_state in ["unknown", "not_held"] {
+        if expected_state == "not_held" {
+            home.refresh().unwrap();
+            let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+            assert_eq!(value["status"], "ok");
+        }
+        home.refresh().unwrap();
+        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        assert_eq!(value["status"], "degraded");
+        assert_eq!(value["detail"], "connector_home_not_held");
+        assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+        assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
+        assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
+    }
+}
+
+#[test]
+fn health_reports_not_active_for_a_legacy_reader_without_held_elsewhere() {
+    let mut legacy = peer_held_answer();
+    legacy.as_object_mut().unwrap().remove("held_elsewhere");
+    let home = Arc::new(ConnectorHome::new(Double::new(vec![Ok(legacy)])));
+    let (_scratch, state) = fixture(home.clone());
+    home.refresh().unwrap();
+    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    assert_eq!(value["status"], "degraded");
+    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+    assert_eq!(value["metrics"]["connectorHome"]["state"], "not_held");
+    assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn health_reports_bus_outage_while_standing_by() {
+    let home = Arc::new(ConnectorHome::new(Double::new(vec![
+        Ok(peer_held_answer()),
+    ])));
+    let (_scratch, state) = fixture(home.clone());
+    home.refresh().unwrap();
+    state.health.note_bus_connect_failed();
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    assert_eq!(value["status"], "degraded");
+    let detail = value["detail"].as_str().unwrap();
+    assert!(detail.starts_with("bus_unreachable:"), "{detail}");
+    assert!(!detail.contains("connector_home_not_held"), "{detail}");
+    assert_eq!(
+        value["summary"],
+        "Standing by: another computer runs service connections."
+    );
+}
+
+#[test]
+fn reader_refuses_non_boolean_held_elsewhere() {
+    for wrong_type in [Value::Null, json!("true"), json!(1), json!([]), json!({})] {
+        let mut reply = peer_held_answer();
+        reply["held_elsewhere"] = wrong_type;
+        let home = ConnectorHome::new(Double::new(vec![Ok(reply)]));
+        assert_eq!(home.refresh().unwrap_err().code, "peer_protocol_error");
+        assert!(!home.held());
+        assert_eq!(home.status()["state"], "unknown");
+    }
 }
 
 #[test]

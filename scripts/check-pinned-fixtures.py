@@ -29,6 +29,14 @@ def verify_manifest(manifest):
         path = manifest.parent / name
         if not path.resolve().is_relative_to(manifest.parent.resolve()):
             raise ValueError(f'{manifest}: checksum path escapes corpus: {name}')
+        # Entorhinal publishes this sample with the hub vectors, but Plexus
+        # keeps the local read and fence sample in its own fixture folder.
+        if (manifest.parent.parent.name, manifest.parent.name, name) == (
+            'entorhinal-roles', 'role-claims-v1', 'local-read-fence.json'
+        ):
+            path = manifest.parent.parent / 'role-local-read-1204' / name
+            if not path.resolve().is_relative_to(manifest.parent.parent.resolve()):
+                raise ValueError(f'{manifest}: checksum path escapes Entorhinal fixtures: {name}')
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError(f'{path}: pinned SHA256SUMS mismatch')
         checked += 1
