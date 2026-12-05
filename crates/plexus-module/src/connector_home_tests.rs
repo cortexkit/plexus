@@ -3,6 +3,9 @@ use crate::connector_home::{ConnectorHome, RolePeer};
 use std::sync::Mutex;
 use subc_protocol::ErrorBody;
 
+const NOT_ACTIVE_SUMMARY: &str =
+    "Not active yet: Agents and Projects hasn't given this computer the service connections role.";
+
 struct Double {
     replies: Mutex<std::collections::VecDeque<Result<Value, ErrorBody>>>,
     calls: Mutex<Vec<(String, Value)>>,
@@ -229,13 +232,35 @@ fn health_reports_unknown_degraded_and_held_state() {
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
     assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
     assert_eq!(value["metrics"]["connectorHome"]["state"], "unknown");
     home.refresh().unwrap();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    assert_eq!(value["status"], "ok");
+    assert!(value["detail"].is_null());
+    assert!(value["summary"].is_null());
     assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
     assert_eq!(value["metrics"]["connectorHome"]["epoch"], 7);
     assert_eq!(value["metrics"]["connectorHome"]["source"], "cloud");
     assert!(value["metrics"]["connectorHome"]["checkedAt"].is_i64());
+}
+
+#[test]
+fn health_reports_not_active_for_unknown_stale_and_integrity_failed_reads() {
+    for (reply, expected_state) in [
+        (Ok(role_answer(false, false, false)), "unknown"),
+        (Ok(role_answer(true, false, true)), "unknown"),
+        (Err(error("claim_integrity_failed")), "integrity_failed"),
+    ] {
+        let home = Arc::new(ConnectorHome::new(Double::new(vec![reply.clone()])));
+        let (_scratch, state) = fixture(home.clone());
+        assert_eq!(home.refresh().is_ok(), reply.is_ok());
+        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        assert_eq!(value["status"], "degraded", "{reply:?}");
+        assert_eq!(value["detail"], "connector_home_not_held", "{reply:?}");
+        assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY, "{reply:?}");
+        assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -247,6 +272,7 @@ async fn health_reports_bus_outage_alongside_other_degraded_reasons() {
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
+    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
     let detail = value["detail"].as_str().unwrap();
     assert!(detail.contains("bus_unreachable:"), "{detail}");
     assert!(detail.contains("connector_home_not_held"), "{detail}");
@@ -258,6 +284,7 @@ async fn health_reports_bus_outage_alongside_other_degraded_reasons() {
     state.health.note_bus_connected();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
+    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
     assert_eq!(
         value["detail"],
         "event notice publishing is failing; see lastPublishError; connector_home_not_held"
@@ -646,6 +673,13 @@ fn entorhinal_local_lease_reads_through_real_reader() {
         assert_eq!(claim["state"], expected_state, "{case}");
         assert_eq!(claim["source"], "local", "{case}");
         assert_eq!(claim["epoch"], 1, "{case}");
+        if case == "released_read" {
+            // The read still names this computer even after the lease ends.
+            assert!(answer["holder"].is_string());
+            assert_eq!(health["status"], "degraded");
+            assert_eq!(health["detail"], "connector_home_not_held");
+            assert_eq!(health["summary"], NOT_ACTIVE_SUMMARY);
+        }
     }
     // A never-granted role answers for the role the request named, so the
     // sample carries a placeholder role. Plexus refuses a reply for any role but

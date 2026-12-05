@@ -450,10 +450,13 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
     if let ModuleControlResponse::HealthCheck {
         status,
         detail,
+        summary,
         metrics,
-        ..
     } = &mut report
     {
+        // A released role can still name this computer as its holder. Until
+        // Entorhinal confirms that another computer holds the role, report
+        // a computer that cannot serve connections as not active.
         if !state.runtime.connector_home.held() {
             if *status == subc_protocol::session::HealthStatus::Ok {
                 *status = subc_protocol::session::HealthStatus::Degraded;
@@ -462,6 +465,10 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
                 Some(detail) => detail.push_str("; connector_home_not_held"),
                 None => *detail = Some("connector_home_not_held".into()),
             }
+            *summary = Some(
+                "Not active yet: Agents and Projects hasn't given this computer the service connections role."
+                    .into(),
+            );
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
