@@ -259,7 +259,6 @@ mod tests {
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", TEST, "--nocapture"])
                     .env("PLEXUS_VAULT_REPLY_CHILD", body),
-                std::time::Duration::from_secs(10),
                 "vault stdout redaction child",
             )
             .unwrap();

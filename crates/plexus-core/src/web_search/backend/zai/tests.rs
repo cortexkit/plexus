@@ -58,7 +58,6 @@ fn missing_reviewed_query_fields_skip_and_log_only_once_per_connection() {
                 ("PLEXUS_ZAI_LOG_CHILD", "1"),
                 ("PLEXUS_LOG_STDERR_CHILD", "1"),
             ],
-            std::time::Duration::from_secs(30),
             "ZAI unsupported schema log child",
         );
         assert!(

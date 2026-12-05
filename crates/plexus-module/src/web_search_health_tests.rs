@@ -490,7 +490,6 @@ fn diagnostics_never_print_an_instance_address_or_vendor_text() {
                 "--nocapture",
             ])
             .env("PLEXUS_LOG_STDERR_CHILD", "1"),
-        std::time::Duration::from_secs(60),
         "searxng diagnostics child",
     )
     .expect("run diagnostics fixture");

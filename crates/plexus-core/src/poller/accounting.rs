@@ -358,7 +358,6 @@ mod tests {
         let output = crate::test_http::bounded::child_test_output(
             TEST,
             &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-            std::time::Duration::from_secs(30),
             "poll accounting diagnostic test child",
         );
         assert!(output.status.success(), "{output:?}");

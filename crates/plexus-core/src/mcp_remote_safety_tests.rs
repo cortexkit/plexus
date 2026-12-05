@@ -401,7 +401,6 @@ fn sse_body_failures_have_an_operator_cause_and_path() {
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        Duration::from_secs(10),
         "SSE diagnostic child",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);

@@ -1631,7 +1631,6 @@ mod report_diagnostic_tests {
         let output = crate::test_http::bounded::child_test_output(
             TEST,
             &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-            std::time::Duration::from_secs(10),
             "vault report diagnostic",
         );
         let stderr = String::from_utf8_lossy(&output.stderr);

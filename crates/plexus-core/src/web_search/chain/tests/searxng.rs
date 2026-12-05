@@ -574,7 +574,6 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_LOG_STDERR_CHILD", "1"), ("NO_PROXY", "*")],
-        std::time::Duration::from_secs(45),
         "SearXNG diagnostic child",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);

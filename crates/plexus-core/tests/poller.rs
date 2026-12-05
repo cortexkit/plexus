@@ -4710,7 +4710,6 @@ fn actor_diagnostic_output(test: &str) -> String {
     let output = bounded::child_test_output(
         test,
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(30),
         "test binary child",
     );
     assert!(
@@ -6570,12 +6569,8 @@ const LEDGER_CHILD_ENV: &str = "PLEXUS_POLL_LEDGER_CHILD";
 fn skipped_watermark_item_balances_the_drop_ledger() {
     const TEST: &str = "skipped_watermark_item_balances_the_drop_ledger";
     if std::env::var_os(LEDGER_CHILD_ENV).is_none() {
-        let output = bounded::child_test_output(
-            TEST,
-            &[(LEDGER_CHILD_ENV, "1")],
-            std::time::Duration::from_secs(30),
-            "test binary child",
-        );
+        let output =
+            bounded::child_test_output(TEST, &[(LEDGER_CHILD_ENV, "1")], "test binary child");
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && stdout.contains("1 passed"),

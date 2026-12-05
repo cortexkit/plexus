@@ -1,5 +1,4 @@
 use std::process::Command;
-use std::time::Duration;
 
 use cortexkit_test_support::ckdev_binary;
 use plexus_core::test_scratch::Scratch;
@@ -33,7 +32,6 @@ fn launcher_handles_native_paths_and_discards_supervisor_flags() {
             .arg(moved)
             .args(["fixture_launch::fixture_child", "--subc", "unused"])
             .env("PLEXUS_FIXTURE_LAUNCH_TEST", "1"),
-        Duration::from_secs(30),
         "launch only the fixture test",
     )
     .unwrap();

@@ -560,7 +560,6 @@ mod tests {
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", TEST, "--nocapture"])
                     .env("PLEXUS_LOG_STDERR_CHILD", "1"),
-                std::time::Duration::from_secs(10),
                 "configured peer warning child",
             )
             .unwrap();

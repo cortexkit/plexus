@@ -19,7 +19,6 @@ fn check(path: &Path) -> Output {
             .arg("--check-catalog")
             .arg(path)
             .env_clear(),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .unwrap()
@@ -81,7 +80,6 @@ fn missing_directory_and_usage_exit_two() {
         let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
         let output = bounded::child_output(
             Command::new(&binary).args(args).env_clear(),
-            std::time::Duration::from_secs(60),
             "test binary command",
         )
         .unwrap();
@@ -90,7 +88,6 @@ fn missing_directory_and_usage_exit_two() {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
     let output = bounded::child_output(
         Command::new(&binary).arg("--help").env_clear(),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .unwrap();
@@ -198,12 +195,7 @@ fn staging_refuses_catalog_before_signing_or_publication() {
         if override_dir {
             cmd.arg("--catalog-dir").arg(root.join("catalog"));
         }
-        bounded::child_output(
-            &mut cmd,
-            std::time::Duration::from_secs(60),
-            "test binary command",
-        )
-        .unwrap()
+        bounded::child_output(&mut cmd, "test binary command").unwrap()
     };
     let assert_refusal = |output: Output| {
         let copied = fs::read_to_string(root.join("catalog-copy-path"))

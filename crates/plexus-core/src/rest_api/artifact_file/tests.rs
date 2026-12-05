@@ -494,7 +494,6 @@ fn artifact_signed_url_never_appears_in_operator_diagnostics() {
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        Duration::from_secs(20),
         "artifact diagnostic child",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);

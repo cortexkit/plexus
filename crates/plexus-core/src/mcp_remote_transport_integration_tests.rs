@@ -147,7 +147,6 @@ fn vendor_error_diagnostics_are_bounded() {
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        Duration::from_secs(30),
         "MCP bounded vendor diagnostic child",
     );
     assert!(
@@ -1156,7 +1155,6 @@ fn connect_outage_logs_host_transitions_and_periodic_summaries() {
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_LOG_STDERR_CHILD", "1"), ("NO_PROXY", "*")],
-        Duration::from_secs(30),
         "MCP connect outage diagnostic child",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1237,7 +1235,6 @@ fn mcp_http_failure_writes_mcp_operator_diagnostic() {
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(30),
         "MCP diagnostic test child",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1286,7 +1283,6 @@ fn hang_up_diagnostic(test: &str) -> (String, String, String) {
     let output = crate::test_http::bounded::child_test_output(
         test,
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(30),
         "MCP diagnostic test child",
     );
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();

@@ -83,7 +83,8 @@ async fn a_missing_reply_fails_within_its_deadline() {
 fn a_sleeping_child_is_killed_at_its_deadline() {
     let mut command = Command::new("sh");
     command.args(["-c", "sleep 1"]);
-    let _ = bounded::child_output(&mut command, Duration::from_millis(50), "diagnostic child");
+    let _ =
+        bounded::child_output_within(&mut command, Duration::from_millis(50), "diagnostic child");
 }
 
 #[test]
@@ -96,7 +97,7 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
     command
         .args([
             "-c",
-            r#"(trap '' HUP; sleep 30) & echo $! > "$DESCENDANT_PID_FILE"; echo $$ > "$GROUP_PID_FILE"; exit 0"#,
+            r#"(trap '' HUP; sleep 30) & echo $! > "$DESCENDANT_PID_FILE"; echo $$ > "$GROUP_PID_FILE"; echo 'child started' >&2; exit 0"#,
         ])
         .env("GROUP_PID_FILE", &group_file)
         .env("DESCENDANT_PID_FILE", &descendant_file);
@@ -104,7 +105,7 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
     // drain fails this test instead of waiting for the descendant's 30s sleep.
     let worker = bounded::Task::spawn(move || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = bounded::child_output(
+            let _ = bounded::child_output_within(
                 &mut command,
                 Duration::from_secs(1),
                 "diagnostic child with a pipe-holding descendant",
@@ -117,7 +118,7 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
     let cleanup = || {
         let mut cleanup = Command::new("kill");
         cleanup.args(["-KILL", "--", &format!("-{}", group.trim())]);
-        let _ = bounded::child_output(
+        let _ = bounded::child_output_within(
             &mut cleanup,
             Duration::from_secs(2),
             "clean up leaked child process group",
@@ -138,6 +139,11 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
         })
         .unwrap_or_else(|| "child helper did not report its timeout".to_owned());
     assert!(message.contains("did not finish within 1s"), "{message}");
+    assert!(message.contains("first output observed"), "{message}");
+    assert!(
+        message.contains("waiting for stdout EOF, stderr EOF)"),
+        "{message}"
+    );
 
     let mut probe = Command::new("ps");
     probe.args(["-o", "pid,ppid,pgid,stat,cmd", "-p", descendant.trim()]);
@@ -147,7 +153,7 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
     // do not send another signal until after recording a genuine leak.
     let exit_deadline = Instant::now() + Duration::from_secs(2);
     let (descendant_still_running, state) = loop {
-        let output = bounded::child_output(
+        let output = bounded::child_output_within(
             &mut probe,
             Duration::from_secs(2),
             "check descendant process state",

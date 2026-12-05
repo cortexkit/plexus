@@ -29,12 +29,7 @@ fn regression_dirty_marker_checks_only_watched_compiled_inputs() {
     let git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");
         command.current_dir(scratch.path()).args(args);
-        let output = crate::bounded::child_output(
-            &mut command,
-            std::time::Duration::from_secs(10),
-            "fixture git",
-        )
-        .unwrap();
+        let output = crate::bounded::child_output(&mut command, "fixture git").unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -62,7 +57,6 @@ fn regression_dirty_marker_checks_only_watched_compiled_inputs() {
     let dirty = || {
         let output = crate::bounded::child_output(
             &mut super::build_support::dirty_command(scratch.path()),
-            std::time::Duration::from_secs(10),
             "compiled input status",
         )
         .unwrap();

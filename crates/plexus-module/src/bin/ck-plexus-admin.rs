@@ -2778,7 +2778,6 @@ mod tests {
         let output = super::bounded::child_test_output(
             "tests::admin_diagnostics_are_plain_warn_and_error_messages_on_stderr",
             &[(CHILD, "1"), ("RUST_LOG", "trace")],
-            std::time::Duration::from_secs(10),
             "admin diagnostic installer",
         );
         assert_eq!(

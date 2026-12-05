@@ -27,6 +27,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Once, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const SKIP_SCRATCH_SWEEP: &str = include_str!("../tests/support/scratch_env.txt").trim_ascii_end();
+
 /// The name every scratch entry starts with, and the only name the sweep will
 /// remove.
 ///
@@ -245,7 +247,11 @@ fn prepare_root(root: &Path) -> std::io::Result<()> {
 
 fn create_directory(label: &str) -> PathBuf {
     prepare_root(&root()).expect("safe scratch root");
-    sweep_once();
+    // Reserve orphan cleanup for top-level test processes so a suite's child
+    // processes don't each repeat the metadata walk of the shared root.
+    if std::env::var_os(SKIP_SCRATCH_SWEEP).as_deref() != Some(std::ffi::OsStr::new("1")) {
+        sweep_once();
+    }
     let directory = root().join(unique_name(label));
     if let Err(error) = fs::create_dir_all(&directory) {
         panic!("create scratch directory {}: {error}", directory.display());
@@ -253,8 +259,8 @@ fn create_directory(label: &str) -> PathBuf {
     directory
 }
 
-/// Sweep the root once per process, before the first scratch path is handed
-/// out.
+/// Sweep the root once per top-level test process, before the first scratch
+/// path is handed out.
 ///
 /// Start of the run rather than end of it, and that placement is the point. The
 /// entries that used to live forever came from runs that were killed or timed
@@ -584,45 +590,58 @@ mod tests {
     /// emptied the root.
     #[test]
     fn an_orphan_from_a_killed_run_is_reclaimed_when_the_next_run_starts() {
+        check_child_sweep(
+            "test_scratch::tests::an_orphan_from_a_killed_run_is_reclaimed_when_the_next_run_starts",
+            true,
+        );
+    }
+
+    #[test]
+    fn a_bounded_child_creates_scratch_without_sweeping_orphans() {
+        check_child_sweep(
+            "test_scratch::tests::a_bounded_child_creates_scratch_without_sweeping_orphans",
+            false,
+        );
+    }
+
+    fn check_child_sweep(test: &str, should_sweep: bool) {
         const CHILD: &str = "PLEXUS_SCRATCH_SWEEP_CHILD";
-        const TEST: &str = "test_scratch::tests::an_orphan_from_a_killed_run_is_reclaimed_when_the_next_run_starts";
-        if std::env::var(CHILD).is_ok() {
-            // Asking for a scratch path is what triggers the sweep.
-            let _child_scratch = Scratch::directory("sweep-wiring");
+        if std::env::var_os(CHILD).is_some() {
+            let tmp = std::env::var_os("TMPDIR").expect("isolated temp directory");
+            assert_eq!(root(), Path::new(&tmp).join("plexus-tests"));
+            let child_scratch = Scratch::directory("sweep-wiring");
+            assert!(child_scratch.path().is_dir());
             return;
         }
 
-        let orphan = root().join(format!("{SCRATCH_PREFIX}orphan-{}-0-0", std::process::id()));
+        let tmp = isolated_root("sweep-child-tmp");
+        let root = tmp.join("plexus-tests");
+        let orphan = root.join("plexus-orphan");
         fs::create_dir_all(&orphan).expect("plant orphan");
         let orphan_store = orphan.join("store.db");
         fs::write(&orphan_store, b"x").expect("plant orphan store");
         backdate(&orphan_store, ORPHAN_AGE * 3);
         backdate(&orphan, ORPHAN_AGE * 3);
-        let live = root().join(format!("{SCRATCH_PREFIX}live-{}-0-0", std::process::id()));
+        let live = root.join("plexus-live");
         fs::create_dir_all(&live).expect("plant live scratch");
 
-        let output = crate::test_http::bounded::child_test_output(
-            TEST,
-            &[(CHILD, "1")],
-            Duration::from_secs(30),
-            "scratch sweep test child",
-        );
-        assert!(
-            output.status.success(),
-            "child run failed: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let tmp_path = tmp.path().to_str().expect("UTF-8 test temp directory");
+        let mut envs = vec![
+            (CHILD, "1"),
+            ("TMPDIR", tmp_path),
+            ("TMP", tmp_path),
+            ("TEMP", tmp_path),
+        ];
+        if should_sweep {
+            envs.push((SKIP_SCRATCH_SWEEP, "0"));
+        }
+        crate::test_http::bounded::child_test_output(test, &envs, "scratch sweep test child");
 
-        let orphan_survived = orphan.exists();
-        let live_survived = live.exists();
-        let _ = fs::remove_dir_all(&orphan);
-        let _ = fs::remove_dir_all(&live);
-        assert!(!orphan_survived, "the aged orphan was not reclaimed");
         assert!(
-            live_survived,
+            live.exists(),
             "the sweep reclaimed a scratch that is in use"
         );
+        assert_eq!(orphan.exists(), !should_sweep, "unexpected orphan cleanup");
     }
 
     #[test]

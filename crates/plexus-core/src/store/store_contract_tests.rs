@@ -1438,7 +1438,6 @@ fn reconciliation_warning_never_renders_sensitive_record_fragments() {
     let output = bounded::child_test_output(
         "storage::store_contract_tests::reconciliation_warning_never_renders_sensitive_record_fragments",
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(10),
         "reconciliation diagnostic child",
     );
     assert!(output.status.success());
@@ -1740,7 +1739,6 @@ fn corrupt_catalog_rows_report_one_content_free_warning_per_action() {
     let output = bounded::child_test_output(
         "storage::store_contract_tests::corrupt_catalog_rows_report_one_content_free_warning_per_action",
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(10),
         "corrupt catalog diagnostic child",
     );
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -1968,7 +1966,6 @@ fn relay_identity_changes_warn_once_per_new_id() {
     let output = bounded::child_test_output(
         "storage::store_contract_tests::relay_identity_changes_warn_once_per_new_id",
         &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(10),
         "identity change diagnostic child",
     );
     let stderr = String::from_utf8(output.stderr).unwrap();

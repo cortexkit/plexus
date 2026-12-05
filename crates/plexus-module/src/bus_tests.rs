@@ -210,12 +210,8 @@ fn own_crate_names_match_workspace_cargo_targets() {
             "1",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"));
-    let output = crate::bounded::child_output(
-        &mut command,
-        std::time::Duration::from_secs(60),
-        "cargo metadata",
-    )
-    .expect("run cargo metadata for workspace target names");
+    let output = crate::bounded::child_output(&mut command, "cargo metadata")
+        .expect("run cargo metadata for workspace target names");
     assert!(
         output.status.success(),
         "cargo metadata failed: {}",
@@ -2401,7 +2397,6 @@ async fn duplicate_retry_after_publish_before_stamp_finishes_both_versions() {
                     "--nocapture",
                 ])
                 .env(CHILD, scratch.path()),
-            Duration::from_secs(30),
             "duplicate retry diagnostic child",
         )
         .unwrap();

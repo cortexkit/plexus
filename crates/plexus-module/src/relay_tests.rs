@@ -1268,7 +1268,6 @@ async fn overflow_stub_logs_gap_and_reconciles() {
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1")
                 .env(PREPARED_RELAY_LOG_STORE, prepared.path()),
-            Duration::from_secs(30),
             "relay overflow diagnostic child",
         )
         .expect("run relay overflow child");
@@ -1630,7 +1629,6 @@ async fn relay_4001_logs_one_redacted_rejection_transition() {
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1")
                 .env(PREPARED_RELAY_LOG_STORE, prepared.path()),
-            Duration::from_secs(30),
             "relay rejection diagnostic test child",
         )
         .expect("run relay diagnostic fixture");
@@ -1708,12 +1706,7 @@ async fn relay_credential_never_appears_in_logs_even_with_transport_trace() {
             ])
             .env(CHILD, "1")
             .env("CK_LOG", "trace");
-        let output = crate::bounded::child_output(
-            &mut command,
-            Duration::from_secs(30),
-            "relay trace child",
-        )
-        .unwrap();
+        let output = crate::bounded::child_output(&mut command, "relay trace child").unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -2335,7 +2328,6 @@ async fn local_store_failures_log_the_underlying_cause() {
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1")
                 .env(PREPARED_RELAY_LOG_STORE, prepared.path()),
-            Duration::from_secs(30),
             "local store diagnostic child",
         )
         .unwrap();
@@ -3293,7 +3285,6 @@ fn relay_polling_mode_changes_log_once_with_reason() {
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1"),
-            Duration::from_secs(30),
             "polling mode log child",
         )
         .unwrap();
@@ -3372,7 +3363,6 @@ fn relay_marker_logging_counts_committed_watches_and_suppresses_repeats() {
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1"),
-            Duration::from_secs(30),
             "marker due log child",
         )
         .unwrap();
@@ -3416,7 +3406,6 @@ async fn relay_invalid_payload_is_info_and_identity_change_is_warn() {
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1")
                 .env(PREPARED_RELAY_LOG_STORE, scratch.path()),
-            Duration::from_secs(30),
             "relay exceptional drop diagnostic child",
         )
         .unwrap();
@@ -3519,7 +3508,6 @@ async fn relay_logs_ci_completions_only_when_polling_stored_them_first() {
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1")
                 .env(PREPARED_RELAY_LOG_STORE, scratch.path()),
-            Duration::from_secs(30),
             "late CI diagnostic child",
         )
         .unwrap();
@@ -3644,7 +3632,6 @@ async fn relay_drops_are_debug_and_hourly_summary_counts_committed_activity() {
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1")
                 .env(PREPARED_RELAY_LOG_STORE, scratch.path()),
-            Duration::from_secs(30),
             "relay activity summary child",
         )
         .unwrap();

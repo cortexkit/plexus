@@ -565,12 +565,7 @@ mod bounded_child;
 /// A stuck backup or child test is a failed rehearsal, not an unbounded wait.
 #[cfg(test)]
 fn bounded_output(command: &mut std::process::Command) -> std::process::Output {
-    bounded_child::child_output(
-        command,
-        std::time::Duration::from_secs(30),
-        "migration rehearsal",
-    )
-    .expect("rehearsal child output")
+    bounded_child::child_output(command, "migration rehearsal").expect("rehearsal child output")
 }
 
 fn version(path: &str) -> i64 {

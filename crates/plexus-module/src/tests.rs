@@ -1955,12 +1955,8 @@ pub(super) fn module_diagnostic_output(test: &str) -> String {
     if let Some(scratch) = &prepared {
         command.env(PREPARED_DIAGNOSTIC_STORE, scratch.path());
     }
-    let output = bounded::child_output(
-        &mut command,
-        std::time::Duration::from_secs(30),
-        "module diagnostic test child",
-    )
-    .expect("run diagnostic fixture");
+    let output = bounded::child_output(&mut command, "module diagnostic test child")
+        .expect("run diagnostic fixture");
     assert!(
         output.status.success(),
         "fixture {test} failed: {} {}",

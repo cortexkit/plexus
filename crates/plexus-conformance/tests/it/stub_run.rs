@@ -147,12 +147,8 @@ fn no_schema_file_is_written_without_the_flag() {
         command.env("TMPDIR", path.to_path_buf());
         path
     };
-    let output = super::bounded::child_output(
-        &mut command,
-        std::time::Duration::from_secs(30),
-        "relocated CLI",
-    )
-    .expect("run relocated CLI");
+    let output =
+        super::bounded::child_output(&mut command, "relocated CLI").expect("run relocated CLI");
     #[cfg(unix)]
     drop(unusable_tmpdir);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -184,7 +180,6 @@ fn an_unusable_temp_directory_is_a_reported_error_for_explicit_endpoints() {
                 "--endpoint",
                 "http://127.0.0.1:1",
             ]),
-        std::time::Duration::from_secs(30),
         "unusable scratch root",
     )
     .unwrap();

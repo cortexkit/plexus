@@ -2683,11 +2683,7 @@ async fn every_shipped_manifest_is_reachable_through_the_operator_ceremony() {
                     .arg("--instance-url")
                     .arg("https://searxng-fixture.invalid");
             }
-            bounded::child_output(
-                &mut command,
-                std::time::Duration::from_secs(60),
-                "test binary command",
-            )
+            bounded::child_output(&mut command, "test binary command")
         })
         .await
         .expect("join operator CLI")
@@ -2798,7 +2794,6 @@ async fn descriptor_nonce_reaches_hello_provenance_and_a_later_vault_read() {
                 .arg("*")
                 .arg("--credential-id")
                 .arg("test:descriptor_nonce"),
-            std::time::Duration::from_secs(60),
             "test binary command",
         )
     })
@@ -3061,7 +3056,6 @@ async fn registration_channel_admin_confirmation_reaches_daemon_and_fails_closed
                     "--credential-id",
                     "test:channel",
                 ]),
-            Duration::from_secs(60),
             "channel admin confirmation",
         )
     })

@@ -15,6 +15,13 @@ pub const WAIT: Duration = Duration::from_secs(2);
 // that measured round while retaining a finite deadlock watchdog.
 pub const STORE_WORK_WAIT: Duration = Duration::from_secs(10);
 
+// Test executables can share a heavily loaded runner with many other tests.
+// A 30 s bound has killed isolated child tests on Windows x64 CI, where some
+// neighboring tests take over 60 s. Allow two minutes to detect a hang, not
+// to assert how fast a healthy child should start or run.
+const CHILD_HANG_GUARD: Duration = Duration::from_secs(120);
+const SKIP_SCRATCH_SWEEP: &str = include_str!("scratch_env.txt").trim_ascii_end();
+
 /// Kill a long-running test service and reap it without blocking indefinitely.
 /// A timed-out destructor must not defeat the test's outer async deadline.
 pub fn kill_and_wait_within(
@@ -101,16 +108,27 @@ impl<T: Send + 'static> Task<T> {
     }
 }
 
-/// Spawn a child with concurrent pipe drains and a hard completion deadline.
+/// Spawn a child with concurrent pipe drains and the shared hang guard.
 /// The result preserves spawn errors so callers can retry transient executable-busy errors.
 pub fn child_output(
+    command: &mut std::process::Command,
+    label: &str,
+) -> std::io::Result<std::process::Output> {
+    child_output_within(command, CHILD_HANG_GUARD, label)
+}
+
+/// Override the guard only when testing the watchdog itself.
+pub fn child_output_within(
     command: &mut std::process::Command,
     timeout: Duration,
     label: &str,
 ) -> std::io::Result<std::process::Output> {
-    use std::io::Read;
     use std::process::Stdio;
+    use std::sync::{Arc, OnceLock};
 
+    if !command.get_envs().any(|(key, _)| key == SKIP_SCRATCH_SWEEP) {
+        command.env(SKIP_SCRATCH_SWEEP, "1");
+    }
     let name = format!(
         "{} {}",
         command.get_program().to_string_lossy(),
@@ -126,13 +144,14 @@ pub fn child_output(
         command.process_group(0);
     }
     let deadline = Instant::now() + timeout;
-    let mut child = loop {
+    let (mut child, spawn_started) = loop {
+        let spawn_started = Instant::now();
         match command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
         {
-            Ok(child) => break child,
+            Ok(child) => break (child, spawn_started),
             Err(error)
                 if error.kind() == std::io::ErrorKind::ExecutableFileBusy
                     && Instant::now() < deadline =>
@@ -145,20 +164,25 @@ pub fn child_output(
             Err(error) => return Err(error),
         }
     };
-    let mut stdout = child.stdout.take().expect("piped child stdout");
-    let mut stderr = child.stderr.take().expect("piped child stderr");
+    let spawn_elapsed = spawn_started.elapsed();
+    let stdout = child.stdout.take().expect("piped child stdout");
+    let stderr = child.stderr.take().expect("piped child stderr");
+    let stdout_first = Arc::new(OnceLock::new());
+    let stderr_first = Arc::new(OnceLock::new());
     let (out_tx, out_rx) = mpsc::channel();
     let (err_tx, err_rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
-        let _ = out_tx.send(result);
-    });
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stderr.read_to_end(&mut bytes).map(|_| bytes);
-        let _ = err_tx.send(result);
-    });
+    {
+        let first = Arc::clone(&stdout_first);
+        std::thread::spawn(move || {
+            let _ = out_tx.send(read_child_pipe(stdout, spawn_started, &first));
+        });
+    }
+    {
+        let first = Arc::clone(&stderr_first);
+        std::thread::spawn(move || {
+            let _ = err_tx.send(read_child_pipe(stderr, spawn_started, &first));
+        });
+    }
 
     let mut status = None;
     let mut out = None;
@@ -181,8 +205,29 @@ pub fn child_output(
             break;
         }
         if Instant::now() >= deadline {
+            let first_output = match stdout_first
+                .get()
+                .into_iter()
+                .chain(stderr_first.get())
+                .min()
+            {
+                Some(elapsed) => format!("first output observed {elapsed:?} after starting spawn"),
+                None => "no output".to_owned(),
+            };
+            let pending = [
+                (status.is_none(), "exit"),
+                (out.is_none(), "stdout EOF"),
+                (err.is_none(), "stderr EOF"),
+            ]
+            .into_iter()
+            .filter_map(|(missing, phase)| missing.then_some(phase))
+            .collect::<Vec<_>>()
+            .join(", ");
             terminate_child_tree(&mut child);
-            panic!("{label}: child command `{name}` did not finish within {timeout:?}");
+            panic!(
+                "{label}: child command `{name}` did not finish within {timeout:?} \
+                 (spawn returned after {spawn_elapsed:?}; {first_output}; waiting for {pending})"
+            );
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -194,8 +239,26 @@ pub fn child_output(
     })
 }
 
+fn read_child_pipe(
+    mut pipe: impl std::io::Read,
+    spawn_started: Instant,
+    first_output: &std::sync::OnceLock<Duration>,
+) -> std::io::Result<Vec<u8>> {
+    let mut first_byte = [0];
+    match pipe.read_exact(&mut first_byte) {
+        Ok(()) => {
+            let _ = first_output.set(spawn_started.elapsed());
+            let mut bytes = first_byte.to_vec();
+            pipe.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Run one test of the current test binary as a child process, with `envs`
-/// set, and return its output once it finished within `timeout`.
+/// set, and return its output once it finishes within the shared hang guard.
 ///
 /// The child must exit successfully and report exactly one passed test.
 /// `--exact` with a name that matches nothing runs zero tests and still exits
@@ -203,19 +266,14 @@ pub fn child_output(
 /// NOT print would pass without the scenario having run. Ignored tests run too
 /// (`--include-ignored`), so a fixture meant only for a child can be ignored
 /// and never reports a pass for a run that did nothing.
-pub fn child_test_output(
-    test: &str,
-    envs: &[(&str, &str)],
-    timeout: Duration,
-    label: &str,
-) -> std::process::Output {
+pub fn child_test_output(test: &str, envs: &[(&str, &str)], label: &str) -> std::process::Output {
     let mut command =
         std::process::Command::new(std::env::current_exe().expect("current test executable"));
     command.args(["--exact", test, "--nocapture", "--include-ignored"]);
     for (key, value) in envs {
         command.env(key, value);
     }
-    let output = child_output(&mut command, timeout, label)
+    let output = child_output(&mut command, label)
         .unwrap_or_else(|error| panic!("{label}: could not start {test}: {error}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(

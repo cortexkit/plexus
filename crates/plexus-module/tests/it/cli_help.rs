@@ -1,16 +1,11 @@
 use super::bounded;
 use cortexkit_test_support::ckdev_binary;
 use std::process::{Command, Output};
-use std::time::Duration;
 
 fn admin(args: &[&str]) -> Output {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
-    bounded::child_output(
-        Command::new(&binary).args(args).env_clear(),
-        Duration::from_secs(60),
-        "admin help",
-    )
-    .expect("run admin")
+    bounded::child_output(Command::new(&binary).args(args).env_clear(), "admin help")
+        .expect("run admin")
 }
 
 #[test]
@@ -74,7 +69,6 @@ fn invalid_options_are_named_before_startup() {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
     let output = bounded::child_output(
         Command::new(&binary).arg("--bogus").env_clear(),
-        Duration::from_secs(60),
         "daemon invalid option",
     )
     .unwrap();

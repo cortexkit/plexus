@@ -1004,7 +1004,6 @@ async fn provider_refusals_warn_once_without_request_values() {
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture"])
                 .env("PLEXUS_LOG_STDERR_CHILD", "1"),
-            std::time::Duration::from_secs(30),
             "provider refusal warning child",
         )
         .unwrap();

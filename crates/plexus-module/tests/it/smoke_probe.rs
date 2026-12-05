@@ -27,7 +27,6 @@ fn smoke(binary: &Path) -> Output {
     for _ in 0..20 {
         match bounded::child_output(
             Command::new(binary).arg("--smoke-probe").env_clear(),
-            std::time::Duration::from_secs(60),
             "test binary command",
         ) {
             Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
@@ -50,7 +49,6 @@ fn sign_hardened(binary: &Path) {
             .args(["--force", "--sign", "-", "-o", "runtime", "--identifier"])
             .arg("ck-plexus")
             .arg(binary),
-        std::time::Duration::from_secs(60),
         "codesign",
     )
     .expect("run codesign")
@@ -159,7 +157,6 @@ fn smoke_probe_passes_under_hardened_runtime_with_no_entitlements() {
     sign_hardened(&copy);
     let flags = bounded::child_output(
         Command::new("codesign").arg("-dv").arg(&copy),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("read the signature");
@@ -172,7 +169,6 @@ fn smoke_probe_passes_under_hardened_runtime_with_no_entitlements() {
         Command::new("codesign")
             .args(["-d", "--entitlements", "-"])
             .arg(&copy),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("read the entitlements");

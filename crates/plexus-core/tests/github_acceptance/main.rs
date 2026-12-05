@@ -477,7 +477,6 @@ fn bot_request_handle_refusal_audits_and_logs_stamped_agent() {
     let output = bounded::child_test_output(
         TEST,
         &[(CHILD, TEST), ("PLEXUS_LOG_STDERR_CHILD", "1")],
-        std::time::Duration::from_secs(30),
         "test binary child",
     );
     let stdout = String::from_utf8_lossy(&output.stdout);

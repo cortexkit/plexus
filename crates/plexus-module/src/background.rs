@@ -738,7 +738,6 @@ mod tests {
         let output = crate::bounded::child_test_output(
             TEST,
             &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-            std::time::Duration::from_secs(30),
             "scheduler outage diagnostic child",
         );
         crate::test_support::assert_exactly_one_test_passed(TEST, &output);

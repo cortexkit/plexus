@@ -3373,7 +3373,6 @@ mod tests {
             let output = crate::test_http::bounded::child_test_output(
                 TEST,
                 &[(CHILD, "1")],
-                std::time::Duration::from_secs(60),
                 "CI carried-over ledger test child",
             );
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -3646,7 +3645,6 @@ mod tests {
             let output = crate::test_http::bounded::child_test_output(
                 TEST,
                 &[(CHILD, "1")],
-                std::time::Duration::from_secs(60),
                 "CI ledger test child",
             );
             let stdout = String::from_utf8_lossy(&output.stdout);

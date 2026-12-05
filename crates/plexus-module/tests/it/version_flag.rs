@@ -19,7 +19,6 @@ fn version_answers_with_no_supervisor_environment() {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
     let output = bounded::child_output(
         Command::new(&binary).arg("--version").env_clear(),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("run ck-plexus --version");
@@ -42,7 +41,6 @@ fn admin_version_reports_the_daemon_build_identity() {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
     let output = bounded::child_output(
         Command::new(&binary).arg("--version").env_clear(),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("run ck-plexus-admin --version");
@@ -61,12 +59,8 @@ fn admin_version_reports_the_daemon_build_identity() {
 #[test]
 fn a_normal_launch_still_requires_the_supervisor_environment() {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
-    let output = bounded::child_output(
-        Command::new(&binary).env_clear(),
-        std::time::Duration::from_secs(60),
-        "test binary command",
-    )
-    .expect("run ck-plexus");
+    let output = bounded::child_output(Command::new(&binary).env_clear(), "test binary command")
+        .expect("run ck-plexus");
     let stderr = String::from_utf8_lossy(&output.stderr);
     // A refusal, not a crash: a panic also exits unsuccessfully (101), so the
     // exit code and the reason are checked, not only failure.
@@ -92,7 +86,6 @@ fn a_non_utf8_argument_does_not_panic() {
         Command::new(&binary)
             .arg(std::ffi::OsStr::from_bytes(b"--vers\xffion"))
             .env_clear(),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("run ck-plexus");

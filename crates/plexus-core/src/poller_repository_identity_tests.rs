@@ -704,7 +704,6 @@ fn actor_unknown_warns_once_per_subscription_item_then_debugs() {
     let output = crate::test_http::bounded::child_test_output(
         TEST,
         &[("PLEXUS_ACTOR_UNKNOWN_LOG_CHILD", "1")],
-        Duration::from_secs(30),
         "actor unknown diagnostic child",
     );
     assert!(output.status.success(), "{output:?}");

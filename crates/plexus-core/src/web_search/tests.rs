@@ -311,7 +311,6 @@ fn policy_lookup_errors_keep_operator_diagnostics() {
             ("PLEXUS_WEB_SEARCH_DIAGNOSTIC_CHILD", "1"),
             ("PLEXUS_LOG_STDERR_CHILD", "1"),
         ],
-        std::time::Duration::from_secs(30),
         "web search diagnostic child",
     );
     assert!(output.status.success());

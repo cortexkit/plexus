@@ -2523,7 +2523,6 @@ mod tests {
         let output = crate::test_http::bounded::child_test_output(
             TEST,
             &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-            std::time::Duration::from_secs(30),
             "REST diagnostic test child",
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2857,7 +2856,6 @@ mod tests {
         let output = crate::test_http::bounded::child_test_output(
             TEST,
             &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-            std::time::Duration::from_secs(30),
             "REST diagnostic test child",
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -3414,7 +3412,6 @@ mod local_diagnostic_tests {
         let output = crate::test_http::bounded::child_test_output(
             TEST,
             &[("PLEXUS_LOG_STDERR_CHILD", "1")],
-            Duration::from_secs(10),
             "local REST diagnostic",
         );
         let stderr = String::from_utf8_lossy(&output.stderr);

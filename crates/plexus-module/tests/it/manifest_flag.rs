@@ -22,7 +22,6 @@ fn run_manifest(home: &std::path::Path) -> std::process::Output {
             .env("XDG_STATE_HOME", home.join("state"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .stdin(Stdio::null()),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("run ck-plexus --manifest")
@@ -101,7 +100,6 @@ fn manifest_refuses_extra_arguments() {
         Command::new(&binary)
             .args(["--manifest", "extra"])
             .env_clear(),
-        std::time::Duration::from_secs(60),
         "test binary command",
     )
     .expect("run ck-plexus --manifest extra");

@@ -32,7 +32,6 @@ pub fn captured_by_parent(test: &str, context: &str) -> bool {
             ("PLEXUS_AUDIT_STDERR_CHILD", test),
             ("PLEXUS_LOG_STDERR_CHILD", "1"),
         ],
-        std::time::Duration::from_secs(30),
         "test binary child",
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
