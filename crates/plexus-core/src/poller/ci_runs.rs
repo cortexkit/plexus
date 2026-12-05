@@ -3431,7 +3431,8 @@ mod tests {
                     "unchangedObservation": 0,
                     "unchangedBoundaryReplay": 0,
                     "alreadyDelivered": 0,
-                    "carriedOverJob": 1
+                    "carriedOverJob": 1,
+                    "outsideWatchFiltered": 0
                 },
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}
@@ -3688,7 +3689,8 @@ mod tests {
                     "unchangedObservation": 0,
                     "unchangedBoundaryReplay": 0,
                     "alreadyDelivered": 0,
-                    "carriedOverJob": 0
+                    "carriedOverJob": 0,
+                    "outsideWatchFiltered": 0
                 },
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}

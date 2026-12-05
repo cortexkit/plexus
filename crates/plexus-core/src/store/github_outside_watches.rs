@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::github_watch::{
-    audit_record, WatchError, WatchKey, BASAL, CADENCE_S, HOUR_MS, OWNER, PUBLIC_CHECK,
+    audit_record, WatchError, WatchKey, WatchKind, BASAL, CADENCE_S, HOUR_MS, OWNER, PUBLIC_CHECK,
     PUBLIC_CONNECTION,
 };
 use rusqlite::params;
@@ -195,11 +195,19 @@ impl PlexusStore {
             let subscription = if let Some(shared) = shared {
                 shared
             } else {
+                // Older activity cannot be delivered to the first watch. Seed at
+                // the same time the watch starts, with the normal overlap so the
+                // first `since` includes issues updated in the creation second.
+                let cursor_state = if key.kind == WatchKind::Issue && prepared.cursor_kind == "ordered_timestamp" {
+                    crate::poller::ordered_timestamp_initial_cursor(now).to_string()
+                } else {
+                    prepared.cursor_state.to_string()
+                };
                 conn.execute("INSERT INTO trigger_subscriptions
                     (subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,generation,created_at_ms)
                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',0,?10)",
                     params![prepared.subscription_id, OWNER, connection, action, CADENCE_S, prepared.cursor_kind,
-                        prepared.cursor_state.to_string(), prepared.fixed_args.to_string(), prepared.schema_hash, now])?;
+                         cursor_state, prepared.fixed_args.to_string(), prepared.schema_hash, now])?;
                 prepared.subscription_id.clone()
             };
             conn.execute("UPDATE github_outside_watches SET last_public_check_at_ms=?2,

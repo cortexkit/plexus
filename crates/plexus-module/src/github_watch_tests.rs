@@ -406,6 +406,172 @@ async fn poll_and_events_get_reach_only_the_watched_item_for_the_same_flow() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_outside_issue_poll_starts_near_creation_and_inserts_new_activity() {
+    let f = Fixture::new();
+    let reply = f
+        .watch(
+            ensure("outside/repo", 7, plexus_core::now_ms() + DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let sub = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let creation_second = sub.created_at_ms.div_euclid(1_000) * 1_000;
+    let old = iso_time(sub.created_at_ms - DAY);
+    let updated = iso_time(creation_second + 1_000);
+    f.mock.set_response_for_method(
+        "list_issues",
+        "",
+        MockResponse::Success(json!({"issues":[
+            {"number":7,"created_at":old,"updated_at":updated}
+        ]})),
+    );
+
+    let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+    assert_eq!(
+        poller.poll_once(OWNER, &sub.subscription_id),
+        plexus_core::PollCycle::Completed {
+            inserted: 1,
+            duplicates: 0
+        }
+    );
+    let requests = f.mock.requests();
+    let reads: Vec<_> = requests
+        .iter()
+        .filter(|r| r.action == "list_issues")
+        .collect();
+    assert_eq!(reads.len(), 1);
+    assert!(reads[0].args.get("after").is_none());
+    let since = reads[0].args["since"]
+        .as_str()
+        .expect("first issue poll is time-bounded");
+    let since_ms = chrono::DateTime::parse_from_rfc3339(since)
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(
+        since_ms,
+        sub.created_at_ms - 60_000,
+        "preserve the initial lookback"
+    );
+    assert!(
+        since_ms < creation_second,
+        "include the creation second even with exclusive since"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outside_issue_history_balances_the_ledger_and_resumes_after_filtered_pages() {
+    const CHILD: &str = "PLEXUS_OUTSIDE_ISSUE_LEDGER_CHILD";
+    // Poll counters are process-wide; isolate the fixture from other tests.
+    if std::env::var_os(CHILD).is_none() {
+        crate::bounded::child_test_output(
+            concat!(
+                "github_read_frame_tests::github_watch_tests::",
+                "outside_issue_history_balances_the_ledger_and_resumes_after_filtered_pages"
+            ),
+            &[(CHILD, "1")],
+            "outside issue poll ledger child",
+        );
+        return;
+    }
+
+    let f = Fixture::new();
+    let reply = f
+        .watch(
+            ensure("outside/repo", 7, plexus_core::now_ms() + DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let sub = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    // Recreate a subscription stored before new watches were seeded.
+    let db = rusqlite::Connection::open(f.scratch.as_ref() as &Path).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE trigger_subscriptions SET cursor_state='{}' WHERE subscription_id=?1",
+            [&sub.subscription_id]
+        )
+        .unwrap(),
+        1
+    );
+
+    let historical = sub.created_at_ms - DAY;
+    let mut pages: Vec<_> = (0..5)
+        .map(|page| {
+            let issues: Vec<_> = (page * 30 + 1..=page * 30 + 30)
+                .map(|number| json!({"number":number,"updated_at":iso_time(historical + number * 1_000)}))
+                .collect();
+            MockResponse::Success(json!({"issues":issues,"pageInfo":{"endCursor":format!("page-{page}")}}))
+        })
+        .collect();
+    pages.push(MockResponse::Success(json!({"issues":[
+        {"number":7,"created_at":iso_time(historical),"updated_at":iso_time(sub.created_at_ms + 1_000)}
+    ]})));
+    f.mock
+        .set_response_sequence_for_method("list_issues", "", pages);
+
+    let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+    assert_eq!(
+        poller.poll_once(OWNER, &sub.subscription_id),
+        plexus_core::PollCycle::Completed {
+            inserted: 0,
+            duplicates: 0
+        }
+    );
+    let metrics = plexus_core::poller::poll_accounting_metrics();
+    assert_eq!(metrics["itemsExamined"], 150);
+    assert_eq!(metrics["eventsInserted"], 0);
+    assert_eq!(metrics["droppedByReason"]["outsideWatchFiltered"], 150);
+    assert_eq!(metrics["identityViolations"], 0);
+    let advanced = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(advanced.cursor_state["watermark_ms"], historical + 150_000);
+    assert_eq!(
+        advanced.cursor_state["page_resume"],
+        json!({"after":"page-4"})
+    );
+
+    assert_eq!(
+        poller.poll_once(OWNER, &sub.subscription_id),
+        plexus_core::PollCycle::Completed {
+            inserted: 1,
+            duplicates: 0
+        }
+    );
+    let requests = f.mock.requests();
+    let reads: Vec<_> = requests
+        .iter()
+        .filter(|r| r.action == "list_issues")
+        .collect();
+    assert_eq!(reads.len(), 6);
+    assert_eq!(reads[5].args["after"], "page-4");
+    assert!(
+        reads[5].args.get("since").is_none(),
+        "a continuation must keep the original filter"
+    );
+    assert_eq!(
+        plexus_core::poller::poll_accounting_metrics()["itemsExamined"],
+        151
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn joining_watch_ignores_activity_before_its_own_creation() {
     let f = Fixture::new();
     let before_join = plexus_core::now_ms();
@@ -430,10 +596,9 @@ async fn joining_watch_ignores_activity_before_its_own_creation() {
         .watch(ensure("outside/repo", 8, expiry), "flow-b", Some("agent-x"))
         .await;
     assert_eq!(other["result"]["watch"], "outside", "{other}");
-    assert_eq!(
-        f.store.list_subscriptions(OWNER, None, None).unwrap().len(),
-        1
-    );
+    let subscriptions = f.store.list_subscriptions(OWNER, None, None).unwrap();
+    assert_eq!(subscriptions.len(), 1);
+    assert_eq!(subscriptions[0].cursor_state, sub.cursor_state);
     let created = iso_time(before_join - DAY);
     f.mock.set_response_for_method(
         "list_issues",

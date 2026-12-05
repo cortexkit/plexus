@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 const SUBSCRIPTION_METRIC_CAP: usize = 4096;
 
-/// Reasons observed at the strategy, replay filter, and insert-result boundaries.
+/// Reasons observed at the strategy, event filter, and insert-result boundaries.
 /// A closed vocabulary constrains recorded reasons; the count identity detects
 /// omissions from the ledger, which an enum alone cannot prevent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,16 +19,18 @@ pub enum DropReason {
     UnchangedBoundaryReplay,
     AlreadyDelivered,
     CarriedOverJob,
+    OutsideWatchFiltered,
 }
 
 impl DropReason {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::OlderThanWatermark,
         Self::InitialBaseline,
         Self::UnchangedObservation,
         Self::UnchangedBoundaryReplay,
         Self::AlreadyDelivered,
         Self::CarriedOverJob,
+        Self::OutsideWatchFiltered,
     ];
 
     fn slot(self) -> usize {
@@ -39,6 +41,7 @@ impl DropReason {
             Self::UnchangedBoundaryReplay => 3,
             Self::AlreadyDelivered => 4,
             Self::CarriedOverJob => 5,
+            Self::OutsideWatchFiltered => 6,
         }
     }
 
@@ -50,6 +53,7 @@ impl DropReason {
             Self::UnchangedBoundaryReplay => "unchangedBoundaryReplay",
             Self::AlreadyDelivered => "alreadyDelivered",
             Self::CarriedOverJob => "carriedOverJob",
+            Self::OutsideWatchFiltered => "outsideWatchFiltered",
         }
     }
 }
@@ -395,7 +399,7 @@ mod tests {
             counters.snapshot(),
             json!({
                 "itemsExamined": 6, "eventsInserted": 1, "identityViolations": 1,
-                "droppedByReason": {"olderThanWatermark": 0, "initialBaseline": 0, "unchangedObservation": 0, "unchangedBoundaryReplay": 0, "alreadyDelivered": 4, "carriedOverJob": 0},
+                "droppedByReason": {"olderThanWatermark": 0, "initialBaseline": 0, "unchangedObservation": 0, "unchangedBoundaryReplay": 0, "alreadyDelivered": 4, "carriedOverJob": 0, "outsideWatchFiltered": 0},
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}
             })

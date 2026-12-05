@@ -87,6 +87,11 @@ const REQUEST_SINCE_KEY: &str = "since";
 /// was too small. It narrows again only after a quiet day (see
 /// [`WINDOW_DECAY_QUIET_MS`]), and never below this value.
 const INITIAL_WINDOW_MS: i64 = 60_000;
+
+pub(crate) fn ordered_timestamp_initial_cursor(watermark_ms: i64) -> Value {
+    json!({ WATERMARK_MS_KEY: watermark_ms, WINDOW_MS_KEY: INITIAL_WINDOW_MS })
+}
+
 /// Bound sequential work to five list pages per ordered-timestamp poll.
 const ORDERED_TIMESTAMP_MAX_PAGES_PER_POLL: usize = 5;
 /// How long a widened overlap window must go without a late row before it is
@@ -2676,7 +2681,15 @@ where
                             .as_str()
                             .and_then(iso8601::parse_to_millis);
                     }
-                    outside.admits(item_kind, &event.payload, event.activity_at_ms)
+                    if outside.admits(item_kind, &event.payload, event.activity_at_ms) {
+                        true
+                    } else {
+                        advance.dropped.push((
+                            std::mem::take(&mut event.vendor_event_id),
+                            DropReason::OutsideWatchFiltered,
+                        ));
+                        false
+                    }
                 });
             }
             Ok(None) => {}
