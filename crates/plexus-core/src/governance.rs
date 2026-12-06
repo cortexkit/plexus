@@ -2303,6 +2303,9 @@ where
         }
         if github_leg.is_some() && handle_authority.is_some() {
             if let Some(tokens) = &self.github_policy_tokens {
+                if !narrowed {
+                    diag!(info governance: "{}", crate::github::credential::broad_leg_line(&reservation.action, broad_suffix.as_ref()));
+                }
                 tokens.record_leg(narrowed, broad_suffix);
             }
         }

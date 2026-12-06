@@ -103,6 +103,21 @@ pub struct BroadSuffix {
     pub unmatched: bool,
 }
 
+/// The operator-log line written for every bot leg sent with an
+/// installation's broad token. Health's leg counters live in memory and
+/// reset on restart; one line per leg lets a count over any period be read
+/// back from the log. It names only the catalog action and the redacted
+/// suffix label, never the request path.
+pub fn broad_leg_line(action: &str, suffix: Option<&BroadSuffix>) -> String {
+    match suffix {
+        Some(suffix) => format!(
+            "GitHub bot leg used the broad token: action={action} suffix={}",
+            suffix.template
+        ),
+        None => format!("GitHub bot leg used the broad token: action={action}"),
+    }
+}
+
 /// An injectable clock keeps cache expiry independent of wall-clock tests.
 pub struct HandleCredentialPreparer<P> {
     source: CkcredCredentialSource<P>,
@@ -250,5 +265,26 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialProvider for HandleCredential
 
     fn vendor_status(&self, app_handle_id: &str, generation: i64, reference: &str, status: u16) {
         HandleCredentialPreparer::vendor_status(self, app_handle_id, generation, reference, status)
+    }
+}
+
+#[cfg(test)]
+mod broad_leg_line_tests {
+    use super::*;
+
+    #[test]
+    fn names_the_action_and_only_the_redacted_suffix() {
+        let suffix = BroadSuffix {
+            template: "commits/{}".into(),
+            unmatched: true,
+        };
+        assert_eq!(
+            broad_leg_line("github.repo.get", Some(&suffix)),
+            "GitHub bot leg used the broad token: action=github.repo.get suffix=commits/{}"
+        );
+        assert_eq!(
+            broad_leg_line("add_issue_comment", None),
+            "GitHub bot leg used the broad token: action=add_issue_comment"
+        );
     }
 }
