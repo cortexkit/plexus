@@ -1,0 +1,1 @@
+{"code":"invalid_request","detail":{"field":"params.direct[1]"},"message":"tool name is repeated"}

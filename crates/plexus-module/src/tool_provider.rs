@@ -2,10 +2,11 @@
 
 use cortexkit_role_tool_provider::{
     catalog::{
-        check_modes, schema_digest, serves_call_mode, CatalogAnswer, CatalogRequest, CatalogTool,
+        check_direct_param, check_modes, schema_digest, select_direct, select_tools,
+        serves_call_mode, CapabilityGuide, CatalogAnswer, CatalogRequest, CatalogTool,
     },
     describe::{Major, RoleDescribe},
-    ops, PROVIDES,
+    ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
 };
 use serde_json::{Map, Value};
 use subc_protocol::{
@@ -25,6 +26,8 @@ fn invalid_request(field: &str, message: impl Into<String>) -> ErrorBody {
 }
 
 const PRESETS: [&str; 4] = ["head", "worker", "reader", "flow"];
+const WEB_SEARCH_TAG: &str = "web.search/v1";
+const CODE_SEARCH_TAG: &str = "code.search.public/v1";
 
 // Tags describe the tool's contract, not the caller's authority. Keep the
 // mapping explicit so consumers can discover providers by capability.
@@ -39,10 +42,27 @@ const TOOL_CAPABILITIES: &[(&str, &[&str])] = &[
     (manifest::GITHUB_WATCH_TOOL, &["plexus:github.watch/v1"]),
     ("events_get", &["plexus:events.get/v1"]),
     ("events", &["plexus:events/v1"]),
-    (WEB_SEARCH_TOOL, &["plexus:web.search/v1", "web.search/v1"]),
+    (WEB_SEARCH_TOOL, &["plexus:web.search/v1", WEB_SEARCH_TAG]),
+    (CODE_SEARCH_TOOL, &[CODE_SEARCH_TAG, CODE_SEARCH_CAPABILITY]),
+];
+
+const CAPABILITY_GUIDES: [(&str, &str); 2] = [
     (
-        CODE_SEARCH_TOOL,
-        &["code.search.public/v1", CODE_SEARCH_CAPABILITY],
+        WEB_SEARCH_TAG,
+        r#"Searches public web pages and returns ranked results with title, address, date when known, and a short excerpt. Use it for documentation, release notes, error messages, vendor changes and news.
+- For code in public GitHub repositories, use code search instead. Web search refuses queries that look like code lookups.
+- Private repositories, pinned versions and local files are not on the web. Read them from disk.
+- Filters: `include_domains` (bare hostnames such as `docs.github.com`) and `recency` (`day`, `week`, `month`, `year`).
+- Never put a key, token or password in a query. Queries are kept in the audit record, with secret-looking words redacted.
+- A `rate_limited` refusal carries `retry_after_ms`. Wait that long before you search again."#,
+    ),
+    (
+        CODE_SEARCH_TAG,
+        r#"Finds literal code patterns across about a million public GitHub repositories, on their default branch. Replies give the repository, path and numbered lines.
+- Narrow with `language` (for example `["Rust"]`), `repo` (a partial owner/name) and `path`. Use `regex: true` for a pattern, and `whole_words` or `match_case` to tighten it.
+- A reply holds at most 20 file matches, 100 lines per file and 32 KiB of text. If yours is cut, narrow the query instead of paging.
+- It can't see private repositories, other branches, a pinned version or tag, or docs.rs. Read those from disk.
+- For the project you are working in, use the local code search tools, not this one."#,
     ),
 ];
 
@@ -222,7 +242,10 @@ fn tools_for(
     }
     // Older callers may still send capabilities. Ignore the member regardless
     // of its value, but keep refusing other unsupported parameters.
-    if let Some(field) = params.keys().find(|field| field.as_str() != "capabilities") {
+    if let Some(field) = params
+        .keys()
+        .find(|field| !matches!(field.as_str(), "capabilities" | "tools" | "direct"))
+    {
         return Err(invalid_request(
             &format!("params.{field}"),
             "unknown plexus catalog parameter",
@@ -239,7 +262,15 @@ fn tools_for(
         // A request without a preset is for discovery, not tool selection.
         _ => false,
     });
-    Ok(tools)
+    if !params.contains_key("tools") {
+        check_direct_param(params)?;
+        return Ok(tools);
+    }
+    let selected = select_tools(params, &tools)?;
+    Ok(select_direct(params, &selected)?
+        .into_iter()
+        .cloned()
+        .collect())
 }
 
 #[cfg(test)]
@@ -269,6 +300,22 @@ fn catalog_answer(
     // tool selection; catalog_digest covers the actual answer.
     let tools = tools_for(request.preset.as_deref(), &request.params, tools)?;
     let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
+    // Guides are hashed catalog content. Serve them with explicit tool
+    // selection so existing callers keep exactly the catalog they pinned.
+    if request.params.contains_key("tools") {
+        let guides = CAPABILITY_GUIDES
+            .into_iter()
+            .filter(|(tag, _)| {
+                answer.tools.iter().any(|tool| {
+                    tool.capabilities
+                        .iter()
+                        .any(|capability| capability == *tag)
+                })
+            })
+            .map(|(tag, guide)| (tag.to_owned(), CapabilityGuide::new(guide)))
+            .collect();
+        answer = answer.with_capability_guides(guides);
+    }
     if request.preset.is_none() {
         answer = answer.with_presets(PRESETS);
     }
@@ -308,7 +355,11 @@ pub(crate) fn reply(name: &str, arguments: &Map<String, Value>) -> Result<Value,
             }],
             env!("CARGO_PKG_VERSION"),
         )
-        .with_capabilities(vec!["plexus:github.read.bulk/v1".to_owned()])
+        .with_capabilities(
+            ["plexus:github.read.bulk/v1", CATALOG_TOOLS, CATALOG_DIRECT]
+                .map(str::to_owned)
+                .to_vec(),
+        )
         .with_tool_capabilities(tool_capability_union());
         return Ok(serde_json::to_value(describe).expect("role description serializes"));
     }

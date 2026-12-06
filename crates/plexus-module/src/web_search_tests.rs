@@ -92,6 +92,32 @@ async fn code_lookup_guard_preserves_argument_validation() {
     assert_eq!(fixture.requests(), 0);
 }
 
+#[tokio::test]
+async fn catalog_guide_domain_example_passes_the_code_lookup_guard() {
+    let catalog = crate::tool_provider::reply(
+        cortexkit_role_tool_provider::ops::TOOL_CATALOG,
+        json!({"preset": "head", "params": {"tools": ["web_search"]}})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
+    let guide = catalog["capability_guides"]["web.search/v1"]["guide"]
+        .as_str()
+        .unwrap();
+    let (_, after_marker) = guide.split_once("bare hostnames such as `").unwrap();
+    let (domain, _) = after_marker.split_once('`').unwrap();
+
+    let fixture = Fixture::new("catalog-guide-domain");
+    let reply = fixture
+        .search(
+            Principal::Direct,
+            json!({"query": "release notes", "include_domains": [domain]}),
+        )
+        .await;
+    assert!(reply.get("result").is_some(), "{domain}: {reply}");
+    assert_eq!(fixture.requests(), 1);
+}
+
 fn aft() -> Principal {
     Principal::Reserved {
         module_id: "aft".to_string(),

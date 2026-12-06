@@ -276,14 +276,21 @@ async fn tool_catalog_route_uses_preset_despite_capabilities() {
 }
 
 #[tokio::test]
-async fn role_describe_route_retains_tool_tags_without_advertising_filter() {
+async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
     use subc_protocol::{FrameType, Principal};
 
     let frame = send_metadata(Principal::Direct, ops::ROLE_DESCRIBE, json!({})).await;
     assert_eq!(frame.header.ty, FrameType::Response);
     let body: Value = serde_json::from_slice(&frame.body).unwrap();
     assert_eq!(body["tool_capabilities"], json!(tool_capability_union()));
-    assert_eq!(body["capabilities"], json!(["plexus:github.read.bulk/v1"]));
+    assert_eq!(
+        body["capabilities"],
+        json!([
+            "plexus:github.read.bulk/v1",
+            "tool-catalog-tools/v1",
+            "tool-catalog-direct/v1"
+        ])
+    );
     cortexkit_role_tool_provider::describe::check_describe(&body).unwrap();
 }
 
@@ -310,6 +317,157 @@ fn catalog_search_presets_return_only_search_tools() {
     let answer = fetch(json!({}), None, Some("reader")).unwrap();
     assert_eq!(names(&answer), [CODE_SEARCH_TOOL]);
     cortexkit_role_tool_provider::catalog::check_presets(&answer, Some("reader")).unwrap();
+}
+
+#[test]
+fn catalog_selection_preserves_provider_order_and_entries() {
+    let get = |params| {
+        let arguments = json!({"preset": "head", "params": params});
+        reply(ops::TOOL_CATALOG, arguments.as_object().unwrap()).unwrap()
+    };
+    let full = get(json!({}));
+    let both = json!([CODE_SEARCH_TOOL, WEB_SEARCH_TOOL]);
+    let tools = get(json!({"tools": both, "capabilities": false}));
+    let direct_both = get(json!({"tools": both, "direct": both}));
+    let direct_web = get(json!({"tools": both, "direct": [WEB_SEARCH_TOOL]}));
+    let only_web = get(json!({"tools": [WEB_SEARCH_TOOL]}));
+    let empty = get(json!({"tools": both, "direct": []}));
+
+    assert_eq!(tools["tools"], full["tools"]);
+    assert_eq!(direct_both, tools);
+    assert_eq!(direct_web["tools"], json!([full["tools"][0]]));
+    assert_eq!(direct_web, only_web);
+    assert_eq!(empty["tools"], json!([]));
+    assert_ne!(empty["catalog_digest"], full["catalog_digest"]);
+}
+
+#[test]
+fn catalog_selection_refuses_first_bad_element_and_cannot_widen_preset() {
+    for (preset, params, field) in [
+        (Some("head"), json!({"tools": "web_search"}), "params.tools"),
+        (Some("head"), json!({"tools": []}), "params.tools"),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL, 1]}),
+            "params.tools[1]",
+        ),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL, ""]}),
+            "params.tools[1]",
+        ),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL, WEB_SEARCH_TOOL]}),
+            "params.tools[1]",
+        ),
+        (
+            Some("head"),
+            json!({"tools": ["invoke", 1]}),
+            "params.tools[0]",
+        ),
+        (
+            Some("worker"),
+            json!({"tools": ["github_react"], "direct": []}),
+            "params.tools[0]",
+        ),
+        (
+            Some("reader"),
+            json!({"tools": [CODE_SEARCH_TOOL, WEB_SEARCH_TOOL]}),
+            "params.tools[1]",
+        ),
+        (
+            None,
+            json!({"tools": [CODE_SEARCH_TOOL]}),
+            "params.tools[0]",
+        ),
+        (Some("head"), json!({"direct": []}), "params.direct"),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL], "direct": WEB_SEARCH_TOOL}),
+            "params.direct",
+        ),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL], "direct": [WEB_SEARCH_TOOL, 1]}),
+            "params.direct[1]",
+        ),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL], "direct": [WEB_SEARCH_TOOL, ""]}),
+            "params.direct[1]",
+        ),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL], "direct": [WEB_SEARCH_TOOL, WEB_SEARCH_TOOL]}),
+            "params.direct[1]",
+        ),
+        (
+            Some("head"),
+            json!({"tools": [WEB_SEARCH_TOOL], "direct": [CODE_SEARCH_TOOL, 1]}),
+            "params.direct[0]",
+        ),
+    ] {
+        let refusal = fetch(params.clone(), None, preset).unwrap_err();
+        assert_eq!(refusal.code, "invalid_request", "{params}");
+        assert_eq!(refusal.detail.unwrap()["field"], field, "{params}");
+    }
+}
+
+#[test]
+fn catalog_selection_guides_only_cover_answered_tools() {
+    use cortexkit_role_tool_provider::catalog::check_capability_guides;
+
+    for (preset, params, tags) in [
+        ("head", json!({}), &[][..]),
+        (
+            "head",
+            json!({"tools": [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL]}),
+            &["code.search.public/v1", "web.search/v1"][..],
+        ),
+        (
+            "head",
+            json!({"tools": [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL], "direct": [WEB_SEARCH_TOOL]}),
+            &["web.search/v1"][..],
+        ),
+        (
+            "head",
+            json!({"tools": [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL], "direct": []}),
+            &[][..],
+        ),
+        (
+            "reader",
+            json!({"tools": [CODE_SEARCH_TOOL]}),
+            &["code.search.public/v1"][..],
+        ),
+        ("flow", json!({"tools": ["github_read"]}), &[][..]),
+    ] {
+        let mut arguments = json!({"preset": preset, "params": params});
+        let mut wire = reply(ops::TOOL_CATALOG, arguments.as_object().unwrap()).unwrap();
+        let answer: CatalogAnswer = serde_json::from_value(wire.clone()).unwrap();
+        check_capability_guides(&answer).unwrap();
+        assert_eq!(
+            answer
+                .capability_guides
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            tags
+        );
+        assert_eq!(wire.get("capability_guides").is_none(), tags.is_empty());
+
+        wire.as_object_mut().unwrap().remove("catalog_digest");
+        assert_eq!(
+            answer.catalog_digest,
+            plexus_core::jcs_sha256(&wire).unwrap()
+        );
+        arguments["digest_only"] = json!(true);
+        let digest_only = reply(ops::TOOL_CATALOG, arguments.as_object().unwrap()).unwrap();
+        assert_eq!(
+            digest_only,
+            json!({"generation": answer.generation, "catalog_digest": answer.catalog_digest})
+        );
+    }
 }
 
 #[tokio::test]
@@ -414,6 +572,8 @@ async fn catalog_preset_wire_vectors_match_reply() {
             "{filename}"
         );
         let actual = &frame.body[..];
+        let answer: Value = serde_json::from_slice(actual).unwrap();
+        assert!(answer.get("capability_guides").is_none(), "{filename}");
         assert!(
             actual.len() < 65_536,
             "{filename} exceeds the catalog size limit"
@@ -436,6 +596,101 @@ async fn catalog_preset_wire_vectors_match_reply() {
             include_str!("../tests/fixtures/tool-catalog-presets/SHA256SUMS")
         );
     }
+}
+
+#[tokio::test]
+async fn catalog_selection_wire_vectors_match_reply() {
+    use std::{fmt::Write as _, fs, path::Path};
+    use subc_protocol::{FrameType, Principal};
+
+    let vectors = [
+        ("head", json!({"preset": "head"}), None),
+        (
+            "head-direct-empty",
+            json!({"preset": "head", "params": {"tools": [CODE_SEARCH_TOOL, WEB_SEARCH_TOOL], "direct": []}}),
+            None,
+        ),
+        (
+            "head-direct-web",
+            json!({"preset": "head", "params": {"tools": [CODE_SEARCH_TOOL, WEB_SEARCH_TOOL], "direct": [WEB_SEARCH_TOOL]}}),
+            None,
+        ),
+        (
+            "head-tools",
+            json!({"preset": "head", "params": {"tools": [CODE_SEARCH_TOOL, WEB_SEARCH_TOOL]}}),
+            None,
+        ),
+        (
+            "reader-code",
+            json!({"preset": "reader", "params": {"tools": [CODE_SEARCH_TOOL]}}),
+            None,
+        ),
+        (
+            "refuse-direct-outside-tools",
+            json!({"preset": "head", "params": {"tools": [WEB_SEARCH_TOOL], "direct": [CODE_SEARCH_TOOL]}}),
+            Some("params.direct[0]"),
+        ),
+        (
+            "refuse-direct-repeated",
+            json!({"preset": "head", "params": {"tools": [WEB_SEARCH_TOOL], "direct": [WEB_SEARCH_TOOL, WEB_SEARCH_TOOL]}}),
+            Some("params.direct[1]"),
+        ),
+        (
+            "refuse-direct-without-tools",
+            json!({"preset": "head", "params": {"direct": [WEB_SEARCH_TOOL]}}),
+            Some("params.direct"),
+        ),
+        (
+            "refuse-tool-outside-preset",
+            json!({"preset": "reader", "params": {"tools": [WEB_SEARCH_TOOL]}}),
+            Some("params.tools[0]"),
+        ),
+    ];
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tool-catalog-selection");
+    let regenerate =
+        std::env::var("PLEXUS_REGENERATE_CATALOG_SELECTION_FIXTURES").as_deref() == Ok("1");
+    let check_file = |filename: &str, bytes: &[u8]| {
+        let path = directory.join(filename);
+        if regenerate {
+            fs::write(&path, bytes).unwrap();
+        } else {
+            let pinned =
+                fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(
+                bytes == pinned,
+                "{} does not match the live vector",
+                path.display()
+            );
+        }
+    };
+
+    let mut sums = String::new();
+    for (name, arguments, refused_field) in vectors {
+        let request = serde_json::to_vec(&arguments).unwrap();
+        let frame = send_metadata(
+            Principal::Reserved {
+                module_id: "prefrontal".to_owned(),
+            },
+            ops::TOOL_CATALOG,
+            arguments,
+        )
+        .await;
+        if let Some(field) = refused_field {
+            assert_eq!(frame.header.ty, FrameType::Error, "{name}");
+            let error: ErrorBody = serde_json::from_slice(&frame.body).unwrap();
+            assert_eq!(error.code, "invalid_request", "{name}");
+            assert_eq!(error.detail.unwrap()["field"], field, "{name}");
+        } else {
+            assert_eq!(frame.header.ty, FrameType::Response, "{name}");
+        }
+        for (kind, bytes) in [("reply", &frame.body[..]), ("request", request.as_slice())] {
+            let filename = format!("{name}.{kind}.json");
+            writeln!(sums, "{}  {filename}", plexus_core::jcs::sha256_hex(bytes)).unwrap();
+            check_file(&filename, bytes);
+        }
+    }
+    check_file("SHA256SUMS", sums.as_bytes());
 }
 
 #[test]

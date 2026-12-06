@@ -1,0 +1,1 @@
+{"code":"invalid_request","detail":{"field":"params.tools[0]"},"message":"this request does not serve the named tool"}
