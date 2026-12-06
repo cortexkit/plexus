@@ -483,7 +483,10 @@ fn v22_ownership_and_repository_refusals_send_no_mutation_and_replay() {
             if request["action"] == "pr edit" {
                 let message = first["result"]["detail"]["message"].as_str().unwrap();
                 assert!(message.contains("#7 was opened by "));
-                assert!(message.contains("GH_SHIM_BYPASS=operator"));
+                // The bypass admits only label changes for `pr edit`, so the
+                // refusal must not offer it as a way to edit the body.
+                assert!(message.ends_with("Ask the author."), "{message}");
+                assert!(!message.contains("GH_SHIM_BYPASS"), "{message}");
             } else {
                 assert_eq!(first["result"]["detail"]["number"], 7);
                 assert_eq!(

@@ -408,7 +408,20 @@ fn owned(value: &Value, login: &str) -> bool {
         && value.pointer("/user/type").and_then(Value::as_str) == Some("Bot")
 }
 
-const PR_EDIT_NOT_OWN_MESSAGE: &str = "'{verb}' changes only pull requests this repository's bot opened ({bot}); #{number} was opened by {author}. Ask the author, or run it as the operator with GH_SHIM_BYPASS=operator.";
+const PR_EDIT_NOT_OWN_MESSAGE: &str = "'{verb}' changes only pull requests this repository's bot opened ({bot}); #{number} was opened by {author}. {remedy}";
+
+/// Agents reach this facade through a `gh` shim whose signed command list
+/// decides what `GH_SHIM_BYPASS=operator` may run. Only `pr enqueue` (a
+/// queue-shaped `gh pr merge`) becomes an operator command there. `pr edit`
+/// admits label changes only, and `pr dequeue` has no operator form, so the
+/// bypass sends those callers straight back to this refusal.
+fn pr_not_own_remedy(verb: &str) -> &'static str {
+    if verb == "pr enqueue" {
+        "Ask the author, or run it as the operator with GH_SHIM_BYPASS=operator."
+    } else {
+        "Ask the author."
+    }
+}
 
 fn stack_not_own(pr: &Value, number: &Value, login: &str) -> taxonomy::Failure {
     let author = pr["user"]["login"].as_str().unwrap_or("unknown");
@@ -1179,6 +1192,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 _ => "pr edit",
             };
             let message = PR_EDIT_NOT_OWN_MESSAGE
+                .replace("{remedy}", pr_not_own_remedy(verb))
                 .replace("{verb}", verb)
                 .replace("{bot}", &login)
                 .replace("{number}", &args["pull_number"].to_string())
