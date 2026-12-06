@@ -6,6 +6,7 @@ import re
 import sys
 
 CORPORA = (
+    'catalog-member-v1',
     'flow-audience-v1',
     'permissions-v1',
     'entorhinal-roles/role-claims-v1',
