@@ -412,13 +412,13 @@ fn rules_release_2026_12_4_serves_the_cache_issue_and_commit_reads() {
     }
 }
 
-/// Rules candidate 2026.12.5 (revision 8) adds the single-commit read and
+/// Rules release 2026.12.5 (revision 8) adds the single-commit read and
 /// the workflow-file read (`gh workflow view --yaml`), the two suffix reads
 /// that still used the broad installation key under revision 7. Each must
 /// match its own kind without stealing the commit's check-run and status
 /// reads, and the file read must stay inside `.github/workflows/`.
 #[test]
-fn rules_candidate_2026_12_5_serves_the_commit_and_workflow_file_reads() {
+fn rules_release_2026_12_5_serves_the_commit_and_workflow_file_reads() {
     let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.5.json");
     let sha256 = "19bda539ca42c57ff6cd4a342cfa3ccc7ef7fd39f70e6effb7c94fd406d9e803";
     assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
