@@ -90,7 +90,9 @@ impl Refusal {
     }
 
     fn entry(&self, package: &str) -> Value {
-        // The v1 consumer sample defines a reason string, not a separate code field.
+        // Entorhinal's check reply carries one reason string per refused
+        // package (tests/fixtures/catalog-consumer-v1/check.json), with no
+        // separate code field, so the code leads the reason.
         json!({"package": package, "reason": format!("{}: {}", self.code, self.detail)})
     }
 }
