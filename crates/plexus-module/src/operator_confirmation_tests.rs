@@ -264,8 +264,13 @@ const WIDENING: &[&str] = &[
     manifest::ADMIN_AGENT_POLICY_ENABLE_OP,
 ];
 
+/// The only widening operation the trusted app may confirm without a prompt.
+/// Everything else in `WIDENING` is dangerous by the prompts rule: it widens
+/// what an agent, device or program can reach, or hands out keys.
+const ROUTINE: &[&str] = &[manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP];
+
 #[test]
-fn manifest_declares_exactly_the_confirming_operations() {
+fn manifest_declares_only_routine_operations_and_all_widening_ones_confirm() {
     let manifest = manifest::build("plexus");
     manifest.validate_confirm_operations().unwrap();
     let declared: std::collections::BTreeSet<_> = manifest
@@ -275,8 +280,10 @@ fn manifest_declares_exactly_the_confirming_operations() {
         .iter()
         .map(String::as_str)
         .collect();
+    let routine: std::collections::BTreeSet<_> = ROUTINE.iter().copied().collect();
+    assert_eq!(declared, routine);
     let widening: std::collections::BTreeSet<_> = WIDENING.iter().copied().collect();
-    assert_eq!(declared, widening);
+    assert!(routine.is_subset(&widening));
 
     // Exercise every confirmation condition, including the composites whose
     // handlers plan their own summaries, against all advertised management ops.
@@ -294,7 +301,7 @@ fn manifest_declares_exactly_the_confirming_operations() {
         .map(|operation| operation.name.as_str())
         .filter(|method| operator_confirmation::may_need_confirmation(method, &params))
         .collect();
-    assert_eq!(declared, confirming);
+    assert_eq!(widening, confirming);
 }
 
 fn route() -> RouteFrameContext {

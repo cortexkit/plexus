@@ -255,26 +255,13 @@ pub fn build_with_launch_nonce_source(
         // signals a module raises about itself; nothing here qualifies.
         .self_signals(None)
         .events(Some(published_event_declarations()))
-        .confirm_operations(Some(vec![
-            ADMIN_ISSUE_TICKET_OP.to_owned(),
-            ADMIN_GRANT_OP.to_owned(),
-            ADMIN_LABEL_ADD_OP.to_owned(),
-            ADMIN_GRANT_LABEL_OP.to_owned(),
-            ADMIN_WIDEN_CEILING_OP.to_owned(),
-            ADMIN_SET_POLICY_OP.to_owned(),
-            ADMIN_REPIN_ACTION_OP.to_owned(),
-            ADMIN_REBIND_CREDENTIAL_OP.to_owned(),
-            ADMIN_RECIPIENTS_ADD_OP.to_owned(),
-            GITHUB_IMPORT_OP.to_owned(),
-            GITHUB_BIND_OP.to_owned(),
-            GITHUB_GRANT_OP.to_owned(),
-            ADMIN_ADD_WEB_SEARCH_PROVIDER_OP.to_owned(),
-            ADMIN_ADD_WRITE_CONNECTION_OP.to_owned(),
-            ADMIN_ADD_POLL_CONNECTION_OP.to_owned(),
-            ADMIN_WIDEN_AND_GRANT_OP.to_owned(),
-            ADMIN_ONBOARD_GITHUB_BOT_OP.to_owned(),
-            ADMIN_AGENT_POLICY_ENABLE_OP.to_owned(),
-        ]))
+        // `confirm_operations` lists the operations the trusted Alfonso app
+        // may confirm without a Touch ID or password prompt. Only routine
+        // ones belong here: adding a web search provider is undone in the app
+        // by removing it. Every other widening operation still sends an
+        // `operator.confirm` naming itself, and an unlisted name always
+        // prompts, in the app and in a terminal.
+        .confirm_operations(Some(vec![ADMIN_ADD_WEB_SEARCH_PROVIDER_OP.to_owned()]))
         // The same facts the binary already embeds for deploy verification
         // (health `buildCommit`/`lockDigest`), now
         // declared on the wire so the supervisor's declared-vs-observed
