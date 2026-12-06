@@ -412,6 +412,84 @@ fn rules_release_2026_12_4_serves_the_cache_issue_and_commit_reads() {
     }
 }
 
+/// Rules candidate 2026.12.5 (revision 8) adds the single-commit read and
+/// the workflow-file read (`gh workflow view --yaml`), the two suffix reads
+/// that still used the broad installation key under revision 7. Each must
+/// match its own kind without stealing the commit's check-run and status
+/// reads, and the file read must stay inside `.github/workflows/`.
+#[test]
+fn rules_candidate_2026_12_5_serves_the_commit_and_workflow_file_reads() {
+    let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.5.json");
+    let sha256 = "19bda539ca42c57ff6cd4a342cfa3ccc7ef7fd39f70e6effb7c94fd406d9e803";
+    assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.5","sha256":sha256});
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules;
+    let result = checked(&document);
+    for kind in ["github.commit.get", "github.workflow_file.get"] {
+        assert!(result.serves_kind(kind), "{kind} {:?}", result.unserved);
+    }
+    assert_eq!(
+        result.unserved,
+        vec![Unserved {
+            name: "node_repository".into(),
+            reason: "policy_kind_not_catalogued"
+        }]
+    );
+    let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+    for (path, query, expected) in [
+        ("commits/6f1c2e0", json!({}), "github.commit.get"),
+        (
+            "commits/main",
+            json!({"per_page":"100"}),
+            "github.commit.get",
+        ),
+        (
+            "commits/6f1c2e0/check-runs",
+            json!({}),
+            "github.commit.check_runs",
+        ),
+        ("commits/6f1c2e0/status", json!({}), "github.commit.status"),
+        (
+            "contents/.github/workflows/ci.yml",
+            json!({"ref":"main"}),
+            "github.workflow_file.get",
+        ),
+        (
+            "contents/.github/workflows/ci.yml",
+            json!({}),
+            "github.workflow_file.get",
+        ),
+        (
+            "actions/workflows/ci.yml",
+            json!({}),
+            "github.actions.workflow.get",
+        ),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::Unique(expected),
+            "{path} {query}"
+        );
+    }
+    for path in [
+        "contents/README.md",
+        "contents/.github/CODEOWNERS",
+        "contents/.github/workflows/nested/ci.yml",
+        "contents/.github/workflows",
+        "commits",
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":{}});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::None,
+            "{path}"
+        );
+    }
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();
