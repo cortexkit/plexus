@@ -19,6 +19,7 @@ macro_rules! eprintln {
 }
 
 mod background;
+mod catalog_consumer;
 mod catalog_loader;
 mod facade;
 mod facade_catalog;

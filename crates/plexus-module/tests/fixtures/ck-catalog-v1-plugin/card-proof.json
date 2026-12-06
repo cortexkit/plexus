@@ -1,0 +1,151 @@
+{
+  "schema": "ck-catalog-v1/card-proof",
+  "cases": [
+    {
+      "name": "card_facts_pass_through",
+      "method": "catalog_consumer.check",
+      "reply": {
+        "ok": true,
+        "card_section": "Test-vector review for Board tidy.",
+        "card_facts": {
+          "basal_id": "cortexkit--flow-board-tidy",
+          "version": 3,
+          "code_hash": "db66caa727b9af9da0828b87c7bc8ed6ed08896f6fbd33236c9aaf327d62d909",
+          "audience": {
+            "kind": "agent",
+            "id": "test-agent"
+          },
+          "agent_id": "test-agent"
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "card_facts_over_4_kib",
+      "method": "catalog_consumer.check",
+      "reply": {
+        "ok": true,
+        "card_section": "Test-vector review for Board tidy.",
+        "card_facts": {
+          "basal_id": "cortexkit--flow-board-tidy",
+          "version": 3,
+          "code_hash": "db66caa727b9af9da0828b87c7bc8ed6ed08896f6fbd33236c9aaf327d62d909",
+          "audience": {
+            "kind": "agent",
+            "id": "test-agent"
+          },
+          "agent_id": "test-agent",
+          "padding": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "card_facts_too_large",
+        "field": "card_facts"
+      }
+    },
+    {
+      "name": "card_status_approved",
+      "method": "catalog.card_status",
+      "reply": {
+        "state": "approved",
+        "subject": {
+          "name": "@cortexkit/flow-board-tidy",
+          "version": "1.0.0"
+        },
+        "answered_at_ms": 1798000000000,
+        "facts": {
+          "prefrontal": {
+            "basal_id": "cortexkit--flow-board-tidy",
+            "version": 3,
+            "code_hash": "db66caa727b9af9da0828b87c7bc8ed6ed08896f6fbd33236c9aaf327d62d909",
+            "audience": {
+              "kind": "agent",
+              "id": "test-agent"
+            },
+            "agent_id": "test-agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "card_status_declined",
+      "method": "catalog.card_status",
+      "reply": {
+        "state": "declined",
+        "subject": {
+          "name": "@cortexkit/flow-board-tidy",
+          "version": "1.0.0"
+        },
+        "answered_at_ms": 1798000000000,
+        "facts": {
+          "prefrontal": {
+            "basal_id": "cortexkit--flow-board-tidy",
+            "version": 3,
+            "code_hash": "db66caa727b9af9da0828b87c7bc8ed6ed08896f6fbd33236c9aaf327d62d909",
+            "audience": {
+              "kind": "agent",
+              "id": "test-agent"
+            },
+            "agent_id": "test-agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "card_status_pending",
+      "method": "catalog.card_status",
+      "reply": {
+        "state": "pending",
+        "subject": {
+          "name": "@cortexkit/flow-board-tidy",
+          "version": "1.0.0"
+        },
+        "facts": {
+          "prefrontal": {
+            "basal_id": "cortexkit--flow-board-tidy",
+            "version": 3,
+            "code_hash": "db66caa727b9af9da0828b87c7bc8ed6ed08896f6fbd33236c9aaf327d62d909",
+            "audience": {
+              "kind": "agent",
+              "id": "test-agent"
+            },
+            "agent_id": "test-agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "card_status_expired",
+      "method": "catalog.card_status",
+      "reply": {
+        "state": "expired",
+        "subject": {
+          "name": "@cortexkit/flow-board-tidy",
+          "version": "1.0.0"
+        },
+        "facts": {
+          "prefrontal": {
+            "basal_id": "cortexkit--flow-board-tidy",
+            "version": 3,
+            "code_hash": "db66caa727b9af9da0828b87c7bc8ed6ed08896f6fbd33236c9aaf327d62d909",
+            "audience": {
+              "kind": "agent",
+              "id": "test-agent"
+            },
+            "agent_id": "test-agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "card_status_unknown",
+      "method": "catalog.card_status",
+      "reply": {
+        "state": "unknown"
+      }
+    }
+  ]
+}

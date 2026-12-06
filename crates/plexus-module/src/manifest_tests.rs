@@ -908,6 +908,28 @@ fn privileged_ops_are_absent_from_the_tool_surface() {
 }
 
 #[test]
+fn manifest_declares_plugin_catalog_consumer() {
+    let manifest = build("plexus");
+    let encoded = serde_json::to_value(&manifest).unwrap();
+    assert!(encoded["capabilities"]["provides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == "ck-catalog-consumer-plugin/v1"));
+    let ProviderRole::ManagementSurface { operations, .. } = &manifest.provides[1] else {
+        panic!("plexus must expose a ManagementSurface role");
+    };
+    for method in ["catalog_consumer.check", "catalog_consumer.prefetch"] {
+        assert!(!operations.iter().any(|operation| operation.name == method));
+    }
+    assert!(manifest.provides.iter().any(|role| matches!(role,
+        ProviderRole::InternalService {service_id, agent_facing: false, operations, ..}
+            if service_id == "catalog-consumer"
+                && operations == &["catalog_consumer.check", "catalog_consumer.prefetch"]
+    )));
+}
+
+#[test]
 fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
     let manifest = build("plexus");
     let ProviderRole::ManagementSurface { operations, .. } = &manifest.provides[1] else {

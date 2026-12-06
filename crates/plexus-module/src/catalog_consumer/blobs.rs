@@ -1,0 +1,227 @@
+use super::{body, Package, Refusal};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use plexus_core::jcs::sha256_hex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{future::Future, path::Path, time::Duration};
+use subc_client_rs::{CallError, CallOptions, SubcConsumer};
+use subc_protocol::{BindIdentity, RouteTarget};
+use tokio::sync::OnceCell;
+
+const READ_BLOB: &str = "catalog.read_blob";
+const READ_MEMBER: &str = "catalog.read_member";
+const CHUNK_BYTES: u64 = 64 * 1024;
+const MAX_MANIFEST_BYTES: u64 = crate::MAX_REQUEST_BYTES as u64;
+const PEER_BOUND: Duration = Duration::from_secs(3);
+
+pub(super) trait CatalogPeer: Sync {
+    fn call(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, Refusal>> + Send;
+}
+
+#[cfg(test)]
+impl<F> CatalogPeer for F
+where
+    F: Fn(&'static str, Value) -> Result<Value, Refusal> + Sync,
+{
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        self(method, params)
+    }
+}
+
+pub(super) struct Entorhinal<'a> {
+    connection_file: Option<&'a Path>,
+    consumer: OnceCell<SubcConsumer>,
+}
+
+impl<'a> Entorhinal<'a> {
+    pub(super) fn new(connection_file: Option<&'a Path>) -> Self {
+        Self {
+            connection_file,
+            consumer: OnceCell::new(),
+        }
+    }
+}
+
+impl CatalogPeer for Entorhinal<'_> {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        let consumer = self
+            .consumer
+            .get_or_try_init(|| async {
+                let path = self.connection_file.ok_or_else(unavailable)?;
+                tokio::time::timeout(PEER_BOUND, SubcConsumer::connect(path, Default::default()))
+                    .await
+                    .map_err(|_| unavailable())?
+                    .map_err(|_| unavailable())
+            })
+            .await?;
+        let reply = consumer
+            .call(
+                RouteTarget::ManagementSurface {
+                    module_id: "entorhinal".into(),
+                },
+                BindIdentity::new("plexus", "module"),
+                serde_json::to_vec(&json!({"method": method, "params": params}))
+                    .expect("serialize JSON value"),
+                CallOptions {
+                    timeout: PEER_BOUND,
+                    route_retry_deadline: PEER_BOUND,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|error| match error {
+                CallError::Module(body) => peer_refusal(&body.code),
+                _ => unavailable(),
+            })?;
+        let reply = serde_json::from_slice(&reply).map_err(|_| malformed())?;
+        crate::connector_home::role_reply(reply).map_err(|error| peer_refusal(&error.code))
+    }
+}
+
+fn unavailable() -> Refusal {
+    Refusal::new("catalog_read_failed", "Entorhinal route unavailable")
+}
+
+fn peer_refusal(code: &str) -> Refusal {
+    Refusal::new(
+        "catalog_read_failed",
+        format!(
+            "Entorhinal refused the read ({})",
+            crate::replies::diagnostic_label(code)
+        ),
+    )
+}
+
+fn malformed() -> Refusal {
+    Refusal::new(
+        "catalog_read_failed",
+        "Entorhinal returned a malformed chunk",
+    )
+}
+
+pub(super) async fn manifest(
+    package: &Package,
+    peer: &impl CatalogPeer,
+) -> Result<Vec<u8>, Refusal> {
+    read(
+        peer,
+        READ_BLOB,
+        json!({"sha256": package.manifest_sha256}),
+        &package.manifest_sha256,
+        None,
+        MAX_MANIFEST_BYTES,
+    )
+    .await
+}
+
+pub(super) async fn connector_files(
+    package: &Package,
+    connector: &body::Connector<'_>,
+    peer: &impl CatalogPeer,
+) -> Result<(Vec<u8>, Vec<u8>), Refusal> {
+    if !valid_digest(&package.archive_sha256) {
+        return Err(Refusal::new("manifest_invalid", "invalid archive_sha256"));
+    }
+    let manifest = read_member(package, &connector.manifest, MAX_MANIFEST_BYTES, peer).await?;
+    let guide = read_member(
+        package,
+        &connector.capability.guide,
+        body::GUIDE_LIMIT,
+        peer,
+    )
+    .await?;
+    Ok((manifest, guide))
+}
+
+async fn read_member(
+    package: &Package,
+    file: &body::File<'_>,
+    limit: u64,
+    peer: &impl CatalogPeer,
+) -> Result<Vec<u8>, Refusal> {
+    read(
+        peer,
+        READ_MEMBER,
+        json!({"archive_sha256": package.archive_sha256, "path": file.path}),
+        file.sha256,
+        Some(file.bytes),
+        limit,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct Chunk {
+    bytes: String,
+    offset: u64,
+    total: u64,
+}
+
+async fn read(
+    peer: &impl CatalogPeer,
+    method: &'static str,
+    mut params: Value,
+    digest: &str,
+    expected_size: Option<u64>,
+    limit: u64,
+) -> Result<Vec<u8>, Refusal> {
+    if !valid_digest(digest) {
+        return Err(Refusal::new(
+            "manifest_invalid",
+            "expected a lowercase SHA-256 digest",
+        ));
+    }
+    let mut bytes = Vec::new();
+    let mut total = expected_size;
+    loop {
+        let offset = bytes.len() as u64;
+        params["offset"] = json!(offset);
+        params["length"] = json!(CHUNK_BYTES);
+        let reply = peer.call(method, params.clone()).await?;
+        let chunk: Chunk = serde_json::from_value(reply).map_err(|_| malformed())?;
+        if chunk.total > limit {
+            return Err(Refusal::new(
+                "catalog_read_failed",
+                format!("catalog file exceeds {limit} bytes"),
+            ));
+        }
+        if chunk.offset != offset || total.is_some_and(|total| total != chunk.total) {
+            return Err(malformed());
+        }
+        let len = chunk
+            .total
+            .checked_sub(offset)
+            .ok_or_else(malformed)?
+            .min(CHUNK_BYTES) as usize;
+        if chunk.bytes.len() != len.div_ceil(3) * 4 {
+            return Err(malformed());
+        }
+        let decoded = STANDARD.decode(chunk.bytes).map_err(|_| malformed())?;
+        if decoded.len() != len {
+            return Err(malformed());
+        }
+        bytes.extend_from_slice(&decoded);
+        if bytes.len() as u64 == chunk.total {
+            break;
+        }
+        total = Some(chunk.total);
+    }
+    if sha256_hex(&bytes) != digest {
+        return Err(Refusal::new(
+            "sha_mismatch",
+            "catalog file does not match its signed SHA-256 digest",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}

@@ -245,7 +245,7 @@ pub fn build_with_launch_nonce_source(
         // admits Callosum's stamped callers under separate federated consent,
         // never under local agent or module grants.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-        provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string()],
+        provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))
@@ -516,6 +516,11 @@ pub fn build_with_launch_nonce_source(
             config_schema: json!({ "type": "object" }),
             observability: Vec::new(),
             identity_scope: Vec::new(),
+        }, ProviderRole::InternalService {
+            service_id: crate::catalog_consumer::SERVICE.to_string(),
+            transport: subc_protocol::manifest::InternalTransport::Bulk,
+            agent_facing: false,
+            operations: vec![crate::catalog_consumer::CHECK.to_string(), crate::catalog_consumer::PREFETCH.to_string()],
         }])
     // Routing chooses each web search's provider among the routes declared
     // here. HELLO declares every route in the provider table because the
