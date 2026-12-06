@@ -6519,3 +6519,41 @@ fn random_ids_from_consecutive_calls_are_distinct() {
     assert_ne!(first, second);
     assert!(first.starts_with("event_") && second.starts_with("event_"));
 }
+
+/// Every governed call commits audit rows, so the store's per-commit disk
+/// flush sets a floor under each call's latency. Run on the target machine
+/// (macOS flushes the drive cache on every commit) to see that floor.
+#[test]
+#[ignore = "audit commit latency measurement"]
+fn audit_commit_latency() {
+    let scratch = crate::test_scratch::Scratch::database("audit-commit-latency");
+    let store = PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+        module_id: "plexus".into(),
+        storage_namespace: "default".into(),
+        isolation: cortexkit_store_types::Isolation::Module,
+        backend: cortexkit_store_types::StorageBackend::Sqlite {
+            path: scratch.path().to_string_lossy().into_owned(),
+        },
+    })
+    .unwrap();
+    let record = AuditRecord::ceremony("direct", None, None, "measure", "read", None);
+    for _ in 0..20 {
+        store.append_audit(&record).unwrap();
+    }
+    let mut samples: Vec<std::time::Duration> = (0..500)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            store.append_audit(&record).unwrap();
+            started.elapsed()
+        })
+        .collect();
+    samples.sort();
+    let pick = |q: f64| samples[((samples.len() as f64 - 1.0) * q) as usize];
+    println!(
+        "audit commit: p50 {:?} p90 {:?} p99 {:?} max {:?}",
+        pick(0.5),
+        pick(0.9),
+        pick(0.99),
+        samples[samples.len() - 1]
+    );
+}
