@@ -105,6 +105,8 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
             }
+            // RouteBind admits Entorhinal only to the catalog consumer service.
+            let catalog_route = catalog_consumer::is_caller(Some(&binding.principal));
             let principal_permit = binding.admission.try_acquire_owned();
             let permit = route_bindings.in_flight.clone().try_acquire_owned();
             let (Ok(permit), Ok(principal_permit)) = (permit, principal_permit) else {
@@ -120,6 +122,16 @@ pub(super) async fn handle_frame(
             };
             let writer = writer.clone();
             let state = Arc::clone(state);
+            if catalog_route {
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let _principal_permit = principal_permit;
+                    if let Err(error) = catalog_consumer::serve(frame, &writer, &state).await {
+                        plexus_core::diag!(warn wire: "could not send plugin catalog check reply: {error}");
+                    }
+                });
+                return Ok(true);
+            }
             let route_bindings = Arc::clone(route_bindings);
             tokio::spawn(async move {
                 let _permit = permit;

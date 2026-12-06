@@ -95,6 +95,16 @@ pub struct Transport {
     pub url_from_connection: bool,
 }
 
+impl Transport {
+    /// Host of the signed fixed URL, using the same URL parser as the HTTP client.
+    pub fn fixed_host(&self) -> Option<String> {
+        reqwest::Url::parse(&self.url)
+            .ok()?
+            .host_str()
+            .map(str::to_owned)
+    }
+}
+
 /// The manifest spelling of a transport kind, for refusal messages.
 ///
 /// Matches the `snake_case` serde rename so the error names the value the

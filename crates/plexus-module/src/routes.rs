@@ -236,6 +236,7 @@ pub(super) async fn handle_control_request(
         ModuleControlRequest::RouteBind {
             route_channel,
             epoch,
+            target,
             principal,
             scope,
             call_mode,
@@ -273,12 +274,21 @@ pub(super) async fn handle_control_request(
             }
             // Federated admission was checked against the stamp above. It does
             // not put Callosum on the first-party list.
+            // Entorhinal asks each consumer module to check its packages before
+            // the install card. Its unscoped Classic route serves only the two
+            // consumer operations and confers no first-party connector standing.
+            let catalog_caller = catalog_consumer::is_caller(principal.as_ref());
+            let catalog_service = matches!(target, subc_protocol::RouteTarget::InternalService { service_id, .. } if service_id == catalog_consumer::SERVICE);
+            let catalog_consumer =
+                catalog_caller && catalog_service && scope.is_none() && mode == CallMode::Classic;
             let bind_label = principal
                 .as_ref()
                 .map(principal::principal_key)
                 .unwrap_or_else(|| "absent".into());
-            if !federated::is_callosum(principal.as_ref())
-                && !principal::trust_for_principal(&principal).is_first_party()
+            if ((catalog_caller || catalog_service) && !catalog_consumer)
+                || (!federated::is_callosum(principal.as_ref())
+                    && !catalog_consumer
+                    && !principal::trust_for_principal(&principal).is_first_party())
             {
                 eprintln!(info wire:
                     "route bind from principal '{bind_label}' on channel {route_channel}: REFUSED (not first-party)"

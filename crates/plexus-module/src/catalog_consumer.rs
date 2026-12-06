@@ -1,0 +1,341 @@
+//! Read-only review of signed plugin packages for Entorhinal's install card.
+
+mod blobs;
+mod body;
+
+use crate::{
+    catalog_loader::parse_catalog_manifest,
+    replies::{blocking_section, send_tool_response, tool_error},
+    ModuleError, ModuleState,
+};
+use plexus_core::manifest::{AppManifest, AuthMode, Risk, TransportKind};
+use plexus_core::PlexusStore;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
+use subc_protocol::{Frame, Principal};
+use tokio::sync::mpsc;
+
+pub(super) const CAPABILITY: &str = "ck-catalog-consumer-plugin/v1";
+pub(super) const SERVICE: &str = "catalog-consumer";
+pub(super) const CHECK: &str = "catalog_consumer.check";
+pub(super) const PREFETCH: &str = "catalog_consumer.prefetch";
+
+pub(super) fn is_caller(principal: Option<&Principal>) -> bool {
+    matches!(principal, Some(Principal::Reserved { module_id }) if module_id == "entorhinal")
+}
+
+pub(super) async fn serve(
+    frame: Frame,
+    writer: &mpsc::Sender<Frame>,
+    state: &ModuleState,
+) -> Result<(), ModuleError> {
+    let response = match serde_json::from_slice::<Value>(&frame.body) {
+        Ok(body) if body.get("name").is_none() => match body["method"].as_str() {
+            Some(method @ (CHECK | PREFETCH)) => {
+                run(
+                    method,
+                    &body["params"],
+                    state.store(),
+                    state.runtime.catalog_consumer_connection_file.as_deref(),
+                )
+                .await
+            }
+            _ => service_refusal(),
+        },
+        _ => service_refusal(),
+    };
+    send_tool_response(
+        writer,
+        frame.header.ver,
+        frame.header.channel,
+        frame.header.epoch,
+        frame.header.corr,
+        response,
+    )
+    .await
+}
+
+fn service_refusal() -> Value {
+    tool_error("unknown_method", "the catalog-consumer service only serves catalog_consumer.check and catalog_consumer.prefetch")
+}
+
+async fn run(
+    method: &str,
+    params: &Value,
+    store: &PlexusStore,
+    connection_file: Option<&Path>,
+) -> Value {
+    let peer = blobs::Entorhinal::new(connection_file);
+    dispatch(method, params, &peer, |key| {
+        blocking_section(|| key_is_loaded(store, key))
+    })
+    .await
+}
+
+#[derive(Debug)]
+struct Refusal {
+    code: &'static str,
+    detail: String,
+}
+
+impl Refusal {
+    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    fn entry(&self, package: &str) -> Value {
+        // The v1 consumer sample defines a reason string, not a separate code field.
+        json!({"package": package, "reason": format!("{}: {}", self.code, self.detail)})
+    }
+}
+
+#[derive(Deserialize)]
+struct Package {
+    name: String,
+    kind: String,
+    manifest_sha256: String,
+    archive_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Check {
+    plan_id: String,
+    packages: Vec<Package>,
+}
+
+async fn dispatch(
+    method: &str,
+    params: &Value,
+    peer: &impl blobs::CatalogPeer,
+    key_is_taken: impl Fn(&str) -> Result<bool, Refusal> + Sync,
+) -> Value {
+    if method == PREFETCH {
+        return json!({"result": {"ready": true}});
+    }
+    let Ok(Check { plan_id, packages }) = serde_json::from_value(params.clone()) else {
+        return tool_error("invalid_params", "expected plan_id and packages");
+    };
+    if plan_id.is_empty() {
+        return tool_error("invalid_params", "plan_id must not be empty");
+    }
+    // Entorhinal has 20 seconds for the whole call; leave time for the response.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(19);
+    check_packages(&packages, deadline, peer, &key_is_taken).await
+}
+
+async fn check_packages(
+    packages: &[Package],
+    deadline: tokio::time::Instant,
+    peer: &impl blobs::CatalogPeer,
+    key_is_taken: &(impl Fn(&str) -> Result<bool, Refusal> + Sync),
+) -> Value {
+    let mut sections = Vec::new();
+    let mut refusals = Vec::new();
+    for package in packages.iter().filter(|package| package.kind == "plugin") {
+        let result = if tokio::time::Instant::now() < deadline {
+            tokio::time::timeout_at(deadline, check_package(package, peer, key_is_taken))
+                .await
+                .ok()
+        } else {
+            None
+        };
+        match result.unwrap_or_else(|| {
+            Err(Refusal::new(
+                "catalog_check_timeout",
+                "could not review package before the deadline",
+            ))
+        }) {
+            Ok(section) => sections.push(section),
+            Err(error) => refusals.push(error.entry(&package.name)),
+        }
+    }
+    if refusals.is_empty() {
+        json!({"result": {"ok": true, "card_section": sections.join("\n\n")}})
+    } else {
+        json!({"result": {"ok": false, "refusals": refusals}})
+    }
+}
+
+fn key_is_loaded(store: &PlexusStore, key: &str) -> Result<bool, Refusal> {
+    Ok(store
+        .list_manifest_summaries("system")
+        .map_err(|_| {
+            Refusal::new(
+                "connector_catalog_unavailable",
+                "could not read the loaded connector keys",
+            )
+        })?
+        .iter()
+        .any(|manifest| manifest.key == key))
+}
+
+async fn check_package(
+    package: &Package,
+    peer: &impl blobs::CatalogPeer,
+    key_is_taken: &(impl Fn(&str) -> Result<bool, Refusal> + Sync),
+) -> Result<String, Refusal> {
+    let bytes = blobs::manifest(package, peer).await?;
+    let manifest: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| Refusal::new("manifest_invalid", format!("ck.json: {error}")))?;
+    if manifest["name"].as_str() != Some(&package.name)
+        || manifest["kind"] != "plugin"
+        || manifest["schema"] != "ck-package/v1"
+    {
+        return Err(Refusal::new(
+            "manifest_invalid",
+            "ck.json is not the selected plugin manifest",
+        ));
+    }
+    let Some(connector) = body::parse(&manifest)? else {
+        return Ok("Adds no service connection.".into());
+    };
+    let (manifest_bytes, guide_bytes) = blobs::connector_files(package, &connector, peer).await?;
+    std::str::from_utf8(&guide_bytes).map_err(|_| {
+        Refusal::new(
+            "manifest_invalid",
+            "body.capability.guide: expected UTF-8 text",
+        )
+    })?;
+    review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)
+}
+
+fn connector_key(name: &str) -> Option<String> {
+    let (scope, name) = body::package_name_parts(name)?;
+    let name = name
+        .strip_prefix("plugin-")
+        .filter(|name| !name.is_empty())?;
+    Some(format!(
+        "{}__{}",
+        scope.replace('-', "_"),
+        name.replace('-', "_")
+    ))
+}
+
+fn review_connector(
+    package_name: &str,
+    connector: &body::Connector<'_>,
+    bytes: &[u8],
+    key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal>,
+) -> Result<String, Refusal> {
+    let source = std::str::from_utf8(bytes)
+        .map_err(|_| Refusal::new("connector_manifest_invalid", "manifest is not UTF-8"))?;
+    let manifest = parse_catalog_manifest(source)
+        .map_err(|error| Refusal::new("connector_manifest_invalid", error.to_string()))?
+        .manifest;
+    let expected_key = connector_key(package_name)
+        .ok_or_else(|| Refusal::new("manifest_invalid", "name must be a canonical plugin name"))?;
+    if key_is_taken(&manifest.key)? {
+        return Err(Refusal::new(
+            "connector_key_taken",
+            format!("{} is already in use", manifest.key),
+        ));
+    }
+    if manifest.key != expected_key {
+        return Err(Refusal::new(
+            "connector_key_mismatch",
+            format!("expected {expected_key}"),
+        ));
+    }
+    let profile = manifest
+        .auth
+        .oauth
+        .as_ref()
+        .map(|oauth| oauth.profile_id.as_str());
+    if manifest.auth.mode != connector.auth || profile != connector.oauth_profile {
+        return Err(Refusal::new(
+            "connector_auth_mismatch",
+            "package and connector sign-in differ",
+        ));
+    }
+    let reads = manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| action.risk == Risk::Read)
+        .count();
+    let writes = manifest.actions_baseline.len() - reads;
+    if connector.reads != reads as u64 || connector.writes != writes as u64 {
+        return Err(Refusal::new(
+            "connector_action_counts_mismatch",
+            format!("manifest declares {reads} reads and {writes} changes"),
+        ));
+    }
+    render_card(&manifest, reads, writes)
+}
+
+fn render_card(manifest: &AppManifest, reads: usize, writes: usize) -> Result<String, Refusal> {
+    let kind = match manifest.transport.kind {
+        TransportKind::McpRemote => "mcp_remote",
+        TransportKind::RestApi => "rest_api",
+        _ => {
+            return Err(Refusal::new(
+                "connector_manifest_invalid",
+                "plugin transport must be remote MCP or REST",
+            ))
+        }
+    };
+    let host = manifest.transport.fixed_host().ok_or_else(|| {
+        Refusal::new(
+            "connector_manifest_invalid",
+            "plugin transport must name a fixed host",
+        )
+    })?;
+    let auth = match manifest.auth.mode {
+        AuthMode::Oauth => format!(
+            "oauth ({})",
+            card_label(
+                &manifest
+                    .auth
+                    .oauth
+                    .as_ref()
+                    .expect("validated OAuth profile")
+                    .profile_id
+            )
+        ),
+        AuthMode::ApiKey => "api_key".into(),
+        AuthMode::None => "none".into(),
+        _ => unreachable!("plugin auth was checked against the manifest"),
+    };
+    let mut card = format!(
+        "{}\nCalls: {kind} · {host}\nSign-in: {auth}\n",
+        card_label(&manifest.name)
+    );
+    let (read_actions, change_actions): (Vec<_>, Vec<_>) = manifest
+        .actions_baseline
+        .iter()
+        .partition(|action| action.risk == Risk::Read);
+    for action in read_actions.into_iter().chain(change_actions) {
+        let asks_first =
+            action.risk != Risk::Read && manifest.defaults.ask_first_risk.contains(&action.risk);
+        let suffix = if asks_first { "; asks first" } else { "" };
+        writeln!(
+            card,
+            "- {} ({}{suffix})",
+            card_label(&action.name),
+            action.risk
+        )
+        .expect("write to String");
+    }
+    write!(card, "Reads {reads} · Changes {writes}").expect("write to String");
+    Ok(card)
+}
+
+fn card_label(value: &str) -> String {
+    // Keep signed names on one line so they cannot add card headings or actions.
+    value
+        .chars()
+        .map(|c| match c {
+            '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '�',
+            c if c.is_control() => '�',
+            c => c,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;
