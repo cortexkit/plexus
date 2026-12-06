@@ -104,7 +104,9 @@ pub struct BroadSuffix {
 }
 
 /// The operator-log line written for every bot leg sent with an
-/// installation's broad token. Health's leg counters live in memory and
+/// installation's broad token. A leg is one HTTP request plexus sends to
+/// GitHub as a bot; one agent request can take several, such as a pre-read
+/// and then the write. Health's leg counters live in memory and
 /// reset on restart; one line per leg lets a count over any period be read
 /// back from the log. It names only the catalog action and the redacted
 /// suffix label, never the request path.
