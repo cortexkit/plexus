@@ -320,6 +320,39 @@ VALUES ('direct','tavily','apikey:tavily','00000000000000000000000000000001',2,'
 }
 
 #[test]
+fn github_bot_package_decision_survives_store_cutover() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(
+                "INSERT INTO github_bot_package_decision VALUES
+                    ('agent-a', 'ensure', 1, 7, 0, 'version_pending', 100),
+                    ('agent-b', 'remove', 1, 3, 1, NULL, 200);",
+            )
+        })
+        .unwrap();
+    drop(source);
+
+    let report = f.import();
+    let row = report
+        .iter()
+        .find(|row| row.table == "github_bot_package_decision")
+        .unwrap();
+    assert_eq!((row.read, row.carried, row.scrubbed), (2, 2, 0));
+    let new = f.destination();
+    assert_eq!(
+        scalar::<String>(&new, "SELECT decision||'/'||version||'/'||generation||'/'||acked||'/'||last_code||'/'||updated_at_ms FROM github_bot_package_decision WHERE agent_id='agent-a'"),
+        "ensure/1/7/0/version_pending/100"
+    );
+    assert_eq!(
+        scalar::<String>(&new, "SELECT decision||'/'||version||'/'||generation||'/'||acked||'/'||coalesce(last_code, '-')||'/'||updated_at_ms FROM github_bot_package_decision WHERE agent_id='agent-b'"),
+        "remove/1/3/1/-/200"
+    );
+}
+
+#[test]
 fn plugin_install_and_retired_manifest_origin_survive_store_cutover() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
@@ -847,6 +880,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "catalog_plugin_pick_offers"
             | "catalog_plugin_retired_tool_names"
             | "plugin_grant_sources"
+            | "github_bot_package_decision"
             | "federated_rows"
             | "federated_card_records"
             | "federated_processed_cards"

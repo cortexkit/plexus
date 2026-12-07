@@ -69,12 +69,16 @@ impl PlexusStore {
     }
 
     pub(crate) fn retire_github_agent(&self, agent: &str) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
-            conn.execute("UPDATE github_app_handle SET status='disabled',proven_at=NULL WHERE agent_id=?1
+        let changed = self.inner.with_conn_fenced(|conn| {
+            let changed = conn.execute("UPDATE github_app_handle SET status='disabled',proven_at=NULL WHERE agent_id=?1
                 AND (status<>'disabled' OR app_handle_id IN (SELECT app_handle_id FROM github_attested_probe))", [agent])?;
             conn.execute("UPDATE action_requests SET status='denied' WHERE agent_id=?1 AND status IN ('pending','approved')", [agent])?;
-            Ok(())
-        })
+            Ok(changed != 0)
+        })?;
+        if changed {
+            self.wake_github_bot_package();
+        }
+        Ok(())
     }
 
     /// Resolve one canonical repository binding without enumerating unrelated handles.
@@ -126,7 +130,9 @@ impl PlexusStore {
                 ],
             )?;
             Ok(())
-        })
+        })?;
+        self.wake_github_bot_package();
+        Ok(())
     }
 
     /// Replace one repository binding and rewrite both affected connections'
@@ -138,14 +144,16 @@ impl PlexusStore {
         repository: &str,
         app_handle_id: &str,
     ) -> Result<i64, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let generation = self.inner.with_conn_fenced(|conn| {
             bind_repo_on_conn(conn, repository, app_handle_id)?;
             conn.query_row(
                 "SELECT generation FROM github_repo_binding_generation WHERE singleton=1",
                 [],
                 |row| row.get(0),
             )
-        })
+        })?;
+        self.wake_github_bot_package();
+        Ok(generation)
     }
 
     /// The handles an agent owns, each with the repositories bound to it. Read
@@ -188,7 +196,7 @@ impl PlexusStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn unbind_github_repo(&self, repository: &str) -> Result<i64, StoreError> {
         let repository = &crate::github::canonical_repository(repository);
-        self.inner.with_conn_fenced(|conn| {
+        let (generation, changed) = self.inner.with_conn_fenced(|conn| {
             let tx = conn;
             let previous: Option<String> = tx
                 .query_row(
@@ -197,20 +205,24 @@ impl PlexusStore {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if let Some(previous) = previous {
+            if let Some(previous) = &previous {
                 tx.execute(
                     "DELETE FROM github_repo_binding WHERE repository=?1",
                     [repository],
                 )?;
-                rewrite_filters(tx, &previous)?;
+                rewrite_filters(tx, previous)?;
             }
             let generation = tx.query_row(
                 "SELECT generation FROM github_repo_binding_generation WHERE singleton=1",
                 [],
                 |row| row.get(0),
             )?;
-            Ok(generation)
-        })
+            Ok((generation, previous.is_some()))
+        })?;
+        if changed {
+            self.wake_github_bot_package();
+        }
+        Ok(generation)
     }
 }
 
@@ -1959,7 +1971,12 @@ impl PlexusStore {
             Ok(true)
         });
         match result {
-            Ok(created) => Ok(Ok(created)),
+            Ok(created) => {
+                if created && !rows.is_empty() {
+                    self.wake_github_bot_package();
+                }
+                Ok(Ok(created))
+            }
             Err(error) => match refusal
                 .into_inner()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -2544,11 +2561,11 @@ impl PlexusStore {
         let result = self.inner.with_conn_fenced(|tx| {
             // The switch may have flipped after the watcher's installation read.
             if manifest.is_some() && policy_apply::enabled_on_conn(tx)? {
-                return Ok(json!({"deferred_to_policy": true}));
+                return Ok((json!({"deferred_to_policy": true}), false));
             }
             // A refusal rolls the transaction back through an error and leaves
             // its code here for the caller.
-            let refuse = |code: String| -> rusqlite::Result<Value> {
+            let refuse = |code: String| -> rusqlite::Result<(Value, bool)> {
                 *refusal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(code);
                 Err(rusqlite::Error::QueryReturnedNoRows)
             };
@@ -2633,17 +2650,22 @@ impl PlexusStore {
             if let Some(record) = manifest {
                 super::github_manifest_binding::finish_bind(tx, record)?;
             }
-            Ok(json!({
+            Ok((json!({
                 "app_handle_id": bind.app_handle_id,
                 "connection_id": connection_id,
                 "dry_run": bind.dry_run,
                 "add": added,
                 "already_bound": already_bound,
                 "repo_binding_generation": {"before": before, "after": after, "delta": after - before},
-            }))
+            }), !bind.dry_run && before != after))
         });
         match result {
-            Ok(plan) => Ok(Ok(plan)),
+            Ok((plan, changed)) => {
+                if changed {
+                    self.wake_github_bot_package();
+                }
+                Ok(Ok(plan))
+            }
             Err(error) => match refusal
                 .into_inner()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -2713,7 +2735,12 @@ impl PlexusStore {
             }))
         });
         match result {
-            Ok(plan) => Ok(Ok(plan)),
+            Ok(plan) => {
+                if !dry_run {
+                    self.wake_github_bot_package();
+                }
+                Ok(Ok(plan))
+            }
             Err(error) => match refusal
                 .into_inner()
                 .unwrap_or_else(|poison| poison.into_inner())

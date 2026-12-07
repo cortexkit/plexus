@@ -62,7 +62,7 @@ impl PlexusStore {
         proven_at: i64,
         held: &dyn Fn() -> bool,
     ) -> Result<bool, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let wrote = self.inner.with_conn_fenced(|conn| {
             if !held() {
                 return Ok(false);
             }
@@ -83,7 +83,11 @@ impl PlexusStore {
                 }
             }
             Ok(wrote)
-        })
+        })?;
+        if wrote {
+            self.wake_github_bot_package();
+        }
+        Ok(wrote)
     }
 }
 
@@ -180,7 +184,12 @@ mod tests {
         );
 
         seed_pending();
+        assert!(store.take_github_bot_binding_wake());
         store.retire_github_agent(&handle.agent_id).unwrap();
+        assert!(
+            store.take_github_bot_binding_wake(),
+            "retirement must wake the reconciler"
+        );
         assert_no_marker(&store);
 
         seed_pending();
@@ -194,5 +203,20 @@ mod tests {
             })
             .unwrap();
         assert_no_marker(&store);
+
+        seed_pending();
+        assert!(store.take_github_bot_binding_wake());
+        let claim = store
+            .claim_attested_probe(&handle, 1, 901, &|| true)
+            .unwrap()
+            .unwrap();
+        assert!(!store.take_github_bot_binding_wake());
+        assert!(store
+            .complete_attested_probe(&handle, claim, 2, &|| true)
+            .unwrap());
+        assert!(
+            store.take_github_bot_binding_wake(),
+            "an enabled handle must wake the reconciler"
+        );
     }
 }

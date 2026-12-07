@@ -62,12 +62,12 @@ impl PlexusStore {
         checked: Checked<'_>,
         connector_home: impl Fn() -> bool,
     ) -> Result<ApplyPlan, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let (remaining, bindings_changed) = self.inner.with_conn_fenced(|conn| {
             let now = now_ms();
             let before = read_view(conn)?;
             let mut plan = plan::derive(Some(checked), &before, now);
             if !plan.enabled || !connector_home() || !plan.has_eligible_agents() {
-                return Ok(plan);
+                return Ok((plan, false));
             }
             self.refuse_revoked_ids(conn, &mut plan)?;
             let entries: BTreeSet<_> = plan
@@ -92,16 +92,22 @@ impl PlexusStore {
             for entry in &revocations {
                 grant_journal::apply_as(conn, entry, "direct")?;
             }
+            let mut bindings_changed = false;
             for row in plan.agents.iter().filter(|row| row.target.is_some()) {
                 apply_agent(conn, row, checked.0, &before, now)?;
+                bindings_changed |= !row.add_repos.is_empty() || !row.remove_repos.is_empty();
             }
             if !connector_home() {
                 return Err(refusal("connector home lost during policy apply"));
             }
             let mut remaining = plan::derive(Some(checked), &read_view(conn)?, now);
             self.refuse_revoked_ids(conn, &mut remaining)?;
-            Ok(remaining)
-        })
+            Ok((remaining, bindings_changed))
+        })?;
+        if bindings_changed {
+            self.wake_github_bot_package();
+        }
+        Ok(remaining)
     }
 
     fn refuse_revoked_ids(&self, conn: &Connection, plan: &mut ApplyPlan) -> rusqlite::Result<()> {

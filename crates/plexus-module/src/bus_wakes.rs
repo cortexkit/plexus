@@ -414,7 +414,10 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
                     match entry.key.as_str() {
                         "role.connector_home" => refresh_home(state).await,
                         "registry" => ownership.pending = true,
-                        "agents" => agents.pending = true,
+                        "agents" => {
+                            agents.pending = true;
+                            state.runtime.github_bot_package.agents_changed.notify_one();
+                        }
                         _ => {}
                     }
                 }

@@ -55,6 +55,7 @@ const TABLES: &[&str] = &[
     "github_app_handle",
     "github_attested_probe",
     "github_repo_binding",
+    "github_bot_package_decision",
     // Keep the switch and each agent's recorded policy version across cutover.
     "policy_apply_switch",
     "policy_applied",
@@ -504,6 +505,7 @@ fn identity(table: &str, row: &Record) -> String {
         "relay_cursor" => vec!["source"],
         "github_app_handle" | "github_attested_probe" => vec!["app_handle_id"],
         "github_repo_binding" => vec!["repository"],
+        "github_bot_package_decision" => vec!["agent_id"],
         "github_manifest_binding" => vec!["app_handle_id", "repository"],
         "github_bot_receipt" => vec!["agent_id", "request_nonce"],
         "pending_write_reconciliations" | "write_reconciliation_results" => {

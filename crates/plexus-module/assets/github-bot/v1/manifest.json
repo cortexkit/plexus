@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "github-bot",
+  "version": 1,
+  "title": "GitHub bot reactions",
+  "purpose": "Acknowledge new issues and pull requests on repositories linked to this agent's GitHub bot.",
+  "explanation": "Read GitHub issue and pull request events for repositories linked to this agent. Add an eyes reaction as the agent's GitHub bot when an issue or pull request opens. Skip openings that Plexus attributes to the agent's bot. Send no digests and make no other GitHub changes.",
+  "changes": "Move eyes reactions out of the fleet digest flow and into a package that runs as the agent whose bot is linked to the repository.",
+  "trigger": {
+    "events": [
+      {"module": "plexus", "name": "github_issue_changed", "version": 2, "match": {"agent": "$self"}, "max_age": "6h"},
+      {"module": "plexus", "name": "github_pr_changed", "version": 2, "match": {"agent": "$self"}, "max_age": "6h"}
+    ]
+  },
+  "audience": {"kind": "agent", "id": "$self"},
+  "ops": [
+    {"module": "plexus", "op": "events_get"},
+    {"module": "plexus", "op": "github_react"}
+  ]
+}
