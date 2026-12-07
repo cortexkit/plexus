@@ -1,7 +1,7 @@
 # GitHub bot read vectors
 
 Wire vectors for the agent bot reads on the `github_read` tool, for AFT's `gh`
-shim. Each vector is three files:
+shim. Each regular vector is three files:
 
 - `<name>.request.json`: `scope` is the scope stamp the daemon put on the
   route (`{"kind": "head", "agent_id": ...}`, `{"kind": "worker",
@@ -19,8 +19,8 @@ shim. Each vector is three files:
 - `<name>.reply.json`: the reply frame body plexus answers with.
 
 `github_read_frame_tests::bot_read_vector_tests::every_bot_read_vector_replays_byte_for_byte`
-in `crates/plexus-module/src/bot_read_vector_tests.rs` replays every vector
-here through the real tool-call handler (`handle_tool_request`) and compares the reply body
+in `crates/plexus-module/src/bot_read_vector_tests.rs` replays the vectors with
+request files through the real tool-call handler (`handle_tool_request`) and compares the reply body
 byte for byte with `<name>.reply.json` after re-serializing that file
 compactly (keys sorted, which is how the handler serializes too). The test
 also fails if no vector covers one of the actions or refusal codes.
@@ -35,6 +35,13 @@ Regenerate the reply files after an intended change with
     PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module github_read_frame_tests::bot_read_vector_tests::every_bot_read_vector_replays_byte_for_byte -- --exact
 
 and review the diff: these replies are a contract AFT reads.
+
+`refused-policy-token-scope-unavailable.reply.json` is a reply-only sample.
+It comes from the same frame handler, but uses a fake vault that refuses
+`credential.policy_token` with `policy_token_scope_unavailable` / `permanent`.
+Regenerate it with:
+
+    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module agent_policy::tests::token_tests::policy_token_scope_unavailable_is_a_non_retryable_bot_read -- --exact
 
 ## Reply shapes
 
@@ -85,3 +92,4 @@ A refusal is `{"error": {"code", "message", "transmission", ...}}`:
 | `response_too_large` | | `sent` |
 | `agent_identity_required` | | `not_sent` |
 | `vendor_error` | `status` (GitHub's HTTP status) | `sent` |
+| `read_dispatch_failed` | `retryable` (boolean), `outcome` (including the same `retryable` value) | `not_sent`, `unknown`, `failed`, or `completed` without a response |

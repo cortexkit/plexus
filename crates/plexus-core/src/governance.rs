@@ -29,7 +29,9 @@ use crate::decision_plane::{
     DecisionPlane, DecisionPlaneError, GrantHashInput, OutcomeReport, OutcomeTerminal, Verdict,
 };
 use crate::fingerprint;
-use crate::github::credential::{BotCredentialFailure, VaultKeyPath, VaultRefusalLog};
+use crate::github::credential::{
+    BotCredentialDenial, BotCredentialFailure, VaultKeyPath, VaultRefusalLog,
+};
 use crate::jcs;
 use crate::manifest::{Risk, Tier};
 use crate::scope::{
@@ -910,6 +912,9 @@ pub struct DispatchOutcome {
     pub reconciliation: Option<crate::reconciliation::WriteReconciliationStatus>,
     pub transmission: TransmissionState,
     pub retryability: Retryability,
+    // A read can start a fresh dispatch even when the previous reservation
+    // or write receipt cannot be retried.
+    pub(crate) read_retry_override: Option<bool>,
     /// Optional vendor retry delay in milliseconds, when the transport supplied one.
     pub retry_after_ms: Option<u64>,
     pub error_signal: Option<crate::manifest::ErrorSignal>,
@@ -930,8 +935,19 @@ impl DispatchOutcome {
             reservation_id: reservation.reservation_id.clone(),
             transmission: TransmissionState::NotSent,
             retryability,
+            read_retry_override: None,
             outcome: TransportOutcome::NotSent { code, message },
         }
+    }
+
+    fn with_read_retryable(mut self, retryable: bool) -> Self {
+        self.read_retry_override = Some(retryable);
+        self
+    }
+
+    pub(crate) fn not_sent_read_retryable(&self) -> bool {
+        self.read_retry_override
+            .unwrap_or(self.retryability != Retryability::Terminal)
     }
 }
 
@@ -1488,7 +1504,9 @@ pub trait GovernanceSeams: Send + Sync {
         connection: &ConnectionRecord,
         handle: &HandleAuthority,
     ) -> Result<ResolvedCredential, BotCredentialFailure> {
-        Ok(self.prepare_handle_credential(connection, handle)?)
+        Ok(self
+            .prepare_handle_credential(connection, handle)
+            .map_err(BotCredentialDenial::from_legacy_code)?)
     }
 
     fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {}
@@ -2126,7 +2144,8 @@ where
                         "authorization changed before dispatch".to_string()
                     },
                     Retryability::Terminal,
-                ),
+                )
+                .with_read_retryable(expired),
                 terminal,
             );
         }
@@ -2187,10 +2206,12 @@ where
             // A store read failure, not a vault answer: retrying can clear it.
             Some(Err(_)) => {
                 self.abandon_marked_transmit(reservation);
-                return self.deny_before_transmit(
-                    reservation,
-                    crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),
-                );
+                return self
+                    .deny_before_transmit(
+                        reservation,
+                        crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),
+                    )
+                    .with_read_retryable(true);
             }
             None => None,
         };
@@ -2214,7 +2235,7 @@ where
                                 .get("path")
                                 .is_some_and(|path| path.as_str() != Some(""));
                         let identity = std::str::from_utf8(&authority.credential_reference)
-                            .map_err(|_| crate::github::credential::UNRESOLVABLE_PERMANENT)?;
+                            .map_err(|_| BotCredentialDenial::Permanent)?;
                         let token = if suffix {
                             use crate::github::credential::RepoGetToken;
                             // The repo.get kind itself covers only the root;
@@ -2244,7 +2265,9 @@ where
                     if github_leg.is_some() {
                         seams.prepare_bot_handle_credential(&connection, authority)
                     } else {
-                        Ok(seams.prepare_handle_credential(&connection, authority)?)
+                        Ok(seams
+                            .prepare_handle_credential(&connection, authority)
+                            .map_err(BotCredentialDenial::from_legacy_code)?)
                     }
                 };
                 match prepare() {
@@ -2264,7 +2287,9 @@ where
                             );
                         }
                         self.abandon_marked_transmit(reservation);
-                        return self.deny_before_transmit(reservation, failure.error.into());
+                        return self
+                            .deny_before_transmit(reservation, failure.error.code().into())
+                            .with_read_retryable(failure.error.read_retryable());
                     }
                 }
             }
@@ -2326,9 +2351,9 @@ where
         } else {
             self.transport.dispatch(request, &credential)
         };
-        if response.transmission == TransmissionState::NotSent
-            && response.error_code.as_deref() == Some("connector_home_not_held")
-        {
+        let lost_connector_home = response.transmission == TransmissionState::NotSent
+            && response.error_code.as_deref() == Some("connector_home_not_held");
+        if lost_connector_home {
             self.abandon_marked_transmit(reservation);
             self.abandon_unsent_reservation(reservation);
         }
@@ -2351,6 +2376,7 @@ where
                         reservation_id: reservation.reservation_id.clone(),
                         transmission: response.transmission,
                         retryability: Retryability::Terminal,
+                        read_retry_override: None,
                         outcome: TransportOutcome::VendorFailed {
                             code: "handle_credential_rejected".into(),
                             message: "installation token rejected".into(),
@@ -2396,6 +2422,7 @@ where
             reservation_id: reservation.reservation_id.clone(),
             transmission: response.transmission,
             retryability: response.retryability,
+            read_retry_override: lost_connector_home.then_some(true),
             outcome,
         };
         self.maybe_report_decision_outcome(reservation, dispatch, terminal)

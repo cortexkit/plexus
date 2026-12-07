@@ -330,11 +330,11 @@ fn broad() -> (String, Value) {
     )
 }
 
-fn assert_transient_read_refusal(reply: Value) {
+fn assert_transient_code_read_refusal(reply: Value, retryable: bool) {
     assert_eq!(
         reply["error"],
-        json!({"code":"read_dispatch_failed","transmission":"not_sent",
-            "outcome":{"transmission":"not_sent",
+        json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":retryable,
+            "outcome":{"transmission":"not_sent","retryable":retryable,
                 "code":"handle_credential_unresolvable{class: transient}",
                 "message":"GitHub read dispatch did not complete"}}),
         "{reply}"
@@ -356,7 +356,7 @@ async fn applied_agent_refuses_bot_legs_after_restart_without_active_policy() {
         "{reply}"
     );
     f.assert_reader_woken().await;
-    assert_transient_read_refusal(f.read_root("issues/42").await);
+    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
     f.assert_reader_woken().await;
     assert_eq!(f.vault.active.calls(), reads_before);
     assert!(f.vault.calls().is_empty());
@@ -442,6 +442,42 @@ async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
+    let f = Fixture::new(true);
+    f.vault.set_token_reply(json!({"result":{"error":{
+        "code":"policy_token_scope_unavailable", "class":"permanent"
+    }}}));
+    let body = send(
+        &f.state,
+        "aft",
+        Some(stamp(true, false)),
+        "github_read",
+        json!({"repository":REPO,"action":"github.repo.get","args":{"path":"issues/42","query":{}}}),
+    )
+    .await;
+    let reply: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(f.vault.calls(), [narrowed("github.issue.get", 1)]);
+    assert!(f.transport.requests().is_empty());
+    assert_eq!(reply["error"]["code"], "read_dispatch_failed");
+    assert_eq!(reply["error"]["transmission"], "not_sent");
+    assert_eq!(
+        reply["error"]["outcome"]["code"],
+        "handle_credential_unresolvable{class: permanent}"
+    );
+    assert_eq!(reply["error"]["retryable"], false, "{reply}");
+    assert_eq!(reply["error"]["outcome"]["retryable"], false, "{reply}");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/github-read-bot/refused-policy-token-scope-unavailable.reply.json");
+    if std::env::var("PLEXUS_REGENERATE_BOT_READ_VECTORS").as_deref() == Ok("1") {
+        let text = format!("{}\n", serde_json::to_string_pretty(&reply).unwrap());
+        std::fs::write(path, text).unwrap();
+    } else {
+        let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(body, serde_json::to_vec(&expected).unwrap());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn narrowed_refusal_log_fixture() {
     if !crate::tests::diagnostic_child() {
         return;
@@ -454,8 +490,8 @@ async fn narrowed_refusal_log_fixture() {
         let reply = f.read_repo(REPO, "issues/42", json!({})).await;
         assert_eq!(
             reply["error"],
-            json!({"code":"read_dispatch_failed","transmission":"not_sent",
-                "outcome":{"transmission":"not_sent",
+            json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":false,
+                "outcome":{"transmission":"not_sent","retryable":false,
                     "code":"handle_credential_unresolvable{class: permanent}",
                     "message":"GitHub read dispatch did not complete"}})
         );
@@ -514,8 +550,8 @@ async fn broad_refusal_log_fixture() {
         let reply = f.read_root("").await;
         assert_eq!(
             reply["error"],
-            json!({"code":"read_dispatch_failed","transmission":"not_sent",
-                "outcome":{"transmission":"not_sent",
+            json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":false,
+                "outcome":{"transmission":"not_sent","retryable":false,
                     "code":"handle_credential_unresolvable{class: auth_required}",
                     "message":"GitHub read dispatch did not complete"}})
         );
@@ -570,9 +606,9 @@ async fn applied_agent_refuses_while_a_newer_checked_policy_is_pending() {
     );
     assert_eq!(health(&f.state)["version"], 2);
     assert_eq!(health(&f.state)["apply"]["applied_version"], 1);
-    assert_transient_read_refusal(f.read_root("").await);
+    assert_transient_code_read_refusal(f.read_root("").await, true);
     f.assert_reader_woken().await;
-    assert_transient_read_refusal(f.read_root("issues/42").await);
+    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
     f.assert_reader_woken().await;
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
@@ -587,9 +623,9 @@ async fn applied_agent_refuses_when_checked_policy_no_longer_serves_the_kind() {
         checked.github = check_github(&checked.active.policy, &[]);
     }
 
-    assert_transient_read_refusal(f.read_root("").await);
+    assert_transient_code_read_refusal(f.read_root("").await, false);
     f.assert_reader_woken().await;
-    assert_transient_read_refusal(f.read_root("issues/42").await);
+    assert_transient_code_read_refusal(f.read_root("issues/42").await, false);
     f.assert_reader_woken().await;
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
@@ -604,9 +640,9 @@ async fn unreadable_applied_policy_store_never_falls_back_to_broad() {
         .execute("DROP TABLE policy_applied", [])
         .unwrap();
 
-    assert_transient_read_refusal(f.read_root("").await);
+    assert_transient_code_read_refusal(f.read_root("").await, true);
     f.assert_reader_woken().await;
-    assert_transient_read_refusal(f.read_root("issues/42").await);
+    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
     f.assert_reader_woken().await;
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
@@ -650,8 +686,8 @@ async fn domain_and_route_refusals_stop_the_leg_without_broad_fallback() {
         let reply = f.read_root("").await;
         assert_eq!(
             reply["error"],
-            json!({"code":"read_dispatch_failed","transmission":"not_sent",
-            "outcome":{"transmission":"not_sent","code":code,"message":"GitHub read dispatch did not complete"}}),
+            json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":retry,
+            "outcome":{"transmission":"not_sent","code":code,"retryable":retry,"message":"GitHub read dispatch did not complete"}}),
             "{name}: {reply}"
         );
     }

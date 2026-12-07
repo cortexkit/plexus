@@ -72,11 +72,12 @@ pub(super) fn invoke<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             .map_err(|_| ReadError::Denied(Denial::StoreFailure))?;
         return Err(error);
     }
-    match engine.revalidate_and_dispatch(&reservation).outcome {
+    let dispatch = engine.revalidate_and_dispatch(&reservation);
+    match dispatch.outcome {
         TransportOutcome::Completed {
             response: Some(value),
         } => Ok(value),
-        other => Err(ReadError::Dispatch(other)),
+        _ => Err(ReadError::Dispatch(dispatch.into())),
     }
 }
 

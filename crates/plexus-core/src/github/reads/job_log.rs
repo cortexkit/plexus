@@ -42,15 +42,16 @@ pub(super) fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             attributed_agent,
         )
         .map_err(|error| match error {
-            ReadError::Dispatch(TransportOutcome::VendorFailed { code, .. }) => {
-                ReadError::Refused(match code.as_str() {
-                    "http_404" | "http_410" | "job_log_unavailable" => "job_log_unavailable",
-                    "job_log_redirect_refused" => "job_log_redirect_refused",
-                    "job_log_read_limit" => "job_log_read_limit",
-                    "job_log_download_failed" => "job_log_download_failed",
-                    _ => "job_log_read_failed",
-                })
-            }
+            ReadError::Dispatch(ReadDispatchFailure {
+                outcome: TransportOutcome::VendorFailed { code, .. },
+                ..
+            }) => ReadError::Refused(match code.as_str() {
+                "http_404" | "http_410" | "job_log_unavailable" => "job_log_unavailable",
+                "job_log_redirect_refused" => "job_log_redirect_refused",
+                "job_log_read_limit" => "job_log_read_limit",
+                "job_log_download_failed" => "job_log_download_failed",
+                _ => "job_log_read_failed",
+            }),
             other => other,
         })
     };

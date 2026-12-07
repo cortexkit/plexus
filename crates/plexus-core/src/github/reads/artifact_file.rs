@@ -55,18 +55,19 @@ pub(super) fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             attributed_agent,
         )
         .map_err(|error| match error {
-            ReadError::Dispatch(TransportOutcome::VendorFailed { code, .. }) => {
-                ReadError::Refused(match code.as_str() {
-                    "artifact_too_large" => "artifact_too_large",
-                    "artifact_invalid_zip" => "artifact_invalid_zip",
-                    "artifact_file_not_found" => "artifact_file_not_found",
-                    "http_404" | "http_410" | "job_log_unavailable" => "artifact_not_found",
-                    "job_log_redirect_refused" => "job_log_redirect_refused",
-                    "job_log_read_limit" => "job_log_read_limit",
-                    "job_log_download_failed" => "job_log_download_failed",
-                    _ => "artifact_read_failed",
-                })
-            }
+            ReadError::Dispatch(ReadDispatchFailure {
+                outcome: TransportOutcome::VendorFailed { code, .. },
+                ..
+            }) => ReadError::Refused(match code.as_str() {
+                "artifact_too_large" => "artifact_too_large",
+                "artifact_invalid_zip" => "artifact_invalid_zip",
+                "artifact_file_not_found" => "artifact_file_not_found",
+                "http_404" | "http_410" | "job_log_unavailable" => "artifact_not_found",
+                "job_log_redirect_refused" => "job_log_redirect_refused",
+                "job_log_read_limit" => "job_log_read_limit",
+                "job_log_download_failed" => "job_log_download_failed",
+                _ => "artifact_read_failed",
+            }),
             other => other,
         })
     };

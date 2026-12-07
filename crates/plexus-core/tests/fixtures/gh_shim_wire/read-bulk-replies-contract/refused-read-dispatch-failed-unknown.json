@@ -12,8 +12,10 @@
       "outcome": {
         "code": null,
         "message": "GitHub read dispatch did not complete",
+        "retryable": true,
         "transmission": "unknown"
       },
+      "retryable": true,
       "transmission": "unknown"
     },
     "isError": true

@@ -24,7 +24,42 @@ const EXPIRY_MARGIN_MS: i64 = 60_000;
 pub const UNRESOLVABLE_TRANSIENT: &str = "handle_credential_unresolvable{class: transient}";
 pub const UNRESOLVABLE_AUTH_REQUIRED: &str = "handle_credential_unresolvable{class: auth_required}";
 pub const UNRESOLVABLE_PERMANENT: &str = "handle_credential_unresolvable{class: permanent}";
-pub type BotCredentialFailure = CredentialFailure<&'static str>;
+pub type BotCredentialFailure = CredentialFailure<BotCredentialDenial>;
+
+#[derive(Clone, Copy, Debug)]
+pub enum BotCredentialDenial {
+    Transient,
+    AuthRequired,
+    Permanent,
+    KindNotServed,
+    Legacy(&'static str),
+}
+
+impl BotCredentialDenial {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            // Keep the existing code for policy refusals as well as for
+            // temporarily unavailable policy snapshots.
+            Self::Transient | Self::KindNotServed => UNRESOLVABLE_TRANSIENT,
+            Self::AuthRequired => UNRESOLVABLE_AUTH_REQUIRED,
+            Self::Permanent => UNRESOLVABLE_PERMANENT,
+            Self::Legacy(code) => code,
+        }
+    }
+
+    pub(crate) fn from_legacy_code(code: &'static str) -> Self {
+        match code {
+            UNRESOLVABLE_TRANSIENT => Self::Transient,
+            UNRESOLVABLE_AUTH_REQUIRED => Self::AuthRequired,
+            UNRESOLVABLE_PERMANENT => Self::Permanent,
+            _ => Self::Legacy(code),
+        }
+    }
+
+    pub(crate) fn read_retryable(self) -> bool {
+        matches!(self, Self::Transient)
+    }
+}
 pub(crate) const APP_PREFIX: &str = "github_app:";
 
 pub(crate) fn app_reference(app_handle_id: &str) -> String {
@@ -40,11 +75,13 @@ pub(crate) fn bot_login(reference: &str) -> Option<String> {
 
 /// The refusal code for a vault read failure, keyed on the class the vault's
 /// own error reports rather than a class chosen here.
-fn unresolvable_for_vault_error(error: &CredentialError) -> &'static str {
-    match error.class() {
-        "auth_required" => UNRESOLVABLE_AUTH_REQUIRED,
-        "permanent" => UNRESOLVABLE_PERMANENT,
-        _ => UNRESOLVABLE_TRANSIENT,
+impl From<CredentialError> for BotCredentialDenial {
+    fn from(error: CredentialError) -> Self {
+        match error {
+            CredentialError::AuthRequired => Self::AuthRequired,
+            CredentialError::Permanent(_) => Self::Permanent,
+            CredentialError::Transient(_) => Self::Transient,
+        }
     }
 }
 
@@ -64,7 +101,9 @@ pub trait HandleCredentialProvider: Send + Sync {
         generation: i64,
         reference: &str,
     ) -> Result<ResolvedCredential, BotCredentialFailure> {
-        Ok(self.prepare(app_handle_id, generation, reference)?)
+        Ok(self
+            .prepare(app_handle_id, generation, reference)
+            .map_err(BotCredentialDenial::from_legacy_code)?)
     }
 
     fn vendor_status(&self, app_handle_id: &str, generation: i64, reference: &str, status: u16);
@@ -150,7 +189,7 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
         reference: &str,
     ) -> Result<ResolvedCredential, &'static str> {
         self.prepare_inner(app_handle_id, credential_generation, reference, true)
-            .map_err(|failure| failure.error)
+            .map_err(|failure| failure.error.code())
     }
 
     fn prepare_inner(
@@ -160,11 +199,12 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
         reference: &str,
         log_legacy_diagnostic: bool,
     ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        use BotCredentialDenial::{Permanent, Transient};
         if !reference.starts_with(APP_PREFIX) || reference.len() <= APP_PREFIX.len() {
-            return Err(UNRESOLVABLE_PERMANENT.into());
+            return Err(Permanent.into());
         }
         let key = (app_handle_id.to_owned(), credential_generation);
-        let mut cache = self.cache.lock().map_err(|_| UNRESOLVABLE_TRANSIENT)?;
+        let mut cache = self.cache.lock().map_err(|_| Transient)?;
         if let Some(token) = cache.get(&key) {
             if token
                 .expires_at_ms
@@ -186,7 +226,7 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
                     crate::diag!(warn transport:
                         "scoped credential read failed for handle {app_handle_id} ({reference}): {error}");
                 }
-                unresolvable_for_vault_error(&error)
+                BotCredentialDenial::from(error)
             })
         })?;
         if scoped.credential_id != reference {
@@ -195,7 +235,7 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
                     "scoped credential read for handle {app_handle_id} asked for {reference} but the vault resolved {}",
                     scoped.credential_id);
             }
-            return Err(BotCredentialFailure::from(UNRESOLVABLE_PERMANENT).after_vault_read());
+            return Err(BotCredentialFailure::from(Permanent).after_vault_read());
         }
         if !scoped
             .credential
@@ -206,14 +246,14 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
                 crate::diag!(warn transport:
                     "scoped credential for handle {app_handle_id} ({reference}) has no expiry or expires within the refresh margin");
             }
-            let code = if scoped.credential.expires_at_ms.is_some() {
-                UNRESOLVABLE_TRANSIENT
+            let denial = if scoped.credential.expires_at_ms.is_some() {
+                Transient
             } else {
-                UNRESOLVABLE_PERMANENT
+                Permanent
             };
-            return Err(BotCredentialFailure::from(code).after_vault_read());
+            return Err(BotCredentialFailure::from(denial).after_vault_read());
         }
-        let mut cache = self.cache.lock().map_err(|_| UNRESOLVABLE_TRANSIENT)?;
+        let mut cache = self.cache.lock().map_err(|_| Transient)?;
         cache.retain(|(id, generation), _| {
             id != app_handle_id || *generation >= credential_generation
         });

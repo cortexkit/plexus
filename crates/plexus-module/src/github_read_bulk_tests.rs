@@ -260,7 +260,9 @@ async fn bulk_vectors_replay_byte_for_byte_and_match_tool_payloads() {
                 reply["error"]["outcome"]["transmission"], expected,
                 "{name}"
             );
-            covered.insert(format!("read_dispatch_failed:{expected}"));
+            let retryable = reply["error"]["retryable"].as_bool().unwrap();
+            assert_eq!(reply["error"]["outcome"]["retryable"], retryable, "{name}");
+            covered.insert(format!("read_dispatch_failed:{expected}:{retryable}"));
         }
         let reply_path = bulk_dir("replies").join(format!("{name}.json"));
         let rendered = pretty(&json!({"name": name, "reply": reply}));
@@ -285,8 +287,8 @@ async fn bulk_vectors_replay_byte_for_byte_and_match_tool_payloads() {
         "job_log_redirect_refused",
         "job_log_read_limit",
         "job_log_download_failed",
-        "read_dispatch_failed:unknown",
-        "read_dispatch_failed:not_sent",
+        "read_dispatch_failed:unknown:true",
+        "read_dispatch_failed:not_sent:true",
         "read_response_invalid",
         "invalid_request",
         "grant_action_selector",

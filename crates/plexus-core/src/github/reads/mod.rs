@@ -44,12 +44,27 @@ pub(crate) fn prepare_search_request(
 pub enum ReadError {
     UnsupportedAction,
     Denied(Denial),
-    Dispatch(TransportOutcome),
+    Dispatch(ReadDispatchFailure),
     InvalidResponse,
     PageBound,
     LeaseExpired,
     Refused(&'static str),
     QuotaExhausted { retry_after_ms: i64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadDispatchFailure {
+    pub outcome: TransportOutcome,
+    pub not_sent_retryable: bool,
+}
+
+impl From<crate::governance::DispatchOutcome> for ReadDispatchFailure {
+    fn from(dispatch: crate::governance::DispatchOutcome) -> Self {
+        Self {
+            not_sent_retryable: dispatch.not_sent_read_retryable(),
+            outcome: dispatch.outcome,
+        }
+    }
 }
 
 fn check_repository_visibility(
@@ -389,11 +404,12 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         // Repository ownership or bot status can change during authorization;
         // recheck the agent's current bindings before sending this page.
         visible()?;
-        match engine.revalidate_and_dispatch(&reservation).outcome {
+        let dispatch = engine.revalidate_and_dispatch(&reservation);
+        match dispatch.outcome {
             TransportOutcome::Completed {
                 response: Some(result),
             } => Ok(result),
-            other => Err(ReadError::Dispatch(other)),
+            _ => Err(ReadError::Dispatch(dispatch.into())),
         }
     };
     if action == "github.pr.review_threads" {

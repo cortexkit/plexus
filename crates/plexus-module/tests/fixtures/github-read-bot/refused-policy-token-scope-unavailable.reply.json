@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "read_dispatch_failed",
+    "outcome": {
+      "code": "handle_credential_unresolvable{class: permanent}",
+      "message": "GitHub read dispatch did not complete",
+      "retryable": false,
+      "transmission": "not_sent"
+    },
+    "retryable": false,
+    "transmission": "not_sent"
+  }
+}

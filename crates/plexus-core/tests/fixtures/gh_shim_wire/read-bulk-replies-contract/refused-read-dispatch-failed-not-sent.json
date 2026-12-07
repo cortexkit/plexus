@@ -12,8 +12,10 @@
       "outcome": {
         "code": "transport_transient",
         "message": "GitHub read dispatch did not complete",
+        "retryable": true,
         "transmission": "not_sent"
       },
+      "retryable": true,
       "transmission": "not_sent"
     },
     "isError": true

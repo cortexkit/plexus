@@ -948,14 +948,31 @@ fn large_listings_avoid_duplicate_payloads_but_preserve_the_result() {
 
 #[test]
 fn github_read_failures_are_structured_and_do_not_leak_debug_messages() {
-    let reply = github_read_failure(TransportOutcome::VendorFailed {
-        code: "vendor_failure".into(),
-        message: "private transport debug".into(),
-    });
-    assert_eq!(reply["error"]["code"], "read_dispatch_failed");
-    assert_eq!(reply["error"]["outcome"]["transmission"], "failed");
-    assert_eq!(reply["error"]["outcome"]["code"], "vendor_failure");
-    assert!(!reply.to_string().contains("private transport debug"));
+    use plexus_core::github::reads::ReadDispatchFailure;
+
+    for (outcome, transmission, code) in [
+        (
+            TransportOutcome::VendorFailed {
+                code: "vendor_failure".into(),
+                message: "private transport debug".into(),
+            },
+            "failed",
+            json!("vendor_failure"),
+        ),
+        (TransportOutcome::OutcomeUnknown, "unknown", Value::Null),
+    ] {
+        let reply = github_read_failure(ReadDispatchFailure {
+            outcome,
+            not_sent_retryable: false,
+        });
+        assert_eq!(reply["error"]["code"], "read_dispatch_failed");
+        assert_eq!(reply["error"]["transmission"], transmission);
+        assert_eq!(reply["error"]["retryable"], true);
+        assert_eq!(reply["error"]["outcome"]["transmission"], transmission);
+        assert_eq!(reply["error"]["outcome"]["code"], code);
+        assert_eq!(reply["error"]["outcome"]["retryable"], true);
+        assert!(!reply.to_string().contains("private transport debug"));
+    }
 }
 
 #[tokio::test]
