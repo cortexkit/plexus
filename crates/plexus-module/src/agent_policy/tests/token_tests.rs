@@ -532,7 +532,7 @@ fn narrowed_vault_refusal_is_logged_once_without_changing_the_read_refusal() {
         lines[0],
         cortexkit_log::ParsedLevel::Warn,
         "plexus.governance",
-        "GitHub bot credential refused: handle=app-fixture action=github.repo.get repository=org/repo key_path=narrowed operation=credential.policy_token vault_code=\"not_installed\" vault_class=\"permanent\" count=1",
+        "GitHub bot credential refused: handle=app-fixture action=github.repo.get policy_kind=github.issue.get repository=org/repo key_path=narrowed operation=credential.policy_token vault_code=\"not_installed\" vault_class=\"permanent\" count=1",
     );
 }
 
@@ -582,9 +582,104 @@ fn broad_vault_refusal_logs_wire_code_or_marks_it_absent() {
             line,
             cortexkit_log::ParsedLevel::Warn,
             "plexus.governance",
-            &format!("GitHub bot credential refused: handle=app-fixture action=github.repo.get repository=org/repo key_path=broad operation=credential.get_scoped vault_code={code:?} vault_class=\"auth_required\" count=1"),
+            &format!("GitHub bot credential refused: handle=app-fixture action=github.repo.get policy_kind=- repository=org/repo key_path=broad operation=credential.get_scoped vault_code={code:?} vault_class=\"auth_required\" count=1"),
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn different_kinds_log_separately_fixture() {
+    if !crate::tests::diagnostic_child() {
+        return;
+    }
+    let f = Fixture::new(true);
+    f.vault.set_token_reply(json!({"result":{"error":{
+        "code":"not_installed", "class":"permanent", "message":"vault-message-canary"
+    }}}));
+    // Two github.repo.get reads on the same repository with different policy
+    // kinds: a suffix read selects github.issue.get while the root read uses
+    // the github.repo.get kind itself. Both vault refusals share the code and
+    // class, so only the kind separates their rate-limit keys.
+    for path in ["issues/42", ""] {
+        let reply = f.read_repo(REPO, path, json!({})).await;
+        assert_eq!(
+            reply["error"],
+            json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":false,
+                "outcome":{"transmission":"not_sent","retryable":false,
+                    "code":"handle_credential_unresolvable{class: permanent}",
+                    "message":"GitHub read dispatch did not complete"}})
+        );
+    }
+    assert_eq!(
+        f.vault.calls(),
+        [
+            narrowed("github.issue.get", 1),
+            narrowed("github.repo.get", 1)
+        ]
+    );
+    assert!(f.transport.requests().is_empty());
+}
+
+#[test]
+fn different_policy_kinds_are_logged_separately_within_the_minute() {
+    let stderr = crate::tests::module_diagnostic_output(
+        "agent_policy::tests::token_tests::different_kinds_log_separately_fixture",
+    );
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("GitHub bot credential refused"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    for (line, kind) in lines
+        .into_iter()
+        .zip(["github.issue.get", "github.repo.get"])
+    {
+        crate::test_logging::assert_diagnostic(
+            line,
+            cortexkit_log::ParsedLevel::Warn,
+            "plexus.governance",
+            &format!("GitHub bot credential refused: handle=app-fixture action=github.repo.get policy_kind={kind} repository=org/repo key_path=narrowed operation=credential.policy_token vault_code=\"not_installed\" vault_class=\"permanent\" count=1"),
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn broad_dash_policy_kind_log_fixture() {
+    if !crate::tests::diagnostic_child() {
+        return;
+    }
+    let f = Fixture::new(false);
+    *f.vault.scoped_refusal.lock().unwrap() = Some(json!({"result":{"error":{
+        "code":"not_installed", "class":"permanent"
+    }}}));
+    let reply = f.read_root("").await;
+    assert_eq!(
+        reply["error"],
+        json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":false,
+            "outcome":{"transmission":"not_sent","retryable":false,
+                "code":"handle_credential_unresolvable{class: permanent}",
+                "message":"GitHub read dispatch did not complete"}})
+    );
+    assert_eq!(f.vault.calls(), [broad()]);
+    assert!(f.transport.requests().is_empty());
+}
+
+#[test]
+fn broad_vault_refusal_logs_dash_policy_kind() {
+    let stderr = crate::tests::module_diagnostic_output(
+        "agent_policy::tests::token_tests::broad_dash_policy_kind_log_fixture",
+    );
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("GitHub bot credential refused"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    crate::test_logging::assert_diagnostic(
+        lines[0],
+        cortexkit_log::ParsedLevel::Warn,
+        "plexus.governance",
+        "GitHub bot credential refused: handle=app-fixture action=github.repo.get policy_kind=- repository=org/repo key_path=broad operation=credential.get_scoped vault_code=\"not_installed\" vault_class=\"permanent\" count=1",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

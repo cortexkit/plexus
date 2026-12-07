@@ -4,7 +4,8 @@ use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure};
 use plexus_core::diag;
 use plexus_core::github::agent_policy::{repo_get_suffix_template, SuffixMatch};
 use plexus_core::github::credential::{
-    BotCredentialDenial, BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetToken,
+    BotCredentialDenial, BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetFailure,
+    RepoGetToken,
 };
 use plexus_core::{PlexusStore, ResolvedCredential};
 use serde::Serialize;
@@ -240,7 +241,7 @@ impl GithubPolicyTokens for Tokens {
         identity: &str,
         repository: &str,
         args: &Value,
-    ) -> Result<RepoGetToken, BotCredentialFailure> {
+    ) -> Result<RepoGetToken, RepoGetFailure> {
         let (active, catalog, kind, unmatched) = {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {
@@ -279,12 +280,16 @@ impl GithubPolicyTokens for Tokens {
             )
         };
         // Use the exact policy that selected the kind, not a fresh snapshot.
+        // The kind names the fixed catalog entry for the narrowed attempt, so
+        // report it with a vault refusal and never log path segments.
         if let Some((kind, served)) = kind {
             if served {
-                if let Some(token) =
-                    self.prepare_selected(agent, identity, &kind, repository, &active)?
-                {
-                    return Ok(RepoGetToken::Narrowed(token));
+                match self.prepare_selected(agent, identity, &kind, repository, &active) {
+                    Ok(Some(token)) => return Ok(RepoGetToken::Narrowed(token)),
+                    Ok(None) => {}
+                    Err(failure) => {
+                        return Err(RepoGetFailure::new(failure, Some(kind)));
+                    }
                 }
             } else {
                 self.allow_broad_without_policy(

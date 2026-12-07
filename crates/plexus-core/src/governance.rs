@@ -2220,6 +2220,9 @@ where
         let credential = match (handle_authority.as_ref(), handle.as_ref()) {
             (Some(authority), _) => {
                 let mut key_path = VaultKeyPath::Broad;
+                // The narrowed policy kind for the vault refusal log. Broad
+                // failures carry no kind and log as `-`.
+                let mut policy_kind: Option<String> = None;
                 let mut prepare = || -> Result<_, BotCredentialFailure> {
                     if let (
                         Some(tokens),
@@ -2240,20 +2243,38 @@ where
                             use crate::github::credential::RepoGetToken;
                             // The repo.get kind itself covers only the root;
                             // select a suffix kind on the policy being minted.
+                            // A vault refusal carries its kind so the log can
+                            // name which read was refused without path segments.
                             match tokens.prepare_repo_get_suffix(
                                 agent,
                                 identity,
                                 repository,
                                 &reservation.args,
-                            )? {
-                                RepoGetToken::Narrowed(token) => Some(token),
-                                RepoGetToken::Broad(suffix) => {
+                            ) {
+                                Ok(RepoGetToken::Narrowed(token)) => Some(token),
+                                Ok(RepoGetToken::Broad(suffix)) => {
                                     broad_suffix = Some(suffix);
                                     None
                                 }
+                                Err(error) => {
+                                    policy_kind = error.policy_kind;
+                                    return Err(error.failure);
+                                }
                             }
                         } else {
-                            tokens.prepare(agent, identity, &reservation.action, repository)?
+                            policy_kind = Some(reservation.action.clone());
+                            match tokens.prepare(
+                                agent,
+                                identity,
+                                &reservation.action,
+                                repository,
+                            )? {
+                                Some(token) => Some(token),
+                                None => {
+                                    policy_kind = None;
+                                    None
+                                }
+                            }
                         };
                         if let Some(token) = token {
                             narrowed = true;
@@ -2261,6 +2282,7 @@ where
                         }
                     }
                     key_path = VaultKeyPath::Broad;
+                    policy_kind = None;
                     let seams = self.seams.as_ref().expect("handle came from seams");
                     if github_leg.is_some() {
                         seams.prepare_bot_handle_credential(&connection, authority)
@@ -2281,6 +2303,7 @@ where
                             self.github_vault_refusals.log(
                                 leg.handle,
                                 &reservation.action,
+                                policy_kind.as_deref(),
                                 leg.repository,
                                 key_path,
                                 refusal,

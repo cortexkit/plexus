@@ -126,7 +126,7 @@ pub trait GithubPolicyTokens: Send + Sync {
         identity: &str,
         repository: &str,
         args: &serde_json::Value,
-    ) -> Result<RepoGetToken, BotCredentialFailure>;
+    ) -> Result<RepoGetToken, RepoGetFailure>;
 
     fn record_leg(&self, narrowed: bool, broad_suffix: Option<BroadSuffix>);
 }
@@ -134,6 +134,33 @@ pub trait GithubPolicyTokens: Send + Sync {
 pub enum RepoGetToken {
     Narrowed(ResolvedCredential),
     Broad(BroadSuffix),
+}
+
+/// A failed suffix read plus the policy kind selected for its narrowed
+/// attempt, if any. The vault refusal stays inside `failure`; the kind only
+/// names the fixed catalog entry so the refusal log can separate kinds.
+/// A broad fallback that later fails carries no kind.
+pub struct RepoGetFailure {
+    pub failure: BotCredentialFailure,
+    pub policy_kind: Option<String>,
+}
+
+impl RepoGetFailure {
+    pub fn new(failure: BotCredentialFailure, policy_kind: Option<String>) -> Self {
+        Self {
+            failure,
+            policy_kind,
+        }
+    }
+}
+
+impl From<BotCredentialFailure> for RepoGetFailure {
+    fn from(failure: BotCredentialFailure) -> Self {
+        Self {
+            failure,
+            policy_kind: None,
+        }
+    }
 }
 
 pub struct BroadSuffix {

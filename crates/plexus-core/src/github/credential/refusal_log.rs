@@ -19,6 +19,7 @@ struct Key {
     repository: String,
     code: Option<String>,
     path: VaultKeyPath,
+    policy_kind: Option<String>,
 }
 
 struct Seen {
@@ -35,6 +36,7 @@ impl VaultRefusalLog {
         &self,
         handle: &str,
         action: &str,
+        policy_kind: Option<&str>,
         repository: &str,
         path: VaultKeyPath,
         refusal: VaultRefusal,
@@ -50,6 +52,7 @@ impl VaultRefusalLog {
                     repository: repository.into(),
                     code: refusal.code.clone(),
                     path,
+                    policy_kind: policy_kind.map(str::to_owned),
                 },
                 Instant::now(),
             )
@@ -59,8 +62,10 @@ impl VaultRefusalLog {
                 VaultKeyPath::Narrowed => ("narrowed", "credential.policy_token"),
                 VaultKeyPath::Broad => ("broad", "credential.get_scoped"),
             };
+            // The kind names a fixed catalog policy kind, never a request path.
+            let policy_kind = policy_kind.unwrap_or("-");
             crate::diag!(warn governance:
-                "GitHub bot credential refused: handle={handle} action={action} repository={repository} key_path={path} operation={operation} vault_code={code:?} vault_class={class:?} count={count}");
+                "GitHub bot credential refused: handle={handle} action={action} policy_kind={policy_kind} repository={repository} key_path={path} operation={operation} vault_code={code:?} vault_class={class:?} count={count}");
         }
     }
 
@@ -98,11 +103,16 @@ mod tests {
     use super::*;
 
     fn key(repository: &str, path: VaultKeyPath) -> Key {
+        key_with_kind(repository, path, None)
+    }
+
+    fn key_with_kind(repository: &str, path: VaultKeyPath, policy_kind: Option<&str>) -> Key {
         Key {
             handle: "app".into(),
             repository: repository.into(),
             code: Some("not_installed".into()),
             path,
+            policy_kind: policy_kind.map(str::to_owned),
         }
     }
 
@@ -125,6 +135,22 @@ mod tests {
         assert_eq!(record(&mut keys, 60, Narrowed), Some(3));
         assert_eq!(record(&mut keys, 61, Narrowed), None);
         assert_eq!(record(&mut keys, 120, Narrowed), Some(2));
+        // Two narrowed refusals with different policy kinds share the
+        // repository but log separately within the same minute.
+        let start_kinds = Instant::now();
+        let mut kind_keys = HashMap::new();
+        let record_kind = |keys: &mut _, kind: Option<&str>| {
+            VaultRefusalLog::record(keys, key_with_kind("org/repo", Narrowed, kind), start_kinds)
+        };
+        assert_eq!(
+            record_kind(&mut kind_keys, Some("github.issue.get")),
+            Some(1)
+        );
+        assert_eq!(
+            record_kind(&mut kind_keys, Some("github.pull_request.get")),
+            Some(1)
+        );
+        assert_eq!(record_kind(&mut kind_keys, Some("github.issue.get")), None);
     }
 
     #[test]
