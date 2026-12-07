@@ -17,6 +17,11 @@ pub struct PluginPairChange {
     pub state: PluginAccessState,
 }
 
+pub(crate) struct CheckedRevoke {
+    pub(crate) revoked_grants: Vec<(String, Option<String>)>,
+    pub(crate) pair_changes: Vec<PluginPairChange>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum PluginGrantOutcome {
     NotInstalled,
@@ -737,10 +742,28 @@ impl PlexusStore {
         package: &str,
         actor: &str,
     ) -> Result<Vec<PluginPairChange>, StoreError> {
+        Ok(self
+            .revoke_catalog_plugin_access_checked(agent_id, package, None, actor)?
+            .map_or_else(Vec::new, |result| result.pair_changes))
+    }
+
+    /// Permissions rows identify a connection, not just a package. Check that
+    /// the package still owns that connection in the same transaction as the revoke.
+    /// `None` is a stale or missing install; a matched install can be a no-op.
+    pub(crate) fn revoke_catalog_plugin_access_checked(
+        &self,
+        agent_id: &str,
+        package: &str,
+        expected_connection: Option<&str>,
+        actor: &str,
+    ) -> Result<Option<CheckedRevoke>, StoreError> {
         self.plugin_write(|conn| {
             let Some(install) = install_for_package(conn, package)? else {
-                return Ok(Vec::new());
+                return Ok(None);
             };
+            if expected_connection.is_some_and(|id| id != install.connection_id) {
+                return Ok(None);
+            }
             let now = now_ms();
             let served = Served::new(&installed_manifest(conn, &install)?);
             let grants = Grants::read(conn, &install.connection_id, false)?;
@@ -748,13 +771,23 @@ impl PlexusStore {
             let mut plan = GrantPlan::new(&install.connection_id, grants);
             plan.revoke_agent(agent_id, now);
             if plan.revoked.is_empty() {
-                return Ok(Vec::new());
+                return Ok(Some(CheckedRevoke {
+                    revoked_grants: Vec::new(),
+                    pair_changes: Vec::new(),
+                }));
             }
             self.plugin_recovery
                 .begin(one_package(&install), before.clone());
             plan.journal_and_revoke(self, conn, actor, now)?;
             let after = current_pairs(conn, [&install.package], now)?;
-            Ok(pair_changes(&before, &after))
+            Ok(Some(CheckedRevoke {
+                revoked_grants: plan
+                    .revoked
+                    .into_iter()
+                    .map(|grant| (grant.id, grant.agent_id))
+                    .collect(),
+                pair_changes: pair_changes(&before, &after),
+            }))
         })
     }
 
