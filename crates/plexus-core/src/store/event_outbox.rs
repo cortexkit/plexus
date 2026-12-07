@@ -98,6 +98,9 @@ pub struct CanonicalEvent {
     pub repo_id: i64,
     pub change: Option<String>,
     pub headers: EventHeaders,
+    /// Binding snapshot for notice filtering, not part of event read replies.
+    #[serde(skip)]
+    pub notice_agent: Option<String>,
     pub published_at_ms: Option<i64>,
     pub body: String,
     pub digest: String,
@@ -223,6 +226,25 @@ pub(super) fn validate_identity(identity: &KeyedEventIdentity<'_>) -> rusqlite::
     Ok(())
 }
 
+/// Resolve the header and the bot credential reference from the same binding.
+pub(super) fn agent_binding(
+    conn: &Connection,
+    identity: &KeyedEventIdentity<'_>,
+) -> rusqlite::Result<Option<(String, String)>> {
+    if !crate::event_key::has_agent_header(identity.event_name) {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT h.agent_id, h.credential_reference
+         FROM github_repo_binding b INDEXED BY idx_github_binding_lower_repo
+         JOIN github_app_handle h ON h.app_handle_id = b.app_handle_id
+         WHERE lower(b.repository) = lower(?1) AND h.status = 'enabled' AND h.agent_id <> ''",
+        [&identity.headers.repo],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+}
+
 pub(super) fn insert_marker(
     conn: &Connection,
     event_id: &str,
@@ -230,6 +252,7 @@ pub(super) fn insert_marker(
     now: i64,
     envelope: &str,
     body_v1: &str,
+    agent: Option<&str>,
 ) -> rusqlite::Result<()> {
     let h = identity.headers;
     let envelope =
@@ -237,11 +260,11 @@ pub(super) fn insert_marker(
     // Keep an eager v1 snapshot: retention can move visibility to an overlapping
     // watch with different payload bytes, but published digests must stay valid.
     conn.execute("INSERT INTO event_outbox
-        (event_key, event_id, event_name, repo_id, change, repo, project, pr, branch, conclusion, created_at_ms, envelope_v2, digest_v2, body_v1, digest_v1)
-         VALUES (?1, ?2, ?3, ?4, ?5, lower(?6), ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        (event_key, event_id, event_name, repo_id, change, repo, project, pr, branch, conclusion, created_at_ms, envelope_v2, digest_v2, body_v1, digest_v1, agent)
+         VALUES (?1, ?2, ?3, ?4, ?5, lower(?6), ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
         ON CONFLICT(event_key) DO NOTHING", rusqlite::params![identity.event_key, event_id,
         identity.event_name, identity.repo_id, identity.change, h.repo, h.project, h.pr, h.branch, h.conclusion, now,
-        envelope, envelope.map(|body| crate::jcs::sha256_hex(body.as_bytes())),body_v1,crate::jcs::sha256_hex(body_v1.as_bytes())])?;
+        envelope, envelope.map(|body| crate::jcs::sha256_hex(body.as_bytes())),body_v1,crate::jcs::sha256_hex(body_v1.as_bytes()), agent])?;
     if identity.event_name.starts_with("github_ci_") {
         conn.execute(
             "INSERT INTO github_repo_id_cache (repo, repo_id, last_attempt_at_ms, resolved_at_ms)
@@ -373,7 +396,7 @@ pub(super) fn count_dropped(
 const CANONICAL_SELECT: &str = "SELECT o.event_key, o.event_id, o.event_name, o.repo_id, o.change,
     o.repo, o.project, o.pr, o.branch, o.conclusion, o.published_at_ms,
     CASE WHEN o.digest_v1='' THEN NULL WHEN typeof(COALESCE(o.body_v1,e.payload))='text' THEN COALESCE(o.body_v1,e.payload) ELSE NULL END,
-    e.principal, e.connection_id, e.subscription_id, o.envelope_v2, o.digest_v2, o.published_v2_at_ms,o.digest_v1
+    e.principal, e.connection_id, e.subscription_id, o.envelope_v2, o.digest_v2, o.published_v2_at_ms,o.digest_v1, o.agent
     FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id";
 
 // Select only metadata so denied lookups never read the stored body. Unknown
@@ -429,6 +452,7 @@ fn canonical_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalEvent> {
             branch: row.get(8)?,
             conclusion: row.get(9)?,
         },
+        notice_agent: row.get("agent")?,
         published_at_ms: row.get(10)?,
         body,
         digest,
@@ -601,7 +625,7 @@ impl PlexusStore {
                 .query_map(rusqlite::params![limit as i64, created, key], |row| {
                     let event = canonical_row(row)?;
                     let cursor = OutboxCursor {
-                        created_at_ms: row.get(19)?,
+                        created_at_ms: row.get("created_at_ms")?,
                         event_key: event.event_key.clone(),
                     };
                     Ok((event, cursor))

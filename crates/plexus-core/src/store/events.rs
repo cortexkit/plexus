@@ -198,6 +198,7 @@ pub(super) fn insert_keyed_event_row(
         ],
     )?;
     if let Some(identity) = &keyed.identity {
+        let binding = event_outbox::agent_binding(conn, identity)?;
         let envelope = crate::event_envelope::envelope(
             identity.event_key,
             identity.event_name,
@@ -206,6 +207,7 @@ pub(super) fn insert_keyed_event_row(
             actor,
             &keyed.envelope_context,
             observed_at_ms,
+            binding.as_ref().map(|(_, reference)| reference.as_str()),
         )
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         event_outbox::insert_marker(
@@ -215,6 +217,7 @@ pub(super) fn insert_keyed_event_row(
             created_at_ms,
             &envelope,
             &payload_json,
+            binding.as_ref().map(|(agent, _)| agent.as_str()),
         )?;
     }
     Ok(TriggerEventInsertOutcome::Inserted {

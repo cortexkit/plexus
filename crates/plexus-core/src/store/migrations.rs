@@ -1327,6 +1327,10 @@ CREATE TABLE catalog_plugin_installs (
 );
 "#,
     },
+    Migration {
+        version: 70,
+        statements: "ALTER TABLE event_outbox ADD COLUMN agent TEXT;",
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

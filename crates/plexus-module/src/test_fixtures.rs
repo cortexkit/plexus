@@ -7,7 +7,50 @@ use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::storage::github_store::{GithubGovernanceSeams, GithubHandle, GithubImportRow};
 use plexus_core::{ingest_value, MockResponse, CATALOG_PRINCIPAL};
 use serde_json::json;
+#[cfg(test)]
+use std::fmt::Write as _;
 use std::{path::Path, sync::Arc};
+
+/// Pins named captures and the README explaining how consumers decode them.
+#[cfg(test)]
+pub(crate) fn check_captured_samples(
+    fixture: &str,
+    regenerate_env: &str,
+    mut samples: Vec<(&str, serde_json::Value)>,
+) {
+    let regenerate = std::env::var(regenerate_env).as_deref() == Ok("1");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(fixture);
+    let check = |name, bytes: &[u8]| {
+        let path = dir.join(name);
+        if regenerate {
+            std::fs::write(&path, bytes).unwrap();
+        } else {
+            let pinned = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(
+                std::str::from_utf8(&pinned).unwrap(),
+                std::str::from_utf8(bytes).unwrap(),
+                "{}",
+                path.display()
+            );
+        }
+    };
+    let readme = std::fs::read(dir.join("README.md")).unwrap();
+    let mut sums = format!("{}  README.md\n", plexus_core::jcs::sha256_hex(&readme));
+    samples.sort_unstable_by_key(|(name, _)| *name);
+    for (name, sample) in samples {
+        let bytes = format!("{}\n", serde_json::to_string_pretty(&sample).unwrap());
+        writeln!(
+            sums,
+            "{}  {name}",
+            plexus_core::jcs::sha256_hex(bytes.as_bytes())
+        )
+        .unwrap();
+        check(name, bytes.as_bytes());
+    }
+    check("SHA256SUMS", sums.as_bytes());
+}
 
 pub(super) fn github_manifest() -> plexus_core::IngestedManifest {
     let source = include_str!("../../../catalog/github_rest.jsonc");

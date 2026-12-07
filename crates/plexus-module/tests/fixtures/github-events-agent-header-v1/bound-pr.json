@@ -1,0 +1,14 @@
+{
+  "body_bytes": "{\"action\":\"opened\",\"actor_logins\":null,\"actor_unknown\":{\"class\":\"unexpected\",\"reason\":\"actor_source_unbound\"},\"author\":\"Sample-App[bot]\",\"author_is_agent_bot\":false,\"base_ref\":null,\"comment_author\":null,\"comment_excerpt\":null,\"comment_url\":null,\"draft\":null,\"event_key\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"head_ref\":null,\"kind\":\"pull_request\",\"merged\":null,\"number\":42,\"observed_at\":\"2026-01-02T03:04:06.123Z\",\"repo\":\"example-fixtures/bound\",\"state\":\"open\",\"title\":\"Synthetic change\",\"updated_at\":\"2026-01-02T03:04:05Z\",\"url\":\"https://github.com/example-fixtures/bound/pull/42\"}",
+  "digest": "54f72af857f49a7371df8f3fa90fdeff3bc0b476fe80368f54f3edbdd4b76cb2",
+  "headers": {
+    "agent": "sample-agent",
+    "event_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "kind": "github_pr_changed",
+    "pr": "42",
+    "project": "p1",
+    "repo": "example-fixtures/bound"
+  },
+  "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.v2",
+  "subject": "ck.box_test.event.plexus.github_pr_changed.v2"
+}

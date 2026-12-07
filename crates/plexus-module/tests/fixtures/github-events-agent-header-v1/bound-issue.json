@@ -1,0 +1,13 @@
+{
+  "body_bytes": "{\"action\":\"opened\",\"actor_logins\":null,\"actor_unknown\":{\"class\":\"unexpected\",\"reason\":\"actor_source_unbound\"},\"author\":\"Sample-App[bot]\",\"author_is_agent_bot\":true,\"comment_author\":null,\"comment_excerpt\":null,\"comment_url\":null,\"event_key\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"kind\":\"issue\",\"number\":42,\"observed_at\":\"2026-01-02T03:04:06.123Z\",\"repo\":\"example-fixtures/bound\",\"state\":\"open\",\"title\":\"Synthetic change\",\"updated_at\":\"2026-01-02T03:04:05Z\",\"url\":\"https://github.com/example-fixtures/bound/issues/42\"}",
+  "digest": "c6132079076193a3af1eb1a96614569261d6e8afb939bc07f86f6807335f615d",
+  "headers": {
+    "agent": "sample-agent",
+    "event_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kind": "github_issue_changed",
+    "project": "p1",
+    "repo": "example-fixtures/bound"
+  },
+  "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.v2",
+  "subject": "ck.box_test.event.plexus.github_issue_changed.v2"
+}

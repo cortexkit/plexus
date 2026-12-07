@@ -3,13 +3,21 @@
 Plexus publishes v2 notices beside v1 on
 `ck.<acct>.event.plexus.<event_name>.v2`. The versions share an event key and
 filter labels, but each notice has its own digest and publication acknowledgement.
-V1's transport message id remains the bare `event_key`, with unchanged headers.
+V1's transport message id remains the bare `event_key`.
 V2's transport id (`Nats-Msg-Id`, also the bus message id) is `<event_key>.v2`,
 and its extra `event_key` header carries the unchanged bare fetch key. JetStream
 deduplicates ids across an entire stream, not per subject; equal ids would silently
 suppress the second version. V2 consumers must fetch using its `event_key` header,
 not the version-qualified transport id. The manifest declares this v2-only header
-beside the unchanged per-event filter labels.
+beside the per-event filter labels.
+
+Both versions of `github_issue_changed` and `github_pr_changed` declare the
+`agent` filter header. It names the agent whose enabled bot handle the repository
+was bound to when Plexus first stored the event. Migration 70 adds the nullable
+binding snapshot to the outbox without backfilling existing rows. The notice omits
+the header for those rows and for events stored without an enabled binding. It is routing
+metadata only: it does not grant visibility in `events_get` or permission to
+react. No other event declares or emits it.
 V1 subjects, previously stored bodies, list responses, and the default fetch remain
 unchanged. Legacy v1 vendor objects are not enriched; normalized v1 notices have
 the observation timestamp described below.
@@ -105,6 +113,7 @@ and it does not change any event key.
 | `state` | string | Lowercase state |
 | `url` | string | HTML URL; derived from repo and number when absent |
 | `author` | string | Author login only |
+| `author_is_agent_bot` | boolean | Whether the item was authored by the GitHub bot of the agent named in the notice. Null when there was no enabled binding. |
 | `updated_at` | string | Source update timestamp |
 | `actor_logins` | array of strings | Actors found by existing enrichment |
 | `actor_unknown` | object | Existing structured unknown-actor reason |
@@ -119,6 +128,14 @@ reason in v2 only, with class `unexpected` (`ActorSourceUnbound`); v1 retains it
 release envelopes always have both actor fields null. The comment fields are
 null for non-comment changes or when the comment cannot be identified. The
 comment's target is the envelope's own `kind` and `number`.
+
+The first insert uses one repository binding lookup for both `agent` and
+`author_is_agent_bot`. The latter is true only when GitHub marks the item's
+author as `Bot` and the login matches the bound bot's login (ASCII case-insensitively,
+as for own-comment edits). Otherwise it is false for a bound repository. Older
+stored bodies lack the field and retain their original bytes and digest. Once
+stored, the labels and envelope never change when a binding changes or a publish
+is retried.
 
 Pull requests additionally always contain `draft` and `merged` (boolean or null),
 and `head_ref` and `base_ref` (string or null), taken from the source when known.

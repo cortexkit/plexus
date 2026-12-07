@@ -412,6 +412,111 @@ async fn github_react_replays_a_repeated_nonce_without_reacting_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_react_samples_match_handler_replies() {
+    let (mut flow, transport, _flow_scratch) = runtime("flow-samples", "basal");
+    let (classic, classic_transport, _classic_scratch) = runtime("classic-samples", "aft");
+    let store = flow.store();
+    let mut other = store.github_handle_for_repo("org/repo").unwrap().unwrap();
+    other.app_handle_id = "other-app-fixture".into();
+    other.agent_id = "other-agent-fixture".into();
+    other.app_id = 2;
+    other.credential_reference = "github_app:other-app-fixture".into();
+    other.connection_id = "conn-other-react".into();
+    store
+        .insert_connection(
+            "operator",
+            &other.connection_id,
+            "github_rest",
+            "active",
+            &json!({}),
+        )
+        .unwrap();
+    store.put_github_handle(&other).unwrap();
+    store
+        .bind_github_repo("org/other-repo", &other.app_handle_id)
+        .unwrap();
+
+    async fn capture(
+        state: &Arc<ModuleState>,
+        carrier: &str,
+        stamp: ScopeStamp,
+        arguments: Value,
+    ) -> Value {
+        let scope = json!({"carrier":carrier, "agent_id":stamp.attributes.agent_id,
+            "flow_id":stamp.attributes.flow_id});
+        let bytes = send(
+            state,
+            carrier,
+            Some(stamp),
+            "github_react",
+            arguments.clone(),
+        )
+        .await;
+        json!({"arguments":arguments, "scope":scope, "reply_bytes":String::from_utf8(bytes).unwrap()})
+    }
+
+    let mut pr = react("sample-pr", "eyes");
+    pr["kind"] = json!("pr");
+    let mut other_repo = react("sample-conflict", "eyes");
+    other_repo["repository"] = json!("org/other-repo");
+    let mut samples = Vec::new();
+    for (file, args, expected_calls, expected_refusal) in [
+        ("issue-success.json", react("sample-issue", "eyes"), 1, None),
+        ("pr-success.json", pr, 2, None),
+        ("receipt-replay.json", react("sample-issue", "eyes"), 2, None),
+        ("agent_repository_conflict.json", other_repo, 2,
+            Some("agent_repository_conflict{claimed_agent: agent-fixture, bound_agent: other-agent-fixture}")),
+    ] {
+        let sample = capture(&flow, "basal", stamp(true, true), args).await;
+        let reply: Value = serde_json::from_str(sample["reply_bytes"].as_str().unwrap()).unwrap();
+        if let Some(code) = expected_refusal {
+            assert_eq!(reply["result"]["refusal_code"], code, "{reply}");
+        } else {
+            assert_eq!(reply["result"]["status"], "completed", "{reply}");
+        }
+        assert_eq!(transport.requests().len(), expected_calls, "{file}");
+        samples.push((file, sample));
+    }
+    assert_eq!(samples[0].1["reply_bytes"], samples[2].1["reply_bytes"]);
+
+    let mut agentless = stamp(true, false);
+    agentless.attributes.agent_id = None;
+    let sample = capture(
+        &classic,
+        "aft",
+        agentless,
+        react("sample-agentless", "eyes"),
+    )
+    .await;
+    let reply: Value = serde_json::from_str(sample["reply_bytes"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        reply["result"]["refusal_code"], "delegating_scope_required",
+        "{reply}"
+    );
+    assert!(classic_transport.requests().is_empty());
+    samples.push(("delegating_scope_required.json", sample));
+
+    Arc::get_mut(&mut flow).unwrap().runtime.connector_home =
+        Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    let sample = capture(
+        &flow,
+        "basal",
+        stamp(true, true),
+        react("sample-home", "eyes"),
+    )
+    .await;
+    let reply: Value = serde_json::from_str(sample["reply_bytes"].as_str().unwrap()).unwrap();
+    assert_eq!(reply["error"]["code"], "connector_home_not_held", "{reply}");
+    assert_eq!(transport.requests().len(), 2);
+    samples.push(("connector_home_not_held.json", sample));
+    crate::test_fixtures::check_captured_samples(
+        "github-react-v1",
+        "PLEXUS_REGENERATE_GITHUB_REACT_SAMPLES",
+        samples,
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_react_refuses_a_nonce_reused_for_another_reaction() {
     let (state, transport, _scratch) = runtime("mismatch", "aft");
     let first = call(

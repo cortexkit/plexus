@@ -31,6 +31,12 @@ pub struct PublishedEvent {
 pub const PUBLISHED_EVENT_VERSIONS: &[u8] = &[1, 2];
 pub const V2_EVENT_KEY_HEADER: &str = "event_key";
 
+pub(crate) fn has_agent_header(event_name: &str) -> bool {
+    PUBLISHED_EVENTS
+        .iter()
+        .any(|event| event.name == event_name && event.headers.contains(&"agent"))
+}
+
 impl PublishedEvent {
     pub fn versions(&self) -> &'static [u8] {
         if is_normalized_notice(self.name) {
@@ -52,12 +58,12 @@ impl PublishedEvent {
 pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
     PublishedEvent {
         name: GITHUB_ISSUE_CHANGED,
-        headers: &["repo", "project"],
+        headers: &["repo", "project", "agent"],
         summary: "An issue changed in a watched GitHub repository.",
     },
     PublishedEvent {
         name: GITHUB_PR_CHANGED,
-        headers: &["repo", "project", "pr"],
+        headers: &["repo", "project", "pr", "agent"],
         summary: "A pull request changed in a watched GitHub repository.",
     },
     PublishedEvent {

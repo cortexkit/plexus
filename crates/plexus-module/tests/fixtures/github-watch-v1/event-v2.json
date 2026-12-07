@@ -6,6 +6,7 @@
     "reason": "actor_source_unbound"
   },
   "author": null,
+  "author_is_agent_bot": null,
   "comment_author": null,
   "comment_excerpt": null,
   "comment_url": null,

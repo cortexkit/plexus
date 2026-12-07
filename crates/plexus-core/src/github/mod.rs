@@ -39,3 +39,10 @@ pub fn is_prefrontal(principal: &str) -> bool {
 pub fn canonical_repository(name: &str) -> String {
     name.to_ascii_lowercase()
 }
+
+pub(crate) fn is_bot_author(author: &serde_json::Value, bot_login: &str) -> bool {
+    author["login"]
+        .as_str()
+        .is_some_and(|login| login.eq_ignore_ascii_case(bot_login))
+        && author["type"].as_str() == Some("Bot")
+}

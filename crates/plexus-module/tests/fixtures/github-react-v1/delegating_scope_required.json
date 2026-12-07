@@ -1,0 +1,17 @@
+{
+  "arguments": {
+    "kind": "issue",
+    "reaction": "eyes",
+    "repository": "org/repo",
+    "request_nonce": "sample-agentless",
+    "target": {
+      "number": 42
+    }
+  },
+  "reply_bytes": "{\"content\":[{\"text\":\"{\\n  \\\"repo_binding_generation\\\": 1,\\n  \\\"result\\\": {\\n    \\\"refusal_code\\\": \\\"delegating_scope_required\\\",\\n    \\\"retry_same_nonce\\\": true,\\n    \\\"scope_role\\\": \\\"route\\\",\\n    \\\"status\\\": \\\"refused\\\"\\n  }\\n}\",\"type\":\"text\"}],\"isError\":false,\"repo_binding_generation\":1,\"result\":{\"refusal_code\":\"delegating_scope_required\",\"retry_same_nonce\":true,\"scope_role\":\"route\",\"status\":\"refused\"},\"structuredContent\":{\"refusal_code\":\"delegating_scope_required\",\"retry_same_nonce\":true,\"scope_role\":\"route\",\"status\":\"refused\"}}",
+  "scope": {
+    "agent_id": null,
+    "carrier": "aft",
+    "flow_id": null
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "body_bytes": "{\"action\":\"opened\",\"actor_logins\":null,\"actor_unknown\":{\"class\":\"unexpected\",\"reason\":\"actor_source_unbound\"},\"author\":\"Sample-App[bot]\",\"author_is_agent_bot\":null,\"comment_author\":null,\"comment_excerpt\":null,\"comment_url\":null,\"event_key\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"kind\":\"issue\",\"number\":42,\"observed_at\":\"2026-01-02T03:04:06.123Z\",\"repo\":\"example-fixtures/unbound\",\"state\":\"open\",\"title\":\"Synthetic change\",\"updated_at\":\"2026-01-02T03:04:05Z\",\"url\":\"https://github.com/example-fixtures/unbound/issues/42\"}",
+  "digest": "5266a7f90c7621bf44c57730aa51378332e298cc6ead25cbce5e4d5127620dcd",
+  "headers": {
+    "event_key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "kind": "github_issue_changed",
+    "project": "p1",
+    "repo": "example-fixtures/unbound"
+  },
+  "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.v2",
+  "subject": "ck.box_test.event.plexus.github_issue_changed.v2"
+}

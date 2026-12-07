@@ -1,0 +1,17 @@
+{
+  "arguments": {
+    "kind": "issue",
+    "reaction": "eyes",
+    "repository": "org/repo",
+    "request_nonce": "sample-home",
+    "target": {
+      "number": 42
+    }
+  },
+  "reply_bytes": "{\"content\":[{\"text\":\"connector_home_not_held: connector home not held: {\\\"state\\\":\\\"unknown\\\"}\",\"type\":\"text\"}],\"error\":{\"code\":\"connector_home_not_held\",\"connectorHome\":{\"state\":\"unknown\"},\"message\":\"connector home not held: {\\\"state\\\":\\\"unknown\\\"}\",\"retry_same_nonce\":true,\"transmission\":\"not_sent\"},\"isError\":true}",
+  "scope": {
+    "agent_id": "agent-fixture",
+    "carrier": "basal",
+    "flow_id": "flow-1"
+  }
+}

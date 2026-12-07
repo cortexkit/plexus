@@ -401,11 +401,7 @@ fn stop_for_scope(
 }
 
 fn owned(value: &Value, login: &str) -> bool {
-    value
-        .pointer("/user/login")
-        .and_then(Value::as_str)
-        .is_some_and(|actual| actual.eq_ignore_ascii_case(login))
-        && value.pointer("/user/type").and_then(Value::as_str) == Some("Bot")
+    crate::github::is_bot_author(&value["user"], login)
 }
 
 const PR_EDIT_NOT_OWN_MESSAGE: &str = "'{verb}' changes only pull requests this repository's bot opened ({bot}); #{number} was opened by {author}. {remedy}";

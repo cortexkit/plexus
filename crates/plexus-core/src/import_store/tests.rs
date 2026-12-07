@@ -491,9 +491,9 @@ INSERT INTO policy_applied (service, agent, policy_version, policy_sha256, manif
     VALUES ('github', 'agent', 2, 'signed-policy-hash', 3, '["policy:github:agent:c:v2"]', 4);
 INSERT INTO github_bot_receipt (agent_id, request_nonce, request_fingerprint, state, created_at, updated_at)
     VALUES ('agent', 'nonce-1', 'fingerprint', 'completed', 1, 1);
-INSERT INTO event_outbox (event_key, event_id, event_name, repo_id, repo, created_at_ms)
-    VALUES ('key-unacked', 'unacked', 'github_issue_changed', 1, 'org/repo', 1),
-           ('key-acked', 'acked', 'github_issue_changed', 1, 'org/repo', 1);
+INSERT INTO event_outbox (event_key, event_id, event_name, repo_id, repo, created_at_ms, agent)
+    VALUES ('key-unacked', 'unacked', 'github_issue_changed', 1, 'org/repo', 1, 'snapshot-agent'),
+           ('key-acked', 'acked', 'github_issue_changed', 1, 'org/repo', 1, NULL);
 INSERT INTO relay_cursor (source, stream_id, committed_seq) VALUES ('github', 'stream', 7);
 INSERT INTO pending_write_reconciliations (principal, request_id, record_json, intent_id, expires_at_ms)
     VALUES ('direct', 'unknown-write', '{}', 'unknown', 9);
@@ -561,6 +561,14 @@ INSERT INTO write_reconciliation_results (principal, request_id, acting_principa
         "unacked"
     );
     assert_eq!(
+        scalar::<String>(
+            &new,
+            "SELECT agent FROM event_outbox WHERE event_key='key-unacked'"
+        ),
+        "snapshot-agent",
+        "transfer must preserve the stored header rather than look up the current binding"
+    );
+    assert_eq!(
         scalar::<i64>(
             &new,
             "SELECT committed_seq FROM relay_cursor WHERE source = 'github'"
@@ -574,6 +582,29 @@ INSERT INTO write_reconciliation_results (principal, request_id, acting_principa
         ),
         "handle"
     );
+}
+
+#[test]
+fn pre_70_event_marker_transfers_without_inventing_an_agent() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    let boundary = MIGRATIONS.iter().position(|m| m.version == 70).unwrap();
+    source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
+    source.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO event_outbox(event_key,event_id,event_name,repo_id,repo,created_at_ms,envelope_v2,digest_v2)
+         VALUES ('legacy','unacked','github_issue_changed',1,'org/repo',1,'{}','legacy-digest');",
+    )).unwrap();
+    drop(source);
+    f.import();
+    let new = f.destination();
+    let preserved: (Option<String>, String, String) = new
+        .query_row(
+            "SELECT agent, envelope_v2, digest_v2 FROM event_outbox WHERE event_key='legacy'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(preserved, (None, "{}".into(), "legacy-digest".into()));
 }
 
 #[test]

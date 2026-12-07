@@ -635,6 +635,18 @@ pub fn insert_test_event(
     repo: &str,
     payload: &Value,
 ) {
+    insert_test_event_at(store, sub_id, key, event_name, repo, payload, now_ms());
+}
+
+fn insert_test_event_at(
+    store: &PlexusStore,
+    sub_id: &str,
+    key: &str,
+    event_name: &str,
+    repo: &str,
+    payload: &Value,
+    observed_at: i64,
+) {
     let headers = EventHeaders {
         repo: repo.to_string(),
         project: Some("p1".to_string()),
@@ -661,7 +673,7 @@ pub fn insert_test_event(
         event: PollEventInput {
             vendor_event_id: key,
             payload,
-            observed_at_ms: now_ms(),
+            observed_at_ms: observed_at,
             item_kind: Some("issue"),
             activity_at_ms: Some(now_ms()),
             actor: &actor,
@@ -1671,19 +1683,19 @@ fn regression_notice_headers_refuse_all_control_characters() {
     for control in ['\r', '\n', '\0', '\t', '\u{7f}', '\u{85}'] {
         headers.project = Some(format!("project{control}injected"));
         assert!(
-            notice_headers("github_issue_changed", &headers).is_err(),
+            notice_headers("github_issue_changed", &headers, None).is_err(),
             "{control:?}"
         );
         headers.project = None;
         headers.repo = format!("repo{control}injected");
         assert!(
-            notice_headers("github_issue_changed", &headers).is_err(),
+            notice_headers("github_issue_changed", &headers, None).is_err(),
             "{control:?}"
         );
         headers.repo = "owner/repo".into();
     }
     headers.project = Some("正常-project".into());
-    assert!(notice_headers("github_issue_changed", &headers).is_ok());
+    assert!(notice_headers("github_issue_changed", &headers, None).is_ok());
 }
 
 #[tokio::test]
@@ -1904,6 +1916,7 @@ fn issue_notice_carries_only_its_declared_labels() {
             branch: Some("main".to_string()),
             conclusion: Some("failure".to_string()),
         },
+        None,
     )
     .expect("declared event");
     assert_eq!(
@@ -1911,6 +1924,151 @@ fn issue_notice_carries_only_its_declared_labels() {
         ["kind", "project", "repo"]
     );
     assert_eq!(headers["repo"], "owner/repo");
+}
+
+#[tokio::test]
+async fn github_agent_header_samples_match_outbox_notices() {
+    use plexus_core::event_key::{GITHUB_CI_JOB_FAILED, GITHUB_ISSUE_CHANGED, GITHUB_PR_CHANGED};
+    use plexus_core::storage::github_store::GithubHandle;
+
+    let (_scratch, store) = test_store("github-agent-header");
+    let sub = seed_connection_and_subscription(&store, "conn-1");
+    let mut handle = GithubHandle {
+        app_handle_id: "sample-app".into(),
+        agent_id: "sample-agent".into(),
+        app_id: 1,
+        installation_id: None,
+        credential_reference: "github_app:sample-app".into(),
+        credential_generation: 1,
+        status: "enabled".into(),
+        proven_at: Some(1),
+        connection_principal: "direct".into(),
+        connection_id: "conn-1".into(),
+    };
+    store.put_github_handle(&handle).unwrap();
+    store
+        .bind_github_repo("example-fixtures/bound", "sample-app")
+        .unwrap();
+    let bound = "Example-Fixtures/Bound";
+    let cases = [
+        (
+            'a',
+            "bound-issue.json",
+            GITHUB_ISSUE_CHANGED,
+            bound,
+            Some("sample-agent"),
+            Some(true),
+            "Bot",
+        ),
+        (
+            'b',
+            "bound-pr.json",
+            GITHUB_PR_CHANGED,
+            bound,
+            Some("sample-agent"),
+            Some(false),
+            "User",
+        ),
+        (
+            'c',
+            "unbound-issue.json",
+            GITHUB_ISSUE_CHANGED,
+            "example-fixtures/unbound",
+            None,
+            None,
+            "Bot",
+        ),
+        ('d', "", GITHUB_CI_JOB_FAILED, bound, None, None, "Bot"),
+        ('e', "", GITHUB_PR_CHANGED, bound, None, None, "Bot"),
+    ];
+    for (number, (key, _, event, repo, _, _, author_type)) in cases.iter().enumerate() {
+        if *key == 'e' {
+            // Disable after creating the earlier events but before publishing them.
+            // Their header and body must both retain the insertion-time binding.
+            handle.status = "disabled".into();
+            store.put_github_handle(&handle).unwrap();
+        }
+        insert_test_event_at(
+            &store,
+            &sub,
+            &key.to_string().repeat(64),
+            event,
+            repo,
+            &json!({"id":number + 1, "number":42, "title":"Synthetic change", "state":"open",
+                "user":{"login":"Sample-App[bot]", "type":author_type},
+                "created_at":"2026-01-02T03:04:05Z", "updated_at":"2026-01-02T03:04:05Z"}),
+            1_767_323_046_123,
+        );
+    }
+    let pending = store.drain_event_outbox_version_after(10, 2, None).unwrap();
+    let account = AccountNames::derive("box_test").unwrap();
+    let publisher = MockPublisher::default();
+    let published = super::drain_pass(&store, &account, &publisher, 10, &|| true)
+        .await
+        .unwrap();
+    assert_eq!(published, cases.len() * 2);
+    let messages = publisher.published.lock().unwrap();
+    let mut samples = Vec::new();
+    for (key, file, event_name, repo, agent, own_author, _) in cases {
+        let key = key.to_string().repeat(64);
+        let event = &pending
+            .iter()
+            .find(|(row, _)| row.event_key == key)
+            .unwrap()
+            .0;
+        let body = event.envelope_v2.as_deref().unwrap();
+        let envelope: Value = serde_json::from_str(body).unwrap();
+        if event_name == GITHUB_CI_JOB_FAILED {
+            assert!(envelope.get("author_is_agent_bot").is_none());
+        } else {
+            assert_eq!(
+                envelope.get("author_is_agent_bot"),
+                Some(&json!(own_author)),
+                "{key}"
+            );
+        }
+        for version in [1, 2] {
+            let id = if version == 1 {
+                key.clone()
+            } else {
+                format!("{key}.v2")
+            };
+            let message = messages.iter().find(|message| message.id == id).unwrap();
+            let mut headers = BTreeMap::from([
+                ("kind".to_owned(), event_name.to_owned()),
+                ("project".to_owned(), "p1".to_owned()),
+                ("repo".to_owned(), repo.to_ascii_lowercase()),
+            ]);
+            if event_name != GITHUB_ISSUE_CHANGED {
+                headers.insert("pr".into(), "42".into());
+            }
+            if event_name == GITHUB_CI_JOB_FAILED {
+                headers.insert("branch".into(), "main".into());
+                headers.insert("conclusion".into(), "failure".into());
+            }
+            if let Some(agent) = agent {
+                headers.insert("agent".into(), agent.into());
+            }
+            if version == 2 {
+                headers.insert("event_key".into(), key.clone());
+            }
+            assert_eq!(message.headers, headers, "{id}");
+            let stored_body = if version == 1 { &event.body } else { body };
+            assert_eq!(
+                message.digest.to_string(),
+                plexus_core::jcs::sha256_hex(stored_body.as_bytes())
+            );
+            if version == 2 && !file.is_empty() {
+                samples.push((file, json!({"subject":message.subject, "id":message.id,
+                    "digest":message.digest.to_string(), "headers":message.headers, "body_bytes":body})));
+            }
+        }
+    }
+    crate::test_fixtures::check_captured_samples(
+        "github-events-agent-header-v1",
+        "PLEXUS_REGENERATE_GITHUB_AGENT_HEADER_SAMPLES",
+        samples,
+    );
 }
 
 #[tokio::test]
@@ -2129,7 +2287,7 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
                 (2, event.digest_v2.as_deref().unwrap(), format!("{key}.v2"), 2),
             ] {
                 let subject = account.event_subject("plexus", &event.event_name, version).unwrap();
-                let mut headers = notice_headers(&event.event_name, &event.headers).expect("declared event");
+                 let mut headers = notice_headers(&event.event_name, &event.headers, event.notice_agent.as_deref()).expect("declared event");
                 if version == 2 {
                     headers.insert(plexus_core::event_key::V2_EVENT_KEY_HEADER.into(), key.clone());
                 }
@@ -2460,8 +2618,12 @@ async fn duplicate_retry_after_publish_before_stamp_finishes_both_versions() {
         let subject = account
             .event_subject("plexus", &event.event_name, version)
             .unwrap();
-        let mut headers =
-            notice_headers(&event.event_name, &event.headers).expect("declared event");
+        let mut headers = notice_headers(
+            &event.event_name,
+            &event.headers,
+            event.notice_agent.as_deref(),
+        )
+        .expect("declared event");
         if version == 2 {
             headers.insert(
                 plexus_core::event_key::V2_EVENT_KEY_HEADER.into(),

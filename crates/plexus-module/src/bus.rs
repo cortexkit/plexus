@@ -216,6 +216,7 @@ impl EventPublisher for NatsEventPublisher {
 pub(crate) fn notice_headers(
     event_name: &str,
     event: &EventHeaders,
+    agent: Option<&str>,
 ) -> Result<BTreeMap<String, String>, String> {
     let declaration = PUBLISHED_EVENTS
         .iter()
@@ -245,6 +246,7 @@ pub(crate) fn notice_headers(
             "pr" => event.pr.clone(),
             "branch" => event.branch.clone(),
             "conclusion" => event.conclusion.clone(),
+            "agent" => agent.map(str::to_owned),
             other => {
                 return Err(format!(
                     "event_header_unmapped: {event_name} declares header {other} with no publisher mapping"
@@ -483,7 +485,11 @@ fn prepare_notice(
     let digest = digest
         .parse::<ContentDigest>()
         .map_err(|e| format!("digest_unparsable: {e}"))?;
-    let headers = notice_headers(&event.event_name, &event.headers)?;
+    let headers = notice_headers(
+        &event.event_name,
+        &event.headers,
+        event.notice_agent.as_deref(),
+    )?;
     Ok((subject, digest, headers))
 }
 

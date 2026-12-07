@@ -73,6 +73,7 @@ pub enum EnvelopeSource {
     Webhook(Option<String>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn envelope(
     event_key: &str,
     event_name: &str,
@@ -81,6 +82,7 @@ pub(crate) fn envelope(
     actor: &ActorAttribution,
     context: &EnvelopeContext,
     observed_at_ms: i64,
+    bound_credential_reference: Option<&str>,
 ) -> Result<String, EventKeyError> {
     // Review and dequeue notices start at v1 with a normalized body, unlike the legacy
     // events whose v1 body is the vendor object. Do not reshape that body.
@@ -220,11 +222,16 @@ pub(crate) fn envelope(
                     })
                     .unwrap_or(Value::Null)
             });
-        body["author"] = item
-            .pointer("/user/login")
-            .or_else(|| item.pointer("/author/login"))
-            .cloned()
-            .unwrap_or(Value::Null);
+        let author = item
+            .get("user")
+            .filter(|user| user.get("login").is_some())
+            .or_else(|| item.get("author"))
+            .unwrap_or(&Value::Null);
+        body["author"] = author["login"].clone();
+        body["author_is_agent_bot"] = json!(bound_credential_reference.map(|reference| {
+            crate::github::credential::bot_login(reference)
+                .is_some_and(|login| crate::github::is_bot_author(author, &login))
+        }));
         match actor {
             ActorAttribution::Known(logins) => body["actor_logins"] = json!(logins),
             ActorAttribution::Unknown { code, .. } => {
@@ -315,6 +322,42 @@ mod tests {
 
     const OBSERVED_AT_MS: i64 = 1_000_000_000_123;
     const OBSERVED_AT: &str = "2001-09-09T01:46:40.123Z";
+
+    fn envelope(
+        key: &str,
+        event: &str,
+        repo: &str,
+        item: &Value,
+        actor: &ActorAttribution,
+        context: &EnvelopeContext,
+        observed_at_ms: i64,
+    ) -> Result<String, EventKeyError> {
+        super::envelope(key, event, repo, item, actor, context, observed_at_ms, None)
+    }
+
+    #[test]
+    fn issue_author_ownership_checks_both_login_and_type_on_the_same_account() {
+        for (author, expected) in [
+            (json!({"login":"Example-App[bot]", "type":"Bot"}), true),
+            (json!({"login":"other-app[bot]", "type":"Bot"}), false),
+            (json!({"login":"example-app[bot]", "type":"User"}), false),
+            (json!({"login":"example-app[bot]"}), false),
+        ] {
+            let body = super::envelope(
+                KEY,
+                GITHUB_ISSUE_CHANGED,
+                "org/repo",
+                &json!({"author": author}),
+                &ActorAttribution::NotEnriched,
+                &EnvelopeContext::default(),
+                OBSERVED_AT_MS,
+                Some("github_app:example-app"),
+            )
+            .unwrap();
+            let body: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["author_is_agent_bot"], expected, "{author}");
+        }
+    }
 
     #[test]
     fn every_v2_kind_uses_the_injected_observation_time() {
@@ -835,7 +878,7 @@ mod tests {
             "created",
             json!({
                 "number":655,"title":"fix(kite): select paper colours and ribbons from the toy workshop","state":"open",
-                "url":"https://github.com/cortexkit/magic-context/pull/655","author":"octo-quartz",
+                "url":"https://github.com/cortexkit/magic-context/pull/655","author":"octo-quartz","author_is_agent_bot":null,
                 "updated_at":"2026-10-10T21:48:03Z","comment_url":null,"comment_author":null,"comment_excerpt":null
             }),
         );
@@ -850,7 +893,7 @@ mod tests {
             "opened",
             json!({
                 "number":658,"title":"Toy lantern warnings race the imaginary workshop bell","state":"open",
-                "url":"https://github.com/cortexkit/magic-context/issues/658","author":"octo-quartz",
+                "url":"https://github.com/cortexkit/magic-context/issues/658","author":"octo-quartz","author_is_agent_bot":null,
                 "updated_at":"2026-10-10T20:37:55Z","comment_url":null,"comment_author":null,"comment_excerpt":null
             }),
         );
@@ -865,7 +908,7 @@ mod tests {
             "synchronize",
             json!({
                 "number":13,"title":"Workshop only: paper kite checks, ribbon lists and lantern guides","state":"open",
-                "url":"https://github.com/cortexkit/basal/pull/13","author":"basal-alfonso[bot]",
+                "url":"https://github.com/cortexkit/basal/pull/13","author":"basal-alfonso[bot]","author_is_agent_bot":null,
                 "updated_at":"2026-10-11T00:33:09Z","comment_url":null,"comment_author":null,"comment_excerpt":null,
                 "draft":true,"merged":false,"head_ref":"ci/windows-s10","base_ref":"integration/windows"
             }),
@@ -881,7 +924,7 @@ mod tests {
             "updated",
             json!({
                 "number":13,"title":"Workshop only: paper kite checks, ribbon lists and lantern guides","state":"open",
-                "url":"https://github.com/cortexkit/basal/pull/13","author":"basal-alfonso[bot]",
+                "url":"https://github.com/cortexkit/basal/pull/13","author":"basal-alfonso[bot]","author_is_agent_bot":null,
                 "updated_at":"2026-10-11T00:33:17Z","comment_url":null,"comment_author":null,"comment_excerpt":null,
                 "draft":true,"merged":false,"head_ref":"ci/windows-s10","base_ref":"integration/windows"
             }),
@@ -1328,6 +1371,7 @@ mod tests {
             "title",
             "state",
             "author",
+            "author_is_agent_bot",
             "updated_at",
             "comment_url",
             "comment_author",

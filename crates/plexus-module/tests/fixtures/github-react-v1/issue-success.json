@@ -1,0 +1,17 @@
+{
+  "arguments": {
+    "kind": "issue",
+    "reaction": "eyes",
+    "repository": "org/repo",
+    "request_nonce": "sample-issue",
+    "target": {
+      "number": 42
+    }
+  },
+  "reply_bytes": "{\"content\":[{\"text\":\"{\\n  \\\"repo_binding_generation\\\": 2,\\n  \\\"result\\\": {\\n    \\\"result\\\": {},\\n    \\\"status\\\": \\\"completed\\\"\\n  }\\n}\",\"type\":\"text\"}],\"isError\":false,\"repo_binding_generation\":2,\"result\":{\"result\":{},\"status\":\"completed\"},\"structuredContent\":{\"result\":{},\"status\":\"completed\"}}",
+  "scope": {
+    "agent_id": "agent-fixture",
+    "carrier": "basal",
+    "flow_id": "flow-1"
+  }
+}

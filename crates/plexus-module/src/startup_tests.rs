@@ -46,7 +46,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
         // The manifest advertises web-search/v1 and includes a body schema for
         // every declared GitHub event version.
-        "de404ed8580ab6151636505599700f028b73cf032430cd96f85d3594356eb5e0",
+        "4d53ac17d0592dafe13b02c357f7c97e9f9094a294a83c40ba2a4621df55e7c8",
         "registration HELLO bytes outside build provenance changed"
     );
 }

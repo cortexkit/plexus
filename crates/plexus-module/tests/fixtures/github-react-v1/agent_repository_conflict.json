@@ -1,0 +1,17 @@
+{
+  "arguments": {
+    "kind": "issue",
+    "reaction": "eyes",
+    "repository": "org/other-repo",
+    "request_nonce": "sample-conflict",
+    "target": {
+      "number": 42
+    }
+  },
+  "reply_bytes": "{\"content\":[{\"text\":\"{\\n  \\\"repo_binding_generation\\\": 2,\\n  \\\"result\\\": {\\n    \\\"refusal_code\\\": \\\"agent_repository_conflict{claimed_agent: agent-fixture, bound_agent: other-agent-fixture}\\\",\\n    \\\"retry_same_nonce\\\": true,\\n    \\\"status\\\": \\\"refused\\\"\\n  }\\n}\",\"type\":\"text\"}],\"isError\":false,\"repo_binding_generation\":2,\"result\":{\"refusal_code\":\"agent_repository_conflict{claimed_agent: agent-fixture, bound_agent: other-agent-fixture}\",\"retry_same_nonce\":true,\"status\":\"refused\"},\"structuredContent\":{\"refusal_code\":\"agent_repository_conflict{claimed_agent: agent-fixture, bound_agent: other-agent-fixture}\",\"retry_same_nonce\":true,\"status\":\"refused\"}}",
+  "scope": {
+    "agent_id": "agent-fixture",
+    "carrier": "basal",
+    "flow_id": "flow-1"
+  }
+}

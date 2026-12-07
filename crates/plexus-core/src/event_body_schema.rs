@@ -168,7 +168,10 @@ fn conversation(body: Object, item: &str) -> Object {
         ("comment_url", nullable("string", "URL of the identified conversation comment.")),
         ("comment_author", nullable("string", "GitHub login of the identified comment's author.")),
     ])
-    .allow([("comment_excerpt", nullable("string", "First nonblank line of the identified comment, limited to 280 UTF-8 bytes. Always written since the 2026-11-25 change; absent on some older stored events."))])
+    .allow([
+        ("comment_excerpt", nullable("string", "First nonblank line of the identified comment, limited to 280 UTF-8 bytes. Always written since the 2026-11-25 change; absent on some older stored events.")),
+        ("author_is_agent_bot", nullable("boolean", "Whether the issue or pull request was authored by the GitHub bot of the agent named in the notice. Null when no enabled binding existed at insertion; absent on older stored events.")),
+    ])
 }
 
 fn ci(body: Object, run: bool) -> Object {
@@ -656,6 +659,35 @@ pub(crate) mod tests {
                 "stored comment body",
                 &serde_json::from_str(source).unwrap(),
             );
+        }
+    }
+
+    #[test]
+    fn older_conversation_bodies_validate_without_author_ownership() {
+        for (event, source) in [
+            (
+                GITHUB_ISSUE_CHANGED,
+                include_str!(
+                    "../tests/fixtures/event-envelope-v2/comment-excerpts/issue-comment.json"
+                ),
+            ),
+            (
+                GITHUB_PR_CHANGED,
+                include_str!(
+                    "../tests/fixtures/event-envelope-v2/comment-excerpts/pr-comment.json"
+                ),
+            ),
+        ] {
+            let mut body: Value = serde_json::from_str(source).unwrap();
+            body.as_object_mut().unwrap().remove("author_is_agent_bot");
+            let validator = validator(event, 2);
+            validator.validate(&body).unwrap();
+            for value in [json!(true), json!(false), Value::Null] {
+                body["author_is_agent_bot"] = value;
+                validator.validate(&body).unwrap();
+            }
+            body["author_is_agent_bot"] = json!("true");
+            assert!(validator.validate(&body).is_err());
         }
     }
 
