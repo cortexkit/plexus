@@ -44,9 +44,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        // The manifest advertises web-search/v1 and includes a body schema for
-        // every declared GitHub event version.
-        "4d53ac17d0592dafe13b02c357f7c97e9f9094a294a83c40ba2a4621df55e7c8",
+        // The plugin access switch adds three management operations and an
+        // inline change event with agent and package filter headers.
+        "2013ab37ce22528612220942994549672a1ecd0b74a0f6e749335b924f527c9a",
         "registration HELLO bytes outside build provenance changed"
     );
 }

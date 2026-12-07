@@ -396,9 +396,17 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         }
     };
     // Bulk reads use the facade's identical validation and refusal rendering.
+    let method = object.get("method").and_then(Value::as_str);
     if object.contains_key("method")
-        && object.get("method").and_then(Value::as_str)
-            != Some(plexus_core::github::reads::bot::BULK_METHOD)
+        && !matches!(
+            method,
+            Some(
+                plexus_core::github::reads::bot::BULK_METHOD
+                    | plugin_access::GET
+                    | plugin_access::GRANT
+                    | plugin_access::REVOKE
+            )
+        )
     {
         if let Some(field) = object
             .get("params")
@@ -481,7 +489,38 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
             .await;
     }
-    if let Some(method) = object.get("method").and_then(Value::as_str) {
+    if let Some(method) = method.filter(|method| plugin_access::is_service_method(method)) {
+        let reply = match route_bindings.binding(channel, epoch)? {
+            Some(binding) => {
+                blocking_section(|| plugin_access::run(state, &binding, method, object))
+            }
+            None => tool_error(
+                "route_not_bound",
+                "plugin access requires an accepted route.bind",
+            ),
+        };
+        return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
+            .await;
+    }
+    if let Some(method) = method {
+        if method == plugin_access::GRANT
+            && route_bindings
+                .binding(channel, epoch)?
+                .as_ref()
+                .is_some_and(plugin_access::direct)
+        {
+            if let Err(refusal) = plugin_access::validate_request(object) {
+                return send_tool_response(
+                    writer,
+                    frame.header.ver,
+                    channel,
+                    epoch,
+                    correlation,
+                    refusal,
+                )
+                .await;
+            }
+        }
         let params = object.get("params").cloned().unwrap_or_else(|| json!({}));
         return handle_management_request(
             RouteFrameContext {

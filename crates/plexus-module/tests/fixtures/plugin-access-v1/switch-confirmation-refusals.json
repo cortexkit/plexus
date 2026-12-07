@@ -1,0 +1,20 @@
+{
+  "operator_declined": {
+    "error": {
+      "code": "operator_confirmation_declined",
+      "message": "operator_declined: Fixture operator response"
+    }
+  },
+  "operator_presence_unavailable": {
+    "error": {
+      "code": "operator_confirmation_unavailable",
+      "message": "operator_presence_unavailable: Fixture operator response"
+    }
+  },
+  "route_closed": {
+    "error": {
+      "code": "operator_confirmation_unavailable",
+      "message": "the caller route closed while awaiting confirmation"
+    }
+  }
+}

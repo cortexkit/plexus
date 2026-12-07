@@ -58,6 +58,7 @@ pub(super) async fn handle_management_request(
             | manifest::GITHUB_GRANT_OP
             | manifest::GITHUB_BIND_OP
             | manifest::GITHUB_UNBIND_OP
+            | plugin_access::GRANT
             | connector_home::STATUS_OP
             | relay::STATUS_OP
     ) {
@@ -106,10 +107,12 @@ pub(super) async fn handle_management_request(
         )
         .await;
     };
+    let plugin_grant_admitted = method != plugin_access::GRANT || plugin_access::direct(&binding);
     let principal = binding.principal;
     if !matches!(principal, Principal::Direct)
         || binding.mode != CallMode::Classic
         || binding.scope.is_some()
+        || !plugin_grant_admitted
     {
         let mut response = tool_error(
             "operator_authority_required",
@@ -134,6 +137,21 @@ pub(super) async fn handle_management_request(
                 warn_audit_failed(&mut response, "github control refusal", &error);
             }
         }
+        return send_tool_response(writer, version, channel, epoch, correlation, response).await;
+    }
+    if method == plugin_access::GRANT {
+        #[cfg(test)]
+        if let Some(fleet) = state.runtime.plugin_access_fleet.as_ref() {
+            let response =
+                plugin_access::grant(state, route, writer, route_bindings, params, fleet).await?;
+            return send_tool_response(writer, version, channel, epoch, correlation, response)
+                .await;
+        }
+        let fleet = catalog_consumer::EntorhinalFleet(
+            state.runtime.catalog_consumer_connection_file.as_deref(),
+        );
+        let response =
+            plugin_access::grant(state, route, writer, route_bindings, params, &fleet).await?;
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
     let principal_key = principal::principal_key(&principal);

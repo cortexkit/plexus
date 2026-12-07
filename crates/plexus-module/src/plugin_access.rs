@@ -1,0 +1,1348 @@
+//! The operator grant and Prefrontal's read/revoke switch for installed plugins.
+
+use super::*;
+use crate::catalog_consumer::Fleet;
+use crate::routes::RouteBinding;
+use plexus_core::storage::catalog_plugins::{
+    PluginAccessState, PluginGrantOutcome, PluginPairChange,
+};
+
+pub(crate) const GET: &str = "plugin_access.get";
+pub(crate) const GRANT: &str = "plugin_access.grant";
+pub(crate) const REVOKE: &str = "plugin_access.revoke";
+
+pub(super) fn is_service_method(method: &str) -> bool {
+    matches!(method, GET | REVOKE)
+}
+
+pub(super) fn direct(binding: &RouteBinding) -> bool {
+    matches!(binding.principal, Principal::Direct)
+        && binding.mode == CallMode::Classic
+        && binding.scope.is_none()
+        && binding.federated_caller.is_none()
+}
+
+pub(super) fn validate_request(request: &serde_json::Map<String, Value>) -> Result<(), Value> {
+    if let Some(field) = request
+        .keys()
+        .find(|field| !matches!(field.as_str(), "method" | "params"))
+    {
+        return Err(invalid(field, "unknown_field"));
+    }
+    Ok(())
+}
+
+fn invalid(field: &str, reason: &str) -> Value {
+    let field = plexus_core::text::refusal_echo(field);
+    json!({"error":{"code":"invalid_request", "field":field, "reason":reason, "message":format!("{reason}: {field}")}})
+}
+
+fn parse(params: &Value) -> Result<(&str, &str), Value> {
+    if let Some(params) = params.as_object() {
+        if let Some(field) = params
+            .keys()
+            .find(|field| !matches!(field.as_str(), "agent_id" | "package"))
+        {
+            return Err(invalid(field, "unknown_field"));
+        }
+    } else if !params.is_null() {
+        return Err(invalid("params", "object_required"));
+    }
+    let required = |field: &str| {
+        params
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| invalid(field, "string_required"))
+    };
+    Ok((required("agent_id")?, required("package")?))
+}
+
+fn state_name(state: PluginAccessState) -> &'static str {
+    match state {
+        PluginAccessState::None => "none",
+        PluginAccessState::Granted => "granted",
+    }
+}
+
+fn state_reply(state: PluginAccessState) -> Value {
+    json!({"result":{"state":state_name(state)}})
+}
+
+pub(super) fn run(
+    state: &ModuleState,
+    binding: &RouteBinding,
+    method: &str,
+    request: &serde_json::Map<String, Value>,
+) -> Value {
+    let admitted = binding.mode == CallMode::Classic
+        && binding.federated_caller.is_none()
+        && match &binding.principal {
+            Principal::Direct => method == GET && binding.scope.is_none(),
+            Principal::Reserved { module_id } if module_id == "prefrontal" => !binding
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some()),
+            _ => false,
+        };
+    if !admitted {
+        return tool_error(
+            "plugin_access_service_required",
+            "plugin access requires a Classic Prefrontal service route; the local operator can also read it",
+        );
+    }
+    if let Err(refusal) = validate_request(request) {
+        return refusal;
+    }
+    let (agent_id, package) = match parse(request.get("params").unwrap_or(&Value::Null)) {
+        Ok(fields) => fields,
+        Err(refusal) => return refusal,
+    };
+    if method == GET {
+        return match state.store().catalog_plugin_access_state(agent_id, package) {
+            Ok(access) => state_reply(access),
+            Err(error) => store_failure(&error),
+        };
+    }
+    match run_write(state, |store| {
+        store.revoke_catalog_plugin_access(agent_id, package, "reserved:prefrontal")
+    }) {
+        Ok(changes) => {
+            publish_changes(state, &changes);
+            state_reply(PluginAccessState::None)
+        }
+        Err(error) => store_failure(&error),
+    }
+}
+
+fn store_failure(error: &cortexkit_store::StoreError) -> Value {
+    crate::wire::store_failure(
+        "plugin access",
+        "plugin access could not be read or changed",
+        error,
+    )
+}
+
+fn not_installed() -> Value {
+    tool_error(
+        "plugin_not_installed",
+        "the package does not have a reviewed plugin install",
+    )
+}
+
+pub(super) fn recover(state: &ModuleState) -> Result<(), cortexkit_store::StoreError> {
+    let changes = state.store().recover_catalog_plugin_grants()?;
+    publish_changes(state, &changes);
+    Ok(())
+}
+
+pub(super) fn run_write<T>(
+    state: &ModuleState,
+    write: impl FnOnce(&PlexusStore) -> Result<T, cortexkit_store::StoreError>,
+) -> Result<T, cortexkit_store::StoreError> {
+    recover(state)?;
+    let result = write(state.store());
+    if result.is_err() {
+        recover(state)?;
+    }
+    result
+}
+
+pub(super) async fn grant(
+    state: &ModuleState,
+    route: RouteFrameContext,
+    writer: &mpsc::Sender<Frame>,
+    bindings: &RouteBindings,
+    params: &Value,
+    fleet: &impl Fleet,
+) -> Result<Value, ModuleError> {
+    let (agent_id, package) = match parse(params) {
+        Ok(fields) => fields,
+        Err(refusal) => return Ok(refusal),
+    };
+    let preparation = blocking_section(|| {
+        recover(state)?;
+        let install = state
+            .store()
+            .catalog_plugin_installs()?
+            .into_iter()
+            .find(|install| {
+                install.package == package
+                    && install.capability_tag.is_some()
+                    && install.capability_title.is_some()
+            });
+        let access = match install {
+            Some(_) => state
+                .store()
+                .catalog_plugin_access_state(agent_id, package)?,
+            None => PluginAccessState::None,
+        };
+        Ok::<_, cortexkit_store::StoreError>((install, access))
+    });
+    let (install, access) = match preparation {
+        Ok((Some(install), access)) => (install, access),
+        Ok((None, _)) => return Ok(not_installed()),
+        Err(error) => return Ok(store_failure(&error)),
+    };
+    if access == PluginAccessState::Granted {
+        return Ok(state_reply(access));
+    }
+    let name = match fleet.display_name(agent_id).await {
+        Ok(name) => name,
+        Err(refusal) => return Ok(tool_error(refusal.code, &refusal.detail)),
+    };
+    let summary = confirmation_summary(
+        &name,
+        agent_id,
+        install.capability_title.as_deref().unwrap_or_default(),
+    );
+    let confirmed =
+        operator_confirmation::confirm(GRANT, &summary, route, writer, &bindings.control_replies)
+            .await;
+    if let Err(refusal) = confirmed {
+        return Ok(blocking_section(|| {
+            operator_confirmation::audit_refusal(state, GRANT, &refusal)
+        }));
+    }
+    if bindings.binding(route.channel, route.epoch)?.is_none() {
+        let refusal = operator_confirmation::Refusal {
+            code: "operator_confirmation_unavailable",
+            reason: "the caller route closed while awaiting confirmation".to_string(),
+        };
+        return Ok(blocking_section(|| {
+            operator_confirmation::audit_refusal(state, GRANT, &refusal)
+        }));
+    }
+    Ok(blocking_section(|| {
+        match run_write(state, |store| {
+            store.grant_catalog_plugin_access(
+                agent_id,
+                package,
+                &install.manifest_sha256,
+                &fresh_request_id(),
+            )
+        }) {
+            Ok(PluginGrantOutcome::NotInstalled) => not_installed(),
+            Ok(PluginGrantOutcome::InstallChanged) => tool_error(
+                "plugin_install_changed",
+                "the plugin install changed while awaiting confirmation",
+            ),
+            Ok(PluginGrantOutcome::Applied {
+                state: access,
+                pair_changes,
+            }) => {
+                publish_changes(state, &pair_changes);
+                if access == PluginAccessState::Granted {
+                    state_reply(access)
+                } else {
+                    crate::wire::store_failure(
+                        "plugin access grant",
+                        "plugin access could not be granted",
+                        &"grant pair was not minted",
+                    )
+                }
+            }
+            Err(error) => store_failure(&error),
+        }
+    }))
+}
+
+fn confirmation_summary(name: &str, agent_id: &str, title: &str) -> String {
+    fn clean(label: &str, limit: usize) -> String {
+        let mut previous_space = false;
+        label
+            .chars()
+            .filter_map(|c| {
+                let space = c == ' ';
+                let repeated = space && previous_space;
+                previous_space = space;
+                (!repeated).then_some(if c.is_alphanumeric() || " -_'.".contains(c) {
+                    c
+                } else {
+                    '_'
+                })
+            })
+            .take(limit)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    }
+    let mut name = clean(name, 60);
+    if !name.chars().any(char::is_alphanumeric) {
+        name = agent_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "-_:./*".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(60)
+            .collect();
+    }
+    let title = clean(title, 40);
+    format!("Let {name} use {title}").trim_end().to_owned()
+}
+
+pub(super) fn publish_changes(state: &ModuleState, changes: &[PluginPairChange]) {
+    if !changes.is_empty() {
+        if let Some(sink) = state.runtime.catalog_plugin_wakes.access_sink.get() {
+            sink.changed(changes);
+        }
+    }
+}
+
+fn event_body(change: &PluginPairChange) -> Value {
+    json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)})
+}
+
+pub(super) fn bus_sink(
+    bus: Arc<crate::bus::RouteFactBus>,
+) -> Arc<dyn crate::catalog_consumer::activation::PluginAccessSink> {
+    Arc::new(move |changes: &[PluginPairChange]| {
+        let mut notices: Vec<_> = changes.iter().collect();
+        notices.sort_unstable_by(|a, b| (&a.package, &a.agent_id).cmp(&(&b.package, &b.agent_id)));
+        let notices: Vec<_> = notices
+            .into_iter()
+            .map(|change| {
+                let body = event_body(change).to_string().into_bytes();
+                (change.agent_id.clone(), change.package.clone(), body)
+            })
+            .collect();
+        let bus = Arc::clone(&bus);
+        tokio::spawn(async move {
+            for (agent, package, body) in notices {
+                if let Err(code) = bus.publish_plugin_access(&agent, &package, body).await {
+                    plexus_core::diag!(warn bus: "plugin_access_changed notice not published: {code}");
+                }
+            }
+        });
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use plexus_core::storage::catalog_plugins::{
+        PluginCapability, PluginPackageAccess, ReviewedPlugin,
+    };
+    use plexus_core::test_scratch::Scratch;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
+    use subc_protocol::session::{OperatorConfirmReply, OperatorConfirmRequest};
+    use subc_protocol::{BindIdentity, ErrorBody, RouteTarget};
+
+    const A: &str = "agent_0000000000000001";
+    const B: &str = "agent_0000000000000002";
+    const PACKAGE: &str = "@cortexkit/plugin-notion";
+    const CONNECTION: &str = "plugin-ck__notion";
+    const TITLE: &str = "Notion workspace";
+
+    pub(crate) struct FixtureFleet(Result<Value, catalog_consumer::Refusal>);
+
+    impl Fleet for FixtureFleet {
+        async fn identity(&self) -> Result<Value, catalog_consumer::Refusal> {
+            self.0
+                .as_ref()
+                .cloned()
+                .map_err(|error| catalog_consumer::Refusal {
+                    code: error.code,
+                    detail: error.detail.clone(),
+                })
+        }
+    }
+
+    fn fleet() -> Value {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../plexus-core/tests/fixtures/agent-identity-reads-v1/fleet-identity.json"
+        ))
+        .unwrap();
+        vectors[0]["reply"]["result"].clone()
+    }
+
+    type Notices = Arc<Mutex<Vec<Value>>>;
+
+    fn module(
+        store: Arc<PlexusStore>,
+        identity: FixtureFleet,
+    ) -> (Arc<ModuleState>, Notices, Arc<MockTransport>) {
+        let notices = Notices::default();
+        let sink = notices.clone();
+        let transport = Arc::new(MockTransport::default());
+        let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            transport.clone(),
+        );
+        runtime.plugin_access_fleet = Some(identity);
+        assert!(runtime
+            .catalog_plugin_wakes
+            .access_sink
+            .set(Arc::new(move |changes: &[PluginPairChange]| {
+                sink.lock().unwrap().extend(changes.iter().map(event_body));
+            }))
+            .is_ok());
+        (
+            Arc::new(ModuleState {
+                health: Arc::new(health::HealthState::new()),
+                runtime,
+            }),
+            notices,
+            transport,
+        )
+    }
+
+    fn install(store: &PlexusStore, version: &str, with_metadata: bool) {
+        let manifest = plexus_core::ingest_value(json!({
+            "schema_version":1, "key":"ck__notion", "name":"Notion display", "description":"Plugin fixture", "tier":"S2",
+            "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+            "transport":{"kind":"mcp_remote", "url":"https://example.test/mcp"}, "auth":{"mode":"none"},
+            "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+            "actions_baseline":[{"name":"search", "risk":"read", "input_schema":{"type":"object"}}],
+            "defaults":{"ask_first_risk":["write"]}, "availability":"ga",
+        })).unwrap();
+        let review = ReviewedPlugin {
+            package: PACKAGE.into(),
+            version: version.into(),
+            manifest_sha256: version.into(),
+            archive_sha256: "archive".into(),
+            key_provider: None,
+            manifest,
+        };
+        if with_metadata {
+            let access = PluginPackageAccess {
+                capability: PluginCapability {
+                    tag: "plugin:notion/v1".into(),
+                    title: TITLE.into(),
+                    guide: "Guide".into(),
+                },
+                tool_names: BTreeSet::from(["notion_search".into()]),
+                picks: None,
+            };
+            store
+                .apply_catalog_plugins_with_access(
+                    version,
+                    &[review],
+                    &BTreeSet::new(),
+                    &BTreeMap::from([(PACKAGE.into(), access)]),
+                )
+                .unwrap();
+        } else {
+            store
+                .apply_catalog_plugins(version, &[review], &BTreeSet::new())
+                .unwrap();
+        }
+    }
+
+    fn reserved(module_id: &str) -> Principal {
+        Principal::Reserved {
+            module_id: module_id.into(),
+        }
+    }
+
+    async fn bind(
+        state: &Arc<ModuleState>,
+        principal: Principal,
+        mode: CallMode,
+        scope: Option<subc_protocol::scope::ScopeStamp>,
+    ) -> Arc<RouteBindings> {
+        let routes = Arc::new(RouteBindings::new());
+        let body = serde_json::to_vec(&ModuleControlRequest::RouteBind {
+            route_channel: 17,
+            epoch: 3,
+            target: RouteTarget::ManagementSurface {
+                module_id: DEFAULT_MODULE_ID.into(),
+            },
+            identity: BindIdentity::new("plugin-access-test", "session"),
+            principal: Some(principal),
+            scope,
+            call_mode: Some(mode),
+            role_versions: None,
+            consumer_capabilities: None,
+            admission_facts: None,
+        })
+        .unwrap();
+        let bind = Frame::build(FrameType::Request, wire::control_flags(), 0, 0, 1, body).unwrap();
+        let (writer, mut replies) = mpsc::channel(1);
+        handle_control_request(bind, &writer, state, &routes)
+            .await
+            .unwrap();
+        let response = recv_within(
+            replies.recv(),
+            Duration::from_secs(5),
+            "plugin access route bind",
+        )
+        .await;
+        assert_eq!(
+            response.header.ty,
+            FrameType::Response,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        routes
+    }
+
+    fn request(method: &str, agent_id: &str) -> Value {
+        json!({"method":method,"params":{"agent_id":agent_id,"package":PACKAGE}})
+    }
+
+    struct Call {
+        replies: mpsc::Receiver<Frame>,
+        worker: tokio::task::JoinHandle<Result<(), ModuleError>>,
+        routes: Arc<RouteBindings>,
+    }
+
+    impl Call {
+        fn start(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, body: Value) -> Self {
+            let frame = Frame::build(
+                FrameType::Request,
+                Flags::new(false, Priority::Interactive, false),
+                17,
+                3,
+                5,
+                serde_json::to_vec(&body).unwrap(),
+            )
+            .unwrap();
+            let (writer, replies) = mpsc::channel(4);
+            let state = state.clone();
+            let worker_routes = routes.clone();
+            let worker = tokio::spawn(async move {
+                handle_tool_request(frame, &writer, &state, &worker_routes).await
+            });
+            Self {
+                replies,
+                worker,
+                routes: routes.clone(),
+            }
+        }
+
+        async fn prompt(&mut self, operation: &str, summary: &str) -> Frame {
+            let frame = recv_within(
+                self.replies.recv(),
+                Duration::from_secs(5),
+                "operator prompt",
+            )
+            .await;
+            assert_eq!(frame.header.ty, FrameType::Request);
+            assert_eq!(frame.header.channel, 0);
+            let prompt: OperatorConfirmRequest = serde_json::from_slice(&frame.body).unwrap();
+            assert_eq!(prompt.operation.as_deref(), Some(operation));
+            assert_eq!(prompt.summary, summary);
+            assert!(operator_confirmation::valid_summary(&prompt.summary));
+            frame
+        }
+
+        fn answer(&self, prompt: Frame, error: Option<&str>) {
+            let (ty, body) = match error {
+                Some(code) => (
+                    FrameType::Error,
+                    serde_json::to_vec(&ErrorBody::new(code, "Fixture operator response")).unwrap(),
+                ),
+                None => (
+                    FrameType::Response,
+                    serde_json::to_vec(&OperatorConfirmReply::confirmed()).unwrap(),
+                ),
+            };
+            let answer = Frame::build_with_version(
+                prompt.header.ver,
+                ty,
+                wire::control_flags(),
+                0,
+                0,
+                prompt.header.corr,
+                body,
+            )
+            .unwrap();
+            assert!(self.routes.control_replies.complete(answer));
+        }
+
+        async fn reply(mut self) -> Value {
+            let reply = recv_within(
+                self.replies.recv(),
+                Duration::from_secs(5),
+                "plugin access route reply",
+            )
+            .await;
+            assert_eq!(reply.header.channel, 17, "unexpected operator confirmation");
+            self.worker.await.unwrap().unwrap();
+            serde_json::from_slice(&reply.body).unwrap()
+        }
+    }
+
+    async fn switch(
+        state: &Arc<ModuleState>,
+        routes: &Arc<RouteBindings>,
+        method: &str,
+        agent: &str,
+    ) -> Value {
+        Call::start(state, routes, request(method, agent))
+            .reply()
+            .await
+    }
+
+    async fn approve(
+        state: &Arc<ModuleState>,
+        routes: &Arc<RouteBindings>,
+        agent: &str,
+        summary: &str,
+    ) -> Value {
+        let mut call = Call::start(state, routes, request(GRANT, agent));
+        let frame = call.prompt(GRANT, summary).await;
+        call.answer(frame, None);
+        call.reply().await
+    }
+
+    fn take(notices: &Notices) -> Vec<Value> {
+        std::mem::take(&mut *notices.lock().unwrap())
+    }
+
+    fn pin(file: &str, actual: Value) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/plugin-access-v1")
+            .join(file);
+        let bytes = format!("{}\n", serde_json::to_string_pretty(&actual).unwrap());
+        if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() == Ok("1") {
+            std::fs::write(path, bytes).unwrap();
+        } else {
+            assert_eq!(bytes, std::fs::read_to_string(path).unwrap());
+        }
+    }
+
+    #[test]
+    fn manifest_registers_switch_operations_without_grant_auto_confirmation() {
+        use subc_protocol::manifest::{ManagementOperationKind, ProviderRole};
+        let manifest = manifest::build(DEFAULT_MODULE_ID);
+        let operations = manifest
+            .provides
+            .iter()
+            .find_map(|provider| match provider {
+                ProviderRole::ManagementSurface { operations, .. } => Some(operations),
+                _ => None,
+            })
+            .unwrap();
+        for (name, kind) in [
+            (GET, ManagementOperationKind::Query),
+            (GRANT, ManagementOperationKind::Mutate),
+            (REVOKE, ManagementOperationKind::Mutate),
+        ] {
+            assert_eq!(
+                operations
+                    .iter()
+                    .filter(|op| op.name == name && op.kind == kind)
+                    .count(),
+                1
+            );
+        }
+        assert!(manifest
+            .confirm_operations
+            .unwrap()
+            .iter()
+            .all(|op| op != GRANT));
+    }
+
+    #[tokio::test]
+    async fn switch_round_trip_pins_replies_and_committed_notices() {
+        let store = Arc::new(test_support::open_memory_store("plugin-switch"));
+        install(&store, "v1", true);
+        let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let none = switch(&state, &service, GET, A).await;
+        assert_eq!(none, json!({"result":{"state":"none"}}));
+
+        let grant = approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+        let granted = switch(&state, &service, GET, A).await;
+        assert_eq!(grant, json!({"result":{"state":"granted"}}));
+        assert_eq!(grant, granted);
+        let event = json!({"agent_id":A, "package":PACKAGE, "state":"granted"});
+        let published = take(&notices);
+        assert_eq!(published, [event]);
+        assert_eq!(switch(&state, &direct, GRANT, A).await, granted);
+        assert!(take(&notices).is_empty());
+
+        assert_eq!(
+            approve(&state, &direct, B, "Let Lin use Notion workspace").await,
+            granted
+        );
+        assert_eq!(
+            take(&notices),
+            [json!({"agent_id":B,"package":PACKAGE,"state":"granted"})]
+        );
+        let grants = store.list_all_grants("direct").unwrap();
+        assert_eq!(
+            grants.iter().filter(|g| g.state == "until_revoked").count(),
+            3
+        );
+        let revoke = switch(&state, &service, REVOKE, A).await;
+        assert_eq!(revoke, none);
+        assert_eq!(
+            take(&notices),
+            [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+        );
+        assert_eq!(switch(&state, &service, GET, B).await, granted);
+        assert_eq!(switch(&state, &service, REVOKE, A).await, none);
+        assert!(take(&notices).is_empty());
+        assert_eq!(
+            approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+            granted
+        );
+        let second_grants = store.list_all_grants("direct").unwrap();
+        assert_eq!(
+            second_grants
+                .iter()
+                .filter(|g| g.state == "until_revoked")
+                .count(),
+            3
+        );
+        assert_eq!(
+            second_grants
+                .iter()
+                .filter(|g| !grants.iter().any(|old| old.grant_id == g.grant_id))
+                .count(),
+            1
+        );
+        assert_eq!(take(&notices), published);
+        let headers: BTreeMap<_, _> = crate::bus::plugin_access_headers(A, PACKAGE)
+            .unwrap()
+            .into_iter()
+            .collect();
+        pin(
+            "switch.json",
+            json!({"grant":grant,"get_granted":granted,"get_none":none,"revoke":revoke,
+            "plugin_access_changed":{"version":1,"headers":headers,"body":published[0]}}),
+        );
+    }
+
+    #[tokio::test]
+    async fn confirmation_refusals_each_audit_once_and_do_not_mint() {
+        let store = Arc::new(test_support::open_memory_store("plugin-decline"));
+        install(&store, "v1", true);
+        let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let mut refusals = serde_json::Map::new();
+        for (error, code) in [
+            (Some("operator_declined"), "operator_confirmation_declined"),
+            (
+                Some("operator_presence_unavailable"),
+                "operator_confirmation_unavailable",
+            ),
+            (None, "operator_confirmation_unavailable"),
+        ] {
+            let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+            let mut call = Call::start(&state, &direct, request(GRANT, A));
+            let frame = call.prompt(GRANT, "Let Ada use Notion workspace").await;
+            if error.is_none() {
+                direct.remove(17, 3).unwrap();
+            }
+            call.answer(frame, error);
+            let reply = call.reply().await;
+            assert_eq!(reply["error"]["code"], code);
+            refusals.insert(error.unwrap_or("route_closed").into(), reply);
+            let audit = store.list_audit("direct").unwrap();
+            let audit: Vec<_> = audit
+                .iter()
+                .filter(|record| record.action.as_deref() == Some(GRANT))
+                .collect();
+            assert_eq!(audit.len(), refusals.len());
+            assert!(audit.iter().all(|record| record.decision == "deny"));
+            assert!(store.list_all_grants("direct").unwrap().is_empty());
+            assert!(take(&notices).is_empty());
+            assert_eq!(
+                switch(&state, &service, GET, A).await["result"]["state"],
+                "none"
+            );
+        }
+        pin("switch-confirmation-refusals.json", Value::Object(refusals));
+    }
+
+    #[tokio::test]
+    async fn concurrent_confirmations_share_one_pair_and_event() {
+        let store = Arc::new(test_support::open_memory_store("plugin-concurrent"));
+        install(&store, "v1", true);
+        let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let mut first = Call::start(&state, &direct, request(GRANT, A));
+        let mut second = Call::start(&state, &direct, request(GRANT, A));
+        let first_prompt = first.prompt(GRANT, "Let Ada use Notion workspace").await;
+        let second_prompt = second.prompt(GRANT, "Let Ada use Notion workspace").await;
+        assert!(store.list_all_grants("direct").unwrap().is_empty());
+        first.answer(first_prompt, None);
+        second.answer(second_prompt, None);
+        let (first, second) = tokio::join!(first.reply(), second.reply());
+        assert_eq!(first, json!({"result":{"state":"granted"}}));
+        assert_eq!(first, second);
+        assert_eq!(store.list_all_grants("direct").unwrap().len(), 2);
+        assert_eq!(take(&notices).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stale_confirmation_refuses_the_replaced_or_removed_install() {
+        let store = Arc::new(test_support::open_memory_store("plugin-confirm-upgrade"));
+        install(&store, "v1", true);
+        let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let mut refusals = serde_json::Map::new();
+        for code in ["plugin_install_changed", "plugin_not_installed"] {
+            let mut call = Call::start(&state, &direct, request(GRANT, A));
+            let prompt = call.prompt(GRANT, "Let Ada use Notion workspace").await;
+            if code == "plugin_install_changed" {
+                install(&store, "v2", true);
+            } else {
+                store
+                    .apply_catalog_plugins("removed", &[], &BTreeSet::new())
+                    .unwrap();
+            }
+            call.answer(prompt, None);
+            let response = call.reply().await;
+            assert_eq!(response["error"]["code"], code);
+            refusals.insert(code.into(), response);
+            assert!(store.list_all_grants("direct").unwrap().is_empty());
+            assert!(take(&notices).is_empty());
+        }
+        pin("switch-install-refusals.json", Value::Object(refusals));
+    }
+
+    #[tokio::test]
+    async fn every_sanitized_name_reaches_operator_confirmation() {
+        let store = Arc::new(test_support::open_memory_store("plugin-summary"));
+        install(&store, "v1", true);
+        for (name, expected) in [
+            ("X".repeat(150), "X".repeat(60)),
+            ("Alice\nBob".into(), "Alice_Bob".into()),
+            ("🦊".into(), A.into()),
+            ("Ada   O'Neill".into(), "Ada O'Neill".into()),
+        ] {
+            let mut identity = fleet();
+            identity["agents"][0]["displayName"] = json!(name);
+            let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(identity)));
+            let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+            let mut call = Call::start(&state, &direct, request(GRANT, A));
+            let frame = call
+                .prompt(GRANT, &format!("Let {expected} use {TITLE}"))
+                .await;
+            call.answer(frame, Some("operator_declined"));
+            assert_eq!(
+                call.reply().await["error"]["code"],
+                "operator_confirmation_declined"
+            );
+            assert!(take(&notices).is_empty());
+        }
+    }
+
+    fn scope(agent: Option<&str>, flow_id: Option<&str>) -> ScopeStamp {
+        ScopeStamp::new(reserved("prefrontal"), "session", 1, ScopeKind::Head)
+            .with_attributes(
+                ScopeAttributes::new()
+                    .with_agent_id(agent.map(str::to_owned))
+                    .with_flow_id(flow_id.map(str::to_owned))
+                    .with_delegates(true),
+            )
+            .with_owner_authorized(true)
+    }
+
+    #[tokio::test]
+    async fn switch_routes_refuse_outside_the_admission_table_and_reject_unknown_fields() {
+        let store = Arc::new(test_support::open_memory_store("plugin-admission"));
+        install(&store, "v1", true);
+        let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let mut fixture = serde_json::Map::new();
+        for (case, principal, mode, scope, get, revoke, grant) in [
+            (
+                "prefrontal",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                None,
+                true,
+                true,
+                false,
+            ),
+            (
+                "prefrontal_agentless_scope",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                Some(scope(None, None)),
+                true,
+                true,
+                false,
+            ),
+            (
+                "prefrontal_agent",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                Some(scope(Some(A), None)),
+                false,
+                false,
+                false,
+            ),
+            (
+                "prefrontal_codemode",
+                reserved("prefrontal"),
+                CallMode::Codemode,
+                None,
+                false,
+                false,
+                false,
+            ),
+            (
+                "prefrontal_flow",
+                reserved("prefrontal"),
+                CallMode::Flow,
+                Some(scope(None, Some("flow-1"))),
+                false,
+                false,
+                false,
+            ),
+            (
+                "prefrontal_classic_flow_scope",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                Some(scope(None, Some("flow-1"))),
+                false,
+                false,
+                false,
+            ),
+            (
+                "other_module",
+                reserved("cingulate"),
+                CallMode::Classic,
+                None,
+                false,
+                false,
+                false,
+            ),
+            (
+                "direct",
+                Principal::Direct,
+                CallMode::Classic,
+                None,
+                true,
+                false,
+                true,
+            ),
+            (
+                "direct_scoped",
+                Principal::Direct,
+                CallMode::Classic,
+                Some(scope(None, None)),
+                false,
+                false,
+                false,
+            ),
+            (
+                "direct_codemode",
+                Principal::Direct,
+                CallMode::Codemode,
+                None,
+                false,
+                false,
+                false,
+            ),
+        ] {
+            let route = bind(&state, principal, mode, scope).await;
+            for (method, admitted, code) in [
+                (GET, get, "plugin_access_service_required"),
+                (REVOKE, revoke, "plugin_access_service_required"),
+                (GRANT, grant, "operator_authority_required"),
+            ] {
+                let reply = switch(&state, &route, method, "not-in-fleet").await;
+                if admitted && method != GRANT {
+                    assert_eq!(reply["result"]["state"], "none", "{case}: {method}");
+                } else {
+                    assert_eq!(
+                        reply["error"]["code"],
+                        if admitted { "unknown_agent" } else { code },
+                        "{case}: {method}"
+                    );
+                    fixture
+                        .entry(if admitted { "unknown_agent" } else { code })
+                        .or_insert(reply);
+                }
+            }
+        }
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        for (method, routes) in [(GET, &service), (REVOKE, &service), (GRANT, &direct)] {
+            for (name, body, field, reason) in [
+                (
+                    "extra",
+                    json!({"method":method,"params":{"agent_id":A,"package":PACKAGE,"acting_agent":"override"}}),
+                    "acting_agent",
+                    "unknown_field",
+                ),
+                (
+                    "extra_envelope",
+                    json!({"method":method,"params":{"agent_id":A,"package":PACKAGE},"extra":42}),
+                    "extra",
+                    "unknown_field",
+                ),
+                (
+                    "missing",
+                    json!({"method":method,"params":{"agent_id":A}}),
+                    "package",
+                    "string_required",
+                ),
+                (
+                    "empty",
+                    json!({"method":method,"params":{"agent_id":"","package":PACKAGE}}),
+                    "agent_id",
+                    "string_required",
+                ),
+                (
+                    "not_string",
+                    json!({"method":method,"params":{"agent_id":A,"package":12}}),
+                    "package",
+                    "string_required",
+                ),
+            ] {
+                let reply = Call::start(&state, routes, body).reply().await;
+                assert_eq!(reply["error"]["code"], "invalid_request");
+                assert_eq!(reply["error"]["reason"], reason);
+                assert_eq!(reply["error"]["field"], field);
+                fixture.entry(name).or_insert(reply);
+            }
+        }
+        let (offline, _, _) = module(
+            store.clone(),
+            FixtureFleet(Err(catalog_consumer::Refusal {
+                code: "fleet_unavailable",
+                detail: "could not read the Alfonso fleet".into(),
+            })),
+        );
+        let direct = bind(&offline, Principal::Direct, CallMode::Classic, None).await;
+        let unavailable = switch(&offline, &direct, GRANT, A).await;
+        assert_eq!(unavailable["error"]["code"], "fleet_unavailable");
+        fixture.insert("fleet_unavailable".into(), unavailable);
+        assert!(store.list_all_grants("direct").unwrap().is_empty());
+        assert!(take(&notices).is_empty());
+        pin("switch-admission.json", Value::Object(fixture));
+    }
+
+    async fn invoke(state: &Arc<ModuleState>, agent: &str) -> Value {
+        let route = bind(
+            state,
+            reserved("prefrontal"),
+            CallMode::Classic,
+            Some(scope(Some(agent), None)),
+        )
+        .await;
+        Call::start(state, &route, json!({"name":"invoke", "arguments":{"op":"call","connection":CONNECTION,"action":"search","args":{}}})).reply().await
+    }
+
+    fn live_grant_rows(path: &std::path::Path) -> Vec<(String, Option<String>)> {
+        let db = rusqlite::Connection::open(path).unwrap();
+        let mut query = db.prepare("SELECT grant_id, agent_id FROM grants WHERE connection_id=?1 ORDER BY agent_id, grant_id").unwrap();
+        query
+            .query_map([CONNECTION], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn admin_revoke_publishes_all_losses_and_admin_grant_cannot_revive_them() {
+        let path = Scratch::database("plugin-admin-revoke");
+        let store = Arc::new(test_support::open_file_store(&path));
+        install(&store, "v1", true);
+        let (state, notices, transport) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        for (agent, name) in [(B, "Lin"), (A, "Ada")] {
+            assert_eq!(
+                approve(&state, &direct, agent, &format!("Let {name} use {TITLE}")).await["result"]
+                    ["state"],
+                "granted"
+            );
+        }
+        take(&notices);
+        let rows = live_grant_rows(&path);
+        let module_id = &rows.iter().find(|row| row.1.is_none()).unwrap().0;
+        let revoke = Call::start(
+            &state,
+            &direct,
+            json!({"method":manifest::ADMIN_REVOKE_GRANT_OP,"params":{"grant_id":module_id}}),
+        )
+        .reply()
+        .await;
+        assert_eq!(revoke, json!({"result":{"revoked":true}}));
+        let losses = take(&notices);
+        assert_eq!(
+            losses,
+            [
+                json!({"agent_id":A,"package":PACKAGE,"state":"none"}),
+                json!({"agent_id":B,"package":PACKAGE,"state":"none"})
+            ]
+        );
+        let list = Call::start(&state, &direct, json!({"method":"permissions.list"}))
+            .reply()
+            .await;
+        assert_eq!(list["result"]["grants"], json!([]));
+        let mut grant = Call::start(
+            &state,
+            &direct,
+            json!({"method":manifest::ADMIN_GRANT_OP,"params":{
+            "connection_id":CONNECTION,"grantee_principal":"reserved:prefrontal","authority_kind":"invoke","action_selectors":["search"]}}),
+        );
+        let prompt = grant
+            .prompt(
+                manifest::ADMIN_GRANT_OP,
+                &format!("grant reserved:prefrontal invoke on {CONNECTION}"),
+            )
+            .await;
+        grant.answer(prompt, None);
+        let refusal = grant.reply().await;
+        assert_eq!(refusal["error"]["code"], "ceiling_absent");
+        assert!(take(&notices).is_empty());
+        for agent in [A, B] {
+            assert_eq!(
+                switch(&state, &direct, GET, agent).await["result"]["state"],
+                "none"
+            );
+        }
+        assert_eq!(
+            approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+            "granted"
+        );
+        assert_eq!(
+            take(&notices),
+            [json!({"agent_id":A,"package":PACKAGE,"state":"granted"})]
+        );
+        assert_eq!(live_grant_rows(&path).len(), 2);
+        assert_eq!(
+            invoke(&state, B).await["error"]["code"],
+            "agent_grant_absent"
+        );
+        assert!(transport.requests().is_empty());
+        pin(
+            "switch-admin.json",
+            json!({"admin_revoke":revoke,"losses":losses,"permissions_after_revoke":list,"admin_grant_refusal":refusal}),
+        );
+    }
+
+    #[tokio::test]
+    async fn last_revoke_commit_failure_blocks_calls_until_recovery_or_reopen() {
+        for recover_before_restart in [false, true] {
+            let path = Scratch::database("plugin-switch-fail-revoke");
+            let store = Arc::new(test_support::open_file_store(&path));
+            install(&store, "v1", true);
+            let (state, notices, transport) = module(store.clone(), FixtureFleet(Ok(fleet())));
+            let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+            let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+            assert_eq!(
+                approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]
+                    ["state"],
+                "granted"
+            );
+            take(&notices);
+            assert_eq!(
+                invoke(&state, A).await["result"]["transmission"],
+                "completed"
+            );
+            let db = rusqlite::Connection::open(path.as_ref()).unwrap();
+            db.execute_batch("CREATE TABLE revoke_parent (id INTEGER PRIMARY KEY);
+                CREATE TABLE revoke_child (id INTEGER REFERENCES revoke_parent(id) DEFERRABLE INITIALLY DEFERRED);
+                CREATE TRIGGER fail_switch_revoke AFTER DELETE ON grants
+                BEGIN INSERT INTO revoke_child VALUES (7); END;").unwrap();
+            let revoke = switch(&state, &service, REVOKE, A).await;
+            assert_eq!(revoke["error"]["code"], "store_failure");
+            assert_eq!(
+                live_grant_rows(&path).len(),
+                2,
+                "failed commit must roll back both deletes"
+            );
+            assert!(take(&notices).is_empty());
+            let during = invoke(&state, A).await;
+            assert_eq!(during["error"]["code"], "plugin_tool_unavailable");
+            assert_eq!(transport.requests().len(), 1);
+            let fenced_get = switch(&state, &service, GET, A).await;
+            assert_eq!(fenced_get["result"]["state"], "none");
+            assert_eq!(
+                switch(&state, &direct, GRANT, A).await["error"]["code"],
+                "store_failure"
+            );
+            db.execute_batch("DROP TRIGGER fail_switch_revoke").unwrap();
+            if recover_before_restart {
+                assert_eq!(switch(&state, &service, REVOKE, A).await, fenced_get);
+                assert_eq!(
+                    take(&notices),
+                    [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+                );
+            }
+            drop(db);
+            drop(state);
+            drop(store);
+            let reopened = Arc::new(test_support::open_file_store(&path));
+            assert!(live_grant_rows(&path).is_empty());
+            let (state, notices, transport) = module(reopened, FixtureFleet(Ok(fleet())));
+            let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+            let reopened_get = switch(&state, &service, GET, A).await;
+            assert_eq!(reopened_get, fenced_get);
+            let after = invoke(&state, A).await;
+            assert_eq!(after["error"]["code"], "agent_grant_absent");
+            assert!(transport.requests().is_empty());
+            assert!(take(&notices).is_empty());
+            if !recover_before_restart {
+                pin(
+                    "switch-revoke-commit-failure.json",
+                    json!({"revoke":revoke,"get_while_fenced":fenced_get,"get_after_restart":reopened_get}),
+                );
+            }
+        }
+    }
+
+    fn insert_legacy_grant(path: &std::path::Path, id: &str, agent: Option<&str>, selectors: &str) {
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute("INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,risk_ceiling,action_selectors,generation,created_at_ms)
+            VALUES ('direct',?1,?2,'reserved:prefrontal',?3,'invoke','read',?4,1,1)", (id, CONNECTION, agent, selectors)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn grant_replaces_an_incomplete_carrier_without_reviving_another_alfonso() {
+        let path = Scratch::database("plugin-incomplete-carrier");
+        let store = Arc::new(test_support::open_file_store(&path));
+        install(&store, "v1", true);
+        insert_legacy_grant(&path, "partial-carrier", None, "[]");
+        insert_legacy_grant(&path, "agent-b", Some(B), r#"["search"]"#);
+        let (state, notices, transport) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        assert_eq!(
+            switch(&state, &direct, GET, B).await["result"]["state"],
+            "none"
+        );
+        assert_eq!(
+            approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+            "granted"
+        );
+        assert_eq!(
+            take(&notices),
+            [json!({"agent_id":A,"package":PACKAGE,"state":"granted"})]
+        );
+        assert_eq!(
+            switch(&state, &direct, GET, B).await["result"]["state"],
+            "none"
+        );
+        assert_eq!(
+            invoke(&state, B).await["error"]["code"],
+            "agent_grant_absent"
+        );
+        assert!(transport.requests().is_empty());
+        let rows = live_grant_rows(&path);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|(id, _)| id.starts_with("plg_")));
+    }
+
+    #[tokio::test]
+    async fn legacy_permissions_reply_keeps_its_id_through_backfill_and_revokes_all_agent_grants() {
+        let path = Scratch::database("plugin-switch-backfill");
+        let store = Arc::new(test_support::open_file_store(&path));
+        install(&store, "v1", false);
+        insert_legacy_grant(&path, "legacy-module", None, r#"["search"]"#);
+        insert_legacy_grant(&path, "legacy-agent", Some(A), r#"["search"]"#);
+        insert_legacy_grant(&path, "legacy-agent-duplicate", Some(A), r#"["search"]"#);
+        let (state, notices, transport) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let cingulate = bind(&state, reserved("cingulate"), CallMode::Classic, None).await;
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let before = Call::start(&state, &cingulate, json!({"method":"permissions.list"}))
+            .reply()
+            .await;
+        let rows = before["result"]["grants"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["subject_label"], "Notion display");
+        let granted = switch(&state, &service, GET, A).await;
+        assert_eq!(granted["result"]["state"], "granted");
+        let refusal = switch(&state, &direct, GRANT, A).await;
+        assert_eq!(refusal["error"]["code"], "plugin_not_installed");
+        let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+        let original_grants = live_grant_rows(&path);
+        assert!(store
+            .backfill_catalog_plugin_capability(
+                &install,
+                &PluginCapability {
+                    tag: "plugin:notion/v1".into(),
+                    title: TITLE.into(),
+                    guide: "Guide".into(),
+                }
+            )
+            .unwrap());
+        assert_eq!(live_grant_rows(&path), original_grants);
+        let after = Call::start(&state, &cingulate, json!({"method":"permissions.list"}))
+            .reply()
+            .await;
+        let id = &rows[0]["id"];
+        assert_eq!(after["result"]["grants"][0]["id"], *id);
+        assert_eq!(after["result"]["grants"][0]["subject_label"], TITLE);
+        insert_legacy_grant(&path, "other-alfonso", Some(B), r#"["search"]"#);
+        let revoked = Call::start(
+            &state,
+            &cingulate,
+            json!({"method":"permissions.revoke","params":{"id":id}}),
+        )
+        .reply()
+        .await;
+        assert_eq!(revoked, json!({"result":{"outcome":"revoked"}}));
+        let event = take(&notices);
+        assert_eq!(
+            event,
+            [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+        );
+        assert_eq!(
+            live_grant_rows(&path),
+            [
+                ("legacy-module".into(), None),
+                ("other-alfonso".into(), Some(B.into()))
+            ]
+        );
+        assert_eq!(
+            invoke(&state, B).await["result"]["transmission"],
+            "completed"
+        );
+        assert_eq!(transport.requests().len(), 1);
+        pin(
+            "migration.json",
+            json!({"permissions_before_backfill":before,"permissions_after_backfill":after,
+            "grant_before_backfill":refusal,"get_before_backfill":granted,"permissions_revoke":revoked,"plugin_access_changed":event[0]}),
+        );
+    }
+
+    #[tokio::test]
+    async fn restoring_a_granted_backup_with_the_current_journal_does_not_restore_access() {
+        let path = Scratch::database("plugin-switch-restore");
+        let store = Arc::new(test_support::open_file_store(&path));
+        install(&store, "v1", true);
+        let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        assert_eq!(
+            approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+            "granted"
+        );
+        let backup = Scratch::database("plugin-switch-before-revoke");
+        rusqlite::Connection::open(path.as_ref())
+            .unwrap()
+            .execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
+            .unwrap();
+        assert_eq!(
+            switch(&state, &service, REVOKE, A).await["result"]["state"],
+            "none"
+        );
+        let journal = "grant-revocations.jsonl";
+        std::fs::copy(path.with_file_name(journal), backup.with_file_name(journal)).unwrap();
+        let (state, notices, transport) = module(
+            Arc::new(test_support::open_file_store(&backup)),
+            FixtureFleet(Ok(fleet())),
+        );
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        assert_eq!(
+            switch(&state, &service, GET, A).await["result"]["state"],
+            "none"
+        );
+        assert_eq!(
+            invoke(&state, A).await["error"]["code"],
+            "agent_grant_absent"
+        );
+        assert!(transport.requests().is_empty());
+        assert!(take(&notices).is_empty());
+    }
+}

@@ -693,23 +693,34 @@ pub(crate) fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params
     // The store reads the grant and writes the audit row naming it inside the
     // revoke's own transaction, so the record always names what was removed
     // and a revoke never commits without it.
-    match state
-        .store()
-        .revoke_grant_audited(principal_key, grant_id, principal_key, &|revoked| {
-            let mut audit = AuditRecord::ceremony(
-                principal_key,
-                revoked.app_key.as_deref(),
-                Some(revoked.connection_id.as_str()),
-                "revoke_grant",
-                revoked.risk_ceiling.as_str(),
-                None,
-            );
-            // The audit row has no grant column, so the grant id goes in
-            // the summary, the same way `AuditRecord::agent_retired_revocation`
-            // records it.
-            audit.args_redaction_summary = Some(format!("grant {grant_id} revoked"));
-            audit
-        }) {
+    let audit = |revoked: &plexus_core::storage::GrantSummary| {
+        let mut audit = AuditRecord::ceremony(
+            principal_key,
+            revoked.app_key.as_deref(),
+            Some(revoked.connection_id.as_str()),
+            "revoke_grant",
+            revoked.risk_ceiling.as_str(),
+            None,
+        );
+        // The audit row has no grant column, so the grant id goes in
+        // the summary, the same way `AuditRecord::agent_retired_revocation`
+        // records it.
+        audit.args_redaction_summary = Some(format!("grant {grant_id} revoked"));
+        audit
+    };
+    let result = crate::plugin_access::run_write(state, |store| {
+        if let Some(changes) = store.revoke_catalog_plugin_grant_audited(
+            principal_key,
+            grant_id,
+            principal_key,
+            &audit,
+        )? {
+            crate::plugin_access::publish_changes(state, &changes);
+            return Ok(true);
+        }
+        store.revoke_grant_audited(principal_key, grant_id, principal_key, &audit)
+    });
+    match result {
         Ok(removed) => json!({"result": {"revoked": removed}}),
         Err(error) => {
             crate::wire::store_failure("grant revoked", "grant could not be revoked", &error)

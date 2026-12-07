@@ -1,0 +1,30 @@
+{
+  "admin_grant_refusal": {
+    "error": {
+      "code": "ceiling_absent",
+      "message": "connection has no recorded authority ceiling; re-enroll it"
+    }
+  },
+  "admin_revoke": {
+    "result": {
+      "revoked": true
+    }
+  },
+  "losses": [
+    {
+      "agent_id": "agent_0000000000000001",
+      "package": "@cortexkit/plugin-notion",
+      "state": "none"
+    },
+    {
+      "agent_id": "agent_0000000000000002",
+      "package": "@cortexkit/plugin-notion",
+      "state": "none"
+    }
+  ],
+  "permissions_after_revoke": {
+    "result": {
+      "grants": []
+    }
+  }
+}

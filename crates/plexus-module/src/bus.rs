@@ -142,6 +142,68 @@ impl RouteFactBus {
             home: Arc::downgrade(home),
         });
     }
+
+    fn session(&self) -> Result<Arc<BusClient>, &'static str> {
+        let (client, home) = self
+            .binding
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(|binding| Some((binding.client.upgrade()?, binding.home.upgrade()?)))
+            .ok_or("route_fact_session_absent")?;
+        if !home.held() {
+            return Err("connector_home_not_held");
+        }
+        Ok(client)
+    }
+
+    pub(crate) async fn publish_plugin_access(
+        &self,
+        agent: &str,
+        package: &str,
+        body: Vec<u8>,
+    ) -> Result<(), &'static str> {
+        use plexus_core::event_key::PLUGIN_ACCESS_CHANGED;
+        if body.len() > 4096 {
+            return Err("plugin_access_notice_invalid");
+        }
+        let filters =
+            plugin_access_headers(agent, package).ok_or("plugin_access_notice_invalid")?;
+        let client = self.session()?;
+        let account = AccountNames::derive(client.acct()).map_err(|_| "ckbus_invalid_account")?;
+        let subject = account
+            .event_subject("plexus", PLUGIN_ACCESS_CHANGED, 1)
+            .map_err(|_| "plugin_access_subject_invalid")?;
+        // The bus client's inline-body helper does not accept filter headers.
+        // Send the same digest and message id with the two declared labels.
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert(
+            async_nats::header::NATS_MESSAGE_ID,
+            crate::fresh_request_id().as_str(),
+        );
+        headers.insert(
+            "Ck-Content-Digest",
+            ContentDigest::of_bytes(&body).to_string().as_str(),
+        );
+        for (name, value) in filters {
+            headers.insert(name, value);
+        }
+        async_nats::jetstream::new(client.connection().client())
+            .publish_with_headers(subject, headers, body.into())
+            .await
+            .map_err(|_| "plugin_access_publish_failed")?
+            .await
+            .map_err(|_| "plugin_access_publish_failed")?;
+        Ok(())
+    }
+}
+
+pub(crate) fn plugin_access_headers<'a>(
+    agent: &'a str,
+    package: &'a str,
+) -> Option<[(&'static str, &'a str); 2]> {
+    (!agent.chars().any(char::is_control) && !package.chars().any(char::is_control))
+        .then_some([("agent", agent), ("package", package)])
 }
 
 impl plexus_core::web_search::routing::RouteFactPublisher for RouteFactBus {
@@ -154,16 +216,7 @@ impl plexus_core::web_search::routing::RouteFactPublisher for RouteFactBus {
         body: &'a [u8],
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
-            let (client, home) = self
-                .binding
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .as_ref()
-                .and_then(|binding| Some((binding.client.upgrade()?, binding.home.upgrade()?)))
-                .ok_or("route_fact_session_absent")?;
-            if !home.held() {
-                return Err("connector_home_not_held".into());
-            }
+            let client = self.session()?;
             let receipt = client
                 .publish_event(event, version, reader, msg_id, body.to_vec())
                 .await

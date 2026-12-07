@@ -5,6 +5,7 @@ mod blobs;
 mod body;
 mod claims;
 mod picks;
+pub(super) use picks::{EntorhinalFleet, Fleet};
 
 use crate::{
     catalog_loader::parse_catalog_manifest,
@@ -85,9 +86,9 @@ async fn run(
 }
 
 #[derive(Debug)]
-struct Refusal {
-    code: &'static str,
-    detail: String,
+pub(crate) struct Refusal {
+    pub(crate) code: &'static str,
+    pub(crate) detail: String,
 }
 
 impl Refusal {

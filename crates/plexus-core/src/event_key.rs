@@ -12,10 +12,10 @@ pub const GITHUB_RELEASE_PUBLISHED: &str = "github_release_published";
 pub const GITHUB_CI_JOB_FAILED: &str = "github_ci_job_failed";
 pub const GITHUB_CI_JOB_COMPLETED: &str = "github_ci_job_completed";
 pub const GITHUB_CI_RUN_COMPLETED: &str = "github_ci_run_completed";
+pub const PLUGIN_ACCESS_CHANGED: &str = "plugin_access_changed";
 
-/// Names and filter headers accepted by the outbox and declared in HELLO.
-/// Publisher mappings use these names so an outbox event cannot be publishable
-/// without also being present in the module's event declarations.
+/// Published event names and filter headers declared in HELLO.
+/// The outbox uses this registry to refuse undeclared notices.
 ///
 /// Each event declares only the headers its producers can set: issue and
 /// release notices carry no pull request, branch or conclusion, so declaring
@@ -39,7 +39,7 @@ pub(crate) fn has_agent_header(event_name: &str) -> bool {
 
 impl PublishedEvent {
     pub fn versions(&self) -> &'static [u8] {
-        if is_normalized_notice(self.name) {
+        if self.name == PLUGIN_ACCESS_CHANGED || is_normalized_notice(self.name) {
             &[1]
         } else {
             PUBLISHED_EVENT_VERSIONS
@@ -100,6 +100,11 @@ pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
         name: GITHUB_PR_DEQUEUED,
         headers: &["repo", "project", "pr"],
         summary: "A pull request left the merge queue in a watched GitHub repository.",
+    },
+    PublishedEvent {
+        name: PLUGIN_ACCESS_CHANGED,
+        headers: &["agent", "package"],
+        summary: "An Alfonso's access to an installed plugin changed.",
     },
 ];
 

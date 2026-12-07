@@ -377,7 +377,12 @@ fn manifest_events_match_published_names_and_notice_headers() {
             );
             assert_eq!(
                 declaration.headers.iter().any(|name| name == "agent"),
-                matches!(published.name, "github_issue_changed" | "github_pr_changed"),
+                matches!(
+                    published.name,
+                    "github_issue_changed"
+                        | "github_pr_changed"
+                        | plexus_core::event_key::PLUGIN_ACCESS_CHANGED
+                ),
                 "agent filter declaration for {} v{version}",
                 published.name
             );
@@ -387,14 +392,21 @@ fn manifest_events_match_published_names_and_notice_headers() {
                 .filter(|name| name.as_str() != "event_key")
                 .cloned()
                 .collect::<BTreeSet<_>>();
-            let notice_headers =
+            let emitted_headers: BTreeSet<_> = if published.name
+                == plexus_core::event_key::PLUGIN_ACCESS_CHANGED
+            {
+                crate::bus::plugin_access_headers("synthetic-agent", "@cortexkit/plugin-example")
+                    .unwrap()
+                    .into_iter()
+                    .map(|(key, _)| key.to_owned())
+                    .collect()
+            } else {
                 crate::bus::notice_headers(published.name, &event_headers, Some("synthetic-agent"))
-                    .expect("published event");
-            let emitted_headers = notice_headers
-                .keys()
-                .filter(|name| name.as_str() != "kind")
-                .cloned()
-                .collect::<BTreeSet<_>>();
+                    .expect("published event")
+                    .into_keys()
+                    .filter(|name| name != "kind")
+                    .collect()
+            };
             assert_eq!(
                 declared_headers, emitted_headers,
                 "header labels for {} must match its notices",
@@ -414,8 +426,19 @@ fn manifest_event_declarations_pass_subc_protocol_validation() {
 #[test]
 fn manifest_events_pin_the_serialized_wire_json() {
     let events = build("plexus").events.expect("events are declared");
-    assert_eq!(events.len(), 15);
-    let v1: Vec<_> = events.iter().filter(|event| event.version == 1).collect();
+    assert_eq!(events.len(), 16);
+    let plugin_event = events
+        .iter()
+        .find(|event| event.name == plexus_core::event_key::PLUGIN_ACCESS_CHANGED)
+        .unwrap();
+    assert_eq!(plugin_event.version, 1);
+    assert_eq!(plugin_event.headers, ["agent", "package"]);
+    let v1: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.version == 1 && event.name != plexus_core::event_key::PLUGIN_ACCESS_CHANGED
+        })
+        .collect();
     let v2: Vec<_> = events.iter().filter(|event| event.version == 2).collect();
     assert_eq!(v1.len(), 9);
     assert_eq!(v2.len(), 6);
@@ -991,6 +1014,9 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::grants_would_ask::METHOD,
             plexus_core::permissions::LIST_METHOD,
             plexus_core::permissions::REVOKE_METHOD,
+            crate::plugin_access::GET,
+            crate::plugin_access::GRANT,
+            crate::plugin_access::REVOKE,
             ADMIN_RECIPIENTS_ADD_OP,
             ADMIN_RECIPIENTS_REMOVE_OP,
             ADMIN_RECIPIENTS_LIST_OP,

@@ -15,11 +15,22 @@ use subc_protocol::BindIdentity;
 const FLEET_IDENTITY: &str = "agent.fleet_identity";
 pub(super) const CARD_STATUS: &str = "catalog.card_status";
 
-pub(super) trait Fleet: Sync {
+pub(crate) trait Fleet: Sync {
     fn identity(&self) -> impl Future<Output = Result<Value, Refusal>> + Send;
+
+    fn display_name(&self, agent_id: &str) -> impl Future<Output = Result<String, Refusal>> + Send {
+        async move {
+            let FleetIdentity { agents } = decode_fleet(self.identity().await?)?;
+            agents
+                .into_iter()
+                .find(|agent| agent.id == agent_id)
+                .map(|agent| agent.label)
+                .ok_or_else(|| Refusal::new("unknown_agent", "the Alfonso is not in the fleet"))
+        }
+    }
 }
 
-pub(super) struct EntorhinalFleet<'a>(pub(super) Option<&'a Path>);
+pub(crate) struct EntorhinalFleet<'a>(pub(crate) Option<&'a Path>);
 
 impl Fleet for EntorhinalFleet<'_> {
     async fn identity(&self) -> Result<Value, Refusal> {
@@ -60,6 +71,10 @@ struct OptionLabel {
     label: String,
 }
 
+fn decode_fleet(value: Value) -> Result<FleetIdentity, Refusal> {
+    serde_json::from_value(value).map_err(|_| fleet_unavailable())
+}
+
 pub(super) async fn offer(
     package: &Package,
     connector: &ReviewedConnector,
@@ -67,8 +82,7 @@ pub(super) async fn offer(
     store: &PlexusStore,
     fleet: &impl Fleet,
 ) -> Result<Option<(Value, String)>, Refusal> {
-    let FleetIdentity { mut agents } =
-        serde_json::from_value(fleet.identity().await?).map_err(|_| fleet_unavailable())?;
+    let FleetIdentity { mut agents } = decode_fleet(fleet.identity().await?)?;
     if agents.is_empty() {
         return Ok(None);
     }
@@ -115,10 +129,35 @@ pub(super) async fn read_status(
         return Ok(Err("no card_id"));
     };
     match peer.call(CARD_STATUS, json!({"card_id":card_id})).await {
-        Ok(status) => Ok(Ok(status)),
+        Ok(status) => {
+            let invalid = || {
+                Refusal::new(
+                    "catalog_card_status_invalid",
+                    "invalid install review status reply",
+                )
+            };
+            let state = status["state"]
+                .as_str()
+                .filter(|state| !state.is_empty())
+                .ok_or_else(invalid)?;
+            if state == "approved" && status.get("picks_digest").is_some() {
+                if status["picks_digest"].as_str().is_none() {
+                    return Err(invalid());
+                }
+                selections(&status).ok_or_else(invalid)?;
+            }
+            Ok(Ok(status))
+        }
         Err(error) if error.code == "card_not_found" => Ok(Err("card not found")),
         Err(error) => Err(error),
     }
+}
+
+fn selections(status: &Value) -> Option<BTreeSet<String>> {
+    let ids = status["selections"]["plexus"]["alfonsos"].as_array()?;
+    ids.iter()
+        .map(|id| id.as_str().map(str::to_owned))
+        .collect()
 }
 
 pub(super) fn approved(
@@ -127,7 +166,7 @@ pub(super) fn approved(
     store: &PlexusStore,
     changed: impl FnOnce(&PluginPickOffer) -> bool,
 ) -> Result<Result<(String, InstallPicks), &'static str>, cortexkit_store::StoreError> {
-    if status["status"] != "approved" {
+    if status["state"] != "approved" {
         return Ok(Err("card not approved"));
     }
     let Some(digest) = status["picks_digest"].as_str() else {
@@ -141,9 +180,7 @@ pub(super) fn approved(
             "offered package is not changed to the offered manifest",
         ));
     }
-    let Ok(agent_ids) =
-        serde_json::from_value::<BTreeSet<String>>(status["selections"]["alfonsos"].clone())
-    else {
+    let Some(agent_ids) = selections(&status) else {
         return Ok(Err("invalid Alfonso selections"));
     };
     if !agent_ids.is_subset(&offer.option_ids) {

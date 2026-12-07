@@ -31,8 +31,12 @@ impl<'a> Peer<'a> {
         }
     }
 
-    fn card(mut self, status: Result<Value, &'static str>) -> Self {
-        self.generation["card_id"] = json!(REVIEW);
+    fn card(self, status: Result<Value, &'static str>) -> Self {
+        self.review(REVIEW, status)
+    }
+
+    fn review(mut self, card_id: &str, status: Result<Value, &'static str>) -> Self {
+        self.generation["card_id"] = json!(card_id);
         self.status = status;
         self
     }
@@ -163,7 +167,7 @@ async fn check(store: &PlexusStore, signed: &[&Signed], fleet: &impl Fleet) -> V
 }
 
 fn approved(digest: &str, ids: &[&str]) -> Value {
-    json!({"status":"approved","picks_digest":digest,"selections":{"alfonsos":ids}})
+    json!({"state":"approved","picks_digest":digest,"selections":{"plexus":{"alfonsos":ids}}})
 }
 
 fn event(agent: &str, state: &str) -> Value {
@@ -309,9 +313,7 @@ async fn activation_pins_card_decisions_and_ordered_pair_changes() {
                 Ok(status)
             }
             "unknown_digest" => Ok(approved(&"0".repeat(64), &[A])),
-            "declined" => {
-                Ok(json!({"status":"declined","picks_digest":digest,"selections":{"alfonsos":[A]}}))
-            }
+            "declined" => Ok(json!({"state":"declined","picks_digest":digest})),
             "card_not_found" => Err("card_not_found"),
             _ => Ok(approved(digest, &[A])),
         };
@@ -351,6 +353,107 @@ async fn activation_pins_card_decisions_and_ordered_pair_changes() {
         fixture.insert(case.into(), json!({"card_status":reply,"events":actual}));
     }
     assert_fixture("activation.json", Value::Object(fixture));
+}
+
+fn tagged_vectors(body: &str, case: &str) -> Value {
+    let vectors: Vec<Value> = serde_json::from_str(body).unwrap();
+    vectors
+        .into_iter()
+        .find(|vector| vector["case"] == case)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn tagged_approved_install_review_grants_only_its_pick() {
+    let review = tagged_vectors(
+        include_str!("../../../../tests/fixtures/plugin-access-v1/entorhinal/reviews.json"),
+        "review-changed",
+    );
+    let review = &review["error"]["detail"];
+    let vector = tagged_vectors(
+        include_str!(
+            "../../../../tests/fixtures/plugin-access-v1/entorhinal/install-target-reviews.json"
+        ),
+        "approved",
+    );
+    let request: Value = serde_json::from_str(vector["request_bytes"].as_str().unwrap()).unwrap();
+    let reply: Value = serde_json::from_str(vector["reply_bytes"].as_str().unwrap()).unwrap();
+    let card_id = request["params"]["card_id"].as_str().unwrap();
+    assert_eq!(request["method"], picks::CARD_STATUS);
+    assert_eq!(review["review_id"], card_id);
+    let package = review["subject"]["name"].as_str().unwrap();
+    let signed = Signed::new(
+        package,
+        review["subject"]["version"].as_str().unwrap(),
+        AuthMode::None,
+    );
+    let options = review["picks"]["sections"][0]["options"]
+        .as_array()
+        .unwrap();
+    let ids: Vec<_> = options
+        .iter()
+        .map(|option| option["id"].as_str().unwrap())
+        .collect();
+    let store = crate::test_support::open_memory_store("tagged-install-review");
+    // The digest belongs to Entorhinal's tagged review, not our synthetic signed plugin.
+    store
+        .save_catalog_plugin_pick_offer(&PluginPickOffer {
+            picks_digest: reply["result"]["picks_digest"].as_str().unwrap().into(),
+            package: package.into(),
+            manifest_sha256: signed.pin["manifest_sha256"].as_str().unwrap().into(),
+            option_ids: ids.iter().map(|id| (*id).into()).collect(),
+            created_at_ms: now_ms(),
+        })
+        .unwrap();
+    let pins = [&signed];
+    let peer = Peer::new("tagged-review", &pins).review(card_id, Ok(reply["result"].clone()));
+    let events = Events::default();
+    peer.apply(&mut Activation::default(), &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(peer.calls(ACK_ACTIVATION), 1);
+    assert_eq!(
+        events.take(),
+        [json!({"agent_id":ids[0], "package":package, "state":"granted"})]
+    );
+    assert_eq!(
+        store.catalog_plugin_access_state(ids[0], package).unwrap(),
+        PluginAccessState::Granted
+    );
+    assert_eq!(
+        store.catalog_plugin_access_state(ids[1], package).unwrap(),
+        PluginAccessState::None
+    );
+}
+
+#[tokio::test]
+async fn malformed_card_status_leaves_the_generation_unapplied_and_unacked() {
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let pins = [&signed];
+    let store = crate::test_support::open_memory_store("malformed-card-status");
+    let offer = stored_offer(&store, &check(&store, &pins, &fleet()).await);
+    let events = Events::default();
+    let mut activation = Activation::default();
+    for bad_reply in [
+        json!({"status":"approved","picks_digest":offer.picks_digest,"selections":{"alfonsos":[A]}}),
+        json!({"state":"approved","picks_digest":offer.picks_digest,"selections":{"alfonsos":[A]}}),
+    ] {
+        let peer = Peer::new("retry", &pins).card(Ok(bad_reply));
+        assert_eq!(
+            peer.apply(&mut activation, &store, &events)
+                .await
+                .unwrap_err()
+                .code,
+            "catalog_card_status_invalid"
+        );
+        assert_eq!(peer.calls(ACK_ACTIVATION), 0);
+        assert!(store.catalog_plugin_installs().unwrap().is_empty());
+        assert!(events.take().is_empty());
+    }
+    let peer = Peer::new("retry", &pins).card(Ok(approved(&offer.picks_digest, &[A])));
+    peer.apply(&mut activation, &store, &events).await.unwrap();
+    assert_eq!(peer.calls(ACK_ACTIVATION), 1);
+    assert_eq!(events.take(), [event(A, "granted")]);
 }
 
 #[tokio::test]
