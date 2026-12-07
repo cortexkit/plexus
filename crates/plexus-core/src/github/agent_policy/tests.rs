@@ -490,15 +490,14 @@ fn rules_release_2026_12_5_serves_the_commit_and_workflow_file_reads() {
     }
 }
 
-/// Rules candidate 2026.12.6 (revision 9) adds the pull request's review
+/// Rules release 2026.12.6 (revision 9) adds the pull request's review
 /// comment list, the one suffix read that still used the broad installation
 /// key over a full day under revision 8. It must match only that path and
 /// leave the issue comment list and the pull request's file list on their
 /// own kinds.
 #[test]
-fn rules_candidate_2026_12_6_serves_the_review_comment_list() {
-    let rules =
-        include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.6-candidate.json");
+fn rules_release_2026_12_6_serves_the_review_comment_list() {
+    let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.6.json");
     let sha256 = "6b1ba314fcf5b03beba7d5f3bda7f9b90b200b0e1970138335b844658e6df515";
     assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
     let mut rules: Value = serde_json::from_str(rules).unwrap();
