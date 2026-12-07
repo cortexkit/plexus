@@ -30,6 +30,15 @@ pub struct AgentResidence {
     pub epoch: u64,
 }
 
+/// A fresh residence verdict for work which must run on the holder's computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Residence {
+    Local,
+    Remote,
+    Archived,
+    Unknown,
+}
+
 /// The registry's set-time verdict for a requested delivery agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentLookup {
@@ -47,6 +56,10 @@ pub enum AgentLookup {
 /// agents during periodic scheduler maintenance, not during event dispatch.
 pub trait AgentRegistry: Send + Sync {
     fn lookup(&self, agent_id: &str) -> AgentLookup;
+
+    fn residence(&self, _agent_id: &str) -> Residence {
+        Residence::Unknown
+    }
 
     /// Read confirmed remote residence uncached. Missing, stale, local, or
     /// unavailable residence cannot authorize remote work.
@@ -167,6 +180,29 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
     }
 
     fn remote_residence(&self, agent_id: &str) -> Option<AgentResidence> {
+        self.where_reply(agent_id)?.remote()
+    }
+
+    fn residence(&self, agent_id: &str) -> Residence {
+        match self.where_reply(agent_id) {
+            Some(row) if row.known && !row.stale => {
+                if row.archived_on.is_some() {
+                    Residence::Archived
+                } else if row.status == "held_here" {
+                    Residence::Local
+                } else if row.remote().is_some() {
+                    Residence::Remote
+                } else {
+                    Residence::Unknown
+                }
+            }
+            _ => Residence::Unknown,
+        }
+    }
+}
+
+impl<P: PrefrontalRoutePeer> EntorhinalAgentRegistry<P> {
+    fn where_reply(&self, agent_id: &str) -> Option<ResidenceRow> {
         let reply = self
             .peer
             .call(
@@ -174,45 +210,41 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
                 serde_json::json!({"agent_id": agent_id}),
             )
             .ok()?;
-        confirmed_remote_residence(&reply)
+        ResidenceRow::decode(&reply)
     }
 }
 
-fn confirmed_remote_residence(reply: &Value) -> Option<AgentResidence> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Status {
-        HeldElsewhere,
+#[derive(Deserialize)]
+struct ResidenceRow {
+    status: String,
+    known: bool,
+    stale: bool,
+    epoch: Option<u64>,
+    holder_box: Option<String>,
+    archived_on: Option<Value>,
+}
+
+impl ResidenceRow {
+    fn decode(reply: &Value) -> Option<Self> {
+        if reply.get("error").is_some() || reply.get("code").is_some() {
+            return None;
+        }
+        serde_json::from_value(reply.get("result")?.clone()).ok()
     }
 
-    #[derive(Deserialize)]
-    struct Row {
-        status: Status,
-        known: bool,
-        stale: bool,
-        epoch: u64,
-        holder_box: String,
+    fn remote(self) -> Option<AgentResidence> {
+        let holder_box = self.holder_box?;
+        let epoch = self.epoch?;
+        // `holder` can name the writer of the record rather than a daemon box.
+        // Check only `holder_box`, and use `stale` instead of the wall clock.
+        (self.status == "held_elsewhere"
+            && self.known
+            && !self.stale
+            && epoch > 0
+            && holder_box.len() == 32
+            && holder_box.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then_some(AgentResidence { holder_box, epoch })
     }
-
-    if reply.get("error").is_some() || reply.get("code").is_some() {
-        return None;
-    }
-    let Row {
-        status: Status::HeldElsewhere,
-        known,
-        stale,
-        epoch,
-        holder_box,
-    } = serde_json::from_value(reply.get("result")?.clone()).ok()?;
-    // `holder` can contain the identity of the writer of the residence record
-    // rather than a daemon box id. Check only `holder_box`, and trust `stale`
-    // instead of guessing freshness from the wall clock.
-    (known
-        && !stale
-        && epoch > 0
-        && holder_box.len() == 32
-        && holder_box.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    .then_some(AgentResidence { holder_box, epoch })
 }
 
 /// Decode Entorhinal's registry reply without performing I/O.
@@ -322,6 +354,7 @@ mod tests {
 
     #[test]
     fn malformed_residence_rows_cannot_authorize_a_remote_caller() {
+        let confirmed_remote_residence = |reply: &Value| ResidenceRow::decode(reply)?.remote();
         let valid = serde_json::json!({"result": {
             "status":"held_elsewhere", "known":true, "stale":false, "epoch":1,
             "holder_box":"0123456789abcdef0123456789abcdef", "ignored":{}
@@ -343,6 +376,47 @@ mod tests {
         let mut ambiguous = valid;
         ambiguous["error"] = serde_json::json!({"code":"unavailable"});
         assert_eq!(confirmed_remote_residence(&ambiguous), None);
+    }
+
+    #[test]
+    fn residence_distinguishes_local_remote_archived_and_unknown() {
+        use serde_json::json;
+
+        let peer = Arc::new(MockRoutePeer::default());
+        let registry = EntorhinalAgentRegistry::new(Arc::clone(&peer));
+        let local = json!({"result":{"status":"held_here","known":true,"stale":false}});
+        *peer.reply.lock().unwrap() = Ok(local.clone());
+        assert_eq!(registry.residence("agent-1"), Residence::Local);
+        assert_eq!(registry.remote_residence("agent-1"), None);
+
+        let remote = json!({"result": {
+            "status":"held_elsewhere", "known":true, "stale":false, "epoch":2,
+            "holder_box":"0123456789abcdef0123456789abcdef"
+        }});
+        *peer.reply.lock().unwrap() = Ok(remote.clone());
+        assert_eq!(registry.residence("agent-1"), Residence::Remote);
+        assert_eq!(registry.remote_residence("agent-1").unwrap().epoch, 2);
+
+        // Synthetic archive marker from the agent-sessions contract; older
+        // agent.where samples do not carry the archived fields.
+        let mut archived = remote;
+        archived["result"]["archived_on"] = json!(1733529600000_i64);
+        *peer.reply.lock().unwrap() = Ok(archived);
+        assert_eq!(registry.residence("agent-1"), Residence::Archived);
+        assert_eq!(registry.remote_residence("agent-1").unwrap().epoch, 2);
+
+        for (field, value) in [
+            ("stale", json!(true)),
+            ("known", json!(false)),
+            ("status", json!("future_status")),
+        ] {
+            let mut reply = local.clone();
+            reply["result"][field] = value;
+            *peer.reply.lock().unwrap() = Ok(reply);
+            assert_eq!(registry.residence("agent-1"), Residence::Unknown);
+        }
+        *peer.reply.lock().unwrap() = Err(PrefrontalRouteError::Transport);
+        assert_eq!(registry.residence("agent-1"), Residence::Unknown);
     }
 
     #[test]

@@ -154,6 +154,9 @@ pub(super) fn spawn_background_tasks(
     let (policy_shutdown, policy_stop) = mpsc::channel::<()>(1);
     let policy_task = agent_policy::spawn(Arc::clone(&state), policy_stop, policy_wakes);
 
+    let (bot_package_shutdown, bot_package_stop) = mpsc::channel::<()>(1);
+    let bot_package_task = crate::github_bot_package::spawn(Arc::clone(&state), bot_package_stop);
+
     BackgroundTasks {
         shutdown: vec![
             lease_shutdown,
@@ -165,6 +168,7 @@ pub(super) fn spawn_background_tasks(
             plugin_shutdown,
             manifest_shutdown,
             policy_shutdown,
+            bot_package_shutdown,
         ],
         tasks: vec![
             ("connector-home lease", lease_task, TASK_SHUTDOWN_GRACE),
@@ -176,6 +180,7 @@ pub(super) fn spawn_background_tasks(
             ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),
             ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
+            ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
         ],
     }
 }
@@ -486,6 +491,7 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
             metrics["connectorHome"] = connector_home;
+            metrics["githubBotPackage"] = state.runtime.github_bot_package.health();
             let cached = state
                 .health
                 .store_metrics

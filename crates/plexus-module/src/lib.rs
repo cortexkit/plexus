@@ -27,6 +27,7 @@ mod facade_connections;
 mod facade_events;
 mod facade_requests;
 pub mod flow_audience;
+mod github_bot_package;
 mod github_react;
 mod grants_would_ask;
 mod management;

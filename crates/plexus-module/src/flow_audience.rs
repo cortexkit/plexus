@@ -88,6 +88,10 @@ pub struct FlowAudiences {
 }
 
 impl FlowAudiences {
+    pub(crate) fn service_peer(&self) -> Option<&SubcPrefrontalRoutePeer> {
+        self.peer.as_deref()
+    }
+
     pub fn new(peer: Option<SubcPrefrontalRoutePeer>) -> Self {
         Self {
             peer: peer.map(Arc::new),

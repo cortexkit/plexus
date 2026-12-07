@@ -226,6 +226,9 @@ pub mod github_store;
 #[path = "store/github_bot_reads.rs"]
 pub mod github_bot_reads_store;
 
+#[path = "store/github_bot_package.rs"]
+pub mod github_bot_package;
+
 #[path = "store/github_manifest_binding.rs"]
 pub mod github_manifest_binding;
 
@@ -285,6 +288,7 @@ pub struct PlexusStore {
     manifest_cache: std::sync::Mutex<ManifestCache>,
     grant_journal: Option<PathBuf>,
     outbox_ready: tokio::sync::Notify,
+    github_bot_binding_changed: tokio::sync::Notify,
     /// Resume removal of outbox markers whose trigger event is gone; restart on open.
     orphan_sweep_after: std::sync::Mutex<Option<String>>,
     /// Run values from recent `workflow_run` webhooks, for later job webhooks.
@@ -468,6 +472,7 @@ impl PlexusStore {
             inner: store,
             grant_journal,
             outbox_ready: tokio::sync::Notify::new(),
+            github_bot_binding_changed: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),
             manifest_cache: Default::default(),

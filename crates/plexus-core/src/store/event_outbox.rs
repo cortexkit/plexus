@@ -3262,6 +3262,7 @@ mod tests {
             inner,
             grant_journal: None,
             outbox_ready: tokio::sync::Notify::new(),
+            github_bot_binding_changed: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),
             manifest_cache: Default::default(),

@@ -158,6 +158,20 @@ impl SubcPrefrontalRoutePeer {
         self.call_value(operation, params).map_err(service_error)
     }
 
+    /// Call as the bound module without scope, under a caller's shorter deadline.
+    pub fn call_service_with_timeout(
+        &self,
+        operation: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, subc_protocol::ErrorBody> {
+        let timeout = self
+            .call_timeout
+            .map_or(timeout, |bound| bound.min(timeout));
+        self.call_value_scoped(operation, params, None, Some(timeout))
+            .map_err(service_error)
+    }
+
     fn call_value(&self, operation: &str, params: Value) -> Result<Value, RouteCallFailure> {
         self.call_value_scoped(operation, params, None, self.call_timeout)
     }

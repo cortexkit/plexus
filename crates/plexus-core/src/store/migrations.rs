@@ -1331,6 +1331,20 @@ CREATE TABLE catalog_plugin_installs (
         version: 70,
         statements: "ALTER TABLE event_outbox ADD COLUMN agent TEXT;",
     },
+    Migration {
+        version: 72,
+        statements: r#"
+CREATE TABLE github_bot_package_decision (
+    agent_id      TEXT NOT NULL PRIMARY KEY,
+    decision      TEXT NOT NULL CHECK (decision IN ('ensure', 'remove')),
+    version       INTEGER NOT NULL CHECK (version > 0),
+    generation    INTEGER NOT NULL CHECK (generation > 0),
+    acked         INTEGER NOT NULL CHECK (acked IN (0, 1)),
+    last_code     TEXT,
+    updated_at_ms INTEGER NOT NULL
+);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before
