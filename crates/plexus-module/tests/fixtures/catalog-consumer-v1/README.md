@@ -27,19 +27,5 @@ Regenerate from the repository root:
 ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked served_vectors::catalog_consumer_v1_requests_match_published_files
 ```
 
-## Plexus plugin replies
-
-`plugin-check-{linear,sentry,grep-app}.json` contains the exact compact reply
-bodies, including the outer `result` envelope, from Plexus's check handler.
-Linear uses OAuth, Sentry uses an API key, and grep.app needs no credentials.
-The grep.app fixture matches the reply from before `needs` was added, pinning the
-legacy bytes.
-
-Regenerate the plugin replies from the repository root:
-
-```
-PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::plugin_check_reply_fixtures_match_bytes -- --exact
-```
-
-`SHA256SUMS` records the checksums of the JSON files and this README. After
-regeneration, run `shasum -a 256 README.md *.json > SHA256SUMS` in this directory.
+`SHA256SUMS` records the checksums of these two JSON files and this README;
+recompute it after regeneration so consumers can verify their copies.

@@ -258,8 +258,8 @@ async fn plugin_check_reply_fixtures_match_bytes() {
     let grep_app = include_str!("../../../../catalog/grep_app.jsonc")
         .replace("\"key\": \"grep_app\"", "\"key\": \"cortexkit__grep_app\"");
     let linear = linear("cortexkit__linear");
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog-consumer-v1");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/catalog-consumer-plexus-check");
     let regenerate = std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES").as_deref() == Ok("1");
     for (name, source, auth, reads, writes, needs) in [
         ("grep-app", &grep_app, json!({"method":"none"}), 1, 0, None),
