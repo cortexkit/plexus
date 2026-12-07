@@ -301,7 +301,10 @@ fn rebind_requires_direct_active_and_valid_id() {
         "",
         "apikey:",
         "apikey:exa\n",
-        "apikey:exa:extra",
+        // One label segment (`apikey:exa:work`) names a second account and is
+        // valid; an empty label or a second segment is not.
+        "apikey:exa:",
+        "apikey:exa:work:extra",
         "ckh_bearer",
     ] {
         let denied = management_call(
