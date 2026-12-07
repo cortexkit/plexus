@@ -23,7 +23,7 @@ impl MemberRecord {
     fn reply(&self) -> Result<Vec<u8>, CallError> {
         match self.outcome.as_str() {
             "response" => Ok(self.reply_bytes.as_bytes().to_vec()),
-            // The fixture stores the handler error body, not the module error frame.
+            // The fixture stores the handler error body, which this test parses into a `CallError::Module`.
             "error" => Err(CallError::Module(
                 serde_json::from_str(&self.reply_bytes).unwrap(),
             )),
