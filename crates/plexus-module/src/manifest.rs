@@ -152,7 +152,7 @@ fn published_event_declarations() -> Vec<EventDeclaration> {
         .iter()
         .flat_map(|event| {
             event.versions().iter().map(move |&version| {
-                EventDeclaration::new(event.name, version.into())
+                let mut declaration = EventDeclaration::new(event.name, version.into())
                     .with_headers(
                         event
                             .headers_for_version(version)
@@ -160,7 +160,13 @@ fn published_event_declarations() -> Vec<EventDeclaration> {
                             .map(|header| (*header).to_owned())
                             .collect(),
                     )
-                    .with_summary(Some(event.summary.to_owned()))
+                    .with_summary(Some(event.summary.to_owned()));
+                declaration.body_schema = Some(
+                    plexus_core::event_body_schema::for_event(event.name, version).unwrap_or_else(
+                        || panic!("missing body schema for {} v{version}", event.name),
+                    ),
+                );
+                declaration
             })
         })
         .collect()

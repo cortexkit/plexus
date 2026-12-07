@@ -189,6 +189,7 @@ pub mod consent_card;
 pub mod credentials;
 pub mod decision_plane;
 mod error_signals;
+pub mod event_body_schema;
 pub mod event_envelope;
 pub mod event_key;
 pub mod federated;

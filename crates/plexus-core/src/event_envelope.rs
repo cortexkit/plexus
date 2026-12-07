@@ -311,6 +311,7 @@ pub(crate) fn observed_notice(item: &Value, observed_at_ms: i64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event_body_schema::tests::assert_valid;
 
     const OBSERVED_AT_MS: i64 = 1_000_000_000_123;
     const OBSERVED_AT: &str = "2001-09-09T01:46:40.123Z";
@@ -616,23 +617,30 @@ mod tests {
     fn ci_times_are_copied_verbatim_from_github() {
         let run = json!({"id":7,"status":"completed","updated_at":"2026-11-12T03:00:00Z",
             "created_at":"2026-10-12T01:02:03Z","run_started_at":"2026-10-12T01:02:09+00:00"});
-        let body: Value =
+        let mut body: Value =
             serde_json::from_str(&ci_body(GITHUB_CI_RUN_COMPLETED, &run, None)).unwrap();
+        assert_valid(GITHUB_CI_RUN_COMPLETED, 2, "run with times", &body);
         assert_eq!(body["created_at"], "2026-10-12T01:02:03Z");
         assert_eq!(body["run_started_at"], "2026-10-12T01:02:09+00:00");
         assert_eq!(body["completed_at"], "2026-11-12T03:00:00Z");
         for field in ["started_at", "run_created_at"] {
             assert!(body.get(field).is_none(), "a run envelope has no {field}");
         }
+        for field in ["observed_at", "created_at", "run_started_at"] {
+            assert!(body.as_object_mut().unwrap().remove(field).is_some());
+        }
+        assert_valid(GITHUB_CI_RUN_COMPLETED, 2, "older run body", &body);
 
-        let job = json!({"id":8,"created_at":"2026-11-12T02:59:00Z",
+        let job = json!({"id":8,"conclusion":"failure","created_at":"2026-11-12T02:59:00Z",
             "started_at":"2026-11-12T02:59:30Z","completed_at":"2026-11-12T03:00:00Z"});
-        let body: Value = serde_json::from_str(&ci_body(
+        let mut body: Value = serde_json::from_str(&ci_body(
             GITHUB_CI_JOB_FAILED,
             &job,
             Some(CiRunAttribution::from_run(&run)),
         ))
         .unwrap();
+        assert_valid(GITHUB_CI_JOB_FAILED, 1, "failed job with times", &job);
+        assert_valid(GITHUB_CI_JOB_FAILED, 2, "failed job with times", &body);
         assert_eq!(body["started_at"], "2026-11-12T02:59:30Z");
         assert_eq!(
             body["run_created_at"], "2026-10-12T01:02:03Z",
@@ -641,6 +649,10 @@ mod tests {
         for field in ["created_at", "run_started_at"] {
             assert!(body.get(field).is_none(), "a job envelope has no {field}");
         }
+        for field in ["observed_at", "started_at", "run_created_at"] {
+            assert!(body.as_object_mut().unwrap().remove(field).is_some());
+        }
+        assert_valid(GITHUB_CI_JOB_FAILED, 2, "older job body", &body);
     }
 
     #[test]
@@ -655,6 +667,12 @@ mod tests {
                 job["started_at"] = value;
             }
             let run_body = ci_body(GITHUB_CI_RUN_COMPLETED, &run, None);
+            assert_valid(
+                GITHUB_CI_RUN_COMPLETED,
+                2,
+                "run without times",
+                &serde_json::from_str(&run_body).unwrap(),
+            );
             for field in ["created_at", "run_started_at"] {
                 assert!(
                     run_body.contains(&format!(r#""{field}":null"#)),
@@ -664,6 +682,12 @@ mod tests {
             // Both with no run context and with a run lacking created_at.
             for ci_run in [None, Some(CiRunAttribution::from_run(&run))] {
                 let job_body = ci_body(GITHUB_CI_JOB_COMPLETED, &job, ci_run);
+                assert_valid(
+                    GITHUB_CI_JOB_COMPLETED,
+                    2,
+                    "job without times",
+                    &serde_json::from_str(&job_body).unwrap(),
+                );
                 for field in ["started_at", "run_created_at"] {
                     assert!(
                         job_body.contains(&format!(r#""{field}":null"#)),
@@ -751,6 +775,7 @@ mod tests {
         mut expected: Value,
     ) {
         let item = capture(name);
+        assert_valid(event, 1, name, &item);
         let is_webhook = name.starts_with("webhook_");
         // Only the item is captured. The wrapper reconstructs documented relay
         // fields that the legacy store did not retain, not a captured delivery.
@@ -777,6 +802,8 @@ mod tests {
             OBSERVED_AT_MS,
         )
         .unwrap();
+        let actual_body = serde_json::from_str::<Value>(&actual).unwrap();
+        assert_valid(event, 2, name, &actual_body);
         expected["observed_at"] = json!(OBSERVED_AT);
         expected["event_key"] = json!(KEY);
         expected["kind"] = json!(kind);
@@ -789,8 +816,7 @@ mod tests {
         };
         expected["actor_unknown"] = Value::Null;
         assert_eq!(
-            serde_json::from_str::<Value>(&actual).unwrap(),
-            expected,
+            actual_body, expected,
             "every envelope field, including nulls, must match the captured-shape golden"
         );
         assert_eq!(

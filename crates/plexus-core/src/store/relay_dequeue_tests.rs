@@ -132,6 +132,12 @@ fn dequeue_delivery_identity_is_distinct_and_redelivery_deduplicates() {
         serde_json::from_str::<Value>(&dequeues[0].body).unwrap(),
         expected
     );
+    use crate::event_body_schema::tests::assert_valid;
+    use crate::event_key::GITHUB_PR_DEQUEUED;
+    assert_valid(GITHUB_PR_DEQUEUED, 1, "stored dequeue body fixture", &expected);
+    let mut older = expected;
+    assert!(older.as_object_mut().unwrap().remove("observed_at").is_some());
+    assert_valid(GITHUB_PR_DEQUEUED, 1, "older dequeue body", &older);
     assert!(
         dequeues[0].envelope_v2.is_none(),
         "normalized notices publish only v1"

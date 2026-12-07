@@ -344,12 +344,33 @@ fn manifest_events_match_published_names_and_notice_headers() {
         conclusion: Some("success".to_string()),
     };
     for published in plexus_core::event_key::PUBLISHED_EVENTS {
-        for version in published.versions().iter().copied().map(u32::from) {
+        for &version in published.versions() {
             let declaration = declared
                 .iter()
-                .find(|event| event.name == published.name && event.version == version)
+                .find(|event| event.name == published.name && event.version == u32::from(version))
                 .expect("published event is declared");
-            assert_eq!(declaration.version, version, "{}", published.name);
+            assert_eq!(
+                declaration.version,
+                u32::from(version),
+                "{}",
+                published.name
+            );
+            let schema = declaration
+                .body_schema
+                .as_ref()
+                .unwrap_or_else(|| panic!("missing body schema for {} v{version}", published.name));
+            let bytes = serde_json::to_vec(schema).unwrap().len();
+            assert!(
+                schema.is_object() && bytes <= 8192,
+                "{} v{version} body schema must be an object of at most 8192 bytes (got {bytes})",
+                published.name
+            );
+            assert_eq!(
+                Some(schema),
+                plexus_core::event_body_schema::for_event(published.name, version).as_ref(),
+                "{} v{version} must describe that version's body",
+                published.name
+            );
             assert_eq!(
                 declaration.headers.contains(&"event_key".to_owned()),
                 version == 2
@@ -391,15 +412,24 @@ fn manifest_events_pin_the_serialized_wire_json() {
     let v2: Vec<_> = events.iter().filter(|event| event.version == 2).collect();
     assert_eq!(v1.len(), 9);
     assert_eq!(v2.len(), 6);
+    // Pin the event metadata separately from the version-specific schemas,
+    // which are included in the registration HELLO byte pin.
+    let without_schema = |event: &EventDeclaration| {
+        let mut event = event.clone();
+        event.body_schema = None;
+        event
+    };
     for (one, two) in v1.iter().zip(&v2) {
-        let mut expected = serde_json::to_value(one).unwrap();
+        assert_ne!(one.body_schema, two.body_schema, "{}", one.name);
+        let mut expected = serde_json::to_value(without_schema(one)).unwrap();
         expected["version"] = json!(2);
         expected["headers"]
             .as_array_mut()
             .unwrap()
             .push(json!("event_key"));
-        assert_eq!(serde_json::to_value(two).unwrap(), expected);
+        assert_eq!(serde_json::to_value(without_schema(two)).unwrap(), expected);
     }
+    let v1: Vec<_> = v1.into_iter().map(without_schema).collect();
     assert_eq!(
         serde_json::to_string(&v1).expect("events serialize"),
         r#"[{"name":"github_issue_changed","version":1,"headers":["repo","project"],"summary":"An issue changed in a watched GitHub repository."},{"name":"github_pr_changed","version":1,"headers":["repo","project","pr"],"summary":"A pull request changed in a watched GitHub repository."},{"name":"github_release_published","version":1,"headers":["repo","project"],"summary":"A release was published in a watched GitHub repository."},{"name":"github_ci_job_failed","version":1,"headers":["repo","project","pr","branch","conclusion"],"summary":"A GitHub Actions job failed in a watched repository."},{"name":"github_ci_job_completed","version":1,"headers":["repo","project","pr","branch","conclusion"],"summary":"A GitHub Actions job completed in a watched repository."},{"name":"github_ci_run_completed","version":1,"headers":["repo","project","pr","branch","conclusion"],"summary":"A GitHub Actions workflow run completed in a watched repository."},{"name":"github_pr_review_submitted","version":1,"headers":["repo","project","pr"],"summary":"A review was submitted on a watched GitHub pull request."},{"name":"github_pr_review_comment_created","version":1,"headers":["repo","project","pr"],"summary":"A review comment was created on a watched GitHub pull request."},{"name":"github_pr_dequeued","version":1,"headers":["repo","project","pr"],"summary":"A pull request left the merge queue in a watched GitHub repository."}]"#

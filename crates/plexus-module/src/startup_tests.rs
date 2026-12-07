@@ -44,10 +44,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        // Moved when the manifest gained the plugin catalog consumer capability
-        // and its internal service, after `confirm_operations` shrank to the one
-        // operation the trusted app may confirm without a prompt.
-        "a10c95bd1bb9dab8ed70d778b67e22145c97c3d2fda8f8bfdf3ab4e6c40d9a13",
+        // The manifest advertises web-search/v1 and includes a body schema for
+        // every declared GitHub event version.
+        "de404ed8580ab6151636505599700f028b73cf032430cd96f85d3594356eb5e0",
         "registration HELLO bytes outside build provenance changed"
     );
 }
