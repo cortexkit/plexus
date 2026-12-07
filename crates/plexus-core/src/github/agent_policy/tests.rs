@@ -490,6 +490,80 @@ fn rules_release_2026_12_5_serves_the_commit_and_workflow_file_reads() {
     }
 }
 
+/// Rules candidate 2026.12.6 (revision 9) adds the pull request's review
+/// comment list, the one suffix read that still used the broad installation
+/// key over a full day under revision 8. It must match only that path and
+/// leave the issue comment list and the pull request's file list on their
+/// own kinds.
+#[test]
+fn rules_candidate_2026_12_6_serves_the_review_comment_list() {
+    let rules =
+        include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.6-candidate.json");
+    let sha256 = "6b1ba314fcf5b03beba7d5f3bda7f9b90b200b0e1970138335b844658e6df515";
+    assert_eq!(format!("{:x}", Sha256::digest(rules)), sha256);
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.6","sha256":sha256});
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules;
+    let result = checked(&document);
+    assert!(
+        result.serves_kind("github.pull_request.review_comments"),
+        "{:?}",
+        result.unserved
+    );
+    assert_eq!(
+        result.unserved,
+        vec![Unserved {
+            name: "node_repository".into(),
+            reason: "policy_kind_not_catalogued"
+        }]
+    );
+    let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+    for (path, query, expected) in [
+        (
+            "pulls/42/comments",
+            json!({}),
+            "github.pull_request.review_comments",
+        ),
+        (
+            "pulls/42/comments",
+            json!({"page":"2","per_page":"100"}),
+            "github.pull_request.review_comments",
+        ),
+        (
+            "pulls/42/comments",
+            json!({"since":"2026-12-01T00:00:00Z","sort":"created","direction":"asc"}),
+            "github.pull_request.review_comments",
+        ),
+        (
+            "issues/42/comments",
+            json!({}),
+            "github.issue_comments.list",
+        ),
+        ("pulls/42/files", json!({}), "github.pull_request.files"),
+        ("commits/6f1c2e0/status", json!({}), "github.commit.status"),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::Unique(expected),
+            "{path} {query}"
+        );
+    }
+    for (path, query) in [
+        ("pulls/42/comments", json!({"state":"open"})),
+        ("pulls/comments", json!({})),
+        ("pulls/42/comments/7", json!({})),
+    ] {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        assert_eq!(
+            policy.match_repo_get_suffix("cortexkit/aft", &args),
+            SuffixMatch::None,
+            "{path} {query}"
+        );
+    }
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();
