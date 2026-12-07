@@ -12,6 +12,9 @@ where
     /// like every other pre-dispatch refusal. Used by facade invokes and by
     /// approved requests, which may run long after they were raised.
     pub(super) fn dispatch_checked(&self, reservation: &Reservation) -> DispatchOutcome {
+        if let Some(outcome) = self.check_dispatch_plugin_recovery(reservation, false) {
+            return outcome;
+        }
         if let Some(check) = &self.freshness_check {
             if let Err((code, message)) = check(reservation) {
                 return self.refuse_before_transmit(reservation, &code, &message);
@@ -234,13 +237,34 @@ where
         outcome
     }
 
-    pub(super) fn check_dispatch_home(
+    fn check_dispatch_plugin_recovery(
         &self,
         reservation: &Reservation,
         marked_transmit: bool,
     ) -> Option<DispatchOutcome> {
-        let Denial::ConnectorHomeNotHeld { state } = self.connector_home_denial()? else {
+        if reservation.principal != crate::storage::catalog_plugins::OWNER
+            || !self
+                .store
+                .catalog_plugin_awaiting_recovery(&reservation.connection_id)
+        {
             return None;
+        }
+        if marked_transmit {
+            self.abandon_marked_transmit(reservation);
+        }
+        Some(self.deny_before_transmit(
+            reservation,
+            Denial::PluginToolUnavailable.reason_code().into(),
+        ))
+    }
+
+    pub(super) fn check_dispatch_fences(
+        &self,
+        reservation: &Reservation,
+        marked_transmit: bool,
+    ) -> Option<DispatchOutcome> {
+        let Some(Denial::ConnectorHomeNotHeld { state }) = self.connector_home_denial() else {
+            return self.check_dispatch_plugin_recovery(reservation, marked_transmit);
         };
         if marked_transmit {
             self.abandon_marked_transmit(reservation);

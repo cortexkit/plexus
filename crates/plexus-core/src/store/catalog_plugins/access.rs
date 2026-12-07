@@ -799,4 +799,42 @@ impl PlexusStore {
             Ok(Some(pair_changes(&before, &after)))
         })
     }
+
+    /// Read the install and its pair in the same store snapshot. `None` means
+    /// the connection is not a catalog plugin. The caller checks separately
+    /// whether a plugin write is in progress or still needs recovery, so it
+    /// can distinguish a temporary refusal from a missing grant.
+    pub(crate) fn catalog_plugin_call_access(
+        &self,
+        connection_id: &str,
+        agent_id: Option<&str>,
+    ) -> Result<Option<PluginAccessState>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare_cached(&format!(
+                "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs WHERE connection_id=?1"
+            ))?;
+            // Keep the install cursor open while reading the manifest and grants.
+            let mut rows = query.query([connection_id])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let Some(agent_id) = agent_id else {
+                return Ok(Some(PluginAccessState::None));
+            };
+            let install = map_install(row)?;
+            let served = Served::new(&installed_manifest(conn, &install)?);
+            let grants = Grants::read(conn, connection_id, false)?;
+            let granted = served.as_ref().is_some_and(|served| {
+                grants.module(served, now_ms()).is_some()
+                    && grants.0.iter().any(|grant| {
+                        grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served)
+                    })
+            });
+            Ok(Some(if granted {
+                PluginAccessState::Granted
+            } else {
+                PluginAccessState::None
+            }))
+        })
+    }
 }

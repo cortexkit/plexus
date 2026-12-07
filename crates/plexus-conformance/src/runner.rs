@@ -1539,10 +1539,12 @@ fn verify_denial_audit(
         Denial::Resolver(_) => "resolver",
         Denial::BotActionRequiresFacade => "catalog",
         Denial::Connection(_) => "connection",
+        Denial::PluginToolUnavailable => "connection",
         Denial::Catalog(_) | Denial::ArgumentUndeclared { .. } => "catalog",
         Denial::RecipientArgumentInvalid { .. } => "recipients",
         Denial::ApprovalPreviewTooLong { .. } => "policy",
         Denial::Grant(_) | Denial::GrantRefusal(_) => "grant",
+        Denial::PluginAgentGrantAbsent(_) | Denial::AgentScopeRequired => "grant",
         Denial::Policy(_)
         | Denial::ActionRequestCreated { .. }
         | Denial::AccessPending { .. }

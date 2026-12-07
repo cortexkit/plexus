@@ -1,0 +1,314 @@
+use super::*;
+use crate::scope::{ScopeDescription, ScopeStatus};
+use crate::storage::catalog_plugins::{
+    InstallPicks, PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin, OWNER,
+};
+use crate::test_scratch::Scratch;
+use crate::{GrantInput, MockTransport, StubCredentialSource, TransportOutcome};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+
+const PACKAGE: &str = "@cortexkit/plugin-alpha";
+const CONNECTION: &str = "plugin-ck__alpha";
+const AGENT: &str = "agent-a";
+const UPDATE: &str = "update";
+const SEARCH: &str = "search";
+const CALLER: &str = crate::github::PREFRONTAL_PRINCIPAL;
+
+fn head(agent_id: &str) -> CallScope {
+    CallScope {
+        owner: CALLER.into(),
+        scope_ref: "head-1".into(),
+        scope_epoch: 1,
+        kind: Some("head".into()),
+        parent: None,
+        parent_state: None,
+        agent_id: Some(agent_id.into()),
+        delegates: true,
+        owner_authorized: true,
+        flow_id: None,
+    }
+}
+
+struct LiveHead;
+
+impl ScopeReader for LiveHead {
+    fn describe(&self, owner: &str, scope_ref: &str) -> Result<ScopeDescription, ScopeReadError> {
+        assert_eq!((owner, scope_ref), (CALLER, "head-1"));
+        Ok(ScopeDescription {
+            parent: None,
+            expires_at_ms: None,
+            status: ScopeStatus::Live,
+            owner_synced: true,
+            owner_configured: true,
+            live: Some(head(AGENT)),
+        })
+    }
+}
+
+struct Fixture {
+    engine: GovernanceEngine<StubCredentialSource, MockTransport>,
+    _scratch: Scratch,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let scratch = Scratch::database("plugin-governance");
+        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            scratch.path().to_str().unwrap(),
+        ))
+        .unwrap();
+        let schema = json!({"type": "object", "properties": {"page": {"type": "string"}}});
+        let manifest = crate::manifest::ingest_value(json!({
+            "schema_version": 1, "key": "ck__alpha", "name": "Alpha", "description": "Fixture", "tier": "S2",
+            "reuse_path": "mcp_direct", "reuse_rationale": "Fixture",
+            "transport": {"kind": "mcp_remote", "url": "https://example.test/mcp"},
+            "auth": {"mode": "none"}, "credential_bindings": [],
+            "resource_filters": {"required": [], "optional": [], "write_enabling": ["page"]},
+            "actions_baseline": [
+                {"name": SEARCH, "risk": "read", "input_schema": schema},
+                {"name": UPDATE, "risk": "write", "input_schema": schema}
+            ],
+            "defaults": {"ask_first_risk": ["write"]}, "availability": "ga"
+        }))
+        .unwrap();
+        store
+            .apply_catalog_plugins_with_access(
+                "install",
+                &[ReviewedPlugin {
+                    package: PACKAGE.into(),
+                    version: "1.0.0".into(),
+                    manifest_sha256: "manifest".into(),
+                    archive_sha256: "archive".into(),
+                    key_provider: None,
+                    manifest,
+                }],
+                &BTreeSet::new(),
+                &BTreeMap::from([(
+                    PACKAGE.into(),
+                    PluginPackageAccess {
+                        capability: PluginCapability {
+                            tag: "plugin:alpha".into(),
+                            title: "Alpha".into(),
+                            guide: "Guide".into(),
+                        },
+                        tool_names: BTreeSet::from(["alpha_search".into(), "alpha_update".into()]),
+                        picks: Some(InstallPicks {
+                            review_id: "install".into(),
+                            agent_ids: BTreeSet::from([AGENT.into(), "agent-b".into()]),
+                        }),
+                    },
+                )]),
+            )
+            .unwrap();
+        // Pair admission does not override the connector's ordinary write filter.
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE connections SET resource_filters=?1 WHERE principal=?2 AND connection_id=?3",
+                (r#"{"write_enabling":["page"],"values":{"page":["fixture"]}}"#, OWNER, CONNECTION),
+            )
+        });
+        store
+            .insert_grant(&GrantInput {
+                grant_id: "admin".into(),
+                principal: OWNER.into(),
+                connection_id: CONNECTION.into(),
+                grantee_principal: OWNER.into(),
+                risk_ceiling: "write".into(),
+                action_selectors: vec![UPDATE.into()],
+                authority_kind: "connection_admin".into(),
+                expires_at: None,
+            })
+            .unwrap();
+        Self {
+            engine: GovernanceEngine::new(
+                Arc::new(store),
+                Arc::new(StubCredentialSource::default()),
+                Arc::new(MockTransport::default()),
+            )
+            .with_scope_reader(Arc::new(LiveHead)),
+            _scratch: scratch,
+        }
+    }
+
+    fn store(&self) -> &PlexusStore {
+        self.engine.store()
+    }
+
+    fn access(&self) -> PluginAccessState {
+        self.store()
+            .catalog_plugin_access_state(AGENT, PACKAGE)
+            .unwrap()
+    }
+
+    fn sent(&self) -> usize {
+        self.engine.transport().requests().len()
+    }
+
+    fn park_write(&self) -> String {
+        let denial = self.engine.authorize(request(UPDATE)).unwrap_err();
+        assert_eq!(self.sent(), 0);
+        match denial {
+            Denial::ActionRequestCreated { request_id } => request_id,
+            other => panic!("ask-first write should park an approval, got {other:?}"),
+        }
+    }
+
+    fn revoke_module_grant(&self) {
+        let id: String = self.store().sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT grant_id FROM grants WHERE connection_id=?1 AND grantee_principal=?2
+                 AND authority_kind='invoke' AND agent_id IS NULL",
+                (CONNECTION, CALLER),
+                |row| row.get(0),
+            )
+        });
+        assert!(self.store().revoke_grant(OWNER, &id).unwrap());
+    }
+}
+
+fn request(action: &str) -> AuthorizationRequest {
+    AuthorizationRequest::new(CALLER, CONNECTION, action, json!({"page": "fixture"}))
+        .with_scope(head(AGENT))
+        .with_attributed_agent(AGENT)
+}
+
+fn assert_plugin_grant_absent(denial: Denial, agent: &str, action: &str) {
+    assert_eq!(denial.reason_code(), "agent_grant_absent");
+    let Denial::PluginAgentGrantAbsent(refusal) = denial else {
+        panic!("expected a plugin grant refusal, got {denial:?}");
+    };
+    let detail = refusal.detail();
+    assert_eq!(detail.layer, crate::grant_refusal::Layer::Agent);
+    assert_eq!(detail.cause, crate::grant_refusal::Cause::Missing);
+    assert_eq!(detail.connection.as_deref(), Some(CONNECTION));
+    assert_eq!(detail.action, action);
+    let target = crate::grant_refusal::GrantTarget::decode(&detail.grant).unwrap();
+    assert_eq!(target.grantee, agent);
+}
+
+#[test]
+fn plugin_read_requires_an_acting_agent_and_a_complete_pair() {
+    let f = Fixture::new();
+    let attributed_only = request(SEARCH).with_scope_attribution_only(head(AGENT));
+    assert_eq!(
+        f.engine
+            .authorize(attributed_only)
+            .unwrap_err()
+            .reason_code(),
+        "agent_scope_required"
+    );
+    assert_plugin_grant_absent(
+        f.engine
+            .authorize(request(SEARCH).with_scope(head("ungranted")))
+            .unwrap_err(),
+        "ungranted",
+        SEARCH,
+    );
+    assert_eq!(f.sent(), 0);
+
+    let reservation = f.engine.authorize(request(SEARCH)).unwrap();
+    let outcome = f.engine.revalidate_and_dispatch(&reservation);
+    assert!(
+        matches!(outcome.outcome, TransportOutcome::Completed { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(f.sent(), 1);
+
+    f.revoke_module_grant();
+    assert_eq!(f.access(), PluginAccessState::None);
+    assert_plugin_grant_absent(
+        f.engine.authorize(request(SEARCH)).unwrap_err(),
+        AGENT,
+        SEARCH,
+    );
+    assert_eq!(f.sent(), 1);
+}
+
+#[test]
+fn plugin_ask_first_write_sends_once_after_allow_with_a_complete_pair() {
+    let f = Fixture::new();
+    let id = f.park_write();
+    let outcome = f.engine.approve_request(OWNER, &id, OWNER).unwrap();
+    assert!(
+        matches!(outcome.outcome, TransportOutcome::Completed { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(f.sent(), 1);
+}
+
+#[test]
+fn plugin_ask_first_write_sends_nothing_after_agent_revocation() {
+    let f = Fixture::new();
+    let id = f.park_write();
+    f.store()
+        .revoke_catalog_plugin_access(AGENT, PACKAGE, CALLER)
+        .unwrap();
+    assert_eq!(f.access(), PluginAccessState::None);
+    assert_eq!(
+        f.store()
+            .catalog_plugin_access_state("agent-b", PACKAGE)
+            .unwrap(),
+        PluginAccessState::Granted
+    );
+    let denial = f.engine.approve_request(OWNER, &id, OWNER).unwrap_err();
+    assert_plugin_grant_absent(denial, AGENT, UPDATE);
+    assert_eq!(f.sent(), 0);
+}
+
+#[test]
+fn plugin_ask_first_write_sends_nothing_after_partial_module_replacement() {
+    let f = Fixture::new();
+    let id = f.park_write();
+    f.revoke_module_grant();
+    // The replacement covers the approved action but not the other served
+    // action. Per-action grant checks alone would allow the write.
+    f.store()
+        .insert_grant(&GrantInput {
+            grant_id: "replacement".into(),
+            principal: OWNER.into(),
+            connection_id: CONNECTION.into(),
+            grantee_principal: CALLER.into(),
+            risk_ceiling: "write".into(),
+            action_selectors: vec![UPDATE.into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    assert_eq!(f.access(), PluginAccessState::None);
+    let denial = f.engine.approve_request(OWNER, &id, OWNER).unwrap_err();
+    assert_plugin_grant_absent(denial, AGENT, UPDATE);
+    assert_eq!(f.sent(), 0);
+}
+
+#[test]
+fn plugin_awaiting_recovery_refuses_new_and_already_reserved_calls() {
+    let f = Fixture::new();
+    let reservation = f.engine.authorize(request(SEARCH)).unwrap();
+    f.store().sql_for_test(|conn| conn.execute_batch(
+        "CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
+         CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER fail_removal_commit AFTER DELETE ON catalog_plugin_installs
+            BEGIN INSERT INTO test_child VALUES (7); END;",
+    ));
+    let error = f
+        .store()
+        .apply_catalog_plugins("remove", &[], &BTreeSet::new())
+        .unwrap_err();
+    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+    assert_eq!(f.access(), PluginAccessState::None);
+    assert_eq!(
+        f.engine
+            .authorize(request(SEARCH))
+            .unwrap_err()
+            .reason_code(),
+        "plugin_tool_unavailable"
+    );
+    let outcome = f.engine.revalidate_and_dispatch(&reservation);
+    assert!(
+        matches!(outcome.outcome, TransportOutcome::NotSent { ref code, .. }
+        if code == "plugin_tool_unavailable"),
+        "{outcome:?}"
+    );
+    assert_eq!(f.sent(), 0);
+}

@@ -111,6 +111,11 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     }
     if let plexus_core::Denial::GrantRefusal(refusal) = denial {
         response["error"]["detail"] = json!(refusal.detail());
+    } else if let plexus_core::Denial::PluginAgentGrantAbsent(refusal) = denial {
+        response["error"]["detail"] = json!(refusal.detail());
+        response["error"]["message"] = json!(
+            "governance denied the connector operation. Ask for access on this Alfonso's page."
+        );
     }
     // Include the ID of the request waiting for approval in the error response
     // so the caller can identify it without searching a list of requests.

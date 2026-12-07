@@ -7,6 +7,8 @@
 mod dispatch;
 mod gates;
 mod held_approvals;
+#[cfg(test)]
+mod plugin_tests;
 mod reservation;
 
 use reservation::{approval_scope_of, reservation_record};
@@ -684,6 +686,8 @@ pub enum Denial {
         state: Value,
     },
     Connection(ConnectionDenial),
+    PluginToolUnavailable,
+    AgentScopeRequired,
     Catalog(CatalogDenial),
     Resolver(ResolverDenial),
     BotActionRequiresFacade,
@@ -706,6 +710,7 @@ pub enum Denial {
     },
     Grant(GrantDenial),
     GrantRefusal(crate::grant_refusal::GrantRefusal),
+    PluginAgentGrantAbsent(crate::grant_refusal::GrantRefusal),
     Policy(PolicyDenial),
     Severity(Box<SeverityDenial>),
     NeedsDecisionPlane(Box<DecisionPlaneEnvelope>),
@@ -743,7 +748,7 @@ fn grant_denial(
     layer: crate::grant_refusal::Layer,
     reason: GrantDenial,
 ) -> Denial {
-    use crate::grant_refusal::{Cause, GrantRefusal, GrantTarget, Layer};
+    use crate::grant_refusal::Cause;
     let flow = request
         .scope
         .as_ref()
@@ -759,6 +764,15 @@ fn grant_denial(
         GrantDenial::RiskCeiling => Cause::RiskCeiling,
         other => return Denial::Grant(other),
     };
+    Denial::GrantRefusal(layered_grant_refusal(request, layer, cause))
+}
+
+fn layered_grant_refusal(
+    request: &AuthorizationRequest,
+    layer: crate::grant_refusal::Layer,
+    cause: crate::grant_refusal::Cause,
+) -> crate::grant_refusal::GrantRefusal {
+    use crate::grant_refusal::{GrantRefusal, GrantTarget, Layer};
     let grantee = match layer {
         Layer::Module => &request.principal,
         Layer::Agent => request
@@ -771,7 +785,7 @@ fn grant_denial(
     } else {
         request.diagnostic_tool.as_str()
     };
-    Denial::GrantRefusal(GrantRefusal::new(
+    GrantRefusal::new(
         GrantTarget::new(
             layer,
             grantee,
@@ -780,13 +794,15 @@ fn grant_denial(
             &request.action,
         ),
         cause,
-    ))
+    )
 }
 
 impl Denial {
     pub fn reason_code(&self) -> &'static str {
         match self {
             Self::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
+            Self::PluginToolUnavailable => "plugin_tool_unavailable",
+            Self::AgentScopeRequired => "agent_scope_required",
             Self::BotActionRequiresFacade => "bot_action_requires_facade",
             Self::OwnershipProofMissing => "ownership_proof_missing",
             Self::CredentialMaterialForbidden => "credential_material_forbidden",
@@ -816,7 +832,7 @@ impl Denial {
                 CatalogDenial::Disabled => "catalog_action_disabled",
                 CatalogDenial::SchemaMismatch => "catalog_schema_mismatch",
             },
-            Self::GrantRefusal(refusal) => refusal.code(),
+            Self::GrantRefusal(refusal) | Self::PluginAgentGrantAbsent(refusal) => refusal.code(),
             Self::Grant(reason) => match reason {
                 GrantDenial::Missing => "grant_missing",
                 GrantDenial::Expired => "grant_expired",
@@ -887,6 +903,7 @@ impl Denial {
             | Self::FederatedLivenessUnavailable
             | Self::Resolver(ResolverDenial::StoreFailure)
             | Self::ConnectorHomeNotHeld { .. }
+            | Self::PluginToolUnavailable
             | Self::Credential(CredentialDenial::Transient(_))
             | Self::Credential(CredentialDenial::StoreUnavailable)
             | Self::Connection(ConnectionDenial::Unhealthy) => true,
@@ -1293,12 +1310,13 @@ pub fn facade_not_sent(code: &str) -> Option<&'static str> {
 /// Explicitly match every inner denial variant so new variants require a
 /// deliberate facade refusal mapping.
 pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
-    if let Denial::GrantRefusal(refusal) = denial {
-        return refusal.code().into();
-    }
     let name = match denial {
-        Denial::GrantRefusal(_) => unreachable!(),
+        Denial::GrantRefusal(refusal) | Denial::PluginAgentGrantAbsent(refusal) => {
+            return refusal.code().into()
+        }
         Denial::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
+        Denial::PluginToolUnavailable => "plugin_tool_unavailable",
+        Denial::AgentScopeRequired => "agent_scope_required",
         Denial::ConsentUnavailable { .. } => "consent_unavailable",
         Denial::AccessPending { .. } => "access_pending",
         Denial::ConsentRefused { code, .. } => code,
@@ -1987,7 +2005,7 @@ where
         run_deadline_ms: Option<u64>,
         github_leg: Option<GithubBotLeg<'_>>,
     ) -> DispatchOutcome {
-        if let Some(outcome) = self.check_dispatch_home(reservation, false) {
+        if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
             return outcome;
         }
         // Decision-authorized path: recompute grant_hash over args about to dispatch.
@@ -2081,7 +2099,7 @@ where
             // computer allowed to act on vendors) may send. Vault or Gmail
             // preparation can outlast that hold, so check again before the
             // claim consumes the approval.
-            if let Some(outcome) = self.check_dispatch_home(reservation, false) {
+            if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
                 return outcome;
             }
             match self.store.claim_reservation(
@@ -2337,7 +2355,8 @@ where
         // the write receipt, without consuming an approval. If this machine
         // lost the connector-home role meanwhile, clear that mark and send
         // nothing.
-        if let Some(outcome) = self.check_dispatch_home(reservation, reservation.receipt.is_some())
+        if let Some(outcome) =
+            self.check_dispatch_fences(reservation, reservation.receipt.is_some())
         {
             return outcome;
         }
@@ -3153,13 +3172,16 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::BotActionRequiresFacade => "catalog",
         Denial::OwnershipProofMissing => "facade",
         Denial::CredentialMaterialForbidden => "credential",
-        Denial::Connection(_) => "connection",
+        Denial::Connection(_) | Denial::PluginToolUnavailable => "connection",
         // An undeclared argument is judged against the schema pinned on the
         // catalog row, so it is audited as a catalog gate refusal.
         Denial::Catalog(_) | Denial::ArgumentUndeclared { .. } => "catalog",
         Denial::RecipientArgumentInvalid { .. } => "recipients",
         Denial::ApprovalPreviewTooLong { .. } => "policy",
-        Denial::Grant(_) | Denial::GrantRefusal(_) => "grant",
+        Denial::Grant(_)
+        | Denial::GrantRefusal(_)
+        | Denial::PluginAgentGrantAbsent(_)
+        | Denial::AgentScopeRequired => "grant",
         Denial::Policy(_)
         | Denial::ActionRequestCreated { .. }
         | Denial::AccessPending { .. }

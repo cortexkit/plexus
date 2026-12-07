@@ -7,6 +7,34 @@ where
     C: CredentialSource + ?Sized,
     T: Transport + ?Sized,
 {
+    fn check_plugin_pair(&self, request: &AuthorizationRequest) -> Result<(), Denial> {
+        use crate::grant_refusal::{Cause, Layer};
+        use crate::storage::catalog_plugins::PluginAccessState;
+
+        let awaiting_recovery = || {
+            self.store
+                .catalog_plugin_awaiting_recovery(&request.connection_id)
+        };
+        if awaiting_recovery() {
+            return Err(Denial::PluginToolUnavailable);
+        }
+        let agent_id = request.acting_agent();
+        let access = self
+            .store
+            .catalog_plugin_call_access(&request.connection_id, agent_id);
+        if awaiting_recovery() {
+            return Err(Denial::PluginToolUnavailable);
+        }
+        match access.map_err(|_| Denial::StoreFailure)? {
+            None => Ok(()),
+            Some(_) if agent_id.is_none() => Err(Denial::AgentScopeRequired),
+            Some(PluginAccessState::None) => Err(Denial::PluginAgentGrantAbsent(
+                layered_grant_refusal(request, Layer::Agent, Cause::Missing),
+            )),
+            Some(PluginAccessState::Granted) => Ok(()),
+        }
+    }
+
     /// Pure grant and policy evaluation shared by dispatch and restoration checks.
     pub(super) fn evaluate_authority(
         &self,
@@ -185,7 +213,7 @@ where
             }
         }
         let args_snapshot_hash = args_hash.clone();
-        let connection = match if request.federated_caller.is_some() {
+        let connection = if request.federated_caller.is_some() {
             self.store.connection("direct", &request.connection_id)
         } else if let Some(owner) = &request.poll_connection_owner {
             self.store.connection(owner, &request.connection_id)
@@ -195,9 +223,29 @@ where
         } else {
             self.store
                 .connection(&request.principal, &request.connection_id)
-        } {
-            Ok(Some(connection)) => connection,
-            Ok(None) => {
+        }
+        .map_err(|_| Denial::StoreFailure)?;
+        // Invoke lookup hides shared connections with no module grant. An
+        // installed plugin must still report the missing pair in that case.
+        if connection
+            .as_ref()
+            .is_none_or(|row| row.principal == crate::storage::catalog_plugins::OWNER)
+        {
+            if let Err(denial) = self.check_plugin_pair(&request) {
+                self.audit_denial(
+                    &request,
+                    &args_hash,
+                    connection.as_ref(),
+                    None,
+                    None,
+                    &denial,
+                );
+                return Err(denial);
+            }
+        }
+        let connection = match connection {
+            Some(connection) => connection,
+            None => {
                 let denial = if request.federated_caller.is_none()
                     && request
                         .scope
@@ -219,7 +267,6 @@ where
                 self.audit_denial(&request, &args_hash, None, None, None, &denial);
                 return Err(denial);
             }
-            Err(_) => return Err(Denial::StoreFailure),
         };
         let mut refusal = connection_denial(&connection);
         if refusal.is_none()
