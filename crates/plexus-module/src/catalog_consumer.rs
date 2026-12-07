@@ -1,5 +1,6 @@
 //! Read-only review of signed plugin packages for Entorhinal's install card.
 
+pub(super) mod activation;
 mod blobs;
 mod body;
 
@@ -8,7 +9,7 @@ use crate::{
     replies::{blocking_section, send_tool_response, tool_error},
     ModuleError, ModuleState,
 };
-use plexus_core::manifest::{AppManifest, AuthMode, Risk, TransportKind};
+use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk, TransportKind};
 use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,8 +70,8 @@ async fn run(
     connection_file: Option<&Path>,
 ) -> Value {
     let peer = blobs::Entorhinal::new(connection_file);
-    dispatch(method, params, &peer, |key| {
-        blocking_section(|| key_is_loaded(store, key))
+    dispatch(method, params, &peer, |package, key| {
+        blocking_section(|| key_is_loaded(store, package, key))
     })
     .await
 }
@@ -115,7 +116,7 @@ async fn dispatch(
     method: &str,
     params: &Value,
     peer: &impl blobs::CatalogPeer,
-    key_is_taken: impl Fn(&str) -> Result<bool, Refusal> + Sync,
+    key_is_taken: impl Fn(&str, &str) -> Result<bool, Refusal> + Sync,
 ) -> Value {
     if method == PREFETCH {
         return json!({"result": {"ready": true}});
@@ -135,15 +136,18 @@ async fn check_packages(
     packages: &[Package],
     deadline: tokio::time::Instant,
     peer: &impl blobs::CatalogPeer,
-    key_is_taken: &(impl Fn(&str) -> Result<bool, Refusal> + Sync),
+    key_is_taken: &(impl Fn(&str, &str) -> Result<bool, Refusal> + Sync),
 ) -> Value {
     let mut sections = Vec::new();
     let mut refusals = Vec::new();
     for package in packages.iter().filter(|package| package.kind == "plugin") {
         let result = if tokio::time::Instant::now() < deadline {
-            tokio::time::timeout_at(deadline, check_package(package, peer, key_is_taken))
-                .await
-                .ok()
+            tokio::time::timeout_at(
+                deadline,
+                check_package(package, peer, |key| key_is_taken(&package.name, key)),
+            )
+            .await
+            .ok()
         } else {
             None
         };
@@ -164,30 +168,45 @@ async fn check_packages(
     }
 }
 
-fn key_is_loaded(store: &PlexusStore, key: &str) -> Result<bool, Refusal> {
-    Ok(store
-        .list_manifest_summaries("system")
-        .map_err(|_| {
-            Refusal::new(
-                "connector_catalog_unavailable",
-                "could not read the loaded connector keys",
-            )
-        })?
-        .iter()
-        .any(|manifest| manifest.key == key))
+fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, Refusal> {
+    store.catalog_plugin_key_taken(package, key).map_err(|_| {
+        Refusal::new(
+            "connector_catalog_unavailable",
+            "could not read the loaded connector keys",
+        )
+    })
 }
 
 async fn check_package(
     package: &Package,
     peer: &impl blobs::CatalogPeer,
-    key_is_taken: &(impl Fn(&str) -> Result<bool, Refusal> + Sync),
+    key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
 ) -> Result<String, Refusal> {
+    match review_package(package, peer, key_is_taken, None).await? {
+        Some(connector) => Ok(connector.card),
+        None => Ok("Adds no service connection.".into()),
+    }
+}
+
+struct ReviewedConnector {
+    manifest: IngestedManifest,
+    key_provider: Option<String>,
+    card: String,
+}
+
+async fn review_package(
+    package: &Package,
+    peer: &impl blobs::CatalogPeer,
+    key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
+    version: Option<&str>,
+) -> Result<Option<ReviewedConnector>, Refusal> {
     let bytes = blobs::manifest(package, peer).await?;
     let manifest: Value = serde_json::from_slice(&bytes)
         .map_err(|error| Refusal::new("manifest_invalid", format!("ck.json: {error}")))?;
     if manifest["name"].as_str() != Some(&package.name)
         || manifest["kind"] != "plugin"
         || manifest["schema"] != "ck-package/v1"
+        || version.is_some_and(|version| manifest["version"].as_str() != Some(version))
     {
         return Err(Refusal::new(
             "manifest_invalid",
@@ -195,7 +214,7 @@ async fn check_package(
         ));
     }
     let Some(connector) = body::parse(&manifest)? else {
-        return Ok("Adds no service connection.".into());
+        return Ok(None);
     };
     let (manifest_bytes, guide_bytes) = blobs::connector_files(package, &connector, peer).await?;
     std::str::from_utf8(&guide_bytes).map_err(|_| {
@@ -204,7 +223,16 @@ async fn check_package(
             "body.capability.guide: expected UTF-8 text",
         )
     })?;
-    review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)
+    let ingested = review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)?;
+    let (reads, writes) = action_counts(&ingested.manifest);
+    // The card checks that the reviewed sign-in and transport are supported;
+    // activation must not accept a package that check would refuse.
+    let card = render_card(&ingested.manifest, reads, writes)?;
+    Ok(Some(ReviewedConnector {
+        manifest: ingested,
+        key_provider: connector.key_provider.map(str::to_owned),
+        card,
+    }))
 }
 
 fn connector_key(name: &str) -> Option<String> {
@@ -224,12 +252,12 @@ fn review_connector(
     connector: &body::Connector<'_>,
     bytes: &[u8],
     key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal>,
-) -> Result<String, Refusal> {
+) -> Result<IngestedManifest, Refusal> {
     let source = std::str::from_utf8(bytes)
         .map_err(|_| Refusal::new("connector_manifest_invalid", "manifest is not UTF-8"))?;
-    let manifest = parse_catalog_manifest(source)
-        .map_err(|error| Refusal::new("connector_manifest_invalid", error.to_string()))?
-        .manifest;
+    let ingested = parse_catalog_manifest(source)
+        .map_err(|error| Refusal::new("connector_manifest_invalid", error.to_string()))?;
+    let manifest = &ingested.manifest;
     let expected_key = connector_key(package_name)
         .ok_or_else(|| Refusal::new("manifest_invalid", "name must be a canonical plugin name"))?;
     if key_is_taken(&manifest.key)? {
@@ -255,19 +283,23 @@ fn review_connector(
             "package and connector sign-in differ",
         ));
     }
-    let reads = manifest
-        .actions_baseline
-        .iter()
-        .filter(|action| action.risk == Risk::Read)
-        .count();
-    let writes = manifest.actions_baseline.len() - reads;
+    let (reads, writes) = action_counts(manifest);
     if connector.reads != reads as u64 || connector.writes != writes as u64 {
         return Err(Refusal::new(
             "connector_action_counts_mismatch",
             format!("manifest declares {reads} reads and {writes} changes"),
         ));
     }
-    render_card(&manifest, reads, writes)
+    Ok(ingested)
+}
+
+fn action_counts(manifest: &AppManifest) -> (usize, usize) {
+    let reads = manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| action.risk == Risk::Read)
+        .count();
+    (reads, manifest.actions_baseline.len() - reads)
 }
 
 fn render_card(manifest: &AppManifest, reads: usize, writes: usize) -> Result<String, Refusal> {

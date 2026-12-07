@@ -296,6 +296,9 @@ fn spawn_with_reconnect_delay(
                             let Some(event) = event else { break };
                             if unknown_method(&event) { reconcile.unsupported(); break; }
                             if event["kind"] != "changed" { break; }
+                            // Both consumers use the same vault watch. Plugins
+                            // re-list their own scoped view even off connector-home.
+                            state.runtime.catalog_plugin_wakes.vault.notify_one();
                             blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), plexus_core::storage::now_ms(), true));
                         }
                         _ = tick.tick() => {

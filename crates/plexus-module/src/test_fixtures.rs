@@ -128,3 +128,5 @@ pub(crate) fn open_file_store(path: &Path) -> PlexusStore {
     plexus_core::PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(location))
         .expect("open the test store file")
 }
+#[cfg(test)]
+pub(crate) mod entorhinal_wire;

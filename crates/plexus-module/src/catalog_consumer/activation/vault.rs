@@ -1,0 +1,192 @@
+use super::{unregister, ModuleState};
+use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
+use plexus_core::diag;
+use plexus_core::manifest::AuthMode;
+use plexus_core::storage::catalog_plugins::Install;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+const CATEGORY: &str = "connector";
+const INVALID_LIST: &str = "scoped vault credential listing is incomplete; no bindings changed";
+
+#[derive(Default)]
+pub(super) struct Reconcile {
+    last_error: Option<&'static str>,
+    ambiguous: BTreeSet<String>,
+}
+
+impl Reconcile {
+    pub(super) fn apply(&mut self, state: &ModuleState) {
+        let error = self
+            .reconcile(state, state.runtime.vault_peer.as_deref())
+            .err();
+        if error != self.last_error {
+            if let Some(error) = error {
+                diag!(warn catalog: "plugin credential reconciliation deferred: {error}");
+            }
+            self.last_error = error;
+        }
+    }
+
+    pub(super) fn reconcile(
+        &mut self,
+        state: &ModuleState,
+        peer: Option<&dyn CkcredRoutePeer>,
+    ) -> Result<(), &'static str> {
+        let store = state.store();
+        let mut plugins = Vec::new();
+        for install in store
+            .catalog_plugin_installs()
+            .map_err(|_| "could not read installs")?
+        {
+            let manifest = store
+                .cached_manifest(&install.key)
+                .map_err(|_| "could not read plugin manifest")?;
+            let target = match manifest.auth.mode {
+                AuthMode::None => continue,
+                AuthMode::Oauth => manifest
+                    .auth
+                    .oauth
+                    .as_ref()
+                    .map(|auth| ("oauth", auth.profile_id.clone())),
+                AuthMode::ApiKey => install
+                    .key_provider
+                    .clone()
+                    .map(|provider| ("apikey", provider)),
+                _ => None,
+            };
+            let Some((kind, provider)) = target else {
+                return Err("plugin has no reviewed vault provider");
+            };
+            plugins.push((install, kind, provider));
+        }
+        if plugins.is_empty() {
+            self.ambiguous.clear();
+            return Ok(());
+        }
+        let reply = peer
+            .ok_or("scoped vault route is unavailable")?
+            .call("credential.list_scoped", json!({}))
+            .map_err(|_| "scoped vault list is unavailable")?;
+        let granted = connector_grant(&reply)?;
+        let keys = if granted {
+            active_credentials(&reply)?
+        } else {
+            // A complete reply confirms the grant is missing. Stop using live
+            // bindings, but keep the remembered ids for when access returns.
+            ActiveCredentials::new()
+        };
+        let mut ambiguous = BTreeSet::new();
+        for (install, kind, provider) in plugins {
+            let ids = keys.get(&(kind, provider.as_str()));
+            let default = format!("{kind}:{provider}");
+            let selection = select(&install, ids, &default);
+            let id = match selection {
+                Ok(id) => id,
+                Err(()) => {
+                    if !self.ambiguous.contains(&install.package) {
+                        diag!(warn catalog: "plugin {:?} has multiple active vault records and no default; choose a record before it can connect", install.package);
+                    }
+                    ambiguous.insert(install.package.clone());
+                    None
+                }
+            };
+            if store
+                .set_catalog_plugin_credential(&install, id)
+                .map_err(|_| "could not update plugin credential")?
+            {
+                unregister(state, &install.connection_id);
+            }
+        }
+        self.ambiguous = ambiguous;
+        if granted {
+            Ok(())
+        } else {
+            Err("scoped vault requires a connector category grant with list and read")
+        }
+    }
+}
+
+type ActiveCredentials<'a> = BTreeMap<(&'a str, &'a str), BTreeSet<&'a str>>;
+
+fn connector_grant(reply: &Value) -> Result<bool, &'static str> {
+    let grants = reply
+        .pointer("/result/grant_tuples")
+        .and_then(Value::as_array)
+        .ok_or(INVALID_LIST)?;
+    Ok(["list", "read"].into_iter().all(|operation| {
+        grants.iter().any(|grant| {
+            grant["operation"] == operation
+                && grant["selector_kind"] == "category"
+                && grant["selector"] == CATEGORY
+        })
+    }))
+}
+
+fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static str> {
+    let rows = reply
+        .pointer("/result/credentials")
+        .and_then(Value::as_array)
+        .ok_or(INVALID_LIST)?;
+    let mut keys = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let categories = row["categories"].as_array().ok_or(INVALID_LIST)?;
+        if !categories.iter().any(|category| category == CATEGORY) {
+            continue;
+        }
+        // A missing provider field means an older response format. Null means
+        // the vault has no provider for this row. Never guess one from the id.
+        let provider = row.get("provider").ok_or(INVALID_LIST)?;
+        if provider.is_null() {
+            continue;
+        }
+        let provider = provider
+            .as_str()
+            .filter(|provider| !provider.is_empty())
+            .ok_or(INVALID_LIST)?;
+        let kind = row["type"].as_str().ok_or(INVALID_LIST)?;
+        if !matches!(kind, "oauth" | "apikey") {
+            continue;
+        }
+        let id = row["id"].as_str().ok_or(INVALID_LIST)?;
+        if !valid_credential_id(id) {
+            continue;
+        }
+        let valid_incarnation = row["incarnation"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty());
+        let valid_version = row["record_version"]
+            .as_u64()
+            .is_some_and(|value| value > 0 && value <= i64::MAX as u64);
+        if !valid_incarnation || !valid_version || !seen.insert(id) {
+            return Err(INVALID_LIST);
+        }
+        match row["state"].as_str() {
+            Some("active") => {
+                keys.entry((kind, provider)).or_default().insert(id);
+            }
+            Some("needs_reauth" | "retired") => {}
+            _ => return Err(INVALID_LIST),
+        }
+    }
+    Ok(keys)
+}
+
+fn select<'a>(
+    install: &'a Install,
+    ids: Option<&BTreeSet<&'a str>>,
+    default: &str,
+) -> Result<Option<&'a str>, ()> {
+    let Some(ids) = ids else { return Ok(None) };
+    if let Some(id) = install.credential_id.as_deref() {
+        return Ok(ids.get(id).copied());
+    }
+    if let Some(id) = ids.get(default) {
+        return Ok(Some(id));
+    }
+    if ids.len() == 1 {
+        return Ok(ids.first().copied());
+    }
+    Err(())
+}

@@ -26,6 +26,7 @@ pub struct TableSummary {
 const TABLES: &[&str] = &[
     "app_manifests",
     "connections",
+    "catalog_plugin_installs",
     "connection_labels",
     "recipient_allowlist",
     "grants",
@@ -480,6 +481,7 @@ fn text<'a>(row: &'a Record, key: &str) -> Result<&'a str> {
 fn identity(table: &str, row: &Record) -> String {
     let keys = match table {
         "app_manifests" => vec!["principal", "key"],
+        "catalog_plugin_installs" => vec!["package"],
         "catalog_actions" => vec!["principal", "connection_id", "name"],
         "connections" => vec!["principal", "connection_id"],
         "gmail_accounts" => vec!["principal", "connection_id"],
@@ -635,6 +637,20 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
         // These rows deliberately outlive a deleted connection: a missing
         // connection is how the person's revoke is remembered. They grant
         // nothing themselves, so a dangling connection id is carried as is.
+    } else if table == "catalog_plugin_installs" {
+        // Keep the installed pin even if the operator deleted its connection.
+        // Replaying the same pin must not recreate a deleted connection.
+        let owns_manifest: bool = new
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_manifests
+                  WHERE principal=?1 AND key=?2 AND plugin_package=?3)",
+                params![CATALOG_PRINCIPAL, text(row, "key")?, text(row, "package")?],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !owns_manifest {
+            return Err("missing plugin manifest".into());
+        }
     } else if row.contains_key("connection_id") {
         let exists: bool = new
             .query_row(

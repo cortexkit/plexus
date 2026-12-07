@@ -1,5 +1,6 @@
 use super::*;
 use crate::connector_home::RolePeer;
+use crate::test_fixtures::entorhinal_wire::{accept_route, recv, send, EPOCH, LIMIT};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::rest_api::RestConfig;
 use plexus_core::test_scratch::Scratch;
@@ -7,18 +8,16 @@ use plexus_core::{
     McpRemoteTransport, RestTransport, TransmissionState, Transport, TransportRequest,
 };
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use subc_protocol::{Flags, Frame, FrameType};
+use subc_protocol::{Frame, FrameType};
 use subc_transport::{
-    authenticate_server, connection_file, generate_daemon_id, generate_key, read_frame,
-    write_frame, ConnectionInfo, Endpoint, SCHEMA_VERSION,
+    connection_file, generate_daemon_id, generate_key, read_frame, ConnectionInfo, Endpoint,
+    SCHEMA_VERSION,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
-const LIMIT: Duration = Duration::from_secs(5);
 const CHANNEL: u16 = 33;
-const EPOCH: u32 = 7;
 
 fn samples(name: &str) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -53,75 +52,6 @@ struct Rig {
     stream_corr: u64,
     stop: mpsc::Sender<()>,
     task: tokio::task::JoinHandle<()>,
-}
-
-async fn recv(socket: &mut TcpStream) -> Frame {
-    timeout(LIMIT, read_frame(socket))
-        .await
-        .expect("request did not arrive")
-        .unwrap()
-        .expect("route closed before request")
-}
-
-async fn send(
-    socket: &mut TcpStream,
-    kind: FrameType,
-    channel: u16,
-    epoch: u32,
-    corr: u64,
-    body: Vec<u8>,
-) {
-    let frame = Frame::build(kind, Flags(0), channel, epoch, corr, body).unwrap();
-    timeout(LIMIT, write_frame(socket, &frame))
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-async fn accept_route(
-    listener: &TcpListener,
-    connection: &ConnectionInfo,
-    channel: u16,
-) -> TcpStream {
-    let (mut socket, _) = timeout(LIMIT, listener.accept()).await.unwrap().unwrap();
-    authenticate_server(
-        &mut socket,
-        &connection.key,
-        &connection.daemon_id,
-        &connection.daemon_ver,
-        LIMIT,
-    )
-    .await
-    .unwrap();
-
-    let describe = recv(&mut socket).await;
-    assert_eq!(describe.body, br#"{"op":"server.describe"}"#);
-    send(
-        &mut socket, FrameType::Response, 0, 0, describe.header.corr,
-        br#"{"op":"server.describe","protocol_ver":1,"subc_ops":[],"capabilities":[],"connected_clients":1}"#.to_vec(),
-    ).await;
-    let open = recv(&mut socket).await;
-    assert_eq!(open.header.channel, 0);
-    let request: Value = serde_json::from_slice(&open.body).unwrap();
-    assert_eq!(request["op"], "route.open");
-    assert_eq!(
-        request["target"],
-        serde_json::to_value(RouteTarget::ManagementSurface {
-            module_id: "entorhinal".into()
-        })
-        .unwrap()
-    );
-    let body = json!({"op":"route.open","route_channel":channel,"route_epoch":EPOCH,"request_window":3,"watch_window":1});
-    send(
-        &mut socket,
-        FrameType::Response,
-        0,
-        0,
-        open.header.corr,
-        serde_json::to_vec(&body).unwrap(),
-    )
-    .await;
-    socket
 }
 
 async fn accept_watch(listener: &TcpListener, connection: &ConnectionInfo) -> (TcpStream, u64) {

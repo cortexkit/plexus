@@ -319,6 +319,49 @@ VALUES ('direct','tavily','apikey:tavily','00000000000000000000000000000001',2,'
     assert_eq!(scalar::<i64>(&new, "SELECT appended_at_ms FROM web_search_auto_connections WHERE provider='brave' AND revoked_at_ms IS NULL"), 3000);
 }
 
+#[test]
+fn plugin_install_and_retired_manifest_origin_survive_store_cutover() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source.with_conn_fenced(|conn| conn.execute_batch(r#"
+INSERT INTO app_manifests (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms, status, plugin_package)
+SELECT 'system', 'ck__active', schema_version, content_hash, manifest_json, 10, 'active', '@ck/plugin-active'
+  FROM app_manifests LIMIT 1;
+INSERT INTO app_manifests (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms, status, plugin_package)
+SELECT 'system', 'ck__retired', schema_version, content_hash, manifest_json, 20, 'retired', '@ck/plugin-retired'
+  FROM app_manifests LIMIT 1;
+INSERT INTO connections (principal, connection_id, app_key, status, resource_filters, created_at_ms, updated_at_ms)
+VALUES ('direct','plugin-ck__active','ck__active','auth_required','{}',1,1);
+INSERT INTO catalog_plugin_installs (package, version, manifest_sha256, archive_sha256, key, connection_id, generation_id, key_provider, credential_id)
+VALUES ('@ck/plugin-active','2.1.0','manifest-digest','archive-digest','ck__active','plugin-ck__active','generation-two','active','apikey:active:work');
+"#)).unwrap();
+    drop(source);
+    let report = f.import();
+    let row = report
+        .iter()
+        .find(|row| row.table == "catalog_plugin_installs")
+        .unwrap();
+    assert_eq!((row.read, row.carried, row.scrubbed), (1, 1, 0));
+    let new = f.destination();
+    assert_eq!(scalar::<String>(&new, "SELECT version||'/'||manifest_sha256||'/'||archive_sha256||'/'||key||'/'||connection_id||'/'||generation_id||'/'||key_provider||'/'||credential_id FROM catalog_plugin_installs WHERE package='@ck/plugin-active'"),
+        "2.1.0/manifest-digest/archive-digest/ck__active/plugin-ck__active/generation-two/active/apikey:active:work");
+    assert_eq!(
+        scalar::<String>(
+            &new,
+            "SELECT plugin_package FROM app_manifests WHERE key='ck__active'"
+        ),
+        "@ck/plugin-active"
+    );
+    assert_eq!(
+        scalar::<String>(
+            &new,
+            "SELECT plugin_package FROM app_manifests WHERE key='ck__retired' AND status='retired'"
+        ),
+        "@ck/plugin-retired"
+    );
+}
+
 /// Paired computers' permissions and the card refs already acted on are
 /// authority. If a cutover dropped the processed refs, an old answer could mint
 /// a revoked permission again on the new store.
@@ -769,6 +812,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "sent_text"
             | "sent_text_settings"
             | "web_search_auto_connections"
+            | "catalog_plugin_installs"
             | "federated_rows"
             | "federated_card_records"
             | "federated_processed_cards"

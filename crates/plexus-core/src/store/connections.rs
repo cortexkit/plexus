@@ -619,20 +619,16 @@ impl PlexusStore {
     /// same statement, so a concurrent revoke cannot land between the read and
     /// the write.
     ///
-    /// This is the only status inverse, and the absence of the others is a
-    /// decision. `revoked` has no inverse because recovery must be a NEW
+    /// `revoked` has no inverse because recovery must be a NEW
     /// CEREMONY: a fresh binding ticket and a fresh connection, which is how a
     /// permanent authority ceiling is supposed to arrive. That is perfectly
     /// implementable and refused on purpose, so argue with it rather than
     /// assuming it is impossible. `pending` is completed by `connect`, so its
     /// inverse exists under a different name.
     ///
-    /// The schema's status CHECK also admits `auth_required` and `disabled`,
-    /// but no production path writes either and neither has a recovery: they
-    /// are retired states. They stay in the constraint because narrowing it
-    /// would need a table-rebuilding migration, and leaving the schema as it
-    /// is keeps a rollback to an older binary safe. Readers treat them as not
-    /// routable.
+    /// The plugin install reconciler handles `auth_required` only for the
+    /// connections it owns and only with a verified vault listing. Ordinary
+    /// health recovery never changes that status or `disabled`.
     pub fn clear_connection_degraded(
         &self,
         principal: &str,
@@ -760,94 +756,105 @@ impl PlexusStore {
     ) -> Result<DeleteConnectionOutcome, StoreError> {
         let now = now_ms();
         self.inner.with_conn_fenced(|conn| {
-            let row: Option<(String, String)> = conn
-                .query_row(
-                    "SELECT app_key, status FROM connections
+            self.delete_connection_on_conn(conn, principal, connection_id, apply, now)
+        })
+    }
+
+    pub(super) fn delete_connection_on_conn(
+        &self,
+        conn: &rusqlite::Connection,
+        principal: &str,
+        connection_id: &str,
+        apply: bool,
+        now: i64,
+    ) -> rusqlite::Result<DeleteConnectionOutcome> {
+        let row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT app_key, status FROM connections
                      WHERE principal = ?1 AND connection_id = ?2",
-                    (principal, connection_id),
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((app_key, status)) = row else {
-                return Ok(DeleteConnectionOutcome::NotFound);
-            };
-            let backs_handle: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM github_app_handle
-                     WHERE connection_principal = ?1 AND connection_id = ?2)",
                 (principal, connection_id),
-                |row| row.get(0),
-            )?;
-            if backs_handle || connection_id.starts_with(GITHUB_HANDLE_CONNECTION_PREFIX) {
-                return Ok(DeleteConnectionOutcome::HandleConnection);
-            }
-            let live_grants: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM grants
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((app_key, status)) = row else {
+            return Ok(DeleteConnectionOutcome::NotFound);
+        };
+        let backs_handle: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM github_app_handle
+                     WHERE connection_principal = ?1 AND connection_id = ?2)",
+            (principal, connection_id),
+            |row| row.get(0),
+        )?;
+        if backs_handle || connection_id.starts_with(GITHUB_HANDLE_CONNECTION_PREFIX) {
+            return Ok(DeleteConnectionOutcome::HandleConnection);
+        }
+        let live_grants: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM grants
                  WHERE principal = ?1 AND connection_id = ?2
                    AND (expires_at IS NULL OR expires_at > ?3)",
-                (principal, connection_id, now),
-                |row| row.get(0),
-            )?;
-            if live_grants > 0 {
-                return Ok(DeleteConnectionOutcome::HasLiveGrants { count: live_grants });
-            }
-            if apply {
-                self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
-                event_outbox::count_dropped(
-                    conn,
-                    "principal = ?1 AND connection_id = ?2",
-                    (principal, connection_id),
-                    "dropped_on_delete",
-                )?;
-            }
-            let mut rows = Vec::with_capacity(CONNECTION_KEYED_TABLES.len());
-            for (table, keyed_by) in CONNECTION_KEYED_TABLES {
-                let count: i64 = if apply {
-                    conn.execute(
-                        &format!("DELETE FROM {table} WHERE {keyed_by}"),
-                        (principal, connection_id),
-                    )? as i64
-                } else {
-                    conn.query_row(
-                        &format!("SELECT COUNT(*) FROM {table} WHERE {keyed_by}"),
-                        (principal, connection_id),
-                        |row| row.get(0),
-                    )?
-                };
-                rows.push((*table, count));
-            }
-            if !apply {
-                return Ok(DeleteConnectionOutcome::WouldDelete {
-                    app_key,
-                    status,
-                    rows,
-                });
-            }
-            conn.execute(
-                "DELETE FROM connections WHERE principal = ?1 AND connection_id = ?2",
+            (principal, connection_id, now),
+            |row| row.get(0),
+        )?;
+        if live_grants > 0 {
+            return Ok(DeleteConnectionOutcome::HasLiveGrants { count: live_grants });
+        }
+        if apply {
+            self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
+            event_outbox::count_dropped(
+                conn,
+                "principal = ?1 AND connection_id = ?2",
                 (principal, connection_id),
+                "dropped_on_delete",
             )?;
-            // Row counts and the prior status are not secrets, and they are
-            // what a later reader of the trail needs to know what went.
-            let summary = format!(
-                "deleted connection (status {status}); rows: {}",
-                rows.iter()
-                    .map(|(table, count)| format!("{table}={count}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            conn.execute(
-                "INSERT INTO audit_journal (ts, principal, actor, acting_principal, connection_id,
+        }
+        let mut rows = Vec::with_capacity(CONNECTION_KEYED_TABLES.len());
+        for (table, keyed_by) in CONNECTION_KEYED_TABLES {
+            let count: i64 = if apply {
+                conn.execute(
+                    &format!("DELETE FROM {table} WHERE {keyed_by}"),
+                    (principal, connection_id),
+                )? as i64
+            } else {
+                conn.query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE {keyed_by}"),
+                    (principal, connection_id),
+                    |row| row.get(0),
+                )?
+            };
+            rows.push((*table, count));
+        }
+        if !apply {
+            return Ok(DeleteConnectionOutcome::WouldDelete {
+                app_key,
+                status,
+                rows,
+            });
+        }
+        conn.execute(
+            "DELETE FROM connections WHERE principal = ?1 AND connection_id = ?2",
+            (principal, connection_id),
+        )?;
+        // Row counts and the prior status are not secrets, and they are
+        // what a later reader of the trail needs to know what went.
+        let summary = format!(
+            "deleted connection (status {status}); rows: {}",
+            rows.iter()
+                .map(|(table, count)| format!("{table}={count}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        conn.execute(
+            "INSERT INTO audit_journal (ts, principal, actor, acting_principal, connection_id,
                      app_key, action, risk, decision, reason_code, gate, args_redaction_summary,
                      outcome)
                  VALUES (?1, ?2, 'operator', ?2, ?3, ?4, 'delete_connection', 'read', 'allow',
                      'ceremony_delete_connection', 'operator_ceremony', ?5, 'applied')",
-                rusqlite::params![now, principal, connection_id, app_key, summary],
-            )?;
-            Ok(DeleteConnectionOutcome::Deleted {
-                app_key,
-                status,
-                rows,
-            })
+            rusqlite::params![now, principal, connection_id, app_key, summary],
+        )?;
+        Ok(DeleteConnectionOutcome::Deleted {
+            app_key,
+            status,
+            rows,
         })
     }
 

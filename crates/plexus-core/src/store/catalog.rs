@@ -219,12 +219,62 @@ pub(crate) fn seed_catalog_actions_from_manifest_on_conn(
     mode: SeedMode,
     only: Option<&[String]>,
 ) -> rusqlite::Result<usize> {
-    let source: Option<String> = conn.query_row(
-        "SELECT manifest_json FROM app_manifests WHERE principal=?1 AND key=?2 AND status='active'",
-        (CATALOG_PRINCIPAL, app_key), |row| row.get(0),
-    ).optional()?;
-    let Some(source) = source else { return Ok(0) };
+    seed_catalog_actions(conn, principal, connection_id, app_key, mode, only, None)
+}
+
+pub(super) fn seed_catalog_plugin_from_manifest_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+    app_key: &str,
+    previous_manifest: Option<&Value>,
+) -> rusqlite::Result<usize> {
+    seed_catalog_actions(
+        conn,
+        principal,
+        connection_id,
+        app_key,
+        SeedMode::AddMissing,
+        None,
+        previous_manifest,
+    )
+}
+
+fn declared_input_schema(action: &Value) -> Option<&Value> {
+    action
+        .pointer("/http/args_schema")
+        .or_else(|| action.get("input_schema"))
+}
+
+fn seed_catalog_actions(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+    app_key: &str,
+    mode: SeedMode,
+    only: Option<&[String]>,
+    previous_manifest: Option<&Value>,
+) -> rusqlite::Result<usize> {
+    let source: Option<String> = conn
+        .query_row(
+            "SELECT manifest_json FROM app_manifests
+         WHERE principal=?1 AND key=?2 AND status='active'",
+            (CATALOG_PRINCIPAL, app_key),
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(source) = source else {
+        return Ok(0);
+    };
     let manifest: Value = parse_json_column(&source)?;
+    let previous_schemas = previous_manifest.map(|manifest| {
+        manifest["actions_baseline"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|action| Some((action["name"].as_str()?, declared_input_schema(action)?)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    });
     let tier = manifest.get("tier").and_then(Value::as_str).unwrap_or("S4");
     let declared_ask_first: Vec<Risk> = manifest
         .get("defaults")
@@ -273,6 +323,7 @@ pub(crate) fn seed_catalog_actions_from_manifest_on_conn(
                 .unwrap_or(false),
             action.get("recipients").is_some(),
         );
+        let mut existing = false;
         if mode == SeedMode::AddMissing {
             let reconciliation = action
                 .get("reconciliation")
@@ -308,14 +359,20 @@ pub(crate) fn seed_catalog_actions_from_manifest_on_conn(
                     (parsed_risk != Risk::Read).then_some("risk_drift"),
                     now_ms(),
                 )?;
-                continue;
+                existing = true;
             }
         }
         // Pin a reviewed http.args_schema or input_schema when declared. An
         // action with neither starts open until discovery supplies its schema.
-        let schema = action
-            .pointer("/http/args_schema")
-            .or_else(|| action.get("input_schema"))
+        let declared_schema = declared_input_schema(action);
+        let revised = declared_schema.is_some()
+            && previous_schemas
+                .as_ref()
+                .is_some_and(|schemas| schemas.get(name).copied() != declared_schema);
+        if existing && !revised {
+            continue;
+        }
+        let schema = declared_schema
             .cloned()
             .unwrap_or_else(placeholder_catalog_schema);
         // A malformed schema hash cannot become a usable catalog action.
@@ -329,7 +386,7 @@ pub(crate) fn seed_catalog_actions_from_manifest_on_conn(
             );
             continue;
         };
-        let input = CatalogActionInput {
+        let mut input = CatalogActionInput {
             connection_id: connection_id.to_string(),
             principal: principal.to_string(),
             name: name.to_string(),
@@ -343,6 +400,27 @@ pub(crate) fn seed_catalog_actions_from_manifest_on_conn(
             quarantine_reason: None,
             reconciliation: action.get("reconciliation").cloned(),
         };
+        if existing {
+            // A signed plugin update can change its declared schema even while
+            // disconnected. Use the same quarantine as discovery for a changed
+            // pin, without reactivating a disabled or quarantined action.
+            let previous: Option<(Option<String>, String)> = conn
+                .query_row(
+                    "SELECT title, schema_json FROM catalog_actions
+                 WHERE principal=?1 AND connection_id=?2 AND name=?3
+                   AND status='active' AND schema_hash<>?4",
+                    rusqlite::params![principal, connection_id, name, input.schema_hash],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((title, schema)) = previous {
+                if parse_json_column::<Value>(&schema)? != placeholder_catalog_schema() {
+                    input.title = title;
+                    refresh_catalog_action_on_conn(conn, input, now_ms())?;
+                }
+            }
+            continue;
+        }
         let schema = serde_json::to_string(&input.schema)
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
         let reconciliation = input
@@ -1179,68 +1257,101 @@ impl PlexusStore {
         principal: &str,
         ingested: &crate::manifest::IngestedManifest,
     ) -> Result<ManifestWriteOutcome, StoreError> {
-        let json = serde_json::to_string(&ingested.json)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        let key = &ingested.manifest.key;
-        let schema_version = ingested.manifest.schema_version;
-        let hash = &ingested.content_hash;
-        let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
-            let previous_row: Option<(String,String)> = conn.query_row(
-                "SELECT content_hash,manifest_json FROM app_manifests WHERE principal=?1 AND key=?2",
-                (principal,key), |row| Ok((row.get(0)?,row.get(1)?)),
+        self.inner
+            .with_conn_fenced(|conn| upsert_manifest_on_conn(conn, principal, ingested, None))
+    }
+}
+
+pub(super) fn upsert_manifest_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    ingested: &crate::manifest::IngestedManifest,
+    plugin_package: Option<&str>,
+) -> rusqlite::Result<ManifestWriteOutcome> {
+    let json = serde_json::to_string(&ingested.json)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+    let key = &ingested.manifest.key;
+    let schema_version = ingested.manifest.schema_version;
+    let hash = &ingested.content_hash;
+    let now = now_ms();
+    let previous_row: Option<(String,String,Option<String>)> = conn.query_row(
+                "SELECT content_hash,manifest_json,plugin_package FROM app_manifests WHERE principal=?1 AND key=?2",
+                (principal,key), |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
             ).optional()?;
-            let previous = previous_row.as_ref().map(|row| row.0.clone());
-            let recipient_declarations = |value: &Value| -> Value {
-                serde_json::json!(value["actions_baseline"].as_array().into_iter().flatten()
-                    .filter(|action| action.get("recipients").is_some())
-                    .map(|action| serde_json::json!([action["name"],action["recipients"],action["input_schema"],action.pointer("/http/args_schema")]))
-                    .collect::<Vec<_>>())
-            };
-            let old = if principal == CATALOG_PRINCIPAL {
-                previous_row.as_ref().map(|row| serde_json::from_str::<Value>(&row.1)).transpose()
-            } else { Ok(None) };
-            let corrupt_old = old.is_err();
-            let old = old.ok().flatten().unwrap_or(Value::Null);
-            if principal == CATALOG_PRINCIPAL
-                && (corrupt_old || recipient_declarations(&old) != recipient_declarations(&ingested.json))
-            {
-                // If the reviewed manifest changes an action's recipient
-                // declaration, invalidate outstanding reservations so they
-                // cannot send under the old declaration. The catalog manifest
-                // is shared by every owner's connections to the app, so every
-                // such connection is affected; a reservation is matched by its
-                // owner as well as its connection id, so another app's
-                // connection that shares an id is not.
-                conn.execute("UPDATE connections SET generation=generation+1 WHERE app_key=?1", [key])?;
-                conn.execute("UPDATE reservations SET status='invalidated' WHERE status='reserved' AND (principal, connection_id) IN (SELECT principal, connection_id FROM connections WHERE app_key=?1)", [key])?;
-            }
-            if principal == CATALOG_PRINCIPAL {
-                // An action that declares recipients always asks first (the
-                // seed sets it), and that must hold for connections that
-                // existed before the declaration too, or old and new
-                // connections to one app would disagree.
-                let recipient_actions: Vec<String> = ingested
-                    .json["actions_baseline"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|action| action.get("recipients").is_some())
-                    .filter_map(|action| action["name"].as_str().map(str::to_string))
-                    .collect();
-                for action in &recipient_actions {
-                    conn.execute(
-                        "UPDATE catalog_actions SET ask_first = 1, generation = generation + 1
+    if previous_row
+        .as_ref()
+        .is_some_and(|row| row.2.as_deref() != plugin_package)
+    {
+        return Err(rusqlite::Error::InvalidParameterName(format!(
+            "connector key {key} is already in use"
+        )));
+    }
+    let previous = previous_row.as_ref().map(|row| row.0.clone());
+    let recipient_declarations = |value: &Value| -> Value {
+        serde_json::json!(value["actions_baseline"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|action| action.get("recipients").is_some())
+            .map(|action| serde_json::json!([
+                action["name"],
+                action["recipients"],
+                action["input_schema"],
+                action.pointer("/http/args_schema")
+            ]))
+            .collect::<Vec<_>>())
+    };
+    let old = if principal == CATALOG_PRINCIPAL {
+        previous_row
+            .as_ref()
+            .map(|row| serde_json::from_str::<Value>(&row.1))
+            .transpose()
+    } else {
+        Ok(None)
+    };
+    let corrupt_old = old.is_err();
+    let old = old.ok().flatten().unwrap_or(Value::Null);
+    if principal == CATALOG_PRINCIPAL
+        && (corrupt_old || recipient_declarations(&old) != recipient_declarations(&ingested.json))
+    {
+        // If the reviewed manifest changes an action's recipient
+        // declaration, invalidate outstanding reservations so they
+        // cannot send under the old declaration. The catalog manifest
+        // is shared by every owner's connections to the app, so every
+        // such connection is affected; a reservation is matched by its
+        // owner as well as its connection id, so another app's
+        // connection that shares an id is not.
+        conn.execute(
+            "UPDATE connections SET generation=generation+1 WHERE app_key=?1",
+            [key],
+        )?;
+        conn.execute("UPDATE reservations SET status='invalidated' WHERE status='reserved' AND (principal, connection_id) IN (SELECT principal, connection_id FROM connections WHERE app_key=?1)", [key])?;
+    }
+    if principal == CATALOG_PRINCIPAL {
+        // An action that declares recipients always asks first (the
+        // seed sets it), and that must hold for connections that
+        // existed before the declaration too, or old and new
+        // connections to one app would disagree.
+        let recipient_actions: Vec<String> = ingested.json["actions_baseline"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|action| action.get("recipients").is_some())
+            .filter_map(|action| action["name"].as_str().map(str::to_string))
+            .collect();
+        for action in &recipient_actions {
+            conn.execute(
+                "UPDATE catalog_actions SET ask_first = 1, generation = generation + 1
                          WHERE name = ?2 AND ask_first = 0 AND (principal, connection_id) IN
                             (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
-                        (key, action),
-                    )?;
-                }
-                // A manifest coming back un-retires its app (below), so the
-                // watches its retirement suspended resume with their cursors.
-                // Only that reason: a watch suspended for anything else stays
-                // suspended for its own review.
-                conn.execute(
+                (key, action),
+            )?;
+        }
+        // A manifest coming back un-retires its app (below), so the
+        // watches its retirement suspended resume with their cursors.
+        // Only that reason: a watch suspended for anything else stays
+        // suspended for its own review.
+        conn.execute(
                     "UPDATE trigger_subscriptions
                      SET status = 'active', suspended_reason = NULL, generation = generation + 1
                      WHERE status = 'suspended' AND suspended_reason = 'app_retired'
@@ -1270,11 +1381,11 @@ impl PlexusStore {
                            WHERE app_key = ?1 AND status <> 'revoked')",
                     rusqlite::params![key,now],
                 )?;
-            }
-            conn.execute(
+    }
+    conn.execute(
                 "INSERT INTO app_manifests
-                    (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms, plugin_package)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(principal, key) DO UPDATE SET
                     schema_version = excluded.schema_version,
                     content_hash = excluded.content_hash,
@@ -1284,58 +1395,58 @@ impl PlexusStore {
                     -- the catalog directory is a reviewer's decision to offer it
                     -- again, and without this a vendor could never come back.
                     status = 'active'",
-                rusqlite::params![principal, key, schema_version, hash, json, now],
+                rusqlite::params![principal, key, schema_version, hash, json, now, plugin_package],
             )?;
-            // A REST connection's catalog IS its reviewed manifest, but nothing
-            // else re-reads the manifest for a connection that already exists:
-            // catalog refresh needs a stored credential binding, which GitHub
-            // handle connections do not have (their token comes from the App
-            // vault). So an action added to the manifest after a connection was
-            // created would never reach that connection's catalog. Add the
-            // missing rows here, in the same transaction as the manifest write.
-            // Existing rows are left exactly as they are: their status
-            // (quarantine, disablement) and schema pins are review decisions.
-            if principal == CATALOG_PRINCIPAL
-                && ingested.manifest.transport.kind == crate::manifest::TransportKind::RestApi
-            {
-                let mut statement = conn.prepare(
-                    "SELECT principal, connection_id FROM connections
+    // A REST connection's catalog IS its reviewed manifest, but nothing
+    // else re-reads the manifest for a connection that already exists:
+    // catalog refresh needs a stored credential binding, which GitHub
+    // handle connections do not have (their token comes from the App
+    // vault). So an action added to the manifest after a connection was
+    // created would never reach that connection's catalog. Add the
+    // missing rows here, in the same transaction as the manifest write.
+    // Existing rows are left exactly as they are: their status
+    // (quarantine, disablement) and schema pins are review decisions.
+    if principal == CATALOG_PRINCIPAL
+        && ingested.manifest.transport.kind == crate::manifest::TransportKind::RestApi
+    {
+        let mut statement = conn.prepare(
+            "SELECT principal, connection_id FROM connections
                      WHERE app_key = ?1 AND status != 'revoked'
                      ORDER BY principal, connection_id",
-                )?;
-                let connections: Vec<(String, String)> = statement
-                    .query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-                drop(statement);
-                for (owner, connection_id) in connections {
-                    seed_catalog_from_manifest_on_conn(
-                        conn,
-                        &owner,
-                        &connection_id,
-                        key,
-                        SeedMode::AddMissing,
-                    )?;
-                }
-            }
-            let changed = previous.is_some_and(|old_hash| old_hash != *hash);
-            // The change record commits with the change. Appending it after
-            // this transaction left a window where a crash kept the new
-            // manifest and lost its record. A first ingest and an identical
-            // re-ingest are not changes, so neither writes a row.
-            if changed {
-                append_audit_on_conn(
-                    conn,
-                    &AuditRecord::manifest_changed(principal, key),
-                    None,
-                    None,
-                    None,
-                    None,
-                )?;
-            }
-            Ok(ManifestWriteOutcome { changed })
-        })
+        )?;
+        let connections: Vec<(String, String)> = statement
+            .query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(statement);
+        for (owner, connection_id) in connections {
+            seed_catalog_from_manifest_on_conn(
+                conn,
+                &owner,
+                &connection_id,
+                key,
+                SeedMode::AddMissing,
+            )?;
+        }
     }
+    let changed = previous.is_some_and(|old_hash| old_hash != *hash);
+    // The change record commits with the change. Appending it after
+    // this transaction left a window where a crash kept the new
+    // manifest and lost its record. A first ingest and an identical
+    // re-ingest are not changes, so neither writes a row.
+    if changed {
+        append_audit_on_conn(
+            conn,
+            &AuditRecord::manifest_changed(principal, key),
+            None,
+            None,
+            None,
+            None,
+        )?;
+    }
+    Ok(ManifestWriteOutcome { changed })
+}
 
+impl PlexusStore {
     /// Whether a stored manifest has been withdrawn from the reviewed catalog.
     ///
     /// A missing row reports `false` rather than an error: absence is
@@ -1391,7 +1502,7 @@ impl PlexusStore {
         self.inner.with_conn_fenced(|conn| {
             let mut statement = conn.prepare(
                 "SELECT key FROM app_manifests
-                 WHERE principal = ?1 AND status = 'active' ORDER BY key",
+                 WHERE principal = ?1 AND status = 'active' AND plugin_package IS NULL ORDER BY key",
             )?;
             let stored: Vec<String> = statement
                 .query_map([principal], |row| row.get(0))?
@@ -1403,60 +1514,87 @@ impl PlexusStore {
                 if reviewed.iter().any(|name| name == &key) {
                     continue;
                 }
-                conn.execute(
-                    "UPDATE app_manifests SET status = 'retired'
-                     WHERE principal = ?1 AND key = ?2",
-                    (principal, &key),
-                )?;
-                if principal == CATALOG_PRINCIPAL {
-                    // Retirement must stop live traffic, not only new tickets:
-                    // in-flight reservations are invalidated, every connection
-                    // of the app moves to a new generation, and active watches
-                    // are suspended as `app_retired` (catalog reads already
-                    // report the actions disabled). A returning manifest
-                    // resumes exactly those watches; see `upsert_manifest`.
-                    conn.execute(
-                        "UPDATE reservations SET status = 'invalidated'
-                         WHERE status = 'reserved' AND (principal, connection_id) IN
-                            (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
-                        [&key],
-                    )?;
-                    conn.execute(
-                        "UPDATE connections SET generation = generation + 1 WHERE app_key = ?1",
-                        [&key],
-                    )?;
-                    let mut gap_query=conn.prepare("SELECT s.principal,s.connection_id,s.subscription_id,COALESCE(s.last_success_at_ms,s.created_at_ms) FROM trigger_subscriptions s JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id WHERE c.app_key=?1 AND s.status='active'")?;
-                    let gaps:Vec<(String,String,String,i64)>=gap_query.query_map([&key],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
-                    let retired_at=now_ms();
-                    for (owner,connection,subscription,from) in gaps {
-                        insert_gap_row(conn,&owner,&connection,&subscription,from,retired_at,"app_retired",retired_at)?;
-                    }
-                    conn.execute(
-                        "UPDATE trigger_subscriptions
-                         SET status = 'suspended', suspended_reason = 'app_retired',
-                             generation = generation + 1
-                         WHERE status = 'active' AND (principal, connection_id) IN
-                            (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
-                        [&key],
-                    )?;
-                }
-                // Recorded in the retirement's own transaction, so a retired
-                // manifest always has its record and a failed record undoes
-                // the retirement.
-                append_audit_on_conn(
-                    conn,
-                    &AuditRecord::manifest_changed(principal, &key),
-                    None,
-                    None,
-                    None,
-                    None,
-                )?;
+                retire_manifest_on_conn(conn, principal, &key)?;
                 retired.push(key);
             }
             Ok(retired)
         })
     }
+}
 
+pub(super) fn retire_manifest_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    key: &str,
+) -> rusqlite::Result<()> {
+    let changed = conn.execute(
+        "UPDATE app_manifests SET status = 'retired'
+                     WHERE principal = ?1 AND key = ?2 AND status = 'active'",
+        (principal, key),
+    )?;
+    if changed == 0 {
+        return Ok(());
+    }
+    if principal == CATALOG_PRINCIPAL {
+        // Retirement must stop live traffic, not only new tickets:
+        // in-flight reservations are invalidated, every connection
+        // of the app moves to a new generation, and active watches
+        // are suspended as `app_retired` (catalog reads already
+        // report the actions disabled). A returning manifest
+        // resumes exactly those watches; see `upsert_manifest`.
+        conn.execute(
+            "UPDATE reservations SET status = 'invalidated'
+                         WHERE status = 'reserved' AND (principal, connection_id) IN
+                            (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
+            [key],
+        )?;
+        conn.execute(
+            "UPDATE connections SET generation = generation + 1 WHERE app_key = ?1",
+            [key],
+        )?;
+        let mut gap_query=conn.prepare("SELECT s.principal,s.connection_id,s.subscription_id,COALESCE(s.last_success_at_ms,s.created_at_ms) FROM trigger_subscriptions s JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id WHERE c.app_key=?1 AND s.status='active'")?;
+        let gaps: Vec<(String, String, String, i64)> = gap_query
+            .query_map([key], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let retired_at = now_ms();
+        for (owner, connection, subscription, from) in gaps {
+            insert_gap_row(
+                conn,
+                &owner,
+                &connection,
+                &subscription,
+                from,
+                retired_at,
+                "app_retired",
+                retired_at,
+            )?;
+        }
+        conn.execute(
+            "UPDATE trigger_subscriptions
+                         SET status = 'suspended', suspended_reason = 'app_retired',
+                             generation = generation + 1
+                         WHERE status = 'active' AND (principal, connection_id) IN
+                            (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
+            [key],
+        )?;
+    }
+    // Recorded in the retirement's own transaction, so a retired
+    // manifest always has its record and a failed record undoes
+    // the retirement.
+    append_audit_on_conn(
+        conn,
+        &AuditRecord::manifest_changed(principal, key),
+        None,
+        None,
+        None,
+        None,
+    )?;
+    Ok(())
+}
+
+impl PlexusStore {
     /// Replace the open placeholder schema on GitHub handle catalog rows with
     /// the reviewed `http.args_schema` from the stored manifest, and report
     /// what moved and what could not.

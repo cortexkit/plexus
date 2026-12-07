@@ -12,6 +12,7 @@ pub(super) struct Connector<'a> {
     pub(super) manifest: File<'a>,
     pub(super) auth: AuthMode,
     pub(super) oauth_profile: Option<&'a str>,
+    pub(super) key_provider: Option<&'a str>,
     pub(super) reads: u64,
     pub(super) writes: u64,
     pub(super) capability: Capability<'a>,
@@ -70,7 +71,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
     let auth = object(
         connector.get("auth").unwrap_or(&Value::Null),
         "body.connector.auth",
-        &["method", "oauth_profile"],
+        &["method", "oauth_profile", "key_provider"],
     )?;
     let method = match auth.get("method").and_then(Value::as_str) {
         Some("oauth") => AuthMode::Oauth,
@@ -89,6 +90,16 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
             return Err(invalid(
                 "body.connector.auth.oauth_profile",
                 "allowed only for oauth",
+            ))
+        }
+        (_, None) => None,
+    };
+    let key_provider = match (method, auth.get("key_provider")) {
+        (AuthMode::ApiKey, provider) => Some(text(provider, "body.connector.auth.key_provider")?),
+        (_, Some(_)) => {
+            return Err(invalid(
+                "body.connector.auth.key_provider",
+                "allowed only for api_key",
             ))
         }
         (_, None) => None,
@@ -142,6 +153,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         manifest: file,
         auth: method,
         oauth_profile,
+        key_provider,
         reads,
         writes,
         capability: Capability { _tag: tag, guide },

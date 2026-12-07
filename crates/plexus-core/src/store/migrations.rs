@@ -1309,6 +1309,24 @@ WHERE c.status <> 'revoked'
                   WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id);
 "#,
     },
+    Migration {
+        version: 69,
+        statements: r#"
+ALTER TABLE app_manifests ADD COLUMN plugin_package TEXT;
+
+CREATE TABLE catalog_plugin_installs (
+    package TEXT NOT NULL PRIMARY KEY,
+    version TEXT NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    archive_sha256 TEXT NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    connection_id TEXT NOT NULL UNIQUE,
+    generation_id TEXT NOT NULL,
+    key_provider TEXT,
+    credential_id TEXT
+);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

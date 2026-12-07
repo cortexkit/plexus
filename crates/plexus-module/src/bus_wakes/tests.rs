@@ -360,6 +360,67 @@ async fn connector_home_put_reads_role_and_never_trusts_marker_state() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn catalog_install_repeated_put_and_reopen_snapshot_only_wake_on_pair_change() {
+    let (_scratch, state) = fixture();
+    let bus = InMemoryBus::new(InMemoryConfig::default());
+    let start_watch = |watch, state: Arc<ModuleState>| {
+        tokio::spawn(async move {
+            let mut watch = watch;
+            consume_changes(
+                &mut watch,
+                &state,
+                &mut OwnershipWake::default(),
+                &mut AgentWake::default(),
+            )
+            .await
+        })
+    };
+    let wakes = &state.runtime.catalog_plugin_wakes.install;
+    let timeout = Duration::from_secs(1);
+    let first = br#"{"generation":8,"incarnation":"before"}"#;
+    let task = start_watch(bus.watch("").await.unwrap(), state.clone());
+    bus.put("unrelated", first.to_vec()).await.unwrap();
+    assert!(tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .is_err());
+    bus.put("catalog.install", first.to_vec()).await.unwrap();
+    tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .unwrap();
+    bus.put("catalog.install", first.to_vec()).await.unwrap();
+    assert!(tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .is_err());
+    task.abort();
+    let _ = task.await;
+
+    let task = start_watch(bus.watch("").await.unwrap(), state.clone());
+    assert!(tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .is_err());
+    bus.put(
+        "catalog.install",
+        br#"{"generation":8,"incarnation":"after"}"#.to_vec(),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .unwrap();
+    bus.put(
+        "catalog.install",
+        br#"{"generation":9,"incarnation":"after"}"#.to_vec(),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .unwrap();
+    task.abort();
+    let _ = task.await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn registry_snapshot_and_bursts_schedule_at_most_one_pass_per_ten_seconds() {
     let (_scratch, state) = fixture();
     let peer = Peer::new(Err(PrefrontalRouteError::Transport));

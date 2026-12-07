@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::credentials::CredentialSource;
+use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
 use crate::governance::Severity;
 use crate::jcs::jcs_sha256;
 use crate::manifest::{AppManifest, AuthMode, Risk, TransportKind};
@@ -209,13 +209,30 @@ impl CatalogReconciler {
         credential_source: &dyn CredentialSource,
         endpoint_override: Option<&str>,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
-        let (manifest, prepared, credential) = self.prepare_connection(
+        let (manifest, prepared, credential, binding) = self.prepare_connection(
             principal,
             connection_id,
             credential_source,
             endpoint_override,
         )?;
-        self.refresh_prepared(principal, &prepared, &manifest, &credential)
+        let outcome = self.refresh_prepared(principal, &prepared, &manifest, &credential);
+        if matches!(
+            &outcome,
+            Err(CatalogError::Transport(McpRemoteError::AuthRejected))
+        ) {
+            if let Some(binding) = binding {
+                if self
+                    .store
+                    .is_catalog_plugin_connection(principal, connection_id, &manifest.key)
+                    .unwrap_or(false)
+                {
+                    // Report against the exact record used for discovery, not
+                    // a binding that may have changed during the vendor call.
+                    binding.report_auth_failure(credential_source);
+                }
+            }
+        }
+        outcome
     }
 
     /// Re-register every stored connection's endpoint on its transport, with no
@@ -300,9 +317,7 @@ impl CatalogReconciler {
         {
             return self.health_probe_handle_connection(principal, connection_id);
         }
-        let (manifest, prepared, credential) =
-            self.prepare_connection(principal, connection_id, credential_source, None)?;
-        self.refresh_prepared(principal, &prepared, &manifest, &credential)
+        self.discover_for_connection(principal, connection_id, credential_source, None)
     }
 
     /// Health probe for a connection created by a GitHub handle import.
@@ -360,9 +375,7 @@ impl CatalogReconciler {
         let severity = severity_from_action(&action_row.risk, &action_row.severity);
         let (manifest, _prepared) = self.load_connection(principal, connection_id, None)?;
         self.ensure_fresh_with(principal, connection_id, &manifest, severity, || {
-            let (manifest, prepared, credential) =
-                self.prepare_connection(principal, connection_id, credential_source, None)?;
-            self.refresh_prepared(principal, &prepared, &manifest, &credential)
+            self.discover_for_connection(principal, connection_id, credential_source, None)
         })
     }
 
@@ -372,7 +385,15 @@ impl CatalogReconciler {
         connection_id: &str,
         credential_source: &dyn CredentialSource,
         endpoint_override: Option<&str>,
-    ) -> Result<(AppManifest, PreparedConnection, ResolvedCredential), CatalogError> {
+    ) -> Result<
+        (
+            AppManifest,
+            PreparedConnection,
+            ResolvedCredential,
+            Option<ConnectionCredentialBinding>,
+        ),
+        CatalogError,
+    > {
         let (manifest, prepared) =
             self.load_connection(principal, connection_id, endpoint_override)?;
         // Whether a credential is required is decided by the REVIEWED MANIFEST,
@@ -387,7 +408,7 @@ impl CatalogReconciler {
                     .ok_or(CatalogError::Credential)?
                     .has_credential_binding)
         {
-            return Ok((manifest, prepared, ResolvedCredential::anonymous()));
+            return Ok((manifest, prepared, ResolvedCredential::anonymous(), None));
         }
         let handle = self
             .store
@@ -400,7 +421,7 @@ impl CatalogReconciler {
                 eprintln!(warn catalog: "catalog credential resolution failed for connection {principal}/{connection_id}: class {}", error.class());
                 CatalogError::Credential
             })?;
-        Ok((manifest, prepared, credential))
+        Ok((manifest, prepared, credential, Some(handle)))
     }
 
     /// Load the stored connection and its reviewed manifest, and register the
@@ -931,6 +952,76 @@ mod tests {
             panic!("MCP fixture");
         };
         assert_eq!(connection.config.endpoint, "http://127.0.0.1:12345/mcp");
+    }
+
+    #[test]
+    fn plugin_discovery_reports_vendor_401_for_the_record_used() {
+        use crate::credentials::CredentialError;
+        use crate::storage::catalog_plugins::{ReviewedPlugin, OWNER};
+        use std::{collections::BTreeSet, sync::Mutex};
+
+        #[derive(Default)]
+        struct Vault(Mutex<Vec<(String, u16)>>);
+        impl CredentialSource for Vault {
+            fn get_by_id(&self, id: &str) -> Result<ResolvedCredential, CredentialError> {
+                assert_eq!(id, "apikey:linear:work");
+                Ok(ResolvedCredential::new(b"fixture-token".to_vec(), None, 1))
+            }
+            fn report_id_auth_failure(&self, id: &str, status: u16) {
+                self.0.lock().unwrap().push((id.into(), status));
+            }
+        }
+
+        let (store, _path) = test_store();
+        let mut manifest = test_manifest();
+        manifest.key = "ck__linear".into();
+        let manifest = ingest_value(serde_json::to_value(manifest).unwrap()).unwrap();
+        store
+            .apply_catalog_plugins(
+                "generation",
+                &[ReviewedPlugin {
+                    package: "@ck/plugin-linear".into(),
+                    version: "1.0.0".into(),
+                    manifest_sha256: "01".repeat(32),
+                    archive_sha256: "02".repeat(32),
+                    key_provider: Some("linear".into()),
+                    manifest,
+                }],
+                &BTreeSet::new(),
+            )
+            .unwrap();
+        let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+        assert!(store
+            .set_catalog_plugin_credential(&install, Some("apikey:linear:work"))
+            .unwrap());
+        let (base, vendor) = crate::test_http::FixedRequestServer::start(
+            2,
+            "plugin discovery",
+            |_, _| {
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
+            },
+        );
+        let endpoint = format!("{base}/mcp");
+        let reconciler = CatalogReconciler::new(
+            store,
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let vault = Vault::default();
+        assert!(matches!(
+            reconciler.discover_for_connection(
+                OWNER,
+                &install.connection_id,
+                &vault,
+                Some(&endpoint)
+            ),
+            Err(CatalogError::Transport(McpRemoteError::AuthRejected))
+        ));
+        assert_eq!(
+            *vault.0.lock().unwrap(),
+            vec![("apikey:linear:work".into(), 401)]
+        );
+        vendor.join().unwrap();
     }
 
     #[test]

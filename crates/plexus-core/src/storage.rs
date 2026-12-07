@@ -136,6 +136,8 @@ pub(crate) use connections_store::{is_reference_binding, removed_binding_error};
 #[path = "store/ceremony.rs"]
 mod ceremony_store;
 
+#[path = "store/catalog_plugins.rs"]
+pub mod catalog_plugins;
 #[path = "store/catalog.rs"]
 mod catalog_store;
 use catalog_store::{map_catalog_action_row, wider_than_recorded, CATALOG_ACTION_COLUMNS};

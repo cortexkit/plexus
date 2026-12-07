@@ -83,6 +83,7 @@ impl Transport for VendorTransportRouter {
 pub struct ModuleRuntime {
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
+    pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
     pub connector_home: Arc<crate::connector_home::ConnectorHome>,
     pub store: Arc<PlexusStore>,
@@ -187,6 +188,7 @@ impl ModuleRuntime {
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: Some(connection_file.to_owned()),
+            catalog_plugin_wakes: Default::default(),
             vault_peer,
             connector_home,
             store: Arc::clone(&store),
@@ -245,6 +247,7 @@ impl ModuleRuntime {
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
+            catalog_plugin_wakes: Default::default(),
             vault_peer: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
             store: Arc::clone(&store),
@@ -300,6 +303,7 @@ impl ModuleRuntime {
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
+            catalog_plugin_wakes: Default::default(),
             vault_peer: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
             store: Arc::clone(&store),

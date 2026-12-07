@@ -16,7 +16,7 @@ use crate::test_scratch::Scratch;
 /// refuses, the handle's repository bindings, `github_manifest_binding`
 /// proposals and `github_attested_probe` retry deadlines, and the stored
 /// search-key records that must outlive a deleted connection.
-const KEPT_OR_REFUSED: [&str; 8] = [
+const KEPT_OR_REFUSED: [&str; 9] = [
     "connections",
     "audit_journal",
     "grant_revocations",
@@ -25,6 +25,7 @@ const KEPT_OR_REFUSED: [&str; 8] = [
     "github_repo_binding",
     "github_manifest_binding",
     "web_search_auto_connections",
+    "catalog_plugin_installs",
 ];
 
 // Migration 40 deleted from the tables that existed at that schema version.

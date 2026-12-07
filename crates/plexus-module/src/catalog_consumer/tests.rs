@@ -17,7 +17,7 @@ const CHECK_SAMPLE: &str = include_str!("../../tests/fixtures/catalog-consumer-v
 const PREFETCH_SAMPLE: &str =
     include_str!("../../tests/fixtures/catalog-consumer-v1/prefetch.json");
 const BLOB_RECORDS: &str = include_str!("../../tests/fixtures/catalog-generation-v1/records.json");
-const GUIDE: &[u8] = b"# Linear\nReview issues.\n";
+pub(super) const GUIDE: &[u8] = b"# Linear\nReview issues.\n";
 const LINEAR_CARD: &str = "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: oauth (linear)\n\
     - search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n\
     - comment_issue (write; asks first)\n- update_issue_status (write; asks first)\n\
@@ -31,7 +31,7 @@ fn json_text(text: &str) -> Value {
 fn published_plugin_body_cases() {
     let vectors = json_text(PLUGINS);
     let cases = vectors["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 30);
+    assert_eq!(cases.len(), 32);
     let mut skipped = Vec::new();
     for case in cases {
         let name = case["name"].as_str().unwrap();
@@ -125,11 +125,11 @@ fn action_counts_require_plain_safe_integers() {
     }
 }
 
-fn linear(key: &str) -> String {
+pub(super) fn linear(key: &str) -> String {
     LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\""))
 }
 
-fn signed_manifest(connector: &[u8]) -> Value {
+pub(super) fn signed_manifest(connector: &[u8]) -> Value {
     let vectors = json_text(PLUGINS);
     let mut manifest = json_text(vectors["cases"][0]["manifest_text"].as_str().unwrap());
     manifest["name"] = json!("@cortexkit/plugin-linear");
@@ -152,7 +152,7 @@ fn plan_params(manifest: &[u8]) -> Value {
     params
 }
 
-fn chunk(bytes: &[u8], offset: usize, length: usize) -> Value {
+pub(super) fn chunk(bytes: &[u8], offset: usize, length: usize) -> Value {
     let end = bytes.len().min(offset + length);
     json!({"bytes": STANDARD.encode(&bytes[offset..end]), "offset": offset, "total": bytes.len()})
 }
@@ -211,7 +211,7 @@ async fn signed_linear_card_matches_exact_text() {
         expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
         requested: Mutex::default(),
     };
-    let response = dispatch(CHECK, &params, &peer, |_| Ok(false)).await;
+    let response = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
     assert_eq!(
         response,
         json!({"result":{"ok":true,"card_section":LINEAR_CARD}})
@@ -229,6 +229,41 @@ async fn signed_linear_card_matches_exact_text() {
 }
 
 #[tokio::test]
+async fn plugin_check_ignores_optional_agent_id() {
+    let vectors = json_text(include_str!(
+        "../../tests/fixtures/catalog-consumer-v1.1/check-agent.json"
+    ));
+    let connector = linear("cortexkit__linear");
+    let manifest = serde_json::to_vec(&signed_manifest(connector.as_bytes())).unwrap();
+    let params = plan_params(&manifest);
+    let peer = MemberPeer {
+        manifest: &manifest,
+        connector: connector.as_bytes(),
+        expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
+        requested: Mutex::default(),
+    };
+    let baseline = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
+    let mut with_agent = params.clone();
+    with_agent["agent_id"] = vectors[0]["requests"][0]["params"]["agent_id"].clone();
+    assert!(with_agent["agent_id"].is_string());
+    assert_eq!(
+        dispatch(CHECK, &with_agent, &peer, |_, _| Ok(false)).await,
+        baseline
+    );
+    assert_eq!(baseline["result"]["ok"], true);
+    // Unknown params do not affect prefetch either.
+    let prefetch = json_text(include_str!(
+        "../../tests/fixtures/catalog-consumer-v1.1/prefetch-agent.json"
+    ));
+    let prefetch_params = &prefetch[0]["requests"][0]["params"];
+    assert!(prefetch_params["agent_id"].is_string());
+    assert_eq!(
+        dispatch(PREFETCH, prefetch_params, &peer, |_, _| Ok(false)).await,
+        json!({"result":{"ready":true}})
+    );
+}
+
+#[tokio::test]
 async fn skills_and_flows_only_never_fetch_members() {
     let vectors = json_text(PLUGINS);
     let mut manifest = json_text(vectors["cases"][3]["manifest_text"].as_str().unwrap());
@@ -243,7 +278,7 @@ async fn skills_and_flows_only_never_fetch_members() {
             assert_eq!(params["sha256"], sha256_hex(&manifest));
             Ok(chunk(&manifest, 0, manifest.len()))
         },
-        |_| panic!("no connector collision lookup"),
+        |_, _| panic!("no connector collision lookup"),
     )
     .await;
     assert_eq!(
@@ -285,7 +320,8 @@ fn real_manifest_checks_refuse_key_auth_and_count_disagreement() {
     let mut invalid_oauth_profile = signed.clone();
     invalid_oauth_profile.pointer_mut(oauth).unwrap()["oauth_profile"] = json!("another-profile");
     let mut invalid_auth_method = signed.clone();
-    *invalid_auth_method.pointer_mut(oauth).unwrap() = json!({"method":"api_key"});
+    *invalid_auth_method.pointer_mut(oauth).unwrap() =
+        json!({"method":"api_key", "key_provider":"linear"});
     let mut invalid_count = signed.clone();
     invalid_count.pointer_mut(actions).unwrap()["reads"] = json!(3);
     let mut invalid_writes = signed.clone();
@@ -326,7 +362,7 @@ fn real_manifest_checks_refuse_key_auth_and_count_disagreement() {
             source.as_bytes(),
             |key| {
                 if check_store {
-                    key_is_loaded(&store, key)
+                    key_is_loaded(&store, "@cortexkit/plugin-linear", key)
                 } else {
                     Ok(false)
                 }
@@ -417,7 +453,7 @@ async fn digest_mismatch_never_renders_a_section() {
                 }
                 Ok(chunk(&bytes, 0, bytes.len()))
             },
-            |_| panic!("digest must be checked before checking keys"),
+            |_, _| panic!("digest must be checked before checking keys"),
         )
         .await;
         let expected = json!({"result":{"ok":false,"refusals":[{

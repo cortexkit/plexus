@@ -145,6 +145,9 @@ pub(super) fn spawn_background_tasks(
     let (search_shutdown, search_stop) = mpsc::channel::<()>(1);
     let search_task = web_search_auto::spawn(Arc::clone(&state), search_stop);
 
+    let (plugin_shutdown, plugin_stop) = mpsc::channel::<()>(1);
+    let plugin_task = catalog_consumer::activation::spawn(Arc::clone(&state), plugin_stop);
+
     let (manifest_shutdown, manifest_stop) = mpsc::channel::<()>(1);
     let manifest_task = manifest_binding::spawn(Arc::clone(&state), manifest_stop);
 
@@ -159,6 +162,7 @@ pub(super) fn spawn_background_tasks(
             outbox_shutdown,
             relay_shutdown,
             search_shutdown,
+            plugin_shutdown,
             manifest_shutdown,
             policy_shutdown,
         ],
@@ -169,6 +173,7 @@ pub(super) fn spawn_background_tasks(
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
             ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
+            ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),
             ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
         ],

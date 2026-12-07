@@ -322,26 +322,51 @@ impl ConnectionCredentialBinding {
     }
 }
 
-/// IDs have one namespace separator and nonempty, printable ASCII components.
-/// Reject whitespace and control characters before ids reach wire or operator output.
+/// OAuth and API key ids may have one account label. Each component keeps
+/// the same strict ASCII grammar; a label Plexus cannot name stays unbound.
 pub fn valid_credential_id(id: &str) -> bool {
     let Some((namespace, name)) = id.split_once(':') else {
         return false;
     };
-    !namespace.is_empty()
-        && !name.is_empty()
-        && id.len() <= 512
+    let component = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    };
+    let valid_name = match name.split_once(':') {
+        Some((provider, label)) => {
+            matches!(namespace, "oauth" | "apikey") && component(provider) && component(label)
+        }
+        None => component(name),
+    };
+    id.len() <= 512
+        && !namespace.is_empty()
         && namespace
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        && valid_name
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_oauth_and_api_key_ids_accept_exactly_one_valid_label() {
+        assert!(valid_credential_id("oauth:linear:work"));
+        assert!(valid_credential_id("apikey:linear:work"));
+        for id in [
+            "oauth:linear:work:team",
+            "oauth:linear:",
+            "oauth::work",
+            "apikey:linear:bad label",
+            "github_app:x:y",
+        ] {
+            assert!(!valid_credential_id(id), "accepted {id}");
+        }
+        assert!(valid_credential_id("github_app:x"));
+    }
 
     #[test]
     fn fail_closed_id_lookup_is_transient_vault_locked() {
@@ -1305,6 +1330,25 @@ mod ckcred_wire_tests {
     fn source() -> (CkcredCredentialSource<MockRoutePeer>, Arc<MockRoutePeer>) {
         let peer = Arc::new(MockRoutePeer::default());
         (CkcredCredentialSource::new(Arc::clone(&peer)), peer)
+    }
+
+    #[test]
+    fn labelled_credential_id_round_trips_unchanged_in_get_scoped() {
+        let (source, peer) = source();
+        let id = "oauth:linear:work";
+        peer.push(
+            serde_json::json!({"result":{"credential_id":id,"payload":[42],"record_version":1}}),
+        );
+        let scoped = source.get_scoped(id).unwrap();
+        assert_eq!(scoped.credential_id, id);
+        assert_eq!(scoped.credential.payload(), &[42]);
+        assert_eq!(
+            peer.calls.lock().unwrap().as_slice(),
+            &[(
+                "credential.get_scoped".into(),
+                serde_json::json!({"credential_id":id})
+            )]
+        );
     }
 
     #[test]

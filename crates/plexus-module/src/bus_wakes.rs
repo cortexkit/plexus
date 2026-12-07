@@ -9,11 +9,56 @@ use async_trait::async_trait;
 use cortexkit_bus_client::{BusClient, EventItem, EventReader};
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_nats::NatsConnection;
-use cortexkit_bus_trait::{BusResult, Register, RegisterUpdate, RegisterWatch, WatchEvent};
+use cortexkit_bus_trait::{
+    BusResult, Register, RegisterEntry, RegisterUpdate, RegisterWatch, WatchEvent,
+};
 use plexus_core::diag;
 use serde::Deserialize;
 
 use crate::ModuleState;
+
+const INSTALL_MARKER_KEY: &str = "catalog.install";
+
+#[derive(Deserialize, PartialEq, Eq)]
+struct InstallMarker {
+    generation: u64,
+    incarnation: String,
+}
+
+/// Entorhinal republishes on reconnect. Keep the last pair on the runtime so a
+/// reopened subscription still distinguishes publication from an install change.
+#[derive(Default)]
+pub(crate) struct InstallMarkerWake(Mutex<Option<InstallMarker>>);
+
+impl InstallMarkerWake {
+    fn observe(&self, entry: &RegisterEntry) -> bool {
+        if entry.key != INSTALL_MARKER_KEY {
+            return false;
+        }
+        let Ok(current) = serde_json::from_slice::<InstallMarker>(&entry.value) else {
+            return false;
+        };
+        if current.incarnation.is_empty() {
+            return false;
+        }
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.as_ref() == Some(&current) {
+            return false;
+        }
+        *last = Some(current);
+        true
+    }
+}
+
+fn wake_install(state: &ModuleState, entry: &RegisterEntry) {
+    let wakes = &state.runtime.catalog_plugin_wakes;
+    if wakes.install_marker.observe(entry) {
+        wakes.install.notify_one();
+    }
+}
 
 pub enum ModuleEventItem {
     Ignored,
@@ -271,7 +316,11 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
             if watched_before {
                 // A replacement snapshot may omit marker keys. Fold it into
                 // one connector-home refresh and one wake for each sweep.
-                watch.next().await?;
+                if let WatchEvent::Snapshot { entries, .. } = watch.next().await? {
+                    for entry in &entries {
+                        wake_install(&state, entry);
+                    }
+                }
                 ownership.pending = true;
                 agents.pending = true;
                 refresh_home(&state).await;
@@ -355,13 +404,14 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
     loop {
         tokio::select! {
             result = watch.next() => {
-                let keys: Vec<String> = match result? {
-                    WatchEvent::Snapshot { entries, .. } => entries.into_iter().map(|entry| entry.key).collect(),
-                    WatchEvent::Update(RegisterUpdate::Put(entry)) => vec![entry.key],
+                let entries = match result? {
+                    WatchEvent::Snapshot { entries, .. } => entries,
+                    WatchEvent::Update(RegisterUpdate::Put(entry)) => vec![entry],
                     _ => Vec::new(),
                 };
-                for key in keys {
-                    match key.as_str() {
+                for entry in entries {
+                    wake_install(state, &entry);
+                    match entry.key.as_str() {
                         "role.connector_home" => refresh_home(state).await,
                         "registry" => ownership.pending = true,
                         "agents" => agents.pending = true,
