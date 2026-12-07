@@ -470,6 +470,36 @@ fn catalog_selection_guides_only_cover_answered_tools() {
     }
 }
 
+fn assert_catalog_guide_section(tool: &str, tag: &str, requires: &str, sentence: &str) {
+    let answer = fetch(json!({"tools": [tool]}), None, Some("head")).unwrap();
+    cortexkit_role_tool_provider::catalog::check_capability_guides(&answer).unwrap();
+    let guide = &answer.capability_guides[tag];
+    assert_eq!(guide.sections.len(), 1, "{tag} must have one section");
+    assert_eq!(guide.sections[0].requires, [requires]);
+    assert_eq!(guide.sections[0].text, format!("- {sentence}"));
+    assert!(!guide.guide.contains(sentence));
+}
+
+#[test]
+fn catalog_selection_guides_require_public_code_search_to_recommend_it() {
+    assert_catalog_guide_section(
+        WEB_SEARCH_TOOL,
+        "web.search/v1",
+        "code.search.public/v1",
+        "For code in public GitHub repositories, use code search instead.",
+    );
+}
+
+#[test]
+fn catalog_selection_guides_require_local_code_search_to_recommend_it() {
+    assert_catalog_guide_section(
+        CODE_SEARCH_TOOL,
+        "code.search.public/v1",
+        "code.search/v1",
+        "For the project you are working in, use the local code search tools, not this one.",
+    );
+}
+
 #[tokio::test]
 async fn catalog_flow_preset_returns_flow_tools_with_unchanged_metadata() {
     let frame = send_request(

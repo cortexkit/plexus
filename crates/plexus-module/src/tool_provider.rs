@@ -4,6 +4,7 @@ use cortexkit_role_tool_provider::{
     catalog::{
         check_direct_param, check_modes, schema_digest, select_direct, select_tools,
         serves_call_mode, CapabilityGuide, CatalogAnswer, CatalogRequest, CatalogTool,
+        GuideSection,
     },
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
@@ -28,6 +29,7 @@ fn invalid_request(field: &str, message: impl Into<String>) -> ErrorBody {
 const PRESETS: [&str; 4] = ["head", "worker", "reader", "flow"];
 const WEB_SEARCH_TAG: &str = "web.search/v1";
 const CODE_SEARCH_TAG: &str = "code.search.public/v1";
+const LOCAL_CODE_SEARCH_TAG: &str = "code.search/v1";
 
 // Tags describe the tool's contract, not the caller's authority. Keep the
 // mapping explicit so consumers can discover providers by capability.
@@ -46,23 +48,30 @@ const TOOL_CAPABILITIES: &[(&str, &[&str])] = &[
     (CODE_SEARCH_TOOL, &[CODE_SEARCH_TAG, CODE_SEARCH_CAPABILITY]),
 ];
 
-const CAPABILITY_GUIDES: [(&str, &str); 2] = [
+const CAPABILITY_GUIDES: [(&str, &str, (&str, &str)); 2] = [
     (
         WEB_SEARCH_TAG,
         r#"Searches public web pages and returns ranked results with title, address, date when known, and a short excerpt. Use it for documentation, release notes, error messages, vendor changes and news.
-- For code in public GitHub repositories, use code search instead. Web search refuses queries that look like code lookups.
+- Web search refuses queries that look like code lookups.
 - Private repositories, pinned versions and local files are not on the web. Read them from disk.
 - Filters: `include_domains` (bare hostnames such as `docs.github.com`) and `recency` (`day`, `week`, `month`, `year`).
 - Never put a key, token or password in a query. Queries are kept in the audit record, with secret-looking words redacted.
 - A `rate_limited` refusal carries `retry_after_ms`. Wait that long before you search again."#,
+        (
+            CODE_SEARCH_TAG,
+            "- For code in public GitHub repositories, use code search instead.",
+        ),
     ),
     (
         CODE_SEARCH_TAG,
         r#"Finds literal code patterns across about a million public GitHub repositories, on their default branch. Replies give the repository, path and numbered lines.
 - Narrow with `language` (for example `["Rust"]`), `repo` (a partial owner/name) and `path`. Use `regex: true` for a pattern, and `whole_words` or `match_case` to tighten it.
 - A reply holds at most 20 file matches, 100 lines per file and 32 KiB of text. If yours is cut, narrow the query instead of paging.
-- It can't see private repositories, other branches, a pinned version or tag, or docs.rs. Read those from disk.
-- For the project you are working in, use the local code search tools, not this one."#,
+- It can't see private repositories, other branches, a pinned version or tag, or docs.rs. Read those from disk."#,
+        (
+            LOCAL_CODE_SEARCH_TAG,
+            "- For the project you are working in, use the local code search tools, not this one.",
+        ),
     ),
 ];
 
@@ -305,14 +314,20 @@ fn catalog_answer(
     if request.params.contains_key("tools") {
         let guides = CAPABILITY_GUIDES
             .into_iter()
-            .filter(|(tag, _)| {
+            .filter(|(tag, ..)| {
                 answer.tools.iter().any(|tool| {
                     tool.capabilities
                         .iter()
                         .any(|capability| capability == *tag)
                 })
             })
-            .map(|(tag, guide)| (tag.to_owned(), CapabilityGuide::new(guide)))
+            .map(|(tag, guide, (requires, text))| {
+                let section = GuideSection::new(vec![requires.to_owned()], text);
+                (
+                    tag.to_owned(),
+                    CapabilityGuide::new(guide).with_section(section),
+                )
+            })
             .collect();
         answer = answer.with_capability_guides(guides);
     }
