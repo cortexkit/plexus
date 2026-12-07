@@ -139,6 +139,7 @@ async fn check_packages(
     key_is_taken: &(impl Fn(&str, &str) -> Result<bool, Refusal> + Sync),
 ) -> Value {
     let mut sections = Vec::new();
+    let mut needs = Vec::new();
     let mut refusals = Vec::new();
     for package in packages.iter().filter(|package| package.kind == "plugin") {
         let result = if tokio::time::Instant::now() < deadline {
@@ -157,12 +158,21 @@ async fn check_packages(
                 "could not review package before the deadline",
             ))
         }) {
-            Ok(section) => sections.push(section),
+            Ok((section, provider)) => {
+                sections.push(section);
+                if let Some(provider) = provider {
+                    needs.push(json!({"provider": provider}));
+                }
+            }
             Err(error) => refusals.push(error.entry(&package.name)),
         }
     }
     if refusals.is_empty() {
-        json!({"result": {"ok": true, "card_section": sections.join("\n\n")}})
+        let mut reply = json!({"result": {"ok": true, "card_section": sections.join("\n\n")}});
+        if !needs.is_empty() {
+            reply["result"]["needs"] = Value::Array(needs);
+        }
+        reply
     } else {
         json!({"result": {"ok": false, "refusals": refusals}})
     }
@@ -181,11 +191,18 @@ async fn check_package(
     package: &Package,
     peer: &impl blobs::CatalogPeer,
     key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
-) -> Result<String, Refusal> {
-    match review_package(package, peer, key_is_taken, None).await? {
-        Some(connector) => Ok(connector.card),
-        None => Ok("Adds no service connection.".into()),
-    }
+) -> Result<(String, Option<String>), Refusal> {
+    let Some(connector) = review_package(package, peer, key_is_taken, None).await? else {
+        return Ok(("Adds no service connection.".into(), None));
+    };
+    let provider = connector
+        .manifest
+        .manifest
+        .auth
+        .oauth
+        .map(|oauth| oauth.profile_id)
+        .or(connector.key_provider);
+    Ok((connector.card, provider))
 }
 
 struct ReviewedConnector {
