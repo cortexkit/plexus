@@ -1,5 +1,5 @@
-//! `permissions/v1`: revocable agent GitHub bot and module search grants,
-//! shaped as rows on the operator's permissions page.
+//! `permissions/v1`: revocable GitHub bot, plugin access and module search
+//! grants, shaped as rows on the operator's permissions page.
 //!
 //! Module rows cover only web and code search. GitHub bot carrier grants
 //! stay off the page: revoking one would break bot access for every agent,
@@ -16,6 +16,7 @@
 //! | `github_bot_speak` | every selector except `create_issue` and `create_pull_request`: comment, edit comment, review, react, edit, close, reopen, assignees, labels, and the reads they depend on |
 //! | `github_bot_open_issues` | `create_issue` |
 //! | `github_bot_open_pull_requests` | `create_pull_request` |
+//! | `plugin_access` | Prefrontal invoke grants for one agent on an installed plugin connection with a live Prefrontal module invoke grant |
 //!
 //! Module search grants fold across connections into one `web_search` and
 //! one `code_search` row per module. A bot selector plexus does not know yet
@@ -28,12 +29,14 @@
 //! be split, and leaving it live would keep authority the operator asked to
 //! end.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cortexkit_store::StoreError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::github::{PREFRONTAL_MODULE_ID, PREFRONTAL_PRINCIPAL};
+use crate::storage::catalog_plugins::{Install, PluginPairChange, OWNER as PLUGIN_OWNER};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::{AuditRecord, PlexusStore};
 
@@ -48,6 +51,7 @@ const MODULE: &str = "plexus";
 /// The selectors with a row of their own. Every other selector is speech.
 const CREATE_ISSUE: &str = "create_issue";
 const CREATE_PULL_REQUEST: &str = "create_pull_request";
+const PLUGIN_ACCESS_SCOPE: &str = "plugin_access";
 
 /// One of the three rows a bot connection can have for an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,7 +110,11 @@ impl Capability {
 /// every list for as long as any of its grants is live, however many of its
 /// grants come and go.
 pub fn row_id(agent_id: &str, connection_id: &str, capability: Capability) -> String {
-    hashed_row_id(&[CAPABILITY, agent_id, connection_id, capability.scope()])
+    agent_row_id(agent_id, connection_id, capability.scope())
+}
+
+fn agent_row_id(agent_id: &str, connection_id: &str, scope: &str) -> String {
+    hashed_row_id(&[CAPABILITY, agent_id, connection_id, scope])
 }
 
 fn hashed_row_id(parts: &[&str]) -> String {
@@ -263,10 +271,105 @@ fn module_rows(grants: &[LiveModuleGrant]) -> Vec<ModuleSearchRow> {
     rows.into_values().collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginAccessRow {
+    id: String,
+    agent_id: String,
+    package: String,
+    connection_id: String,
+    title: String,
+    granted_at_ms: i64,
+    expires_at_ms: Option<i64>,
+}
+
+impl PluginAccessRow {
+    fn to_wire(&self) -> Value {
+        let mut wire = json!({
+            "id": self.id,
+            "agent_id": self.agent_id,
+            "holder": {"kind": "agent", "agent_id": self.agent_id},
+            "module": MODULE,
+            "subject_label": self.title,
+            "scope": PLUGIN_ACCESS_SCOPE,
+            "scope_label": format!("Can use {}.", self.title),
+            "granted_at_ms": self.granted_at_ms,
+        });
+        if let Some(expires_at_ms) = self.expires_at_ms {
+            wire["expires_at_ms"] = json!(expires_at_ms);
+        }
+        wire
+    }
+}
+
+fn plugin_rows(
+    store: &PlexusStore,
+    agent_grants: Vec<LiveAgentGrant>,
+    module_grants: &[LiveModuleGrant],
+    installs: &BTreeMap<String, Install>,
+) -> Result<Vec<PluginAccessRow>, StoreError> {
+    let carriers: BTreeSet<_> = module_grants
+        .iter()
+        .filter(|grant| grant.principal == PLUGIN_OWNER && grant.module_id == PREFRONTAL_MODULE_ID)
+        .map(|grant| grant.connection_id.as_str())
+        .collect();
+    let mut titles = BTreeMap::new();
+    let mut rows = BTreeMap::new();
+    for grant in agent_grants {
+        if !carriers.contains(grant.connection_id.as_str())
+            || store.catalog_plugin_awaiting_recovery(&grant.connection_id)
+        {
+            continue;
+        }
+        // The legacy agent view does not carry the authority kind or grantee.
+        if !store
+            .grant_by_id(&grant.principal, &grant.grant_id)?
+            .is_some_and(|record| {
+                record.connection_id == grant.connection_id
+                    && record.grantee_principal == PREFRONTAL_PRINCIPAL
+                    && record.authority_kind == "invoke"
+            })
+        {
+            continue;
+        }
+        let install = &installs[&grant.connection_id];
+        let title = match titles.entry(install.connection_id.as_str()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let title = match &install.capability_title {
+                    Some(title) => title.clone(),
+                    None => store.cached_manifest(&install.key)?.name.clone(),
+                };
+                entry.insert(title)
+            }
+        };
+        let row = rows
+            .entry((grant.agent_id.clone(), grant.connection_id.clone()))
+            .or_insert_with(|| PluginAccessRow {
+                id: agent_row_id(&grant.agent_id, &grant.connection_id, PLUGIN_ACCESS_SCOPE),
+                agent_id: grant.agent_id,
+                package: install.package.clone(),
+                connection_id: grant.connection_id,
+                title: title.clone(),
+                granted_at_ms: grant.created_at_ms,
+                expires_at_ms: grant.expires_at,
+            });
+        row.granted_at_ms = row.granted_at_ms.max(grant.created_at_ms);
+        row.expires_at_ms = match (row.expires_at_ms, grant.expires_at) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            _ => None,
+        };
+    }
+    Ok(rows
+        .into_values()
+        .filter(|row| !store.catalog_plugin_awaiting_recovery(&row.connection_id))
+        .collect())
+}
+
 /// A page row held by an agent or a module; only agent rows name an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListedRow {
     Agent(PermissionRow),
+    PluginAccess(PluginAccessRow),
     Module(ModuleSearchRow),
     Label(String, crate::storage::labels::LabelGrant),
 }
@@ -275,6 +378,7 @@ impl ListedRow {
     pub fn id(&self) -> &str {
         match self {
             Self::Agent(row) => &row.id,
+            Self::PluginAccess(row) => &row.id,
             Self::Module(row) => &row.id,
             Self::Label(id, _) => id,
         }
@@ -284,13 +388,22 @@ impl ListedRow {
         match self {
             Self::Agent(row) => &row.grants,
             Self::Module(row) => &row.grants,
-            Self::Label(..) => &[],
+            Self::PluginAccess(_) | Self::Label(..) => &[],
+        }
+    }
+
+    fn agent_sort_key(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Agent(row) => Some((&row.agent_id, &row.connection_id)),
+            Self::PluginAccess(row) => Some((&row.agent_id, &row.connection_id)),
+            Self::Module(_) | Self::Label(..) => None,
         }
     }
 
     pub fn to_wire(&self) -> Value {
         let row = match self {
             Self::Agent(row) => return row.to_wire(),
+            Self::PluginAccess(row) => return row.to_wire(),
             Self::Module(row) => row,
             Self::Label(id, grant) => {
                 let kind = match grant.authority_kind.as_str() {
@@ -409,13 +522,38 @@ pub fn list(
     agent_id: Option<&str>,
     now: i64,
 ) -> Result<Vec<ListedRow>, StoreError> {
-    let mut listed: Vec<_> = rows(&store.live_agent_grants(agent_id, now)?)
+    let agent_grants = store.live_agent_grants(agent_id, now)?;
+    let installs: BTreeMap<_, _> = store
+        .catalog_plugin_installs()?
         .into_iter()
-        .map(ListedRow::Agent)
+        .map(|install| (install.connection_id.clone(), install))
         .collect();
-    if agent_id.is_none() {
+    let (plugin, legacy): (Vec<_>, Vec<_>) = agent_grants.into_iter().partition(|grant| {
+        grant.principal == PLUGIN_OWNER && installs.contains_key(&grant.connection_id)
+    });
+    let module_grants = if agent_id.is_none() || !plugin.is_empty() {
+        store.live_module_grants(now)?
+    } else {
+        Vec::new()
+    };
+    let mut listed: Vec<_> = rows(&legacy).into_iter().map(ListedRow::Agent).collect();
+    if !plugin.is_empty() {
         listed.extend(
-            module_rows(&store.live_module_grants(now)?)
+            plugin_rows(store, plugin, &module_grants, &installs)?
+                .into_iter()
+                .map(ListedRow::PluginAccess),
+        );
+        listed.sort_by(|a, b| a.agent_sort_key().cmp(&b.agent_sort_key()));
+    }
+    if agent_id.is_none() {
+        let module_grants = module_grants
+            .into_iter()
+            .filter(|grant| {
+                grant.principal != PLUGIN_OWNER || !installs.contains_key(&grant.connection_id)
+            })
+            .collect::<Vec<_>>();
+        listed.extend(
+            module_rows(&module_grants)
                 .into_iter()
                 .map(ListedRow::Module),
         );
@@ -492,24 +630,31 @@ pub enum RevokeOutcome {
 /// under the same key. Local ids resolve only among local rows, so neither id
 /// namespace can revoke the other's rows.
 ///
-/// Each local grant goes through [`PlexusStore::revoke_grant`], the path the admin
-/// `revoke-grant` takes: the revocation is appended to the journal and
-/// fsynced, then one fenced transaction snapshots the row into
-/// `grant_revocations` and deletes it. A database restored from before the
-/// revoke replays the journal on open, so the grant stays revoked.
+/// Local grants are journaled before deletion so a database restored from
+/// before the revoke cannot restore their authority.
 ///
-/// Local grants are revoked one at a time. A crash or store error part way leaves
-/// every grant before it fully revoked and every grant after it untouched;
-/// the row is still listed under the same id, because the id depends only on
-/// the holder and capability (plus the connection for agent rows), so a retry finds the rest
-/// and finishes. A grant journaled but not yet deleted is removed by the
-/// replay on the next open. Each revoked grant gets an audit row; a failed
-/// audit append is logged and does not undo the revocation.
+/// GitHub and search grants are revoked one at a time. After a partial
+/// failure, the row keeps its id so a retry can revoke any remaining grants.
+/// Plugin access uses one store transaction and immediate journal
+/// recovery if it fails. Route callers should use [`revoke_with_plugin_changes`]
+/// to publish plugin access changes after the transaction or recovery commits.
 pub fn revoke(
     store: &PlexusStore,
     caller: &str,
     id: &str,
     now: i64,
+) -> Result<RevokeOutcome, StoreError> {
+    revoke_with_plugin_changes(store, caller, id, now, |_| {})
+}
+
+/// Revoke a permissions row and hand committed plugin pair changes to the
+/// caller, including losses replayed from the journal after a failed revoke.
+pub fn revoke_with_plugin_changes(
+    store: &PlexusStore,
+    caller: &str,
+    id: &str,
+    now: i64,
+    mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>),
 ) -> Result<RevokeOutcome, StoreError> {
     if id.starts_with("plxf_") {
         return Ok(if store.delete_federated_row(id)? {
@@ -521,12 +666,19 @@ pub fn revoke(
     if !id.starts_with("plx_") {
         return Ok(RevokeOutcome::NotFound);
     }
+    let recovered = store.recover_catalog_plugin_grants()?;
+    if !recovered.is_empty() {
+        on_plugin_changes(recovered);
+    }
     let Some(row) = list(store, None, now)?
         .into_iter()
         .find(|row| row.id() == id)
     else {
         return Ok(RevokeOutcome::NotFound);
     };
+    if let ListedRow::PluginAccess(row) = &row {
+        return revoke_plugin_row(store, caller, row, &mut on_plugin_changes);
+    }
     if let ListedRow::Label(_, grant) = &row {
         let mut audit =
             AuditRecord::ceremony(&grant.principal, None, None, "revoke_label_grant", "", None);
@@ -553,19 +705,16 @@ pub fn revoke(
         // admin `revoke-grant` or the agent-retirement sweep) removed it
         // after `list` read it. Nothing is left to revoke or record.
         if store.revoke_grant_as(&grant.principal, &grant.grant_id, caller)? {
-            if let Err(error) = store.append_audit(&AuditRecord::permissions_revocation(
+            audit_grant_revocation(
+                store,
                 caller,
-                &grant.principal,
+                grant,
                 match &row {
                     ListedRow::Agent(row) => Some(&row.agent_id),
-                    ListedRow::Module(_) | ListedRow::Label(..) => None,
+                    _ => None,
                 },
-                &grant.connection_id,
-                &grant.grant_id,
                 row.id(),
-            )) {
-                eprintln!(error governance: "audit append failed: permissions.revoke principal={:?} grant_id={:?}: {error}", grant.principal, grant.grant_id);
-            }
+            );
             revoked.push(grant.clone());
         }
     }
@@ -574,6 +723,73 @@ pub fn revoke(
     } else {
         RevokeOutcome::Revoked(revoked)
     })
+}
+
+fn revoke_plugin_row(
+    store: &PlexusStore,
+    caller: &str,
+    row: &PluginAccessRow,
+    on_plugin_changes: &mut impl FnMut(Vec<PluginPairChange>),
+) -> Result<RevokeOutcome, StoreError> {
+    let result = match store.revoke_catalog_plugin_access_checked(
+        &row.agent_id,
+        &row.package,
+        Some(&row.connection_id),
+        caller,
+    ) {
+        Ok(Some(result)) => result,
+        Ok(None) => return Ok(RevokeOutcome::NotFound),
+        Err(error) => {
+            match store.recover_catalog_plugin_grants() {
+                Ok(changes) if !changes.is_empty() => on_plugin_changes(changes),
+                Ok(_) => (),
+                Err(recovery) => {
+                    crate::diag!(error governance: "plugin grant recovery after permissions.revoke failed: {recovery}");
+                }
+            }
+            return Err(error);
+        }
+    };
+    if !result.pair_changes.is_empty() {
+        on_plugin_changes(result.pair_changes);
+    }
+    let revoked: Vec<_> = result
+        .revoked_grants
+        .into_iter()
+        .map(|(grant_id, agent_id)| {
+            let grant = HeldGrant {
+                principal: PLUGIN_OWNER.into(),
+                grant_id,
+                connection_id: row.connection_id.clone(),
+            };
+            audit_grant_revocation(store, caller, &grant, agent_id.as_deref(), &row.id);
+            grant
+        })
+        .collect();
+    Ok(if revoked.is_empty() {
+        RevokeOutcome::NotFound
+    } else {
+        RevokeOutcome::Revoked(revoked)
+    })
+}
+
+fn audit_grant_revocation(
+    store: &PlexusStore,
+    caller: &str,
+    grant: &HeldGrant,
+    agent_id: Option<&str>,
+    id: &str,
+) {
+    if let Err(error) = store.append_audit(&AuditRecord::permissions_revocation(
+        caller,
+        &grant.principal,
+        agent_id,
+        &grant.connection_id,
+        &grant.grant_id,
+        id,
+    )) {
+        crate::diag!(error governance: "audit append failed: permissions.revoke principal={:?} grant_id={:?}: {error}", grant.principal, grant.grant_id);
+    }
 }
 
 #[cfg(test)]
@@ -724,3 +940,349 @@ mod tests {
 
 #[cfg(test)]
 mod search_tests;
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+    use crate::grant_journal;
+    use crate::storage::catalog_plugins::{
+        InstallPicks, PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin,
+    };
+    use crate::storage::{now_ms, plexus_store_descriptor, MIGRATIONS};
+    use crate::test_scratch::Scratch;
+    use rusqlite::params;
+
+    const PACKAGE: &str = "@cortexkit/plugin-alpha";
+    const KEY: &str = "ck__alpha";
+    const CONNECTION: &str = "plugin-ck__alpha";
+    const OPERATOR: &str = "reserved:cingulate";
+    const A_ROW: &str = "plx_c379d017fc32022e91fa7026";
+
+    fn reviewed(key: &str, digest: &str) -> ReviewedPlugin {
+        let manifest = crate::manifest::ingest_value(json!({
+            "schema_version": 1, "key": key, "name": "Alpha connector", "description": "fixture",
+            "tier": "S2", "reuse_path": "mcp_direct", "reuse_rationale": "fixture",
+            "transport": {"kind": "mcp_remote", "url": "https://example.test/mcp"},
+            "auth": {"mode": "none"}, "credential_bindings": [],
+            "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+            "actions_baseline": [
+                {"name":"search", "risk":"read", "input_schema":{"type":"object"}},
+                {"name":"update", "risk":"write", "input_schema":{"type":"object"}}
+            ],
+            "defaults": {"ask_first_risk": ["write"]}, "availability": "ga"
+        }))
+        .unwrap();
+        ReviewedPlugin {
+            package: PACKAGE.into(),
+            version: "1.0".into(),
+            manifest_sha256: digest.into(),
+            archive_sha256: "archive".into(),
+            key_provider: None,
+            manifest,
+        }
+    }
+
+    fn capability() -> PluginCapability {
+        PluginCapability {
+            tag: "plugin:alpha".into(),
+            title: "Alpha tools".into(),
+            guide: "Guide".into(),
+        }
+    }
+
+    fn install(store: &PlexusStore, key: &str, review: &str, picks: &[&str]) {
+        store
+            .apply_catalog_plugins_with_access(
+                review,
+                &[reviewed(key, review)],
+                &BTreeSet::new(),
+                &BTreeMap::from([(
+                    PACKAGE.into(),
+                    PluginPackageAccess {
+                        capability: capability(),
+                        tool_names: BTreeSet::from(["alpha_search".into(), "alpha_update".into()]),
+                        picks: Some(InstallPicks {
+                            review_id: review.into(),
+                            agent_ids: picks.iter().map(|id| (*id).into()).collect(),
+                        }),
+                    },
+                )]),
+            )
+            .unwrap();
+    }
+
+    fn open(path: &Scratch) -> PlexusStore {
+        PlexusStore::open(&plexus_store_descriptor(path.to_str().unwrap())).unwrap()
+    }
+
+    fn journal(path: &Scratch) -> Vec<String> {
+        grant_journal::read(&path.with_file_name(grant_journal::NAME))
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.grant_id)
+            .collect()
+    }
+
+    fn list_wire(store: &PlexusStore, agent: Option<&str>, now: i64) -> Vec<Value> {
+        list(store, agent, now)
+            .unwrap()
+            .iter()
+            .map(ListedRow::to_wire)
+            .collect()
+    }
+
+    #[test]
+    fn migrated_plugin_row_keeps_its_id_through_backfill_and_other_rows_keep_their_bytes() {
+        let path = Scratch::database("permissions-plugin-migration");
+        let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+        let old = cortexkit_store::open_sqlite(&descriptor).unwrap();
+        let first_plugin_access = MIGRATIONS.iter().position(|m| m.version == 71).unwrap();
+        old.migrate("plexus", &MIGRATIONS[..first_plugin_access])
+            .unwrap();
+        let manifest = reviewed(KEY, "old").manifest;
+        old.with_conn_fenced(|conn| {
+            conn.execute(
+                "INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms,plugin_package)
+                 VALUES (?1,?2,1,?3,?4,1,?5)",
+                params![crate::storage::CATALOG_PRINCIPAL, KEY, manifest.content_hash, manifest.json.to_string(), PACKAGE],
+            )?;
+            conn.execute(
+                "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                 VALUES ('direct',?1,?2,'active',1,1), ('direct','github-legacy','github','active',1,1),
+                        ('direct','search-legacy',?3,'active',1,1)",
+                params![CONNECTION, KEY, crate::code_search::BACKEND],
+            )?;
+            conn.execute(
+                "INSERT INTO catalog_plugin_installs (package,version,manifest_sha256,archive_sha256,key,connection_id,generation_id)
+                 VALUES (?1,'1.0','old','archive',?2,?3,'old')",
+                params![PACKAGE, KEY, CONNECTION],
+            )?;
+            conn.execute(
+                "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,
+                                     risk_ceiling,action_selectors,expires_at,created_at_ms)
+                 VALUES ('direct','carrier',?1,'reserved:prefrontal',NULL,'invoke','write','[\"search\",\"update\"]',NULL,2),
+                        ('direct','a-search',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',50,3),
+                        ('direct','a-write',?1,'reserved:prefrontal','A','invoke','write','[\"update\"]',60,4),
+                        ('direct','legacy-issue','github-legacy','direct','Legacy','invoke','write','[\"create_issue\"]',NULL,5),
+                        ('direct','legacy-search','search-legacy','reserved:reader',NULL,'invoke','read','[\"search\"]',NULL,6)",
+                [CONNECTION],
+            )?;
+            Ok(())
+        }).unwrap();
+        drop(old);
+
+        let store = open(&path);
+        let before = list_wire(&store, None, 10);
+        assert_eq!(
+            before[0],
+            json!({
+                "id": A_ROW, "agent_id": "A", "holder": {"kind":"agent", "agent_id":"A"},
+                "module": "plexus", "subject_label": "Alpha connector", "scope": "plugin_access",
+                "scope_label": "Can use Alpha connector.", "granted_at_ms": 4, "expires_at_ms": 60,
+            })
+        );
+        let non_plugin = json!([
+            {
+                "id": "plx_13415c20d20f005a9ad8106e", "agent_id": "Legacy",
+                "holder": {"kind":"agent", "agent_id":"Legacy"}, "module": "plexus",
+                "subject_label": "Open issues as an unknown GitHub bot", "scope": "github_bot_open_issues",
+                "scope_label": "an unknown GitHub bot can open new issues. No repository is bound to it now.",
+                "granted_at_ms": 5,
+            },
+            {
+                "id": "plx_7088dcd2fb8edd65f70b1979", "holder": {"kind":"module", "module_id":"reader"},
+                "module": "plexus", "subject_label": "Code search", "scope": "code_search",
+                "scope_label": "Can search public code on GitHub.", "granted_at_ms": 6,
+            },
+        ]);
+        let expected = serde_json::to_vec(&non_plugin).unwrap();
+        assert_eq!(serde_json::to_vec(&before[1..]).unwrap(), expected);
+
+        let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+        assert!(store
+            .backfill_catalog_plugin_capability(&install, &capability())
+            .unwrap());
+        let after = list_wire(&store, None, 10);
+        let mut updated = before[0].clone();
+        updated["subject_label"] = json!("Alpha tools");
+        updated["scope_label"] = json!("Can use Alpha tools.");
+        assert_eq!(after[0], updated);
+        assert_eq!(serde_json::to_vec(&after[1..]).unwrap(), expected);
+        assert_eq!(list_wire(&store, Some("A"), 55), [updated]);
+        assert!(list_wire(&store, Some("A"), 60).is_empty());
+    }
+
+    #[test]
+    fn a_poll_grant_or_another_modules_invoke_does_not_keep_orphans_listed() {
+        let path = Scratch::database("permissions-plugin-orphan");
+        let store = open(&path);
+        install(&store, KEY, "review", &["A"]);
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,
+                                     risk_ceiling,action_selectors,created_at_ms)
+                 VALUES ('direct','module-poll',?1,'reserved:prefrontal',NULL,'poll','write','[\"search\",\"update\"]',1),
+                        ('direct','module-other',?1,'reserved:other',NULL,'invoke','write','[\"search\",\"update\"]',1),
+                        ('direct','agent-poll',?1,'reserved:prefrontal','B','poll','read','[\"search\"]',1),
+                        ('direct','agent-other',?1,'reserved:other','C','invoke','read','[\"search\"]',1)",
+                [CONNECTION],
+            )?;
+            conn.execute(
+                "UPDATE grants SET expires_at=42
+                 WHERE connection_id=?1 AND grantee_principal='reserved:prefrontal'
+                   AND authority_kind='invoke' AND agent_id IS NULL",
+                [CONNECTION],
+            )?;
+            Ok(())
+        });
+        let before = list_wire(&store, None, 41);
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0]["id"], A_ROW);
+        assert!(list_wire(&store, None, 42).is_empty());
+        assert!(list_wire(&store, Some("A"), 42).is_empty());
+    }
+
+    #[test]
+    fn revoking_a_partial_row_journals_and_audits_without_publishing_a_pair_change() {
+        let path = Scratch::database("permissions-plugin-revoke");
+        let store = open(&path);
+        install(&store, KEY, "review", &["B"]);
+        let (carrier, b_grant): (String, String) = store.sql_for_test(|conn| {
+            let original = conn.query_row(
+                "SELECT (SELECT grant_id FROM grants WHERE connection_id=?1 AND agent_id IS NULL),
+                        (SELECT grant_id FROM grants WHERE connection_id=?1 AND agent_id='B')",
+                [CONNECTION],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            conn.execute(
+                "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,
+                                     risk_ceiling,action_selectors,expires_at,created_at_ms)
+                 VALUES ('direct','a-1',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',NULL,1),
+                        ('direct','a-2',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',NULL,2),
+                        ('direct','a-expired',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',1,3),
+                        ('direct','a-poll',?1,'reserved:prefrontal','A','poll','read','[\"search\"]',NULL,4)",
+                [CONNECTION],
+            )?;
+            Ok(original)
+        });
+        assert_eq!(
+            store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
+            PluginAccessState::None,
+        );
+        let listed = list_wire(&store, None, now_ms());
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["id"], A_ROW);
+        let b_row = listed[1]["id"].as_str().unwrap();
+        let mut published = Vec::new();
+        let mut revoke = |id| {
+            revoke_with_plugin_changes(&store, OPERATOR, id, now_ms(), |changes| {
+                published.extend(changes);
+            })
+            .unwrap()
+        };
+        let held = |ids: &[&str]| {
+            RevokeOutcome::Revoked(
+                ids.iter()
+                    .map(|id| HeldGrant {
+                        principal: PLUGIN_OWNER.into(),
+                        grant_id: (*id).into(),
+                        connection_id: CONNECTION.into(),
+                    })
+                    .collect(),
+            )
+        };
+        assert_eq!(revoke(A_ROW), held(&["a-1", "a-2"]));
+        assert_eq!(revoke(A_ROW), RevokeOutcome::NotFound);
+        assert_eq!(journal(&path), ["a-1", "a-2"]);
+        assert_eq!(
+            store.catalog_plugin_access_state("B", PACKAGE).unwrap(),
+            PluginAccessState::Granted,
+        );
+        assert_eq!(revoke(b_row), held(&[&carrier, &b_grant]));
+        assert_eq!(journal(&path), ["a-1", "a-2", &carrier, &b_grant]);
+        assert_eq!(published, [loss("B")]);
+        assert!(list_wire(&store, None, now_ms()).is_empty());
+        store.sql_for_test(|conn| {
+            let mut query = conn.prepare(
+                "SELECT agent_id, count(*) FROM audit_journal
+                 WHERE reason_code='permissions_revoke' AND acting_principal=?1 GROUP BY agent_id ORDER BY agent_id",
+            )?;
+            let audits = query
+                .query_map([OPERATOR], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(audits, [(None, 1), (Some("A".into()), 2), (Some("B".into()), 1)]);
+            Ok(())
+        });
+    }
+
+    fn loss(agent: &str) -> PluginPairChange {
+        PluginPairChange {
+            package: PACKAGE.into(),
+            agent_id: agent.into(),
+            state: PluginAccessState::None,
+        }
+    }
+
+    #[test]
+    fn a_row_resolved_before_reinstall_cannot_revoke_a_different_connection() {
+        let path = Scratch::database("permissions-plugin-reinstall");
+        let store = open(&path);
+        install(&store, KEY, "first", &["A"]);
+        let ListedRow::PluginAccess(row) = list(&store, Some("A"), now_ms()).unwrap().remove(0)
+        else {
+            panic!("expected a plugin row");
+        };
+        assert_eq!(row.id, A_ROW);
+        store
+            .apply_catalog_plugins("remove", &[], &BTreeSet::new())
+            .unwrap();
+        install(&store, "ck__replacement", "second", &["A"]);
+        let journal_before = journal(&path);
+        assert_eq!(
+            revoke_plugin_row(&store, OPERATOR, &row, &mut |_| panic!(
+                "stale row published a change"
+            ))
+            .unwrap(),
+            RevokeOutcome::NotFound,
+        );
+        assert_eq!(journal(&path), journal_before);
+        assert_eq!(
+            store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
+            PluginAccessState::Granted,
+        );
+        let replacement = list_wire(&store, Some("A"), now_ms());
+        assert_eq!(replacement.len(), 1);
+        assert_ne!(replacement[0]["id"], A_ROW);
+    }
+
+    #[test]
+    fn failed_revoke_commit_recovers_and_reports_the_loss_once() {
+        let path = Scratch::database("permissions-plugin-commit");
+        let store = open(&path);
+        install(&store, KEY, "review", &["A"]);
+        store.sql_for_test(|conn| conn.execute_batch(
+            "CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER fail_revoke_commit AFTER INSERT ON grant_revocations
+                WHEN new.revoked_by='reserved:cingulate'
+                BEGIN INSERT INTO test_child VALUES (7); END;",
+        ));
+        let mut published = Vec::new();
+        let result = revoke_with_plugin_changes(&store, OPERATOR, A_ROW, now_ms(), |changes| {
+            assert!(!store.catalog_plugin_awaiting_recovery(CONNECTION));
+            assert!(list_wire(&store, None, now_ms()).is_empty());
+            published.extend(changes);
+        });
+        assert!(result.unwrap_err().to_string().contains("FOREIGN KEY"));
+        assert_eq!(published, [loss("A")]);
+        assert_eq!(journal(&path).len(), 2);
+        assert!(store.recover_catalog_plugin_grants().unwrap().is_empty());
+        drop(store);
+        let reopened = open(&path);
+        assert_eq!(
+            reopened.catalog_plugin_access_state("A", PACKAGE).unwrap(),
+            PluginAccessState::None,
+        );
+        assert!(list_wire(&reopened, None, now_ms()).is_empty());
+    }
+}
