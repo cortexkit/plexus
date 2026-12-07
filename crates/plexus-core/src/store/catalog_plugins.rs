@@ -4,9 +4,15 @@ use super::catalog_store::{
     retire_manifest_on_conn, seed_catalog_plugin_from_manifest_on_conn, upsert_manifest_on_conn,
 };
 use super::*;
-use crate::manifest::{AuthMode, IngestedManifest};
+use crate::manifest::{AppManifest, AuthMode, IngestedManifest};
 use rusqlite::{params, Connection};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "catalog_plugins/access.rs"]
+mod access;
+pub(super) use access::RecoveryFence;
+use access::{current_pairs, pair_changes, GrantPlan, Grants, Guard, JournalIds, Served, Source};
+pub use access::{PluginAccessState, PluginGrantOutcome, PluginPairChange};
 
 pub const OWNER: &str = "direct";
 
@@ -21,6 +27,9 @@ pub struct Install {
     pub generation_id: String,
     pub key_provider: Option<String>,
     pub credential_id: Option<String>,
+    pub capability_tag: Option<String>,
+    pub capability_title: Option<String>,
+    pub capability_guide: Option<String>,
 }
 
 pub struct ReviewedPlugin {
@@ -32,25 +41,105 @@ pub struct ReviewedPlugin {
     pub manifest: IngestedManifest,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCapability {
+    pub tag: String,
+    pub title: String,
+    pub guide: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallPicks {
+    pub review_id: String,
+    pub agent_ids: BTreeSet<String>,
+}
+
+pub struct PluginPackageAccess {
+    pub capability: PluginCapability,
+    pub tool_names: BTreeSet<String>,
+    pub picks: Option<InstallPicks>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct CatalogPluginApply {
+    pub changed_connections: Vec<String>,
+    pub pair_changes: Vec<PluginPairChange>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PluginPickOffer {
+    pub picks_digest: String,
+    pub package: String,
+    pub manifest_sha256: String,
+    pub option_ids: BTreeSet<String>,
+    pub created_at_ms: i64,
+}
+
+const PICK_OFFER_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+const INSTALL_COLUMNS: &str = "package, version, manifest_sha256, archive_sha256, key,
+    connection_id, generation_id, key_provider, credential_id,
+    capability_tag, capability_title, capability_guide";
+
+fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
+    Ok(Install {
+        package: row.get(0)?,
+        version: row.get(1)?,
+        manifest_sha256: row.get(2)?,
+        archive_sha256: row.get(3)?,
+        key: row.get(4)?,
+        connection_id: row.get(5)?,
+        generation_id: row.get(6)?,
+        key_provider: row.get(7)?,
+        credential_id: row.get(8)?,
+        capability_tag: row.get(9)?,
+        capability_title: row.get(10)?,
+        capability_guide: row.get(11)?,
+    })
+}
+
 fn installs_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Install>> {
-    let mut statement = conn.prepare(
-        "SELECT package, version, manifest_sha256, archive_sha256, key, connection_id, generation_id, key_provider, credential_id
-         FROM catalog_plugin_installs ORDER BY package",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(Install {
-            package: row.get(0)?,
-            version: row.get(1)?,
-            manifest_sha256: row.get(2)?,
-            archive_sha256: row.get(3)?,
-            key: row.get(4)?,
-            connection_id: row.get(5)?,
-            generation_id: row.get(6)?,
-            key_provider: row.get(7)?,
-            credential_id: row.get(8)?,
-        })
-    })?;
+    let mut statement = conn.prepare(&format!(
+        "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs ORDER BY package"
+    ))?;
+    let rows = statement.query_map([], map_install)?;
     rows.collect()
+}
+
+fn install_for_package(conn: &Connection, package: &str) -> rusqlite::Result<Option<Install>> {
+    conn.query_row(
+        &format!("SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs WHERE package=?1"),
+        [package],
+        map_install,
+    )
+    .optional()
+}
+
+fn installed_manifest(conn: &Connection, install: &Install) -> rusqlite::Result<AppManifest> {
+    let json: String = conn.query_row(
+        "SELECT manifest_json FROM app_manifests WHERE principal=?1 AND key=?2 AND plugin_package=?3",
+        (CATALOG_PRINCIPAL, &install.key, &install.package),
+        |row| row.get(0),
+    )?;
+    parse_json_column(&json)
+}
+
+pub fn preserves_plugin_authority(
+    prior: &AppManifest,
+    next: &AppManifest,
+    prior_key_provider: Option<&str>,
+    next_key_provider: Option<&str>,
+) -> bool {
+    prior.tier == next.tier
+        && prior.transport == next.transport
+        && prior.auth == next.auth
+        && prior_key_provider == next_key_provider
+        && prior.defaults == next.defaults
+        && next
+            .actions_baseline
+            .iter()
+            .filter(|action| !action.facade_only)
+            .all(|action| prior.actions_baseline.contains(action))
 }
 
 impl PlexusStore {
@@ -73,6 +162,72 @@ impl PlexusStore {
         self.inner.with_read(installs_on_conn)
     }
 
+    pub fn catalog_plugin_retired_tool_names(
+        &self,
+    ) -> Result<BTreeMap<String, String>, StoreError> {
+        self.inner.with_read(retired_names_on_conn)
+    }
+
+    pub fn backfill_catalog_plugin_capability(
+        &self,
+        install: &Install,
+        capability: &PluginCapability,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE catalog_plugin_installs SET capability_tag=?1, capability_title=?2, capability_guide=?3
+                 WHERE package=?4 AND manifest_sha256=?5 AND capability_tag IS NULL",
+                params![capability.tag, capability.title, capability.guide, install.package, install.manifest_sha256],
+            ).map(|changed| changed != 0)
+        })
+    }
+
+    pub fn save_catalog_plugin_pick_offer(
+        &self,
+        offer: &PluginPickOffer,
+    ) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let options = serde_json::to_string(&offer.option_ids)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+            conn.execute(
+                "INSERT INTO catalog_plugin_pick_offers (picks_digest, package, manifest_sha256, option_ids, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(picks_digest) DO UPDATE SET created_at_ms=excluded.created_at_ms",
+                params![offer.picks_digest, offer.package, offer.manifest_sha256, options, offer.created_at_ms],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn catalog_plugin_pick_offer(
+        &self,
+        digest: &str,
+    ) -> Result<Option<PluginPickOffer>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT package, manifest_sha256, option_ids, created_at_ms FROM catalog_plugin_pick_offers
+                 WHERE picks_digest=?1 AND created_at_ms>=?2",
+                (digest, now_ms() - PICK_OFFER_LIFETIME_MS), |row| Ok(PluginPickOffer {
+                    picks_digest: digest.into(),
+                    package: row.get(0)?,
+                    manifest_sha256: row.get(1)?,
+                    option_ids: parse_json_column(&row.get::<_, String>(2)?)?,
+                    created_at_ms: row.get(3)?,
+                }),
+            ).optional()
+        })
+    }
+
+    pub fn prune_catalog_plugin_pick_offers(&self) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "DELETE FROM catalog_plugin_pick_offers WHERE created_at_ms<?1",
+                [now_ms() - PICK_OFFER_LIFETIME_MS],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn catalog_plugin_key_taken(&self, package: &str, key: &str) -> Result<bool, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
@@ -93,18 +248,94 @@ impl PlexusStore {
         reviewed: &[ReviewedPlugin],
         unchanged: &BTreeSet<&str>,
     ) -> Result<Vec<String>, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.apply_catalog_plugins_with_access(generation, reviewed, unchanged, &BTreeMap::new())
+            .map(|applied| applied.changed_connections)
+    }
+
+    /// Apply reviewed plugin installs and approved picks together. Validation
+    /// and staging must finish for every package before any grant is journaled.
+    pub fn apply_catalog_plugins_with_access(
+        &self,
+        generation: &str,
+        reviewed: &[ReviewedPlugin],
+        unchanged: &BTreeSet<&str>,
+        access: &BTreeMap<String, PluginPackageAccess>,
+    ) -> Result<CatalogPluginApply, StoreError> {
+        self.plugin_write(|conn| {
             let installed = installs_on_conn(conn)?;
-            let mut changed = Vec::new();
+            check_claims(conn, &installed, reviewed, unchanged, access)?;
+            let journal = JournalIds::read(self)?;
+            let guard = Guard {
+                conn,
+                journal: &journal,
+            };
+            let now = now_ms();
+            let mut changed_connections = Vec::new();
+            let mut packages = BTreeMap::new();
+            let mut before = BTreeSet::new();
+            let mut plans = Vec::new();
+            let mut removals = Vec::new();
             for plugin in reviewed {
                 let prior = installed.iter().find(|row| row.package == plugin.package);
-                if let Some(id) = install_on_conn(conn, generation, plugin, prior)
-                    .map_err(|error| plugin_error(&plugin.package, error))?
-                {
-                    changed.push(id);
+                if prior.is_some_and(|row| row.manifest_sha256 == plugin.manifest_sha256) {
+                    continue;
                 }
+                let old_manifest = prior.map(|row| installed_manifest(conn, row)).transpose()?;
+                let id = install_on_conn(conn, generation, plugin, prior)
+                    .map_err(|error| plugin_error(&plugin.package, error))?
+                    .expect("unchanged plugins were skipped");
+                let reviewed_access = access.get(&plugin.package);
+                set_capability_on_conn(
+                    conn,
+                    &plugin.package,
+                    reviewed_access.map(|row| &row.capability),
+                )?;
+                if let (Some(prior), Some(old_manifest)) = (prior, &old_manifest) {
+                    retire_names(
+                        conn,
+                        prior,
+                        old_manifest,
+                        reviewed_access.map(|row| &row.tool_names),
+                    )?;
+                }
+
+                let grants = Grants::read(conn, &id, false)?;
+                let old_served = old_manifest.as_ref().and_then(Served::new);
+                before.extend(grants.pairs(&plugin.package, old_served.as_ref(), now));
+                let mut plan = GrantPlan::new(&id, grants);
+                let next = &plugin.manifest.manifest;
+                let served = Served::new(next);
+                if let (Some(prior), Some(old_manifest)) = (prior, old_manifest.as_ref()) {
+                    let preserve = preserves_plugin_authority(
+                        old_manifest,
+                        next,
+                        prior.key_provider.as_deref(),
+                        plugin.key_provider.as_deref(),
+                    );
+                    plan.upgrade(
+                        &guard,
+                        old_served.as_ref().filter(|_| preserve),
+                        served.as_ref(),
+                        now,
+                    )?;
+                }
+                if let Some(picks) = reviewed_access.and_then(|row| row.picks.as_ref()) {
+                    let served = served.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+                    for agent in &picks.agent_ids {
+                        plan.pair(
+                            &guard,
+                            served,
+                            now,
+                            Source::InstallReview(&picks.review_id),
+                            agent,
+                        )?;
+                    }
+                }
+                plans.push((plugin.manifest.manifest.key.clone(), plan));
+                packages.insert(id.clone(), plugin.package.clone());
+                changed_connections.push(id);
             }
-            for prior in installed {
+            for prior in &installed {
                 if unchanged.contains(prior.package.as_str())
                     || reviewed
                         .iter()
@@ -112,15 +343,53 @@ impl PlexusStore {
                 {
                     continue;
                 }
-                self.remove_plugin_on_conn(conn, &prior)
+                self.remove_plugin_on_conn(conn, prior, false, now)
                     .map_err(|error| plugin_error(&prior.package, error))?;
-                changed.push(prior.connection_id);
+                let manifest = installed_manifest(conn, prior)?;
+                retire_names(conn, prior, &manifest, None)?;
+                let grants = Grants::read(conn, &prior.connection_id, true)?;
+                before.extend(grants.pairs(&prior.package, Served::new(&manifest).as_ref(), now));
+                let mut plan = GrantPlan::new(&prior.connection_id, grants);
+                plan.revoke_all();
+                plans.push((prior.key.clone(), plan));
+                packages.insert(prior.connection_id.clone(), prior.package.clone());
+                changed_connections.push(prior.connection_id.clone());
+                removals.push(prior);
             }
-            Ok(changed)
+            for package in packages.values() {
+                conn.execute(
+                    "DELETE FROM catalog_plugin_pick_offers WHERE package=?1",
+                    [package],
+                )?;
+            }
+            if !packages.is_empty() {
+                self.plugin_recovery.begin(packages.clone(), before.clone());
+            }
+            for (_, plan) in &mut plans {
+                plan.journal_and_revoke(self, conn, "catalog", now)?;
+            }
+            for (key, plan) in &plans {
+                plan.mint(conn, key)?;
+            }
+            for prior in removals {
+                self.remove_plugin_on_conn(conn, prior, true, now)
+                    .map_err(|error| plugin_error(&prior.package, error))?;
+            }
+            let after = current_pairs(conn, packages.values(), now)?;
+            Ok(CatalogPluginApply {
+                changed_connections,
+                pair_changes: pair_changes(&before, &after),
+            })
         })
     }
 
-    fn remove_plugin_on_conn(&self, conn: &Connection, prior: &Install) -> rusqlite::Result<()> {
+    fn remove_plugin_on_conn(
+        &self,
+        conn: &Connection,
+        prior: &Install,
+        apply: bool,
+        now: i64,
+    ) -> rusqlite::Result<()> {
         let owned: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM app_manifests WHERE principal=?1 AND key=?2 AND plugin_package=?3)
              AND NOT EXISTS(SELECT 1 FROM connections WHERE principal=?4 AND connection_id=?5 AND app_key<>?2)",
@@ -132,13 +401,21 @@ impl PlexusStore {
                 "plugin does not own its recorded connector".into(),
             ));
         }
-        match self.delete_connection_on_conn(conn, OWNER, &prior.connection_id, true, now_ms())? {
+        match self.delete_connection_on_conn(conn, OWNER, &prior.connection_id, apply, now)? {
             DeleteConnectionOutcome::Deleted { .. } | DeleteConnectionOutcome::NotFound => {}
+            // A dry run may see live grants: the caller revokes them before
+            // calling again to delete the connection.
+            DeleteConnectionOutcome::WouldDelete { .. }
+            | DeleteConnectionOutcome::HasLiveGrants { .. }
+                if !apply => {}
             outcome => {
                 return Err(rusqlite::Error::InvalidParameterName(format!(
                     "cannot delete connection: {outcome:?}"
                 )))
             }
+        }
+        if !apply {
+            return Ok(());
         }
         retire_manifest_on_conn(conn, CATALOG_PRINCIPAL, &prior.key)?;
         conn.execute(
@@ -186,6 +463,129 @@ impl PlexusStore {
             Ok(changed != 0)
         })
     }
+}
+
+fn set_capability_on_conn(
+    conn: &Connection,
+    package: &str,
+    capability: Option<&PluginCapability>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE catalog_plugin_installs SET capability_tag=?1, capability_title=?2, capability_guide=?3 WHERE package=?4",
+        params![capability.map(|cap| &cap.tag), capability.map(|cap| &cap.title), capability.map(|cap| &cap.guide), package],
+    )?;
+    Ok(())
+}
+
+fn retired_names_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
+    let mut statement =
+        conn.prepare("SELECT name, package FROM catalog_plugin_retired_tool_names ORDER BY name")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+fn owned_tool_names(install: &Install, manifest: &AppManifest) -> BTreeSet<String> {
+    if install.capability_tag.is_none() {
+        return BTreeSet::new();
+    }
+    let unscoped = install
+        .package
+        .rsplit('/')
+        .next()
+        .unwrap_or(&install.package);
+    let prefix = unscoped
+        .strip_prefix("plugin-")
+        .unwrap_or(unscoped)
+        .replace('-', "_");
+    manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| !action.facade_only)
+        .map(|action| format!("{prefix}_{}", action.name))
+        .collect()
+}
+
+fn retire_names(
+    conn: &Connection,
+    install: &Install,
+    manifest: &AppManifest,
+    kept: Option<&BTreeSet<String>>,
+) -> rusqlite::Result<()> {
+    for name in owned_tool_names(install, manifest) {
+        if kept.is_some_and(|kept| kept.contains(&name)) {
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO catalog_plugin_retired_tool_names (name, package) VALUES (?1, ?2)
+             ON CONFLICT(name) DO NOTHING",
+            (name, &install.package),
+        )?;
+    }
+    Ok(())
+}
+
+fn check_claims(
+    conn: &Connection,
+    installed: &[Install],
+    reviewed: &[ReviewedPlugin],
+    unchanged: &BTreeSet<&str>,
+    access: &BTreeMap<String, PluginPackageAccess>,
+) -> rusqlite::Result<()> {
+    if access.is_empty() {
+        return Ok(());
+    }
+    let mut names = retired_names_on_conn(conn)?;
+    let mut tags = BTreeMap::new();
+    for prior in installed
+        .iter()
+        .filter(|prior| prior.capability_tag.is_some())
+    {
+        for name in owned_tool_names(prior, &installed_manifest(conn, prior)?) {
+            names.insert(name, prior.package.clone());
+        }
+        if unchanged.contains(prior.package.as_str())
+            || reviewed.iter().any(|row| row.package == prior.package)
+        {
+            tags.insert(
+                prior
+                    .capability_tag
+                    .as_deref()
+                    .expect("filtered capability tags"),
+                prior.package.as_str(),
+            );
+        }
+    }
+    for plugin in reviewed {
+        let Some(access) = access.get(&plugin.package) else {
+            continue;
+        };
+        let tag = access.capability.tag.as_str();
+        if tags
+            .insert(tag, &plugin.package)
+            .is_some_and(|owner| owner != plugin.package)
+        {
+            return Err(plugin_error(
+                &plugin.package,
+                rusqlite::Error::InvalidParameterName(format!(
+                    "capability tag {tag} belongs to another plugin"
+                )),
+            ));
+        }
+        for name in &access.tool_names {
+            if names
+                .insert(name.clone(), plugin.package.clone())
+                .is_some_and(|owner| owner != plugin.package)
+            {
+                return Err(plugin_error(
+                    &plugin.package,
+                    rusqlite::Error::InvalidParameterName(format!(
+                        "tool name {name} belongs to another plugin"
+                    )),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn install_on_conn(
@@ -307,6 +707,10 @@ fn plugin_error(package: &str, error: rusqlite::Error) -> rusqlite::Error {
 }
 
 #[cfg(test)]
+#[path = "catalog_plugins/access_tests.rs"]
+mod access_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -336,7 +740,8 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
             assert_eq!(boot, ("old-hash".into(), "retired".into(), None));
-            assert!(installs_on_conn(conn)?.is_empty());
+            let installs: i64 = conn.query_row("SELECT count(*) FROM catalog_plugin_installs", [], |row| row.get(0))?;
+            assert_eq!(installs, 0);
             Ok(())
         }).unwrap();
     }

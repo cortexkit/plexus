@@ -1327,6 +1327,34 @@ CREATE TABLE catalog_plugin_installs (
 );
 "#,
     },
+    Migration {
+        version: 71,
+        statements: r#"
+ALTER TABLE catalog_plugin_installs ADD COLUMN capability_tag TEXT;
+ALTER TABLE catalog_plugin_installs ADD COLUMN capability_title TEXT;
+ALTER TABLE catalog_plugin_installs ADD COLUMN capability_guide TEXT;
+
+CREATE TABLE catalog_plugin_pick_offers (
+    picks_digest TEXT NOT NULL PRIMARY KEY,
+    package TEXT NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    option_ids TEXT NOT NULL CHECK(json_valid(option_ids) AND json_type(option_ids) = 'array'),
+    created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_catalog_plugin_pick_offers_package ON catalog_plugin_pick_offers(package);
+
+CREATE TABLE catalog_plugin_retired_tool_names (
+    name TEXT NOT NULL PRIMARY KEY,
+    package TEXT NOT NULL
+);
+
+CREATE TABLE plugin_grant_sources (
+    grant_id TEXT NOT NULL PRIMARY KEY,
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('install_review', 'grant_request')),
+    source_id TEXT NOT NULL
+);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

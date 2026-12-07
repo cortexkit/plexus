@@ -284,6 +284,7 @@ pub struct PlexusStore {
     inner: SqliteStore,
     manifest_cache: std::sync::Mutex<ManifestCache>,
     grant_journal: Option<PathBuf>,
+    plugin_recovery: catalog_plugins::RecoveryFence,
     outbox_ready: tokio::sync::Notify,
     /// Resume removal of outbox markers whose trigger event is gone; restart on open.
     orphan_sweep_after: std::sync::Mutex<Option<String>>,
@@ -467,6 +468,7 @@ impl PlexusStore {
         Ok(Self {
             inner: store,
             grant_journal,
+            plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),
