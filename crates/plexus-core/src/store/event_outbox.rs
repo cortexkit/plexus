@@ -3261,6 +3261,7 @@ mod tests {
         let store = PlexusStore {
             inner,
             grant_journal: None,
+            plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),

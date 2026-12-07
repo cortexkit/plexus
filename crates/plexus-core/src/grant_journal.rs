@@ -132,6 +132,20 @@ pub(crate) fn append(path: &Path, entry: &Revocation) -> rusqlite::Result<()> {
     append_all(path, std::slice::from_ref(entry))
 }
 
+/// Persist a revocation before removing authority. A caller whose transaction
+/// fails after the append must replay the journal before serving that authority.
+pub(crate) fn revoke_on_conn(
+    conn: &Connection,
+    path: Option<&Path>,
+    entry: &Revocation,
+    actor: &str,
+) -> rusqlite::Result<bool> {
+    if let Some(path) = path {
+        append(path, entry)?;
+    }
+    Ok(apply_as(conn, entry, actor)? != 0)
+}
+
 pub(crate) fn append_all(path: &Path, entries: &[Revocation]) -> rusqlite::Result<()> {
     append_records(path, entries, |tail| parse_record(tail).is_ok())
 }

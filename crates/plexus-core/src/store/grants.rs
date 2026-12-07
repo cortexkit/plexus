@@ -82,7 +82,7 @@ pub(crate) fn mint_grants_bounded_on_conn(
     Ok(Ok(minted))
 }
 
-fn grant_summary_on_conn(
+pub(super) fn grant_summary_on_conn(
     conn: &Connection,
     principal: &str,
     grant_id: &str,
@@ -820,10 +820,12 @@ impl PlexusStore {
                 grant_id: grant_id.into(),
                 revoked_at_ms: now_ms(),
             };
-            if let Some(path) = &self.grant_journal {
-                crate::grant_journal::append(path, &entry)?;
-            }
-            let applied = crate::grant_journal::apply_as(conn, &entry, actor)? != 0;
+            let applied = crate::grant_journal::revoke_on_conn(
+                conn,
+                self.grant_journal.as_deref(),
+                &entry,
+                actor,
+            )?;
             if applied {
                 append_audit_for(conn, audit, &revoked)?;
             }

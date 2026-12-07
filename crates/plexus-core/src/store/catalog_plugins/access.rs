@@ -1,0 +1,801 @@
+use super::*;
+use crate::github::PREFRONTAL_PRINCIPAL as PREFRONTAL;
+use crate::grant_journal::{self, Revocation};
+use crate::manifest::Risk;
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginAccessState {
+    None,
+    Granted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PluginPairChange {
+    pub package: String,
+    pub agent_id: String,
+    pub state: PluginAccessState,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PluginGrantOutcome {
+    NotInstalled,
+    InstallChanged,
+    Applied {
+        state: PluginAccessState,
+        pair_changes: Vec<PluginPairChange>,
+    },
+}
+
+type Pairs = BTreeSet<(String, String)>;
+
+#[derive(Default)]
+pub(in crate::storage) struct RecoveryFence {
+    writer: Mutex<()>,
+    pending: Mutex<Option<PendingRecovery>>,
+}
+
+struct PendingRecovery {
+    // Connection id -> package. Readers check this without waiting for SQLite.
+    packages: BTreeMap<String, String>,
+    granted_before: Pairs,
+}
+
+impl RecoveryFence {
+    pub(super) fn begin(&self, packages: BTreeMap<String, String>, granted_before: Pairs) {
+        *self.pending.lock().expect("plugin recovery lock") = Some(PendingRecovery {
+            packages,
+            granted_before,
+        });
+    }
+
+    fn clear(&self) {
+        *self.pending.lock().expect("plugin recovery lock") = None;
+    }
+
+    fn is_pending(&self, matches: impl FnOnce(&BTreeMap<String, String>) -> bool) -> bool {
+        self.pending
+            .lock()
+            .expect("plugin recovery lock")
+            .as_ref()
+            .is_some_and(|pending| matches(&pending.packages))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Source<'a> {
+    InstallReview(&'a str),
+    GrantRequest(&'a str),
+}
+
+impl<'a> Source<'a> {
+    fn parts(self) -> (&'static str, &'a str) {
+        match self {
+            Self::InstallReview(id) => ("install_review", id),
+            Self::GrantRequest(id) => ("grant_request", id),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RecordedSource {
+    kind: String,
+    id: String,
+}
+
+impl RecordedSource {
+    fn source(&self) -> rusqlite::Result<Source<'_>> {
+        match self.kind.as_str() {
+            "install_review" => Ok(Source::InstallReview(&self.id)),
+            "grant_request" => Ok(Source::GrantRequest(&self.id)),
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }
+    }
+}
+
+pub(super) struct Served {
+    risk: Risk,
+    actions: BTreeSet<String>,
+}
+
+impl Served {
+    pub(super) fn new(manifest: &AppManifest) -> Option<Self> {
+        let actions = || {
+            manifest
+                .actions_baseline
+                .iter()
+                .filter(|action| !action.facade_only)
+        };
+        Some(Self {
+            risk: actions().map(|action| action.risk).max()?,
+            actions: actions().map(|action| action.name.clone()).collect(),
+        })
+    }
+}
+
+struct Grant {
+    id: String,
+    agent_id: Option<String>,
+    expires_at: Option<i64>,
+    risk: Option<Risk>,
+    selectors: BTreeSet<String>,
+    source: Option<RecordedSource>,
+    plugin_invoke: bool,
+}
+
+impl Grant {
+    fn live(&self, now: i64) -> bool {
+        self.expires_at.is_none_or(|expires| expires > now)
+    }
+
+    fn complete(&self, served: &Served) -> bool {
+        self.expires_at.is_none()
+            && self.risk.is_some_and(|risk| served.risk <= risk)
+            && self.selectors.is_superset(&served.actions)
+    }
+}
+
+pub(super) struct Grants(Vec<Grant>);
+
+impl Grants {
+    pub(super) fn read(
+        conn: &Connection,
+        connection: &str,
+        removal: bool,
+    ) -> rusqlite::Result<Self> {
+        let mut query = conn.prepare(
+            "SELECT g.grant_id, g.agent_id, g.expires_at, g.risk_ceiling, g.action_selectors,
+                    s.source_kind, s.source_id,
+                    (g.grantee_principal=?3 AND g.authority_kind='invoke') AS plugin_invoke
+             FROM grants g LEFT JOIN plugin_grant_sources s ON s.grant_id=g.grant_id
+             WHERE g.principal=?1 AND g.connection_id=?2 AND (plugin_invoke OR ?4)
+             ORDER BY g.agent_id, g.grant_id",
+        )?;
+        let rows = query.query_map((OWNER, connection, PREFRONTAL, removal), |row| {
+            Ok(Grant {
+                id: row.get(0)?,
+                agent_id: row.get(1)?,
+                expires_at: row.get(2)?,
+                risk: Risk::parse(&row.get::<_, String>(3)?),
+                selectors: parse_json_column(&row.get::<_, String>(4)?)?,
+                source: row
+                    .get::<_, Option<String>>(5)?
+                    .zip(row.get(6)?)
+                    .map(|(kind, id)| RecordedSource { kind, id }),
+                plugin_invoke: row.get(7)?,
+            })
+        })?;
+        Ok(Self(rows.collect::<rusqlite::Result<_>>()?))
+    }
+
+    fn module(&self, served: &Served, now: i64) -> Option<&Grant> {
+        let mut modules = self
+            .0
+            .iter()
+            .filter(|grant| grant.plugin_invoke && grant.agent_id.is_none() && grant.live(now));
+        let candidate = modules.next()?;
+        (modules.next().is_none() && candidate.complete(served)).then_some(candidate)
+    }
+
+    pub(super) fn pairs(&self, package: &str, served: Option<&Served>, now: i64) -> Pairs {
+        let Some(served) = served.filter(|served| self.module(served, now).is_some()) else {
+            return Pairs::new();
+        };
+        self.0
+            .iter()
+            .filter(|grant| grant.plugin_invoke && grant.complete(served))
+            .filter_map(|grant| Some((package.to_owned(), grant.agent_id.clone()?)))
+            .collect()
+    }
+}
+
+pub(super) struct JournalIds(BTreeSet<String>);
+
+impl JournalIds {
+    pub(super) fn read(store: &PlexusStore) -> rusqlite::Result<Self> {
+        let mut ids = BTreeSet::new();
+        if let Some(path) = &store.grant_journal {
+            grant_journal::scan(path, |entry| {
+                ids.insert(entry.grant_id);
+                Ok(())
+            })
+            .map_err(journal_error)?;
+        }
+        Ok(Self(ids))
+    }
+
+    fn blocks(&self, conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+        if self.0.contains(id) {
+            return Ok(true);
+        }
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM grant_revocations WHERE principal=?1 AND grant_id=?2)",
+            (OWNER, id),
+            |row| row.get(0),
+        )
+    }
+}
+
+fn journal_error(error: String) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(error.into())
+}
+
+fn grant_id(
+    source: Source<'_>,
+    agent_id: Option<&str>,
+    connection: &str,
+    predecessor: Option<&str>,
+) -> rusqlite::Result<String> {
+    let (kind, id) = source.parts();
+    let holder = match agent_id {
+        Some(agent) => serde_json::json!({"kind": "agent", "id": agent}),
+        None => serde_json::json!({"kind": "module"}),
+    };
+    let hash = jcs_sqlite_hash(&serde_json::json!({
+        "source": {"kind": kind, "id": id}, "holder": holder,
+        "connection_id": connection, "predecessor": predecessor,
+    }))?;
+    Ok(format!(
+        "plg_{}",
+        hash.strip_prefix("sha256:").expect("tagged JCS hash")
+    ))
+}
+
+struct Mint {
+    grant: Grant,
+    source: RecordedSource,
+    risk: Risk,
+}
+
+impl Mint {
+    fn new(
+        source: Source<'_>,
+        agent_id: Option<&str>,
+        connection: &str,
+        predecessor: Option<&str>,
+        served: &Served,
+    ) -> rusqlite::Result<Self> {
+        let (kind, id) = source.parts();
+        let source_row = RecordedSource {
+            kind: kind.into(),
+            id: id.into(),
+        };
+        Ok(Self {
+            grant: Grant {
+                id: grant_id(source, agent_id, connection, predecessor)?,
+                agent_id: agent_id.map(str::to_owned),
+                expires_at: None,
+                risk: Some(served.risk),
+                selectors: served.actions.clone(),
+                source: Some(source_row.clone()),
+                plugin_invoke: true,
+            },
+            source: source_row,
+            risk: served.risk,
+        })
+    }
+
+    fn insert(&self, conn: &Connection, key: &str, connection: &str) -> rusqlite::Result<()> {
+        let grant = &self.grant;
+        let risk = self.risk.to_string();
+        let selectors = serde_json::to_string(&grant.selectors)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+        conn.execute(
+            "INSERT INTO grants (principal, grant_id, connection_id, grantee_principal,
+                                 authority_kind, agent_id, risk_ceiling, action_selectors,
+                                 expires_at, generation, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, 'invoke', ?5, ?6, ?7, NULL, 1, ?8)",
+            params![
+                OWNER,
+                grant.id,
+                connection,
+                PREFRONTAL,
+                grant.agent_id,
+                risk,
+                selectors,
+                now_ms()
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO plugin_grant_sources (grant_id, source_kind, source_id) VALUES (?1, ?2, ?3)",
+            (&grant.id, &self.source.kind, &self.source.id),
+        )?;
+        let mut audit =
+            AuditRecord::ceremony(OWNER, Some(key), Some(connection), "grant", &risk, None);
+        audit.agent_id.clone_from(&grant.agent_id);
+        audit.request_id = Some(self.source.id.clone());
+        append_audit_on_conn(conn, &audit, None, None, None, None)
+    }
+}
+
+pub(super) struct GrantPlan {
+    connection: String,
+    kept: Grants,
+    revoked: Vec<Grant>,
+    mints: Vec<Mint>,
+}
+
+pub(super) struct Guard<'a> {
+    pub(super) conn: &'a Connection,
+    pub(super) journal: &'a JournalIds,
+}
+
+impl GrantPlan {
+    pub(super) fn new(connection: &str, kept: Grants) -> Self {
+        Self {
+            connection: connection.into(),
+            kept,
+            revoked: Vec::new(),
+            mints: Vec::new(),
+        }
+    }
+
+    pub(super) fn revoke_all(&mut self) {
+        self.revoked.append(&mut self.kept.0);
+    }
+
+    pub(super) fn revoke_agent(&mut self, agent: &str, now: i64) {
+        let mut live_agents = self
+            .kept
+            .0
+            .iter()
+            .filter(|grant| grant.live(now))
+            .filter_map(|grant| grant.agent_id.as_deref());
+        let Some(first) = live_agents.next() else {
+            return;
+        };
+        let last_agent = first == agent && live_agents.all(|other| other == agent);
+        self.extract(|grant| {
+            grant.live(now)
+                && match grant.agent_id.as_deref() {
+                    Some(holder) => holder == agent,
+                    None => last_agent,
+                }
+        });
+    }
+
+    fn extract(&mut self, revoke: impl Fn(&Grant) -> bool) {
+        for grant in std::mem::take(&mut self.kept.0) {
+            if revoke(&grant) {
+                self.revoked.push(grant);
+            } else {
+                self.kept.0.push(grant);
+            }
+        }
+    }
+
+    fn record_mint(&mut self, mint: Mint) {
+        let grant = &mint.grant;
+        self.kept.0.push(Grant {
+            id: grant.id.clone(),
+            agent_id: grant.agent_id.clone(),
+            expires_at: grant.expires_at,
+            risk: grant.risk,
+            selectors: grant.selectors.clone(),
+            source: grant.source.clone(),
+            plugin_invoke: true,
+        });
+        self.mints.push(mint);
+    }
+
+    fn blocked(&self, guard: &Guard<'_>, mint: &Mint) -> rusqlite::Result<bool> {
+        let id = &mint.grant.id;
+        // A row we plan to revoke is not a candidate for reinsertion, even
+        // though it has not yet reached the durable journal.
+        if self
+            .revoked
+            .iter()
+            .chain(&self.kept.0)
+            .any(|grant| &grant.id == id)
+        {
+            return Ok(true);
+        }
+        guard.journal.blocks(guard.conn, id)
+    }
+
+    pub(super) fn upgrade(
+        &mut self,
+        guard: &Guard<'_>,
+        prior: Option<&Served>,
+        next: Option<&Served>,
+        now: i64,
+    ) -> rusqlite::Result<()> {
+        let (Some(prior), Some(next)) = (prior, next) else {
+            self.revoke_all();
+            return Ok(());
+        };
+        let Some(module) = self.kept.module(prior, now) else {
+            self.revoke_all();
+            return Ok(());
+        };
+        if guard.journal.blocks(guard.conn, &module.id)? {
+            self.revoke_all();
+            return Ok(());
+        }
+        let mut replacement_agents = BTreeMap::new();
+        for grant in &self.kept.0 {
+            let (Some(agent), Some(source)) = (&grant.agent_id, &grant.source) else {
+                continue;
+            };
+            if !grant.complete(prior)
+                || replacement_agents.contains_key(agent)
+                || guard.journal.blocks(guard.conn, &grant.id)?
+            {
+                continue;
+            }
+            let mint = Mint::new(
+                source.source()?,
+                Some(agent),
+                &self.connection,
+                Some(&grant.id),
+                next,
+            )?;
+            if !self.blocked(guard, &mint)? {
+                replacement_agents.insert(agent.clone(), mint);
+            }
+        }
+        let mut replacements = None;
+        if let Some(first) = replacement_agents.values().next() {
+            let source = module.source.as_ref().unwrap_or(&first.source).source()?;
+            let mint = Mint::new(source, None, &self.connection, Some(&module.id), next)?;
+            if !self.blocked(guard, &mint)? {
+                replacements = Some(mint);
+            }
+        }
+        self.revoke_all();
+        if let Some(module) = replacements {
+            self.record_mint(module);
+            for mint in replacement_agents.into_values() {
+                self.record_mint(mint);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn pair(
+        &mut self,
+        guard: &Guard<'_>,
+        served: &Served,
+        now: i64,
+        source: Source<'_>,
+        agent: &str,
+    ) -> rusqlite::Result<()> {
+        let module = self.kept.module(served, now);
+        let reuse = match module {
+            Some(module) => !guard.journal.blocks(guard.conn, &module.id)?,
+            None => false,
+        };
+        if reuse {
+            for grant in
+                self.kept.0.iter().filter(|grant| {
+                    grant.agent_id.as_deref() == Some(agent) && grant.complete(served)
+                })
+            {
+                if !guard.journal.blocks(guard.conn, &grant.id)? {
+                    return Ok(());
+                }
+            }
+        }
+
+        let agent_mint = Mint::new(source, Some(agent), &self.connection, None, served)?;
+        if self.blocked(guard, &agent_mint)? {
+            return Ok(());
+        }
+        if reuse {
+            self.extract(|grant| grant.agent_id.as_deref() == Some(agent));
+        } else {
+            let module_mint = Mint::new(source, None, &self.connection, None, served)?;
+            if self.blocked(guard, &module_mint)? {
+                return Ok(());
+            }
+            self.revoke_all();
+            self.record_mint(module_mint);
+        }
+        self.record_mint(agent_mint);
+        Ok(())
+    }
+
+    pub(super) fn journal_and_revoke(
+        &mut self,
+        store: &PlexusStore,
+        conn: &Connection,
+        actor: &str,
+        now: i64,
+    ) -> rusqlite::Result<()> {
+        self.revoked.sort_by(|a, b| {
+            let rank = |grant: &Grant| !(grant.plugin_invoke && grant.agent_id.is_none());
+            rank(a)
+                .cmp(&rank(b))
+                .then(a.agent_id.cmp(&b.agent_id))
+                .then(a.id.cmp(&b.id))
+        });
+        for grant in &self.revoked {
+            revoke_on_conn(store, conn, &grant.id, actor, now)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn mint(&self, conn: &Connection, key: &str) -> rusqlite::Result<()> {
+        for mint in &self.mints {
+            mint.insert(conn, key, &self.connection)?;
+        }
+        Ok(())
+    }
+}
+
+fn revoke_on_conn(
+    store: &PlexusStore,
+    conn: &Connection,
+    id: &str,
+    actor: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let entry = Revocation {
+        principal: OWNER.into(),
+        grant_id: id.into(),
+        revoked_at_ms: now,
+    };
+    grant_journal::revoke_on_conn(conn, store.grant_journal.as_deref(), &entry, actor)
+}
+
+fn one_package(install: &Install) -> BTreeMap<String, String> {
+    BTreeMap::from([(install.connection_id.clone(), install.package.clone())])
+}
+
+pub(super) fn pair_changes(before: &Pairs, after: &Pairs) -> Vec<PluginPairChange> {
+    before
+        .symmetric_difference(after)
+        .map(|key| PluginPairChange {
+            package: key.0.clone(),
+            agent_id: key.1.clone(),
+            state: if before.contains(key) {
+                PluginAccessState::None
+            } else {
+                PluginAccessState::Granted
+            },
+        })
+        .collect()
+}
+
+pub(super) fn current_pairs<'a>(
+    conn: &Connection,
+    packages: impl IntoIterator<Item = &'a String>,
+    now: i64,
+) -> rusqlite::Result<Pairs> {
+    let mut pairs = Pairs::new();
+    for package in packages {
+        if let Some(install) = install_for_package(conn, package)? {
+            let served = Served::new(&installed_manifest(conn, &install)?);
+            let grants = Grants::read(conn, &install.connection_id, false)?;
+            pairs.extend(grants.pairs(package, served.as_ref(), now));
+        }
+    }
+    Ok(pairs)
+}
+
+impl PlexusStore {
+    pub(super) fn plugin_write<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let _writer = self
+            .plugin_recovery
+            .writer
+            .lock()
+            .expect("plugin writer lock");
+        if self.plugin_recovery.is_pending(|_| true) {
+            return Err(StoreError::Backend(
+                "plugin grant recovery is pending".into(),
+            ));
+        }
+        let result = self.inner.with_conn_fenced(|conn| work(conn));
+        if result.is_ok() {
+            self.plugin_recovery.clear();
+        }
+        result
+    }
+
+    pub fn catalog_plugin_awaiting_recovery(&self, connection_id: &str) -> bool {
+        self.plugin_recovery
+            .is_pending(|packages| packages.contains_key(connection_id))
+    }
+
+    pub fn catalog_plugin_access_state(
+        &self,
+        agent_id: &str,
+        package: &str,
+    ) -> Result<PluginAccessState, StoreError> {
+        let pending = || {
+            self.plugin_recovery
+                .is_pending(|packages| packages.values().any(|name| name == package))
+        };
+        if pending() {
+            return Ok(PluginAccessState::None);
+        }
+        self.inner.with_read(|conn| {
+            let Some(install) = install_for_package(conn, package)? else {
+                return Ok(PluginAccessState::None);
+            };
+            let served = Served::new(&installed_manifest(conn, &install)?);
+            let grants = Grants::read(conn, &install.connection_id, false)?;
+            let granted = served.as_ref().is_some_and(|served| {
+                grants.module(served, now_ms()).is_some()
+                    && grants.0.iter().any(|grant| {
+                        grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served)
+                    })
+            });
+            Ok(if granted && !pending() {
+                PluginAccessState::Granted
+            } else {
+                PluginAccessState::None
+            })
+        })
+    }
+
+    /// Retry after a failed plugin write and before a subsequent apply or access
+    /// change. Return the committed losses once, without an open-time event.
+    pub fn recover_catalog_plugin_grants(&self) -> Result<Vec<PluginPairChange>, StoreError> {
+        let _writer = self
+            .plugin_recovery
+            .writer
+            .lock()
+            .expect("plugin writer lock");
+        let (packages, before) = {
+            let pending = self
+                .plugin_recovery
+                .pending
+                .lock()
+                .expect("plugin recovery lock");
+            let Some(pending) = pending.as_ref() else {
+                return Ok(Vec::new());
+            };
+            (pending.packages.clone(), pending.granted_before.clone())
+        };
+        let after = self.inner.with_conn_fenced(|conn| {
+            if let Some(path) = self.grant_journal.as_deref() {
+                grant_journal::scan(path, |entry| {
+                    grant_journal::apply(conn, &entry)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .map_err(journal_error)?;
+            }
+            current_pairs(conn, packages.values(), now_ms())
+        })?;
+        self.plugin_recovery.clear();
+        Ok(before
+            .difference(&after)
+            .map(|(package, agent_id)| PluginPairChange {
+                package: package.clone(),
+                agent_id: agent_id.clone(),
+                state: PluginAccessState::None,
+            })
+            .collect())
+    }
+
+    /// The caller has already confirmed this specific install with the operator.
+    pub fn grant_catalog_plugin_access(
+        &self,
+        agent_id: &str,
+        package: &str,
+        manifest_sha256: &str,
+        request_id: &str,
+    ) -> Result<PluginGrantOutcome, StoreError> {
+        self.plugin_write(|conn| {
+            let now = now_ms();
+            let Some(install) = install_for_package(conn, package)?.filter(|install| {
+                install.capability_tag.is_some() && install.capability_title.is_some()
+            }) else {
+                return Ok(PluginGrantOutcome::NotInstalled);
+            };
+            if install.manifest_sha256 != manifest_sha256 {
+                return Ok(PluginGrantOutcome::InstallChanged);
+            }
+            let manifest = installed_manifest(conn, &install)?;
+            let Some(served) = Served::new(&manifest) else {
+                return Ok(PluginGrantOutcome::NotInstalled);
+            };
+            let grants = Grants::read(conn, &install.connection_id, false)?;
+            let before = grants.pairs(package, Some(&served), now);
+            let journal = JournalIds::read(self)?;
+            let mut plan = GrantPlan::new(&install.connection_id, grants);
+            plan.pair(
+                &Guard {
+                    conn,
+                    journal: &journal,
+                },
+                &served,
+                now,
+                Source::GrantRequest(request_id),
+                agent_id,
+            )?;
+            if !plan.revoked.is_empty() {
+                self.plugin_recovery
+                    .begin(one_package(&install), before.clone());
+            }
+            plan.journal_and_revoke(self, conn, "operator", now)?;
+            plan.mint(conn, &install.key)?;
+            let after = current_pairs(conn, [&install.package], now)?;
+            let state = if after.contains(&(package.into(), agent_id.into())) {
+                PluginAccessState::Granted
+            } else {
+                PluginAccessState::None
+            };
+            Ok(PluginGrantOutcome::Applied {
+                state,
+                pair_changes: pair_changes(&before, &after),
+            })
+        })
+    }
+
+    /// Revoke the agent's invoke grants, retaining the shared module grant
+    /// while another agent still holds a live invoke grant.
+    pub fn revoke_catalog_plugin_access(
+        &self,
+        agent_id: &str,
+        package: &str,
+        actor: &str,
+    ) -> Result<Vec<PluginPairChange>, StoreError> {
+        self.plugin_write(|conn| {
+            let Some(install) = install_for_package(conn, package)? else {
+                return Ok(Vec::new());
+            };
+            let now = now_ms();
+            let served = Served::new(&installed_manifest(conn, &install)?);
+            let grants = Grants::read(conn, &install.connection_id, false)?;
+            let before = grants.pairs(package, served.as_ref(), now);
+            let mut plan = GrantPlan::new(&install.connection_id, grants);
+            plan.revoke_agent(agent_id, now);
+            if plan.revoked.is_empty() {
+                return Ok(Vec::new());
+            }
+            self.plugin_recovery
+                .begin(one_package(&install), before.clone());
+            plan.journal_and_revoke(self, conn, actor, now)?;
+            let after = current_pairs(conn, [&install.package], now)?;
+            Ok(pair_changes(&before, &after))
+        })
+    }
+
+    /// Admin revocation of a single grant. `None` means the target is not a
+    /// grant on a catalog plugin connection; the caller can use ordinary revoke.
+    pub fn revoke_catalog_plugin_grant_audited(
+        &self,
+        principal: &str,
+        grant_id: &str,
+        actor: &str,
+        audit: &dyn Fn(&GrantSummary) -> AuditRecord,
+    ) -> Result<Option<Vec<PluginPairChange>>, StoreError> {
+        if principal != OWNER {
+            return Ok(None);
+        }
+        self.plugin_write(|conn| {
+            let package: Option<String> = conn.query_row(
+                "SELECT i.package FROM grants g JOIN catalog_plugin_installs i USING (connection_id)
+                 WHERE g.principal=?1 AND g.grant_id=?2",
+                (principal, grant_id), |row| row.get(0),
+            ).optional()?;
+            let Some(package) = package else {
+                return Ok(None);
+            };
+            let Some(install) = install_for_package(conn, &package)? else {
+                return Ok(None);
+            };
+            let now = now_ms();
+            let before = current_pairs(conn, [&package], now)?;
+            let Some(summary) = crate::storage::grants_store::grant_summary_on_conn(
+                conn, principal, grant_id, now,
+            )?
+            else {
+                return Ok(None);
+            };
+            self.plugin_recovery
+                .begin(one_package(&install), before.clone());
+            if revoke_on_conn(self, conn, grant_id, actor, now)? {
+                append_audit_for(conn, Some(audit), &summary)?;
+            }
+            let after = current_pairs(conn, [&package], now)?;
+            Ok(Some(pair_changes(&before, &after)))
+        })
+    }
+}

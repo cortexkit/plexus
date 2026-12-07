@@ -161,6 +161,7 @@ fn searxng_migration_57_is_additive_across_forward_rollback_and_forward_again() 
     let store = PlexusStore {
         inner,
         grant_journal: None,
+        plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -464,6 +465,7 @@ fn migration_25_preserves_live_grants_and_records_only_future_revocations() {
     let store = PlexusStore {
         inner,
         grant_journal: None,
+        plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -740,6 +742,7 @@ fn migration_31_adds_the_actor_reason_and_old_rows_stay_readable() {
     let store = PlexusStore {
         inner,
         grant_journal: None,
+        plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -813,6 +816,7 @@ fn migration_32_adds_web_search_columns_and_limits_additively() {
     let store = PlexusStore {
         inner,
         grant_journal: None,
+        plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -919,6 +923,7 @@ fn migration_35_adds_scope_columns_additively() {
     let store = PlexusStore {
         inner,
         grant_journal: None,
+        plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),

@@ -1,0 +1,581 @@
+use super::*;
+use crate::grant_journal;
+use crate::manifest::ingest_value;
+use crate::test_scratch::Scratch;
+use serde_json::json;
+
+const PACKAGE: &str = "@cortexkit/plugin-alpha";
+const CONNECTION: &str = "plugin-ck__alpha";
+
+struct Fixture {
+    store: PlexusStore,
+    path: Scratch,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let path = Scratch::database("plugin-access");
+        let store = PlexusStore::open(&plexus_store_descriptor(path.to_str().unwrap())).unwrap();
+        Self { store, path }
+    }
+
+    fn journal(&self) -> Vec<String> {
+        grant_journal::read(&self.path.with_file_name(grant_journal::NAME))
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.grant_id)
+            .collect()
+    }
+
+    fn apply(
+        &self,
+        generation: &str,
+        digest: &str,
+        drop_write: bool,
+        picks: &[&str],
+    ) -> CatalogPluginApply {
+        let plugin = reviewed(PACKAGE, "ck__alpha", digest, drop_write);
+        self.store
+            .apply_catalog_plugins_with_access(
+                generation,
+                &[plugin],
+                &BTreeSet::new(),
+                &BTreeMap::from([(PACKAGE.into(), access(generation, drop_write, picks))]),
+            )
+            .unwrap()
+    }
+
+    fn state(&self, agent: &str) -> PluginAccessState {
+        self.store
+            .catalog_plugin_access_state(agent, PACKAGE)
+            .unwrap()
+    }
+
+    fn invokes(&self) -> Vec<InvokeRow> {
+        self.store.sql_for_test(|conn| {
+            let mut query = conn.prepare(
+                "SELECT g.grant_id,g.agent_id,g.risk_ceiling,g.action_selectors,g.expires_at,s.source_kind,s.source_id
+                 FROM grants g LEFT JOIN plugin_grant_sources s USING (grant_id)
+                 WHERE g.connection_id=?1 AND g.authority_kind='invoke' ORDER BY g.agent_id,g.grant_id",
+            )?;
+            let rows = query.query_map([CONNECTION], |row| Ok(InvokeRow {
+                id: row.get(0)?, agent: row.get(1)?, risk: row.get(2)?,
+                actions: parse_json_column(&row.get::<_, String>(3)?)?, expires: row.get(4)?,
+                source_kind: row.get(5)?, source_id: row.get(6)?,
+            }))?;
+            rows.collect()
+        })
+    }
+
+    fn insert_legacy(
+        &self,
+        id: &str,
+        agent_id: Option<&str>,
+        kind: &str,
+        risk: &str,
+        selectors: &str,
+        expires: Option<i64>,
+    ) {
+        self.store.sql_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,
+                  authority_kind,risk_ceiling,action_selectors,expires_at,created_at_ms)
+                 VALUES ('direct',?1,?2,'reserved:prefrontal',?3,?4,?5,?6,?7,0)",
+                params![id, CONNECTION, agent_id, kind, risk, selectors, expires],
+            )?;
+            Ok(())
+        });
+    }
+}
+
+#[derive(Debug)]
+struct InvokeRow {
+    id: String,
+    agent: Option<String>,
+    risk: String,
+    actions: Vec<String>,
+    expires: Option<i64>,
+    source_kind: Option<String>,
+    source_id: Option<String>,
+}
+
+fn reviewed(package: &str, key: &str, digest: &str, drop_write: bool) -> ReviewedPlugin {
+    let mut actions =
+        vec![json!({"name":"search", "risk":"read", "input_schema":{"type":"object"}})];
+    if !drop_write {
+        actions.push(json!({"name":"update", "risk":"write", "input_schema":{"type":"object"}}));
+    }
+    let manifest = ingest_value(json!({
+        "schema_version": 1, "key": key, "name": "Alpha", "description": format!("fixture {digest}"), "tier": "S2",
+        "reuse_path": "mcp_direct", "reuse_rationale": "fixture",
+        "transport": {"kind": "mcp_remote", "url": "https://example.test/mcp"},
+        "auth": {"mode": "none"}, "credential_bindings": [],
+        "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+        "actions_baseline": actions, "defaults": {"ask_first_risk": ["write"]}, "availability": "ga"
+    })).unwrap();
+    ReviewedPlugin {
+        package: package.into(),
+        version: "1.0.0".into(),
+        manifest_sha256: digest.into(),
+        archive_sha256: "archive".into(),
+        key_provider: None,
+        manifest,
+    }
+}
+
+fn access(review_id: &str, drop_write: bool, agents: &[&str]) -> PluginPackageAccess {
+    let mut tool_names = BTreeSet::from(["alpha_search".into()]);
+    if !drop_write {
+        tool_names.insert("alpha_update".into());
+    }
+    PluginPackageAccess {
+        capability: PluginCapability {
+            tag: "plugin:alpha".into(),
+            title: "Alpha".into(),
+            guide: "Guide".into(),
+        },
+        tool_names,
+        picks: Some(InstallPicks {
+            review_id: review_id.into(),
+            agent_ids: agents.iter().map(|agent| (*agent).into()).collect(),
+        }),
+    }
+}
+
+fn change(agent: &str, state: PluginAccessState) -> PluginPairChange {
+    PluginPairChange {
+        package: PACKAGE.into(),
+        agent_id: agent.into(),
+        state,
+    }
+}
+
+#[test]
+fn authority_preserving_v1_v2_v1_uses_distinct_ids_and_carries_original_sources() {
+    let f = Fixture::new();
+    let installed = f.apply("review", "v1", false, &["A"]);
+    assert_eq!(
+        installed.pair_changes,
+        [change("A", PluginAccessState::Granted)]
+    );
+    let v1 = f.invokes();
+    assert_eq!(v1.len(), 2);
+    assert_eq!(v1[0].agent, None);
+    assert_eq!(v1[1].agent.as_deref(), Some("A"));
+    assert!(f.apply("v2", "v2", false, &["A"]).pair_changes.is_empty());
+    let v2 = f.invokes();
+    assert_eq!(v2.len(), 2);
+    assert_eq!(f.journal(), [v1[0].id.as_str(), v1[1].id.as_str()]);
+
+    assert!(f
+        .apply("review-again", "v1", false, &[])
+        .pair_changes
+        .is_empty());
+    let v1_again = f.invokes();
+    assert_eq!(v1_again.len(), 2);
+    assert_eq!(f.state("A"), PluginAccessState::Granted);
+    let mut unique = BTreeSet::new();
+    for rows in [&v1, &v2, &v1_again] {
+        for row in rows {
+            assert!(unique.insert(&row.id));
+            assert!(row.id.starts_with("plg_") && row.id.len() == 68);
+            assert_eq!(row.source_kind.as_deref(), Some("install_review"));
+            assert_eq!(row.source_id.as_deref(), Some("review"));
+            assert_eq!(row.expires, None);
+        }
+    }
+    assert!(v1_again
+        .iter()
+        .all(|row| row.risk == "write" && row.actions == ["search", "update"]));
+    let audit_rows: i64 = f.store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM audit_journal WHERE action='grant'",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(audit_rows, 6);
+}
+
+#[test]
+fn upgrade_removing_an_action_narrows_the_replacement_and_mints_only_new_pick() {
+    let f = Fixture::new();
+    f.apply("original", "v1", false, &["A"]);
+    let upgrade = f.apply("upgrade", "v2", true, &["B", "A"]);
+    assert_eq!(
+        upgrade.pair_changes,
+        [change("B", PluginAccessState::Granted)]
+    );
+    let grants = f.invokes();
+    assert_eq!(grants.len(), 3);
+    assert!(grants
+        .iter()
+        .all(|row| row.risk == "read" && row.actions == ["search"]));
+    assert_eq!(grants[0].source_id.as_deref(), Some("original"));
+    assert_eq!(grants[1].source_id.as_deref(), Some("original"));
+    assert_eq!(grants[2].source_id.as_deref(), Some("upgrade"));
+    assert_eq!(
+        f.store.catalog_plugin_retired_tool_names().unwrap(),
+        BTreeMap::from([("alpha_update".into(), PACKAGE.into())])
+    );
+}
+
+#[test]
+fn poll_grant_does_not_count_and_scoped_multi_grant_revoke_leaves_b_usable() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &[]);
+    f.insert_legacy(
+        "poll-only",
+        None,
+        "poll",
+        "write",
+        r#"["search","update"]"#,
+        None,
+    );
+    assert_eq!(f.state("A"), PluginAccessState::None);
+    for agent in ["A", "B"] {
+        assert_eq!(
+            f.store
+                .grant_catalog_plugin_access(agent, PACKAGE, "v1", agent)
+                .unwrap(),
+            PluginGrantOutcome::Applied {
+                state: PluginAccessState::Granted,
+                pair_changes: vec![change(agent, PluginAccessState::Granted)]
+            }
+        );
+    }
+    f.insert_legacy(
+        "another-a",
+        Some("A"),
+        "invoke",
+        "read",
+        r#"["search"]"#,
+        None,
+    );
+    let ids = f.invokes();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(ids[0].agent, None);
+    assert_eq!(
+        f.store
+            .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
+            .unwrap(),
+        [change("A", PluginAccessState::None)]
+    );
+    assert_eq!(f.journal(), [ids[1].id.as_str(), ids[2].id.as_str()]);
+    assert_eq!(f.state("A"), PluginAccessState::None);
+    assert_eq!(f.state("B"), PluginAccessState::Granted);
+    assert_eq!(
+        f.store
+            .revoke_catalog_plugin_access("B", PACKAGE, "reserved:prefrontal")
+            .unwrap(),
+        [change("B", PluginAccessState::None)]
+    );
+    assert_eq!(
+        f.journal(),
+        [1, 2, 0, 3].map(|index| ids[index].id.as_str())
+    );
+    let poll_rows: i64 = f.store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM grants WHERE grant_id='poll-only'",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(poll_rows, 1);
+}
+
+#[test]
+fn a_partial_or_expiring_pair_does_not_count_and_mint_repairs_the_module_without_reviving_orphans()
+{
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &[]);
+    f.insert_legacy("module", None, "invoke", "write", r#"["search"]"#, None);
+    f.insert_legacy(
+        "agent-b",
+        Some("B"),
+        "invoke",
+        "write",
+        r#"["search","update"]"#,
+        None,
+    );
+    assert_eq!(f.state("B"), PluginAccessState::None);
+    f.store.sql_for_test(|conn| conn.execute(
+        "UPDATE grants SET action_selectors='[\"search\",\"update\"]', expires_at=?1 WHERE grant_id='module'",
+        [now_ms() + 60_000],
+    ));
+    assert_eq!(f.state("B"), PluginAccessState::None);
+    assert!(matches!(
+        f.store
+            .grant_catalog_plugin_access("A", PACKAGE, "v1", "request")
+            .unwrap(),
+        PluginGrantOutcome::Applied {
+            state: PluginAccessState::Granted,
+            ..
+        }
+    ));
+    assert_eq!(f.journal(), ["module", "agent-b"]);
+    assert_eq!(f.state("B"), PluginAccessState::None);
+    assert_eq!(f.invokes().len(), 2);
+}
+
+#[test]
+fn journaled_module_blocks_a_replayed_pick_but_not_a_request_with_the_same_source_string() {
+    let f = Fixture::new();
+    f.apply("same-id", "v1", false, &["A"]);
+    let original = f.invokes();
+    let module_id = &original[0].id;
+    assert_eq!(
+        f.store
+            .revoke_catalog_plugin_grant_audited(OWNER, module_id, "operator", &|_| {
+                AuditRecord::ceremony(OWNER, None, Some(CONNECTION), "revoke_grant", "write", None)
+            })
+            .unwrap()
+            .unwrap(),
+        [change("A", PluginAccessState::None)]
+    );
+
+    // Replay the old review against a store with the current journal but no
+    // snapshot for a grant the database never contained.
+    let restored = Fixture::new();
+    std::fs::copy(
+        f.path.with_file_name(grant_journal::NAME),
+        restored.path.with_file_name(grant_journal::NAME),
+    )
+    .unwrap();
+    let f = restored;
+    assert!(f
+        .apply("same-id", "v1", false, &["A", "B"])
+        .pair_changes
+        .is_empty());
+    assert!(f.invokes().is_empty());
+    assert_eq!(f.state("A"), PluginAccessState::None);
+    assert_eq!(f.state("B"), PluginAccessState::None);
+    assert!(matches!(
+        f.store
+            .grant_catalog_plugin_access("A", PACKAGE, "v1", "same-id")
+            .unwrap(),
+        PluginGrantOutcome::Applied {
+            state: PluginAccessState::Granted,
+            ..
+        }
+    ));
+    let manual = f.invokes();
+    assert_ne!(manual[0].id, original[0].id);
+    assert_ne!(manual[1].id, original[1].id);
+    assert!(manual
+        .iter()
+        .all(|row| row.source_kind.as_deref() == Some("grant_request")));
+}
+
+#[test]
+fn later_phase_one_collision_does_not_journal_the_staged_upgrade() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &["A"]);
+    let plugins = [
+        reviewed(PACKAGE, "ck__alpha", "v2", true),
+        reviewed("@cortexkit/plugin-beta", "ck__alpha", "v1", false),
+    ];
+    let result = f.store.apply_catalog_plugins_with_access(
+        "upgrade",
+        &plugins,
+        &BTreeSet::new(),
+        &BTreeMap::from([(PACKAGE.into(), access("upgrade", true, &[]))]),
+    );
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("ck__alpha is already in use"));
+    assert!(f.journal().is_empty());
+    assert!(!f.store.catalog_plugin_awaiting_recovery(CONNECTION));
+    assert_eq!(f.state("A"), PluginAccessState::Granted);
+    assert!(f.apply("upgrade", "v2", true, &[]).pair_changes.is_empty());
+}
+
+#[test]
+fn failed_removal_commit_refuses_access_until_fenced_replay_reports_each_loss_once() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &["B", "A"]);
+    let original = f.invokes();
+    f.store.sql_for_test(|conn| conn.execute_batch(
+        "CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
+         CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER fail_removal_commit AFTER DELETE ON catalog_plugin_installs
+            BEGIN INSERT INTO test_child VALUES (7); END;",
+    ));
+    let remove = || {
+        f.store
+            .apply_catalog_plugins("remove", &[], &BTreeSet::new())
+    };
+    assert!(remove().unwrap_err().to_string().contains("FOREIGN KEY"));
+    assert_eq!(
+        f.journal(),
+        [0, 1, 2].map(|index| original[index].id.as_str())
+    );
+    assert_eq!(f.invokes().len(), 3);
+    assert!(f.store.catalog_plugin_awaiting_recovery(CONNECTION));
+    assert_eq!(f.state("A"), PluginAccessState::None);
+    assert_eq!(f.state("B"), PluginAccessState::None);
+    f.store.sql_for_test(|conn| conn.execute_batch(
+        "DROP TRIGGER fail_removal_commit;
+         CREATE TRIGGER fail_recovery BEFORE DELETE ON grants BEGIN SELECT RAISE(ABORT,'replay failed'); END;",
+    ));
+    assert!(f
+        .store
+        .recover_catalog_plugin_grants()
+        .unwrap_err()
+        .to_string()
+        .contains("replay failed"));
+    assert!(f
+        .store
+        .grant_catalog_plugin_access("A", PACKAGE, "v1", "request")
+        .is_err());
+    assert!(f.store.catalog_plugin_awaiting_recovery(CONNECTION));
+    f.store
+        .sql_for_test(|conn| conn.execute_batch("DROP TRIGGER fail_recovery"));
+    assert_eq!(
+        f.store.recover_catalog_plugin_grants().unwrap(),
+        [
+            change("A", PluginAccessState::None),
+            change("B", PluginAccessState::None),
+        ]
+    );
+    assert!(f.store.recover_catalog_plugin_grants().unwrap().is_empty());
+    assert!(!f.store.catalog_plugin_awaiting_recovery(CONNECTION));
+    assert_eq!(f.state("A"), PluginAccessState::None);
+    assert!(f.invokes().is_empty());
+    assert_eq!(remove().unwrap(), [CONNECTION]);
+    drop(f.store);
+    let reopened = PlexusStore::open(&plexus_store_descriptor(f.path.to_str().unwrap())).unwrap();
+    assert_eq!(
+        reopened.catalog_plugin_access_state("B", PACKAGE).unwrap(),
+        PluginAccessState::None
+    );
+    assert!(reopened.recover_catalog_plugin_grants().unwrap().is_empty());
+}
+
+#[test]
+fn migration_71_keeps_a_v69_legacy_pair_and_backfill_leaves_its_grants_alone() {
+    let path = Scratch::database("plugin-access-migrate");
+    let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+    let old = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    let v69 = MIGRATIONS
+        .iter()
+        .position(|migration| migration.version == 69)
+        .unwrap();
+    old.migrate("plexus", &MIGRATIONS[..=v69]).unwrap();
+    let plugin = reviewed(PACKAGE, "ck__alpha", "v1", false);
+    let read_rows = |conn: &Connection| {
+        conn.query_row(
+        "SELECT (SELECT group_concat(id) FROM (SELECT grant_id || ':' || action_selectors || ':' ||
+             coalesce(agent_id,'-') || ':' || generation AS id FROM grants ORDER BY grant_id)),
+                (SELECT credential_binding FROM connections WHERE connection_id=?1)", [CONNECTION],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)),
+    )
+    };
+    let original = old.with_conn_fenced(|conn| {
+        upsert_manifest_on_conn(conn, CATALOG_PRINCIPAL, &plugin.manifest, Some(PACKAGE))?;
+        conn.execute_batch(
+            "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                 VALUES ('direct','plugin-ck__alpha','ck__alpha','active',1,1);
+             INSERT INTO catalog_plugin_installs (package,version,manifest_sha256,archive_sha256,key,connection_id,generation_id)
+                 VALUES ('@cortexkit/plugin-alpha','1.0','v1','archive','ck__alpha','plugin-ck__alpha','last');
+             INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,
+                  authority_kind,risk_ceiling,action_selectors,generation,created_at_ms)
+                 VALUES ('direct','legacy-module','plugin-ck__alpha','reserved:prefrontal',NULL,'invoke','write','[\"search\",\"update\"]',5,1),
+                        ('direct','legacy-agent','plugin-ck__alpha','reserved:prefrontal','A','invoke','write','[\"search\",\"update\"]',9,1);",
+        )?;
+        read_rows(conn)
+    }).unwrap();
+    drop(old);
+    let store = PlexusStore::open(&descriptor).unwrap();
+    assert_eq!(store.inner.with_read(read_rows).unwrap(), original);
+    let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+    assert_eq!(
+        (
+            install.capability_tag.as_ref(),
+            install.capability_title.as_ref(),
+            install.capability_guide.as_ref()
+        ),
+        (None, None, None)
+    );
+    assert_eq!(
+        store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
+        PluginAccessState::Granted
+    );
+    assert_eq!(
+        store
+            .grant_catalog_plugin_access("B", PACKAGE, "v1", "request")
+            .unwrap(),
+        PluginGrantOutcome::NotInstalled
+    );
+    assert!(store
+        .backfill_catalog_plugin_capability(&install, &access("review", false, &[]).capability)
+        .unwrap());
+    assert_eq!(store.inner.with_read(read_rows).unwrap(), original);
+    let upgrade = reviewed(PACKAGE, "ck__alpha", "v2", true);
+    let applied = store
+        .apply_catalog_plugins_with_access(
+            "upgrade",
+            &[upgrade],
+            &BTreeSet::new(),
+            &BTreeMap::from([(PACKAGE.into(), access("upgrade", true, &[]))]),
+        )
+        .unwrap();
+    assert_eq!(applied.pair_changes, [change("A", PluginAccessState::None)]);
+    assert_eq!(
+        store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
+        PluginAccessState::None
+    );
+}
+
+#[test]
+fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &["A"]);
+    f.apply("narrow", "v2", true, &[]);
+    let offer = PluginPickOffer {
+        picks_digest: "next-digest".into(),
+        package: PACKAGE.into(),
+        manifest_sha256: "v3".into(),
+        option_ids: BTreeSet::from(["A".into(), "B".into()]),
+        created_at_ms: now_ms(),
+    };
+    f.store.save_catalog_plugin_pick_offer(&offer).unwrap();
+    drop(f.store);
+    let dest = Scratch::database("plugin-access-transfer");
+    let tables = crate::import_store::import_store(&f.path, &dest).unwrap();
+    for (name, count) in [
+        ("catalog_plugin_installs", 1),
+        ("catalog_plugin_pick_offers", 1),
+        ("catalog_plugin_retired_tool_names", 1),
+        ("plugin_grant_sources", 4),
+    ] {
+        assert_eq!(
+            tables
+                .iter()
+                .find(|table| table.table == name)
+                .unwrap()
+                .carried,
+            count
+        );
+    }
+    let store = PlexusStore::open(&plexus_store_descriptor(dest.to_str().unwrap())).unwrap();
+    assert_eq!(
+        store.catalog_plugin_pick_offer("next-digest").unwrap(),
+        Some(offer)
+    );
+    assert_eq!(
+        store.catalog_plugin_installs().unwrap()[0]
+            .capability_guide
+            .as_deref(),
+        Some("Guide")
+    );
+    assert_eq!(
+        store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
+        PluginAccessState::Granted
+    );
+    assert_eq!(
+        store.catalog_plugin_retired_tool_names().unwrap(),
+        BTreeMap::from([("alpha_update".into(), PACKAGE.into())])
+    );
+}
