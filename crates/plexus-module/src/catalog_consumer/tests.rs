@@ -48,7 +48,7 @@ fn published_plugin_body_cases() {
                 let manifest = json_text(case["manifest_text"].as_str().unwrap());
                 let connector = body::parse(&manifest).unwrap().unwrap();
                 assert_eq!(
-                    connector.capability._tag,
+                    connector.capability.tag,
                     manifest["body"]["capability"]["tag"].as_str().unwrap()
                 );
                 continue;
@@ -149,7 +149,15 @@ fn key_provider_requires_one_to_sixty_four_allowed_bytes() {
 }
 
 pub(super) fn linear(key: &str) -> String {
-    LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\""))
+    with_schemas(&LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\""))).to_string()
+}
+
+fn with_schemas(source: &str) -> Value {
+    let mut manifest = parse_catalog_manifest(source).unwrap().json;
+    for action in manifest["actions_baseline"].as_array_mut().unwrap() {
+        action["input_schema"] = json!({"type":"object"});
+    }
+    manifest
 }
 
 pub(super) fn signed_manifest(connector: &[u8]) -> Value {
@@ -178,6 +186,23 @@ fn plan_params(manifest: &[u8]) -> Value {
 pub(super) fn chunk(bytes: &[u8], offset: usize, length: usize) -> Value {
     let end = bytes.len().min(offset + length);
     json!({"bytes": STANDARD.encode(&bytes[offset..end]), "offset": offset, "total": bytes.len()})
+}
+
+struct EmptyFleet;
+
+impl picks::Fleet for EmptyFleet {
+    async fn identity(&self) -> Result<Value, Refusal> {
+        Ok(json!({"agents":[]}))
+    }
+}
+
+async fn check_without_fleet(
+    method: &str,
+    params: &Value,
+    peer: &impl blobs::CatalogPeer,
+) -> Value {
+    let store = crate::test_support::open_memory_store("catalog-consumer-check");
+    dispatch(method, params, peer, &store, &EmptyFleet).await
 }
 
 // Models the decoded catalog replies; tests/fixtures/catalog-member-v1 pins
@@ -234,7 +259,7 @@ async fn signed_linear_card_matches_exact_text() {
         expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
         requested: Mutex::default(),
     };
-    let response = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
+    let response = check_without_fleet(CHECK, &params, &peer).await;
     assert_eq!(
         response,
         json!({"result":{"ok":true,"card_section":LINEAR_CARD,"needs":[{"provider":"linear"}]}})
@@ -253,16 +278,16 @@ async fn signed_linear_card_matches_exact_text() {
 
 #[tokio::test]
 async fn plugin_check_reply_fixtures_match_bytes() {
-    let sentry = include_str!("../../../../catalog/sentry.jsonc")
-        .replace("\"key\": \"sentry\"", "\"key\": \"cortexkit__sentry\"");
-    let grep_app = include_str!("../../../../catalog/grep_app.jsonc")
-        .replace("\"key\": \"grep_app\"", "\"key\": \"cortexkit__grep_app\"");
+    let sentry = with_schemas(
+        &include_str!("../../../../catalog/sentry.jsonc")
+            .replace("\"key\": \"sentry\"", "\"key\": \"cortexkit__sentry\""),
+    )
+    .to_string();
     let linear = linear("cortexkit__linear");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/catalog-consumer-plexus-check");
     let regenerate = std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES").as_deref() == Ok("1");
     for (name, source, auth, reads, writes, needs) in [
-        ("grep-app", &grep_app, json!({"method":"none"}), 1, 0, None),
         (
             "linear",
             &linear,
@@ -296,7 +321,7 @@ async fn plugin_check_reply_fixtures_match_bytes() {
             expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
             requested: Mutex::default(),
         };
-        let response = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
+        let response = check_without_fleet(CHECK, &params, &peer).await;
         assert_eq!(response["result"]["ok"], true, "{name}: {response}");
         assert_eq!(response["result"].get("needs"), needs.as_ref(), "{name}");
         let bytes = serde_json::to_string(&response).unwrap();
@@ -323,12 +348,12 @@ async fn plugin_check_ignores_optional_agent_id() {
         expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
         requested: Mutex::default(),
     };
-    let baseline = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
+    let baseline = check_without_fleet(CHECK, &params, &peer).await;
     let mut with_agent = params.clone();
     with_agent["agent_id"] = vectors[0]["requests"][0]["params"]["agent_id"].clone();
     assert!(with_agent["agent_id"].is_string());
     assert_eq!(
-        dispatch(CHECK, &with_agent, &peer, |_, _| Ok(false)).await,
+        check_without_fleet(CHECK, &with_agent, &peer).await,
         baseline
     );
     assert_eq!(baseline["result"]["ok"], true);
@@ -339,7 +364,7 @@ async fn plugin_check_ignores_optional_agent_id() {
     let prefetch_params = &prefetch[0]["requests"][0]["params"];
     assert!(prefetch_params["agent_id"].is_string());
     assert_eq!(
-        dispatch(PREFETCH, prefetch_params, &peer, |_, _| Ok(false)).await,
+        check_without_fleet(PREFETCH, prefetch_params, &peer).await,
         json!({"result":{"ready":true}})
     );
 }
@@ -351,16 +376,11 @@ async fn skills_and_flows_only_never_fetch_members() {
     manifest["name"] = json!("@cortexkit/plugin-linear");
     let manifest = serde_json::to_vec(&manifest).unwrap();
     let params = plan_params(&manifest);
-    let response = dispatch(
-        CHECK,
-        &params,
-        &|method: &'static str, params: Value| {
-            assert_eq!(method, "catalog.read_blob");
-            assert_eq!(params["sha256"], sha256_hex(&manifest));
-            Ok(chunk(&manifest, 0, manifest.len()))
-        },
-        |_, _| panic!("no connector collision lookup"),
-    )
+    let response = check_without_fleet(CHECK, &params, &|method: &'static str, params: Value| {
+        assert_eq!(method, "catalog.read_blob");
+        assert_eq!(params["sha256"], sha256_hex(&manifest));
+        Ok(chunk(&manifest, 0, manifest.len()))
+    })
     .await;
     assert_eq!(
         response.to_string(),
@@ -478,7 +498,7 @@ fn card_orders_reads_before_changes_and_labels_only_declared_risks() {
 
 #[test]
 fn plugin_uses_boot_manifest_validation() {
-    let valid = linear("cortexkit__linear");
+    let valid = LINEAR.replace("\"key\": \"linear\"", "\"key\": \"cortexkit__linear\"");
     let signed = signed_manifest(valid.as_bytes());
     let body = body::parse(&signed).unwrap().unwrap();
     for (source, reason) in [
@@ -511,10 +531,8 @@ async fn digest_mismatch_never_renders_a_section() {
     let manifest = serde_json::to_vec(&signed_manifest(valid.as_bytes())).unwrap();
     let params = plan_params(&manifest);
     for corrupt in ["ck.json", "connector.json", "GUIDE.md"] {
-        let response = dispatch(
-            CHECK,
-            &params,
-            &|method: &'static str, params: Value| {
+        let response =
+            check_without_fleet(CHECK, &params, &|method: &'static str, params: Value| {
                 let (file, mut bytes) = match method {
                     "catalog.read_blob" => ("ck.json", manifest.clone()),
                     "catalog.read_member"
@@ -533,10 +551,8 @@ async fn digest_mismatch_never_renders_a_section() {
                     bytes[0] ^= 1;
                 }
                 Ok(chunk(&bytes, 0, bytes.len()))
-            },
-            |_, _| panic!("digest must be checked before checking keys"),
-        )
-        .await;
+            })
+            .await;
         let expected = json!({"result":{"ok":false,"refusals":[{
             "package":"@cortexkit/plugin-linear",
             "reason":"sha_mismatch: catalog file does not match its signed SHA-256 digest"

@@ -1,0 +1,90 @@
+[
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "reason": "plugin_tool_name_invalid: notion_search-pages"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-web",
+          "reason": "plugin_tool_name_taken: web_search is already in use"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "reason": "capability_tag_invalid: body.capability.tag: expected a tag in the plugin namespace"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "reason": "capability_name_mismatch: body.capability.tag: malformed capability tag"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "reason": "connector_manifest_invalid: plugin must have at least one served action"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "reason": "connector_manifest_invalid: served action \"search\" requires a valid tool schema"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-grep-app",
+          "reason": "plugin_tool_name_invalid: grep_app_searchGitHub"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-linear",
+          "reason": "plugin_capability_taken: plugin:cortexkit.notion/v1 is already in use"
+        }
+      ]
+    }
+  }
+]

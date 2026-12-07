@@ -1,0 +1,159 @@
+use super::{blobs::CatalogPeer, Package, Refusal, ReviewedConnector};
+use crate::blocking_section;
+use plexus_core::storage::catalog_plugins::{
+    preserves_plugin_authority, Install, InstallPicks, PluginPickOffer,
+};
+use plexus_core::{jcs_sha256, now_ms, PlexusStore, SubcPrefrontalRoutePeer};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
+use subc_protocol::BindIdentity;
+
+const FLEET_IDENTITY: &str = "agent.fleet_identity";
+pub(super) const CARD_STATUS: &str = "catalog.card_status";
+
+pub(super) trait Fleet: Sync {
+    fn identity(&self) -> impl Future<Output = Result<Value, Refusal>> + Send;
+}
+
+pub(super) struct EntorhinalFleet<'a>(pub(super) Option<&'a Path>);
+
+impl Fleet for EntorhinalFleet<'_> {
+    async fn identity(&self) -> Result<Value, Refusal> {
+        // Use Plexus's existing management route and identity for Entorhinal agent reads.
+        let path = self.0.ok_or_else(fleet_unavailable)?.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let peer = SubcPrefrontalRoutePeer::connect(
+                &path,
+                "entorhinal",
+                BindIdentity::new("plexus", "module"),
+            )
+            .map_err(|_| fleet_unavailable())?
+            .with_call_timeout(Duration::from_secs(3));
+            let reply = peer
+                .call_service(FLEET_IDENTITY, json!({}))
+                .map_err(|_| fleet_unavailable())?;
+            crate::connector_home::role_reply(reply).map_err(|_| fleet_unavailable())
+        })
+        .await
+        .map_err(|_| fleet_unavailable())?
+    }
+}
+
+pub(super) fn fleet_unavailable() -> Refusal {
+    Refusal::new("fleet_unavailable", "could not read the Alfonso fleet")
+}
+
+#[derive(Deserialize)]
+struct FleetIdentity {
+    agents: Vec<OptionLabel>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct OptionLabel {
+    #[serde(rename(deserialize = "agentId"))]
+    id: String,
+    #[serde(rename(deserialize = "displayName"))]
+    label: String,
+}
+
+pub(super) async fn offer(
+    package: &Package,
+    connector: &ReviewedConnector,
+    prior: Option<&Install>,
+    store: &PlexusStore,
+    fleet: &impl Fleet,
+) -> Result<Option<(Value, String)>, Refusal> {
+    let FleetIdentity { mut agents } =
+        serde_json::from_value(fleet.identity().await?).map_err(|_| fleet_unavailable())?;
+    if agents.is_empty() {
+        return Ok(None);
+    }
+    agents.sort_by(|a, b| (&a.label, &a.id).cmp(&(&b.label, &b.id)));
+    let title = &connector.capability.title;
+    let label = if let Some(prior) = prior {
+        let old = blocking_section(|| store.cached_manifest(&prior.key))
+            .map_err(super::claims::store_read_failure)?;
+        if preserves_plugin_authority(
+            &old,
+            &connector.manifest.manifest,
+            prior.key_provider.as_deref(),
+            connector.key_provider.as_deref(),
+        ) {
+            format!("Which other Alfonsos may use {title}? Alfonsos with access keep it.")
+        } else {
+            format!("Which Alfonsos may use {title} after this update? Access ends for anyone not picked.")
+        }
+    } else {
+        format!("Which Alfonsos may use {title}?")
+    };
+    let card_picks = json!([{"id":"alfonsos","label":label,"min":0,"options":agents}]);
+    let digest = jcs_sha256(&json!({"package":package.name,
+        "manifest_sha256":package.manifest_sha256,"card_picks":card_picks}))
+    .map_err(|_| fleet_unavailable())?;
+    blocking_section(|| {
+        store.save_catalog_plugin_pick_offer(&PluginPickOffer {
+            picks_digest: digest.clone(),
+            package: package.name.clone(),
+            manifest_sha256: package.manifest_sha256.clone(),
+            option_ids: agents.into_iter().map(|option| option.id).collect(),
+            created_at_ms: now_ms(),
+        })
+    })
+    .map_err(super::claims::store_read_failure)?;
+    Ok(Some((card_picks, digest)))
+}
+
+pub(super) async fn read_status(
+    card_id: Option<&str>,
+    peer: &impl CatalogPeer,
+) -> Result<Result<Value, &'static str>, Refusal> {
+    let Some(card_id) = card_id.filter(|id| !id.is_empty()) else {
+        return Ok(Err("no card_id"));
+    };
+    match peer.call(CARD_STATUS, json!({"card_id":card_id})).await {
+        Ok(status) => Ok(Ok(status)),
+        Err(error) if error.code == "card_not_found" => Ok(Err("card not found")),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn approved(
+    card_id: &str,
+    status: Value,
+    store: &PlexusStore,
+    changed: impl FnOnce(&PluginPickOffer) -> bool,
+) -> Result<Result<(String, InstallPicks), &'static str>, cortexkit_store::StoreError> {
+    if status["status"] != "approved" {
+        return Ok(Err("card not approved"));
+    }
+    let Some(digest) = status["picks_digest"].as_str() else {
+        return Ok(Err("missing picks digest"));
+    };
+    let Some(offer) = store.catalog_plugin_pick_offer(digest)? else {
+        return Ok(Err("unknown or expired picks digest"));
+    };
+    if !changed(&offer) {
+        return Ok(Err(
+            "offered package is not changed to the offered manifest",
+        ));
+    }
+    let Ok(agent_ids) =
+        serde_json::from_value::<BTreeSet<String>>(status["selections"]["alfonsos"].clone())
+    else {
+        return Ok(Err("invalid Alfonso selections"));
+    };
+    if !agent_ids.is_subset(&offer.option_ids) {
+        return Ok(Err("Alfonso selection was not offered"));
+    }
+    Ok(Ok((
+        offer.package,
+        InstallPicks {
+            review_id: card_id.into(),
+            agent_ids,
+        },
+    )))
+}

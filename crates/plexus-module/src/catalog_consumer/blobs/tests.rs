@@ -48,7 +48,7 @@ async fn read_fixture_member(record: MemberRecord) -> Result<Vec<u8>, Refusal> {
     let peer = |method, params| {
         let actual: Value = serde_json::from_slice(&catalog_request(method, params)).unwrap();
         assert_eq!(actual, request, "{} request", record.case);
-        catalog_reply(record.reply())
+        catalog_reply(READ_MEMBER, record.reply())
     };
     read_member(&package, &file, MAX_MANIFEST_BYTES, &peer).await
 }
@@ -63,7 +63,7 @@ async fn published_whole_member_request_and_reply() {
 
 #[test]
 fn published_member_chunk_decodes_requested_range() {
-    let response = catalog_reply(record("member_chunk").reply()).unwrap();
+    let response = catalog_reply(READ_MEMBER, record("member_chunk").reply()).unwrap();
     let chunk: Chunk = serde_json::from_value(response).unwrap();
     assert_eq!(chunk.offset, 5);
     assert_eq!(chunk.total, MEMBER_BYTES.len() as u64);
@@ -79,5 +79,25 @@ async fn published_member_refusals_name_entorhinal_codes() {
             refusal.detail,
             format!("Entorhinal refused the read ({code})")
         );
+    }
+}
+
+#[test]
+fn card_status_only_treats_card_not_found_as_a_missing_card() {
+    for (code, expected) in [
+        ("card_not_found", "card_not_found"),
+        ("unavailable", "catalog_read_failed"),
+    ] {
+        let body = json!({"code":code,"message":"Entorhinal refused card status"});
+        let error_frame = CallError::Module(serde_json::from_value(body.clone()).unwrap());
+        let envelope = serde_json::to_vec(&json!({"error":body})).unwrap();
+        for reply in [Err(error_frame), Ok(envelope)] {
+            assert_eq!(
+                catalog_reply(crate::catalog_consumer::picks::CARD_STATUS, reply)
+                    .unwrap_err()
+                    .code,
+                expected
+            );
+        }
     }
 }

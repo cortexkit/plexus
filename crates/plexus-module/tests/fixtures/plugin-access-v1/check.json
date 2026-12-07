@@ -1,0 +1,143 @@
+{
+  "empty_fleet": {
+    "result": {
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
+      "ok": true
+    }
+  },
+  "fleet_unavailable": {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-linear",
+          "reason": "fleet_unavailable: could not read the Alfonso fleet"
+        }
+      ]
+    }
+  },
+  "install": {
+    "result": {
+      "card_picks": [
+        {
+          "id": "alfonsos",
+          "label": "Which Alfonsos may use Linear issues?",
+          "min": 0,
+          "options": [
+            {
+              "id": "agent_0000000000000001",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000002",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000003",
+              "label": "Sam"
+            }
+          ]
+        }
+      ],
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
+      "ok": true,
+      "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd"
+    }
+  },
+  "two_candidates": {
+    "result": {
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3\n\nLinear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
+      "ok": true
+    }
+  },
+  "unchanged": {
+    "result": {
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
+      "ok": true
+    }
+  },
+  "unchanged_and_new": {
+    "result": {
+      "card_picks": [
+        {
+          "id": "alfonsos",
+          "label": "Which Alfonsos may use Linear issues?",
+          "min": 0,
+          "options": [
+            {
+              "id": "agent_0000000000000001",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000002",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000003",
+              "label": "Sam"
+            }
+          ]
+        }
+      ],
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3\n\nLinear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
+      "ok": true,
+      "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd"
+    }
+  },
+  "upgrade_preserving": {
+    "result": {
+      "card_picks": [
+        {
+          "id": "alfonsos",
+          "label": "Which other Alfonsos may use Linear issues? Alfonsos with access keep it.",
+          "min": 0,
+          "options": [
+            {
+              "id": "agent_0000000000000001",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000002",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000003",
+              "label": "Sam"
+            }
+          ]
+        }
+      ],
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\nReads 2 · Changes 2",
+      "ok": true,
+      "picks_digest": "sha256:ae9cd6289c0d9807b88cef111d02cea4c35b557987a5180b0afa0b8e4a752ad7"
+    }
+  },
+  "upgrade_revoking": {
+    "result": {
+      "card_picks": [
+        {
+          "id": "alfonsos",
+          "label": "Which Alfonsos may use Linear issues after this update? Access ends for anyone not picked.",
+          "min": 0,
+          "options": [
+            {
+              "id": "agent_0000000000000001",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000002",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000003",
+              "label": "Sam"
+            }
+          ]
+        }
+      ],
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
+      "ok": true,
+      "picks_digest": "sha256:6e51a7e54dad888fa0781e68fc44d3ad92adb61b27fd1e139edc13ac8455806d"
+    }
+  }
+}

@@ -20,8 +20,8 @@ pub(super) struct Connector<'a> {
 
 #[derive(Debug)]
 pub(super) struct Capability<'a> {
-    // The registry has already checked the tag's relationship to the package.
-    pub(super) _tag: &'a str,
+    pub(super) tag: &'a str,
+    pub(super) title: &'a str,
     pub(super) guide: File<'a>,
 }
 
@@ -165,7 +165,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         key_provider,
         reads,
         writes,
-        capability: Capability { _tag: tag, guide },
+        capability: Capability { tag, title, guide },
     }))
 }
 

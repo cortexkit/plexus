@@ -9,6 +9,8 @@ use plexus_core::{
 };
 use serde_json::Value;
 
+mod access;
+
 const PACKAGE: &str = "@cortexkit/plugin-linear";
 const KEY: &str = "cortexkit__linear";
 const ID: &str = "plugin-cortexkit__linear";
@@ -123,9 +125,29 @@ impl Signed {
         } else {
             json!({"type":"object", "properties":{"query":{"type":"integer"}}})
         };
+        Self::with_changes(name, version, mode, connector, |_| {})
+    }
+
+    fn with_changes(
+        name: &str,
+        version: &str,
+        mode: AuthMode,
+        connector: Value,
+        edit: impl FnOnce(&mut Value),
+    ) -> Self {
+        let key = connector["key"].as_str().unwrap().to_owned();
+        let actions = connector["actions_baseline"].as_array().unwrap();
+        let reads = actions
+            .iter()
+            .filter(|action| action["risk"] == "read")
+            .count();
+        let counts = json!({"reads":reads,"writes":actions.len()-reads});
         let connector = serde_json::to_vec(&connector).unwrap();
         let mut package = signed_manifest(&connector);
         package["name"] = json!(name);
+        package["body"]["connector"]["actions"] = counts;
+        package["body"]["capability"]["tag"] =
+            json!(format!("plugin:{}/v1", key.replace("__", ".")));
         package["version"] = json!(version);
         match mode {
             AuthMode::None => package["body"]["connector"]["auth"] = json!({"method":"none"}),
@@ -135,9 +157,10 @@ impl Signed {
             }
             _ => {}
         }
+        edit(&mut package);
         let package = serde_json::to_vec(&package).unwrap();
         let pin = json!({"name":name,"kind":"plugin","version":version,
-            "archive_sha256":"0202020202020202020202020202020202020202020202020202020202020202",
+            "archive_sha256":sha256_hex(&connector),
             "manifest_sha256":sha256_hex(&package)});
         Self {
             pin,
@@ -182,8 +205,11 @@ async fn ready(
             Ok(json!({"generation":generation}))
         }
         "catalog.read_blob" => {
-            let signed = signed.expect("no blob reads for an empty generation");
-            assert_eq!(params["sha256"], signed.pin["manifest_sha256"]);
+            let signed = signed
+                .filter(|signed| params["sha256"] == signed.pin["manifest_sha256"])
+                .ok_or_else(|| {
+                    Refusal::new("catalog_read_failed", "test peer has no matching blob")
+                })?;
             Ok(chunk(&signed.package, 0, signed.package.len()))
         }
         "catalog.read_member" => {
@@ -198,7 +224,9 @@ async fn ready(
         }
         method => panic!("unexpected method: {method}"),
     };
-    activation.reconcile(store, &peer, |_| {}).await
+    activation
+        .reconcile(store, &peer, |_, _| {}, &|_: &[PluginPairChange]| {})
+        .await
 }
 
 #[tokio::test]
@@ -254,7 +282,15 @@ async fn ack_observes_committed_install_and_same_ready_generation_is_a_noop() {
         )
     };
     activation
-        .reconcile(&store, &no_read, |ids| assert!(ids.is_empty()))
+        .reconcile(
+            &store,
+            &no_read,
+            |ids, refresh| {
+                assert!(ids.is_empty());
+                assert!(!refresh);
+            },
+            &|_: &[PluginPairChange]| {},
+        )
         .await
         .unwrap();
     assert_eq!(store.catalog_plugin_installs().unwrap(), installed);

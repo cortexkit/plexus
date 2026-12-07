@@ -1,0 +1,147 @@
+{
+  "approved": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000002",
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": [
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@cortexkit/plugin-linear",
+        "state": "granted"
+      },
+      {
+        "agent_id": "agent_0000000000000002",
+        "package": "@cortexkit/plugin-linear",
+        "state": "granted"
+      }
+    ]
+  },
+  "card_not_found": {
+    "card_status": {
+      "error": {
+        "code": "card_not_found",
+        "message": "Review not found"
+      }
+    },
+    "events": []
+  },
+  "declined": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "declined"
+      }
+    },
+    "events": []
+  },
+  "digest_mismatch": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:22c27ca9719a79c7f3fa03a16dbdb4a33cc2aa9f537d244426065a1b5b73601c",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": []
+  },
+  "duplicates": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001",
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": [
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@cortexkit/plugin-linear",
+        "state": "granted"
+      }
+    ]
+  },
+  "expired": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": []
+  },
+  "no_card_id": {
+    "card_status": null,
+    "events": []
+  },
+  "outsider": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001",
+            "agent_not_offered"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": []
+  },
+  "unchanged_package": {
+    "card_status": {
+      "result": {
+        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": []
+  },
+  "unknown_digest": {
+    "card_status": {
+      "result": {
+        "picks_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "selections": {
+          "alfonsos": [
+            "agent_0000000000000001"
+          ]
+        },
+        "status": "approved"
+      }
+    },
+    "events": []
+  }
+}
