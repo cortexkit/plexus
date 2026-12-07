@@ -633,7 +633,8 @@ impl PlexusStore {
     }
 
     /// Retry after a failed plugin write and before a subsequent apply or access
-    /// change. Return the committed losses once, without an open-time event.
+    /// change. Returns the pairs that lost access, once. Opening the store never
+    /// reports them: only the process that saw the failure publishes them.
     pub fn recover_catalog_plugin_grants(&self) -> Result<Vec<PluginPairChange>, StoreError> {
         let _writer = self
             .plugin_recovery
