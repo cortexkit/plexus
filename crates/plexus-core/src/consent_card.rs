@@ -663,6 +663,7 @@ mod tests {
         outcome: crate::governance::TransportOutcome,
     ) -> &'static str {
         execution_from_dispatch(&crate::governance::DispatchOutcome {
+            read_retry_override: None,
             reservation_id: "reservation".into(),
             reconciliation: None,
             transmission,

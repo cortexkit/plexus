@@ -4,8 +4,7 @@ use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure};
 use plexus_core::diag;
 use plexus_core::github::agent_policy::{repo_get_suffix_template, SuffixMatch};
 use plexus_core::github::credential::{
-    BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetToken,
-    UNRESOLVABLE_AUTH_REQUIRED, UNRESOLVABLE_PERMANENT, UNRESOLVABLE_TRANSIENT,
+    BotCredentialDenial, BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetToken,
 };
 use plexus_core::{PlexusStore, ResolvedCredential};
 use serde::Serialize;
@@ -78,7 +77,7 @@ impl Tokens {
             .unwrap_or_else(|p| p.into_inner())
     }
 
-    fn refuse_policy(&self, agent: &str, reason: &str) -> BotCredentialFailure {
+    fn refuse_policy(&self, agent: &str, reason: &str) {
         self.health.agent_policy_wakes.read.notify_one();
         let log = {
             let now = Instant::now();
@@ -97,24 +96,37 @@ impl Tokens {
         if log {
             diag!(warn governance: "GitHub bot credential refused: agent={agent:?} reason={reason}");
         }
-        UNRESOLVABLE_TRANSIENT.into()
     }
 
     fn applied_version(&self, agent: &str) -> Result<Option<(i64, String)>, BotCredentialFailure> {
         self.store
             .github_policy_applied_version(agent)
-            .map_err(|_| self.refuse_policy(agent, "could not read applied agent policy"))
+            .map_err(|_| {
+                self.refuse_policy(agent, "could not read applied agent policy");
+                BotCredentialDenial::Transient.into()
+            })
     }
 
     fn allow_broad_without_policy(
         &self,
         agent: &str,
         reason: &str,
+        unserved_by: Option<&ActivePolicy>,
     ) -> Result<(), BotCredentialFailure> {
         // After a restart the vault may report no active policy, but the
         // agent's policy-derived permissions are still applied in the store.
-        if self.applied_version(agent)?.is_some() {
-            return Err(self.refuse_policy(agent, reason));
+        if let Some((version, sha256)) = self.applied_version(agent)? {
+            self.refuse_policy(agent, reason);
+            // Only the applied policy can definitively rule out a kind. A
+            // missing or mismatched snapshot may catch up on the next refresh.
+            let denial = if unserved_by.is_some_and(|active| {
+                active.policy.version == version && active.policy_sha256 == sha256
+            }) {
+                BotCredentialDenial::KindNotServed
+            } else {
+                BotCredentialDenial::Transient
+            };
+            return Err(denial.into());
         }
         Ok(())
     }
@@ -135,20 +147,18 @@ impl Tokens {
             return Ok(None);
         };
         if !matches_active(applied) {
-            return Err(
-                self.refuse_policy(agent, "loaded agent policy does not match applied policy")
-            );
+            self.refuse_policy(agent, "loaded agent policy does not match applied policy");
+            return Err(BotCredentialDenial::Transient.into());
         }
         // Minting may wait on GitHub. Do not use its answer if the
         // checked policy or the applied row moved during that wait.
-        let require_current = || {
+        let require_current = || -> Result<(), BotCredentialFailure> {
             let current = self.snapshot().checked.as_ref().is_some_and(|c| {
                 c.active.policy_sha256 == active.policy_sha256 && c.github.serves_kind(kind)
             });
             if !current || !self.applied_version(agent)?.is_some_and(matches_active) {
-                return Err(
-                    self.refuse_policy(agent, "agent policy changed during credential preparation")
-                );
+                self.refuse_policy(agent, "agent policy changed during credential preparation");
+                return Err(BotCredentialDenial::Transient.into());
             }
             Ok(())
         };
@@ -158,7 +168,7 @@ impl Tokens {
             repository
         };
         use PolicyTokenFailure::*;
-        let peer = self.peer.as_ref().ok_or(UNRESOLVABLE_TRANSIENT)?;
+        let peer = self.peer.as_ref().ok_or(BotCredentialDenial::Transient)?;
         match peer.policy_token(identity, kind, resource, version) {
             Ok(token) => {
                 require_current()?;
@@ -166,29 +176,30 @@ impl Tokens {
                     .expires_at_ms
                     .is_none_or(|expiry| expiry <= plexus_core::now_ms())
                 {
-                    return Err(UNRESOLVABLE_TRANSIENT.into());
+                    return Err(BotCredentialDenial::Transient.into());
                 }
                 Ok(Some(token))
             }
             Err(failure) => {
-                let code = match failure.error {
+                let denial = match failure.error {
                     Unsupported => {
                         require_current()?;
                         return Ok(None);
                     }
                     VersionNotActive => {
                         self.health.agent_policy_wakes.read.notify_one();
-                        UNRESOLVABLE_TRANSIENT
+                        BotCredentialDenial::Transient
                     }
-                    Unavailable => UNRESOLVABLE_TRANSIENT,
-                    AuthRequired => UNRESOLVABLE_AUTH_REQUIRED,
+                    Unavailable => BotCredentialDenial::Transient,
+                    AuthRequired => BotCredentialDenial::AuthRequired,
                     NotFound
                     | NotInstalled
                     | ApprovalRequired
                     | ApprovalPolicyChanged
-                    | InvalidReply => UNRESOLVABLE_PERMANENT,
+                    | ScopeUnavailable
+                    | InvalidReply => BotCredentialDenial::Permanent,
                 };
-                Err(failure.map_error(|_| code))
+                Err(failure.map_error(|_| denial))
             }
         }
     }
@@ -202,17 +213,25 @@ impl GithubPolicyTokens for Tokens {
         kind: &str,
         repository: &str,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
-        let active = self
-            .snapshot()
-            .checked
-            .as_ref()
-            .filter(|checked| checked.github.serves_kind(kind))
-            .map(|checked| Arc::clone(&checked.active));
-        let Some(active) = active else {
-            self.allow_broad_without_policy(agent, "no loaded agent policy serves this kind")?;
-            return Ok(None);
-        };
-        self.prepare_selected(agent, identity, kind, repository, &active)
+        let checked = self.snapshot().checked.as_ref().map(|checked| {
+            (
+                Arc::clone(&checked.active),
+                checked.github.serves_kind(kind),
+            )
+        });
+        match checked {
+            Some((active, true)) => {
+                self.prepare_selected(agent, identity, kind, repository, &active)
+            }
+            other => {
+                self.allow_broad_without_policy(
+                    agent,
+                    "no loaded agent policy serves this kind",
+                    other.as_ref().map(|(active, _)| active.as_ref()),
+                )?;
+                Ok(None)
+            }
+        }
     }
 
     fn prepare_repo_get_suffix(
@@ -226,7 +245,7 @@ impl GithubPolicyTokens for Tokens {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {
                 drop(snapshot);
-                self.allow_broad_without_policy(agent, "agent policy not loaded")?;
+                self.allow_broad_without_policy(agent, "agent policy not loaded", None)?;
                 let catalog = self.store.cached_manifest(super::GITHUB_CATALOG).ok();
                 return Ok(RepoGetToken::Broad(BroadSuffix {
                     template: repo_get_suffix_template(
@@ -271,6 +290,7 @@ impl GithubPolicyTokens for Tokens {
                 self.allow_broad_without_policy(
                     agent,
                     "loaded agent policy does not serve this suffix kind",
+                    Some(&active),
                 )?;
             }
         }

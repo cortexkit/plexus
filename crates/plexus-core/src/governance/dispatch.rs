@@ -196,6 +196,7 @@ where
                                 reservation_id: reservation.reservation_id.clone(),
                                 transmission: TransmissionState::NotSent,
                                 retryability,
+                                read_retry_override: None,
                                 outcome: TransportOutcome::NotSent {
                                     code: denial.reason_code().to_string(),
                                     message: "credential could not be resolved".to_string(),
@@ -247,18 +248,21 @@ where
         self.abandon_unsent_reservation(reservation);
         let code = "connector_home_not_held";
         self.audit_dispatch_denial(reservation, code);
-        Some(self.maybe_report_decision_outcome(
-            reservation,
-            DispatchOutcome::not_sent(
+        Some(
+            self.maybe_report_decision_outcome(
                 reservation,
-                code.into(),
-                format!("connector home not held: {state}"),
-                Retryability::Terminal,
+                DispatchOutcome::not_sent(
+                    reservation,
+                    code.into(),
+                    format!("connector home not held: {state}"),
+                    Retryability::Terminal,
+                )
+                .with_read_retryable(true),
+                OutcomeTerminal::Refused {
+                    reason: code.into(),
+                },
             ),
-            OutcomeTerminal::Refused {
-                reason: code.into(),
-            },
-        ))
+        )
     }
 
     pub(super) fn deny_before_transmit(

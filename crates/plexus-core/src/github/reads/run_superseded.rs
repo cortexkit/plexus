@@ -69,9 +69,10 @@ pub(super) fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         json!({"owner":owner,"repo":repo,"run_id":run_id}),
     )
     .map_err(|error| match error {
-        ReadError::Dispatch(TransportOutcome::VendorFailed { code, .. }) if code == "http_404" => {
-            ReadError::Refused("run_not_found")
-        }
+        ReadError::Dispatch(ReadDispatchFailure {
+            outcome: TransportOutcome::VendorFailed { code, .. },
+            ..
+        }) if code == "http_404" => ReadError::Refused("run_not_found"),
         other => other,
     })?;
     let branch = match run.get("head_branch") {

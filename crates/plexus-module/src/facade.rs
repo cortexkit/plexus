@@ -1234,15 +1234,20 @@ fn github_watch_reply(
     }
 }
 
-pub(super) fn github_read_failure(outcome: TransportOutcome) -> Value {
-    let (transmission, code) = match outcome {
-        TransportOutcome::Completed { .. } => ("completed", None),
-        TransportOutcome::VendorFailed { code, .. } => ("failed", Some(code)),
-        TransportOutcome::OutcomeUnknown => ("unknown", None),
-        TransportOutcome::NotSent { code, .. } => ("not_sent", Some(code)),
+pub(super) fn github_read_failure(
+    failure: plexus_core::github::reads::ReadDispatchFailure,
+) -> Value {
+    let (transmission, code, retryable) = match failure.outcome {
+        TransportOutcome::Completed { .. } => ("completed", None, false),
+        TransportOutcome::VendorFailed { code, .. } => ("failed", Some(code), true),
+        TransportOutcome::OutcomeUnknown => ("unknown", None, true),
+        TransportOutcome::NotSent { code, .. } => {
+            ("not_sent", Some(code), failure.not_sent_retryable)
+        }
     };
-    json!({"error":{"code":"read_dispatch_failed", "transmission":transmission, "outcome":{"transmission":transmission,"code":code,
-        "message":"GitHub read dispatch did not complete"}}})
+    json!({"error":{"code":"read_dispatch_failed", "transmission":transmission, "retryable":retryable,
+        "outcome":{"transmission":transmission,"code":code,"retryable":retryable,
+            "message":"GitHub read dispatch did not complete"}}})
 }
 
 /// Serve a `tool.withdraw` request: withdraw the held call named by
@@ -1343,6 +1348,7 @@ fn withdraw_response(
 mod bot_read_reply_tests {
     use super::*;
     use plexus_core::github::reads::bot::BotReadError;
+    use plexus_core::github::reads::ReadDispatchFailure;
 
     #[test]
     fn every_bot_read_refusal_has_top_level_transmission() {
@@ -1383,7 +1389,12 @@ mod bot_read_reply_tests {
                     message: "private transport message".into(),
                 },
             ]
-            .map(BotReadError::Dispatch),
+            .map(|outcome| {
+                BotReadError::Dispatch(ReadDispatchFailure {
+                    outcome,
+                    not_sent_retryable: false,
+                })
+            }),
         );
         for error in errors {
             // Keep this match exhaustive so adding a refusal variant also
@@ -1399,10 +1410,12 @@ mod bot_read_reply_tests {
                 | BotReadError::JobNotFinished
                 | BotReadError::JobLog(_)
                 | BotReadError::InvalidResponse => "sent",
-                BotReadError::Dispatch(TransportOutcome::Completed { .. }) => "completed",
-                BotReadError::Dispatch(TransportOutcome::VendorFailed { .. }) => "failed",
-                BotReadError::Dispatch(TransportOutcome::OutcomeUnknown) => "unknown",
-                BotReadError::Dispatch(TransportOutcome::NotSent { .. }) => "not_sent",
+                BotReadError::Dispatch(failure) => match failure.outcome {
+                    TransportOutcome::Completed { .. } => "completed",
+                    TransportOutcome::VendorFailed { .. } => "failed",
+                    TransportOutcome::OutcomeUnknown => "unknown",
+                    TransportOutcome::NotSent { .. } => "not_sent",
+                },
             };
             let reply = bot_read_reply(Err(error.clone()));
             assert_eq!(

@@ -229,7 +229,7 @@ pub enum BotReadError {
     /// A job log download failed after GitHub was asked, with this code.
     JobLog(&'static str),
     Denied(Denial),
-    Dispatch(TransportOutcome),
+    Dispatch(ReadDispatchFailure),
     InvalidResponse,
 }
 
@@ -420,17 +420,14 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> BotCall<'_, C, T> {
                 .map_err(|_| BotReadError::Denied(Denial::StoreFailure))?;
             return Err(error);
         }
-        let outcome = self
-            .engine
-            .revalidate_and_dispatch_github_leg(
-                &reservation,
-                self.identity.agent(),
-                &self.handle.app_handle_id,
-                &self.repository,
-                None,
-            )
-            .outcome;
-        match outcome {
+        let dispatch = self.engine.revalidate_and_dispatch_github_leg(
+            &reservation,
+            self.identity.agent(),
+            &self.handle.app_handle_id,
+            &self.repository,
+            None,
+        );
+        match dispatch.outcome {
             TransportOutcome::Completed {
                 response: Some(response),
             } => {
@@ -446,7 +443,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> BotCall<'_, C, T> {
                 );
                 Err(vendor_failure(&code, projection.as_ref()))
             }
-            other => Err(BotReadError::Dispatch(other)),
+            _ => Err(BotReadError::Dispatch(dispatch.into())),
         }
     }
 
