@@ -384,7 +384,20 @@ mod tests {
 
         let peer = Arc::new(MockRoutePeer::default());
         let registry = EntorhinalAgentRegistry::new(Arc::clone(&peer));
-        let local = json!({"result":{"status":"held_here","known":true,"stale":false}});
+        // Entorhinal's recorded replies (agent-sessions-v1.20).
+        let recorded = |name: &str| -> serde_json::Value {
+            let text = match name {
+                "held_here" => include_str!(
+                    "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where-held-here-hub.json"
+                ),
+                _ => include_str!(
+                    "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where-archived.json"
+                ),
+            };
+            let exchanges: serde_json::Value = serde_json::from_str(text).unwrap();
+            exchanges[0]["reply"].clone()
+        };
+        let local = recorded("held_here");
         *peer.reply.lock().unwrap() = Ok(local.clone());
         assert_eq!(registry.residence("agent-1"), Residence::Local);
         assert_eq!(registry.remote_residence("agent-1"), None);
@@ -397,10 +410,12 @@ mod tests {
         assert_eq!(registry.residence("agent-1"), Residence::Remote);
         assert_eq!(registry.remote_residence("agent-1").unwrap().epoch, 2);
 
-        // This synthetic reply marks a known agent as archived. The recorded
-        // archive reply is not in this checkout.
+        *peer.reply.lock().unwrap() = Ok(recorded("archived"));
+        assert_eq!(registry.residence("agent-1"), Residence::Archived);
+
+        // An archive marker wins even beside a confirmed remote holder.
         let mut archived = remote;
-        archived["result"]["archived_on"] = json!(1733529600000_i64);
+        archived["result"]["archived_on"] = json!("fedcba9876543210fedcba9876543210");
         *peer.reply.lock().unwrap() = Ok(archived);
         assert_eq!(registry.residence("agent-1"), Residence::Archived);
         assert_eq!(registry.remote_residence("agent-1").unwrap().epoch, 2);

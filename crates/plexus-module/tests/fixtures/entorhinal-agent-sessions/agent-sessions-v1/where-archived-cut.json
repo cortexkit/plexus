@@ -1,0 +1,3 @@
+[
+  {"op":"agent.where","request":{"agent_id":"agent_0000000000000042"},"reply":{"result":{"agent_id":"agent_0000000000000042","archive_id":"11223344556677889900aabbccddeeff","archived_on":"0123456789abcdef0123456789abcdef","archived_on_name":"Workshop machine","cut_id":"11223344556677889900aabbccddeeff","epoch":2,"known":true,"read_at_ms":700,"stale":false,"status":"archived"}}}
+]

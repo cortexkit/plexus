@@ -1,0 +1,3 @@
+[
+  {"op":"agent.session_residence","request":{"runner":"runner","session":"session"},"reply":{"result":{"agent_id":"agent_0000000000000042","epoch":2,"read_at_ms":700,"state":"unknown"}}}
+]

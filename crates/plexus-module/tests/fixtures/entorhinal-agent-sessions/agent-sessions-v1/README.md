@@ -28,7 +28,8 @@ sample uses opaque fixed references for its new keys; entorhinal does not
 compute references from the project root or interpret their contents.
 
 The whereabouts samples no longer include replies that came only from
-the legacy agent claim cache. Consumers pinning `where.json` must re-pin.
+the legacy agent claim cache. Hub samples use the live hub test rig; use
+the files below for confirmed holders, hub startup, and in-progress moves.
 
 ## Params schemas
 
@@ -65,13 +66,10 @@ objects deny unknown fields; a field outside the listed schema is an
   `null`. Historical bindings without a runner remain readable; every new
   registration, including re-registration, must name a runner.
 - `agent.where`: exactly `{agent_id}`, where the string has entorhinal's form
-  `agent_` followed by 8 or 16 lowercase hexadecimal digits. The file includes
-  an agent never previously read from the claim cache
-  (`unclaimed`), `held_here`, `held_elsewhere` with the holder name `Other machine`,
-  and `unknown_agent`.
-- Both moving samples keep top-level `status` at `held_here`; the presence of
-  `moving` for a non-terminal move on this machine is the signal, and its `side`
-  identifies which end this machine is.
+  `agent_` followed by 8 or 16 lowercase hexadecimal digits. `where.json`
+  covers `unclaimed` before hub residence is selected and `unknown_agent`;
+  `where-sharing-off.json` covers confirmed `unclaimed` with sharing off.
+  The hub files below cover remote holders and non-terminal moves.
 - `agent.register_session` requires `runner`: the module ID
   of the llm-runner hosting the session, 1–64 bytes with no control
   characters. It is taken out before the strict decode above, so the
@@ -123,8 +121,9 @@ objects deny unknown fields; a field outside the listed schema is an
   (`unknown` with no history), and `network_history`, every
   `{network, since_ms}` oldest first (empty with no history).
 - `agent.where_many`: exactly `{agentIds}`, with 1–64 unique valid agent IDs.
-  Results preserve request order and omit unknown agents; the sample requests a
-  locally held and remotely held agent around an unknown ID.
+  Results preserve request order and omit unknown and retired agents. Use
+  `agent.resolve` to discover retirement. A single `agent.where` still
+  refuses `gone` for a retired agent in hub mode.
 
 Moved finished sessions retain metadata on the receiving machine while their data
 stays on the source (or its recorded earlier holder). The three session reads
@@ -167,6 +166,52 @@ a backfill makes the data local.
 - **`where-sharing-off.json`**: on a machine that has never turned sharing on, an
   agent with no claim is a verified `unclaimed` (`known: true`), because no
   other machine can hold it.
+- **`where-hub.json`**: two `held_elsewhere` replies, one with a daemon ID in
+  `holder_box` and one with only an identity-log member key in `holder`.
+- **`where-many-hub.json`**: the same two remote agents in one batch.
+- **`where-many-hub-mixed.json`**: one batch requests a confirmed local holder,
+  a confirmed remote holder with `holder_box` and a display name in
+  `holder_name`, then an unknown ID. Only the first two appear in the reply,
+  in request order.
+- **`where-archived.json`**: a signed hub claim at generation 2 names an
+  archive rather than a computer. The real handler returns `status: "archived"`,
+  `agent_id`, `known: true`, `epoch`, `stale` and `archive_id`, but does not
+  send `holder`, `holder_box` or `holder_name`. `archived_on` is the box ID of
+  the signed writer, and `archived_on_name` is null because it has no known
+  member name.
+- **`where-many-archived.json`**: the same archived location, followed by
+  confirmed `held_here` and `held_elsewhere` rows in request order.
+- **`where-many-retired.json`**: after a hub retirement and a watch `resync`,
+  a batch requests the retired agent first and a live agent second. Only the
+  live agent's confirmed `held_here` row appears in the reply.
+- **`session-residence-archived.json`**: the archived agent's previously bound
+  session returns the existing read-only `unknown` state with its agent ID,
+  claim epoch and read time. It has no `held_on` or computer holder fields.
+- **`where-archived-cut.json`**: the archive is sealed by `cut_id`, which equals
+  `archive_id`. The reader is not the writer. It resolves the writer's box ID
+  in `archived_on` to `Workshop machine` in `archived_on_name`.
+- **`where-many-hub-startup.json`**: two reads while membership loading is
+  parked after restart. Before residence is installed, the local agent is
+  `unclaimed` with `known: false`. Once residence knows its own box ID, the
+  same agent is `held_here`; the remote agent is `held_elsewhere` without
+  `holder_box`. All three rows have `stale: true`.
+- **`where-held-here-hub.json`**: one `agent.where` request for a live agent
+  this computer holds over the hub, with no move open. The reply is
+  `status: "held_here"` with `holder` and `holder_box` set to this
+  computer's box ID and `holder_name` set to its display name.
+- **`where-moving-hub-source.json`**: while the receiver has staged the move,
+  the source reports top-level `held_here` with `moving.side: "source"` and
+  `moving.step: "published"`.
+- **`where-moving-hub-receiver.json`**: at the same point, the receiver
+  reports top-level `held_elsewhere` with `moving.side: "receiver"` and
+  `moving.step: "staged"`. Both move records include `peer`, `peer_name`,
+  and `cut_id` in `moving`. The rig fixes the source worker's clock at `650`
+  and the reply clock at `700`; it does not rewrite any reply fields.
+- **`where-moving-hold-message.json`**: the source is `held_here` and its move
+  remains `preparing` after the `data` participant refuses `agent_data.export`
+  with retryable `unavailable`. `moving.hold.message` gives the participant's
+  reason. Hold messages are capped at 512 UTF-8 bytes, with control characters
+  replaced by spaces; a refusal without a message omits the member.
 - **`register-session-runner.json`**: a Broca worker registration naming
   runner `broca`; the reply bytes have the same shape as a registration
   without one.
@@ -268,7 +313,7 @@ a backfill makes the data local.
   `0123456789abcdef`; the complete canonical scratch root is mapped explicitly
   to `/fixture/head-project`, including in registration requests.
 - **`SHA256SUMS`**: SHA-256 hashes of every JSON vector file, with
-  names relative to this directory. The first ten lines are pinned by
+  names relative to this directory, verified by
   `served_vectors::agent_session_samples_keep_their_pinned_bytes_and_checksums`.
 - **`register-session-delegated.json`**: delegated registration and reply,
   captured from the real served handler with clock `700`.
@@ -277,6 +322,17 @@ a backfill makes the data local.
   `agent.session_for_harness`; every row includes `role: "delegated"`.
 - **`register-session-unknown-role.json`**: unknown role `worker` refuses
   `invalid_request`, leaving the binding and its network history unchanged.
+- **`sessions-open-roles.json`**: one agent's `agent.sessions` page with
+  `open: true` holding a head session and a delegated session side by side.
+- **`sessions-watch-roles.json`**: the same pair behind
+  `agent.sessions_watch` with `open: true`: the opening resync lists both
+  rows, then ending the delegated session reports it as removed.
+
+List and watch rows carry `role` only as `"delegated"`; head rows omit the
+member entirely instead of sending `null`. Every row carries
+`registered_at_ms`; the head row registers first (older) while the
+newest-first order lists the delegated row first, so readers must use `role`,
+not position.
 
 ## SHA-256 hashes
 
@@ -305,6 +361,13 @@ a backfill makes the data local.
 | `register-session-delegated.json` | `515608c3f46f5a8ac20a9dca47e7cd9d79cc13c43d2459434694b41bccf6660e` |
 | `sessions-delegated.json` | `b210b3e6b3e0530cf0cb0cf8be597a2ea76ef72dea342a7de3d294abb2511c16` |
 | `register-session-unknown-role.json` | `f238eded045694910731007b61e3af2842b244be9fc3b166e26725b9092f00ee` |
+| `where-moving-hold-message.json` | `3fa915d8449a8314526d7961b11a9fd01920f8b911be64bc9d57d7435de08a8f` |
+| `where-archived.json` | `d2597648a3618289a8aa819f338117827ae261213657677dc355f843b08cf160` |
+| `where-many-archived.json` | `f9a481e446dd06aa1e377b47a2191fe6099e69cd4e82ab2eca1970f7ee59ad53` |
+| `where-many-retired.json` | `5dcd90991b978c0d4ff8133adf67016a0c4529ba1dc774e288785eea306458f0` |
+| `session-residence-archived.json` | `609e68cfc2ee4ab81680028cd40751b36190f95c351aeecad4ef85a0373119b0` |
+| `where-archived-cut.json` | `22ceacf52c5057a742bf8f090fa98d6f7040cd78db20838547117a9c76937544` |
+| `where-held-here-hub.json` | `37643e6eb8d128a89a49fe171f13e5254f324c483a4580d7ce58142df520bc65` |
 
 ## Reproduce and verify
 
@@ -331,6 +394,44 @@ ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked served
 ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked served_vectors::node_self_box_record_matches_published_file -- --exact --nocapture
 ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked served_vectors_sessions_watch_records_match_published_file -- --nocapture
 ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked session_role_records_match_published_files -- --nocapture
+```
+
+The live hub samples require `nats-server` on `PATH`. Regenerate the new
+hub location files and the hub location watch under `fleet-watch-v1` with:
+
+```sh
+ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked hub_residence_ -- --nocapture
+```
+
+Without the write flag, these live tests compare the captured bytes with the
+published files.
+
+`where-archived.json`, `where-many-archived.json`, and `where-archived-cut.json`
+were re-recorded to include the writer fields on archived locations. Neither
+field is sent if the verified record lacks a writer box ID. The held rows in
+the batch and the session-residence sample are unchanged.
+
+To regenerate the two archive location samples without a cut and the
+session-residence sample, use the narrower filter:
+
+```sh
+ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- hub_residence_archived_reads_match_served_vectors
+```
+
+The archived location with a cut has its own test:
+
+```sh
+ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- hub_residence_archived_with_cut_reads_match_served_vector
+```
+
+`agent.where_watch` keeps its cursor-only `resync` notice when a location becomes
+archived; reread `agent.where_many` for the archived row. See the
+[archive watch recording](../fleet-watch-v1/where-watch-archived.json).
+
+To regenerate the batch sample that omits a retired agent:
+
+```sh
+ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- hub_residence_where_many_omits_retired_agent_after_watch_resync
 ```
 
 Refresh their hashes from the repository root with:

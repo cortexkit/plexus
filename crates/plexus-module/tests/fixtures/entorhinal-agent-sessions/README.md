@@ -1,11 +1,11 @@
 # Entorhinal agent-session vectors
 
 `agent-sessions-v1/` is copied byte for byte from Entorhinal's
-`test-vectors/agent-sessions-v1/` at tag `hub-only-samples-v1` (also tagged
-`agent-sessions-v1.13`), commit `291c1eddafaad4098309a8c28c23d62aaa1e1a64`.
+`test-vectors/agent-sessions-v1/` at tag `agent-sessions-v1.20`, commit
+`a1c45bfb`.
 
 The upstream `SHA256SUMS` has SHA-256
-`714ce6f9f08e50c4145ad1d4656a2f90b806efff7591062e4e2f28825a85a4ee`.
+`4204b407438a4bb083018d5709dfe58e60899e89fc467e46d10d366af9060073`.
 All entries were verified before copying, and the whole directory was compared
 byte for byte. Do not edit it; to update, verify and copy a newer upstream
 corpus unchanged and record its tag, commit, and checksum here.
