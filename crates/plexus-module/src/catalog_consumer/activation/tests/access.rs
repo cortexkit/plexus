@@ -1,0 +1,810 @@
+use super::*;
+use crate::catalog_consumer::{dispatch, picks::Fleet, CHECK};
+use plexus_core::now_ms;
+use plexus_core::storage::catalog_plugins::{PluginAccessState, PluginPickOffer};
+use std::sync::Mutex;
+
+const A: &str = "agent_0000000000000001";
+const B: &str = "agent_0000000000000002";
+const REVIEW: &str = "install-review-1";
+const NOTION: &str = "@cortexkit/plugin-notion";
+
+struct Peer<'a> {
+    signed: &'a [&'a Signed],
+    generation: Value,
+    status: Result<Value, &'static str>,
+    calls: Mutex<Vec<&'static str>>,
+}
+
+impl<'a> Peer<'a> {
+    fn new(id: &str, signed: &'a [&'a Signed]) -> Self {
+        Self {
+            signed,
+            generation: generation(
+                id,
+                "ready",
+                100,
+                signed.iter().map(|s| s.pin.clone()).collect(),
+            ),
+            status: Err("card_not_found"),
+            calls: Mutex::default(),
+        }
+    }
+
+    fn card(mut self, status: Result<Value, &'static str>) -> Self {
+        self.generation["card_id"] = json!(REVIEW);
+        self.status = status;
+        self
+    }
+
+    fn calls(&self, method: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| **call == method)
+            .count()
+    }
+
+    async fn apply(
+        &self,
+        activation: &mut Activation,
+        store: &PlexusStore,
+        events: &Events,
+    ) -> Result<(), Refusal> {
+        activation.reconcile(store, self, |_, _| {}, events).await
+    }
+}
+
+impl CatalogPeer for Peer<'_> {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        self.calls.lock().unwrap().push(method);
+        let bytes = match method {
+            INSTALL_GENERATION => return Ok(json!({"active":null,"ready":[self.generation]})),
+            ACK_ACTIVATION => {
+                assert_eq!(
+                    params,
+                    json!({"target":"install","generation":self.generation["generation_id"]})
+                );
+                return Ok(json!({"generation":self.generation}));
+            }
+            picks::CARD_STATUS => {
+                assert_eq!(params, json!({"card_id":self.generation["card_id"]}));
+                return self
+                    .status
+                    .clone()
+                    .map_err(|code| Refusal::new(code, "test status refusal"));
+            }
+            "catalog.read_blob" => self
+                .signed
+                .iter()
+                .find(|s| s.pin["manifest_sha256"] == params["sha256"])
+                .map(|s| s.package.as_slice()),
+            "catalog.read_member" => self
+                .signed
+                .iter()
+                .find(|s| s.pin["archive_sha256"] == params["archive_sha256"])
+                .map(|s| match params["path"].as_str() {
+                    Some("connector.json") => s.connector.as_slice(),
+                    Some("GUIDE.md") => GUIDE,
+                    path => panic!("unexpected path: {path:?}"),
+                }),
+            _ => panic!("unexpected method: {method}"),
+        }
+        .ok_or_else(|| Refusal::new("catalog_read_failed", "test peer has no matching blob"))?;
+        Ok(chunk(
+            bytes,
+            params["offset"].as_u64().unwrap_or(0) as usize,
+            params["length"].as_u64().unwrap_or(1024 * 1024) as usize,
+        ))
+    }
+}
+
+#[derive(Default)]
+struct Events(Mutex<Vec<Value>>);
+
+impl PluginAccessSink for Events {
+    fn changed(&self, changes: &[PluginPairChange]) {
+        assert!(!changes.is_empty());
+        self.0.lock().unwrap().extend(changes.iter().map(|change| json!({
+            "agent_id":change.agent_id, "package":change.package,
+            "state":match change.state { PluginAccessState::Granted => "granted", PluginAccessState::None => "none" },
+        })));
+    }
+}
+
+impl Events {
+    fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+struct FleetReply(Result<Value, Refusal>);
+
+impl Fleet for FleetReply {
+    async fn identity(&self) -> Result<Value, Refusal> {
+        match &self.0 {
+            Ok(value) => Ok(value.clone()),
+            Err(error) => Err(Refusal::new(error.code, &error.detail)),
+        }
+    }
+}
+
+struct NoFleetLookup;
+
+impl Fleet for NoFleetLookup {
+    async fn identity(&self) -> Result<Value, Refusal> {
+        panic!("no fleet lookup without exactly one candidate");
+    }
+}
+
+fn fleet() -> FleetReply {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../plexus-core/tests/fixtures/agent-identity-reads-v1/fleet-identity.json"
+    ))
+    .unwrap();
+    let mut result = vectors[0]["reply"]["result"].clone();
+    result["agents"][1]["displayName"] = json!("Ada");
+    result["agents"].as_array_mut().unwrap().reverse();
+    FleetReply(Ok(result))
+}
+
+async fn check(store: &PlexusStore, signed: &[&Signed], fleet: &impl Fleet) -> Value {
+    let peer = Peer::new("check", signed);
+    let packages: Vec<_> = signed.iter().map(|s| s.pin.clone()).collect();
+    dispatch(
+        CHECK,
+        &json!({"plan_id":"plan-1","packages":packages}),
+        &peer,
+        store,
+        fleet,
+    )
+    .await
+}
+
+fn approved(digest: &str, ids: &[&str]) -> Value {
+    json!({"status":"approved","picks_digest":digest,"selections":{"alfonsos":ids}})
+}
+
+fn event(agent: &str, state: &str) -> Value {
+    json!({"agent_id":agent,"package":PACKAGE,"state":state})
+}
+
+fn assert_fixture(file: &str, actual: Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plugin-access-v1")
+        .join(file);
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&actual).unwrap());
+    if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() == Ok("1") {
+        std::fs::write(path, bytes).unwrap();
+    } else {
+        assert_eq!(bytes, std::fs::read_to_string(path).unwrap());
+    }
+}
+
+fn variant(signed: &Signed, version: &str, change: impl FnOnce(&mut Value)) -> Signed {
+    let mut connector: Value = serde_json::from_slice(&signed.connector).unwrap();
+    change(&mut connector);
+    Signed::with_changes(
+        signed.pin["name"].as_str().unwrap(),
+        version,
+        AuthMode::None,
+        connector,
+        |_| {},
+    )
+}
+
+fn stored_offer(store: &PlexusStore, reply: &Value) -> PluginPickOffer {
+    let digest = reply["result"]["picks_digest"]
+        .as_str()
+        .expect("check returned picks");
+    store
+        .catalog_plugin_pick_offer(digest)
+        .unwrap()
+        .expect("check stored picks")
+}
+
+#[tokio::test]
+async fn check_pins_labels_sorting_and_candidate_counts() {
+    let store = crate::test_support::open_memory_store("catalog-plugin-check-picks");
+    let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let preserving = variant(&v1, "1.1.0", |connector| {
+        connector["actions_baseline"].as_array_mut().unwrap().pop();
+    });
+    let breaking = Signed::new(PACKAGE, "2.0.0", AuthMode::None);
+    let notion = Signed::new(NOTION, "1.0.0", AuthMode::None);
+    let install = check(&store, &[&v1], &fleet()).await;
+    let offer = stored_offer(&store, &install);
+    assert_eq!(offer.package, PACKAGE);
+    assert_eq!(offer.manifest_sha256, v1.pin["manifest_sha256"]);
+    assert_eq!(
+        offer.option_ids,
+        [A.into(), B.into(), "agent_0000000000000003".into()].into()
+    );
+    let empty = check(&store, &[&v1], &FleetReply(Ok(json!({"agents":[]})))).await;
+    let many = check(&store, &[&v1, &notion], &NoFleetLookup).await;
+    let unavailable = check(&store, &[&v1], &FleetReply(Err(picks::fleet_unavailable()))).await;
+    let mut activation = Activation::default();
+    let events = Events::default();
+    Peer::new("first", &[&notion])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let one_with_unchanged = check(&store, &[&notion, &v1], &fleet()).await;
+    assert_eq!(stored_offer(&store, &one_with_unchanged).package, PACKAGE);
+    assert_eq!(
+        one_with_unchanged["result"]["picks_digest"],
+        install["result"]["picks_digest"]
+    );
+    Peer::new("second", &[&v1])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let unchanged = check(&store, &[&v1], &NoFleetLookup).await;
+    assert_eq!(unchanged.to_string(), empty.to_string());
+    assert!(events.take().is_empty());
+    let preserve = check(&store, &[&preserving], &fleet()).await;
+    assert_eq!(
+        stored_offer(&store, &preserve).manifest_sha256,
+        preserving.pin["manifest_sha256"]
+    );
+    let breaks = check(&store, &[&breaking], &fleet()).await;
+    assert_eq!(
+        stored_offer(&store, &breaks).manifest_sha256,
+        breaking.pin["manifest_sha256"]
+    );
+    assert_fixture(
+        "check.json",
+        json!({
+            "install":install, "upgrade_preserving":preserve, "upgrade_revoking":breaks,
+            "unchanged_and_new":one_with_unchanged, "empty_fleet":empty,
+            "two_candidates":many, "unchanged":unchanged, "fleet_unavailable":unavailable,
+        }),
+    );
+}
+
+#[tokio::test]
+async fn activation_pins_card_decisions_and_ordered_pair_changes() {
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let mut fixture = serde_json::Map::new();
+    for (case, expected) in [
+        ("approved", vec![event(A, "granted"), event(B, "granted")]),
+        ("duplicates", vec![event(A, "granted")]),
+        ("outsider", vec![]),
+        ("digest_mismatch", vec![]),
+        ("unknown_digest", vec![]),
+        ("expired", vec![]),
+        ("declined", vec![]),
+        ("card_not_found", vec![]),
+        ("no_card_id", vec![]),
+        ("unchanged_package", vec![]),
+    ] {
+        let store = crate::test_support::open_memory_store(case);
+        let mut activation = Activation::default();
+        let events = Events::default();
+        let mut offer = stored_offer(&store, &check(&store, &[&signed], &fleet()).await);
+        if case == "expired" {
+            offer.created_at_ms = now_ms() - 8 * 24 * 60 * 60 * 1000;
+            store.save_catalog_plugin_pick_offer(&offer).unwrap();
+        }
+        if case == "unchanged_package" {
+            Peer::new("prior", &[&signed])
+                .apply(&mut activation, &store, &events)
+                .await
+                .unwrap();
+            store.save_catalog_plugin_pick_offer(&offer).unwrap();
+        }
+        let digest = offer.picks_digest.as_str();
+        let status = match case {
+            "approved" => Ok(approved(digest, &[B, A])),
+            "duplicates" => Ok(approved(digest, &[A, A])),
+            "outsider" => Ok(approved(digest, &[A, "agent_not_offered"])),
+            "digest_mismatch" => {
+                offer.manifest_sha256 = "10".repeat(32);
+                let old_picks = check(&store, &[&signed], &fleet()).await;
+                offer.picks_digest = plexus_core::jcs_sha256(&json!({"package":PACKAGE,
+                    "manifest_sha256":offer.manifest_sha256,"card_picks":old_picks["result"]["card_picks"]})).unwrap();
+                let status = approved(&offer.picks_digest, &[A]);
+                store.save_catalog_plugin_pick_offer(&offer).unwrap();
+                Ok(status)
+            }
+            "unknown_digest" => Ok(approved(&"0".repeat(64), &[A])),
+            "declined" => {
+                Ok(json!({"status":"declined","picks_digest":digest,"selections":{"alfonsos":[A]}}))
+            }
+            "card_not_found" => Err("card_not_found"),
+            _ => Ok(approved(digest, &[A])),
+        };
+        let pins = [&signed];
+        let peer = if case == "no_card_id" {
+            Peer::new(case, &pins)
+        } else {
+            Peer::new(case, &pins).card(status.clone())
+        };
+        peer.apply(&mut activation, &store, &events).await.unwrap();
+        let actual = events.take();
+        assert_eq!(actual, expected, "{case}");
+        let grants = store.list_all_grants(OWNER).unwrap();
+        assert_eq!(
+            grants.len(),
+            expected.len() + usize::from(!expected.is_empty()),
+            "{case}"
+        );
+        assert_eq!(
+            store.catalog_plugin_access_state(A, PACKAGE).unwrap(),
+            if expected.is_empty() {
+                PluginAccessState::None
+            } else {
+                PluginAccessState::Granted
+            }
+        );
+        assert_eq!(peer.calls(ACK_ACTIVATION), 1, "{case}");
+        assert_eq!(
+            peer.calls(picks::CARD_STATUS),
+            usize::from(case != "no_card_id")
+        );
+        let reply = match status {
+            _ if case == "no_card_id" => Value::Null,
+            Ok(result) => json!({"result":result}),
+            Err(code) => json!({"error":{"code":code,"message":"Review not found"}}),
+        };
+        fixture.insert(case.into(), json!({"card_status":reply,"events":actual}));
+    }
+    assert_fixture("activation.json", Value::Object(fixture));
+}
+
+#[tokio::test]
+async fn transient_card_read_retries_without_apply_and_revoked_picks_stay_revoked() {
+    let (scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let signed = [&signed];
+    let offer = stored_offer(&store, &check(&store, &signed, &fleet()).await);
+    let backup = Scratch::database("catalog-checked-before-activation");
+    rusqlite::Connection::open(scratch.as_ref())
+        .unwrap()
+        .execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
+        .unwrap();
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let peer = Peer::new("install", &signed).card(Err("catalog_unavailable"));
+    assert_eq!(
+        peer.apply(&mut activation, &store, &events)
+            .await
+            .unwrap_err()
+            .code,
+        "catalog_unavailable"
+    );
+    assert_eq!(peer.calls("catalog.read_blob"), 0);
+    assert_eq!(peer.calls(ACK_ACTIVATION), 0);
+    assert!(events.take().is_empty());
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+    assert!(store
+        .catalog_plugin_pick_offer(&offer.picks_digest)
+        .unwrap()
+        .is_some());
+
+    let peer = Peer::new("install", &signed).card(Ok(approved(&offer.picks_digest, &[A])));
+    peer.apply(&mut activation, &store, &events).await.unwrap();
+    assert_eq!(events.take(), [event(A, "granted")]);
+    assert_eq!(peer.calls(ACK_ACTIVATION), 1);
+    assert!(store
+        .catalog_plugin_pick_offer(&offer.picks_digest)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store
+            .revoke_catalog_plugin_access(A, PACKAGE, OWNER)
+            .unwrap()
+            .len(),
+        1
+    );
+    peer.apply(&mut Activation::default(), &store, &events)
+        .await
+        .unwrap();
+    assert!(events.take().is_empty());
+    assert_eq!(
+        store.catalog_plugin_access_state(A, PACKAGE).unwrap(),
+        PluginAccessState::None
+    );
+    assert!(store
+        .list_all_grants(OWNER)
+        .unwrap()
+        .iter()
+        .all(|grant| grant.state == "revoked"));
+
+    let journal = "grant-revocations.jsonl";
+    std::fs::copy(
+        scratch.with_file_name(journal),
+        backup.with_file_name(journal),
+    )
+    .unwrap();
+    let restored = PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+        backup.to_string_lossy().into_owned(),
+    ))
+    .unwrap();
+    assert!(restored
+        .catalog_plugin_pick_offer(&offer.picks_digest)
+        .unwrap()
+        .is_some());
+    let mut activation = Activation::default();
+    peer.apply(&mut activation, &restored, &events)
+        .await
+        .unwrap();
+    assert!(events.take().is_empty());
+    assert_eq!(
+        restored.catalog_plugin_access_state(A, PACKAGE).unwrap(),
+        PluginAccessState::None
+    );
+
+    Peer::new("remove", &[])
+        .apply(&mut activation, &restored, &events)
+        .await
+        .unwrap();
+    let fresh = stored_offer(&restored, &check(&restored, &signed, &fleet()).await);
+    assert_eq!(fresh.picks_digest, offer.picks_digest);
+    let mut new_review =
+        Peer::new("fresh-install", &signed).card(Ok(approved(&fresh.picks_digest, &[A])));
+    new_review.generation["card_id"] = json!("new-card");
+    new_review
+        .apply(&mut activation, &restored, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "granted")]);
+}
+
+#[tokio::test]
+async fn upgrade_preserves_and_replaces_then_revokes_on_transport_change() {
+    let (scratch, store) = fixture();
+    let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let v2 = variant(&v1, "1.1.0", |connector| {
+        connector["actions_baseline"].as_array_mut().unwrap().pop();
+    });
+    let v3 = variant(&v2, "1.2.0", |connector| {
+        connector["transport"]["url"] = json!("https://other.example.test/mcp");
+    });
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let offer = stored_offer(&store, &check(&store, &[&v1], &fleet()).await);
+    Peer::new("install", &[&v1])
+        .card(Ok(approved(&offer.picks_digest, &[A])))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let v1_grants = store.list_all_grants(OWNER).unwrap();
+    assert_eq!(events.take(), [event(A, "granted")]);
+    let offer = stored_offer(&store, &check(&store, &[&v2], &fleet()).await);
+    let pins = [&v2];
+    let mut peer = Peer::new("preserving", &pins).card(Ok(approved(&offer.picks_digest, &[A, B])));
+    peer.generation["card_id"] = json!("upgrade-review");
+    peer.apply(&mut activation, &store, &events).await.unwrap();
+    assert_eq!(events.take(), [event(B, "granted")]);
+    let conn = rusqlite::Connection::open(scratch.as_ref()).unwrap();
+    let rows = conn.prepare("SELECT g.grant_id, g.agent_id, s.source_id FROM grants g JOIN plugin_grant_sources s USING (grant_id) ORDER BY g.agent_id")
+        .unwrap().query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))
+        .unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(rows.len(), 3);
+    for (row, (holder, source)) in rows.iter().zip([
+        (None, REVIEW),
+        (Some(A), REVIEW),
+        (Some(B), "upgrade-review"),
+    ]) {
+        assert!(v1_grants.iter().all(|previous| previous.grant_id != row.0));
+        assert_eq!((row.1.as_deref(), row.2.as_str()), (holder, source));
+    }
+    Peer::new("transport-changed", &[&v3])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "none"), event(B, "none")]);
+    assert!(store
+        .list_all_grants(OWNER)
+        .unwrap()
+        .iter()
+        .all(|grant| grant.state == "revoked"));
+}
+
+#[tokio::test]
+async fn failed_removal_commit_is_unacked_and_recovery_publishes_once() {
+    let (scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let offer = stored_offer(&store, &check(&store, &[&signed], &fleet()).await);
+    Peer::new("install", &[&signed])
+        .card(Ok(approved(&offer.picks_digest, &[B, A])))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "granted"), event(B, "granted")]);
+
+    let conn = rusqlite::Connection::open(scratch.as_ref()).unwrap();
+    conn.execute_batch("CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
+        CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER fail_removal_commit AFTER DELETE ON catalog_plugin_installs
+            BEGIN INSERT INTO test_child VALUES (7); END;").unwrap();
+    let removal = Peer::new("removal", &[]);
+    let error = removal
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap_err();
+    assert!(error.detail.contains("FOREIGN KEY"), "{error:?}");
+    assert_eq!(removal.calls(ACK_ACTIVATION), 0);
+    assert!(store.connection(OWNER, ID).unwrap().is_some());
+    assert!(store
+        .catalog_plugin_retired_tool_names()
+        .unwrap()
+        .is_empty());
+    assert_eq!(events.take(), [event(A, "none"), event(B, "none")]);
+    assert!(store
+        .list_all_grants(OWNER)
+        .unwrap()
+        .iter()
+        .all(|grant| grant.state == "revoked"));
+
+    conn.execute_batch("DROP TRIGGER fail_removal_commit")
+        .unwrap();
+    drop(conn);
+    drop(store);
+    let reopened = PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+        scratch.to_string_lossy().into_owned(),
+    ))
+    .unwrap();
+    assert_eq!(
+        reopened.catalog_plugin_access_state(A, PACKAGE).unwrap(),
+        PluginAccessState::None
+    );
+    removal
+        .apply(&mut Activation::default(), &reopened, &events)
+        .await
+        .unwrap();
+    assert_eq!(removal.calls(ACK_ACTIVATION), 1);
+    assert!(events.take().is_empty());
+    assert!(reopened.connection(OWNER, ID).unwrap().is_none());
+    assert_eq!(
+        reopened.catalog_plugin_retired_tool_names().unwrap()["linear_search_issues"],
+        PACKAGE
+    );
+}
+
+fn one_action(package: &str, action: &str, tag: Option<&str>) -> Signed {
+    let key = super::super::super::connector_key(package).unwrap();
+    let mut connector = parse_catalog_manifest(&linear(&key)).unwrap().json;
+    connector["auth"] = json!({"mode":"none"});
+    connector["credential_bindings"] = json!([]);
+    connector["actions_baseline"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    connector["actions_baseline"][0]["name"] = json!(action);
+    Signed::with_changes(package, "1.0.0", AuthMode::None, connector, |package| {
+        if let Some(tag) = tag {
+            package["body"]["capability"]["tag"] = json!(tag);
+        }
+    })
+}
+
+#[tokio::test]
+async fn review_refuses_invalid_and_colliding_tools_and_capabilities() {
+    let store = crate::test_support::open_memory_store("catalog-review-refusals");
+    let cases = [
+        (
+            one_action(NOTION, "search-pages", None),
+            "plugin_tool_name_invalid",
+        ),
+        (
+            one_action("@cortexkit/plugin-web", "search", None),
+            "plugin_tool_name_taken",
+        ),
+        (
+            one_action(NOTION, "search", Some("facade:search/v1")),
+            "capability_tag_invalid",
+        ),
+        (
+            one_action(NOTION, "search", Some("plugin:bad")),
+            "capability_name_mismatch",
+        ),
+        (
+            variant(&one_action(NOTION, "search", None), "1.1.0", |c| {
+                c["actions_baseline"] = json!([]);
+            }),
+            "connector_manifest_invalid",
+        ),
+        (
+            variant(&one_action(NOTION, "search", None), "1.1.0", |c| {
+                c["actions_baseline"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("input_schema");
+            }),
+            "connector_manifest_invalid",
+        ),
+    ];
+    let mut fixture = Vec::new();
+    for (signed, code) in cases {
+        let reply = check(&store, &[&signed], &FleetReply(Ok(json!({"agents":[]})))).await;
+        assert!(
+            reply["result"]["refusals"][0]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.starts_with(code)),
+            "expected {code}: {reply}"
+        );
+        fixture.push(reply);
+    }
+    // The boot manifest uses the vendor's mixed-case spelling; plugin tool names forbid it.
+    let legacy_grep = include_str!("../../../../../../catalog/grep_app.jsonc")
+        .replace("\"key\": \"grep_app\"", "\"key\": \"cortexkit__grep_app\"");
+    let grep = Signed::with_changes(
+        "@cortexkit/plugin-grep-app",
+        "1.0.0",
+        AuthMode::None,
+        parse_catalog_manifest(&legacy_grep).unwrap().json,
+        |_| {},
+    );
+    let reply = check(&store, &[&grep], &NoFleetLookup).await;
+    assert!(reply["result"]["refusals"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("plugin_tool_name_invalid"));
+    fixture.push(reply);
+
+    let notion = one_action(NOTION, "search", None);
+    let linear = one_action(PACKAGE, "query", Some("plugin:cortexkit.notion/v1"));
+    let reply = check(&store, &[&notion, &linear], &NoFleetLookup).await;
+    assert!(reply["result"]["refusals"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("plugin_capability_taken"));
+    let mut activation = Activation::default();
+    let events = Events::default();
+    Peer::new("install", &[&notion])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(check(&store, &[&linear], &NoFleetLookup).await, reply);
+    // Capabilities are not retired when their owning package is removed.
+    Peer::new("transfer-tag", &[&linear])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    fixture.push(reply);
+    assert_fixture("review-refusals.json", json!(fixture));
+}
+
+#[tokio::test]
+async fn same_closure_cannot_reassign_live_or_retired_tool_names() {
+    let store = crate::test_support::open_memory_store("catalog-tool-name-collisions");
+    let p = one_action(NOTION, "search_pages", None);
+    let p2 = variant(&p, "1.1.0", |c| {
+        c["actions_baseline"][0]["name"] = json!("lookup")
+    });
+    let q = one_action("@cortexkit/plugin-notion-search", "pages", None);
+    let events = Events::default();
+    let mut activation = Activation::default();
+    let both = [&p, &q];
+    let check_reply = check(&store, &both, &NoFleetLookup).await;
+    assert!(check_reply["result"]["refusals"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("plugin_tool_name_taken"));
+    let peer = Peer::new("colliding", &both);
+    assert_eq!(
+        peer.apply(&mut activation, &store, &events)
+            .await
+            .unwrap_err()
+            .code,
+        "plugin_tool_name_taken"
+    );
+    assert_eq!(peer.calls(ACK_ACTIVATION), 0);
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+
+    Peer::new("p-only", &[&p])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let check_reply = check(&store, &[&q], &NoFleetLookup).await;
+    assert!(check_reply["result"]["refusals"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("plugin_tool_name_taken"));
+    for pins in [vec![&p2, &q], vec![&q]] {
+        let peer = Peer::new("attempt-takeover", &pins);
+        assert_eq!(
+            peer.apply(&mut activation, &store, &events)
+                .await
+                .unwrap_err()
+                .code,
+            "plugin_tool_name_taken"
+        );
+        assert_eq!(peer.calls(ACK_ACTIVATION), 0);
+        assert_eq!(store.catalog_plugin_installs().unwrap()[0].package, NOTION);
+        assert!(store
+            .catalog_plugin_retired_tool_names()
+            .unwrap()
+            .is_empty());
+    }
+    Peer::new("remove-p", &[])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.catalog_plugin_retired_tool_names().unwrap()["notion_search_pages"],
+        NOTION
+    );
+    assert_eq!(check(&store, &[&q], &NoFleetLookup).await, check_reply);
+    assert!(events.take().is_empty());
+}
+
+#[tokio::test]
+async fn backfill_uses_signed_blobs_and_keeps_a_bad_legacy_install_out_of_tools() {
+    let store = crate::test_support::open_memory_store("catalog-backfill");
+    let old = one_action(NOTION, "search", None);
+    let bad = one_action("@cortexkit/plugin-old", "old.action", None);
+    let new = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let plugins: Vec<_> = [&old, &bad]
+        .into_iter()
+        .map(|signed| ReviewedPlugin {
+            package: signed.pin["name"].as_str().unwrap().into(),
+            version: "1.0.0".into(),
+            manifest_sha256: signed.pin["manifest_sha256"].as_str().unwrap().into(),
+            archive_sha256: signed.pin["archive_sha256"].as_str().unwrap().into(),
+            key_provider: None,
+            manifest: parse_catalog_manifest(std::str::from_utf8(&signed.connector).unwrap())
+                .unwrap(),
+        })
+        .collect();
+    store
+        .apply_catalog_plugins("old-plexus", &plugins, &BTreeSet::new())
+        .unwrap();
+    assert!(store
+        .catalog_plugin_installs()
+        .unwrap()
+        .iter()
+        .all(|install| install.capability_tag.is_none()));
+    let closure = [&old, &bad, &new];
+    let peer = Peer::new("next", &closure);
+    let mut activation = Activation::default();
+    let events = Events::default();
+    activation
+        .reconcile(
+            &store,
+            &peer,
+            |ids, refresh| {
+                assert_eq!(ids, [ID]);
+                assert!(refresh);
+                assert_eq!(peer.calls(ACK_ACTIVATION), 0);
+            },
+            &events,
+        )
+        .await
+        .unwrap();
+    let installed = store.catalog_plugin_installs().unwrap();
+    let backfilled = installed.iter().find(|row| row.package == NOTION).unwrap();
+    assert_eq!(
+        backfilled.capability_tag.as_deref(),
+        Some("plugin:cortexkit.notion/v1")
+    );
+    let package: Value = serde_json::from_slice(&old.package).unwrap();
+    assert_eq!(
+        backfilled.capability_title.as_deref(),
+        package["body"]["capability"]["title"].as_str()
+    );
+    assert_eq!(
+        backfilled.capability_guide.as_deref(),
+        Some(std::str::from_utf8(GUIDE).unwrap())
+    );
+    assert!(installed
+        .iter()
+        .find(|row| row.package == "@cortexkit/plugin-old")
+        .unwrap()
+        .capability_tag
+        .is_none());
+    assert!(installed
+        .iter()
+        .find(|row| row.package == PACKAGE)
+        .unwrap()
+        .capability_tag
+        .is_some());
+    assert!(store.list_all_grants(OWNER).unwrap().is_empty());
+    assert!(events.take().is_empty());
+    assert_eq!(peer.calls(ACK_ACTIVATION), 1);
+}

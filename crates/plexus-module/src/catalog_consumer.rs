@@ -1,8 +1,10 @@
-//! Read-only review of signed plugin packages for Entorhinal's install card.
+//! Review signed plugin packages and record offers for Entorhinal's install card.
 
 pub(super) mod activation;
 mod blobs;
 mod body;
+mod claims;
+mod picks;
 
 use crate::{
     catalog_loader::parse_catalog_manifest,
@@ -10,9 +12,11 @@ use crate::{
     ModuleError, ModuleState,
 };
 use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk, TransportKind};
+use plexus_core::storage::catalog_plugins::PluginCapability;
 use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
@@ -70,9 +74,13 @@ async fn run(
     connection_file: Option<&Path>,
 ) -> Value {
     let peer = blobs::Entorhinal::new(connection_file);
-    dispatch(method, params, &peer, |package, key| {
-        blocking_section(|| key_is_loaded(store, package, key))
-    })
+    dispatch(
+        method,
+        params,
+        &peer,
+        store,
+        &picks::EntorhinalFleet(connection_file),
+    )
     .await
 }
 
@@ -116,7 +124,8 @@ async fn dispatch(
     method: &str,
     params: &Value,
     peer: &impl blobs::CatalogPeer,
-    key_is_taken: impl Fn(&str, &str) -> Result<bool, Refusal> + Sync,
+    store: &PlexusStore,
+    fleet: &impl picks::Fleet,
 ) -> Value {
     if method == PREFETCH {
         return json!({"result": {"ready": true}});
@@ -129,23 +138,42 @@ async fn dispatch(
     }
     // Entorhinal has 20 seconds for the whole call; leave time for the response.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(19);
-    check_packages(&packages, deadline, peer, &key_is_taken).await
+    match check_packages(&packages, deadline, peer, store, fleet).await {
+        Ok(reply) => reply,
+        Err(error) => json!({"result":{"ok":false,"refusals":packages.iter()
+            .filter(|package| package.kind == "plugin")
+            .map(|package| error.entry(&package.name)).collect::<Vec<_>>()}}),
+    }
 }
 
 async fn check_packages(
     packages: &[Package],
     deadline: tokio::time::Instant,
     peer: &impl blobs::CatalogPeer,
-    key_is_taken: &(impl Fn(&str, &str) -> Result<bool, Refusal> + Sync),
-) -> Value {
+    store: &PlexusStore,
+    fleet: &impl picks::Fleet,
+) -> Result<Value, Refusal> {
+    let (installed, mut claims) = blocking_section(|| {
+        let installed = store
+            .catalog_plugin_installs()
+            .map_err(claims::store_read_failure)?;
+        let claims = claims::Claims::load(store, &installed, |_| true)?;
+        Ok((installed, claims))
+    })?;
     let mut sections = Vec::new();
     let mut needs = Vec::new();
     let mut refusals = Vec::new();
+    let mut candidates = Vec::new();
     for package in packages.iter().filter(|package| package.kind == "plugin") {
         let result = if tokio::time::Instant::now() < deadline {
             tokio::time::timeout_at(
                 deadline,
-                check_package(package, peer, |key| key_is_taken(&package.name, key)),
+                review_package(
+                    package,
+                    peer,
+                    |key| blocking_section(|| key_is_loaded(store, &package.name, key)),
+                    None,
+                ),
             )
             .await
             .ok()
@@ -158,12 +186,33 @@ async fn check_packages(
                 "could not review package before the deadline",
             ))
         }) {
-            Ok((section, provider)) => {
-                sections.push(section);
+            Ok(Some(connector)) => {
+                if let Err(error) = claims.claim(
+                    &package.name,
+                    Some(&connector.capability.tag),
+                    &connector.tool_names,
+                ) {
+                    refusals.push(error.entry(&package.name));
+                    continue;
+                }
+                let provider = connector
+                    .manifest
+                    .manifest
+                    .auth
+                    .oauth
+                    .as_ref()
+                    .map(|oauth| &oauth.profile_id)
+                    .or(connector.key_provider.as_ref());
                 if let Some(provider) = provider {
                     needs.push(json!({"provider": provider}));
                 }
+                sections.push(connector.card.clone());
+                let prior = installed.iter().find(|row| row.package == package.name);
+                if !prior.is_some_and(|row| row.manifest_sha256 == package.manifest_sha256) {
+                    candidates.push((package, connector, prior));
+                }
             }
+            Ok(None) => sections.push("Adds no service connection.".into()),
             Err(error) => refusals.push(error.entry(&package.name)),
         }
     }
@@ -172,9 +221,29 @@ async fn check_packages(
         if !needs.is_empty() {
             reply["result"]["needs"] = Value::Array(needs);
         }
-        reply
+        if let [(package, connector, prior)] = &candidates[..] {
+            match tokio::time::timeout_at(
+                deadline,
+                picks::offer(package, connector, *prior, store, fleet),
+            )
+            .await
+            .unwrap_or_else(|_| Err(picks::fleet_unavailable()))
+            {
+                Ok(Some((card_picks, digest))) => {
+                    reply["result"]["card_picks"] = card_picks;
+                    reply["result"]["picks_digest"] = json!(digest);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    return Ok(
+                        json!({"result":{"ok":false,"refusals":[error.entry(&package.name)]}}),
+                    )
+                }
+            }
+        }
+        Ok(reply)
     } else {
-        json!({"result": {"ok": false, "refusals": refusals}})
+        Ok(json!({"result": {"ok": false, "refusals": refusals}}))
     }
 }
 
@@ -187,28 +256,12 @@ fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, 
     })
 }
 
-async fn check_package(
-    package: &Package,
-    peer: &impl blobs::CatalogPeer,
-    key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
-) -> Result<(String, Option<String>), Refusal> {
-    let Some(connector) = review_package(package, peer, key_is_taken, None).await? else {
-        return Ok(("Adds no service connection.".into(), None));
-    };
-    let provider = connector
-        .manifest
-        .manifest
-        .auth
-        .oauth
-        .map(|oauth| oauth.profile_id)
-        .or(connector.key_provider);
-    Ok((connector.card, provider))
-}
-
 struct ReviewedConnector {
     manifest: IngestedManifest,
     key_provider: Option<String>,
     card: String,
+    capability: PluginCapability,
+    tool_names: BTreeSet<String>,
 }
 
 async fn review_package(
@@ -234,7 +287,7 @@ async fn review_package(
         return Ok(None);
     };
     let (manifest_bytes, guide_bytes) = blobs::connector_files(package, &connector, peer).await?;
-    std::str::from_utf8(&guide_bytes).map_err(|_| {
+    let guide = String::from_utf8(guide_bytes).map_err(|_| {
         Refusal::new(
             "manifest_invalid",
             "body.capability.guide: expected UTF-8 text",
@@ -245,10 +298,17 @@ async fn review_package(
     // The card checks that the reviewed sign-in and transport are supported;
     // activation must not accept a package that check would refuse.
     let card = render_card(&ingested.manifest, reads, writes)?;
+    let tool_names = claims::tool_names(&package.name, &ingested.manifest)?;
     Ok(Some(ReviewedConnector {
         manifest: ingested,
         key_provider: connector.key_provider.map(str::to_owned),
         card,
+        capability: PluginCapability {
+            tag: connector.capability.tag.into(),
+            title: connector.capability.title.into(),
+            guide,
+        },
+        tool_names,
     }))
 }
 

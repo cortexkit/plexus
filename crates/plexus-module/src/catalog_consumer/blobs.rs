@@ -73,7 +73,7 @@ impl CatalogPeer for Entorhinal<'_> {
                 },
             )
             .await;
-        catalog_reply(reply)
+        catalog_reply(method, reply)
     }
 }
 
@@ -81,13 +81,13 @@ fn catalog_request(method: &'static str, params: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({"method": method, "params": params})).expect("serialize JSON value")
 }
 
-fn catalog_reply(reply: Result<Vec<u8>, CallError>) -> Result<Value, Refusal> {
+fn catalog_reply(method: &str, reply: Result<Vec<u8>, CallError>) -> Result<Value, Refusal> {
     let reply = reply.map_err(|error| match error {
-        CallError::Module(body) => peer_refusal(&body.code),
+        CallError::Module(body) => operation_refusal(method, &body.code),
         _ => unavailable(),
     })?;
     let reply = serde_json::from_slice(&reply).map_err(|_| malformed())?;
-    crate::connector_home::role_reply(reply).map_err(|error| peer_refusal(&error.code))
+    crate::connector_home::role_reply(reply).map_err(|error| operation_refusal(method, &error.code))
 }
 
 fn unavailable() -> Refusal {
@@ -102,6 +102,16 @@ fn peer_refusal(code: &str) -> Refusal {
             crate::replies::diagnostic_label(code)
         ),
     )
+}
+
+fn operation_refusal(method: &str, code: &str) -> Refusal {
+    if method == super::picks::CARD_STATUS && code == "card_not_found" {
+        return Refusal::new(
+            "card_not_found",
+            "Entorhinal could not find the review card",
+        );
+    }
+    peer_refusal(code)
 }
 
 fn malformed() -> Refusal {
