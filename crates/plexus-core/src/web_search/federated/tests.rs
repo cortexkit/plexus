@@ -258,6 +258,42 @@ fn standing_search_rows_serve_without_local_grants_or_cards() {
 }
 
 #[test]
+fn safety_remote_reads_allow_web_and_code_search_even_on_cache_hits() {
+    let mut attributes = caller().attributes;
+    let claim = json!({"kind":"agent","agent_id":"remote"});
+    attributes.remote_claim = Some(serde_json::from_value(claim.clone()).unwrap());
+    let remote = FederatedCaller::from_attributes(attributes).unwrap();
+    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+        let f = Fixture::new(tool);
+        assert_eq!(
+            f.search(&remote).unwrap_err()["error"]["code"],
+            "consent_unavailable"
+        );
+        f.engine
+            .safety_settings()
+            .apply(crate::safety_settings::SafetyChoices {
+                allow_remote_reads: true,
+                ..Default::default()
+            });
+        assert_eq!(f.search(&remote), Ok(false), "{tool:?}");
+        if !matches!(tool, Tool::Code) {
+            f.cache();
+            assert_eq!(f.search(&remote), Ok(true), "{tool:?}");
+        }
+
+        let id = f.seed("", tool.subject(), "read", "deny");
+        f.db.execute("UPDATE federated_rows SET selector='exact_claim', claim_kind='agent', canonical_claim_identity=?1, claim_json=?2 WHERE id=?3",
+            (&remote.claim.canonical_claim_identity, claim.to_string(), id)).unwrap();
+        assert_eq!(
+            f.search(&remote).unwrap_err()["error"]["code"],
+            "consent_denied"
+        );
+        assert_eq!(f.engine.transport().requests().len(), 1);
+        f.assert_no_cards();
+    }
+}
+
+#[test]
 fn missing_denied_wrong_owner_subject_and_scope_never_serve_cache() {
     for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
         let f = Fixture::new(tool);

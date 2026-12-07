@@ -201,6 +201,7 @@ pub mod github_watch;
 pub mod governance;
 mod grant_journal;
 mod label_journal;
+pub mod safety_settings;
 /// Flush directory metadata through a Windows directory handle and `FlushFileBuffers`.
 #[cfg(windows)]
 pub use cortexkit_lease::sync_dir as sync_directory;

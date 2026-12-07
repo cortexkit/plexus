@@ -19,6 +19,7 @@ pub(crate) struct SearchAuthorization {
         crate::storage::federated_store::commit::Answer,
     )>,
     pub used: Option<SearchUse>,
+    pub read_setting: bool,
 }
 
 /// In-memory authority for just one search execution, including its fallback
@@ -42,6 +43,7 @@ impl SearchAuthorization {
             wait: None,
             answer: None,
             used: None,
+            read_setting: false,
             binding: CallBinding {
                 caller: CallerIdentity::from(caller),
                 owner_principal: String::new(),

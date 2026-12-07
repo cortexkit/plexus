@@ -2,6 +2,22 @@ use super::*;
 use crate::federated::matcher::{Call, Effect};
 use crate::storage::federated_store::FederatedReservationInput;
 
+pub(super) fn federated_read_call<'a>(
+    caller: &'a crate::federated::FederatedCaller,
+    owner_principal: &'a str,
+    subject: &'a str,
+) -> Call<'a> {
+    Call {
+        peer_fingerprint: &caller.attributes.peer_fingerprint,
+        pairing_id: &caller.attributes.pairing_id,
+        peer_class: "computer",
+        claim: caller.attributes.remote_claim.as_ref(),
+        owner_principal,
+        subject,
+        scope: "read",
+    }
+}
+
 impl<C, T> GovernanceEngine<C, T>
 where
     C: CredentialSource + ?Sized,
@@ -23,19 +39,11 @@ where
             .federated_search
             .as_ref()
             .ok_or(Denial::StoreFailure)?;
-        let call = Call {
-            peer_fingerprint: &caller.attributes.peer_fingerprint,
-            pairing_id: &caller.attributes.pairing_id,
-            peer_class: "computer",
-            claim: caller.attributes.remote_claim.as_ref(),
-            owner_principal: &binding.owner_principal,
-            subject: &binding.subject,
-            scope: "read",
-        };
+        let call = federated_read_call(caller, &binding.owner_principal, &binding.subject);
         let unavailable = || Denial::ConsentUnavailable {
             action: binding.action.clone(),
         };
-        if authority.used.is_some() || authority.answer.is_some() {
+        if authority.used.is_some() || authority.answer.is_some() || authority.read_setting {
             return Ok(());
         }
         if self
@@ -44,6 +52,11 @@ where
             .map_err(|_| Denial::StoreFailure)?
             .is_none()
         {
+            if self.remote_read_setting_enabled(caller) {
+                self.check_remote_read_setting(caller, &call)?;
+                authority.read_setting = true;
+                return Ok(());
+            }
             if !request.federated_held_reply || matches!(caller.claim.claim_kind, "flow" | "run") {
                 return Err(unavailable());
             }
@@ -97,6 +110,14 @@ where
         authority: &mut crate::web_search::federated::SearchAuthorization,
     ) -> Result<(), Denial> {
         use crate::storage::federated_store::commit::{CommitInput, CommitOutcome};
+        if authority.read_setting {
+            let call = federated_read_call(
+                &authority.caller,
+                &authority.binding.owner_principal,
+                &authority.binding.subject,
+            );
+            return self.check_remote_read_setting(&authority.caller, &call);
+        }
         let Some((mut record, answer)) = authority.answer.take() else {
             if let Some(used) = &authority.used {
                 self.federated_live(&authority.caller)?;
@@ -142,6 +163,30 @@ where
                 .map_err(|_| Denial::StoreFailure)??,
         );
         Ok(())
+    }
+
+    fn remote_read_setting_enabled(&self, caller: &crate::federated::FederatedCaller) -> bool {
+        self.safety_settings.choices().allow_remote_reads
+            && caller.attributes.peer_class == subc_protocol::scope::FederatedPeerClass::Computer
+            && matches!(caller.claim.claim_kind, "agent" | "worker")
+    }
+
+    fn check_remote_read_setting(
+        &self,
+        caller: &crate::federated::FederatedCaller,
+        call: &Call<'_>,
+    ) -> Result<(), Denial> {
+        self.federated_live(caller)?;
+        if self.remote_read_setting_enabled(caller)
+            && self
+                .store
+                .allows_federated_read_setting(call, self.now_ms())
+                .map_err(|_| Denial::StoreFailure)?
+        {
+            Ok(())
+        } else {
+            Err(Denial::FederatedConsentDenied)
+        }
     }
 
     /// Standing rows and call-bound cards replace local grants only after all
@@ -195,6 +240,7 @@ where
                     .map_or_else(|| request.action.clone(), |binding| binding.action.clone()),
             };
             let mut card_use = request.federated_answer.take();
+            let mut read_setting = false;
             if let Some(used) = &request.federated_search_use {
                 if request.federated_search.as_ref() != Some(&used.binding) {
                     return Err(unavailable());
@@ -218,8 +264,16 @@ where
                     if row.effect == Effect::Deny {
                         return Err(Denial::FederatedConsentDenied);
                     }
+                } else if action.risk == "read"
+                    && policy_effect == "allow"
+                    && self.remote_read_setting_enabled(&caller)
+                {
+                    self.check_remote_read_setting(&caller, &call)?;
+                    read_setting = true;
                 }
-                if request.federated_row_id.is_none() || policy_effect == "ask_first" {
+                if !read_setting
+                    && (request.federated_row_id.is_none() || policy_effect == "ask_first")
+                {
                     if request.federated_search.is_some() {
                         return Err(unavailable());
                     }
@@ -306,7 +360,14 @@ where
                 now,
                 ask_first: policy_effect == "ask_first",
             };
-            let (row, reservation_id) = if let Some(used) = &request.federated_search_use {
+            let (row, reservation_id) = if read_setting {
+                let id = self
+                    .store
+                    .reserve_federated_read_setting(&call, &input, &self.safety_settings)
+                    .map_err(|_| Denial::StoreFailure)?
+                    .ok_or(Denial::FederatedConsentDenied)?;
+                (None, Some(id))
+            } else if let Some(used) = &request.federated_search_use {
                 let (row, id) = self
                     .store
                     .reserve_federated_search_use(&call, &input, used)
@@ -336,7 +397,11 @@ where
                 None,
                 "credential",
                 "allow",
-                "credential_resolved",
+                if read_setting {
+                    "credential_resolved_by_approvals.remote_reads"
+                } else {
+                    "credential_resolved"
+                },
                 Some(credential_fingerprint.clone()),
             );
             Ok(Reservation {
@@ -376,6 +441,8 @@ where
                 federated_row_id: request.federated_row_id.clone(),
                 federated_card_ref: request.federated_card_ref.clone(),
                 federated_search_use: request.federated_search_use.is_some(),
+                federated_read_setting: read_setting
+                    .then(|| (call.owner_principal.into(), call.subject.into())),
             })
         })();
         if let Err(denial) = &result {

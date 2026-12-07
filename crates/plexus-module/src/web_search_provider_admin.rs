@@ -99,7 +99,7 @@ struct Plan {
 }
 
 /// Serve `plexus.admin.add_web_search_provider`: a preview by default, or, with
-/// `dry_run: false`, exactly one operator confirmation followed by the writes.
+/// `dry_run: false`, the writes after any required operator confirmation.
 pub(crate) async fn add(
     route: RouteFrameContext,
     params: &Value,
@@ -556,6 +556,12 @@ impl Composite for Plan {
             provider.action,
             self.grantees.len(),
         )
+    }
+
+    fn repeats_choice(&self, state: &ModuleState) -> bool {
+        self.credential
+            .as_deref()
+            .is_some_and(|id| state.runtime.credential_source().get_by_id(id).is_ok())
     }
 }
 

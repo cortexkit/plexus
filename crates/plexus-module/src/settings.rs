@@ -2,6 +2,7 @@
 //! applies them over Plexus's registered connection.
 
 use super::*;
+use plexus_core::safety_settings::{SafetyChoices, SafetySettings};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
@@ -13,9 +14,13 @@ const CATALOG_DIR_ENV: &str = "PLEXUS_CATALOG_DIR";
 pub(super) const AUDIT_RETENTION_DAYS_ENV: &str = "PLEXUS_AUDIT_RETENTION_DAYS";
 const MIN_RETENTION_DAYS: i64 = AUDIT_DELETE_FLOOR_DAYS + 1;
 const MAX_RETENTION_DAYS: i64 = i64::MAX / AUDIT_MILLIS_PER_DAY;
-const FIELDS: [(&str, ApplyKind); 2] = [
+const FIELDS: [(&str, ApplyKind); 6] = [
     ("/audit_retention_days", ApplyKind::Live),
     ("/catalog_dir", ApplyKind::ModuleRestart),
+    ("/confirm/repeat_choices", ApplyKind::Live),
+    ("/approvals/ask_first_writes", ApplyKind::Live),
+    ("/approvals/remote_reads", ApplyKind::Live),
+    ("/approvals/card_check", ApplyKind::Live),
 ];
 
 fn settings_schema() -> Value {
@@ -43,6 +48,61 @@ fn settings_schema() -> Value {
                 "minLength": 1,
                 "x-ck-apply": "module_restart",
                 "x-ck-layers": ["user"]
+            },
+            "confirm": {
+                "type": "object",
+                "unevaluatedProperties": false,
+                "properties": {
+                    "repeat_choices": {
+                        "type": "boolean",
+                        "title": "Confirm repeated choices",
+                        "description": "Ask again when enabling signed bot rules or adding a web search provider with a stored key.",
+                        "default": true,
+                        "x-ck-apply": "live",
+                        "x-ck-layers": ["user"],
+                        "x-ck-bound": "raise_only",
+                        "x-ck-ordering": [false, true]
+                    }
+                }
+            },
+            "approvals": {
+                "type": "object",
+                "unevaluatedProperties": false,
+                "properties": {
+                    "ask_first_writes": {
+                        "type": "string",
+                        "title": "Local write approvals",
+                        "description": "Choose whether to ask before local writes governed by an ask-first policy.",
+                        "enum": ["allow", "ask"],
+                        "default": "ask",
+                        "x-ck-apply": "live",
+                        "x-ck-layers": ["user"],
+                        "x-ck-bound": "raise_only",
+                        "x-ck-ordering": ["allow", "ask"]
+                    },
+                    "remote_reads": {
+                        "type": "string",
+                        "title": "Paired computer reads",
+                        "description": "Choose whether eligible reads from your paired computers need an approval card.",
+                        "enum": ["allow", "ask"],
+                        "default": "ask",
+                        "x-ck-apply": "live",
+                        "x-ck-layers": ["user"],
+                        "x-ck-bound": "raise_only",
+                        "x-ck-ordering": ["allow", "ask"]
+                    },
+                    "card_check": {
+                        "type": "string",
+                        "title": "Approval card check",
+                        "description": "Choose whether approval cards also ask you to verify your presence when supported.",
+                        "enum": ["tap", "tap_and_id"],
+                        "default": "tap",
+                        "x-ck-apply": "live",
+                        "x-ck-layers": ["user"],
+                        "x-ck-bound": "raise_only",
+                        "x-ck-ordering": ["tap", "tap_and_id"]
+                    }
+                }
             }
         }
     });
@@ -184,12 +244,14 @@ pub(super) fn audit_retention_window_ms(configured: Option<OsString>) -> Result<
 pub(super) struct BootSettings {
     pub catalog_dir: PathBuf,
     pub audit_window_ms: i64,
+    pub safety: SafetyChoices,
 }
 
 pub(super) fn config_files() -> Result<BootSettings, ModuleError> {
     Ok(BootSettings {
         audit_window_ms: audit_retention_window_ms(std::env::var_os(AUDIT_RETENTION_DAYS_ENV))?,
         catalog_dir: catalog_directory(std::env::var_os(CATALOG_DIR_ENV), cfg!(debug_assertions))?,
+        safety: SafetyChoices::default(),
     })
 }
 
@@ -217,6 +279,25 @@ fn config_apply(view: &ConfigView, data_dir: Option<&Path>) -> Result<BootSettin
     Ok(BootSettings {
         catalog_dir,
         audit_window_ms: days * AUDIT_MILLIS_PER_DAY,
+        safety: SafetyChoices {
+            skip_repeat_choices: view.effective.pointer("/confirm/repeat_choices")
+                == Some(&json!(false)),
+            allow_ask_first_writes: view
+                .effective
+                .pointer("/approvals/ask_first_writes")
+                .and_then(Value::as_str)
+                == Some("allow"),
+            allow_remote_reads: view
+                .effective
+                .pointer("/approvals/remote_reads")
+                .and_then(Value::as_str)
+                == Some("allow"),
+            require_card_presence: view
+                .effective
+                .pointer("/approvals/card_check")
+                .and_then(Value::as_str)
+                == Some("tap_and_id"),
+        },
     })
 }
 
@@ -526,6 +607,7 @@ impl ConfigConnection {
 pub(super) struct LiveSettings {
     pub catalog_dir: PathBuf,
     pub audit_retention: AuditRetention,
+    pub safety: SafetySettings,
     pub pending_report: Option<ConfigAppliedRequest>,
 }
 
@@ -536,6 +618,7 @@ impl LiveSettings {
             return Err("catalog_dir cannot change without restarting Plexus".into());
         }
         self.audit_retention.apply(settings.audit_window_ms);
+        self.safety.apply(settings.safety);
         Ok(())
     }
 }

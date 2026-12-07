@@ -178,7 +178,7 @@ pub(super) async fn handle_management_request(
                     .await
             }
         };
-        Some(match plan.version {
+        operator_confirmation::should_prompt(state, true).then(|| match plan.version {
             Some(version) => format!("enable signed GitHub agent policies, starting with version {version} and continuing with newer versions"),
             None => "enable automatic changes from signed GitHub agent policies when available".into(),
         })

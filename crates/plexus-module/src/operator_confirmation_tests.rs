@@ -623,6 +623,49 @@ async fn agent_policy_enable_checks_connector_home_before_confirmation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn safety_repeat_choices_skips_only_signed_rules_and_stored_search_key() {
+    for (method, still_prompts) in [
+        (manifest::ADMIN_AGENT_POLICY_ENABLE_OP, false),
+        (manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP, false),
+        (manifest::ADMIN_GRANT_OP, true),
+    ] {
+        let case = Case::new(method).with_preview().await;
+        let before = case.snapshot(false);
+        case.state.runtime.engine.safety_settings().apply(
+            plexus_core::safety_settings::SafetyChoices {
+                skip_repeat_choices: true,
+                ..Default::default()
+            },
+        );
+        let response = ceremony_with_peer(&case, Ok(()), still_prompts).await;
+        assert!(response.get("result").is_some(), "{method}: {response}");
+        assert_ne!(case.snapshot(false), before, "{method}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn safety_repeat_choices_still_confirms_when_search_key_is_missing() {
+    let mut case = Case::new(manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP);
+    let store = Arc::clone(case.state.store());
+    Arc::get_mut(&mut case.state).unwrap().runtime =
+        ModuleRuntime::with_stub_credentials_and_mock_transport(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            Arc::new(MockTransport::default()),
+        );
+    case.state.runtime.engine.safety_settings().apply(
+        plexus_core::safety_settings::SafetyChoices {
+            skip_repeat_choices: true,
+            ..Default::default()
+        },
+    );
+    let before = case.snapshot(false);
+    let response = ceremony_with_peer(&case, Err("operator_declined"), true).await;
+    assert_eq!(response["error"]["code"], "operator_confirmation_declined");
+    assert_eq!(case.snapshot(false), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grant_label_applies_labels_ceiling_and_grant_under_one_confirmation() {
     let case = Case::new(manifest::ADMIN_GRANT_LABEL_OP)
         .with_preview()

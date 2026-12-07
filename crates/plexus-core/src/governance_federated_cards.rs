@@ -100,7 +100,11 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             // Identical concurrent arrivals file the same requester correlation;
             // The consent service's pending-card dedup keeps filing idempotent.
             let id = client
-                .file_federated(scope, body)
+                .file_federated(
+                    scope,
+                    body,
+                    self.safety_settings.choices().require_card_presence,
+                )
                 .map_err(|_| unavailable())?;
             self.store
                 .attach_federated_card(&record.id, &id)
