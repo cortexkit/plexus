@@ -5,7 +5,7 @@ use fixtures::*;
 use plexus_core::storage::github_store::GithubHandle;
 use std::{collections::VecDeque, sync::Mutex};
 
-const AGENT: &str = "agent-one";
+const AGENT: &str = "agent_0000000000000001";
 const REPO: &str = "org/repo";
 
 struct Registry {
@@ -28,39 +28,69 @@ impl AgentRegistry for ThreadSafeRegistry {
 }
 
 enum Reply {
-    Json(&'static str),
-    ErrorFrame(&'static str),
+    Json(Value),
+    ErrorFrame(ErrorBody),
     Crash,
 }
 
-struct Expected {
-    op: &'static str,
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedRequest {
+    method: String,
     params: Value,
+}
+
+#[derive(serde::Deserialize)]
+struct Exchange {
+    request: RecordedRequest,
+    reply: Value,
+}
+
+struct Expected {
+    request: RecordedRequest,
     reply: Reply,
 }
 
-fn register(reply: &'static str) -> Expected {
+fn recorded(bytes: &str) -> Expected {
+    let Exchange { request, reply } = serde_json::from_str(bytes).unwrap();
     Expected {
-        op: "package.register",
-        params: json!({"manifest": assets::V1.manifest, "script": assets::V1.script}),
+        request,
         reply: Reply::Json(reply),
     }
 }
 
-fn ensure(generation: i64, reply: &'static str) -> Expected {
-    Expected {
-        op: "flow.instance.ensure",
-        params: json!({"package":"github-bot","agent_id":AGENT,"version":1,"generation":generation}),
-        reply: Reply::Json(reply),
-    }
+fn register(bytes: &str) -> Expected {
+    let expected = recorded(bytes);
+    assert_eq!(expected.request.method, "package.register");
+    expected
 }
 
-fn remove(generation: i64, reply: &'static str) -> Expected {
-    Expected {
-        op: "flow.instance.remove",
-        params: json!({"package":"github-bot","agent_id":AGENT,"generation":generation}),
-        reply: Reply::Json(reply),
-    }
+fn at_generation(mut expected: Expected, generation: i64) -> Expected {
+    // Lifecycle tests use their own agent and generations. Leave every other
+    // request field and the recorded reply untouched.
+    *expected.request.params.get_mut("agent_id").unwrap() = json!(AGENT);
+    *expected.request.params.get_mut("generation").unwrap() = json!(generation);
+    expected
+}
+
+fn ensure(generation: i64, bytes: &str) -> Expected {
+    let expected = recorded(bytes);
+    assert_eq!(expected.request.method, "flow.instance.ensure");
+    at_generation(expected, generation)
+}
+
+fn remove(generation: i64, bytes: &str) -> Expected {
+    let expected = recorded(bytes);
+    assert_eq!(expected.request.method, "flow.instance.remove");
+    at_generation(expected, generation)
+}
+
+fn recorded_error_frame(mut expected: Expected) -> Expected {
+    let Reply::Json(reply) = expected.reply else {
+        panic!("expected a recorded error reply")
+    };
+    expected.reply = Reply::ErrorFrame(serde_json::from_value(reply["error"].clone()).unwrap());
+    expected
 }
 
 struct FakePeer<'a> {
@@ -76,8 +106,8 @@ impl Peer for FakePeer<'_> {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| panic!("unexpected Basal call {op}"));
-        assert_eq!(op, expected.op);
-        assert_eq!(params, expected.params);
+        assert_eq!(op, expected.request.method);
+        assert_eq!(params, expected.request.params);
         let rows = self.store.github_bot_package_decisions().unwrap();
         let row = &rows[AGENT];
         assert!(!row.acked, "the decision was acked before Basal answered");
@@ -86,11 +116,8 @@ impl Peer for FakePeer<'_> {
             assert_eq!(op, format!("flow.instance.{}", row.decision.as_str()));
         }
         match expected.reply {
-            Reply::Json(reply) => Ok(serde_json::from_str(reply).unwrap()),
-            Reply::ErrorFrame(reply) => {
-                let reply: Value = serde_json::from_str(reply).unwrap();
-                Err(serde_json::from_value(reply["error"].clone()).unwrap())
-            }
+            Reply::Json(reply) => Ok(reply),
+            Reply::ErrorFrame(error) => Err(error),
             Reply::Crash => std::panic::resume_unwind(Box::new("after Basal, before ack")),
         }
     }
@@ -301,7 +328,7 @@ fn crash_before_ack_replays_the_same_persisted_generation() {
     assert_eq!(row.generation, 1);
     assert!(!row.acked);
     rig.progress = Progress::default();
-    rig.pass([register(REGISTERED_APPROVED), ensure(1, ENSURED)]);
+    rig.pass([register(REGISTERED_APPROVED), ensure(1, REPLAY)]);
     assert!(rig.row().unwrap().acked);
 }
 
@@ -309,10 +336,9 @@ fn crash_before_ack_replays_the_same_persisted_generation() {
 fn generation_stale_recovers_using_basals_current_generation() {
     let mut rig = Rig::new();
     rig.link();
-    let mut stale = ensure(1, STALE);
-    stale.reply = Reply::ErrorFrame(STALE);
-    rig.pass([register(REGISTERED_APPROVED), stale, ensure(42, ENSURED)]);
-    assert_eq!(rig.row().unwrap().generation, 42);
+    let stale = recorded_error_frame(recorded(STALE));
+    rig.pass([register(REGISTERED_APPROVED), stale, ensure(3, ENSURED)]);
+    assert_eq!(rig.row().unwrap().generation, 3);
     assert!(rig.row().unwrap().acked);
 }
 
@@ -362,12 +388,45 @@ fn pending_approval_retries_with_same_generation_without_registering_again() {
 }
 
 #[test]
+fn reconciler_requests_match_recorded_register_ensure_and_remove() {
+    let mut rig = Rig::new();
+    rig.link();
+    // Basal recorded its pending and approved ensure requests at generation 2.
+    rig.store
+        .save_github_bot_package_decision(
+            AGENT,
+            &DecisionRow {
+                decision: Decision::Ensure,
+                version: 1,
+                generation: 2,
+                acked: false,
+                last_code: None,
+            },
+        )
+        .unwrap();
+    rig.pass([recorded(REGISTERED_PENDING), recorded(PENDING)]);
+    rig.progress = Progress::default();
+    rig.pass([recorded(REGISTERED_SAME_BYTES), recorded(PENDING)]);
+    rig.pass([recorded(ENSURED)]);
+    rig.unlink();
+    rig.pass([recorded(REMOVED)]);
+    assert!(rig.row().unwrap().acked);
+}
+
+#[test]
 fn version_not_found_reregisters_before_retrying_same_generation() {
     let mut rig = Rig::new();
     rig.link();
+    // There is no missing-version exchange in the recorded set.
+    let mut missing = ensure(1, ENSURED);
+    missing.reply = Reply::ErrorFrame(ErrorBody {
+        code: "not_found".into(),
+        message: "version not registered".into(),
+        detail: None,
+    });
     rig.pass([
         register(REGISTERED_APPROVED),
-        ensure(1, NOT_FOUND),
+        missing,
         register(REGISTERED_PENDING),
         ensure(1, ENSURED),
     ]);
@@ -377,7 +436,7 @@ fn version_not_found_reregisters_before_retrying_same_generation() {
 fn registration_refusal_retries_without_ensuring_unregistered_version() {
     let mut rig = Rig::new();
     rig.link();
-    let (_, retry) = rig.pass([register(NOT_FOUND)]);
+    let (_, retry) = rig.pass([register(NON_OWNER)]);
     assert!(retry);
     assert!(!rig.row().unwrap().acked);
     rig.pass([register(REGISTERED_APPROVED), ensure(1, ENSURED)]);

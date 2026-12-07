@@ -1,17 +1,25 @@
-//! Synthetic Basal replies used until the package ownership contract has recorded replies.
+//! Requests and replies recorded by Basal's package management surface.
 
-pub(super) const REGISTERED_PENDING: &str = r#"{"result":{"outcome":"card_raised","state":"pending","new":true,"card_id":"card-v1","install_id":"install-v1","attempt":1,"code_hash":"sha256-v1"}}"#;
-pub(super) const REGISTERED_APPROVED: &str = r#"{"result":{"state":"approved","new":false}}"#;
-pub(super) const ENSURED: &str = r#"{"result":{"outcome":"ensured"}}"#;
-pub(super) const REMOVED: &str = r#"{"result":{"outcome":"removed"}}"#;
-pub(super) const ALREADY_ABSENT: &str = r#"{"result":{"outcome":"already_absent"}}"#;
-pub(super) const PENDING: &str = r#"{"error":{"code":"version_pending","message":"approval pending","detail":{"retryable":true}}}"#;
-pub(super) const MOVED: &str = r#"{"error":{"code":"agent_moved","message":"agent moved","detail":{"holder_box":"other-box"}}}"#;
-pub(super) const ARCHIVED: &str =
-    r#"{"error":{"code":"agent_archived","message":"agent archived"}}"#;
-pub(super) const STALE: &str =
-    r#"{"error":{"code":"generation_stale","message":"generation stale","detail":{"current":41}}}"#;
-pub(super) const CONFLICT: &str =
-    r#"{"error":{"code":"generation_conflict","message":"generation conflict"}}"#;
-pub(super) const NOT_FOUND: &str =
-    r#"{"error":{"code":"not_found","message":"version not registered"}}"#;
+macro_rules! vector {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../tests/fixtures/basal-package-owner-v1/",
+            $name,
+            ".json"
+        ))
+    };
+}
+
+pub(super) const REGISTERED_PENDING: &str = vector!("register-first");
+pub(super) const REGISTERED_APPROVED: &str = vector!("register-approved");
+pub(super) const REGISTERED_SAME_BYTES: &str = vector!("register-same-bytes");
+pub(super) const NON_OWNER: &str = vector!("register-non-owner");
+pub(super) const ENSURED: &str = vector!("ensure-new");
+pub(super) const REPLAY: &str = vector!("ensure-replay");
+pub(super) const REMOVED: &str = vector!("remove-present");
+pub(super) const ALREADY_ABSENT: &str = vector!("remove-already-absent");
+pub(super) const PENDING: &str = vector!("ensure-version-pending");
+pub(super) const MOVED: &str = vector!("ensure-agent-moved");
+pub(super) const ARCHIVED: &str = vector!("ensure-agent-archived");
+pub(super) const STALE: &str = vector!("ensure-generation-stale");
+pub(super) const CONFLICT: &str = vector!("ensure-generation-conflict");

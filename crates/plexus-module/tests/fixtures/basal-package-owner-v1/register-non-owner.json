@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "error": {
+      "code": "package_owned_by_other_module",
+      "detail": {
+        "owner": "reserved:plexus"
+      },
+      "message": "the package is owned by reserved:plexus"
+    }
+  },
+  "request": {
+    "method": "package.register",
+    "params": {
+      "manifest": "{\n  \"format\": 1,\n  \"id\": \"github-bot\",\n  \"version\": 1,\n  \"title\": \"GitHub bot reactions\",\n  \"purpose\": \"Acknowledge new issues and pull requests on repositories linked to this agent's GitHub bot.\",\n  \"explanation\": \"Read GitHub issue and pull request events for repositories linked to this agent. Add an eyes reaction as the agent's GitHub bot when an issue or pull request opens. Skip openings that Plexus attributes to the agent's bot. Send no digests and make no other GitHub changes.\",\n  \"changes\": \"Move eyes reactions out of the fleet digest flow and into a package that runs as the agent whose bot is linked to the repository.\",\n  \"trigger\": {\n    \"events\": [\n      {\"module\": \"plexus\", \"name\": \"github_issue_changed\", \"version\": 2, \"match\": {\"agent\": \"$self\"}, \"max_age\": \"6h\"},\n      {\"module\": \"plexus\", \"name\": \"github_pr_changed\", \"version\": 2, \"match\": {\"agent\": \"$self\"}, \"max_age\": \"6h\"}\n    ]\n  },\n  \"audience\": {\"kind\": \"agent\", \"id\": \"$self\"},\n  \"ops\": [\n    {\"module\": \"plexus\", \"op\": \"events_get\"},\n    {\"module\": \"plexus\", \"op\": \"github_react\"}\n  ]\n}\n",
+      "script": "const OWN_BOT_FIELD = 'author_is_agent_bot';\n\nconst event = trigger.event;\nif (event?.module !== 'plexus' || event.version !== 2) return;\nconst kind = event.name === 'github_issue_changed' ? 'issue' :\n  event.name === 'github_pr_changed' ? 'pr' : null;\nif (kind === null) return;\n\nconst body = event.body;\nif (body?.action !== 'opened' || body[OWN_BOT_FIELD] === true ||\n    body.kind !== (kind === 'pr' ? 'pull_request' : 'issue') ||\n    typeof body.repo !== 'string' || !/^[a-z0-9_.-]+\\/[a-z0-9_.-]+$/i.test(body.repo) ||\n    !Number.isSafeInteger(body.number) || body.number <= 0) return;\n\nconst repository = body.repo.toLowerCase();\nconst reaction = 'eyes';\n// Polling and webhooks can report the same opening with different event keys.\n// Plexus reuses the first receipt for the nonce within this agent's scope.\nconst request_nonce = `github-bot:${repository}:${kind}:${body.number}:${reaction}`;\nlet answer;\ntry {\n  answer = await ops.call('plexus', 'github_react', {\n    repository, kind, target: { number: body.number }, reaction, request_nonce,\n  });\n} catch (error) {\n  fail(error?.data?.code ?? error?.data?.error?.code);\n}\nconst completed = answer?.result?.status === 'completed' || answer?.ok === true;\nif (!completed || answer?.error || answer?.isError) {\n  fail(answer?.error?.code ?? answer?.result?.refusal_code);\n}\nreturn { reacted: true };\n\nfunction fail(code) {\n  if (code === 'connector_home_not_held') {\n    throw new Error('github_react: connector_home_not_held; retry when the connector home is held');\n  }\n  throw new Error(`github_react: ${code ?? 'github_react_failed'}`);\n}\n"
+    }
+  }
+}

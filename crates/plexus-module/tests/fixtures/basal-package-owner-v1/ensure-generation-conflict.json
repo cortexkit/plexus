@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "error": {
+      "code": "generation_conflict",
+      "message": "generation_conflict"
+    }
+  },
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "generation": 3,
+      "package": "github-bot",
+      "version": 1
+    }
+  }
+}

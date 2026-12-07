@@ -397,8 +397,8 @@ mod tests {
         assert_eq!(registry.residence("agent-1"), Residence::Remote);
         assert_eq!(registry.remote_residence("agent-1").unwrap().epoch, 2);
 
-        // Synthetic archive marker from the agent-sessions contract; older
-        // agent.where samples do not carry the archived fields.
+        // This synthetic reply marks a known agent as archived. The recorded
+        // archive reply is not in this checkout.
         let mut archived = remote;
         archived["result"]["archived_on"] = json!(1733529600000_i64);
         *peer.reply.lock().unwrap() = Ok(archived);

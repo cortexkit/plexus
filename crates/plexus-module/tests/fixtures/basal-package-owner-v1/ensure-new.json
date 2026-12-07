@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "result": {
+      "flow_id": "github-bot_2bfddd630eed0ba4",
+      "generation": 2,
+      "new": true,
+      "previous_version": null
+    }
+  },
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "generation": 2,
+      "package": "github-bot",
+      "version": 1
+    }
+  }
+}

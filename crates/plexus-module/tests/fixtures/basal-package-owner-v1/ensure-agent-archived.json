@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "error": {
+      "code": "agent_archived",
+      "detail": {
+        "agent_id": "agent_0000000000000003",
+        "archive_id": "00000000000000000000000000000003"
+      },
+      "message": "agent agent_0000000000000003 is archived (00000000000000000000000000000003); bring the Alfonso back to change its flows"
+    }
+  },
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0000000000000003",
+      "generation": 1,
+      "package": "github-bot",
+      "version": 1
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "error": {
+      "code": "generation_stale",
+      "detail": {
+        "current": 2
+      },
+      "message": "the call is stale; the current generation is 2"
+    }
+  },
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "generation": 1,
+      "package": "github-bot",
+      "version": 1
+    }
+  }
+}

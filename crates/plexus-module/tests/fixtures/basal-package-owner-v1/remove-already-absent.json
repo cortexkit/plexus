@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "result": {
+      "flow_id": "github-bot_2bfddd630eed0ba4",
+      "generation": 4,
+      "removed": false
+    }
+  },
+  "request": {
+    "method": "flow.instance.remove",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "generation": 4,
+      "package": "github-bot"
+    }
+  }
+}

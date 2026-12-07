@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "error": {
+      "code": "agent_moved",
+      "detail": {
+        "agent_id": "agent_0000000000000002",
+        "holder_box": "00000000000000000000000000000002"
+      },
+      "message": "agent agent_0000000000000002 has moved to another computer (00000000000000000000000000000002); its flows run there now"
+    }
+  },
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0000000000000002",
+      "generation": 1,
+      "package": "github-bot",
+      "version": 1
+    }
+  }
+}
