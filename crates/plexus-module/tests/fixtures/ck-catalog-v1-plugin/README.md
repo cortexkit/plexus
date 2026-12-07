@@ -28,7 +28,7 @@ prefrontal commit.
 | `names.json` | The pure name-to-Basal-id function: valid names (short form, exactly 46 bytes, hashed form, two names sharing a 29-byte prefix, prefixes ending on a hyphen or on the separator, ASCII case folding, a 39-byte scope and a 64-byte package name at their limits), refused names with the part that failed (including boundary hyphens in `@a-/b` and `@a/-b` and the 40-byte scope and 65-byte name), the registry's binding check (`id_bound`, `name_not_canonical`), scope claims (`scope_reserved` for `cortexkit`, `ck`, `catalog`, `registry`), and first-publish `kind_prefix` checks. |
 | `persona-v2.json` | Amendment 1: complete `ck.json` texts pin persona v2 body shape, capability tags, needs and deliveries, uniqueness, and declared dependencies. |
 | `role.json` | Amendment 1: complete `ck.json` texts pin the `@cortexkit` publisher restriction, the role's single worker contract, tool tags, listed prompt, and empty package dependencies. |
-| `plugin.json` | Amendment 2: complete `ck.json` texts pin the connector and capability pair, the derived tag, the connector publisher rule, auth shapes including the `api_key`-required `key_provider`, action counts, listed files, and skill and flow dependencies. |
+| `plugin.json` | Amendment 2: complete `ck.json` texts pin the connector and capability pair, the derived tag, the connector publisher rule, auth shapes including the `api_key`-required `key_provider` (1-64 bytes of `a-z 0-9 _ - .`), action counts, listed files, and skill and flow dependencies. |
 | `card-proof.json` | Amendment 2: unsigned method-result samples pin flow `card_facts` pass-through, the 16 KiB limit, and the five `catalog.card_status` answer shapes. |
 | `card-picks.json` | The automation pack's install-card pick lists, approval and decline answers, refusals, approved status, and Basal's binding request. |
 | `record.json` | JCS (RFC 8785) cases, three real packages (a skill with a script, a script flow and a module flow) as members, `ck.json` text and ustar archive bytes, their `ck-record/v1` records with canonical JCS text, SHA-256, the exact signing input and the Ed25519 signature, then verification cases with expected outcomes. Standalone body cases pin flow script/module exclusivity, memory-profile roles and `default_for`, and persona v2 roots and package references. |
@@ -294,9 +294,9 @@ The table below is rewritten by `generate.ts`; the check fails if it is stale.
 | names.json | `28114b9ad491cb17626cefab98d6ded35ec090979493c5aa50cf429e8a8fa48f` |
 | persona-v2.json | `6751daee985143c1fdb719587ac3bc2dd3a599485cb72dc30fd36e20a7284e11` |
 | role.json | `22c88a18d175f36157aaefe6e46c42649c538936d41d7aa6c9c8a43c6b9c669e` |
-| plugin.json | `030ebcbab230cb1d5287bcd0e3c1e1ceac442e4b525bae550c085e9c05e4219e` |
+| plugin.json | `6a4e35319b9adca81ea8d53fb406dccebfb18d257d16d5220c82766cc96a29a1` |
 | card-proof.json | `9bbecce313cdf4e41019061b15d74e066d52386c7660d1a146558aa35cef6ab1` |
-| card-picks.json | `2d6fcc25e50b1c157dee25f2e1d8ea089a5b15a304fc0835add4bf319cbc13be` |
+| card-picks.json | `5322ba6cd336207675f11b9354c817e1cc53675fc105a44aab341f57c4b4c3cf` |
 | record.json | `42ba4cffaec95c070f0bf14f4992571d08378fa0f3f9dfdfaa0a4ba022d1ef9b` |
 | archive.json | `c5f094673fb42bd3b2793bd15459a4cc19f624ab154378ef6e17aa927c45be40` |
 | status.json | `6e07ced5fe7178ccd76cca415644f8bf36ef44e532f0155a70345de939d6644b` |

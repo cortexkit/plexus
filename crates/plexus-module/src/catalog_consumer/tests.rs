@@ -31,7 +31,7 @@ fn json_text(text: &str) -> Value {
 fn published_plugin_body_cases() {
     let vectors = json_text(PLUGINS);
     let cases = vectors["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 32);
+    assert_eq!(cases.len(), 37);
     let mut skipped = Vec::new();
     for case in cases {
         let name = case["name"].as_str().unwrap();

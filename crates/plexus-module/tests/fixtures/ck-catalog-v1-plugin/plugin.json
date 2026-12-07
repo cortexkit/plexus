@@ -136,6 +136,49 @@
       }
     },
     {
+      "name": "plugin_api_key_provider_at_64_bytes",
+      "manifest_text": "{\n  \"schema\": \"ck-package/v1\",\n  \"name\": \"@cortexkit/plugin-linear-issues\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"plugin\",\n  \"summary\": \"Test-vector plugin\",\n  \"license\": \"MIT\",\n  \"source\": \"https://example.invalid/plugin\",\n  \"requires\": {\n    \"capabilities\": [],\n    \"packages\": {}\n  },\n  \"files\": [\n    {\n      \"path\": \"connector.json\",\n      \"sha256\": \"ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\n      \"bytes\": 3\n    },\n    {\n      \"path\": \"GUIDE.md\",\n      \"sha256\": \"9b9afa3d8614c908354e6efda3f6973cfc4a6248da21129b544532f5604e8793\",\n      \"bytes\": 16\n    }\n  ],\n  \"body\": {\n    \"skills\": [],\n    \"flows\": [],\n    \"connector\": {\n      \"manifest\": \"connector.json\",\n      \"auth\": {\n        \"method\": \"api_key\",\n        \"key_provider\": \"linear_v2.k-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n      },\n      \"actions\": {\n        \"reads\": 2,\n        \"writes\": 1\n      }\n    },\n    \"capability\": {\n      \"tag\": \"plugin:cortexkit.linear_issues/v1\",\n      \"title\": \"Linear issues\",\n      \"summary\": \"Review issues.\",\n      \"guide\": \"GUIDE.md\"\n    }\n  }\n}\n",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "plugin_api_key_empty_key_provider",
+      "manifest_text": "{\n  \"schema\": \"ck-package/v1\",\n  \"name\": \"@cortexkit/plugin-linear-issues\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"plugin\",\n  \"summary\": \"Test-vector plugin\",\n  \"license\": \"MIT\",\n  \"source\": \"https://example.invalid/plugin\",\n  \"requires\": {\n    \"capabilities\": [],\n    \"packages\": {}\n  },\n  \"files\": [\n    {\n      \"path\": \"connector.json\",\n      \"sha256\": \"ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\n      \"bytes\": 3\n    },\n    {\n      \"path\": \"GUIDE.md\",\n      \"sha256\": \"9b9afa3d8614c908354e6efda3f6973cfc4a6248da21129b544532f5604e8793\",\n      \"bytes\": 16\n    }\n  ],\n  \"body\": {\n    \"skills\": [],\n    \"flows\": [],\n    \"connector\": {\n      \"manifest\": \"connector.json\",\n      \"auth\": {\n        \"method\": \"api_key\",\n        \"key_provider\": \"\"\n      },\n      \"actions\": {\n        \"reads\": 2,\n        \"writes\": 1\n      }\n    },\n    \"capability\": {\n      \"tag\": \"plugin:cortexkit.linear_issues/v1\",\n      \"title\": \"Linear issues\",\n      \"summary\": \"Review issues.\",\n      \"guide\": \"GUIDE.md\"\n    }\n  }\n}\n",
+      "expect": {
+        "ok": false,
+        "code": "manifest_invalid",
+        "field": "body.connector.auth.key_provider"
+      }
+    },
+    {
+      "name": "plugin_api_key_provider_over_64_bytes",
+      "manifest_text": "{\n  \"schema\": \"ck-package/v1\",\n  \"name\": \"@cortexkit/plugin-linear-issues\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"plugin\",\n  \"summary\": \"Test-vector plugin\",\n  \"license\": \"MIT\",\n  \"source\": \"https://example.invalid/plugin\",\n  \"requires\": {\n    \"capabilities\": [],\n    \"packages\": {}\n  },\n  \"files\": [\n    {\n      \"path\": \"connector.json\",\n      \"sha256\": \"ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\n      \"bytes\": 3\n    },\n    {\n      \"path\": \"GUIDE.md\",\n      \"sha256\": \"9b9afa3d8614c908354e6efda3f6973cfc4a6248da21129b544532f5604e8793\",\n      \"bytes\": 16\n    }\n  ],\n  \"body\": {\n    \"skills\": [],\n    \"flows\": [],\n    \"connector\": {\n      \"manifest\": \"connector.json\",\n      \"auth\": {\n        \"method\": \"api_key\",\n        \"key_provider\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n      },\n      \"actions\": {\n        \"reads\": 2,\n        \"writes\": 1\n      }\n    },\n    \"capability\": {\n      \"tag\": \"plugin:cortexkit.linear_issues/v1\",\n      \"title\": \"Linear issues\",\n      \"summary\": \"Review issues.\",\n      \"guide\": \"GUIDE.md\"\n    }\n  }\n}\n",
+      "expect": {
+        "ok": false,
+        "code": "manifest_invalid",
+        "field": "body.connector.auth.key_provider"
+      }
+    },
+    {
+      "name": "plugin_api_key_provider_uppercase",
+      "manifest_text": "{\n  \"schema\": \"ck-package/v1\",\n  \"name\": \"@cortexkit/plugin-linear-issues\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"plugin\",\n  \"summary\": \"Test-vector plugin\",\n  \"license\": \"MIT\",\n  \"source\": \"https://example.invalid/plugin\",\n  \"requires\": {\n    \"capabilities\": [],\n    \"packages\": {}\n  },\n  \"files\": [\n    {\n      \"path\": \"connector.json\",\n      \"sha256\": \"ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\n      \"bytes\": 3\n    },\n    {\n      \"path\": \"GUIDE.md\",\n      \"sha256\": \"9b9afa3d8614c908354e6efda3f6973cfc4a6248da21129b544532f5604e8793\",\n      \"bytes\": 16\n    }\n  ],\n  \"body\": {\n    \"skills\": [],\n    \"flows\": [],\n    \"connector\": {\n      \"manifest\": \"connector.json\",\n      \"auth\": {\n        \"method\": \"api_key\",\n        \"key_provider\": \"Linear\"\n      },\n      \"actions\": {\n        \"reads\": 2,\n        \"writes\": 1\n      }\n    },\n    \"capability\": {\n      \"tag\": \"plugin:cortexkit.linear_issues/v1\",\n      \"title\": \"Linear issues\",\n      \"summary\": \"Review issues.\",\n      \"guide\": \"GUIDE.md\"\n    }\n  }\n}\n",
+      "expect": {
+        "ok": false,
+        "code": "manifest_invalid",
+        "field": "body.connector.auth.key_provider"
+      }
+    },
+    {
+      "name": "plugin_api_key_provider_slash",
+      "manifest_text": "{\n  \"schema\": \"ck-package/v1\",\n  \"name\": \"@cortexkit/plugin-linear-issues\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"plugin\",\n  \"summary\": \"Test-vector plugin\",\n  \"license\": \"MIT\",\n  \"source\": \"https://example.invalid/plugin\",\n  \"requires\": {\n    \"capabilities\": [],\n    \"packages\": {}\n  },\n  \"files\": [\n    {\n      \"path\": \"connector.json\",\n      \"sha256\": \"ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\n      \"bytes\": 3\n    },\n    {\n      \"path\": \"GUIDE.md\",\n      \"sha256\": \"9b9afa3d8614c908354e6efda3f6973cfc4a6248da21129b544532f5604e8793\",\n      \"bytes\": 16\n    }\n  ],\n  \"body\": {\n    \"skills\": [],\n    \"flows\": [],\n    \"connector\": {\n      \"manifest\": \"connector.json\",\n      \"auth\": {\n        \"method\": \"api_key\",\n        \"key_provider\": \"linear/issues\"\n      },\n      \"actions\": {\n        \"reads\": 2,\n        \"writes\": 1\n      }\n    },\n    \"capability\": {\n      \"tag\": \"plugin:cortexkit.linear_issues/v1\",\n      \"title\": \"Linear issues\",\n      \"summary\": \"Review issues.\",\n      \"guide\": \"GUIDE.md\"\n    }\n  }\n}\n",
+      "expect": {
+        "ok": false,
+        "code": "manifest_invalid",
+        "field": "body.connector.auth.key_provider"
+      }
+    },
+    {
       "name": "plugin_connector_missing_actions",
       "manifest_text": "{\n  \"schema\": \"ck-package/v1\",\n  \"name\": \"@cortexkit/plugin-linear-issues\",\n  \"version\": \"1.0.0\",\n  \"kind\": \"plugin\",\n  \"summary\": \"Test-vector plugin\",\n  \"license\": \"MIT\",\n  \"source\": \"https://example.invalid/plugin\",\n  \"requires\": {\n    \"capabilities\": [],\n    \"packages\": {}\n  },\n  \"files\": [\n    {\n      \"path\": \"connector.json\",\n      \"sha256\": \"ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356\",\n      \"bytes\": 3\n    },\n    {\n      \"path\": \"GUIDE.md\",\n      \"sha256\": \"9b9afa3d8614c908354e6efda3f6973cfc4a6248da21129b544532f5604e8793\",\n      \"bytes\": 16\n    }\n  ],\n  \"body\": {\n    \"skills\": [],\n    \"flows\": [],\n    \"connector\": {\n      \"manifest\": \"connector.json\",\n      \"auth\": {\n        \"method\": \"oauth\",\n        \"oauth_profile\": \"linear-issues\"\n      }\n    },\n    \"capability\": {\n      \"tag\": \"plugin:cortexkit.linear_issues/v1\",\n      \"title\": \"Linear issues\",\n      \"summary\": \"Review issues.\",\n      \"guide\": \"GUIDE.md\"\n    }\n  }\n}\n",
       "expect": {
