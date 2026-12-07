@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "connector_home_not_held",
+    "connectorHome": {
+      "state": "unknown"
+    },
+    "message": "connector home not held: {\"state\":\"unknown\"}",
+    "transmission": "not_sent"
+  }
+}

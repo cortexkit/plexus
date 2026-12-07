@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "agent_grant_absent",
+    "detail": {
+      "action": "find_page",
+      "cause": "missing",
+      "connection": "plugin-ck__alpha_docs",
+      "grant": "g1.eyJhY3Rpb24iOiJmaW5kX3BhZ2UiLCJjb25uZWN0aW9uIjoicGx1Z2luLWNrX19hbHBoYV9kb2NzIiwiZ3JhbnRlZSI6ImFnZW50LW5vdC1waWNrZWQiLCJsYXllciI6ImFnZW50IiwidG9vbCI6Imludm9rZSJ9",
+      "grant_label": "invoke: find_page on plugin-ck__alpha_docs (agent grant for agent-not-picked)",
+      "layer": "agent"
+    },
+    "message": "governance denied the connector operation. Ask for access on this Alfonso's page.",
+    "terminal": true
+  }
+}

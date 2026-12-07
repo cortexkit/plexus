@@ -1,0 +1,89 @@
+{
+  "classic_with_flow_stamp": {
+    "named": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    },
+    "raw": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    }
+  },
+  "codemode": {
+    "named": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    },
+    "raw": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    }
+  },
+  "federated": {
+    "named": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    },
+    "raw": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow",
+        "transmission": "not_sent"
+      }
+    }
+  },
+  "flow": {
+    "named": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    },
+    "raw": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    }
+  },
+  "no_acting_agent": {
+    "named": {
+      "error": {
+        "code": "agent_scope_required",
+        "message": "governance denied the connector operation",
+        "terminal": true
+      }
+    },
+    "raw": {
+      "error": {
+        "code": "agent_scope_required",
+        "message": "governance denied the connector operation",
+        "terminal": true
+      }
+    }
+  },
+  "worker": {
+    "named": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    },
+    "raw": {
+      "error": {
+        "code": "plugin_call_mode_unsupported",
+        "message": "plugin tools require a local Classic head or ephemeral scope without a flow"
+      }
+    }
+  }
+}

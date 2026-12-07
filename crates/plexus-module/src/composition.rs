@@ -4,7 +4,7 @@
 //! test constructors.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
 use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
@@ -84,6 +84,7 @@ pub struct ModuleRuntime {
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
+    pub(crate) plugin_tools: Arc<crate::tool_provider::PluginTools>,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
     pub connector_home: Arc<crate::connector_home::ConnectorHome>,
     pub store: Arc<PlexusStore>,
@@ -186,10 +187,12 @@ impl ModuleRuntime {
         )
         .with_rest_transport(Arc::clone(&rest_transport));
         let route_facts = Arc::new(crate::bus::RouteFactBus::default());
+        let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: Some(connection_file.to_owned()),
-            catalog_plugin_wakes: Default::default(),
+            catalog_plugin_wakes,
+            plugin_tools,
             vault_peer,
             connector_home,
             store: Arc::clone(&store),
@@ -246,10 +249,12 @@ impl ModuleRuntime {
             CatalogRefreshPolicy::default(),
         )
         .with_rest_transport(Arc::clone(&rest_transport));
+        let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
-            catalog_plugin_wakes: Default::default(),
+            catalog_plugin_wakes,
+            plugin_tools,
             vault_peer: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
             store: Arc::clone(&store),
@@ -303,10 +308,12 @@ impl ModuleRuntime {
             CatalogRefreshPolicy::default(),
         )
         .with_rest_transport(Arc::clone(&rest_transport));
+        let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
-            catalog_plugin_wakes: Default::default(),
+            catalog_plugin_wakes,
+            plugin_tools,
             vault_peer: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
             store: Arc::clone(&store),
@@ -337,6 +344,27 @@ impl ModuleRuntime {
     pub fn credential_source(&self) -> &Arc<dyn CredentialSource> {
         self.engine.credential_source()
     }
+}
+
+fn compose_plugin_tools(
+    store: &Arc<PlexusStore>,
+) -> (
+    Arc<crate::tool_provider::PluginTools>,
+    crate::catalog_consumer::activation::Wakes,
+) {
+    let tools = Arc::new(crate::tool_provider::PluginTools::new(store));
+    let refresh = {
+        let tools = Arc::clone(&tools);
+        let store = Arc::clone(store);
+        Arc::new(move || tools.replace(&store)) as Arc<dyn Fn() + Send + Sync>
+    };
+    (
+        tools,
+        crate::catalog_consumer::activation::Wakes {
+            tools_changed: OnceLock::from(refresh),
+            ..Default::default()
+        },
+    )
 }
 
 /// The web search service, choosing providers through the routing provider

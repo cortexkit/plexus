@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "unknown_method",
+    "message": "unknown plexus facade tool"
+  }
+}

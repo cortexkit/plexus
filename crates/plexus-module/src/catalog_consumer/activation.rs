@@ -11,7 +11,7 @@ use super::{
 use crate::{blocking_section, ModuleState};
 use plexus_core::diag;
 use plexus_core::storage::catalog_plugins::{
-    CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
+    CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin, OWNER,
 };
 use plexus_core::PlexusStore;
 use serde::Deserialize;
@@ -349,20 +349,7 @@ pub(crate) fn spawn(
                     .reconcile(
                         state.store(),
                         &peer,
-                        |ids, refresh| {
-                            for id in ids {
-                                unregister(&state, &id);
-                            }
-                            if let Some(notify) = state
-                                .runtime
-                                .catalog_plugin_wakes
-                                .tools_changed
-                                .get()
-                                .filter(|_| refresh)
-                            {
-                                notify();
-                            }
-                        },
+                        |ids, refresh| blocking_section(|| refresh_tools(&state, ids, refresh)),
                         &|changes: &[PluginPairChange]| {
                             if let Some(sink) = state.runtime.catalog_plugin_wakes.access_sink.get()
                             {
@@ -393,6 +380,43 @@ fn unregister(state: &ModuleState, connection_id: &str) {
         .runtime
         .rest_transport
         .unregister_connection(connection_id);
+}
+
+fn refresh_connection(state: &ModuleState, connection_id: &str) {
+    unregister(state, connection_id);
+    // A runtime install or upgrade must have local transport configuration
+    // before a catalog client can use the refreshed tool. Registration reads
+    // the reviewed manifest; it neither resolves credentials nor calls a vendor.
+    match state.store().connection(OWNER, connection_id) {
+        Ok(Some(connection)) if matches!(connection.status.as_str(), "active" | "degraded") => {
+            if let Err(error) = state.runtime.reconciler.register_connection_transport(
+                OWNER,
+                connection_id,
+                state.runtime.endpoint_override.as_deref(),
+            ) {
+                diag!(warn catalog: "plugin transport registration failed for {connection_id}: {error}");
+            }
+        }
+        Err(error) => {
+            diag!(warn catalog: "plugin transport registration skipped for {connection_id}: {error}")
+        }
+        Ok(_) => {}
+    }
+}
+
+pub(crate) fn refresh_tools(state: &ModuleState, ids: Vec<String>, refresh: bool) {
+    for id in ids {
+        refresh_connection(state, &id);
+    }
+    if let Some(notify) = state
+        .runtime
+        .catalog_plugin_wakes
+        .tools_changed
+        .get()
+        .filter(|_| refresh)
+    {
+        notify();
+    }
 }
 
 #[cfg(test)]

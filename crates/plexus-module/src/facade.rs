@@ -149,6 +149,14 @@ fn log_tool_provider_refusal(
     Ok(())
 }
 
+fn admits_plugin_call(mode: &CallMode, scope: Option<&CallScope>, federated: bool) -> bool {
+    *mode == CallMode::Classic
+        && !federated
+        && scope.is_some_and(|scope| {
+            scope.flow_id.is_none() && matches!(scope.kind.as_deref(), Some("head" | "ephemeral"))
+        })
+}
+
 fn facade_tool_reply_inner(
     frame: &Frame,
     object: &serde_json::Map<String, Value>,
@@ -270,24 +278,31 @@ fn facade_tool_reply_inner(
             }}));
         }
     };
-    if !matches!(
-        name,
-        manifest::CONNECTIONS_TOOL
-            | manifest::CATALOG_TOOL
-            | manifest::INVOKE_TOOL
-            | manifest::GITHUB_TOOL
-            | manifest::GITHUB_READ_TOOL
-            | manifest::GITHUB_WATCH_TOOL
-            | manifest::GITHUB_REACT_TOOL
-            | manifest::EVENTS_GET_TOOL
-            | manifest::REQUESTS_TOOL
-            | manifest::EVENTS_TOOL
-            | manifest::WEB_SEARCH_TOOL
-            | manifest::CODE_SEARCH_TOOL
-            | manifest::WITHDRAW_TOOL
-            | cortexkit_role_tool_provider::ops::TOOL_CATALOG
-            | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
-    ) {
+    let plugins = state.runtime.plugin_tools.current();
+    let plugin_tool = plugins.tool(name);
+    if plugin_tool.is_none()
+        && !matches!(
+            name,
+            manifest::CONNECTIONS_TOOL
+                | manifest::CATALOG_TOOL
+                | manifest::INVOKE_TOOL
+                | manifest::GITHUB_TOOL
+                | manifest::GITHUB_READ_TOOL
+                | manifest::GITHUB_WATCH_TOOL
+                | manifest::GITHUB_REACT_TOOL
+                | manifest::EVENTS_GET_TOOL
+                | manifest::REQUESTS_TOOL
+                | manifest::EVENTS_TOOL
+                | manifest::WEB_SEARCH_TOOL
+                | manifest::CODE_SEARCH_TOOL
+                | manifest::WITHDRAW_TOOL
+                | cortexkit_role_tool_provider::ops::TOOL_CATALOG
+                | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
+        )
+    {
+        if plugins.retired(name) {
+            return Ok(denial_response(&plexus_core::Denial::PluginToolUnavailable));
+        }
         // Logged for the same reason as the bind gates: a tool call refused
         // before any handler runs leaves no trace otherwise, so an operator
         // cannot tell a REFUSED call from one that never arrived -- and those
@@ -345,6 +360,39 @@ fn facade_tool_reply_inner(
             route_scope.as_ref(),
             &mode,
         ));
+    }
+    let op = arguments.get("op").and_then(Value::as_str);
+    if !admits_plugin_call(&mode, route_scope.as_ref(), federated_caller.is_some()) {
+        let is_plugin = if plugin_tool.is_some() {
+            true
+        } else if let (manifest::INVOKE_TOOL, Some("call"), Some(connection)) = (
+            name,
+            op,
+            arguments.get("connection").and_then(Value::as_str),
+        ) {
+            if plugins.has_connection(connection)
+                || state.store().catalog_plugin_awaiting_recovery(connection)
+            {
+                true
+            } else {
+                // An install can commit before the refresh callback publishes
+                // its snapshot. Classify these calls against current installs.
+                match state.store().catalog_plugin_installs() {
+                    Ok(installs) => installs
+                        .iter()
+                        .any(|install| install.connection_id == connection),
+                    Err(_) => return Ok(denial_response(&plexus_core::Denial::StoreFailure)),
+                }
+            }
+        } else {
+            false
+        };
+        if is_plugin {
+            return Ok(tool_error(
+                "plugin_call_mode_unsupported",
+                "plugin tools require a local Classic head or ephemeral scope without a flow",
+            ));
+        }
     }
     // Run claims carry attribution only. Reuse the local codemode refusal
     // for bot writes even if the remote carrier requested another mode.
@@ -410,10 +458,12 @@ fn facade_tool_reply_inner(
         // Metadata needs only the existing route admission, not connector
         // authority. Composition is opaque, so secret-shaped keys inside it
         // must not pass through the connector-argument filter.
-        return Ok(match tool_provider::reply(name, arguments) {
-            Ok(answer) => answer,
-            Err(error) => json!({"error": error}),
-        });
+        return Ok(
+            match tool_provider::reply_for_snapshot(name, arguments, &plugins) {
+                Ok(answer) => answer,
+                Err(error) => json!({"error": error}),
+            },
+        );
     }
     let audience = if federated_route {
         None
@@ -514,7 +564,6 @@ fn facade_tool_reply_inner(
             ));
         }
     }
-    let op = arguments.get("op").and_then(Value::as_str);
     if name == manifest::EVENTS_TOOL
         && route_scope
             .as_ref()
@@ -839,23 +888,30 @@ fn facade_tool_reply_inner(
         (manifest::CATALOG_TOOL, _) => {
             json!({"error": {"code": "invalid_operation", "message": "catalog requires apps, list, or inspect"}})
         }
-        (manifest::INVOKE_TOOL, Some("call")) => {
-            if let Some(missing) = missing_string_fields(arguments, &["connection", "action"]) {
-                return Ok(json!({"error": {
-                    "code": "invalid_request",
-                    "message": format!("invoke requires {}", missing.join(" and ")),
-                    "missing": missing,
-                    "example": {"op": "call", "connection": "conn-exa", "action": "web_search_exa", "args": {}}
-                }}));
-            }
-            let connection_id = arguments
-                .get("connection")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let action = arguments
-                .get("action")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+        _ if plugin_tool.is_some() || (name == manifest::INVOKE_TOOL && op == Some("call")) => {
+            let (connection_id, action, args, schema_hash) = if let Some(tool) = plugin_tool {
+                (
+                    tool.connection.as_str(),
+                    tool.action.as_str(),
+                    Value::Object(arguments.clone()),
+                    None,
+                )
+            } else {
+                if let Some(missing) = missing_string_fields(arguments, &["connection", "action"]) {
+                    return Ok(json!({"error": {
+                        "code": "invalid_request",
+                        "message": format!("invoke requires {}", missing.join(" and ")),
+                        "missing": missing,
+                        "example": {"op": "call", "connection": "conn-exa", "action": "web_search_exa", "args": {}}
+                    }}));
+                }
+                (
+                    arguments["connection"].as_str().unwrap_or_default(),
+                    arguments["action"].as_str().unwrap_or_default(),
+                    arguments.get("args").cloned().unwrap_or_else(|| json!({})),
+                    arguments.get("schema_hash").and_then(Value::as_str),
+                )
+            };
             let call_agent = resolve_call_agent(route_scope.as_ref());
             // This read must select the stamped agent's bot and reserve its read
             // budget; raw invoke cannot supply those guarantees.
@@ -863,7 +919,6 @@ fn facade_tool_reply_inner(
                 return Ok(json!({"error":{"code":"github_read_required",
                     "message":"use github_read for github.pulls.open","transmission":"not_sent"}}));
             }
-            let args = arguments.get("args").cloned().unwrap_or_else(|| json!({}));
             let mut request =
                 AuthorizationRequest::new(&principal_key, connection_id, action, args);
             if let Some(agent_id) = call_agent.attributed {
@@ -884,7 +939,7 @@ fn facade_tool_reply_inner(
                             .is_some_and(|binding| binding.held_reply_v1),
                     );
             }
-            if let Some(schema_hash) = arguments.get("schema_hash").and_then(Value::as_str) {
+            if let Some(schema_hash) = schema_hash {
                 request = request.with_schema_hash(schema_hash);
             }
             if let Some(call_key) = object.get(CALL_KEY_FIELD).and_then(Value::as_str) {
@@ -1042,6 +1097,521 @@ impl FacadeArguments<'_> {
         } else {
             self.principal_key
         }
+    }
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+    use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
+    use plexus_core::storage::catalog_plugins::{
+        InstallPicks, PluginCapability, PluginPackageAccess, ReviewedPlugin,
+    };
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        path::Path,
+    };
+    use subc_protocol::scope::{FederatedAttributes, FederatedPeerClass};
+
+    const REST_TOOL: &str = "alpha_docs_find_page";
+    const MCP_TOOL: &str = "zeta_search";
+    const REST_CONNECTION: &str = "plugin-ck__alpha_docs";
+    const AGENT: &str = "agent-a";
+
+    fn plugin(
+        rest_url: Option<&str>,
+        revision: &str,
+        guide: &str,
+    ) -> (ReviewedPlugin, PluginPackageAccess) {
+        let (package, key, display, tag, tool, action, transport) = match rest_url {
+            Some(url) => (
+                "alpha-docs",
+                "ck__alpha_docs",
+                "Alpha Docs",
+                "plugin:alpha/v1",
+                REST_TOOL,
+                json!({"name":"find_page", "risk":"read", "http":{"method":"GET", "path":"/find", "args_schema":{"type":"object", "additionalProperties":false}}}),
+                json!({"kind":"rest_api", "url":url}),
+            ),
+            None => (
+                "zeta",
+                "ck__zeta",
+                "Zeta",
+                "plugin:zeta/v1",
+                MCP_TOOL,
+                json!({"name":"search", "risk":"read", "input_schema":{"type":"object", "properties":{"query":{"type":"string"}}}}),
+                json!({"kind":"mcp_remote", "url":"https://example.test/mcp"}),
+            ),
+        };
+        cortexkit_role_tool_provider::check_capability_tag(tag).unwrap();
+        let manifest = plexus_core::ingest_value(json!({
+            "schema_version":1, "key":key, "name":display, "description":"Plugin fixture", "tier":"S2",
+            "reuse_path":if rest_url.is_some() { "openapi_shim" } else { "mcp_direct" }, "reuse_rationale":"Local fixture",
+            "transport":transport, "auth":{"mode":"none"}, "credential_bindings":[],
+            "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+            "actions_baseline":[action], "defaults":{"ask_first_risk":["write"]}, "availability":"ga",
+        })).unwrap();
+        (
+            ReviewedPlugin {
+                package: format!("@cortexkit/plugin-{package}"),
+                version: revision.into(),
+                manifest_sha256: format!("{package}:{revision}"),
+                archive_sha256: "archive".into(),
+                key_provider: None,
+                manifest,
+            },
+            PluginPackageAccess {
+                capability: PluginCapability {
+                    tag: tag.into(),
+                    title: "Capability title".into(),
+                    guide: guide.into(),
+                },
+                tool_names: BTreeSet::from([tool.into()]),
+                picks: Some(InstallPicks {
+                    review_id: format!("review-{package}-{revision}"),
+                    agent_ids: BTreeSet::from([AGENT.into()]),
+                }),
+            },
+        )
+    }
+
+    fn commit(
+        store: &PlexusStore,
+        generation: &str,
+        plugins: Vec<(ReviewedPlugin, PluginPackageAccess)>,
+        unchanged: &[&str],
+    ) -> Vec<String> {
+        let mut reviews = Vec::new();
+        let mut access = BTreeMap::new();
+        for (review, tools) in plugins {
+            access.insert(review.package.clone(), tools);
+            reviews.push(review);
+        }
+        store
+            .apply_catalog_plugins_with_access(
+                generation,
+                &reviews,
+                &unchanged.iter().copied().collect(),
+                &access,
+            )
+            .unwrap()
+            .changed_connections
+    }
+
+    fn refresh(state: &ModuleState, ids: Vec<String>) {
+        catalog_consumer::activation::refresh_tools(state, ids, true);
+    }
+
+    fn module(runtime: ModuleRuntime) -> Arc<ModuleState> {
+        Arc::new(ModuleState {
+            health: Arc::new(health::HealthState::new()),
+            runtime,
+        })
+    }
+
+    fn mock_module() -> (Arc<ModuleState>, Arc<MockTransport>) {
+        let store = Arc::new(test_support::open_memory_store("plugin-tools"));
+        let transport = Arc::new(MockTransport::default());
+        let runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            Arc::clone(&transport),
+        );
+        (module(runtime), transport)
+    }
+
+    fn routes(
+        mode: CallMode,
+        kind: &str,
+        agent: Option<&str>,
+        flow: bool,
+        federated: bool,
+    ) -> Arc<RouteBindings> {
+        let routes = Arc::new(RouteBindings::new());
+        let principal = if federated { "callosum" } else { "prefrontal" };
+        let scope = CallScope {
+            owner: format!("reserved:{principal}"),
+            scope_ref: "session".into(),
+            scope_epoch: 1,
+            kind: Some(kind.into()),
+            parent: None,
+            parent_state: None,
+            agent_id: agent.map(str::to_owned),
+            flow_id: flow.then(|| "flow-1".into()),
+            delegates: true,
+            owner_authorized: true,
+        };
+        let caller = federated.then(|| {
+            plexus_core::federated::FederatedCaller::from_attributes(FederatedAttributes::new(
+                FederatedPeerClass::Computer,
+                "a".repeat(32),
+                "pairing".into(),
+                "Peer".into(),
+            ))
+            .unwrap()
+        });
+        routes
+            .insert_bound(
+                (17, 3),
+                Principal::Reserved {
+                    module_id: principal.into(),
+                },
+                Some(scope),
+                mode,
+                None,
+                false,
+                false,
+                caller,
+            )
+            .unwrap();
+        routes
+    }
+
+    fn call(
+        state: &Arc<ModuleState>,
+        routes: &Arc<RouteBindings>,
+        name: &str,
+        args: Value,
+    ) -> Value {
+        let request = json!({"name":name, "arguments":args});
+        let frame = Frame::build(
+            FrameType::Request,
+            Flags::new(false, Priority::Interactive, false),
+            17,
+            3,
+            5,
+            serde_json::to_vec(&request).unwrap(),
+        )
+        .unwrap();
+        test_support::facade_tool_reply(&frame, request.as_object().unwrap(), state, routes)
+            .unwrap()
+    }
+
+    fn raw_read() -> Value {
+        json!({"op":"call", "connection":REST_CONNECTION, "action":"find_page", "args":{}})
+    }
+
+    fn pinned(name: &str, reply: &Value) {
+        let directory =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin-access-v1");
+        let path = directory.join(name);
+        let bytes = format!("{}\n", serde_json::to_string_pretty(reply).unwrap());
+        if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() == Ok("1") {
+            std::fs::write(path, bytes).unwrap();
+        } else {
+            let expected = std::fs::read_to_string(path).unwrap();
+            assert_eq!(bytes, expected, "plugin access fixture {name}");
+        }
+    }
+
+    #[test]
+    fn catalog_tracks_installs_guides_and_retired_names_without_restart() {
+        const REST: &str = "https://example.test";
+        const ZETA: &str = "@cortexkit/plugin-zeta";
+        let (state, transport) = mock_module();
+        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let selected = json!({"preset":"head","params":{"tools":["plugin:zeta/v1", "plugin:alpha/v1", "web_search"]}});
+        let catalog = |args| call(&state, &routes, TOOL_CATALOG, args);
+        let ordinary_requests = [
+            json!({}),
+            json!({"preset":"head"}),
+            json!({"preset":"worker"}),
+            json!({"preset":"worker", "params":{"tools":["plugin:alpha/v1","web_search"]}}),
+            json!({"preset":"head", "params":{"tools":["plugin:missing/v1","web_search"]}}),
+        ];
+        let ordinary_baseline = ordinary_requests.clone().map(catalog);
+        let name_only = json!({"preset":"head", "params":{"tools":[REST_TOOL]}});
+        let without_tag = catalog(name_only.clone());
+        let unknown = call(&state, &routes, "never_a_tool", json!({}));
+        assert_eq!(unknown["error"]["code"], "unknown_method");
+        pinned("tools-unknown.json", &unknown);
+
+        let ids = commit(
+            state.store(),
+            "install",
+            vec![
+                plugin(None, "1.0.0", "Search the workspace."),
+                plugin(Some(REST), "1.0.0", "Find a page by name."),
+            ],
+            &[],
+        );
+        assert_eq!(
+            catalog(json!({})),
+            ordinary_baseline[0],
+            "a commit does not mutate a published snapshot"
+        );
+        refresh(&state, ids);
+        let answer = catalog(selected.clone());
+        assert_eq!(
+            answer["tools"]
+                .as_array()
+                .unwrap_or_else(|| panic!("expected a plugin catalog, got {answer}"))
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["web_search", REST_TOOL, MCP_TOOL]
+        );
+        pinned("tools-catalog.json", &answer);
+        assert_eq!(
+            catalog(name_only),
+            without_tag,
+            "selecting by name must not make a plugin tool a candidate"
+        );
+        let malformed = catalog(
+            json!({"preset":"head", "params":{"tools":["plugin:zeta/v1", "plugin:alpha-docs"]}}),
+        );
+        assert_eq!(malformed["error"]["detail"]["field"], "params.tools[1]");
+        for (request, baseline) in ordinary_requests.into_iter().zip(&ordinary_baseline) {
+            let mut answer = catalog(request);
+            let mut expected = baseline.clone();
+            if expected.get("generation").is_some() {
+                assert_ne!(answer["generation"], expected["generation"]);
+                assert_ne!(answer["catalog_digest"], expected["catalog_digest"]);
+                for field in ["generation", "catalog_digest"] {
+                    answer.as_object_mut().unwrap().remove(field);
+                    expected.as_object_mut().unwrap().remove(field);
+                }
+            }
+            assert_eq!(answer, expected);
+        }
+
+        let from_startup = module(runtime_for_test(Arc::clone(state.store())));
+        assert_eq!(
+            call(&from_startup, &routes, TOOL_CATALOG, selected.clone()),
+            answer
+        );
+        let ids = commit(
+            state.store(),
+            "guide-change",
+            vec![plugin(
+                Some(REST),
+                "1.1.0",
+                "Find a page without opening it.",
+            )],
+            &[ZETA],
+        );
+        refresh(&state, ids);
+        let upgraded = catalog(selected);
+        assert_eq!(upgraded["tools"], answer["tools"]);
+        assert_ne!(upgraded["capability_guides"], answer["capability_guides"]);
+        assert_ne!(upgraded["generation"], answer["generation"]);
+        for (name, args) in [(REST_TOOL, json!({})), ("invoke", raw_read())] {
+            let sent = transport.requests().len();
+            let reply = call(&state, &routes, name, args);
+            assert_eq!(
+                reply["result"]["transmission"], "completed",
+                "{name}: {reply}"
+            );
+            assert_eq!(transport.requests().len(), sent + 1, "{name}");
+        }
+
+        refresh(&state, commit(state.store(), "remove", Vec::new(), &[ZETA]));
+        let unavailable = call(&state, &routes, REST_TOOL, json!({}));
+        assert_eq!(unavailable["error"]["code"], "plugin_tool_unavailable");
+        pinned("tools-retired.json", &unavailable);
+        let retired_tag =
+            catalog(json!({"preset":"head", "params":{"tools":["plugin:alpha/v1","web_search"]}}));
+        let search_only = catalog(json!({"preset":"head", "params":{"tools":["web_search"]}}));
+        assert_eq!(retired_tag, search_only);
+        pinned("tools-retired-tag-catalog.json", &retired_tag);
+        assert_eq!(transport.requests().len(), 2);
+        assert_eq!(call(&state, &routes, "never_a_tool", json!({})), unknown);
+        refresh(
+            &state,
+            commit(state.store(), "remove-zeta", Vec::new(), &[]),
+        );
+        assert_eq!(catalog(json!({})), ordinary_baseline[0]);
+        assert_eq!(call(&state, &routes, REST_TOOL, json!({})), unavailable);
+    }
+
+    #[test]
+    fn plugin_facade_refuses_unsupported_routes_and_missing_agents_without_sending() {
+        let (state, transport) = mock_module();
+        let ids = commit(
+            state.store(),
+            "install",
+            vec![plugin(Some("https://example.test"), "1.0.0", "Guide")],
+            &[],
+        );
+        refresh(&state, ids);
+        let mut refusals = serde_json::Map::new();
+        for (label, mode, kind, flow, federated) in [
+            ("codemode", CallMode::Codemode, "head", false, false),
+            ("flow", CallMode::Flow, "head", true, false),
+            (
+                "classic_with_flow_stamp",
+                CallMode::Classic,
+                "head",
+                true,
+                false,
+            ),
+            ("worker", CallMode::Classic, "worker", false, false),
+            ("federated", CallMode::Classic, "head", false, true),
+        ] {
+            let routes = routes(mode, kind, Some(AGENT), flow, federated);
+            let named = call(&state, &routes, REST_TOOL, json!({}));
+            let raw = call(&state, &routes, "invoke", raw_read());
+            for refusal in [&named, &raw] {
+                assert_eq!(
+                    refusal["error"]["code"], "plugin_call_mode_unsupported",
+                    "{label}: {refusal}"
+                );
+            }
+            refusals.insert(label.into(), json!({"named": named, "raw": raw}));
+        }
+        let no_agent = routes(CallMode::Classic, "ephemeral", None, false, false);
+        let named = call(&state, &no_agent, REST_TOOL, json!({}));
+        let raw = call(&state, &no_agent, "invoke", raw_read());
+        for refusal in [&named, &raw] {
+            assert_eq!(
+                refusal["error"]["code"], "agent_scope_required",
+                "{refusal}"
+            );
+        }
+        refusals.insert(
+            "no_acting_agent".into(),
+            json!({"named": named, "raw": raw}),
+        );
+        assert!(transport.requests().is_empty());
+        pinned("tools-refusals.json", &Value::Object(refusals));
+    }
+
+    #[test]
+    fn raw_invoke_checks_the_plugin_pair_before_the_snapshot_refresh() {
+        let (state, transport) = mock_module();
+        let routes = routes(
+            CallMode::Classic,
+            "head",
+            Some("agent-not-picked"),
+            false,
+            false,
+        );
+        commit(
+            state.store(),
+            "install",
+            vec![plugin(Some("https://example.test"), "1.0.0", "Guide")],
+            &[],
+        );
+        assert!(!state
+            .runtime
+            .plugin_tools
+            .current()
+            .has_connection(REST_CONNECTION));
+        let refusal = call(&state, &routes, "invoke", raw_read());
+        assert_eq!(refusal["error"]["code"], "agent_grant_absent", "{refusal}");
+        assert!(refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Ask for access on this Alfonso's page."));
+        assert!(transport.requests().is_empty());
+        pinned("tools-unpicked.json", &refusal);
+    }
+
+    #[test]
+    fn raw_and_named_plugin_calls_send_nothing_without_the_connector_home() {
+        let store = Arc::new(test_support::open_memory_store("plugin-tools-no-home"));
+        let transport = Arc::new(MockTransport::default());
+        let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            Arc::clone(&transport),
+        );
+        runtime.connector_home = Arc::new(connector_home::ConnectorHome::unavailable());
+        let state = module(runtime);
+        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        refresh(
+            &state,
+            commit(
+                state.store(),
+                "install",
+                vec![plugin(Some("https://example.test"), "1.0.0", "Guide")],
+                &[],
+            ),
+        );
+        let named = call(&state, &routes, REST_TOOL, json!({}));
+        let raw = call(&state, &routes, "invoke", raw_read());
+        assert_eq!(named["error"]["code"], "connector_home_not_held");
+        assert_eq!(raw, named);
+        assert!(transport.requests().is_empty());
+        pinned("tools-no-home.json", &raw);
+    }
+
+    #[test]
+    fn raw_invoke_does_not_send_while_the_plugin_is_awaiting_recovery() {
+        let scratch = Scratch::database("plugin-tools-recovery");
+        let store = Arc::new(
+            PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+                scratch.path().to_str().unwrap(),
+            ))
+            .unwrap(),
+        );
+        let transport = Arc::new(MockTransport::default());
+        let state = module(ModuleRuntime::with_stub_credentials_and_mock_transport(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            Arc::clone(&transport),
+        ));
+        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        refresh(
+            &state,
+            commit(
+                state.store(),
+                "install",
+                vec![plugin(Some("https://example.test"), "1.0.0", "Guide")],
+                &[],
+            ),
+        );
+        let conn = rusqlite::Connection::open(scratch.path()).unwrap();
+        conn.execute_batch("CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
+            CREATE TABLE fixture_child (id INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER fail_removal_commit AFTER DELETE ON catalog_plugin_installs
+                BEGIN INSERT INTO fixture_child VALUES (7); END;").unwrap();
+        let error = state
+            .store()
+            .apply_catalog_plugins_with_access("remove", &[], &BTreeSet::new(), &BTreeMap::new())
+            .unwrap_err();
+        assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+        assert!(state
+            .store()
+            .catalog_plugin_awaiting_recovery(REST_CONNECTION));
+        let raw = call(&state, &routes, "invoke", raw_read());
+        assert_eq!(raw["error"]["code"], "plugin_tool_unavailable", "{raw}");
+        assert!(transport.requests().is_empty());
+        pinned("tools-recovery.json", &raw);
+    }
+
+    #[test]
+    fn first_governed_read_uses_the_transport_registered_at_activation() {
+        test_support::assert_loopback_is_not_proxied();
+        let store = Arc::new(test_support::open_memory_store("runtime-plugin-transport"));
+        let runtime = ModuleRuntime::with_stub_credentials_and_mcp_transport(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            Arc::new(plexus_core::McpRemoteTransport::default()),
+            None,
+        );
+        let state = module(runtime);
+        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let (url, vendor) = test_http::FixedRequestServer::start(
+            1,
+            "runtime plugin",
+            |_, request| {
+                assert!(request.starts_with("GET /find HTTP/1.1"), "{request}");
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
+            },
+        );
+        let ids = commit(
+            state.store(),
+            "install",
+            vec![plugin(Some(&url), "1.0.0", "Guide")],
+            &[],
+        );
+        assert!(!state.runtime.rest_transport.has_connection(REST_CONNECTION));
+        refresh(&state, ids);
+        let reply = call(&state, &routes, REST_TOOL, json!({}));
+        assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+        assert_eq!(reply["result"]["response"], json!({}), "{reply}");
+        vendor.join().unwrap();
     }
 }
 

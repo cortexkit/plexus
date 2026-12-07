@@ -9,7 +9,17 @@ use cortexkit_role_tool_provider::{
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
 };
-use serde_json::{Map, Value};
+use plexus_core::{
+    manifest::{Risk, TransportKind},
+    storage::catalog_plugins::Install,
+    text::refusal_echo,
+    PlexusStore,
+};
+use serde_json::{json, Map, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, OnceLock, RwLock},
+};
 use subc_protocol::{
     call_mode::CallMode,
     manifest::{ProviderRole, Tool},
@@ -17,7 +27,6 @@ use subc_protocol::{
 };
 
 use crate::manifest::{self, CODE_SEARCH_CAPABILITY, CODE_SEARCH_TOOL, WEB_SEARCH_TOOL};
-use plexus_core::text::refusal_echo;
 
 fn invalid_request(field: &str, message: impl Into<String>) -> ErrorBody {
     cortexkit_role_tool_provider::errors::invalid_request(
@@ -190,6 +199,167 @@ fn generation(tools: &[CatalogTool]) -> String {
     plexus_core::jcs_sha256(&definitions).expect("facade definitions are JCS-compatible")
 }
 
+pub(super) struct PluginTools(RwLock<Arc<PluginSnapshot>>);
+
+impl PluginTools {
+    pub(super) fn new(store: &PlexusStore) -> Self {
+        Self(RwLock::new(Arc::new(PluginSnapshot::load_or_disable(
+            store,
+        ))))
+    }
+
+    pub(super) fn replace(&self, store: &PlexusStore) {
+        let next = PluginSnapshot::load_or_disable(store);
+        *self.0.write().expect("plugin snapshot lock") = Arc::new(next);
+    }
+
+    pub(super) fn current(&self) -> Arc<PluginSnapshot> {
+        Arc::clone(&self.0.read().expect("plugin snapshot lock"))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PluginSnapshot {
+    tools: BTreeMap<String, PluginTool>,
+    guides: BTreeMap<String, String>,
+    retired: BTreeSet<String>,
+    connections: BTreeSet<String>,
+    generation: Option<String>,
+    unavailable: bool,
+}
+
+pub(super) struct PluginTool {
+    definition: CatalogTool,
+    pub(super) connection: String,
+    pub(super) action: String,
+}
+
+impl PluginSnapshot {
+    fn load_or_disable(store: &PlexusStore) -> Self {
+        Self::load(store).unwrap_or_else(|error| {
+            plexus_core::diag!(warn catalog: "could not refresh the plugin tool snapshot: {error}");
+            // Routing from a superseded snapshot could target an install that
+            // no longer owns the connection.
+            Self {
+                unavailable: true,
+                ..Self::default()
+            }
+        })
+    }
+
+    fn load(store: &PlexusStore) -> Result<Self, cortexkit_store::StoreError> {
+        let mut snapshot = Self {
+            retired: store
+                .catalog_plugin_retired_tool_names()?
+                .into_keys()
+                .collect(),
+            ..Self::default()
+        };
+        for install in store.catalog_plugin_installs()? {
+            snapshot.connections.insert(install.connection_id.clone());
+            // A legacy install is still a plugin connection, but cannot
+            // advertise tools until catalog review has backfilled its guide.
+            if let (Some(tag), Some(guide)) = (&install.capability_tag, &install.capability_guide) {
+                snapshot.add_install(store, &install, tag)?;
+                snapshot.guides.insert(tag.clone(), guide.clone());
+            }
+        }
+        if !snapshot.connections.is_empty() {
+            let mut tools = facade_catalog().0.clone();
+            tools.extend(snapshot.tools.values().map(|tool| tool.definition.clone()));
+            let guides: Vec<_> = snapshot
+                .guides
+                .iter()
+                .map(|(tag, guide)| (tag, plexus_core::jcs::sha256_hex(guide.as_bytes())))
+                .collect();
+            snapshot.generation = Some(
+                plexus_core::jcs_sha256(&json!({
+                    "tools": wire_tools(&tools),
+                    "guides": guides,
+                }))
+                .expect("reviewed plugin definitions are JCS-compatible"),
+            );
+        }
+        Ok(snapshot)
+    }
+
+    fn add_install(
+        &mut self,
+        store: &PlexusStore,
+        install: &Install,
+        tag: &str,
+    ) -> Result<(), cortexkit_store::StoreError> {
+        let invalid = || {
+            cortexkit_store::StoreError::Backend(format!(
+                "invalid reviewed tools for package {:?}",
+                install.package
+            ))
+        };
+        let manifest = store.cached_manifest(&install.key)?;
+        let prefix = install
+            .package
+            .split('/')
+            .next_back()
+            .and_then(|name| name.strip_prefix("plugin-"))
+            .ok_or_else(invalid)?
+            .replace('-', "_");
+        for action in manifest
+            .actions_baseline
+            .iter()
+            .filter(|action| !action.facade_only)
+        {
+            let schema = match manifest.transport.kind {
+                TransportKind::McpRemote => action.input_schema.as_ref(),
+                TransportKind::RestApi => action.http.as_ref().map(|http| &http.args_schema),
+                _ => None,
+            }
+            .ok_or_else(invalid)?;
+            let digest = schema_digest(schema).map_err(|_| invalid())?;
+            let name = format!("{prefix}_{}", action.name);
+            let mut definition = CatalogTool::new(&name, digest, 1, schema.clone())
+                .with_capabilities(vec![tag.to_owned()])
+                .with_modes(vec![CallMode::Classic]);
+            let effect = if action.risk == Risk::Read {
+                "Reads"
+            } else {
+                "Changes"
+            };
+            definition.description = Some(format!(
+                "{}: {}. {effect} data.",
+                manifest.name,
+                action.name.replace('_', " ")
+            ));
+            if self
+                .tools
+                .insert(
+                    name,
+                    PluginTool {
+                        definition,
+                        connection: install.connection_id.clone(),
+                        action: action.name.clone(),
+                    },
+                )
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn tool(&self, name: &str) -> Option<&PluginTool> {
+        self.tools.get(name)
+    }
+
+    pub(super) fn retired(&self, name: &str) -> bool {
+        self.retired.contains(name)
+    }
+
+    pub(super) fn has_connection(&self, connection: &str) -> bool {
+        self.connections.contains(connection)
+    }
+}
+
 /// The `emits_events` member of a tool's catalog entry, when it has one.
 ///
 /// `false` promises that no call to the tool, whatever its arguments, makes
@@ -245,6 +415,7 @@ fn tools_for(
     preset: Option<&str>,
     params: &Map<String, Value>,
     mut tools: Vec<CatalogTool>,
+    plugins: &PluginSnapshot,
 ) -> Result<Vec<CatalogTool>, ErrorBody> {
     if preset.is_some_and(|preset| !serves_preset(preset)) {
         return Err(invalid_request("preset", "unknown plexus catalog preset"));
@@ -275,6 +446,21 @@ fn tools_for(
         check_direct_param(params)?;
         return Ok(tools);
     }
+    let plugin_tags: BTreeSet<_> = params["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| is_plugin_tag(name))
+        .collect();
+    if !plugin_tags.is_empty() {
+        return select_with_plugin_tags(
+            params,
+            tools,
+            plugin_tags,
+            (preset == Some("head")).then_some(plugins),
+        );
+    }
     let selected = select_tools(params, &tools)?;
     Ok(select_direct(params, &selected)?
         .into_iter()
@@ -282,45 +468,84 @@ fn tools_for(
         .collect())
 }
 
+fn is_plugin_tag(name: &str) -> bool {
+    name.starts_with("plugin:") && cortexkit_role_tool_provider::check_capability_tag(name).is_ok()
+}
+
+fn select_with_plugin_tags(
+    params: &Map<String, Value>,
+    mut tools: Vec<CatalogTool>,
+    plugin_tags: BTreeSet<&str>,
+    plugins: Option<&PluginSnapshot>,
+) -> Result<Vec<CatalogTool>, ErrorBody> {
+    let facade_count = tools.len();
+    // `select_tools` validates selector names in request order. Give it
+    // placeholders for plugin tags, then expand the selected tags into
+    // real tools in provider order. An uninstalled plugin tag expands to nothing.
+    tools.extend(
+        plugin_tags
+            .into_iter()
+            .map(|name| CatalogTool::new(name, "", 1, Value::Null)),
+    );
+    let selected = select_tools(params, &tools)?;
+    let selected: BTreeSet<_> = select_direct(params, &selected)?
+        .into_iter()
+        .map(|tool| tool.name.clone())
+        .collect();
+
+    tools.truncate(facade_count);
+    tools.retain(|tool| selected.contains(&tool.name));
+    if let Some(plugins) = plugins {
+        tools.extend(
+            plugins
+                .tools
+                .values()
+                .map(|tool| &tool.definition)
+                .filter(|tool| tool.capabilities.iter().any(|tag| selected.contains(tag)))
+                .cloned(),
+        );
+    }
+    Ok(tools)
+}
+
 #[cfg(test)]
 fn catalog(request: &CatalogRequest, definitions: &[Tool]) -> Result<CatalogAnswer, ErrorBody> {
     let tools = catalog_tools(definitions);
     let digest = generation(&tools);
-    catalog_answer(request, tools, digest)
+    catalog_answer(request, tools, digest, &PluginSnapshot::default())
 }
 
-fn cached_catalog(request: &CatalogRequest) -> Result<CatalogAnswer, ErrorBody> {
-    static DEFINITIONS: std::sync::OnceLock<(Vec<CatalogTool>, String)> =
-        std::sync::OnceLock::new();
-    let (tools, digest) = DEFINITIONS.get_or_init(|| {
+fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
+    static DEFINITIONS: OnceLock<(Vec<CatalogTool>, String)> = OnceLock::new();
+    DEFINITIONS.get_or_init(|| {
         let tools = catalog_tools(&advertised_tools());
         let digest = generation(&tools);
         (tools, digest)
-    });
-    catalog_answer(request, tools.clone(), digest.clone())
+    })
 }
 
 fn catalog_answer(
     request: &CatalogRequest,
     tools: Vec<CatalogTool>,
     generation: String,
+    plugins: &PluginSnapshot,
 ) -> Result<CatalogAnswer, ErrorBody> {
     // Generation identifies the full advertised definitions, independent of
     // tool selection; catalog_digest covers the actual answer.
-    let tools = tools_for(request.preset.as_deref(), &request.params, tools)?;
+    let tools = tools_for(request.preset.as_deref(), &request.params, tools, plugins)?;
     let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
     // Guides are hashed catalog content. Serve them with explicit tool
     // selection so existing callers keep exactly the catalog they pinned.
     if request.params.contains_key("tools") {
+        let selected = |tag: &str| {
+            answer
+                .tools
+                .iter()
+                .any(|tool| tool.capabilities.iter().any(|capability| capability == tag))
+        };
         let guides = CAPABILITY_GUIDES
             .into_iter()
-            .filter(|(tag, ..)| {
-                answer.tools.iter().any(|tool| {
-                    tool.capabilities
-                        .iter()
-                        .any(|capability| capability == *tag)
-                })
-            })
+            .filter(|(tag, ..)| selected(tag))
             .map(|(tag, guide, (requires, text))| {
                 let section = GuideSection::new(vec![requires.to_owned()], text);
                 (
@@ -328,6 +553,13 @@ fn catalog_answer(
                     CapabilityGuide::new(guide).with_section(section),
                 )
             })
+            .chain(
+                plugins
+                    .guides
+                    .iter()
+                    .filter(|(tag, _)| selected(tag))
+                    .map(|(tag, guide)| (tag.clone(), CapabilityGuide::new(guide))),
+            )
             .collect();
         answer = answer.with_capability_guides(guides);
     }
@@ -352,7 +584,16 @@ fn catalog_answer(
     Ok(answer)
 }
 
+#[cfg(test)]
 pub(crate) fn reply(name: &str, arguments: &Map<String, Value>) -> Result<Value, ErrorBody> {
+    reply_for_snapshot(name, arguments, &PluginSnapshot::default())
+}
+
+pub(super) fn reply_for_snapshot(
+    name: &str,
+    arguments: &Map<String, Value>,
+    plugins: &PluginSnapshot,
+) -> Result<Value, ErrorBody> {
     if name == ops::ROLE_DESCRIBE {
         if let Some(field) = arguments.keys().next() {
             return Err(invalid_request(field, "role.describe takes no arguments"));
@@ -396,7 +637,19 @@ pub(crate) fn reply(name: &str, arguments: &Map<String, Value>) -> Result<Value,
             "plexus serves no system text",
         ));
     }
-    let answer = cached_catalog(&request)?;
+    if plugins.unavailable {
+        return Err(ErrorBody::new(
+            "connector_catalog_unavailable",
+            "could not read the connector catalog",
+        ));
+    }
+    let (tools, facade_generation) = facade_catalog();
+    let generation = plugins
+        .generation
+        .as_ref()
+        .unwrap_or(facade_generation)
+        .clone();
+    let answer = catalog_answer(&request, tools.clone(), generation, plugins)?;
     let tools = wire_tools(&answer.tools);
     let mut wire = serde_json::to_value(answer).expect("catalog answer serializes");
     wire["tools"] = tools;

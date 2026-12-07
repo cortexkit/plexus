@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "plugin_tool_unavailable",
+    "message": "governance denied the connector operation",
+    "terminal": true
+  }
+}
