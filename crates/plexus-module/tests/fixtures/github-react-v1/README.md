@@ -11,7 +11,8 @@ carried by Basal on a route with both an agent and a flow ID.
 `receipt-replay.json` repeats the issue request on the same route scope and
 returns the same bytes without contacting GitHub again. `agent_repository_conflict.json`
 uses another agent's repository. `delegating_scope_required.json` uses a
-non-flow AFT route whose scope names no acting agent.
+classic (non-flow) route from the code-tools module, AFT, whose scope names
+no acting agent.
 `connector_home_not_held.json` uses the Basal flow route when this machine is
 not authorized to contact outside services (it does not hold connector home).
 

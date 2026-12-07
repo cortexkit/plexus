@@ -98,8 +98,12 @@ async fn pinned_frames_go_through_websocket_reader() {
 
 #[tokio::test]
 async fn admitted_event_bytes_match_github_in_storage_and_on_publish() {
-    let (_github_scratch, github, _) = fixture("apps-byte-equivalence-github");
+    let (github_scratch, github, _) = fixture("apps-byte-equivalence-github");
     let (apps_scratch, apps, _) = fixture("apps-byte-equivalence-apps");
+    // Both stores hold the same bot binding: the stored event records which
+    // agent's bot the repository is bound to, so the two relays only produce
+    // identical bytes when they see the same bindings.
+    seed_handle(&github_scratch, true, true);
     seed_handle(&apps_scratch, true, true);
     replay(github.clone(), vec![hello(), full_event()], true).await;
     exchange(
