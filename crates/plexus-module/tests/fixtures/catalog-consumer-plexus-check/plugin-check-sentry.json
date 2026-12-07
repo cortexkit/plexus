@@ -1,0 +1,1 @@
+{"result":{"card_section":"Sentry\nCalls: mcp_remote · mcp.sentry.dev\nSign-in: api_key\n- search_issues (read)\n- get_issue (read)\n- get_event (read)\n- comment_issue (write; asks first)\n- assign_issue (write; asks first)\n- resolve_issue (write; asks first)\nReads 3 · Changes 3","needs":[{"provider":"sentry-cloud"}],"ok":true}}

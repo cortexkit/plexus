@@ -125,6 +125,29 @@ fn action_counts_require_plain_safe_integers() {
     }
 }
 
+#[test]
+fn key_provider_requires_one_to_sixty_four_allowed_bytes() {
+    let mut manifest = signed_manifest(b"connector");
+    let auth = &mut manifest["body"]["connector"]["auth"];
+    let at_limit = format!("a9_-.{}", "z".repeat(59));
+    *auth = json!({"method": "api_key", "key_provider": at_limit});
+    assert_eq!(
+        body::parse(&manifest).unwrap().unwrap().key_provider,
+        Some(at_limit.as_str())
+    );
+
+    for provider in ["".to_owned(), "a".repeat(65), "Sentry".into(), "a/b".into()] {
+        manifest["body"]["connector"]["auth"]["key_provider"] = json!(provider);
+        let refusal = body::parse(&manifest).expect_err(&provider);
+        assert_eq!(refusal.code, "manifest_invalid", "{provider:?}");
+        assert_eq!(
+            refusal.detail.split_once(": ").unwrap().0,
+            "body.connector.auth.key_provider",
+            "{provider:?}"
+        );
+    }
+}
+
 pub(super) fn linear(key: &str) -> String {
     LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\""))
 }
@@ -214,7 +237,7 @@ async fn signed_linear_card_matches_exact_text() {
     let response = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
     assert_eq!(
         response,
-        json!({"result":{"ok":true,"card_section":LINEAR_CARD}})
+        json!({"result":{"ok":true,"card_section":LINEAR_CARD,"needs":[{"provider":"linear"}]}})
     );
     let requests = peer.requested.into_inner().unwrap();
     assert_eq!(requests.len(), 4);
@@ -226,6 +249,64 @@ async fn signed_linear_card_matches_exact_text() {
     assert_eq!(requests[2].1["path"], "connector.json");
     assert_eq!(requests[3].0, "catalog.read_member");
     assert_eq!(requests[3].1["path"], "GUIDE.md");
+}
+
+#[tokio::test]
+async fn plugin_check_reply_fixtures_match_bytes() {
+    let sentry = include_str!("../../../../catalog/sentry.jsonc")
+        .replace("\"key\": \"sentry\"", "\"key\": \"cortexkit__sentry\"");
+    let grep_app = include_str!("../../../../catalog/grep_app.jsonc")
+        .replace("\"key\": \"grep_app\"", "\"key\": \"cortexkit__grep_app\"");
+    let linear = linear("cortexkit__linear");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/catalog-consumer-plexus-check");
+    let regenerate = std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES").as_deref() == Ok("1");
+    for (name, source, auth, reads, writes, needs) in [
+        ("grep-app", &grep_app, json!({"method":"none"}), 1, 0, None),
+        (
+            "linear",
+            &linear,
+            json!({"method":"oauth","oauth_profile":"linear"}),
+            2,
+            3,
+            Some(json!([{"provider":"linear"}])),
+        ),
+        (
+            "sentry",
+            &sentry,
+            json!({"method":"api_key","key_provider":"sentry-cloud"}),
+            3,
+            3,
+            Some(json!([{"provider":"sentry-cloud"}])),
+        ),
+    ] {
+        let package = format!("@cortexkit/plugin-{name}");
+        let mut signed = signed_manifest(source.as_bytes());
+        signed["name"] = json!(package);
+        signed["body"]["connector"]["auth"] = auth;
+        signed["body"]["connector"]["actions"] = json!({"reads":reads,"writes":writes});
+        let tag_name = name.replace('-', "_");
+        signed["body"]["capability"]["tag"] = json!(format!("plugin:cortexkit.{tag_name}/v1"));
+        let manifest = serde_json::to_vec(&signed).unwrap();
+        let mut params = plan_params(&manifest);
+        params["packages"][0]["name"] = json!(package);
+        let peer = MemberPeer {
+            manifest: &manifest,
+            connector: source.as_bytes(),
+            expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
+            requested: Mutex::default(),
+        };
+        let response = dispatch(CHECK, &params, &peer, |_, _| Ok(false)).await;
+        assert_eq!(response["result"]["ok"], true, "{name}: {response}");
+        assert_eq!(response["result"].get("needs"), needs.as_ref(), "{name}");
+        let bytes = serde_json::to_string(&response).unwrap();
+        let path = dir.join(format!("plugin-check-{name}.json"));
+        if regenerate {
+            std::fs::write(path, &bytes).unwrap();
+        } else {
+            assert_eq!(bytes, std::fs::read_to_string(path).unwrap(), "{name}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -282,8 +363,8 @@ async fn skills_and_flows_only_never_fetch_members() {
     )
     .await;
     assert_eq!(
-        response,
-        json!({"result":{"ok":true,"card_section":"Adds no service connection."}})
+        response.to_string(),
+        r#"{"result":{"card_section":"Adds no service connection.","ok":true}}"#
     );
 }
 

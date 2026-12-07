@@ -94,14 +94,23 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         }
         (_, None) => None,
     };
+    let key_provider_field = "body.connector.auth.key_provider";
     let key_provider = match (method, auth.get("key_provider")) {
-        (AuthMode::ApiKey, provider) => Some(text(provider, "body.connector.auth.key_provider")?),
-        (_, Some(_)) => {
-            return Err(invalid(
-                "body.connector.auth.key_provider",
-                "allowed only for api_key",
-            ))
+        (AuthMode::ApiKey, provider) => {
+            let provider = text(provider, key_provider_field)?;
+            if provider.len() > 64
+                || !provider
+                    .bytes()
+                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'))
+            {
+                return Err(invalid(
+                    key_provider_field,
+                    "expected 1-64 bytes of a-z, 0-9, _, -, or .",
+                ));
+            }
+            Some(provider)
         }
+        (_, Some(_)) => return Err(invalid(key_provider_field, "allowed only for api_key")),
         (_, None) => None,
     };
     let actions = object(

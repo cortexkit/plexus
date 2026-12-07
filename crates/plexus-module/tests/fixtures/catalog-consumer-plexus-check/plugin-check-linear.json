@@ -1,0 +1,1 @@
+{"result":{"card_section":"Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: oauth (linear)\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3","needs":[{"provider":"linear"}],"ok":true}}
