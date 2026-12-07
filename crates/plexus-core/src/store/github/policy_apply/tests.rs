@@ -251,11 +251,53 @@ fn checked_seed_moves_only_the_hand_grant_ids() {
 }
 
 #[test]
+fn github_binding_wake_tracks_committed_binds_not_previews_or_refusals() {
+    let (_dir, store) = store("github-binding-wake");
+    hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
+    assert!(store.take_github_bot_binding_wake());
+    let mut bind = crate::storage::github_store::GithubHandleBind {
+        app_handle_id: "app-a".into(),
+        repositories: vec!["org/two".into()],
+        installation: vec!["org/two".into()],
+        dry_run: true,
+    };
+    store.bind_github_handle_repos(&bind).unwrap().unwrap();
+    assert!(!store.take_github_bot_binding_wake());
+    bind.dry_run = false;
+    bind.repositories.push("org/not-installed".into());
+    assert!(store.bind_github_handle_repos(&bind).unwrap().is_err());
+    assert!(!store.take_github_bot_binding_wake());
+    assert!(store.github_handle_for_repo("org/two").unwrap().is_none());
+    bind.repositories.pop();
+    store.bind_github_handle_repos(&bind).unwrap().unwrap();
+    assert!(store.take_github_bot_binding_wake());
+    store.bind_github_handle_repos(&bind).unwrap().unwrap();
+    assert!(
+        !store.take_github_bot_binding_wake(),
+        "already bound is not a write"
+    );
+    store
+        .unbind_github_handle_repo("direct", "app-a", "org/two", "preview", true)
+        .unwrap()
+        .unwrap();
+    assert!(!store.take_github_bot_binding_wake());
+    store
+        .unbind_github_handle_repo("direct", "app-a", "org/two", "commit", false)
+        .unwrap()
+        .unwrap();
+    assert!(store.take_github_bot_binding_wake());
+}
+
+#[test]
 fn one_version_applies_eligible_agents_and_revisits_held_and_conflicts() {
     let (_dir, store) = store("pending-policy");
     hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
     hand_onboard(&store, "agent-b", "app-b", "org/two", &[]);
     hand_onboard(&store, "uncovered", "app-other", "org/conflict", &[]);
+    assert!(
+        store.take_github_bot_binding_wake(),
+        "GitHub handle import must wake the reconciler"
+    );
     let policy2 = policy(
         2,
         vec![
@@ -267,6 +309,10 @@ fn one_version_applies_eligible_agents_and_revisits_held_and_conflicts() {
     );
     store.set_github_policy_apply(true).unwrap();
     let applied = apply(&store, &policy2);
+    assert!(
+        !store.take_github_bot_binding_wake(),
+        "a grant-only apply doesn't change bindings"
+    );
     assert_eq!(applied.applied_version, Some(2));
     assert_eq!(applied.unchanged_agents, 1);
     let [conflict, held] = applied.agents.as_slice() else {
@@ -302,6 +348,7 @@ fn one_version_applies_eligible_agents_and_revisits_held_and_conflicts() {
         .unwrap()
         .has_eligible_agents());
     hand_onboard(&store, "agent-c", "app-c", "org/three", &[]);
+    assert!(store.take_github_bot_binding_wake());
     control::unbind(
         &store,
         "direct",
@@ -311,7 +358,15 @@ fn one_version_applies_eligible_agents_and_revisits_held_and_conflicts() {
         false,
     )
     .unwrap();
+    assert!(
+        store.take_github_bot_binding_wake(),
+        "the operator unbind must wake the reconciler"
+    );
     let complete = apply(&store, &policy2);
+    assert!(
+        store.take_github_bot_binding_wake(),
+        "a binding-changing policy apply must wake the reconciler"
+    );
     assert_eq!(complete.applied_version, Some(2));
     assert_eq!(complete.unchanged_agents, 3);
     assert!(complete.agents.is_empty());

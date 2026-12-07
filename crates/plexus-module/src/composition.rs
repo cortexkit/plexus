@@ -97,6 +97,7 @@ pub struct ModuleRuntime {
     pub agent_sweep_resume: Arc<plexus_core::agent_retirement::SweepResume>,
     pub(crate) agent_sweep_throttle: Arc<crate::bus_wakes::AgentSweepThrottle>,
     pub flow_audiences: crate::flow_audience::FlowAudiences,
+    pub(crate) github_bot_package: crate::github_bot_package::Runtime,
     pub repository_registry: Option<Arc<dyn plexus_core::repository_ownership::RepositoryRegistry>>,
     /// One cursor and whole-pass lock for hourly and bus-woken ownership checks.
     pub ownership_resume: Arc<plexus_core::repository_ownership::OwnershipResume>,
@@ -201,6 +202,7 @@ impl ModuleRuntime {
                 production_flow_audience_peer(connection_file)
                     .map(|peer| peer.with_call_timeout(std::time::Duration::from_secs(3))),
             ),
+            github_bot_package: Default::default(),
             repository_registry: production_repository_registry(connection_file),
             ownership_resume: Default::default(),
             agent_sweep_resume: Default::default(),
@@ -257,6 +259,7 @@ impl ModuleRuntime {
             rest_transport,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
+            github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
             agent_sweep_resume: Default::default(),
@@ -313,6 +316,7 @@ impl ModuleRuntime {
             rest_transport,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
+            github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
             agent_sweep_resume: Default::default(),
