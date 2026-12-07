@@ -11,6 +11,7 @@ use tokio::sync::OnceCell;
 const READ_BLOB: &str = "catalog.read_blob";
 const READ_MEMBER: &str = "catalog.read_member";
 const CHUNK_BYTES: u64 = 64 * 1024;
+const DEFAULT_MEMBER_CHUNK_BYTES: u64 = 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = crate::MAX_REQUEST_BYTES as u64;
 const PEER_BOUND: Duration = Duration::from_secs(3);
 
@@ -64,22 +65,29 @@ impl CatalogPeer for Entorhinal<'_> {
                     module_id: "entorhinal".into(),
                 },
                 BindIdentity::new("plexus", "module"),
-                serde_json::to_vec(&json!({"method": method, "params": params}))
-                    .expect("serialize JSON value"),
+                catalog_request(method, params),
                 CallOptions {
                     timeout: PEER_BOUND,
                     route_retry_deadline: PEER_BOUND,
                     ..Default::default()
                 },
             )
-            .await
-            .map_err(|error| match error {
-                CallError::Module(body) => peer_refusal(&body.code),
-                _ => unavailable(),
-            })?;
-        let reply = serde_json::from_slice(&reply).map_err(|_| malformed())?;
-        crate::connector_home::role_reply(reply).map_err(|error| peer_refusal(&error.code))
+            .await;
+        catalog_reply(reply)
     }
+}
+
+fn catalog_request(method: &'static str, params: Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({"method": method, "params": params})).expect("serialize JSON value")
+}
+
+fn catalog_reply(reply: Result<Vec<u8>, CallError>) -> Result<Value, Refusal> {
+    let reply = reply.map_err(|error| match error {
+        CallError::Module(body) => peer_refusal(&body.code),
+        _ => unavailable(),
+    })?;
+    let reply = serde_json::from_slice(&reply).map_err(|_| malformed())?;
+    crate::connector_home::role_reply(reply).map_err(|error| peer_refusal(&error.code))
 }
 
 fn unavailable() -> Refusal {
@@ -161,6 +169,27 @@ struct Chunk {
     total: u64,
 }
 
+impl Chunk {
+    fn decode(&self, offset: u64, length: u64) -> Result<Vec<u8>, Refusal> {
+        if self.offset != offset {
+            return Err(malformed());
+        }
+        let len = self
+            .total
+            .checked_sub(offset)
+            .ok_or_else(malformed)?
+            .min(length) as usize;
+        if self.bytes.len() != len.div_ceil(3) * 4 {
+            return Err(malformed());
+        }
+        let decoded = STANDARD.decode(&self.bytes).map_err(|_| malformed())?;
+        if decoded.len() != len {
+            return Err(malformed());
+        }
+        Ok(decoded)
+    }
+}
+
 async fn read(
     peer: &impl CatalogPeer,
     method: &'static str,
@@ -179,8 +208,14 @@ async fn read(
     let mut total = expected_size;
     loop {
         let offset = bytes.len() as u64;
-        params["offset"] = json!(offset);
-        params["length"] = json!(CHUNK_BYTES);
+        let length = if method == READ_MEMBER && offset == 0 {
+            // With no range, Entorhinal starts at zero and serves up to 1 MiB.
+            DEFAULT_MEMBER_CHUNK_BYTES
+        } else {
+            params["offset"] = json!(offset);
+            params["length"] = json!(CHUNK_BYTES);
+            CHUNK_BYTES
+        };
         let reply = peer.call(method, params.clone()).await?;
         let chunk: Chunk = serde_json::from_value(reply).map_err(|_| malformed())?;
         if chunk.total > limit {
@@ -189,22 +224,10 @@ async fn read(
                 format!("catalog file exceeds {limit} bytes"),
             ));
         }
-        if chunk.offset != offset || total.is_some_and(|total| total != chunk.total) {
+        if total.is_some_and(|total| total != chunk.total) {
             return Err(malformed());
         }
-        let len = chunk
-            .total
-            .checked_sub(offset)
-            .ok_or_else(malformed)?
-            .min(CHUNK_BYTES) as usize;
-        if chunk.bytes.len() != len.div_ceil(3) * 4 {
-            return Err(malformed());
-        }
-        let decoded = STANDARD.decode(chunk.bytes).map_err(|_| malformed())?;
-        if decoded.len() != len {
-            return Err(malformed());
-        }
-        bytes.extend_from_slice(&decoded);
+        bytes.extend_from_slice(&chunk.decode(offset, length)?);
         if bytes.len() as u64 == chunk.total {
             break;
         }
@@ -225,3 +248,6 @@ fn valid_digest(digest: &str) -> bool {
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
+
+#[cfg(test)]
+mod tests;

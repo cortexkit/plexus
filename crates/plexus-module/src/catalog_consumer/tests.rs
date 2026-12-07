@@ -157,33 +157,39 @@ fn chunk(bytes: &[u8], offset: usize, length: usize) -> Value {
     json!({"bytes": STANDARD.encode(&bytes[offset..end]), "offset": offset, "total": bytes.len()})
 }
 
-// Models the request and response for catalog.read_member until Entorhinal
-// publishes its catalog-member-v1 protocol fixtures in test-vectors/.
-struct MemberStandIn<'a> {
+// Models the decoded catalog replies; tests/fixtures/catalog-member-v1 pins
+// Entorhinal's wire shapes and the default range for catalog.read_member.
+struct MemberPeer<'a> {
     manifest: &'a [u8],
     connector: &'a [u8],
     expected_archive: &'a str,
     requested: Mutex<Vec<(&'static str, Value)>>,
 }
 
-impl blobs::CatalogPeer for MemberStandIn<'_> {
+impl blobs::CatalogPeer for MemberPeer<'_> {
     async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
-        let offset = params["offset"].as_u64().unwrap() as usize;
-        let length = params["length"].as_u64().unwrap() as usize;
-        let bytes = match method {
+        let (bytes, offset, length) = match method {
             "catalog.read_blob" => {
                 assert_eq!(params.as_object().unwrap().len(), 3);
                 assert_eq!(params["sha256"], sha256_hex(self.manifest));
-                self.manifest
+                (
+                    self.manifest,
+                    params["offset"].as_u64().unwrap() as usize,
+                    params["length"].as_u64().unwrap() as usize,
+                )
             }
             "catalog.read_member" => {
-                assert_eq!(params.as_object().unwrap().len(), 4);
                 assert_eq!(params["archive_sha256"], self.expected_archive);
-                match params["path"].as_str().unwrap() {
+                let bytes = match params["path"].as_str().unwrap() {
                     "connector.json" => self.connector,
                     "GUIDE.md" => GUIDE,
                     path => panic!("unexpected path: {path}"),
-                }
+                };
+                (
+                    bytes,
+                    params["offset"].as_u64().unwrap_or(0) as usize,
+                    params["length"].as_u64().unwrap_or(1024 * 1024) as usize,
+                )
             }
             method => panic!("unexpected method: {method}"),
         };
@@ -199,7 +205,7 @@ async fn signed_linear_card_matches_exact_text() {
     // Two chunks exercise offset advancement while preserving the same JSON document.
     manifest.resize(70 * 1024, b' ');
     let params = plan_params(&manifest);
-    let peer = MemberStandIn {
+    let peer = MemberPeer {
         manifest: &manifest,
         connector: connector.as_bytes(),
         expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
