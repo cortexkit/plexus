@@ -303,6 +303,16 @@ fn manifest_advertises_permissions_v1() {
 }
 
 #[test]
+fn manifest_advertises_web_search_v1() {
+    let wire = serde_json::to_value(build("plexus")).unwrap();
+    assert!(wire["capabilities"]["provides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == "web-search/v1"));
+}
+
+#[test]
 fn manifest_advertises_tool_provider_v1() {
     let wire = serde_json::to_value(build("plexus")).unwrap();
     assert!(wire["capabilities"]["provides"]
