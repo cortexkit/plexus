@@ -1,0 +1,66 @@
+{
+  "empty": {
+    "error": {
+      "code": "invalid_request",
+      "field": "agent_id",
+      "message": "string_required: agent_id",
+      "reason": "string_required"
+    }
+  },
+  "extra": {
+    "error": {
+      "code": "invalid_request",
+      "field": "acting_agent",
+      "message": "unknown_field: acting_agent",
+      "reason": "unknown_field"
+    }
+  },
+  "extra_envelope": {
+    "error": {
+      "code": "invalid_request",
+      "field": "extra",
+      "message": "unknown_field: extra",
+      "reason": "unknown_field"
+    }
+  },
+  "fleet_unavailable": {
+    "error": {
+      "code": "fleet_unavailable",
+      "message": "could not read the Alfonso fleet"
+    }
+  },
+  "missing": {
+    "error": {
+      "code": "invalid_request",
+      "field": "package",
+      "message": "string_required: package",
+      "reason": "string_required"
+    }
+  },
+  "not_string": {
+    "error": {
+      "code": "invalid_request",
+      "field": "package",
+      "message": "string_required: package",
+      "reason": "string_required"
+    }
+  },
+  "operator_authority_required": {
+    "error": {
+      "code": "operator_authority_required",
+      "message": "plexus management operations require an unscoped Classic direct principal"
+    }
+  },
+  "plugin_access_service_required": {
+    "error": {
+      "code": "plugin_access_service_required",
+      "message": "plugin access requires a Classic Prefrontal service route; the local operator can also read it"
+    }
+  },
+  "unknown_agent": {
+    "error": {
+      "code": "unknown_agent",
+      "message": "the Alfonso is not in the fleet"
+    }
+  }
+}

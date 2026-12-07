@@ -84,6 +84,8 @@ pub struct ModuleRuntime {
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
+    #[cfg(test)]
+    pub(crate) plugin_access_fleet: Option<crate::plugin_access::tests::FixtureFleet>,
     pub(crate) plugin_tools: Arc<crate::tool_provider::PluginTools>,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
     pub connector_home: Arc<crate::connector_home::ConnectorHome>,
@@ -187,11 +189,15 @@ impl ModuleRuntime {
         )
         .with_rest_transport(Arc::clone(&rest_transport));
         let route_facts = Arc::new(crate::bus::RouteFactBus::default());
-        let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
+        let (plugin_tools, mut catalog_plugin_wakes) = compose_plugin_tools(&store);
+        catalog_plugin_wakes.access_sink =
+            OnceLock::from(crate::plugin_access::bus_sink(route_facts.clone()));
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: Some(connection_file.to_owned()),
             catalog_plugin_wakes,
+            #[cfg(test)]
+            plugin_access_fleet: None,
             plugin_tools,
             vault_peer,
             connector_home,
@@ -254,6 +260,8 @@ impl ModuleRuntime {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
             catalog_plugin_wakes,
+            #[cfg(test)]
+            plugin_access_fleet: None,
             plugin_tools,
             vault_peer: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
@@ -313,6 +321,8 @@ impl ModuleRuntime {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
             catalog_plugin_wakes,
+            #[cfg(test)]
+            plugin_access_fleet: None,
             plugin_tools,
             vault_peer: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),

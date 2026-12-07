@@ -1,0 +1,61 @@
+{
+  "get_before_backfill": {
+    "result": {
+      "state": "granted"
+    }
+  },
+  "grant_before_backfill": {
+    "error": {
+      "code": "plugin_not_installed",
+      "message": "the package does not have a reviewed plugin install"
+    }
+  },
+  "permissions_after_backfill": {
+    "result": {
+      "grants": [
+        {
+          "agent_id": "agent_0000000000000001",
+          "granted_at_ms": 1,
+          "holder": {
+            "agent_id": "agent_0000000000000001",
+            "kind": "agent"
+          },
+          "id": "plx_387a6c0d4f98124cfd13d66e",
+          "module": "plexus",
+          "scope": "plugin_access",
+          "scope_label": "Can use Notion workspace.",
+          "subject_label": "Notion workspace"
+        }
+      ]
+    }
+  },
+  "permissions_before_backfill": {
+    "result": {
+      "grants": [
+        {
+          "agent_id": "agent_0000000000000001",
+          "granted_at_ms": 1,
+          "holder": {
+            "agent_id": "agent_0000000000000001",
+            "kind": "agent"
+          },
+          "id": "plx_387a6c0d4f98124cfd13d66e",
+          "module": "plexus",
+          "scope": "plugin_access",
+          "scope_label": "Can use Notion display.",
+          "subject_label": "Notion display"
+        }
+      ]
+    }
+  },
+  "permissions_revoke": {
+    "result": {
+      "outcome": "revoked"
+    }
+  },
+  "plugin_access_changed": {
+    "agent_id": "agent_0000000000000001",
+    "package": "@cortexkit/plugin-notion",
+    "state": "none"
+  }
+}

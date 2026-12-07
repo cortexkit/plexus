@@ -1,17 +1,28 @@
-//! Schemas for the stored bodies served by `events_get`, not the bus notices.
+//! Schemas for event bodies, whether served by `events_get` or published inline.
 
 use crate::event_key::{
     GithubEventKind, GITHUB_PR_DEQUEUED, GITHUB_PR_REVIEW_COMMENT_CREATED,
-    GITHUB_PR_REVIEW_SUBMITTED,
+    GITHUB_PR_REVIEW_SUBMITTED, PLUGIN_ACCESS_CHANGED,
 };
 use serde_json::{json, Map, Value};
 
-/// Returns the body schema for a declared GitHub event name and version.
+/// Returns the body schema for a declared event name and version.
 pub fn for_event(name: &str, version: u8) -> Option<Value> {
     let body = match (name, version) {
         (GITHUB_PR_DEQUEUED, 1) => dequeued(),
         (GITHUB_PR_REVIEW_SUBMITTED, 1) => review(false),
         (GITHUB_PR_REVIEW_COMMENT_CREATED, 1) => review(true),
+        (PLUGIN_ACCESS_CHANGED, 1) => Object::default().require([
+            ("agent_id", field("string", "The Alfonso's id.")),
+            (
+                "package",
+                field("string", "The installed plugin's package name."),
+            ),
+            (
+                "state",
+                json!({"type":"string", "enum":["granted", "none"]}),
+            ),
+        ]),
         (_, 1) => vendor_object(GithubEventKind::parse(name).ok()?),
         (_, 2) => envelope(GithubEventKind::parse(name).ok()?),
         _ => return None,

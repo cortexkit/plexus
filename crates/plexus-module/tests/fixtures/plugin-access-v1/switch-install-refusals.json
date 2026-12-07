@@ -1,0 +1,14 @@
+{
+  "plugin_install_changed": {
+    "error": {
+      "code": "plugin_install_changed",
+      "message": "the plugin install changed while awaiting confirmation"
+    }
+  },
+  "plugin_not_installed": {
+    "error": {
+      "code": "plugin_not_installed",
+      "message": "the package does not have a reviewed plugin install"
+    }
+  }
+}

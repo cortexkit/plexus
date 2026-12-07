@@ -1,0 +1,18 @@
+{
+  "get_after_restart": {
+    "result": {
+      "state": "none"
+    }
+  },
+  "get_while_fenced": {
+    "result": {
+      "state": "none"
+    }
+  },
+  "revoke": {
+    "error": {
+      "code": "store_failure",
+      "message": "plugin access could not be read or changed"
+    }
+  }
+}

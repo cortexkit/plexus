@@ -4,12 +4,14 @@
       "result": {
         "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000002",
-            "agent_0000000000000001"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000002",
+              "agent_0000000000000001"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": [
@@ -38,12 +40,7 @@
     "card_status": {
       "result": {
         "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
-        "selections": {
-          "alfonsos": [
-            "agent_0000000000000001"
-          ]
-        },
-        "status": "declined"
+        "state": "declined"
       }
     },
     "events": []
@@ -53,11 +50,13 @@
       "result": {
         "picks_digest": "sha256:22c27ca9719a79c7f3fa03a16dbdb4a33cc2aa9f537d244426065a1b5b73601c",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000001"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": []
@@ -67,12 +66,14 @@
       "result": {
         "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000001",
-            "agent_0000000000000001"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001",
+              "agent_0000000000000001"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": [
@@ -88,11 +89,13 @@
       "result": {
         "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000001"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": []
@@ -106,12 +109,14 @@
       "result": {
         "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000001",
-            "agent_not_offered"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001",
+              "agent_not_offered"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": []
@@ -121,11 +126,13 @@
       "result": {
         "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000001"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": []
@@ -135,11 +142,13 @@
       "result": {
         "picks_digest": "0000000000000000000000000000000000000000000000000000000000000000",
         "selections": {
-          "alfonsos": [
-            "agent_0000000000000001"
-          ]
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001"
+            ]
+          }
         },
-        "status": "approved"
+        "state": "approved"
       }
     },
     "events": []

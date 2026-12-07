@@ -32,6 +32,7 @@ mod github_react;
 mod grants_would_ask;
 mod management;
 mod permissions;
+mod plugin_access;
 mod replies;
 mod routes;
 mod runtime_loop;
