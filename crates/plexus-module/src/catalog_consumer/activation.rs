@@ -8,7 +8,7 @@ use super::{
     claims::Claims,
     key_is_loaded, picks, review_package, Package, Refusal,
 };
-use crate::{blocking_section, ModuleState};
+use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
 use plexus_core::diag;
 use plexus_core::storage::catalog_plugins::{
     CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin, OWNER,
@@ -24,7 +24,7 @@ use std::{
 use tokio::sync::{mpsc, Notify};
 
 pub(super) const INSTALL_GENERATION: &str = "catalog.install_generation";
-const ACK_ACTIVATION: &str = "catalog.ack_activation";
+pub(super) const ACK_ACTIVATION: &str = "catalog.ack_activation";
 const BACKSTOP: Duration = Duration::from_secs(3_600);
 
 #[derive(Default)]
@@ -41,6 +41,10 @@ pub(crate) trait PluginAccessSink: Send + Sync {
     fn changed(&self, changes: &[PluginPairChange]);
 
     fn recovered(&self) {}
+
+    fn revoked_plugins(&self, _revoked: &RevokedPlugins) {}
+
+    fn reread_install(&self) {}
 }
 
 impl<F: Fn(&[PluginPairChange]) + Send + Sync> PluginAccessSink for F {
@@ -56,6 +60,14 @@ impl PluginAccessSink for ModuleState {
 
     fn recovered(&self) {
         self.runtime.catalog_plugin_wakes.uses.recovered();
+    }
+
+    fn revoked_plugins(&self, revoked: &RevokedPlugins) {
+        blocking_section(|| self.runtime.plugin_tools.set_revoked(self.store(), revoked));
+    }
+
+    fn reread_install(&self) {
+        self.runtime.catalog_plugin_wakes.install.notify_one();
     }
 }
 
@@ -74,6 +86,8 @@ struct Generation {
     state: String,
     closure: Vec<Pin>,
     card_id: Option<String>,
+    #[serde(default)]
+    pinned_status: Vec<PinnedStatus>,
 }
 
 #[derive(Deserialize)]
@@ -83,13 +97,20 @@ struct Pin {
     version: String,
 }
 
+#[derive(Deserialize)]
+struct PinnedStatus {
+    name: String,
+    version: String,
+    state: String,
+}
+
 impl TargetView {
     fn newest(self) -> Result<Option<Generation>, Refusal> {
         if self.ready.iter().any(|generation| !generation.is("ready"))
             || self
                 .active
                 .as_ref()
-                .is_some_and(|generation| !generation.is("active"))
+                .is_some_and(|generation| !(generation.is("active") || generation.is("degraded")))
         {
             return Err(malformed_generation());
         }
@@ -108,11 +129,33 @@ impl TargetView {
         }
         Ok(newest.or(self.active))
     }
+
+    fn revoked_plugins(&self) -> RevokedPlugins {
+        self.active
+            .iter()
+            .chain(&self.ready)
+            .flat_map(|generation| {
+                generation.pinned_status.iter().filter(|status| {
+                    status.state == "revoked"
+                        && generation.closure.iter().any(|pin| {
+                            pin.package.kind == "plugin"
+                                && pin.package.name == status.name
+                                && pin.version == status.version
+                        })
+                })
+            })
+            .map(|status| (status.name.clone(), status.version.clone()))
+            .collect()
+    }
 }
 
 impl Generation {
     fn is(&self, state: &str) -> bool {
         self.target == "install" && self.state == state && !self.generation_id.is_empty()
+    }
+
+    fn has_revoked_pin(&self) -> bool {
+        self.pinned_status.iter().any(|pin| pin.state == "revoked")
     }
 }
 
@@ -146,9 +189,89 @@ struct Activation {
     acked: Option<String>,
     applied: Option<String>,
     backfill: backfill::Backfill,
+    blocked: BTreeSet<String>,
+    revoked: RevokedPlugins,
+    pending_revocations: Option<(String, RevokedPlugins)>,
+}
+
+struct InstallRead {
+    number: Option<u64>,
+    generation: Option<Generation>,
+    revoked: RevokedPlugins,
+    candidate_versions: RevokedPlugins,
 }
 
 impl Activation {
+    fn publish_revocations(&mut self, revoked: RevokedPlugins, events: &impl PluginAccessSink) {
+        if self.revoked != revoked {
+            events.revoked_plugins(&revoked);
+            self.revoked = revoked;
+        }
+    }
+
+    fn observe(
+        &mut self,
+        view: TargetView,
+        events: &impl PluginAccessSink,
+    ) -> Result<InstallRead, Refusal> {
+        let number = view.generation;
+        let mut revoked = view.revoked_plugins();
+        let keep_fence = self.pending_revocations.as_ref().is_some_and(|(id, _)| {
+            view.ready
+                .iter()
+                .any(|ready| ready.generation_id == *id && !ready.has_revoked_pin())
+        });
+        // Compare with the last acknowledged pins, not the local rows: a
+        // previous ack attempt may already have installed the candidate.
+        let active_versions: BTreeMap<_, _> = view
+            .active
+            .iter()
+            .flat_map(|active| &active.closure)
+            .map(|pin| (pin.package.name.clone(), pin.version.clone()))
+            .collect();
+        let generation = view.newest()?;
+        let candidate_versions = generation
+            .iter()
+            .filter(|generation| generation.is("ready"))
+            .flat_map(|generation| &generation.closure)
+            .filter(|pin| {
+                pin.package.kind == "plugin"
+                    && active_versions.get(&pin.package.name) != Some(&pin.version)
+            })
+            .map(|pin| (pin.package.name.clone(), pin.version.clone()))
+            .collect();
+        if keep_fence {
+            // After a refused ack, an unchanged ready view does not yet say
+            // which pins blocked it. Keep the fence until a read does.
+            revoked.extend(
+                self.pending_revocations
+                    .iter()
+                    .flat_map(|(_, pins)| pins.iter().cloned()),
+            );
+        } else {
+            self.pending_revocations = None;
+        }
+        // Add new revocations before any more peer work. Keep the previous
+        // fence while the local installation is being reconciled.
+        let fenced = self.revoked.union(&revoked).cloned().collect();
+        if self.revoked != fenced {
+            self.publish_revocations(fenced, events);
+            self.install_generation = number.or(self.install_generation);
+        }
+        Ok(InstallRead {
+            number,
+            generation,
+            revoked,
+            candidate_versions,
+        })
+    }
+
+    fn block(&mut self, id: &str) {
+        if self.blocked.insert(id.to_owned()) {
+            diag!(warn catalog: "plugin activation blocked (activation_blocked) for generation {id:?}: a pinned version was revoked");
+        }
+    }
+
     async fn reconcile(
         &mut self,
         store: &PlexusStore,
@@ -165,11 +288,27 @@ impl Activation {
         {
             return Ok(());
         }
+        let read = view.and_then(|view| self.observe(view, events));
         recover(store, events)?;
         blocking_section(|| store.prune_catalog_plugin_pick_offers()).map_err(store_failure)?;
-        let view = view?;
-        let number = view.generation;
-        let generation = view.newest()?;
+        let InstallRead {
+            number,
+            generation,
+            revoked,
+            candidate_versions,
+        } = read?;
+        if let Some(generation) = generation.as_ref().filter(|generation| {
+            generation.has_revoked_pin()
+                || generation.is("degraded")
+                || self.blocked.contains(&generation.generation_id)
+        }) {
+            if generation.is("ready") {
+                self.block(&generation.generation_id);
+            }
+            self.publish_revocations(revoked, events);
+            self.install_generation = number.or(self.install_generation);
+            return Ok(());
+        }
         let status = match generation.as_ref() {
             Some(generation) if self.applied.as_ref() != Some(&generation.generation_id) => {
                 Some(picks::read_status(generation.card_id.as_deref(), peer).await?)
@@ -179,6 +318,7 @@ impl Activation {
         let backfilled = self.backfill.run(store, peer).await?;
         let Some(generation) = generation else {
             self.install_generation = number.or(self.install_generation);
+            self.publish_revocations(revoked, events);
             changed(Vec::new(), backfilled);
             return Ok(());
         };
@@ -192,23 +332,31 @@ impl Activation {
         };
         let refresh = backfilled || !applied.changed_connections.is_empty();
         changed(applied.changed_connections, refresh);
+        self.publish_revocations(revoked, events);
         publish(events, &applied.pair_changes);
         self.applied = Some(generation.generation_id.clone());
         // The store is already updated, even if acknowledgement fails.
         self.install_generation = number.or(self.install_generation);
         if generation.state == "ready" && self.acked.as_ref() != Some(&generation.generation_id) {
-            ack(peer, &generation.generation_id)
-                .await
-                .map_err(|error| {
-                    Refusal::new(
+            match ack(peer, &generation.generation_id).await {
+                Ok(()) => self.acked = Some(generation.generation_id),
+                Err(error) if error.code == "activation_blocked" => {
+                    let revoked = self.revoked.union(&candidate_versions).cloned().collect();
+                    self.publish_revocations(revoked, events);
+                    self.block(&generation.generation_id);
+                    self.pending_revocations = Some((generation.generation_id, candidate_versions));
+                    events.reread_install();
+                }
+                Err(error) => {
+                    return Err(Refusal::new(
                         error.code,
                         format!(
                             "acknowledge generation {:?}: {}",
                             generation.generation_id, error.detail
                         ),
-                    )
-                })?;
-            self.acked = Some(generation.generation_id);
+                    ));
+                }
+            }
         }
         Ok(())
     }

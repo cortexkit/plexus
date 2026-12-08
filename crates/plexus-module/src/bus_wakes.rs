@@ -18,6 +18,7 @@ use serde::Deserialize;
 use crate::ModuleState;
 
 const INSTALL_MARKER_KEY: &str = "catalog.install";
+const STATUS_MARKER_KEY: &str = "catalog.status";
 
 #[derive(Deserialize, PartialEq, Eq)]
 struct InstallMarker {
@@ -25,16 +26,18 @@ struct InstallMarker {
     incarnation: String,
 }
 
-/// Entorhinal republishes on reconnect. Keep the last pair on the runtime so a
-/// reopened subscription still distinguishes publication from an install change.
+/// Entorhinal republishes on reconnect. Remember each key separately so neither
+/// a reopened subscription nor a different marker with the same pair hides a change.
 #[derive(Default)]
-pub(crate) struct InstallMarkerWake(Mutex<Option<InstallMarker>>);
+pub(crate) struct InstallMarkerWake(Mutex<[Option<InstallMarker>; 2]>);
 
 impl InstallMarkerWake {
     fn observe(&self, entry: &RegisterEntry) -> bool {
-        if entry.key != INSTALL_MARKER_KEY {
-            return false;
-        }
+        let index = match entry.key.as_str() {
+            INSTALL_MARKER_KEY => 0,
+            STATUS_MARKER_KEY => 1,
+            _ => return false,
+        };
         let Ok(current) = serde_json::from_slice::<InstallMarker>(&entry.value) else {
             return false;
         };
@@ -45,10 +48,10 @@ impl InstallMarkerWake {
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if last.as_ref() == Some(&current) {
+        if last[index].as_ref() == Some(&current) {
             return false;
         }
-        *last = Some(current);
+        last[index] = Some(current);
         true
     }
 }

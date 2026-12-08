@@ -421,6 +421,51 @@ async fn catalog_install_repeated_put_and_reopen_snapshot_only_wake_on_pair_chan
 }
 
 #[tokio::test(start_paused = true)]
+async fn catalog_status_wakes_install_independently_of_catalog_install() {
+    let (_scratch, state) = fixture();
+    let bus = InMemoryBus::new(InMemoryConfig::default());
+    let mut watch = bus.watch("").await.unwrap();
+    let task = tokio::spawn({
+        let state = state.clone();
+        async move {
+            consume_changes(
+                &mut watch,
+                &state,
+                &mut OwnershipWake::default(),
+                &mut AgentWake::default(),
+            )
+            .await
+        }
+    });
+    let wakes = &state.runtime.catalog_plugin_wakes.install;
+    let timeout = Duration::from_secs(1);
+    let first = br#"{"generation":8,"incarnation":"same"}"#.to_vec();
+    for key in ["catalog.install", "catalog.status"] {
+        bus.put(key, first.clone()).await.unwrap();
+        tokio::time::timeout(timeout, wakes.notified())
+            .await
+            .unwrap();
+    }
+    for key in ["catalog.install", "catalog.status"] {
+        bus.put(key, first.clone()).await.unwrap();
+        assert!(tokio::time::timeout(timeout, wakes.notified())
+            .await
+            .is_err());
+    }
+    bus.put(
+        "catalog.status",
+        br#"{"generation":9,"incarnation":"same"}"#.to_vec(),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(timeout, wakes.notified())
+        .await
+        .unwrap();
+    task.abort();
+    let _ = task.await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn registry_snapshot_and_bursts_schedule_at_most_one_pass_per_ten_seconds() {
     let (_scratch, state) = fixture();
     let peer = Peer::new(Err(PrefrontalRouteError::Transport));

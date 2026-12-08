@@ -97,7 +97,10 @@ fn catalog_request(method: &'static str, params: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({"method": method, "params": params})).expect("serialize JSON value")
 }
 
-fn catalog_reply(method: &str, reply: Result<Vec<u8>, CallError>) -> Result<Value, Refusal> {
+pub(super) fn catalog_reply(
+    method: &str,
+    reply: Result<Vec<u8>, CallError>,
+) -> Result<Value, Refusal> {
     peer_reply(reply).map_err(|error| match error.code.as_str() {
         "catalog_read_failed" => unavailable(),
         "catalog_reply_malformed" => malformed(),
@@ -146,6 +149,12 @@ fn operation_refusal(method: &str, code: &str) -> Refusal {
         return Refusal::new(
             "card_not_found",
             "Entorhinal could not find the review card",
+        );
+    }
+    if method == super::activation::ACK_ACTIVATION && code == "activation_blocked" {
+        return Refusal::new(
+            "activation_blocked",
+            "Entorhinal refused to activate the generation",
         );
     }
     peer_refusal(code)
