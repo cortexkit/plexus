@@ -4,15 +4,15 @@
 //! Done by hand, enrolling a connection or onboarding a bot takes several
 //! management operations, and each one that widens authority asks the
 //! operator for presence. A composite command instead plans every step,
-//! refuses before asking when anything in the plan is wrong, asks exactly
+//! refuses before asking when anything in the plan is wrong, asks at most
 //! once with a compact summary of the change, and then runs the same code paths
 //! the manual commands use, so it writes the same rows. Without `dry_run:
 //! false` it only previews: nothing is written and no vendor is contacted
 //! beyond what planning itself must read.
 //!
 //! Each command supplies its plan and its apply step; [`run`] supplies the
-//! order and the checks between them, so no command can ask twice or write
-//! before asking.
+//! order and the checks between them, so no command can write before a
+//! required confirmation.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -22,8 +22,8 @@ use subc_protocol::Frame;
 use tokio::sync::mpsc;
 
 use crate::{
-    ceremony, operator_confirmation, FacadeArguments, ModuleError, ModuleState, RouteBindings,
-    RouteFrameContext,
+    blocking_section, ceremony, operator_confirmation, FacadeArguments, ModuleError, ModuleState,
+    RouteBindings, RouteFrameContext,
 };
 
 /// What a planned composite command offers [`run`].
@@ -36,6 +36,10 @@ pub(crate) trait Composite {
     /// every item. The prompt never names a vault credential, instance address
     /// or secret.
     fn summary(&self) -> String;
+
+    fn repeats_choice(&self, _state: &ModuleState) -> bool {
+        false
+    }
 }
 
 /// Where the connector-home role is checked. The role fences every effect
@@ -63,7 +67,7 @@ pub(crate) struct Caller<'a> {
     pub method: &'static str,
 }
 
-/// Plan, then preview or (with `dry_run: false`) ask once and apply.
+/// Plan, then preview or (with `dry_run: false`) confirm if needed and apply.
 ///
 /// A refusal from planning is returned before anyone is asked. A declined or
 /// unavailable confirmation, or a route that closed while waiting, records
@@ -92,20 +96,24 @@ pub(crate) async fn run<P: Composite>(
             return Ok(refusal);
         }
     }
-    if let Err(refusal) = operator_confirmation::confirm(
-        caller.method,
-        &plan.summary(),
-        caller.route,
-        caller.writer,
-        &caller.route_bindings.control_replies,
-    )
-    .await
+    if operator_confirmation::should_prompt(state, true)
+        || !blocking_section(|| plan.repeats_choice(state))
     {
-        return Ok(operator_confirmation::audit_refusal(
-            state,
+        if let Err(refusal) = operator_confirmation::confirm(
             caller.method,
-            &refusal,
-        ));
+            &plan.summary(),
+            caller.route,
+            caller.writer,
+            &caller.route_bindings.control_replies,
+        )
+        .await
+        {
+            return Ok(operator_confirmation::audit_refusal(
+                state,
+                caller.method,
+                &refusal,
+            ));
+        }
     }
     if caller
         .route_bindings

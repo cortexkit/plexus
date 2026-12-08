@@ -1015,9 +1015,18 @@ impl PlexusStore {
         attempt_request_id: &str,
         now_ms: &dyn Fn() -> i64,
         consumed_search_use: bool,
+        read_setting: Option<(
+            &crate::federated::matcher::Call<'_>,
+            &crate::safety_settings::SafetySettings,
+        )>,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             let claim_now = now_ms();
+            let read_setting_valid = match read_setting {
+                Some((call, settings)) => settings.choices().allow_remote_reads
+                    && self.federated_read_setting_on_conn(conn, call, claim_now)?,
+                None => false,
+            };
             #[allow(clippy::type_complexity)]
             let current: Option<(
                 String,
@@ -1042,7 +1051,11 @@ impl PlexusStore {
                             -- authorized. A revoked grant yields NULL, which
                             -- coalesces to -1 and can never equal a stored
                             -- generation, so revocation always aborts.
-                            CASE WHEN federated_row_id IS NOT NULL THEN
+                             CASE WHEN ?7 THEN
+                                 CASE WHEN federated_row_id IS NULL AND card_ref IS NULL
+                                     AND grant_id IS NULL AND agent_grant_id IS NULL
+                                     THEN 0 ELSE -1 END
+                             WHEN federated_row_id IS NOT NULL THEN
                                 CASE WHEN EXISTS (SELECT 1 FROM federated_rows
                                     WHERE id = reservations.federated_row_id AND effect = 'allow')
                                     AND grant_id IS NULL AND agent_grant_id IS NULL
@@ -1076,6 +1089,7 @@ impl PlexusStore {
                         reservation.reservation_id.as_str(),
                         claim_now,
                         consumed_search_use,
+                        read_setting_valid,
                     ),
                     |row| {
                         Ok((
@@ -1120,6 +1134,7 @@ impl PlexusStore {
                 && grant == reservation.snapshot.grant
                 && policy.as_ref().map_or(0, |value| value.generation) == reservation.snapshot.policy
                 && policy.as_ref().map(|value| &value.policy_id) == reservation.snapshot.policy_id.as_ref()
+                && (read_setting.is_none() || read_setting_valid)
                 && agent_grant_unchanged;
             if valid {
                 if let Some(approval_request_id) = approval_request_id.as_deref() {

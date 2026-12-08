@@ -17,6 +17,7 @@ struct Requester {
     scopes: Mutex<Vec<CallScope>>,
     reads: AtomicUsize,
     fail: Mutex<Option<String>>,
+    supports_presence: std::sync::atomic::AtomicBool,
 }
 
 impl Requester {
@@ -30,6 +31,10 @@ impl Requester {
 }
 
 impl ElicitationRoute for Requester {
+    fn supports_card_presence(&self) -> bool {
+        self.supports_presence.load(Ordering::SeqCst)
+    }
+
     fn call_scoped(
         &self,
         scope: &CallScope,
@@ -124,6 +129,131 @@ fn pending(engine: &Engine, req: AuthorizationRequest) {
 fn sent(engine: &Engine, req: AuthorizationRequest) {
     let outcome = run(engine, req).unwrap();
     assert_eq!(outcome.transmission, TransmissionState::Sent, "{outcome:?}");
+}
+
+#[test]
+fn safety_remote_reads_allow_only_unrevoked_reads() {
+    let remote = || req(Some(json!({"kind":"agent","agent_id":"remote"})));
+    let (engine, db, requester, _) = setup();
+    engine
+        .safety_settings()
+        .apply(crate::safety_settings::SafetyChoices {
+            allow_remote_reads: true,
+            allow_ask_first_writes: true,
+            ..Default::default()
+        });
+    sent(&engine, remote());
+    assert!(requester.cards.lock().unwrap().is_empty());
+
+    let id = seed(
+        &db,
+        Some(json!({"kind":"agent","agent_id":"remote"})),
+        "read",
+        "deny",
+    );
+    assert_eq!(
+        run(&engine, remote()).unwrap_err().reason_code(),
+        "consent_denied"
+    );
+    assert!(requester.cards.lock().unwrap().is_empty());
+
+    // This seeded row has no committed card. Do not treat its deletion as if
+    // the caller had never been granted permission.
+    engine.store().delete_federated_row(&id).unwrap();
+    assert_eq!(
+        run(&engine, remote()).unwrap_err().reason_code(),
+        "consent_denied"
+    );
+    assert!(requester.cards.lock().unwrap().is_empty());
+
+    db.execute_batch("UPDATE catalog_actions SET risk='write'; UPDATE connections SET resource_filters='{\"write_enabling\":[\"repo\"]}';").unwrap();
+    engine
+        .store()
+        .set_policy("direct", "connection", "*", "ask_first", None)
+        .unwrap();
+    pending(&engine, remote());
+    assert_eq!(engine.transport().requests().len(), 1);
+}
+
+#[test]
+fn safety_remote_read_revocation_of_committed_permission_still_refuses() {
+    let (engine, db, requester, _) = setup();
+    let remote = || req(Some(json!({"kind":"agent","agent_id":"remote"})));
+    pending(&engine, remote());
+    requester.answer(0, "answered", Some("allow_always"));
+    sent(&engine, remote());
+    let id: String = db
+        .query_row("SELECT id FROM federated_rows", [], |row| row.get(0))
+        .unwrap();
+    engine.store().delete_federated_row(&id).unwrap();
+    engine
+        .safety_settings()
+        .apply(crate::safety_settings::SafetyChoices {
+            allow_remote_reads: true,
+            ..Default::default()
+        });
+    assert_eq!(
+        run(&engine, remote()).unwrap_err().reason_code(),
+        "consent_denied"
+    );
+    assert_eq!(requester.cards.lock().unwrap().len(), 1);
+    assert_eq!(engine.transport().requests().len(), 1);
+}
+
+#[test]
+fn safety_remote_read_claim_rechecks_denial_and_live_setting() {
+    let (engine, db, requester, _) = setup();
+    let claim = || Some(json!({"kind":"agent","agent_id":"remote"}));
+    let enabled = crate::safety_settings::SafetyChoices {
+        allow_remote_reads: true,
+        ..Default::default()
+    };
+    engine.safety_settings().apply(enabled);
+    let reservation = engine.authorize(req(claim())).unwrap();
+    engine.safety_settings().apply(Default::default());
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::NotSent
+    );
+
+    engine.safety_settings().apply(enabled);
+    let reservation = engine.authorize(req(claim())).unwrap();
+    seed(&db, claim(), "read", "deny");
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::NotSent
+    );
+    assert!(engine.transport().requests().is_empty());
+    assert!(requester.cards.lock().unwrap().is_empty());
+}
+
+#[test]
+fn safety_card_check_matches_presence_vector_only_for_capable_cingulate() {
+    let vector: Value = serde_json::from_str(include_str!(
+        "../tests/fixtures/cingulate-consent-card-picks-v1/cases.json"
+    ))
+    .unwrap();
+    let params = &vector["request"]["params"];
+    assert_eq!(params["require_presence"], true);
+    for (enabled, supported) in [(false, true), (true, false), (true, true)] {
+        let (engine, _, requester, _) = setup();
+        requester
+            .supports_presence
+            .store(supported, Ordering::SeqCst);
+        engine
+            .safety_settings()
+            .apply(crate::safety_settings::SafetyChoices {
+                require_card_presence: enabled,
+                ..Default::default()
+            });
+        pending(&engine, req(None));
+        let cards = requester.cards.lock().unwrap();
+        assert_eq!(cards[0]["kind"], params["kind"]);
+        assert_eq!(
+            cards[0].get("require_presence"),
+            (enabled && supported).then(|| &params["require_presence"])
+        );
+    }
 }
 
 #[test]

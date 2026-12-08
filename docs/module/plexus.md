@@ -59,6 +59,22 @@ The folder that holds the service catalog: one reviewed `.jsonc` file per servic
 
 A relative path is resolved from Service Connections' data folder, so the default is the `catalog` folder inside it. `ck setup` installs the catalog files there. Change this only when developing Service Connections. Release builds never read catalog files from a source checkout.
 
+### `/confirm/repeat_choices`
+
+Ask again before enabling signed bot rules or adding a web search provider with a stored key. Default: `true`. Setting this to `false` leaves all other confirmations in place.
+
+### `/approvals/ask_first_writes`
+
+Ask before local writes governed by an ask-first policy. Default: `ask`. Use `allow` to skip that prompt without overriding blocks, action restrictions or approvals for paired computers.
+
+### `/approvals/remote_reads`
+
+Ask before eligible reads from your paired computers. Default: `ask`. Use `allow` to skip the prompt for eligible reads, including web and code search, without restoring revoked permissions or bypassing denials.
+
+### `/approvals/card_check`
+
+Use `tap` (the default) to answer approval cards as usual, or `tap_and_id` to also ask for a presence check when your approval app supports it.
+
 ## Commands
 
 Service Connections has no `ck` commands of its own. Its operator tool is `ck-plexus-admin`, installed beside it. Run `ck-plexus-admin --help` for the full list. The most used:

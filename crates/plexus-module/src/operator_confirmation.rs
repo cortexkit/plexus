@@ -12,6 +12,16 @@ use crate::{manifest, scope_reader::PendingControlReplies, RouteFrameContext};
 
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(290);
 
+pub(crate) fn should_prompt(state: &crate::ModuleState, repeats_choice: bool) -> bool {
+    !repeats_choice
+        || !state
+            .runtime
+            .engine
+            .safety_settings()
+            .choices()
+            .skip_repeat_choices
+}
+
 /// Copied from subc-daemon 0.37.0, src/operator_confirm.rs::valid_summary.
 /// Target the deployed daemon's contract, independently of the test daemon version.
 pub fn valid_summary(summary: &str) -> bool {

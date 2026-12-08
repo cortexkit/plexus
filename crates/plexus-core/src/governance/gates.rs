@@ -659,7 +659,17 @@ where
             );
             return Err(denial);
         }
-        if policy_effect == "ask_first" && !approved {
+        // A recipient allowlist can still require consent independently of the
+        // governing policy. GitHub bot writes use separate authorization.
+        let ask_skipped = policy_effect == "ask_first"
+            && !approved
+            && !unlisted
+            && action.risk == "write"
+            && !matches!(severity, Severity::S3 | Severity::S4)
+            && request.origin == RequestOrigin::Ordinary
+            && request.authority_kind == AUTHORITY_INVOKE
+            && self.safety_settings.choices().allow_ask_first_writes;
+        if policy_effect == "ask_first" && !approved && !ask_skipped {
             // Flows have no interactive consent surface; refuse before holding
             // an approval or reserving a dispatch, while retaining the decision audit.
             if request
@@ -1032,7 +1042,11 @@ where
             Some(&grant),
             "credential",
             "allow",
-            "credential_resolved",
+            if ask_skipped {
+                "credential_resolved_ask_skipped_by_approvals.ask_first_writes"
+            } else {
+                "credential_resolved"
+            },
             Some(credential_fingerprint.clone()),
         );
         // A stored approval raised under a scope runs only after that scope is
@@ -1079,6 +1093,7 @@ where
             federated_row_id: None,
             federated_card_ref: None,
             federated_search_use: false,
+            federated_read_setting: None,
         }))
     }
 

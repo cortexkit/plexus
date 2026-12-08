@@ -1,0 +1,3692 @@
+{
+  "answer_refusals": {
+    "decline-with-picks": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "decline",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [
+            "volunteers",
+            "greenhouse"
+          ],
+          "chats": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_invalid_choice",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "development-phone": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "peer_build": "production",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [
+            "volunteers",
+            "greenhouse"
+          ],
+          "chats": []
+        },
+        "userPresence": "verified"
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_presence_required",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "duplicate-id": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [
+            "greenhouse",
+            "greenhouse"
+          ],
+          "chats": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_pick_invalid",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "message": {
+              "section": "calendars"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "extra-section": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "a-extra": [],
+          "calendars": [
+            "greenhouse"
+          ],
+          "chats": [],
+          "z-extra": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_pick_invalid",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "message": {
+              "section": "a-extra"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "missing-phone-mark": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [
+            "volunteers",
+            "greenhouse"
+          ],
+          "chats": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_presence_required",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "missing-selections": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v1"
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_invalid_choice",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "stale-digest": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v1",
+        "selections": {
+          "calendars": [
+            "orchard"
+          ],
+          "chats": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_card_changed",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "too-few-picks": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [],
+          "chats": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_pick_invalid",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "message": {
+              "section": "calendars"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "unknown-id": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_1",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [
+            "unknown"
+          ],
+          "extra": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "code": "elicitation_pick_invalid",
+            "elicitation": {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "message": {
+              "section": "calendars"
+            },
+            "ok": false
+          }
+        },
+        "frame_type": "response"
+      }
+    }
+  },
+  "core_outcomes": {
+    "method": "consent.outcomes",
+    "params": {
+      "since": 0
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "cursor": 1,
+          "records": [
+            {
+              "answered_at_ms": 1800000000000,
+              "answered_choice_id": "approve",
+              "answered_device": "0123456789abcdef0123456789abcdef",
+              "card_picks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "provider_module": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "created_at_ms": 1800000000000,
+              "dedup_key": "garden-planner",
+              "default": "decline",
+              "elicitation_id": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "late_execution": "notify_only",
+              "material_damage": true,
+              "on_expiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picks_digest": "garden-planner example v2",
+              "presence": "verified",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requester_label": "reserved:entorhinal",
+              "require_presence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "selections": {
+                "calendars": [
+                  "volunteers",
+                  "greenhouse"
+                ],
+                "chats": []
+              },
+              "state": "answered",
+              "subject": {
+                "agent_id": "agent-alf",
+                "head_agent_id": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            }
+          ]
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "decline": {
+    "method": "consent.answer",
+    "params": {
+      "choiceId": "decline",
+      "elicitationId": "el_3"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "alreadyAnswered": false,
+          "elicitation": {
+            "answeredAtMs": 1800000000000,
+            "answeredChoiceId": "decline",
+            "answeredSurface": "operator_app",
+            "cardPicks": {
+              "sections": [
+                {
+                  "key": "calendars",
+                  "kind": "calendar",
+                  "label": "Calendars for River Example",
+                  "max": 2,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "greenhouse",
+                      "label": "Greenhouse shifts"
+                    },
+                    {
+                      "id": "volunteers",
+                      "label": "Volunteer calendar"
+                    }
+                  ],
+                  "providerModule": "calendar-kit",
+                  "reads": "events.read"
+                },
+                {
+                  "key": "chats",
+                  "kind": "chat",
+                  "label": "Chats for Sky Example",
+                  "max": 1,
+                  "min": 0,
+                  "options": [
+                    {
+                      "id": "garden-club",
+                      "label": "Garden Club"
+                    }
+                  ]
+                }
+              ]
+            },
+            "createdAtMs": 1800000000000,
+            "dedupKey": "garden-planner",
+            "default": "decline",
+            "elicitationId": "el_3",
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "approve",
+                "label": "Approve"
+              },
+              {
+                "effect": "decline",
+                "id": "decline",
+                "label": "Decline"
+              }
+            ],
+            "picksDigest": "garden-planner example v2",
+            "prompt": "Let Garden Planner use these calendars and chats?",
+            "requesterLabel": "reserved:entorhinal",
+            "requesterName": "Entorhinal",
+            "requirePresence": true,
+            "scope": {
+              "pack": "garden-planner"
+            },
+            "state": "answered",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "pack",
+              "label": "Garden Planner"
+            },
+            "title": "Install Garden Planner",
+            "urgency": "normal"
+          },
+          "ok": true
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "desktop_approved": {
+    "answer": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "approve",
+        "clientFeatures": [
+          "option-group"
+        ],
+        "elicitationId": "el_2",
+        "picksDigest": "garden-planner example v2",
+        "selections": {
+          "calendars": [
+            "volunteers",
+            "greenhouse"
+          ],
+          "chats": []
+        }
+      },
+      "reply": {
+        "body": {
+          "result": {
+            "alreadyAnswered": false,
+            "elicitation": {
+              "answeredAtMs": 1800000000000,
+              "answeredChoiceId": "approve",
+              "answeredSurface": "operator_app",
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_2",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v2",
+              "presence": "verified",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "selections": {
+                "calendars": [
+                  "volunteers",
+                  "greenhouse"
+                ],
+                "chats": []
+              },
+              "state": "answered",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            },
+            "ok": true
+          }
+        },
+        "frame_type": "response"
+      }
+    },
+    "operator_confirm": {
+      "op": "operator.confirm",
+      "route_channel": 17,
+      "route_epoch": 1,
+      "summary": "Approve the request shown in Alfonso"
+    }
+  },
+  "desktop_cancelled": {
+    "method": "consent.answer",
+    "params": {
+      "choiceId": "approve",
+      "clientFeatures": [
+        "option-group"
+      ],
+      "elicitationId": "el_1",
+      "picksDigest": "garden-planner example v2",
+      "selections": {
+        "calendars": [
+          "volunteers",
+          "greenhouse"
+        ],
+        "chats": []
+      },
+      "userPresence": "verified"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "code": "elicitation_presence_required",
+          "elicitation": {
+            "cardPicks": {
+              "sections": [
+                {
+                  "key": "calendars",
+                  "kind": "calendar",
+                  "label": "Calendars for River Example",
+                  "max": 2,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "greenhouse",
+                      "label": "Greenhouse shifts"
+                    },
+                    {
+                      "id": "volunteers",
+                      "label": "Volunteer calendar"
+                    }
+                  ],
+                  "providerModule": "calendar-kit",
+                  "reads": "events.read"
+                },
+                {
+                  "key": "chats",
+                  "kind": "chat",
+                  "label": "Chats for Sky Example",
+                  "max": 1,
+                  "min": 0,
+                  "options": [
+                    {
+                      "id": "garden-club",
+                      "label": "Garden Club"
+                    }
+                  ]
+                }
+              ]
+            },
+            "createdAtMs": 1800000000000,
+            "dedupKey": "garden-planner",
+            "default": "decline",
+            "elicitationId": "el_1",
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "approve",
+                "label": "Approve"
+              },
+              {
+                "effect": "decline",
+                "id": "decline",
+                "label": "Decline"
+              }
+            ],
+            "picksDigest": "garden-planner example v2",
+            "prompt": "Let Garden Planner use these calendars and chats?",
+            "requesterLabel": "reserved:entorhinal",
+            "requesterName": "Entorhinal",
+            "requirePresence": true,
+            "scope": {
+              "pack": "garden-planner"
+            },
+            "state": "pending",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "pack",
+              "label": "Garden Planner"
+            },
+            "title": "Install Garden Planner",
+            "urgency": "normal"
+          },
+          "ok": false
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "desktop_pending": {
+    "method": "consent.get",
+    "params": {
+      "clientFeatures": [
+        "option-group"
+      ],
+      "elicitationId": "el_1"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "cardPicks": {
+            "sections": [
+              {
+                "key": "calendars",
+                "kind": "calendar",
+                "label": "Calendars for River Example",
+                "max": 2,
+                "min": 1,
+                "options": [
+                  {
+                    "id": "orchard",
+                    "label": "Orchard shifts"
+                  },
+                  {
+                    "id": "volunteers",
+                    "label": "Volunteer calendar"
+                  }
+                ],
+                "providerModule": "calendar-kit",
+                "reads": "events.read"
+              },
+              {
+                "key": "chats",
+                "kind": "chat",
+                "label": "Chats for Sky Example",
+                "max": 1,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "garden-club",
+                    "label": "Garden Club"
+                  }
+                ]
+              }
+            ]
+          },
+          "createdAtMs": 1800000000000,
+          "dedupKey": "garden-planner",
+          "default": "decline",
+          "elicitationId": "el_1",
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "notify_only",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "approve",
+              "label": "Approve"
+            },
+            {
+              "effect": "decline",
+              "id": "decline",
+              "label": "Decline"
+            }
+          ],
+          "picksDigest": "garden-planner example v1",
+          "prompt": "Let Garden Planner use these calendars and chats?",
+          "requesterLabel": "reserved:entorhinal",
+          "requesterName": "Entorhinal",
+          "requirePresence": true,
+          "scope": {
+            "pack": "garden-planner"
+          },
+          "state": "pending",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "pack",
+            "label": "Garden Planner"
+          },
+          "title": "Install Garden Planner",
+          "urgency": "normal"
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "phone_approved": {
+    "method": "consent.answer",
+    "params": {
+      "choiceId": "approve",
+      "clientFeatures": [
+        "option-group"
+      ],
+      "elicitationId": "el_1",
+      "picksDigest": "garden-planner example v2",
+      "selections": {
+        "calendars": [
+          "volunteers",
+          "greenhouse"
+        ],
+        "chats": []
+      },
+      "userPresence": "verified"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "alreadyAnswered": false,
+          "elicitation": {
+            "answeredAtMs": 1800000000000,
+            "answeredChoiceId": "approve",
+            "answeredDevice": "0123456789abcdef0123456789abcdef",
+            "cardPicks": {
+              "sections": [
+                {
+                  "key": "calendars",
+                  "kind": "calendar",
+                  "label": "Calendars for River Example",
+                  "max": 2,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "greenhouse",
+                      "label": "Greenhouse shifts"
+                    },
+                    {
+                      "id": "volunteers",
+                      "label": "Volunteer calendar"
+                    }
+                  ],
+                  "providerModule": "calendar-kit",
+                  "reads": "events.read"
+                },
+                {
+                  "key": "chats",
+                  "kind": "chat",
+                  "label": "Chats for Sky Example",
+                  "max": 1,
+                  "min": 0,
+                  "options": [
+                    {
+                      "id": "garden-club",
+                      "label": "Garden Club"
+                    }
+                  ]
+                }
+              ]
+            },
+            "createdAtMs": 1800000000000,
+            "dedupKey": "garden-planner",
+            "default": "decline",
+            "elicitationId": "el_1",
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "approve",
+                "label": "Approve"
+              },
+              {
+                "effect": "decline",
+                "id": "decline",
+                "label": "Decline"
+              }
+            ],
+            "picksDigest": "garden-planner example v2",
+            "presence": "verified",
+            "prompt": "Let Garden Planner use these calendars and chats?",
+            "requesterLabel": "reserved:entorhinal",
+            "requesterName": "Entorhinal",
+            "requirePresence": true,
+            "scope": {
+              "pack": "garden-planner"
+            },
+            "selections": {
+              "calendars": [
+                "volunteers",
+                "greenhouse"
+              ],
+              "chats": []
+            },
+            "state": "answered",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "pack",
+              "label": "Garden Planner"
+            },
+            "title": "Install Garden Planner",
+            "urgency": "normal"
+          },
+          "ok": true
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "phone_pending": {
+    "method": "consent.list_pending",
+    "params": {
+      "clientFeatures": [
+        "option-group"
+      ]
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "records": [
+            {
+              "cardPicks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "orchard",
+                        "label": "Orchard shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "providerModule": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "createdAtMs": 1800000000000,
+              "dedupKey": "garden-planner",
+              "default": "decline",
+              "elicitationId": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "notify_only",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picksDigest": "garden-planner example v1",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requesterLabel": "reserved:entorhinal",
+              "requesterName": "Entorhinal",
+              "requirePresence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            }
+          ],
+          "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a:option-group"
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "refresh": {
+    "method": "consent.request",
+    "params": {
+      "card_picks": {
+        "sections": [
+          {
+            "key": "calendars",
+            "kind": "calendar",
+            "label": "Calendars for River Example",
+            "max": 2,
+            "min": 1,
+            "options": [
+              {
+                "id": "greenhouse",
+                "label": "Greenhouse shifts"
+              },
+              {
+                "id": "volunteers",
+                "label": "Volunteer calendar"
+              }
+            ],
+            "provider_module": "calendar-kit",
+            "reads": "events.read"
+          },
+          {
+            "key": "chats",
+            "kind": "chat",
+            "label": "Chats for Sky Example",
+            "max": 1,
+            "min": 0,
+            "options": [
+              {
+                "id": "garden-club",
+                "label": "Garden Club"
+              }
+            ]
+          }
+        ]
+      },
+      "dedup_key": "garden-planner",
+      "default": "decline",
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Approve"
+        },
+        {
+          "effect": "decline",
+          "id": "decline",
+          "label": "Decline"
+        }
+      ],
+      "picks_digest": "garden-planner example v2",
+      "prompt": "Let Garden Planner use these calendars and chats?",
+      "require_presence": true,
+      "scope": {
+        "pack": "garden-planner"
+      },
+      "target": {
+        "kind": "pack",
+        "label": "Garden Planner"
+      },
+      "title": "Install Garden Planner",
+      "urgency": "normal"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "elicitation_id": "el_1"
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "card_picks": {
+        "sections": [
+          {
+            "key": "calendars",
+            "kind": "calendar",
+            "label": "Calendars for River Example",
+            "max": 2,
+            "min": 1,
+            "options": [
+              {
+                "id": "orchard",
+                "label": "Orchard shifts"
+              },
+              {
+                "id": "volunteers",
+                "label": "Volunteer calendar"
+              }
+            ],
+            "provider_module": "calendar-kit",
+            "reads": "events.read"
+          },
+          {
+            "key": "chats",
+            "kind": "chat",
+            "label": "Chats for Sky Example",
+            "max": 1,
+            "min": 0,
+            "options": [
+              {
+                "id": "garden-club",
+                "label": "Garden Club"
+              }
+            ]
+          }
+        ]
+      },
+      "dedup_key": "garden-planner",
+      "default": "decline",
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Approve"
+        },
+        {
+          "effect": "decline",
+          "id": "decline",
+          "label": "Decline"
+        }
+      ],
+      "picks_digest": "garden-planner example v1",
+      "prompt": "Let Garden Planner use these calendars and chats?",
+      "require_presence": true,
+      "scope": {
+        "pack": "garden-planner"
+      },
+      "target": {
+        "kind": "pack",
+        "label": "Garden Planner"
+      },
+      "title": "Install Garden Planner",
+      "urgency": "normal"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "elicitation_id": "el_1"
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "request_refusals": {
+    "digest-missing": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "picks_digest must be a string of 1 to 128 printable ASCII characters"
+        },
+        "frame_type": "error"
+      }
+    },
+    "digest-type": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "é",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "picks_digest must be a string of 1 to 128 printable ASCII characters"
+        },
+        "frame_type": "error"
+      }
+    },
+    "digest-without-picks": {
+      "method": "consent.request",
+      "params": {
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "picks_digest requires card_picks"
+        },
+        "frame_type": "error"
+      }
+    },
+    "duplicate-option": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "orchard",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.options.id is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "duplicate-section": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "calendars",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.key is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "non-consent": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "flow_decision",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "require_presence requires consent kind"
+        },
+        "frame_type": "error"
+      }
+    },
+    "option-label": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard\nshifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.options.label is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "option-object": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "extra": 1,
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.options is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "options-array": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.options is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "picks-object": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [],
+          "unknown": true
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "presence-type": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": null,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "require_presence must be a boolean"
+        },
+        "frame_type": "error"
+      }
+    },
+    "provider-module": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "Calendar Kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.provider_module is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "reads": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": null
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.reads is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "section-kind": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "Calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.kind is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "section-label": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": " Calendars",
+              "max": 2,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.label is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "section-object": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "unknown": true
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "sections-array": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": []
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "selection-max": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 3,
+              "min": 1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.max is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "selection-min": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "calendars",
+              "kind": "calendar",
+              "label": "Calendars for River Example",
+              "max": 2,
+              "min": -1,
+              "options": [
+                {
+                  "id": "orchard",
+                  "label": "Orchard shifts"
+                },
+                {
+                  "id": "volunteers",
+                  "label": "Volunteer calendar"
+                }
+              ],
+              "provider_module": "calendar-kit",
+              "reads": "events.read"
+            },
+            {
+              "key": "chats",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_invalid_request",
+          "message": "card_picks.sections.min is invalid"
+        },
+        "frame_type": "error"
+      }
+    },
+    "too-many-sections": {
+      "method": "consent.request",
+      "params": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "chat-0",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-1",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-2",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-3",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-4",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-5",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-6",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-7",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-8",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-9",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-10",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-11",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-12",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-13",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-14",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-15",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            },
+            {
+              "key": "chat-16",
+              "kind": "chat",
+              "label": "Chats for Sky Example",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "garden-club",
+                  "label": "Garden Club"
+                }
+              ]
+            }
+          ]
+        },
+        "dedup_key": "garden-planner",
+        "default": "decline",
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Approve"
+          },
+          {
+            "effect": "decline",
+            "id": "decline",
+            "label": "Decline"
+          }
+        ],
+        "picks_digest": "garden-planner example v1",
+        "prompt": "Let Garden Planner use these calendars and chats?",
+        "require_presence": true,
+        "scope": {
+          "pack": "garden-planner"
+        },
+        "target": {
+          "kind": "pack",
+          "label": "Garden Planner"
+        },
+        "title": "Install Garden Planner",
+        "urgency": "normal"
+      },
+      "reply": {
+        "body": {
+          "code": "elicitation_card_picks_too_large",
+          "message": "card_picks exceeds the section, option or byte limit"
+        },
+        "frame_type": "error"
+      }
+    }
+  },
+  "requester_answers": {
+    "method": "consent.answers",
+    "params": {
+      "since": 0
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "cursor": 1,
+          "records": [
+            {
+              "answered_at_ms": 1800000000000,
+              "answered_choice_id": "approve",
+              "answered_device": "0123456789abcdef0123456789abcdef",
+              "card_picks": {
+                "sections": [
+                  {
+                    "key": "calendars",
+                    "kind": "calendar",
+                    "label": "Calendars for River Example",
+                    "max": 2,
+                    "min": 1,
+                    "options": [
+                      {
+                        "id": "greenhouse",
+                        "label": "Greenhouse shifts"
+                      },
+                      {
+                        "id": "volunteers",
+                        "label": "Volunteer calendar"
+                      }
+                    ],
+                    "provider_module": "calendar-kit",
+                    "reads": "events.read"
+                  },
+                  {
+                    "key": "chats",
+                    "kind": "chat",
+                    "label": "Chats for Sky Example",
+                    "max": 1,
+                    "min": 0,
+                    "options": [
+                      {
+                        "id": "garden-club",
+                        "label": "Garden Club"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "created_at_ms": 1800000000000,
+              "dedup_key": "garden-planner",
+              "default": "decline",
+              "elicitation_id": "el_1",
+              "facts": [],
+              "kind": "consent",
+              "late_execution": "notify_only",
+              "material_damage": true,
+              "on_expiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "approve",
+                  "label": "Approve"
+                },
+                {
+                  "effect": "decline",
+                  "id": "decline",
+                  "label": "Decline"
+                }
+              ],
+              "picks_digest": "garden-planner example v2",
+              "presence": "verified",
+              "prompt": "Let Garden Planner use these calendars and chats?",
+              "requester_label": "reserved:entorhinal",
+              "require_presence": true,
+              "scope": {
+                "pack": "garden-planner"
+              },
+              "selections": {
+                "calendars": [
+                  "volunteers",
+                  "greenhouse"
+                ],
+                "chats": []
+              },
+              "state": "answered",
+              "subject": {
+                "agent_id": "agent-alf",
+                "head_agent_id": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "pack",
+                "label": "Garden Planner"
+              },
+              "title": "Install Garden Planner",
+              "urgency": "normal"
+            }
+          ]
+        }
+      },
+      "frame_type": "response"
+    }
+  },
+  "requester_settled": {
+    "method": "consent.get",
+    "params": {
+      "elicitation_id": "el_1"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "answered_at_ms": 1800000000000,
+          "answered_choice_id": "approve",
+          "answered_device": "0123456789abcdef0123456789abcdef",
+          "card_picks": {
+            "sections": [
+              {
+                "key": "calendars",
+                "kind": "calendar",
+                "label": "Calendars for River Example",
+                "max": 2,
+                "min": 1,
+                "options": [
+                  {
+                    "id": "greenhouse",
+                    "label": "Greenhouse shifts"
+                  },
+                  {
+                    "id": "volunteers",
+                    "label": "Volunteer calendar"
+                  }
+                ],
+                "provider_module": "calendar-kit",
+                "reads": "events.read"
+              },
+              {
+                "key": "chats",
+                "kind": "chat",
+                "label": "Chats for Sky Example",
+                "max": 1,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "garden-club",
+                    "label": "Garden Club"
+                  }
+                ]
+              }
+            ]
+          },
+          "created_at_ms": 1800000000000,
+          "dedup_key": "garden-planner",
+          "default": "decline",
+          "elicitation_id": "el_1",
+          "facts": [],
+          "kind": "consent",
+          "late_execution": "notify_only",
+          "material_damage": true,
+          "on_expiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "approve",
+              "label": "Approve"
+            },
+            {
+              "effect": "decline",
+              "id": "decline",
+              "label": "Decline"
+            }
+          ],
+          "picks_digest": "garden-planner example v2",
+          "presence": "verified",
+          "prompt": "Let Garden Planner use these calendars and chats?",
+          "requester_label": "reserved:entorhinal",
+          "require_presence": true,
+          "scope": {
+            "pack": "garden-planner"
+          },
+          "selections": {
+            "calendars": [
+              "volunteers",
+              "greenhouse"
+            ],
+            "chats": []
+          },
+          "state": "answered",
+          "subject": {
+            "agent_id": "agent-alf",
+            "head_agent_id": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "pack",
+            "label": "Garden Planner"
+          },
+          "title": "Install Garden Planner",
+          "urgency": "normal"
+        }
+      },
+      "frame_type": "response"
+    }
+  }
+}

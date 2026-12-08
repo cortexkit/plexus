@@ -257,7 +257,13 @@ where
         let Some(scope) = scope else {
             return;
         };
-        if let Err(error) = cards.file(&self.store, &connection.principal, scope, &parked) {
+        if let Err(error) = cards.file(
+            &self.store,
+            &connection.principal,
+            scope,
+            &parked,
+            self.safety_settings.choices().require_card_presence,
+        ) {
             eprintln!(warn consent:
                 "consent card for request {request_id} was not filed ({}); it stays pending for the operator",
                 error.code()

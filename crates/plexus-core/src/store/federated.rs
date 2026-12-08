@@ -68,6 +68,144 @@ impl PlexusStore {
             .with_conn_fenced(|conn| matching_row_on_conn(conn, call, now))
     }
 
+    pub(crate) fn allows_federated_read_setting(
+        &self,
+        call: &crate::federated::matcher::Call<'_>,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        self.inner
+            .with_conn_fenced(|conn| self.federated_read_setting_on_conn(conn, call, now))
+    }
+
+    pub(super) fn federated_read_setting_on_conn(
+        &self,
+        conn: &Connection,
+        call: &crate::federated::matcher::Call<'_>,
+        now: i64,
+    ) -> rusqlite::Result<bool> {
+        let claim = crate::federated::canonicalize_claim(call.claim)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if call.scope != "read"
+            || !matches!(claim.claim_kind, "agent" | "worker")
+            || matching_row_on_conn(conn, call, now)?.is_some()
+        {
+            return Ok(false);
+        }
+        // A processed standing card without a matching row is evidence of a
+        // withdrawal, not an invitation to fall back to the setting.
+        let withdrawn: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM federated_card_records c
+             JOIN federated_processed_cards p USING(card_ref)
+             WHERE c.peer_fingerprint=?1 AND c.pairing_id=?2 AND c.peer_class=?3
+               AND c.owner_principal=?4 AND c.subject=?5 AND c.scope='read'
+               AND c.state IN ('committed','consumed') AND c.standing_choices_offered=1
+               AND (c.selector='all_claims' OR
+                    (c.claim_kind=?6 AND c.canonical_claim_identity=?7)))",
+            (
+                call.peer_fingerprint,
+                call.pairing_id,
+                call.peer_class,
+                call.owner_principal,
+                call.subject,
+                claim.claim_kind,
+                &claim.canonical_claim_identity,
+            ),
+            |row| row.get(0),
+        )?;
+        if withdrawn {
+            return Ok(false);
+        }
+
+        let unattributed_row: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM federated_rows r
+             WHERE r.peer_fingerprint=?1 AND r.pairing_id=?2 AND r.peer_class=?3
+               AND (r.selector='all_claims' OR
+                    (r.claim_kind=?4 AND r.canonical_claim_identity=?5))
+               AND NOT EXISTS (SELECT 1 FROM federated_card_records c
+                 JOIN federated_processed_cards p USING(card_ref)
+                 WHERE c.card_ref=r.card_ref AND c.state IN ('committed','consumed'))) ",
+            (
+                call.peer_fingerprint,
+                call.pairing_id,
+                call.peer_class,
+                claim.claim_kind,
+                &claim.canonical_claim_identity,
+            ),
+            |row| row.get(0),
+        )?;
+        if unattributed_row {
+            return Ok(false);
+        }
+
+        // Old deletion entries have no peer or claim key, so a deletion with
+        // no surviving standing card disables fallback rather than guessing its owner.
+        if let Some(path) = &self.grant_journal {
+            let mut knows_card = conn.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM federated_card_records c
+                 JOIN federated_processed_cards p USING(card_ref)
+                 WHERE c.card_ref=?1 AND c.state IN ('committed','consumed'))",
+            )?;
+            let mut unattributed_deletion = false;
+            federated_journal::scan(&path.with_file_name(federated_journal::NAME), |entry| {
+                if entry.row_id.is_some() && !unattributed_deletion {
+                    let mut attributed = false;
+                    for card_ref in entry.card_refs {
+                        if knows_card
+                            .query_row([card_ref], |row| row.get::<_, bool>(0))
+                            .map_err(|error| error.to_string())?
+                        {
+                            attributed = true;
+                            break;
+                        }
+                    }
+                    unattributed_deletion = !attributed;
+                }
+                Ok(())
+            })
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+            if unattributed_deletion {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn reserve_federated_read_setting(
+        &self,
+        call: &crate::federated::matcher::Call<'_>,
+        input: &FederatedReservationInput<'_>,
+        settings: &crate::safety_settings::SafetySettings,
+    ) -> Result<Option<String>, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            if !settings.choices().allow_remote_reads
+                || !self.federated_read_setting_on_conn(conn, call, input.now)?
+            {
+                return Ok(None);
+            }
+            let id = super::new_id("res");
+            let snapshot = serde_json::to_string(input.snapshot)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+            conn.execute(
+                "INSERT INTO reservations
+                 (reservation_id, principal, connection_id, action, snapshot_generations,
+                  approved_args_hash, schema_hash, expires_at, status, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'reserved', ?9)",
+                rusqlite::params![
+                    id,
+                    input.principal,
+                    input.connection_id,
+                    input.action,
+                    snapshot,
+                    input.args_hash,
+                    input.schema_hash,
+                    input.expires_at,
+                    input.now
+                ],
+            )?;
+            Ok(Some(id))
+        })
+    }
+
     /// Re-read standing authority under the writer fence after the caller's
     /// liveness check. A revoke that committed during describe must win.
     pub(crate) fn reserve_federated_invoke(

@@ -1029,6 +1029,7 @@ pub struct Reservation {
     pub federated_row_id: Option<String>,
     pub federated_card_ref: Option<String>,
     pub(crate) federated_search_use: bool,
+    pub(crate) federated_read_setting: Option<(String, String)>,
 }
 
 impl AuditRecord {
@@ -1553,6 +1554,7 @@ where
     /// Without one, only the operator can decide a held call, through the
     /// `requests` tool.
     consent_cards: Option<Arc<ConsentCards>>,
+    safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
     connector_home_guard: Option<Arc<dyn Fn() -> Option<Value> + Send + Sync>>,
     /// Confirms an authorized write's target is still current before it is
@@ -1601,6 +1603,7 @@ where
             seams: self.seams.clone(),
             scope_reader: self.scope_reader.clone(),
             consent_cards: self.consent_cards.clone(),
+            safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             connector_home_guard: self.connector_home_guard.clone(),
             freshness_check: self.freshness_check.clone(),
@@ -1626,6 +1629,7 @@ where
             seams: None,
             scope_reader: None,
             consent_cards: None,
+            safety_settings: Default::default(),
             consent_wait_hook: None,
             connector_home_guard: None,
             freshness_check: None,
@@ -1716,6 +1720,10 @@ where
 
     pub fn consent_card_client(&self) -> Option<&ConsentCards> {
         self.consent_cards.as_deref()
+    }
+
+    pub fn safety_settings(&self) -> &crate::safety_settings::SafetySettings {
+        &self.safety_settings
     }
 
     /// Attach executor capacity management around pending consent waits.
@@ -2102,11 +2110,28 @@ where
             if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
                 return outcome;
             }
+            let read_setting_call =
+                reservation
+                    .federated_read_setting
+                    .as_ref()
+                    .map(|(owner, subject)| {
+                        federated_invoke::federated_read_call(
+                            reservation
+                                .federated_caller
+                                .as_ref()
+                                .expect("federated read reservation has a caller"),
+                            owner,
+                            subject,
+                        )
+                    });
             match self.store.claim_reservation(
                 &reservation_record(reservation),
                 &reservation.request_id,
                 &*self.now_ms,
                 reservation.federated_search_use,
+                read_setting_call
+                    .as_ref()
+                    .map(|call| (call, &self.safety_settings)),
             ) {
                 Ok(claimed) => claimed,
                 Err(error) => {

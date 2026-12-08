@@ -20,6 +20,50 @@ fn ordinary_request() -> AuthorizationRequest {
 }
 
 #[test]
+fn safety_ask_first_writes_skips_only_local_ask_and_audits_skip() {
+    let engine = ordinary_test_engine();
+    let store = engine.store();
+    store
+        .set_policy("direct", "connection", "*", "ask_first", None)
+        .unwrap();
+    assert!(engine.authorize(ordinary_request()).is_err());
+    let pending = store.list_action_requests("direct").unwrap().len();
+    assert_eq!(pending, 1);
+    engine
+        .safety_settings()
+        .apply(crate::safety_settings::SafetyChoices {
+            allow_ask_first_writes: true,
+            ..Default::default()
+        });
+    let reservation = engine.authorize(ordinary_request()).unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::Sent
+    );
+    assert_eq!(store.list_action_requests("direct").unwrap().len(), pending);
+    assert!(store.list_audit("direct").unwrap().iter().any(|row| row
+        .reason_code
+        .contains("ask_skipped_by_approvals.ask_first_writes")));
+
+    store
+        .set_policy("direct", "connection", "*", "block", None)
+        .unwrap();
+    assert_eq!(
+        engine.authorize(ordinary_request()),
+        Err(Denial::Policy(PolicyDenial::Blocked))
+    );
+    store
+        .set_policy("direct", "connection", "*", "ask_first", None)
+        .unwrap();
+    install_system_manifest(store, "mock", "S3");
+    assert!(matches!(
+        engine.authorize(ordinary_request()),
+        Err(Denial::NeedsDecisionPlane(_))
+    ));
+    assert_eq!(engine.transport().requests().len(), 1);
+}
+
+#[test]
 fn label_grant_is_audited_and_a_label_change_stops_reserved_dispatch() {
     use crate::storage::labels::{LabelChange, LabelGrantSpec};
     let engine = ordinary_test_engine();
@@ -528,6 +572,7 @@ fn missing_connection_or_action_invalidates_claim_without_store_error() {
                 "attempt",
                 &crate::storage::now_ms,
                 false,
+                None,
             )
             .unwrap());
         assert_eq!(
@@ -590,6 +635,7 @@ fn claim_pins_policy_identity_not_only_generation() {
             "attempt",
             &crate::storage::now_ms,
             false,
+            None,
         )
         .unwrap());
     assert!(engine.transport().requests().is_empty());
@@ -628,7 +674,7 @@ fn claim_rechecks_module_and_agent_expiry() {
         assert!(
             !engine
                 .store()
-                .claim_reservation(&record, "attempt", &crate::storage::now_ms, false)
+                .claim_reservation(&record, "attempt", &crate::storage::now_ms, false, None)
                 .unwrap(),
             "agent={agent}"
         );
@@ -2181,6 +2227,7 @@ fn reservation_argument_mismatch_aborts_before_dispatch() {
         federated_row_id: None,
         federated_card_ref: None,
         federated_search_use: false,
+        federated_read_setting: None,
     };
 
     let outcome = engine.revalidate_and_dispatch(&reservation);
@@ -2573,6 +2620,7 @@ fn reservation_audit_rows_record_the_app_handle_only_for_facade_calls() {
         federated_row_id: None,
         federated_card_ref: None,
         federated_search_use: false,
+        federated_read_setting: None,
     };
     let expected = |app_handle_id: Option<&str>| AuditRecord {
         principal: "owner".to_string(),

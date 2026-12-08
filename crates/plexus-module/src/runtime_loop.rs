@@ -261,6 +261,7 @@ where
             BootSettings {
                 catalog_dir,
                 audit_window_ms,
+                safety,
             },
             pending_report,
         ) = match managed {
@@ -278,6 +279,12 @@ where
                 (startup_started, catalog_dir.clone()),
             )?
             .await?;
+            initialized
+                .state
+                .runtime
+                .engine
+                .safety_settings()
+                .apply(safety);
             startup::finish(
                 initialized,
                 &ready_writer,
@@ -289,14 +296,15 @@ where
         }
         .await;
         match initialized {
-            Ok(initialized) => Ok((
-                initialized,
-                Some(LiveSettings {
+            Ok(initialized) => {
+                let live = LiveSettings {
                     catalog_dir,
                     audit_retention: AuditRetention::new(audit_window_ms),
+                    safety: initialized.state.runtime.engine.safety_settings().clone(),
                     pending_report,
-                }),
-            )),
+                };
+                Ok((initialized, Some(live)))
+            }
             Err(error) => {
                 if let (Some(managed), Some(report)) = (managed, pending_report) {
                     managed.nack_startup(report).await;

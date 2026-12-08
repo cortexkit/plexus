@@ -356,6 +356,11 @@ impl PrefrontalRoutePeer for SubcPrefrontalRoutePeer {
 /// success as `{"result": value}` and a refusal as an error frame with an
 /// `elicitation_*` code, which is kept so the caller can log and branch on it.
 impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
+    fn supports_card_presence(&self) -> bool {
+        self.catalog_modules(std::time::Duration::from_secs(2))
+            .is_ok_and(|modules| cingulate_supports_card_presence(&modules))
+    }
+
     fn call_unscoped(
         &self,
         operation: &str,
@@ -381,6 +386,21 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
         );
         elicitation_result(self.call_value_scoped(operation, params, Some(selector), Some(timeout)))
     }
+}
+
+fn cingulate_supports_card_presence(modules: &Value) -> bool {
+    modules.as_array().into_iter().flatten().any(|entry| {
+        entry["module_id"] == "cingulate"
+            && entry["nonce_verified"] == true
+            && entry
+                .pointer("/capabilities/provides")
+                .and_then(Value::as_array)
+                .is_some_and(|provides| {
+                    provides
+                        .iter()
+                        .any(|value| value == "consent-card-picks/v1")
+                })
+    })
 }
 
 fn elicitation_result(

@@ -82,6 +82,10 @@ impl ElicitationCallError {
 /// Calls Cingulate either under a held call's daemon scope or as Plexus itself.
 /// A failed scoped call must never fall back to the unscoped route.
 pub trait ElicitationRoute: Send + Sync {
+    fn supports_card_presence(&self) -> bool {
+        false
+    }
+
     fn call_unscoped(
         &self,
         _operation: &str,
@@ -474,14 +478,16 @@ impl ConsentCards {
         principal: &str,
         scope: &CallScope,
         parked: &ParkedApproval<'_>,
+        require_presence: bool,
     ) -> Result<String, ElicitationCallError> {
-        let body = consent_request_body(parked);
+        let mut body = consent_request_body(parked);
         if contains_secret_input(&body) {
             return Err(ElicitationCallError::Refused {
                 code: "consent_card_secret_field".into(),
                 message: "the card body names a secret-looking field".into(),
             });
         }
+        self.add_card_presence(&mut body, require_presence);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -509,11 +515,13 @@ impl ConsentCards {
     pub(crate) fn file_federated(
         &self,
         scope: &CallScope,
-        body: Value,
+        mut body: Value,
+        require_presence: bool,
     ) -> Result<String, ElicitationCallError> {
         if contains_secret_input(&body) {
             return Err(ElicitationCallError::Transport);
         }
+        self.add_card_presence(&mut body, require_presence);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -522,6 +530,20 @@ impl ConsentCards {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .ok_or(ElicitationCallError::Transport)
+    }
+
+    fn add_card_presence(&self, body: &mut Value, require_presence: bool) {
+        if !require_presence || body["kind"] != "consent" {
+            return;
+        }
+        if self.route.supports_card_presence() {
+            body["require_presence"] = Value::Bool(true);
+        } else {
+            static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+            WARN_ONCE.call_once(|| {
+                crate::diag!(warn governance: "Cingulate did not advertise consent-card-picks/v1; filing approval cards without a presence check");
+            });
+        }
     }
 
     /// Reserve time to tell Cingulate the tool call is no longer waiting, so

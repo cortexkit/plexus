@@ -7,7 +7,12 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
     let schema = Schema::new(declaration.schema.clone()).unwrap();
     assert_eq!(
         schema.defaults(),
-        json!({"audit_retention_days": 30, "catalog_dir": "catalog"})
+        json!({
+            "audit_retention_days": 30,
+            "catalog_dir": "catalog",
+            "confirm": {"repeat_choices": true},
+            "approvals": {"ask_first_writes": "ask", "remote_reads": "ask", "card_check": "tap"}
+        })
     );
     assert_eq!(schema.normalized()["unevaluatedProperties"], false);
     // The desktop Settings page heads the page with the root title and labels
@@ -36,6 +41,38 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
             .as_str()
             .is_some_and(|s| !s.is_empty()));
     }
+    for (path, values) in [
+        ("/confirm/properties/repeat_choices", json!([false, true])),
+        (
+            "/approvals/properties/ask_first_writes",
+            json!(["allow", "ask"]),
+        ),
+        (
+            "/approvals/properties/remote_reads",
+            json!(["allow", "ask"]),
+        ),
+        (
+            "/approvals/properties/card_check",
+            json!(["tap", "tap_and_id"]),
+        ),
+    ] {
+        let property = declaration.schema["properties"].pointer(path).unwrap();
+        assert_eq!(property["x-ck-bound"], "raise_only", "{path}");
+        assert_eq!(property["x-ck-ordering"], values, "{path}");
+        assert_eq!(property["x-ck-apply"], "live", "{path}");
+    }
+    // PLEXUS_REGENERATE_SETTINGS_FIXTURE=1 cargo test --locked -p plexus-module --lib declaration_matches_schema_rules_and_wire_fixture
+    if std::env::var_os("PLEXUS_REGENERATE_SETTINGS_FIXTURE").is_some() {
+        let declaration = config_declaration(Path::new("/operator/config"), "plexus").unwrap();
+        let payload = serde_json::to_string(&declaration).unwrap();
+        std::fs::write(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/settings/config-declare.json"),
+            format!("{payload}\n"),
+        )
+        .unwrap();
+        return;
+    }
     let expected = include_str!("../../tests/fixtures/settings/config-declare.json");
     let user_file = config_home.join("cortexkit").join("plexus.jsonc");
     let user_file = serde_json::to_string(user_file.to_str().unwrap()).unwrap();
@@ -46,6 +83,29 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
         1,
     );
     assert_eq!(serde_json::to_string(&declaration).unwrap(), expected);
+}
+
+#[test]
+fn review_reports_each_safety_setting_as_live() {
+    let reply = review(
+        br#"{"confirm":{"repeat_choices":false},"approvals":{"ask_first_writes":"allow","remote_reads":"allow","card_check":"tap_and_id"}}"#,
+        None,
+    );
+    assert!(reply.refusals.is_empty(), "{:?}", reply.refusals);
+    for (path, expected) in [
+        ("/confirm/repeat_choices", json!(false)),
+        ("/approvals/ask_first_writes", json!("allow")),
+        ("/approvals/remote_reads", json!("allow")),
+        ("/approvals/card_check", json!("tap_and_id")),
+    ] {
+        let change = reply
+            .fields
+            .iter()
+            .find(|field| field.path == path)
+            .unwrap();
+        assert_eq!(change.apply, ApplyKind::Live, "{path}");
+        assert_eq!(change.new, RecordedValue::new(expected), "{path}");
+    }
 }
 
 #[test]
@@ -85,6 +145,14 @@ fn review_refuses_each_invalid_field_at_its_pointer() {
         (r#"{"audit_retention_days":7}"#, "/audit_retention_days"),
         (r#"{"audit_retention_days":"30"}"#, "/audit_retention_days"),
         (r#"{"catalog_dir":42}"#, "/catalog_dir"),
+        (
+            r#"{"confirm":{"repeat_choices":"false"}}"#,
+            "/confirm/repeat_choices",
+        ),
+        (
+            r#"{"approvals":{"card_check":"id"}}"#,
+            "/approvals/card_check",
+        ),
         (r#"{"unknown":true}"#, "/unknown"),
     ] {
         let reply = review(input.as_bytes(), None);
@@ -99,7 +167,11 @@ fn review_refuses_each_invalid_field_at_its_pointer() {
 fn review_preserves_old_values_and_reports_source_only_changes() {
     let before = ConfigView::new(
         3,
-        json!({"audit_retention_days":30,"catalog_dir":"old"}),
+        json!({
+            "audit_retention_days":30,"catalog_dir":"old",
+            "confirm":{"repeat_choices":true},
+            "approvals":{"ask_first_writes":"ask","remote_reads":"ask","card_check":"tap"}
+        }),
         [
             ("/audit_retention_days".into(), Layer::Default),
             ("/catalog_dir".into(), Layer::User),
@@ -131,6 +203,32 @@ fn review_preserves_old_values_and_reports_source_only_changes() {
         (catalog.old_source, catalog.new_source),
         (Layer::User, Layer::Default)
     );
+}
+
+#[test]
+fn applied_repeat_choice_setting_changes_live_confirmation_and_can_be_reset() {
+    let scratch = Scratch::database("managed-repeat-choice");
+    let store = Arc::new(crate::test_support::open_file_store(scratch.path()));
+    let state = ModuleState {
+        health: Arc::new(health::HealthState::new()),
+        runtime: runtime_for_test(store),
+    };
+    let live = LiveSettings {
+        catalog_dir: scratch.owned_directory().join("catalog"),
+        audit_retention: AuditRetention::new(30 * AUDIT_MILLIS_PER_DAY),
+        safety: state.runtime.engine.safety_settings().clone(),
+        pending_report: None,
+    };
+    assert!(operator_confirmation::should_prompt(&state, true));
+    for repeat in [false, true] {
+        live.apply(&ConfigView::new(
+            1,
+            json!({"catalog_dir":"catalog","audit_retention_days":30,"confirm":{"repeat_choices":repeat}}),
+            Default::default(), vec![], ConfigStatus::Pending,
+        ), Some(scratch.owned_directory())).unwrap();
+        assert_eq!(operator_confirmation::should_prompt(&state, true), repeat);
+        assert!(operator_confirmation::should_prompt(&state, false));
+    }
 }
 
 #[test]
@@ -174,6 +272,7 @@ fn applied_retention_reaches_the_running_schedulers_next_pass() {
         let live = LiveSettings {
             catalog_dir: module_data.join("catalog"),
             audit_retention: window,
+            safety: state.runtime.engine.safety_settings().clone(),
             pending_report: None,
         };
         live.apply(&delivered, Some(module_data)).unwrap();
