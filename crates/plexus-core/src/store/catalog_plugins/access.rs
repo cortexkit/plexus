@@ -18,11 +18,15 @@ pub struct PluginPairChange {
 }
 
 /// One installed plugin with the calling agent's access state, as reported
-/// by `plugin_access.list`. Entries sort by package name.
+/// by `plugin_access.list`. Entries sort by package name. The tag is the
+/// installed manifest's capability tag, the same tag `tool.catalog` matches
+/// for that plugin's tools; legacy installs without stored capability
+/// metadata carry no tag.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PluginAccessEntry {
     pub package: String,
     pub state: PluginAccessState,
+    pub tag: Option<String>,
 }
 
 pub(crate) struct CheckedRevoke {
@@ -689,6 +693,7 @@ impl PlexusStore {
                         state = PluginAccessState::None;
                     }
                     Ok(PluginAccessEntry {
+                        tag: install.capability_tag.clone(),
                         package: install.package,
                         state,
                     })

@@ -57,7 +57,7 @@ async fn sampled_phone_routes_expose_only_the_plugin_switch() {
             assert_eq!(discovery, refused);
             assert_eq!(
                 listed,
-                json!({"result":{"plugins":[{"package":PACKAGE,"state":"none"}]}})
+                json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
             );
             assert_eq!(
                 Call::on_wire(&state, &routes, request(GET, A))

@@ -101,8 +101,16 @@ fn state_reply(state: PluginAccessState) -> Value {
 }
 
 fn list_reply(entries: &[PluginAccessEntry]) -> Value {
+    // Members stay in package, state order with the capability tag last.
+    // A legacy install without stored capability metadata omits the tag.
     json!({"result":{"plugins":entries.iter().map(|entry| {
-        json!({"package":entry.package, "state":state_name(entry.state)})
+        let mut row = serde_json::Map::new();
+        row.insert("package".into(), json!(entry.package));
+        row.insert("state".into(), json!(state_name(entry.state)));
+        if let Some(tag) = &entry.tag {
+            row.insert("tag".into(), json!(tag));
+        }
+        Value::Object(row)
     }).collect::<Vec<_>>()}})
 }
 
@@ -1537,8 +1545,8 @@ pub(crate) mod tests {
         assert_eq!(
             granted,
             json!({"result":{"plugins":[
-                {"package":PACKAGE_TWO,"state":"none"},
-                {"package":PACKAGE,"state":"granted"},
+                {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1"},
+                {"package":PACKAGE,"state":"granted","tag":"plugin:notion/v1"},
             ]}})
         );
         for agent in [A, B, "not-in-fleet"] {
@@ -1557,8 +1565,8 @@ pub(crate) mod tests {
         assert_eq!(
             list(&state, &service, A).await,
             json!({"result":{"plugins":[
-                {"package":PACKAGE_TWO,"state":"none"},
-                {"package":PACKAGE,"state":"none"},
+                {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1"},
+                {"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"},
             ]}})
         );
         let refusal = Call::start(
@@ -1588,8 +1596,72 @@ pub(crate) mod tests {
         let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
         assert_eq!(
             list(&state, &service, A).await,
-            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none"}]}})
+            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
         );
+    }
+
+    #[tokio::test]
+    async fn list_rows_carry_the_catalog_capability_tag() {
+        use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
+
+        let store = Arc::new(test_support::open_memory_store("plugin-list-tags"));
+        install(&store, "v1", true);
+        install_drive(&store);
+        let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        state.runtime.plugin_tools.replace(&store);
+        let listed = list(&state, &service, A).await;
+        let plugins = listed["result"]["plugins"].as_array().unwrap();
+        assert_eq!(plugins.len(), 2);
+        let installs: std::collections::BTreeMap<_, _> = store
+            .catalog_plugin_installs()
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.package.clone(), row.capability_tag.clone()))
+            .collect();
+        let snapshot = state.runtime.plugin_tools.current();
+        for entry in plugins {
+            let package = entry["package"].as_str().unwrap();
+            let tag = entry
+                .get("tag")
+                .and_then(Value::as_str)
+                .expect("list row carries its capability tag");
+            assert_eq!(installs[package].as_deref(), Some(tag));
+            let arguments = serde_json::json!({"preset":"head","params":{"tools":[tag]}});
+            let reply = crate::tool_provider::reply_for_snapshot(
+                TOOL_CATALOG,
+                arguments.as_object().unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+            let tools = reply["tools"].as_array().unwrap();
+            assert!(!tools.is_empty(), "{package} has no catalog tools for {tag}");
+            for tool in tools {
+                assert!(
+                    tool["capabilities"].as_array().unwrap().iter().any(|cap| cap == tag),
+                    "{package} catalog tool without {tag}: {tool}"
+                );
+            }
+        }
+        // A legacy install without stored capability metadata omits the tag.
+        let legacy = Arc::new(test_support::open_memory_store("plugin-list-legacy-tag"));
+        install_one(
+            &legacy,
+            PACKAGE,
+            "ck__notion",
+            "Notion display",
+            TITLE,
+            "plugin:notion/v1",
+            "notion_search",
+            "v1",
+            false,
+        );
+        let (legacy_state, _, _) = module(legacy.clone(), FixtureFleet(Ok(fleet())));
+        let legacy_service = bind(&legacy_state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let legacy_listed = list(&legacy_state, &legacy_service, A).await;
+        let legacy_plugins = legacy_listed["result"]["plugins"].as_array().unwrap();
+        assert_eq!(legacy_plugins.len(), 1);
+        assert!(legacy_plugins[0].get("tag").is_none());
     }
 
     #[tokio::test]
