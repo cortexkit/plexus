@@ -466,6 +466,55 @@ async fn catalog_status_wakes_install_independently_of_catalog_install() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn catalog_status_counter_reset_wakes_but_same_generation_does_not() {
+    let (_scratch, state) = fixture();
+    let bus = InMemoryBus::new(InMemoryConfig::default());
+    let mut watch = bus.watch("").await.unwrap();
+    let task = tokio::spawn({
+        let state = state.clone();
+        async move {
+            consume_changes(
+                &mut watch,
+                &state,
+                &mut OwnershipWake::default(),
+                &mut AgentWake::default(),
+            )
+            .await
+        }
+    });
+    let wakes = &state.runtime.catalog_plugin_wakes.install;
+    let timeout = Duration::from_secs(1);
+    for (marker, duplicate) in [
+        (
+            json!({"generation": 8, "incarnation": "ignored"}),
+            json!({"generation": 8}),
+        ),
+        (
+            json!({"generation": 1}),
+            json!({"generation": 1, "incarnation": "also ignored"}),
+        ),
+    ] {
+        bus.put("catalog.status", marker.to_string().into_bytes())
+            .await
+            .unwrap();
+        tokio::time::timeout(timeout, wakes.notified())
+            .await
+            .unwrap_or_else(|_| panic!("changed status marker did not wake: {marker}"));
+        bus.put("catalog.status", duplicate.to_string().into_bytes())
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(timeout, wakes.notified())
+                .await
+                .is_err(),
+            "duplicate counter woke: {duplicate}"
+        );
+    }
+    task.abort();
+    let _ = task.await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn registry_snapshot_and_bursts_schedule_at_most_one_pass_per_ten_seconds() {
     let (_scratch, state) = fixture();
     let peer = Peer::new(Err(PrefrontalRouteError::Transport));

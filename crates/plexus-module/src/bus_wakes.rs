@@ -26,34 +26,43 @@ struct InstallMarker {
     incarnation: String,
 }
 
-/// Entorhinal republishes on reconnect. Remember each key separately so neither
-/// a reopened subscription nor a different marker with the same pair hides a change.
+#[derive(Deserialize)]
+struct StatusMarker {
+    generation: u64,
+}
+
+/// Entorhinal republishes on reconnect. Remember each key independently so an
+/// identical publication does not wake another read.
 #[derive(Default)]
-pub(crate) struct InstallMarkerWake(Mutex<[Option<InstallMarker>; 2]>);
+pub(crate) struct InstallMarkerWake {
+    install: Mutex<Option<InstallMarker>>,
+    status: Mutex<Option<u64>>,
+}
 
 impl InstallMarkerWake {
     fn observe(&self, entry: &RegisterEntry) -> bool {
-        let index = match entry.key.as_str() {
-            INSTALL_MARKER_KEY => 0,
-            STATUS_MARKER_KEY => 1,
-            _ => return false,
-        };
-        let Ok(current) = serde_json::from_slice::<InstallMarker>(&entry.value) else {
-            return false;
-        };
-        if current.incarnation.is_empty() {
-            return false;
+        match entry.key.as_str() {
+            INSTALL_MARKER_KEY => {
+                serde_json::from_slice::<InstallMarker>(&entry.value).is_ok_and(|marker| {
+                    !marker.incarnation.is_empty() && record_marker(&self.install, marker)
+                })
+            }
+            // This process-local counter can go down when Entorhinal restarts.
+            // Only equality suppresses a wake; the read itself has a separate generation.
+            STATUS_MARKER_KEY => serde_json::from_slice::<StatusMarker>(&entry.value)
+                .is_ok_and(|marker| record_marker(&self.status, marker.generation)),
+            _ => false,
         }
-        let mut last = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if last[index].as_ref() == Some(&current) {
-            return false;
-        }
-        last[index] = Some(current);
-        true
     }
+}
+
+fn record_marker<T: PartialEq>(last: &Mutex<Option<T>>, current: T) -> bool {
+    let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last.as_ref() == Some(&current) {
+        return false;
+    }
+    *last = Some(current);
+    true
 }
 
 fn wake_install(state: &ModuleState, entry: &RegisterEntry) {
