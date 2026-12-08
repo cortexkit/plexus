@@ -101,3 +101,22 @@ fn card_status_only_treats_card_not_found_as_a_missing_card() {
         }
     }
 }
+
+#[test]
+fn use_report_keeps_the_stale_refusal_from_either_wire_error_path() {
+    let vectors: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/catalog-use-v1/served.json"
+    ))
+    .unwrap();
+    let vector = vectors
+        .iter()
+        .find(|vector| vector["case"] == "stale-incarnation")
+        .unwrap();
+    let frame = CallError::Module(serde_json::from_value(vector["error"].clone()).unwrap());
+    let envelope = serde_json::to_vec(&json!({"error": vector["error"]})).unwrap();
+    for reply in [Err(frame), Ok(envelope)] {
+        let refusal = peer_reply(reply).unwrap_err();
+        assert_eq!(refusal.code, "use_stale");
+        assert_eq!(refusal.detail.as_ref(), Some(&vector["error"]["detail"]));
+    }
+}

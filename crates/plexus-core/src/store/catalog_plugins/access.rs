@@ -697,10 +697,62 @@ impl PlexusStore {
         })
     }
 
+    /// Granted pairs in (package, agent) order, excluding plugins with grant
+    /// recovery pending, just as the individual access reads do.
+    pub fn granted_catalog_plugin_pairs(&self) -> Result<BTreeSet<(String, String)>, StoreError> {
+        let pending = |package: &String| {
+            self.plugin_recovery
+                .is_pending(|packages| packages.values().any(|name| name == package))
+        };
+        self.inner.with_read(|conn| {
+            let packages = installs_on_conn(conn)?
+                .into_iter()
+                .map(|install| install.package)
+                .filter(|package| !pending(package))
+                .collect::<Vec<_>>();
+            let mut pairs = current_pairs(conn, &packages, now_ms())?;
+            pairs.retain(|(package, _)| !pending(package));
+            Ok(pairs)
+        })
+    }
+
+    /// Include revoked plugin grants so startup can clear reports that were
+    /// not sent before the process stopped.
+    pub fn catalog_plugin_grant_agents(&self) -> Result<BTreeSet<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(
+                "WITH plugin_grants AS (
+                     SELECT grant_id, connection_id, agent_id FROM grants
+                     WHERE principal=?1 AND grantee_principal=?2 AND authority_kind='invoke'
+                     UNION ALL
+                     SELECT grant_id, connection_id, agent_id FROM grant_revocations
+                     WHERE principal=?1 AND grantee_principal=?2 AND authority_kind='invoke'
+                 )
+                 SELECT DISTINCT agent_id FROM plugin_grants
+                 WHERE agent_id IS NOT NULL AND (
+                     connection_id IN (SELECT connection_id FROM catalog_plugin_installs)
+                     OR grant_id IN (SELECT grant_id FROM plugin_grant_sources)
+                 )",
+            )?;
+            let agents = query.query_map((OWNER, PREFRONTAL), |row| row.get(0))?;
+            agents.collect()
+        })
+    }
+
     /// Retry after a failed plugin write and before a subsequent apply or access
     /// change. Returns the pairs that lost access, once. Opening the store never
     /// reports them: only the process that saw the failure publishes them.
     pub fn recover_catalog_plugin_grants(&self) -> Result<Vec<PluginPairChange>, StoreError> {
+        Ok(self
+            .recover_pending_catalog_plugin_grants()?
+            .unwrap_or_default())
+    }
+
+    /// Like `recover_catalog_plugin_grants`, but distinguishes completed
+    /// recovery without a pair change from having no recovery work to do.
+    pub fn recover_pending_catalog_plugin_grants(
+        &self,
+    ) -> Result<Option<Vec<PluginPairChange>>, StoreError> {
         let _writer = self
             .plugin_recovery
             .writer
@@ -713,7 +765,7 @@ impl PlexusStore {
                 .lock()
                 .expect("plugin recovery lock");
             let Some(pending) = pending.as_ref() else {
-                return Ok(Vec::new());
+                return Ok(None);
             };
             (pending.packages.clone(), pending.granted_before.clone())
         };
@@ -729,14 +781,16 @@ impl PlexusStore {
             current_pairs(conn, packages.values(), now_ms())
         })?;
         self.plugin_recovery.clear();
-        Ok(before
-            .difference(&after)
-            .map(|(package, agent_id)| PluginPairChange {
-                package: package.clone(),
-                agent_id: agent_id.clone(),
-                state: PluginAccessState::None,
-            })
-            .collect())
+        Ok(Some(
+            before
+                .difference(&after)
+                .map(|(package, agent_id)| PluginPairChange {
+                    package: package.clone(),
+                    agent_id: agent_id.clone(),
+                    state: PluginAccessState::None,
+                })
+                .collect(),
+        ))
     }
 
     /// The caller has already confirmed this specific install with the operator.

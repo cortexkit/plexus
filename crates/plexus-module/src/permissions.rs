@@ -109,8 +109,12 @@ pub(super) fn run(
         Ok(None) => return invalid("id", "string_required"),
         Err(refusal) => return refusal,
     };
-    match core_permissions::revoke_with_plugin_changes(state.store(), caller, id, now, |changes| {
-        plugin_access::publish_changes(state, &changes);
+    match core_permissions::revoke_with_plugin_changes(state.store(), caller, id, now, |changes, recovery| {
+        if recovery {
+            plugin_access::publish_recovery(state, &changes);
+        } else {
+            plugin_access::publish_changes(state, &changes);
+        }
     }) {
         Ok(RevokeOutcome::Revoked(grants)) => {
             eprintln!(info governance: "permissions.revoke by {caller}: row {id} revoked {} grant(s)", grants.len());

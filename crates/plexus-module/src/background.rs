@@ -148,6 +148,9 @@ pub(super) fn spawn_background_tasks(
     let (plugin_shutdown, plugin_stop) = mpsc::channel::<()>(1);
     let plugin_task = catalog_consumer::activation::spawn(Arc::clone(&state), plugin_stop);
 
+    let (plugin_uses_shutdown, plugin_uses_stop) = mpsc::channel::<()>(1);
+    let plugin_uses_task = catalog_consumer::uses::spawn(Arc::clone(&state), plugin_uses_stop);
+
     let (manifest_shutdown, manifest_stop) = mpsc::channel::<()>(1);
     let manifest_task = manifest_binding::spawn(Arc::clone(&state), manifest_stop);
 
@@ -166,6 +169,7 @@ pub(super) fn spawn_background_tasks(
             relay_shutdown,
             search_shutdown,
             plugin_shutdown,
+            plugin_uses_shutdown,
             manifest_shutdown,
             policy_shutdown,
             bot_package_shutdown,
@@ -178,6 +182,7 @@ pub(super) fn spawn_background_tasks(
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
             ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
             ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),
+            ("plugin use reports", plugin_uses_task, TASK_SHUTDOWN_GRACE),
             ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),

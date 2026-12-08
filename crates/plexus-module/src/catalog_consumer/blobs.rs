@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{future::Future, path::Path, time::Duration};
 use subc_client_rs::{CallError, CallOptions, SubcConsumer};
-use subc_protocol::{BindIdentity, RouteTarget};
+use subc_protocol::{BindIdentity, ErrorBody, RouteTarget};
 use tokio::sync::OnceCell;
 
 const READ_BLOB: &str = "catalog.read_blob";
@@ -45,10 +45,7 @@ impl<'a> Entorhinal<'a> {
             consumer: OnceCell::new(),
         }
     }
-}
-
-impl CatalogPeer for Entorhinal<'_> {
-    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+    async fn exchange(&self, method: &'static str, params: Value) -> Result<Vec<u8>, CallError> {
         let consumer = self
             .consumer
             .get_or_try_init(|| async {
@@ -58,13 +55,19 @@ impl CatalogPeer for Entorhinal<'_> {
                     .map_err(|_| unavailable())?
                     .map_err(|_| unavailable())
             })
-            .await?;
-        let reply = consumer
+            .await
+            .map_err(|_| {
+                CallError::Module(peer_error(
+                    "catalog_read_failed",
+                    "Entorhinal route unavailable",
+                ))
+            })?;
+        consumer
             .call(
                 RouteTarget::ManagementSurface {
                     module_id: "entorhinal".into(),
                 },
-                BindIdentity::new("plexus", "module"),
+                BindIdentity::new(crate::DEFAULT_MODULE_ID, "module"),
                 catalog_request(method, params),
                 CallOptions {
                     timeout: PEER_BOUND,
@@ -72,8 +75,21 @@ impl CatalogPeer for Entorhinal<'_> {
                     ..Default::default()
                 },
             )
-            .await;
-        catalog_reply(method, reply)
+            .await
+    }
+
+    pub(super) async fn call_with_refusal(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Value, ErrorBody> {
+        peer_reply(self.exchange(method, params).await)
+    }
+}
+
+impl CatalogPeer for Entorhinal<'_> {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        catalog_reply(method, self.exchange(method, params).await)
     }
 }
 
@@ -82,12 +98,33 @@ fn catalog_request(method: &'static str, params: Value) -> Vec<u8> {
 }
 
 fn catalog_reply(method: &str, reply: Result<Vec<u8>, CallError>) -> Result<Value, Refusal> {
+    peer_reply(reply).map_err(|error| match error.code.as_str() {
+        "catalog_read_failed" => unavailable(),
+        "catalog_reply_malformed" => malformed(),
+        code => operation_refusal(method, code),
+    })
+}
+
+fn peer_reply(reply: Result<Vec<u8>, CallError>) -> Result<Value, ErrorBody> {
     let reply = reply.map_err(|error| match error {
-        CallError::Module(body) => operation_refusal(method, &body.code),
-        _ => unavailable(),
+        CallError::Module(body) => body,
+        _ => peer_error("catalog_read_failed", "Entorhinal route unavailable"),
     })?;
-    let reply = serde_json::from_slice(&reply).map_err(|_| malformed())?;
-    crate::connector_home::role_reply(reply).map_err(|error| operation_refusal(method, &error.code))
+    let reply = serde_json::from_slice(&reply).map_err(|_| {
+        peer_error(
+            "catalog_reply_malformed",
+            "Entorhinal returned malformed JSON",
+        )
+    })?;
+    crate::connector_home::role_reply(reply)
+}
+
+fn peer_error(code: &str, message: &str) -> ErrorBody {
+    ErrorBody {
+        code: code.into(),
+        message: message.into(),
+        detail: None,
+    }
 }
 
 fn unavailable() -> Refusal {

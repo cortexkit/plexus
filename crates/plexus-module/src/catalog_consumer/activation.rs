@@ -23,7 +23,7 @@ use std::{
 };
 use tokio::sync::{mpsc, Notify};
 
-const INSTALL_GENERATION: &str = "catalog.install_generation";
+pub(super) const INSTALL_GENERATION: &str = "catalog.install_generation";
 const ACK_ACTIVATION: &str = "catalog.ack_activation";
 const BACKSTOP: Duration = Duration::from_secs(3_600);
 
@@ -33,16 +33,29 @@ pub(crate) struct Wakes {
     pub(crate) vault: Notify,
     pub(crate) install_marker: crate::bus_wakes::InstallMarkerWake,
     pub(crate) access_sink: OnceLock<Arc<dyn PluginAccessSink>>,
+    pub(crate) uses: super::uses::Wakes,
     pub(crate) tools_changed: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub(crate) trait PluginAccessSink: Send + Sync {
     fn changed(&self, changes: &[PluginPairChange]);
+
+    fn recovered(&self) {}
 }
 
 impl<F: Fn(&[PluginPairChange]) + Send + Sync> PluginAccessSink for F {
     fn changed(&self, changes: &[PluginPairChange]) {
         self(changes);
+    }
+}
+
+impl PluginAccessSink for ModuleState {
+    fn changed(&self, changes: &[PluginPairChange]) {
+        crate::plugin_access::publish_changes(self, changes);
+    }
+
+    fn recovered(&self) {
+        self.runtime.catalog_plugin_wakes.uses.recovered();
     }
 }
 
@@ -192,9 +205,12 @@ fn publish(events: &impl PluginAccessSink, changes: &[PluginPairChange]) {
 }
 
 fn recover(store: &PlexusStore, events: &impl PluginAccessSink) -> Result<(), Refusal> {
-    let changes =
-        blocking_section(|| store.recover_catalog_plugin_grants()).map_err(store_failure)?;
-    publish(events, &changes);
+    if let Some(changes) =
+        blocking_section(|| store.recover_pending_catalog_plugin_grants()).map_err(store_failure)?
+    {
+        publish(events, &changes);
+        events.recovered();
+    }
     Ok(())
 }
 
@@ -350,12 +366,7 @@ pub(crate) fn spawn(
                         state.store(),
                         &peer,
                         |ids, refresh| blocking_section(|| refresh_tools(&state, ids, refresh)),
-                        &|changes: &[PluginPairChange]| {
-                            if let Some(sink) = state.runtime.catalog_plugin_wakes.access_sink.get()
-                            {
-                                sink.changed(changes);
-                            }
-                        },
+                        &*state,
                     )
                     .await;
                 let error = result.err().map(|error| (error.code, error.detail));

@@ -168,8 +168,9 @@ fn not_installed() -> Value {
 }
 
 pub(super) fn recover(state: &ModuleState) -> Result<(), cortexkit_store::StoreError> {
-    let changes = state.store().recover_catalog_plugin_grants()?;
-    publish_changes(state, &changes);
+    if let Some(changes) = state.store().recover_pending_catalog_plugin_grants()? {
+        publish_recovery(state, &changes);
+    }
     Ok(())
 }
 
@@ -324,10 +325,16 @@ fn confirmation_summary(name: &str, agent_id: &str, title: &str) -> String {
 
 pub(super) fn publish_changes(state: &ModuleState, changes: &[PluginPairChange]) {
     if !changes.is_empty() {
+        state.runtime.catalog_plugin_wakes.uses.changed(changes);
         if let Some(sink) = state.runtime.catalog_plugin_wakes.access_sink.get() {
             sink.changed(changes);
         }
     }
+}
+
+pub(super) fn publish_recovery(state: &ModuleState, changes: &[PluginPairChange]) {
+    publish_changes(state, changes);
+    state.runtime.catalog_plugin_wakes.uses.recovered();
 }
 
 fn event_body(change: &PluginPairChange) -> Value {
@@ -360,6 +367,8 @@ pub(super) fn bus_sink(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod use_reports;
+
     use super::*;
     use plexus_core::storage::catalog_plugins::{
         PluginCapability, PluginPackageAccess, ReviewedPlugin,

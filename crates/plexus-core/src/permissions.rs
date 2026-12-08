@@ -644,17 +644,18 @@ pub fn revoke(
     id: &str,
     now: i64,
 ) -> Result<RevokeOutcome, StoreError> {
-    revoke_with_plugin_changes(store, caller, id, now, |_| {})
+    revoke_with_plugin_changes(store, caller, id, now, |_, _| {})
 }
 
 /// Revoke a permissions row and hand committed plugin pair changes to the
 /// caller, including losses replayed from the journal after a failed revoke.
+/// The callback's second argument distinguishes journal recovery from a revoke.
 pub fn revoke_with_plugin_changes(
     store: &PlexusStore,
     caller: &str,
     id: &str,
     now: i64,
-    mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>),
+    mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
     if id.starts_with("plxf_") {
         return Ok(if store.delete_federated_row(id)? {
@@ -666,9 +667,8 @@ pub fn revoke_with_plugin_changes(
     if !id.starts_with("plx_") {
         return Ok(RevokeOutcome::NotFound);
     }
-    let recovered = store.recover_catalog_plugin_grants()?;
-    if !recovered.is_empty() {
-        on_plugin_changes(recovered);
+    if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
+        on_plugin_changes(recovered, true);
     }
     let Some(row) = list(store, None, now)?
         .into_iter()
@@ -729,7 +729,7 @@ fn revoke_plugin_row(
     store: &PlexusStore,
     caller: &str,
     row: &PluginAccessRow,
-    on_plugin_changes: &mut impl FnMut(Vec<PluginPairChange>),
+    on_plugin_changes: &mut impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
     let result = match store.revoke_catalog_plugin_access_checked(
         &row.agent_id,
@@ -740,9 +740,9 @@ fn revoke_plugin_row(
         Ok(Some(result)) => result,
         Ok(None) => return Ok(RevokeOutcome::NotFound),
         Err(error) => {
-            match store.recover_catalog_plugin_grants() {
-                Ok(changes) if !changes.is_empty() => on_plugin_changes(changes),
-                Ok(_) => (),
+            match store.recover_pending_catalog_plugin_grants() {
+                Ok(Some(changes)) => on_plugin_changes(changes, true),
+                Ok(None) => (),
                 Err(recovery) => {
                     crate::diag!(error governance: "plugin grant recovery after permissions.revoke failed: {recovery}");
                 }
@@ -751,7 +751,7 @@ fn revoke_plugin_row(
         }
     };
     if !result.pair_changes.is_empty() {
-        on_plugin_changes(result.pair_changes);
+        on_plugin_changes(result.pair_changes, false);
     }
     let revoked: Vec<_> = result
         .revoked_grants
@@ -1175,7 +1175,7 @@ mod plugin_tests {
         let b_row = listed[1]["id"].as_str().unwrap();
         let mut published = Vec::new();
         let mut revoke = |id| {
-            revoke_with_plugin_changes(&store, OPERATOR, id, now_ms(), |changes| {
+            revoke_with_plugin_changes(&store, OPERATOR, id, now_ms(), |changes, _| {
                 published.extend(changes);
             })
             .unwrap()
@@ -1239,7 +1239,7 @@ mod plugin_tests {
         install(&store, "ck__replacement", "second", &["A"]);
         let journal_before = journal(&path);
         assert_eq!(
-            revoke_plugin_row(&store, OPERATOR, &row, &mut |_| panic!(
+            revoke_plugin_row(&store, OPERATOR, &row, &mut |_, _| panic!(
                 "stale row published a change"
             ))
             .unwrap(),
@@ -1268,7 +1268,7 @@ mod plugin_tests {
                 BEGIN INSERT INTO test_child VALUES (7); END;",
         ));
         let mut published = Vec::new();
-        let result = revoke_with_plugin_changes(&store, OPERATOR, A_ROW, now_ms(), |changes| {
+        let result = revoke_with_plugin_changes(&store, OPERATOR, A_ROW, now_ms(), |changes, _| {
             assert!(!store.catalog_plugin_awaiting_recovery(CONNECTION));
             assert!(list_wire(&store, None, now_ms()).is_empty());
             published.extend(changes);

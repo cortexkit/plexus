@@ -5,6 +5,7 @@ mod blobs;
 mod body;
 mod claims;
 mod picks;
+pub(super) mod uses;
 pub(super) use picks::{EntorhinalFleet, Fleet};
 
 use crate::{
