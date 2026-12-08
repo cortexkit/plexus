@@ -157,6 +157,13 @@ fn admits_plugin_call(mode: &CallMode, scope: Option<&CallScope>, federated: boo
         })
 }
 
+fn revoked_plugin_reply() -> Value {
+    let mut reply = denial_response(&plexus_core::Denial::PluginToolUnavailable);
+    reply["error"]["message"] =
+        json!("the installed plugin version was revoked or is awaiting revocation status");
+    reply
+}
+
 fn facade_tool_reply_inner(
     frame: &Frame,
     object: &serde_json::Map<String, Value>,
@@ -279,6 +286,9 @@ fn facade_tool_reply_inner(
         }
     };
     let plugins = state.runtime.plugin_tools.current();
+    if plugins.revoked_tool(name) {
+        return Ok(revoked_plugin_reply());
+    }
     let plugin_tool = plugins.tool(name);
     if plugin_tool.is_none()
         && !matches!(
@@ -362,6 +372,15 @@ fn facade_tool_reply_inner(
         ));
     }
     let op = arguments.get("op").and_then(Value::as_str);
+    if name == manifest::INVOKE_TOOL
+        && op == Some("call")
+        && arguments
+            .get("connection")
+            .and_then(Value::as_str)
+            .is_some_and(|connection| plugins.revoked_connection(connection))
+    {
+        return Ok(revoked_plugin_reply());
+    }
     if !admits_plugin_call(&mode, route_scope.as_ref(), federated_caller.is_some()) {
         let is_plugin = if plugin_tool.is_some() {
             true
@@ -961,9 +980,20 @@ fn facade_tool_reply_inner(
                     home.refusal()
                         .or_else(|| guard_budget.expired().then(request_expired_reply))
                 }));
-            blocking_section(|| match engine.invoke_held(request, held_deadline) {
-                Ok(outcome) => dispatch_response(outcome),
-                Err(denial) => denial_response(&denial),
+            blocking_section(|| {
+                match state
+                    .runtime
+                    .plugin_tools
+                    .connection_is_revoked(state.store(), connection_id)
+                {
+                    Ok(true) => return revoked_plugin_reply(),
+                    Ok(false) => {}
+                    Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
+                }
+                match engine.invoke_held(request, held_deadline) {
+                    Ok(outcome) => dispatch_response(outcome),
+                    Err(denial) => denial_response(&denial),
+                }
             })
         }
         (manifest::INVOKE_TOOL, _) => {
@@ -1101,7 +1131,7 @@ impl FacadeArguments<'_> {
 }
 
 #[cfg(test)]
-mod plugin_tests {
+pub(crate) mod plugin_tests {
     use super::*;
     use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
     use plexus_core::storage::catalog_plugins::{
@@ -1209,7 +1239,7 @@ mod plugin_tests {
         })
     }
 
-    fn mock_module() -> (Arc<ModuleState>, Arc<MockTransport>) {
+    pub(crate) fn mock_module() -> (Arc<ModuleState>, Arc<MockTransport>) {
         let store = Arc::new(test_support::open_memory_store("plugin-tools"));
         let transport = Arc::new(MockTransport::default());
         let runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
@@ -1220,7 +1250,7 @@ mod plugin_tests {
         (module(runtime), transport)
     }
 
-    fn routes(
+    pub(crate) fn routes(
         mode: CallMode,
         kind: &str,
         agent: Option<&str>,
@@ -1269,7 +1299,7 @@ mod plugin_tests {
         routes
     }
 
-    fn call(
+    pub(crate) fn call(
         state: &Arc<ModuleState>,
         routes: &Arc<RouteBindings>,
         name: &str,

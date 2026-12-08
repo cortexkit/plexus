@@ -199,22 +199,52 @@ fn generation(tools: &[CatalogTool]) -> String {
     plexus_core::jcs_sha256(&definitions).expect("facade definitions are JCS-compatible")
 }
 
-pub(super) struct PluginTools(RwLock<Arc<PluginSnapshot>>);
+pub(crate) type RevokedPlugins = BTreeSet<(String, String)>;
+
+pub(super) struct PluginTools(RwLock<PluginToolState>);
+
+struct PluginToolState {
+    revoked: RevokedPlugins,
+    snapshot: Arc<PluginSnapshot>,
+}
 
 impl PluginTools {
     pub(super) fn new(store: &PlexusStore) -> Self {
-        Self(RwLock::new(Arc::new(PluginSnapshot::load_or_disable(
-            store,
-        ))))
+        let revoked = RevokedPlugins::new();
+        let snapshot = Arc::new(PluginSnapshot::load_or_disable(store, &revoked));
+        Self(RwLock::new(PluginToolState { revoked, snapshot }))
     }
 
     pub(super) fn replace(&self, store: &PlexusStore) {
-        let next = PluginSnapshot::load_or_disable(store);
-        *self.0.write().expect("plugin snapshot lock") = Arc::new(next);
+        let mut state = self.0.write().expect("plugin snapshot lock");
+        state.snapshot = Arc::new(PluginSnapshot::load_or_disable(store, &state.revoked));
+    }
+
+    pub(super) fn set_revoked(&self, store: &PlexusStore, revoked: &RevokedPlugins) {
+        let mut state = self.0.write().expect("plugin snapshot lock");
+        state.snapshot = Arc::new(PluginSnapshot::load_or_disable(store, revoked));
+        state.revoked.clone_from(revoked);
     }
 
     pub(super) fn current(&self) -> Arc<PluginSnapshot> {
-        Arc::clone(&self.0.read().expect("plugin snapshot lock"))
+        Arc::clone(&self.0.read().expect("plugin snapshot lock").snapshot)
+    }
+
+    pub(super) fn connection_is_revoked(
+        &self,
+        store: &PlexusStore,
+        connection: &str,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        let state = self.0.read().expect("plugin snapshot lock");
+        if !state.snapshot.unavailable || state.revoked.is_empty() {
+            return Ok(state.snapshot.revoked_connection(connection));
+        }
+        // Loading a bad tool definition must not let a raw invoke bypass the
+        // fence just because building the advertisement failed.
+        Ok(store.catalog_plugin_installs()?.into_iter().any(|install| {
+            install.connection_id == connection
+                && state.revoked.contains(&(install.package, install.version))
+        }))
     }
 }
 
@@ -224,6 +254,8 @@ pub(super) struct PluginSnapshot {
     guides: BTreeMap<String, String>,
     retired: BTreeSet<String>,
     connections: BTreeSet<String>,
+    revoked_tools: BTreeSet<String>,
+    revoked_connections: BTreeSet<String>,
     generation: Option<String>,
     unavailable: bool,
 }
@@ -235,8 +267,8 @@ pub(super) struct PluginTool {
 }
 
 impl PluginSnapshot {
-    fn load_or_disable(store: &PlexusStore) -> Self {
-        Self::load(store).unwrap_or_else(|error| {
+    fn load_or_disable(store: &PlexusStore, revoked: &RevokedPlugins) -> Self {
+        Self::load(store, revoked).unwrap_or_else(|error| {
             plexus_core::diag!(warn catalog: "could not refresh the plugin tool snapshot: {error}");
             // Routing from a superseded snapshot could target an install that
             // no longer owns the connection.
@@ -247,7 +279,10 @@ impl PluginSnapshot {
         })
     }
 
-    fn load(store: &PlexusStore) -> Result<Self, cortexkit_store::StoreError> {
+    fn load(
+        store: &PlexusStore,
+        revoked: &RevokedPlugins,
+    ) -> Result<Self, cortexkit_store::StoreError> {
         let mut snapshot = Self {
             retired: store
                 .catalog_plugin_retired_tool_names()?
@@ -257,11 +292,19 @@ impl PluginSnapshot {
         };
         for install in store.catalog_plugin_installs()? {
             snapshot.connections.insert(install.connection_id.clone());
+            let is_revoked = revoked.contains(&(install.package.clone(), install.version.clone()));
+            if is_revoked {
+                snapshot
+                    .revoked_connections
+                    .insert(install.connection_id.clone());
+            }
             // A legacy install is still a plugin connection, but cannot
             // advertise tools until catalog review has backfilled its guide.
             if let (Some(tag), Some(guide)) = (&install.capability_tag, &install.capability_guide) {
-                snapshot.add_install(store, &install, tag)?;
-                snapshot.guides.insert(tag.clone(), guide.clone());
+                snapshot.add_install(store, &install, tag, is_revoked)?;
+                if !is_revoked {
+                    snapshot.guides.insert(tag.clone(), guide.clone());
+                }
             }
         }
         if !snapshot.connections.is_empty() {
@@ -288,6 +331,7 @@ impl PluginSnapshot {
         store: &PlexusStore,
         install: &Install,
         tag: &str,
+        revoked: bool,
     ) -> Result<(), cortexkit_store::StoreError> {
         let invalid = || {
             cortexkit_store::StoreError::Backend(format!(
@@ -308,6 +352,11 @@ impl PluginSnapshot {
             .iter()
             .filter(|action| !action.facade_only)
         {
+            let name = format!("{prefix}_{}", action.name);
+            if revoked {
+                self.revoked_tools.insert(name);
+                continue;
+            }
             let schema = match manifest.transport.kind {
                 TransportKind::McpRemote => action.input_schema.as_ref(),
                 TransportKind::RestApi => action.http.as_ref().map(|http| &http.args_schema),
@@ -315,7 +364,6 @@ impl PluginSnapshot {
             }
             .ok_or_else(invalid)?;
             let digest = schema_digest(schema).map_err(|_| invalid())?;
-            let name = format!("{prefix}_{}", action.name);
             let mut definition = CatalogTool::new(&name, digest, 1, schema.clone())
                 .with_capabilities(vec![tag.to_owned()])
                 .with_modes(vec![CallMode::Classic]);
@@ -357,6 +405,14 @@ impl PluginSnapshot {
 
     pub(super) fn has_connection(&self, connection: &str) -> bool {
         self.connections.contains(connection)
+    }
+
+    pub(super) fn revoked_tool(&self, name: &str) -> bool {
+        self.revoked_tools.contains(name)
+    }
+
+    pub(super) fn revoked_connection(&self, connection: &str) -> bool {
+        self.revoked_connections.contains(connection)
     }
 }
 

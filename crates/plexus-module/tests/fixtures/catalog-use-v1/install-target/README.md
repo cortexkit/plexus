@@ -37,3 +37,19 @@ returns `platform_unsupported` before it contacts the consumer or offers a revie
 Run the `catalog_install_target_ability_platform_unsupported_served_vector` test
 to compare the capture with the handler. To regenerate it, set
 `ENTO_WRITE_SERVED_VECTORS=1` for that test and update `SHA256SUMS`.
+
+`status.json` captures `catalog.install_generation` and `catalog.ack_activation`
+for an install selection whose pinned package is later withdrawn and revoked.
+`ready` shows the offered generation, `ack_success` activates it, and
+`active_available` shows the active generation with no `pinned_status`.
+After a `withdrawn` status the active generation stays `active` and names the
+package in per-entry `pinned_status` with `state` `withdrawn`. After a `revoked`
+status the active generation becomes `degraded` with `error.code`
+`pinned_revoked` and `pinned_status` `revoked`, the ready replacement stays
+blocked, and acknowledging it is refused with `activation_blocked`
+(`ack_blocked`). A status change advances the `catalog.status` key in the
+account-local `entorhinal.changes` KV bucket (see `bus_changes.rs`); re-read
+`catalog.install_generation` when that marker changes. Run the
+`catalog_install_generation_status_and_blob_samples` test to compare the
+capture with the handler. To regenerate it, set `ENTO_WRITE_SERVED_VECTORS=1`
+for that test and update `SHA256SUMS`.

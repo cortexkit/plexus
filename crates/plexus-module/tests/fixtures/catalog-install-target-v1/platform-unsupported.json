@@ -1,0 +1,3 @@
+[
+  {"case":"ability-platform-unsupported","error":{"code":"platform_unsupported","detail":{"field":"body.ability.platforms","platform":"linux"},"message":"this ability does not support the computer's platform"},"outcome":"error","principal":{"kind":"direct"},"request_bytes":"{\"method\":\"catalog.install_target_set\",\"params\":{\"add\":[{\"name\":\"@example/ability-calendar-read\",\"version\":\"1.0.0\"}],\"remove\":[],\"request_key\":\"unsupported-platform\"}}"}
+]

@@ -1,0 +1,3 @@
+[
+  {"case":"waiting-after-removal","outcome":"response","principal":{"kind":"reserved","module_id":"prefrontal"},"reply_bytes":"{\"result\":{\"active\":null,\"generation\":10,\"locked\":[{\"incarnation\":\"42424242424242424242424242424242\",\"name\":\"@example/waiting-plugin\"}],\"pending_error\":{\"code\":\"publisher_trust_required\"},\"ready\":[]}}","request_bytes":"{\"method\":\"catalog.install_generation\",\"params\":{}}"}
+]
