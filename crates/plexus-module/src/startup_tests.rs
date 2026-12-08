@@ -46,7 +46,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
         // The plugin access feature adds four management operations and an
         // inline change event with agent and package filter headers.
-        "0e8b076b272f67ed7216599c5b147ffd97b61fd13d0a543d8f3a4423443f6707",
+        "f555c281bd49e0903a7ddf8fa3c19e67642aceee990d6dfce17d7c31ad5b72b5",
         "registration HELLO bytes outside build provenance changed"
     );
 }
