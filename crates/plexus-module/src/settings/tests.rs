@@ -86,6 +86,36 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
 }
 
 #[test]
+fn only_ask_first_writes_declares_all_four_safety_levels() {
+    fn safety_mark_count(value: &Value) -> usize {
+        match value {
+            Value::Object(fields) => {
+                usize::from(fields.contains_key("x-ck-safety"))
+                    + fields.values().map(safety_mark_count).sum::<usize>()
+            }
+            Value::Array(items) => items.iter().map(safety_mark_count).sum(),
+            _ => 0,
+        }
+    }
+
+    let schema = settings_schema();
+    let mark = schema
+        .pointer("/properties/approvals/properties/ask_first_writes/x-ck-safety")
+        .expect("ask_first_writes must declare the safety presets");
+    let ask = json!({"value": "ask", "line": "Ask-first writes to outside services ask you first"});
+    assert_eq!(
+        mark,
+        &json!({
+            "open": {"value": "allow", "line": "Ask-first writes to outside services run without asking"},
+            "balanced": ask,
+            "careful": ask,
+            "locked": ask,
+        })
+    );
+    assert_eq!(safety_mark_count(&schema), 1);
+}
+
+#[test]
 fn review_reports_each_safety_setting_as_live() {
     let reply = review(
         br#"{"confirm":{"repeat_choices":false},"approvals":{"ask_first_writes":"allow","remote_reads":"allow","card_check":"tap_and_id"}}"#,

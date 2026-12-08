@@ -78,7 +78,13 @@ fn settings_schema() -> Value {
                         "x-ck-apply": "live",
                         "x-ck-layers": ["user"],
                         "x-ck-bound": "raise_only",
-                        "x-ck-ordering": ["allow", "ask"]
+                        "x-ck-ordering": ["allow", "ask"],
+                        "x-ck-safety": {
+                            "open": { "value": "allow", "line": "Ask-first writes to outside services run without asking" },
+                            "balanced": { "value": "ask", "line": "Ask-first writes to outside services ask you first" },
+                            "careful": { "value": "ask", "line": "Ask-first writes to outside services ask you first" },
+                            "locked": { "value": "ask", "line": "Ask-first writes to outside services ask you first" }
+                        }
                     },
                     "remote_reads": {
                         "type": "string",
