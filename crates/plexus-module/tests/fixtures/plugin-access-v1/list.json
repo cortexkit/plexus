@@ -14,11 +14,13 @@
       "plugins": [
         {
           "package": "@cortexkit/plugin-drive",
-          "state": "none"
+          "state": "none",
+          "tag": "plugin:drive/v1"
         },
         {
           "package": "@cortexkit/plugin-notion",
-          "state": "granted"
+          "state": "granted",
+          "tag": "plugin:notion/v1"
         }
       ]
     }
