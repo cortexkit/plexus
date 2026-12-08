@@ -165,3 +165,21 @@ fn paging_keeps_each_users_replacement_whole() {
         uses.keys().map(|user| (*user).to_owned()).collect()
     );
 }
+
+/// Entorhinal's recorded `plexus` sync for an Alfonso held on another
+/// computer: plexus's body must be exactly that request apart from the
+/// per-attempt `request_key` the sender adds.
+#[test]
+fn sync_body_matches_entorhinals_recorded_plexus_sync() {
+    let mut expected = wire_bytes(&vector("plexus-remote-sync"), "request_bytes")["params"].clone();
+    expected.as_object_mut().unwrap().remove("request_key");
+    let agent = "agent_0000000000000042";
+    let locked = Locked::from([("@example/catalog-use".to_owned(), "reinstalled".to_owned())]);
+    let users = Users::from([agent.to_owned()]);
+    let uses = [json!({
+        "package": "@example/catalog-use",
+        "incarnation": "reinstalled",
+        "user": user(agent),
+    })];
+    assert_eq!(sync_report(&locked, &users, &uses), expected);
+}
