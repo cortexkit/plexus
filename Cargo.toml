@@ -27,13 +27,13 @@ tracing = "0.1"
 # from the other, and the in-process test daemon would speak a different
 # protocol from the module it tests. Keep these pins together so both sides
 # share the same frame and control message types.
-subc-protocol = "=0.39.8"
-subc-os = "=0.1.62"
-subc-transport = "=0.19.1"
-subc-control = "=0.47.4"
-subc-daemon = "=0.56.12"
+subc-protocol = "=0.40.0"
+subc-os = "=0.1.63"
+subc-transport = "=0.20.0"
+subc-control = "=0.49.0"
+subc-daemon = "=0.59.2"
 subc-jsonc = "=0.1.5"
-subc-client-rs = "=0.47.3"
+subc-client-rs = "=0.49.1"
 
 # Exact pins, moved together. cortexkit-log already depends on the registry
 # cortexkit-store-types; a second copy from anywhere else would be a distinct

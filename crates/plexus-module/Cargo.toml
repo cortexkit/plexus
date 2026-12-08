@@ -35,7 +35,7 @@ cortexkit-log = { workspace = true }
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
-cortexkit-role-tool-provider = "=0.15.30"
+cortexkit-role-tool-provider = "=0.15.33"
 plexus-core = { path = "../plexus-core" }
 # `--smoke-probe` runs a guest through the probe sandbox directly. Already linked
 # through plexus-core, so this adds no new code to the binary.
@@ -57,7 +57,7 @@ zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.1"
 cortexkit-bus-naming = "=0.5.5"
 cortexkit-bus-nats = "=0.5.9"
-cortexkit-bus-client = "=0.5.1"
+cortexkit-bus-client = "=0.5.4"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
 # explicitly installed aws-lc-rs provider even when both providers are linked.
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
@@ -74,13 +74,13 @@ futures-util = { version = "0.3", features = ["sink"] }
 rustix = { version = "1", features = ["time"] }
 
 [dev-dependencies]
-subc-config = "=0.1.22"
+subc-config = "=0.2.0"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 plexus-module = { path = ".", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 cortexkit-bus-inmemory = "=0.4.0"
-cortexkit-bus-testkit = "=0.11.0"
+cortexkit-bus-testkit = "=0.13.1"
 nkeys = "=0.4.5"
 tokio = { workspace = true, features = ["test-util"] }
 cortexkit-test-support = "=0.1.10"
