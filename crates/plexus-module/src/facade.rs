@@ -1262,6 +1262,8 @@ mod plugin_tests {
                 false,
                 false,
                 caller,
+                false,
+                None,
             )
             .unwrap();
         routes

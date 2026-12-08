@@ -94,6 +94,8 @@ pub(super) async fn send_bound(
             false,
             false,
             None,
+            false,
+            None,
         )
         .unwrap();
     handle_tool_request(frame, &writer, runtime, &routes)

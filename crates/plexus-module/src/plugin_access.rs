@@ -16,11 +16,23 @@ pub(super) fn is_service_method(method: &str) -> bool {
     matches!(method, GET | LIST | REVOKE)
 }
 
-pub(super) fn direct(binding: &RouteBinding) -> bool {
-    matches!(binding.principal, Principal::Direct)
-        && binding.mode == CallMode::Classic
-        && binding.scope.is_none()
-        && binding.federated_caller.is_none()
+pub(super) fn phone_serves(binding: &RouteBinding, method: Option<&str>) -> bool {
+    binding.phone_route
+        && match method {
+            Some(LIST) => true,
+            Some(GRANT | REVOKE) => {
+                binding.peer_build.as_deref() == Some(subc_protocol::BUILD_CLASS_PRODUCTION)
+            }
+            _ => false,
+        }
+}
+
+pub(super) fn admits_grant(binding: &RouteBinding) -> bool {
+    phone_serves(binding, Some(GRANT))
+        || (matches!(binding.principal, Principal::Direct)
+            && binding.mode == CallMode::Classic
+            && binding.scope.is_none()
+            && binding.federated_caller.is_none())
 }
 
 pub(super) fn validate_request(request: &serde_json::Map<String, Value>) -> Result<(), Value> {
@@ -100,19 +112,25 @@ pub(super) fn run(
     method: &str,
     request: &serde_json::Map<String, Value>,
 ) -> Value {
-    let admitted = binding.mode == CallMode::Classic
-        && binding.federated_caller.is_none()
-        && match &binding.principal {
-            // The local operator reads and revokes with no confirmation:
-            // revoking only narrows access, so narrowing never adds
-            // friction. Granting still goes through operator confirmation.
-            Principal::Direct => matches!(method, GET | LIST | REVOKE) && binding.scope.is_none(),
-            Principal::Reserved { module_id } if module_id == "prefrontal" => !binding
-                .scope
-                .as_ref()
-                .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some()),
-            _ => false,
-        };
+    let admitted = if binding.phone_route {
+        phone_serves(binding, Some(method))
+    } else {
+        binding.mode == CallMode::Classic
+            && binding.federated_caller.is_none()
+            && match &binding.principal {
+                // The local operator reads and revokes with no confirmation:
+                // revoking only narrows access, so narrowing never adds
+                // friction. Granting still goes through operator confirmation.
+                Principal::Direct => {
+                    matches!(method, GET | LIST | REVOKE) && binding.scope.is_none()
+                }
+                Principal::Reserved { module_id } if module_id == "prefrontal" => !binding
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some()),
+                _ => false,
+            }
+    };
     if !admitted {
         return tool_error(
             "plugin_access_service_required",
@@ -141,8 +159,13 @@ pub(super) fn run(
             Err(error) => store_failure(&error),
         };
     }
+    let actor = if binding.phone_route {
+        "reserved:callosum"
+    } else {
+        "reserved:prefrontal"
+    };
     match run_write(state, |store| {
-        store.revoke_catalog_plugin_access(agent_id, package, "reserved:prefrontal")
+        store.revoke_catalog_plugin_access(agent_id, package, actor)
     }) {
         Ok(changes) => {
             publish_changes(state, &changes);
@@ -367,6 +390,7 @@ pub(super) fn bus_sink(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod phone_routes;
     mod use_reports;
 
     use super::*;
@@ -562,17 +586,7 @@ pub(crate) mod tests {
             admission_facts: None,
         })
         .unwrap();
-        let bind = Frame::build(FrameType::Request, wire::control_flags(), 0, 0, 1, body).unwrap();
-        let (writer, mut replies) = mpsc::channel(1);
-        handle_control_request(bind, &writer, state, &routes)
-            .await
-            .unwrap();
-        let response = recv_within(
-            replies.recv(),
-            Duration::from_secs(5),
-            "plugin access route bind",
-        )
-        .await;
+        let response = bind_wire(state, &routes, body).await;
         assert_eq!(
             response.header.ty,
             FrameType::Response,
@@ -580,6 +594,24 @@ pub(crate) mod tests {
             String::from_utf8_lossy(&response.body)
         );
         routes
+    }
+
+    async fn bind_wire(
+        state: &Arc<ModuleState>,
+        routes: &Arc<RouteBindings>,
+        body: Vec<u8>,
+    ) -> Frame {
+        let bind = Frame::build(FrameType::Request, wire::control_flags(), 0, 0, 1, body).unwrap();
+        let (writer, mut replies) = mpsc::channel(1);
+        handle_control_request(bind, &writer, state, routes)
+            .await
+            .unwrap();
+        recv_within(
+            replies.recv(),
+            Duration::from_secs(5),
+            "plugin access route bind",
+        )
+        .await
     }
 
     fn request(method: &str, agent_id: &str) -> Value {
@@ -598,6 +630,19 @@ pub(crate) mod tests {
 
     impl Call {
         fn start(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, body: Value) -> Self {
+            Self::dispatch(state, routes, body, false)
+        }
+
+        fn on_wire(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, body: Value) -> Self {
+            Self::dispatch(state, routes, body, true)
+        }
+
+        fn dispatch(
+            state: &Arc<ModuleState>,
+            routes: &Arc<RouteBindings>,
+            body: Value,
+            full_dispatch: bool,
+        ) -> Self {
             let frame = Frame::build(
                 FrameType::Request,
                 Flags::new(false, Priority::Interactive, false),
@@ -611,7 +656,12 @@ pub(crate) mod tests {
             let state = state.clone();
             let worker_routes = routes.clone();
             let worker = tokio::spawn(async move {
-                handle_tool_request(frame, &writer, &state, &worker_routes).await
+                if full_dispatch {
+                    assert!(handle_frame(frame, &writer, &state, &worker_routes).await?);
+                    Ok(())
+                } else {
+                    handle_tool_request(frame, &writer, &state, &worker_routes).await
+                }
             });
             Self {
                 replies,

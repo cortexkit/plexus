@@ -181,6 +181,48 @@ fn generation(id: &str, state: &str, at: u64, pins: Vec<Value>) -> Value {
     json!({"target":"install","generation_id":id,"created_at_ms":at,"state":state,"closure":pins})
 }
 
+#[tokio::test]
+async fn lower_install_generation_cannot_undo_activation() {
+    let (_scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
+    let mut activation = Activation::default();
+    ready(&mut activation, &store, "installed", Some(&signed), || {})
+        .await
+        .unwrap();
+    let installed = store.catalog_plugin_installs().unwrap();
+    let events = |_: &[PluginPairChange]| {};
+    let current = |method, _: Value| {
+        assert_eq!(method, INSTALL_GENERATION);
+        Ok(json!({"generation":8, "ready":[],
+            "active":generation("installed", "active", 100, vec![signed.pin.clone()])}))
+    };
+    activation
+        .reconcile(&store, &current, |_, _| {}, &events)
+        .await
+        .unwrap();
+
+    let empty = |number| {
+        move |method, _: Value| {
+            assert_eq!(method, INSTALL_GENERATION);
+            Ok(json!({"generation":number, "ready":[],
+                "active":generation("empty", "active", 90, vec![])}))
+        }
+    };
+    let mut notified = false;
+    activation
+        .reconcile(&store, &empty(7), |_, _| notified = true, &events)
+        .await
+        .unwrap();
+    assert_eq!(store.catalog_plugin_installs().unwrap(), installed);
+    assert!(!notified);
+
+    activation
+        .reconcile(&store, &empty(9), |_, _| {}, &events)
+        .await
+        .unwrap();
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+}
+
 async fn ready(
     activation: &mut Activation,
     store: &PlexusStore,

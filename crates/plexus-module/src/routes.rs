@@ -20,6 +20,8 @@ pub(super) struct RouteBinding {
     /// repositories; it grants no write and no authority to act as the agent.
     pub(super) on_behalf_of_agent: Option<String>,
     pub(super) federated_caller: Option<plexus_core::federated::FederatedCaller>,
+    pub(super) phone_route: bool,
+    pub(super) peer_build: Option<String>,
 }
 
 // Held approval calls live for up to 110 seconds and share this budget with
@@ -78,6 +80,8 @@ impl RouteBindings {
             false,
             false,
             None,
+            false,
+            None,
         )
     }
 
@@ -92,6 +96,8 @@ impl RouteBindings {
         reads_tool_result_v1: bool,
         held_reply_v1: bool,
         federated_caller: Option<plexus_core::federated::FederatedCaller>,
+        phone_route: bool,
+        peer_build: Option<String>,
     ) -> Result<(), ModuleError> {
         let mut routes = self
             .inner
@@ -131,6 +137,8 @@ impl RouteBindings {
                 reads_tool_result_v1,
                 held_reply_v1,
                 federated_caller,
+                phone_route,
+                peer_build,
             },
         );
         Ok(())
@@ -237,17 +245,18 @@ pub(super) async fn handle_control_request(
             route_channel,
             epoch,
             target,
+            identity,
             principal,
             scope,
             call_mode,
             consumer_capabilities,
             ..
         } => {
-            if !state
-                .runtime
-                .federated_admission
-                .admits_scope(&principal, scope.as_ref())
-            {
+            if !state.runtime.federated_admission.admits_scope(
+                &principal,
+                scope.as_ref(),
+                &identity.harness,
+            ) {
                 return send_principal_denied(
                     writer,
                     frame.header.ver,
@@ -314,12 +323,24 @@ pub(super) async fn handle_control_request(
             let on_behalf_of_agent = scope
                 .as_ref()
                 .and_then(|stamp| stamp.attributes.on_behalf_of_agent.clone());
-            let federated_caller = scope
-                .as_ref()
-                .and_then(|stamp| stamp.attributes.federated.clone())
-                .map(plexus_core::federated::FederatedCaller::from_attributes)
-                .transpose()
-                .map_err(|error| ModuleError::Message(error.to_string()))?;
+            let phone_route = federated::is_callosum(Some(&accepted))
+                && federated::is_phone_harness(&identity.harness);
+            let (federated_caller, peer_build) = if phone_route {
+                // Only the daemon's top-level proof counts, never identity.build_class.
+                let peer_build =
+                    serde_json::from_slice::<subc_protocol::peer::RouteBindPeer>(&frame.body)
+                        .ok()
+                        .and_then(|peer| peer.peer_build);
+                (None, peer_build)
+            } else {
+                let caller = scope
+                    .as_ref()
+                    .and_then(|stamp| stamp.attributes.federated.clone())
+                    .map(plexus_core::federated::FederatedCaller::from_attributes)
+                    .transpose()
+                    .map_err(|error| ModuleError::Message(error.to_string()))?;
+                (caller, None)
+            };
             let scope = scope.as_ref().map(CallScope::from_stamp);
             // One line per scoped bind is per-call routing detail, like the
             // unscoped ACCEPTED line above, so it logs at debug: core now opens
@@ -349,6 +370,8 @@ pub(super) async fn handle_control_request(
                     .as_deref()
                     .is_some_and(|caps| caps.iter().any(|cap| cap == "held-reply/v1")),
                 federated_caller,
+                phone_route,
+                peer_build,
             ) {
                 Ok(()) => {}
                 Err(ModuleError::RouteCapacity) => {

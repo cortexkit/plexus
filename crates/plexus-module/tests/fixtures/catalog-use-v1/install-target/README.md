@@ -10,6 +10,7 @@ consumers' acknowledgements. `locked` lists packages selected for installation,
 even while the active generation still uses the old selection. Each
 `incarnation` identifies one uninterrupted stay in that selection. The fixture
 normalizes the entry ids used as incarnations, not package names or digests.
+Apply `catalog.install_generation` replies in top-level `generation` order: after applying generation N, ignore replies with a lower registry journal generation.
 
 Run the `catalog_install_target_served_vectors` test to compare the capture with
 the handler. Set `ENTO_WRITE_SERVED_VECTORS=1` for the same test to regenerate
@@ -24,6 +25,11 @@ test to compare the capture with the handler. To regenerate it, set
 
 `pending.json` captures the refusal to start a new review while another review
 with picks is pending, and the waiting reply for an already-offered review.
+
+`version-holds.json` captures `pin_conflict` for a held root and a held
+dependency, and the approval that leaves an already selected version unchanged.
+Run `catalog_install_target_holds_versions_and_approves_unchanged` with
+`ENTO_WRITE_SERVED_VECTORS=1` to regenerate it, then update `SHA256SUMS`.
 
 `platform-unsupported.json` captures `catalog.install_target_set` refusing a
 macOS-only ability on a computer configured as Linux in the test. The handler

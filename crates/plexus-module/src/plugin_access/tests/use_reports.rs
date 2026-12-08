@@ -12,6 +12,10 @@ fn fixture() -> Arc<ModuleState> {
 
 fn lock_reply(request: Request, pins: &[(&str, &str)]) {
     assert_eq!(request.params, json!({}));
+    request.answer(Ok(lock_view(pins)));
+}
+
+fn lock_view(pins: &[(&str, &str)]) -> Value {
     let mut reply = install_view();
     let template = reply["locked"][0].clone();
     reply["locked"] = json!(pins
@@ -23,7 +27,7 @@ fn lock_reply(request: Request, pins: &[(&str, &str)]) {
             pin
         })
         .collect::<Vec<_>>());
-    request.answer(Ok(reply));
+    reply
 }
 
 fn observed(request: &Request) -> Value {
@@ -225,6 +229,49 @@ async fn stale_write_reads_the_new_lock_and_resyncs() {
         reporter.next("catalog.install_generation").await,
         &[(PACKAGE, INC_B)],
     );
+    let request = reporter.next("catalog.use_sync").await;
+    sync(&request, &[(PACKAGE, INC_B)], &[A], &[(PACKAGE, A)]);
+    request.success("replanned-sync");
+    reporter.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn lower_install_generation_cannot_replace_the_reporters_lock() {
+    let state = fixture();
+    let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+    let mut reporter = Harness::start(state.clone());
+    let mut current = lock_view(&[(PACKAGE, INC_A)]);
+    current["generation"] = json!(8);
+    reporter
+        .next("catalog.install_generation")
+        .await
+        .answer(Ok(current));
+    let request = reporter.next("catalog.use_sync").await;
+    sync(&request, &[(PACKAGE, INC_A)], &[], &[]);
+    request.success("noop");
+
+    assert_eq!(
+        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        json!({"result":{"state":"granted"}})
+    );
+    reporter
+        .next("catalog.use_set")
+        .await
+        .refuse("stale-incarnation");
+    let mut stale = lock_view(&[]);
+    stale["generation"] = json!(7);
+    reporter
+        .next("catalog.install_generation")
+        .await
+        .answer(Ok(stale));
+    reporter.expect_idle(Duration::from_millis(500)).await;
+
+    let mut fresh = lock_view(&[(PACKAGE, INC_B)]);
+    fresh["generation"] = json!(9);
+    reporter
+        .next("catalog.install_generation")
+        .await
+        .answer(Ok(fresh));
     let request = reporter.next("catalog.use_sync").await;
     sync(&request, &[(PACKAGE, INC_B)], &[A], &[(PACKAGE, A)]);
     request.success("replanned-sync");

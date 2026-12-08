@@ -1,0 +1,4 @@
+[
+  {"case":"pending-review","error":{"code":"install_review_pending","message":"another install review is waiting for activation"},"outcome":"error","principal":{"kind":"direct"},"request_bytes":"{\"method\":\"catalog.install_target_set\",\"params\":{\"add\":[{\"name\":\"@example/waiting-plugin\",\"version\":\"1.0.0\"}],\"remove\":[],\"request_key\":\"refused-before-offer\"}}"},
+  {"case":"deferred-approval","outcome":"response","principal":{"kind":"direct"},"reply_bytes":"{\"result\":{\"state\":\"waiting_for_approval\"}}","request_bytes":"{\"method\":\"catalog.install_target_set\",\"params\":{\"add\":[{\"name\":\"@example/waiting-plugin\",\"version\":\"1.0.0\"}],\"approve\":{\"review_digest\":\"a1c6d7fb876295d0d686d69dcbae65b6669e2c62c15ef5d082d4990f4c387ce9\",\"selections\":{\"alfonsos\":[\"agent_a1f00001\"]}},\"remove\":[],\"request_key\":\"next-proof\"}}"}
+]

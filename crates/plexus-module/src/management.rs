@@ -107,13 +107,15 @@ pub(super) async fn handle_management_request(
         )
         .await;
     };
-    let plugin_grant_admitted = method != plugin_access::GRANT || plugin_access::direct(&binding);
+    let admitted = if method == plugin_access::GRANT {
+        plugin_access::admits_grant(&binding)
+    } else {
+        matches!(binding.principal, Principal::Direct)
+            && binding.mode == CallMode::Classic
+            && binding.scope.is_none()
+    };
     let principal = binding.principal;
-    if !matches!(principal, Principal::Direct)
-        || binding.mode != CallMode::Classic
-        || binding.scope.is_some()
-        || !plugin_grant_admitted
-    {
+    if !admitted {
         let mut response = tool_error(
             "operator_authority_required",
             "plexus management operations require an unscoped Classic direct principal",

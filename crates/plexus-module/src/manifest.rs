@@ -253,7 +253,7 @@ pub fn build_with_launch_nonce_source(
         // that plexus serves the web_search agent tool, governed web search
         // through the person's search provider keys.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-        provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), "web-search/v1".to_string()],
+        provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))

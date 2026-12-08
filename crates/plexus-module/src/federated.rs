@@ -10,6 +10,19 @@ use subc_protocol::{
 /// Federated admission ships together with the scope-federated/v1 declaration.
 pub const FEDERATED_CALLERS_ENABLED: bool = true;
 
+const PHONE_HARNESS_PREFIX: &str = "fed-phone:";
+
+pub(super) fn is_phone_harness(harness: &str) -> bool {
+    harness
+        .strip_prefix(PHONE_HARNESS_PREFIX)
+        .is_some_and(|id| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 /// The module runtime owns one switch; only Rust test code may override it.
 pub(crate) struct Admission {
     enabled: bool,
@@ -33,6 +46,7 @@ impl Admission {
         &self,
         principal: &Option<Principal>,
         stamp: Option<&ScopeStamp>,
+        harness: &str,
     ) -> bool {
         // Callosum never inherits first-party authority, even with a local stamp.
         if is_callosum(principal.as_ref())
@@ -49,7 +63,16 @@ impl Admission {
                             .federated
                             .as_ref()
                             .is_some_and(|attributes| {
-                                attributes.peer_class == FederatedPeerClass::Computer
+                                let peer_matches = match attributes.peer_class {
+                                    FederatedPeerClass::Phone => is_phone_harness(harness),
+                                    // A phone harness never opens the computer consent path,
+                                    // even if the scope claims it is a computer.
+                                    FederatedPeerClass::Computer => {
+                                        !harness.starts_with(PHONE_HARNESS_PREFIX)
+                                    }
+                                    _ => false,
+                                };
+                                peer_matches
                                     && attributes.remote_claim.as_ref().is_none_or(|claim| {
                                         matches!(
                                             claim,

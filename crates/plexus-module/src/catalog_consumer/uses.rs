@@ -86,6 +86,7 @@ impl Peer for Routes<'_> {
 
 #[derive(Deserialize)]
 struct InstallView {
+    generation: Option<u64>,
     locked: Vec<Pin>,
 }
 
@@ -137,7 +138,11 @@ async fn call(
     result
 }
 
-async fn read_locked(home: &ConnectorHome, peer: &impl Peer) -> Result<Locked, ErrorBody> {
+async fn read_locked(
+    home: &ConnectorHome,
+    peer: &impl Peer,
+    last_applied: Option<u64>,
+) -> Result<(Option<u64>, Locked), ErrorBody> {
     let view: InstallView = serde_json::from_value(
         call(home, peer, INSTALL_GENERATION, json!({})).await?,
     )
@@ -147,6 +152,15 @@ async fn read_locked(home: &ConnectorHome, peer: &impl Peer) -> Result<Locked, E
             "install generation has no valid locked packages",
         )
     })?;
+    if view
+        .generation
+        .is_some_and(|number| Some(number) < last_applied)
+    {
+        return Err(error(
+            "catalog_generation_stale",
+            "Entorhinal returned an older install generation",
+        ));
+    }
     let mut locked = Locked::new();
     // The catalog-consumer route serves only plugin packages to this module.
     for pin in view.locked {
@@ -160,7 +174,7 @@ async fn read_locked(home: &ConnectorHome, peer: &impl Peer) -> Result<Locked, E
             ));
         }
     }
-    Ok(locked)
+    Ok((view.generation, locked))
 }
 
 fn user(agent: &str) -> Value {
@@ -215,6 +229,7 @@ struct CachedRequest {
 
 #[derive(Default)]
 struct Reporter {
+    install_generation: Option<u64>,
     locked: Option<Locked>,
     jobs: VecDeque<Job>,
     dirty: Users,
@@ -225,6 +240,14 @@ struct Reporter {
 }
 
 impl Reporter {
+    async fn refresh_locked(&mut self, source: &Source<'_, impl Peer>) -> Result<(), ErrorBody> {
+        let (number, locked) =
+            read_locked(source.home, source.peer, self.install_generation).await?;
+        self.install_generation = number.or(self.install_generation);
+        self.locked = Some(locked);
+        Ok(())
+    }
+
     fn schedule_sync(&mut self) {
         // Every queued sync user's still in dirty; rebuild all of their pages
         // against the same fresh lock instead of replaying old snapshots.
@@ -265,7 +288,7 @@ impl Reporter {
         source: &Source<'_, impl Peer>,
     ) -> Result<(), ErrorBody> {
         if matches!(job.scope, Scope::All) || self.locked.is_none() {
-            self.locked = Some(read_locked(source.home, source.peer).await?);
+            self.refresh_locked(source).await?;
         }
         let locked = self.locked.as_ref().unwrap();
         let (method, params) = match &job.scope {
@@ -312,7 +335,7 @@ impl Reporter {
                     return Ok(());
                 }
                 if !locked.contains_key(package) {
-                    self.locked = Some(read_locked(source.home, source.peer).await?);
+                    self.refresh_locked(source).await?;
                 }
                 let Some(incarnation) = self.locked.as_ref().and_then(|locked| locked.get(package))
                 else {

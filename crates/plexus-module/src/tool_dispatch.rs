@@ -91,7 +91,14 @@ pub(super) async fn handle_frame(
                     .flatten();
                 let object = body.as_ref().and_then(Value::as_object);
                 if !object.is_some_and(|object| {
-                    federated::serves(object, binding.federated_caller.as_ref())
+                    if binding.phone_route {
+                        plugin_access::phone_serves(
+                            &binding,
+                            object.get("method").and_then(Value::as_str),
+                        )
+                    } else {
+                        federated::serves(object, binding.federated_caller.as_ref())
+                    }
                 }) {
                     send_tool_response(
                         writer,
@@ -508,7 +515,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             && route_bindings
                 .binding(channel, epoch)?
                 .as_ref()
-                .is_some_and(plugin_access::direct)
+                .is_some_and(plugin_access::admits_grant)
         {
             if let Err(refusal) = plugin_access::validate_request(object) {
                 return send_tool_response(

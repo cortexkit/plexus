@@ -61,6 +61,7 @@ impl PluginAccessSink for ModuleState {
 
 #[derive(Deserialize)]
 struct TargetView {
+    generation: Option<u64>,
     active: Option<Generation>,
     ready: Vec<Generation>,
 }
@@ -141,6 +142,7 @@ async fn ack(peer: &impl CatalogPeer, id: &str) -> Result<(), Refusal> {
 
 #[derive(Default)]
 struct Activation {
+    install_generation: Option<u64>,
     acked: Option<String>,
     applied: Option<String>,
     backfill: backfill::Backfill,
@@ -154,9 +156,20 @@ impl Activation {
         changed: impl FnOnce(Vec<String>, bool),
         events: &impl PluginAccessSink,
     ) -> Result<(), Refusal> {
+        let view = target_view(peer).await;
+        if view
+            .as_ref()
+            .ok()
+            .and_then(|view| view.generation)
+            .is_some_and(|number| Some(number) < self.install_generation)
+        {
+            return Ok(());
+        }
         recover(store, events)?;
         blocking_section(|| store.prune_catalog_plugin_pick_offers()).map_err(store_failure)?;
-        let generation = target_view(peer).await?.newest()?;
+        let view = view?;
+        let number = view.generation;
+        let generation = view.newest()?;
         let status = match generation.as_ref() {
             Some(generation) if self.applied.as_ref() != Some(&generation.generation_id) => {
                 Some(picks::read_status(generation.card_id.as_deref(), peer).await?)
@@ -165,6 +178,7 @@ impl Activation {
         };
         let backfilled = self.backfill.run(store, peer).await?;
         let Some(generation) = generation else {
+            self.install_generation = number.or(self.install_generation);
             changed(Vec::new(), backfilled);
             return Ok(());
         };
@@ -180,6 +194,8 @@ impl Activation {
         changed(applied.changed_connections, refresh);
         publish(events, &applied.pair_changes);
         self.applied = Some(generation.generation_id.clone());
+        // The store is already updated, even if acknowledgement fails.
+        self.install_generation = number.or(self.install_generation);
         if generation.state == "ready" && self.acked.as_ref() != Some(&generation.generation_id) {
             ack(peer, &generation.generation_id)
                 .await
