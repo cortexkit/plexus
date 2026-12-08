@@ -1635,10 +1635,17 @@ pub(crate) mod tests {
             )
             .unwrap();
             let tools = reply["tools"].as_array().unwrap();
-            assert!(!tools.is_empty(), "{package} has no catalog tools for {tag}");
+            assert!(
+                !tools.is_empty(),
+                "{package} has no catalog tools for {tag}"
+            );
             for tool in tools {
                 assert!(
-                    tool["capabilities"].as_array().unwrap().iter().any(|cap| cap == tag),
+                    tool["capabilities"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|cap| cap == tag),
                     "{package} catalog tool without {tag}: {tool}"
                 );
             }
@@ -1657,7 +1664,13 @@ pub(crate) mod tests {
             false,
         );
         let (legacy_state, _, _) = module(legacy.clone(), FixtureFleet(Ok(fleet())));
-        let legacy_service = bind(&legacy_state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let legacy_service = bind(
+            &legacy_state,
+            reserved("prefrontal"),
+            CallMode::Classic,
+            None,
+        )
+        .await;
         let legacy_listed = list(&legacy_state, &legacy_service, A).await;
         let legacy_plugins = legacy_listed["result"]["plugins"].as_array().unwrap();
         assert_eq!(legacy_plugins.len(), 1);
