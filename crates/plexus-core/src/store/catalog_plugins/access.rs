@@ -17,6 +17,14 @@ pub struct PluginPairChange {
     pub state: PluginAccessState,
 }
 
+/// One installed plugin with the calling agent's access state, as reported
+/// by `plugin_access.list`. Entries sort by package name.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PluginAccessEntry {
+    pub package: String,
+    pub state: PluginAccessState,
+}
+
 pub(crate) struct CheckedRevoke {
     pub(crate) revoked_grants: Vec<(String, Option<String>)>,
     pub(crate) pair_changes: Vec<PluginPairChange>,
@@ -578,6 +586,30 @@ pub(super) fn current_pairs<'a>(
     Ok(pairs)
 }
 
+/// The agent's access state for one installed plugin: granted only when a
+/// live module grant covers the served actions and a complete agent grant
+/// names the agent. Shared by `get` and `list` so the two cannot disagree.
+fn access_on_conn(
+    conn: &Connection,
+    install: &Install,
+    agent_id: &str,
+) -> rusqlite::Result<PluginAccessState> {
+    let served = Served::new(&installed_manifest(conn, install)?);
+    let grants = Grants::read(conn, &install.connection_id, false)?;
+    let granted = served.as_ref().is_some_and(|served| {
+        grants.module(served, now_ms()).is_some()
+            && grants
+                .0
+                .iter()
+                .any(|grant| grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served))
+    });
+    Ok(if granted {
+        PluginAccessState::Granted
+    } else {
+        PluginAccessState::None
+    })
+}
+
 impl PlexusStore {
     pub(super) fn plugin_write<T>(
         &self,
@@ -617,23 +649,51 @@ impl PlexusStore {
         if pending() {
             return Ok(PluginAccessState::None);
         }
-        self.inner.with_read(|conn| {
+        let state = self.inner.with_read(|conn| {
             let Some(install) = install_for_package(conn, package)? else {
                 return Ok(PluginAccessState::None);
             };
-            let served = Served::new(&installed_manifest(conn, &install)?);
-            let grants = Grants::read(conn, &install.connection_id, false)?;
-            let granted = served.as_ref().is_some_and(|served| {
-                grants.module(served, now_ms()).is_some()
-                    && grants.0.iter().any(|grant| {
-                        grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served)
+            access_on_conn(conn, &install, agent_id)
+        })?;
+        Ok(if state == PluginAccessState::Granted && !pending() {
+            PluginAccessState::Granted
+        } else {
+            PluginAccessState::None
+        })
+    }
+
+    /// One entry per installed plugin, sorted by package, with the state
+    /// `catalog_plugin_access_state` reports for that pair. Every entry is
+    /// read in a single store transaction, never one call per package, so
+    /// the list cannot disagree with a `get` for the same agent.
+    /// Connections that are not catalog plugin installs never appear.
+    pub fn catalog_plugin_access_list(
+        &self,
+        agent_id: &str,
+    ) -> Result<Vec<PluginAccessEntry>, StoreError> {
+        self.inner.with_read(|conn| {
+            installs_on_conn(conn)?
+                .into_iter()
+                .map(|install| {
+                    let pending = || {
+                        self.plugin_recovery.is_pending(|packages| {
+                            packages.values().any(|name| name == &install.package)
+                        })
+                    };
+                    let mut state = if pending() {
+                        PluginAccessState::None
+                    } else {
+                        access_on_conn(conn, &install, agent_id)?
+                    };
+                    if state == PluginAccessState::Granted && pending() {
+                        state = PluginAccessState::None;
+                    }
+                    Ok(PluginAccessEntry {
+                        package: install.package,
+                        state,
                     })
-            });
-            Ok(if granted && !pending() {
-                PluginAccessState::Granted
-            } else {
-                PluginAccessState::None
-            })
+                })
+                .collect()
         })
     }
 

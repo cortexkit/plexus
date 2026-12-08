@@ -4,15 +4,16 @@ use super::*;
 use crate::catalog_consumer::Fleet;
 use crate::routes::RouteBinding;
 use plexus_core::storage::catalog_plugins::{
-    PluginAccessState, PluginGrantOutcome, PluginPairChange,
+    PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
 };
 
 pub(crate) const GET: &str = "plugin_access.get";
+pub(crate) const LIST: &str = "plugin_access.list";
 pub(crate) const GRANT: &str = "plugin_access.grant";
 pub(crate) const REVOKE: &str = "plugin_access.revoke";
 
 pub(super) fn is_service_method(method: &str) -> bool {
-    matches!(method, GET | REVOKE)
+    matches!(method, GET | LIST | REVOKE)
 }
 
 pub(super) fn direct(binding: &RouteBinding) -> bool {
@@ -58,6 +59,24 @@ fn parse(params: &Value) -> Result<(&str, &str), Value> {
     Ok((required("agent_id")?, required("package")?))
 }
 
+fn parse_list(params: &Value) -> Result<&str, Value> {
+    if let Some(params) = params.as_object() {
+        if let Some(field) = params
+            .keys()
+            .find(|field| !matches!(field.as_str(), "agent_id"))
+        {
+            return Err(invalid(field, "unknown_field"));
+        }
+    } else if !params.is_null() {
+        return Err(invalid("params", "object_required"));
+    }
+    params
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| invalid("agent_id", "string_required"))
+}
+
 fn state_name(state: PluginAccessState) -> &'static str {
     match state {
         PluginAccessState::None => "none",
@@ -69,6 +88,12 @@ fn state_reply(state: PluginAccessState) -> Value {
     json!({"result":{"state":state_name(state)}})
 }
 
+fn list_reply(entries: &[PluginAccessEntry]) -> Value {
+    json!({"result":{"plugins":entries.iter().map(|entry| {
+        json!({"package":entry.package, "state":state_name(entry.state)})
+    }).collect::<Vec<_>>()}})
+}
+
 pub(super) fn run(
     state: &ModuleState,
     binding: &RouteBinding,
@@ -78,7 +103,10 @@ pub(super) fn run(
     let admitted = binding.mode == CallMode::Classic
         && binding.federated_caller.is_none()
         && match &binding.principal {
-            Principal::Direct => method == GET && binding.scope.is_none(),
+            // The local operator reads and revokes with no confirmation:
+            // revoking only narrows access, so narrowing never adds
+            // friction. Granting still goes through operator confirmation.
+            Principal::Direct => matches!(method, GET | LIST | REVOKE) && binding.scope.is_none(),
             Principal::Reserved { module_id } if module_id == "prefrontal" => !binding
                 .scope
                 .as_ref()
@@ -93,6 +121,15 @@ pub(super) fn run(
     }
     if let Err(refusal) = validate_request(request) {
         return refusal;
+    }
+    if method == LIST {
+        return match parse_list(request.get("params").unwrap_or(&Value::Null)) {
+            Ok(agent_id) => match state.store().catalog_plugin_access_list(agent_id) {
+                Ok(entries) => list_reply(&entries),
+                Err(error) => store_failure(&error),
+            },
+            Err(refusal) => refusal,
+        };
     }
     let (agent_id, package) = match parse(request.get("params").unwrap_or(&Value::Null)) {
         Ok(fields) => fields,
@@ -395,9 +432,60 @@ pub(crate) mod tests {
         )
     }
 
+    const PACKAGE_TWO: &str = "@cortexkit/plugin-drive";
+    const TITLE_TWO: &str = "Drive files";
+
     fn install(store: &PlexusStore, version: &str, with_metadata: bool) {
+        install_one(
+            store,
+            PACKAGE,
+            "ck__notion",
+            "Notion display",
+            TITLE,
+            "plugin:notion/v1",
+            "notion_search",
+            version,
+            with_metadata,
+        );
+    }
+
+    fn install_drive(store: &PlexusStore) {
+        install_one(
+            store,
+            PACKAGE_TWO,
+            "ck__drive",
+            "Drive display",
+            TITLE_TWO,
+            "plugin:drive/v1",
+            "drive_search",
+            "v1",
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_one(
+        store: &PlexusStore,
+        package: &str,
+        key: &str,
+        display: &str,
+        title: &str,
+        tag: &str,
+        tool: &str,
+        version: &str,
+        with_metadata: bool,
+    ) {
+        // The apply call takes a complete target view: every installed
+        // package that is neither reviewed nor unchanged is removed. Keep
+        // the other installs unchanged so a test can install two plugins.
+        let installed = store.catalog_plugin_installs().unwrap();
+        let unchanged: BTreeSet<&str> = installed
+            .iter()
+            .map(|row| row.package.as_str())
+            .filter(|name| *name != package)
+            .collect();
         let manifest = plexus_core::ingest_value(json!({
-            "schema_version":1, "key":"ck__notion", "name":"Notion display", "description":"Plugin fixture", "tier":"S2",
+            "schema_version":1, "key":key, "name":display, "description":"Plugin fixture", "tier":"S2",
             "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
             "transport":{"kind":"mcp_remote", "url":"https://example.test/mcp"}, "auth":{"mode":"none"},
             "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
@@ -405,7 +493,7 @@ pub(crate) mod tests {
             "defaults":{"ask_first_risk":["write"]}, "availability":"ga",
         })).unwrap();
         let review = ReviewedPlugin {
-            package: PACKAGE.into(),
+            package: package.into(),
             version: version.into(),
             manifest_sha256: version.into(),
             archive_sha256: "archive".into(),
@@ -415,24 +503,24 @@ pub(crate) mod tests {
         if with_metadata {
             let access = PluginPackageAccess {
                 capability: PluginCapability {
-                    tag: "plugin:notion/v1".into(),
-                    title: TITLE.into(),
+                    tag: tag.into(),
+                    title: title.into(),
                     guide: "Guide".into(),
                 },
-                tool_names: BTreeSet::from(["notion_search".into()]),
+                tool_names: BTreeSet::from([tool.into()]),
                 picks: None,
             };
             store
                 .apply_catalog_plugins_with_access(
                     version,
                     &[review],
-                    &BTreeSet::new(),
-                    &BTreeMap::from([(PACKAGE.into(), access)]),
+                    &unchanged,
+                    &BTreeMap::from([(package.into(), access)]),
                 )
                 .unwrap();
         } else {
             store
-                .apply_catalog_plugins(version, &[review], &BTreeSet::new())
+                .apply_catalog_plugins(version, &[review], &unchanged)
                 .unwrap();
         }
     }
@@ -486,7 +574,11 @@ pub(crate) mod tests {
     }
 
     fn request(method: &str, agent_id: &str) -> Value {
-        json!({"method":method,"params":{"agent_id":agent_id,"package":PACKAGE}})
+        request_for(method, agent_id, PACKAGE)
+    }
+
+    fn request_for(method: &str, agent_id: &str, package: &str) -> Value {
+        json!({"method":method,"params":{"agent_id":agent_id,"package":package}})
     }
 
     struct Call {
@@ -583,6 +675,27 @@ pub(crate) mod tests {
             .await
     }
 
+    async fn get_for(
+        state: &Arc<ModuleState>,
+        routes: &Arc<RouteBindings>,
+        agent: &str,
+        package: &str,
+    ) -> Value {
+        Call::start(state, routes, request_for(GET, agent, package))
+            .reply()
+            .await
+    }
+
+    async fn list(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, agent: &str) -> Value {
+        Call::start(
+            state,
+            routes,
+            json!({"method":LIST,"params":{"agent_id":agent}}),
+        )
+        .reply()
+        .await
+    }
+
     async fn approve(
         state: &Arc<ModuleState>,
         routes: &Arc<RouteBindings>,
@@ -625,6 +738,7 @@ pub(crate) mod tests {
             .unwrap();
         for (name, kind) in [
             (GET, ManagementOperationKind::Query),
+            (LIST, ManagementOperationKind::Query),
             (GRANT, ManagementOperationKind::Mutate),
             (REVOKE, ManagementOperationKind::Mutate),
         ] {
@@ -919,7 +1033,7 @@ pub(crate) mod tests {
                 CallMode::Classic,
                 None,
                 true,
-                false,
+                true,
                 true,
             ),
             (
@@ -1344,5 +1458,203 @@ pub(crate) mod tests {
         );
         assert!(transport.requests().is_empty());
         assert!(take(&notices).is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_reports_every_install_sorted_and_matches_get() {
+        let store = Arc::new(test_support::open_memory_store("plugin-list"));
+        let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let empty = list(&state, &service, A).await;
+        assert_eq!(empty, json!({"result":{"plugins":[]}}));
+        install(&store, "v1", true);
+        install_drive(&store);
+        assert_eq!(
+            approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+            json!({"result":{"state":"granted"}})
+        );
+        let granted = list(&state, &service, A).await;
+        assert_eq!(
+            granted,
+            json!({"result":{"plugins":[
+                {"package":PACKAGE_TWO,"state":"none"},
+                {"package":PACKAGE,"state":"granted"},
+            ]}})
+        );
+        for agent in [A, B, "not-in-fleet"] {
+            let listed = list(&state, &service, agent).await;
+            for entry in listed["result"]["plugins"].as_array().unwrap() {
+                let package = entry["package"].as_str().unwrap();
+                assert_eq!(
+                    get_for(&state, &service, agent, package).await,
+                    json!({"result":{"state":entry["state"]}}),
+                    "{agent} {package}"
+                );
+            }
+        }
+        let direct_revoke = switch(&state, &direct, REVOKE, A).await;
+        assert_eq!(direct_revoke, json!({"result":{"state":"none"}}));
+        assert_eq!(
+            list(&state, &service, A).await,
+            json!({"result":{"plugins":[
+                {"package":PACKAGE_TWO,"state":"none"},
+                {"package":PACKAGE,"state":"none"},
+            ]}})
+        );
+        let refusal = Call::start(
+            &state,
+            &service,
+            json!({"method":LIST,"params":{"agent_id":A,"package":PACKAGE}}),
+        )
+        .reply()
+        .await;
+        assert_eq!(refusal["error"]["code"], "invalid_request");
+        assert_eq!(refusal["error"]["field"], "package");
+        assert_eq!(refusal["error"]["reason"], "unknown_field");
+        pin(
+            "list.json",
+            json!({"empty":empty,"granted":granted,"direct_revoke":direct_revoke,"refusal":refusal}),
+        );
+    }
+
+    #[tokio::test]
+    async fn list_never_reports_a_non_plugin_connection() {
+        let store = Arc::new(test_support::open_memory_store("plugin-list-plain"));
+        install(&store, "v1", true);
+        store
+            .create_connection("direct", "plain-conn", "plain-key")
+            .unwrap();
+        let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        assert_eq!(
+            list(&state, &service, A).await,
+            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none"}]}})
+        );
+    }
+
+    #[tokio::test]
+    async fn list_admission_matches_get() {
+        let store = Arc::new(test_support::open_memory_store("plugin-list-admission"));
+        install(&store, "v1", true);
+        let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        for (case, principal, mode, scope, admitted) in [
+            (
+                "prefrontal",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                None,
+                true,
+            ),
+            (
+                "prefrontal_agentless_scope",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                Some(scope(None, None)),
+                true,
+            ),
+            (
+                "prefrontal_agent",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                Some(scope(Some(A), None)),
+                false,
+            ),
+            (
+                "prefrontal_codemode",
+                reserved("prefrontal"),
+                CallMode::Codemode,
+                None,
+                false,
+            ),
+            (
+                "prefrontal_flow",
+                reserved("prefrontal"),
+                CallMode::Flow,
+                Some(scope(None, Some("flow-1"))),
+                false,
+            ),
+            (
+                "prefrontal_classic_flow_scope",
+                reserved("prefrontal"),
+                CallMode::Classic,
+                Some(scope(None, Some("flow-1"))),
+                false,
+            ),
+            (
+                "other_module",
+                reserved("cingulate"),
+                CallMode::Classic,
+                None,
+                false,
+            ),
+            ("direct", Principal::Direct, CallMode::Classic, None, true),
+            (
+                "direct_scoped",
+                Principal::Direct,
+                CallMode::Classic,
+                Some(scope(None, None)),
+                false,
+            ),
+            (
+                "direct_codemode",
+                Principal::Direct,
+                CallMode::Codemode,
+                None,
+                false,
+            ),
+        ] {
+            let route = bind(&state, principal, mode, scope).await;
+            let get = switch(&state, &route, GET, A).await;
+            let listed = list(&state, &route, A).await;
+            if admitted {
+                assert_eq!(get["result"]["state"], "none", "{case}: get");
+                assert!(listed["result"]["plugins"].is_array(), "{case}: list");
+            } else {
+                assert_eq!(
+                    get["error"]["code"], "plugin_access_service_required",
+                    "{case}: get"
+                );
+                assert_eq!(listed, get, "{case}: list refuses exactly like get");
+            }
+        }
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        for (name, body, field, reason) in [
+            (
+                "extra",
+                json!({"method":LIST,"params":{"agent_id":A,"acting_agent":"override"}}),
+                "acting_agent",
+                "unknown_field",
+            ),
+            (
+                "extra_envelope",
+                json!({"method":LIST,"params":{"agent_id":A},"extra":42}),
+                "extra",
+                "unknown_field",
+            ),
+            (
+                "missing",
+                json!({"method":LIST,"params":{}}),
+                "agent_id",
+                "string_required",
+            ),
+            (
+                "empty",
+                json!({"method":LIST,"params":{"agent_id":""}}),
+                "agent_id",
+                "string_required",
+            ),
+            (
+                "not_string",
+                json!({"method":LIST,"params":{"agent_id":12}}),
+                "agent_id",
+                "string_required",
+            ),
+        ] {
+            let reply = Call::start(&state, &service, body).reply().await;
+            assert_eq!(reply["error"]["code"], "invalid_request", "{name}");
+            assert_eq!(reply["error"]["reason"], reason, "{name}");
+            assert_eq!(reply["error"]["field"], field, "{name}");
+        }
     }
 }
