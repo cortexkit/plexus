@@ -1,4 +1,4 @@
-use super::{unregister, ModuleState};
+use super::{refresh_connection, ModuleState};
 use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
 use plexus_core::diag;
 use plexus_core::manifest::AuthMode;
@@ -95,7 +95,7 @@ impl Reconcile {
                 .set_catalog_plugin_credential(&install, id)
                 .map_err(|_| "could not update plugin credential")?
             {
-                unregister(state, &install.connection_id);
+                refresh_connection(state, &install.connection_id);
             }
         }
         self.ambiguous = ambiguous;

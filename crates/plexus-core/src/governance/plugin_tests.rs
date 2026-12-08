@@ -101,13 +101,6 @@ impl Fixture {
                 )]),
             )
             .unwrap();
-        // Pair admission does not override the connector's ordinary write filter.
-        store.sql_for_test(|conn| {
-            conn.execute(
-                "UPDATE connections SET resource_filters=?1 WHERE principal=?2 AND connection_id=?3",
-                (r#"{"write_enabling":["page"],"values":{"page":["fixture"]}}"#, OWNER, CONNECTION),
-            )
-        });
         store
             .insert_grant(&GrantInput {
                 grant_id: "admin".into(),
@@ -168,7 +161,12 @@ impl Fixture {
 }
 
 fn request(action: &str) -> AuthorizationRequest {
-    AuthorizationRequest::new(CALLER, CONNECTION, action, json!({"page": "fixture"}))
+    let args = if action == UPDATE {
+        json!({"page": "fixture"})
+    } else {
+        json!({})
+    };
+    AuthorizationRequest::new(CALLER, CONNECTION, action, args)
         .with_scope(head(AGENT))
         .with_attributed_agent(AGENT)
 }
@@ -226,7 +224,7 @@ fn plugin_read_requires_an_acting_agent_and_a_complete_pair() {
 }
 
 #[test]
-fn plugin_ask_first_write_sends_once_after_allow_with_a_complete_pair() {
+fn fresh_plugin_write_asks_first_and_only_sends_after_allow() {
     let f = Fixture::new();
     let id = f.park_write();
     let outcome = f.engine.approve_request(OWNER, &id, OWNER).unwrap();

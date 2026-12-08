@@ -2,6 +2,23 @@
 
 use super::*;
 
+pub(super) fn resource_filter_document<'a>(
+    required: &[String],
+    write_enabling: impl IntoIterator<Item = &'a str>,
+    values: Option<&serde_json::Map<String, Value>>,
+) -> Value {
+    let mut filters = serde_json::Map::new();
+    filters.insert("required".into(), Value::from(required));
+    filters.insert(
+        "write_enabling".into(),
+        Value::Array(write_enabling.into_iter().map(Value::from).collect()),
+    );
+    if let Some(values) = values {
+        filters.insert("values".into(), Value::Object(values.clone()));
+    }
+    Value::Object(filters)
+}
+
 /// The id prefix of a connection created for a GitHub App handle
 /// (`github-handle-<app_handle_id>`).
 pub(super) const GITHUB_HANDLE_CONNECTION_PREFIX: &str = "github-handle-";
@@ -579,19 +596,11 @@ impl PlexusStore {
             }
         }
 
-        let mut filters = serde_json::Map::new();
-        filters.insert(
-            "required".to_string(),
-            Value::from(manifest.resource_filters.required.clone()),
-        );
-        filters.insert(
-            "write_enabling".to_string(),
-            Value::from(requested_write_enabling.clone()),
-        );
-        if let Some(values) = requested_values {
-            filters.insert("values".to_string(), Value::Object(values.clone()));
-        }
-        Ok(Ok(Value::Object(filters)))
+        Ok(Ok(resource_filter_document(
+            &manifest.resource_filters.required,
+            requested_write_enabling,
+            requested_values,
+        )))
     }
 
     pub fn set_connection_filters(

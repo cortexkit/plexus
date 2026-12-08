@@ -384,9 +384,9 @@ fn unregister(state: &ModuleState, connection_id: &str) {
 
 fn refresh_connection(state: &ModuleState, connection_id: &str) {
     unregister(state, connection_id);
-    // A runtime install or upgrade must have local transport configuration
-    // before a catalog client can use the refreshed tool. Registration reads
-    // the reviewed manifest; it neither resolves credentials nor calls a vendor.
+    // Installs, upgrades, and sign-ins register the transport before the
+    // first governed call. Registration reads the reviewed manifest; it
+    // neither resolves credentials nor calls a vendor.
     match state.store().connection(OWNER, connection_id) {
         Ok(Some(connection)) if matches!(connection.status.as_str(), "active" | "degraded") => {
             if let Err(error) = state.runtime.reconciler.register_connection_transport(

@@ -149,13 +149,20 @@ fn key_provider_requires_one_to_sixty_four_allowed_bytes() {
 }
 
 pub(super) fn linear(key: &str) -> String {
-    with_schemas(&LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\""))).to_string()
+    with_plugin_fields(&LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\"")))
+        .to_string()
 }
 
-fn with_schemas(source: &str) -> Value {
+fn with_plugin_fields(source: &str) -> Value {
     let mut manifest = parse_catalog_manifest(source).unwrap().json;
+    // The built-in connector manifests do not scope writes, but plugin reviews require it.
+    manifest["resource_filters"]["write_enabling"] = json!(["issue_id"]);
     for action in manifest["actions_baseline"].as_array_mut().unwrap() {
-        action["input_schema"] = json!({"type":"object"});
+        action["input_schema"] = if action["risk"] == "read" {
+            json!({"type":"object"})
+        } else {
+            json!({"type":"object", "properties":{"issue_id":{"type":"string"}}})
+        };
     }
     manifest
 }
@@ -277,8 +284,36 @@ async fn signed_linear_card_matches_exact_text() {
 }
 
 #[tokio::test]
+async fn plugin_check_refuses_writes_without_write_enabling_keys() {
+    let mut connector: Value = serde_json::from_str(&linear("cortexkit__linear")).unwrap();
+    connector["resource_filters"]["write_enabling"] = json!([]);
+    let connector = serde_json::to_vec(&connector).unwrap();
+    let manifest = serde_json::to_vec(&signed_manifest(&connector)).unwrap();
+    let params = plan_params(&manifest);
+    let peer = MemberPeer {
+        manifest: &manifest,
+        connector: &connector,
+        expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
+        requested: Mutex::default(),
+    };
+
+    let reply = check_without_fleet(CHECK, &params, &peer).await;
+    assert_eq!(reply["result"]["ok"], false, "{reply}");
+    let refusals = reply["result"]["refusals"].as_array().unwrap();
+    assert_eq!(refusals.len(), 1, "{reply}");
+    assert_eq!(refusals[0]["package"], "@cortexkit/plugin-linear");
+    assert!(
+        refusals[0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("plugin_writes_unscoped: "),
+        "{reply}"
+    );
+}
+
+#[tokio::test]
 async fn plugin_check_reply_fixtures_match_bytes() {
-    let sentry = with_schemas(
+    let sentry = with_plugin_fields(
         &include_str!("../../../../catalog/sentry.jsonc")
             .replace("\"key\": \"sentry\"", "\"key\": \"cortexkit__sentry\""),
     )
