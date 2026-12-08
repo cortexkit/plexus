@@ -645,13 +645,20 @@ fn install_on_conn(
         "auth_required"
     };
     let now = now_ms();
+    let filters = &plugin.manifest.manifest.resource_filters;
+    let resource_filters = super::connections_store::resource_filter_document(
+        &filters.required,
+        filters.write_enabling.iter().map(String::as_str),
+        None,
+    )
+    .to_string();
     let has_connection = if prior.is_none() {
         // Installing adds a connection only. No module or agent gets a grant
         // or a label that could confer authority to use it.
         conn.execute(
             "INSERT INTO connections (principal, connection_id, app_key, status, resource_filters, created_at_ms, updated_at_ms)
-             VALUES (?1, ?2, ?3, ?4, '{}', ?5, ?5)",
-            params![OWNER, connection_id, key, status, now],
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![OWNER, connection_id, key, status, resource_filters, now],
         )?;
         true
     } else {
@@ -666,9 +673,9 @@ fn install_on_conn(
             )?;
         }
         let updated = conn.execute(
-            "UPDATE connections SET generation=generation+1, updated_at_ms=?1
-             WHERE principal=?2 AND connection_id=?3",
-            (now, OWNER, &connection_id),
+            "UPDATE connections SET generation=generation+1, resource_filters=?1, updated_at_ms=?2
+             WHERE principal=?3 AND connection_id=?4",
+            (resource_filters, now, OWNER, &connection_id),
         )?;
         invalidate_plugin_reservations(conn, &connection_id)?;
         updated != 0

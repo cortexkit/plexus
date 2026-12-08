@@ -198,6 +198,48 @@ fn authority_preserving_v1_v2_v1_uses_distinct_ids_and_carries_original_sources(
 }
 
 #[test]
+fn upgrade_reseeds_connection_filters_from_the_new_reviewed_manifest() {
+    let f = Fixture::new();
+    let install = |version, required: &[&str], write_enabling: &[&str]| {
+        let mut plugin = reviewed(PACKAGE, "ck__alpha", version, false);
+        let mut manifest = plugin.manifest.json;
+        manifest["resource_filters"] = json!({
+            "required": required,
+            "optional": [],
+            "write_enabling": write_enabling,
+        });
+        let properties: serde_json::Map<_, _> = required
+            .iter()
+            .chain(write_enabling)
+            .map(|&key| (key.to_owned(), json!({"type":"string"})))
+            .collect();
+        manifest["actions_baseline"][1]["input_schema"]["properties"] = json!(properties);
+        plugin.manifest = ingest_value(manifest).unwrap();
+        f.store
+            .apply_catalog_plugins(version, &[plugin], &BTreeSet::new())
+            .unwrap();
+    };
+    install("v1", &["team"], &["page"]);
+    assert!(matches!(
+        f.store
+            .configure_connection_filters(
+                OWNER,
+                CONNECTION,
+                &json!({"write_enabling":["page"], "values":{"page":["old"]}}),
+            )
+            .unwrap(),
+        crate::storage::ConfigureOutcome::Configured(_)
+    ));
+
+    install("v2", &["workspace"], &["document", "section"]);
+    let connection = f.store.connection(OWNER, CONNECTION).unwrap().unwrap();
+    assert_eq!(
+        connection.resource_filters,
+        json!({"required":["workspace"], "write_enabling":["document","section"]})
+    );
+}
+
+#[test]
 fn upgrade_removing_an_action_narrows_the_replacement_and_mints_only_new_pick() {
     let f = Fixture::new();
     f.apply("original", "v1", false, &["A"]);

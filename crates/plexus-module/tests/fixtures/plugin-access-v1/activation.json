@@ -2,7 +2,7 @@
   "approved": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -39,7 +39,7 @@
   "declined": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
         "state": "declined"
       }
     },
@@ -64,7 +64,7 @@
   "duplicates": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -87,7 +87,7 @@
   "expired": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -107,7 +107,7 @@
   "outsider": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -124,7 +124,7 @@
   "unchanged_package": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9fbea8d4b569fbc2c9e0714b4d06aa6d6768771c0e87c5268bcfe26ca9cbebfd",
+        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
         "selections": {
           "plexus": {
             "alfonsos": [

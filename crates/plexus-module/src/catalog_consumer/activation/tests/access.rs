@@ -268,6 +268,102 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
 }
 
 #[tokio::test]
+async fn first_governed_read_uses_the_transport_registered_after_sign_in() {
+    use plexus_core::{
+        scope::CallScope, AuthorizationRequest, McpRemoteTransport, StubCredentialSource,
+        TransportOutcome,
+    };
+
+    crate::test_support::assert_loopback_is_not_proxied();
+    let (url, vendor) = crate::test_http::FixedRequestServer::start(
+        1,
+        "signed-in plugin",
+        |_, request| {
+            assert!(request.starts_with("GET /find HTTP/1.1"), "{request}");
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer signed-in-token\r\n"),
+                "{request}"
+            );
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
+        },
+    );
+    let mut connector: Value = serde_json::from_str(&linear(KEY)).unwrap();
+    connector["transport"] = json!({"kind":"rest_api","url":url});
+    connector["reuse_path"] = json!("openapi_shim");
+    connector["resource_filters"]["write_enabling"] = json!([]);
+    connector["actions_baseline"] = json!([{
+        "name":"find", "risk":"read",
+        "http":{"method":"GET", "path":"/find", "args_schema":{"type":"object"}}
+    }]);
+    let signed = Signed::with_changes(PACKAGE, "1.0.0", AuthMode::Oauth, connector, |_| {});
+    let (_scratch, store) = fixture();
+    let runtime = crate::ModuleRuntime::with_stub_credentials_and_mcp_transport(
+        Arc::clone(&store),
+        Arc::new(StubCredentialSource::with_default_success(
+            b"signed-in-token".to_vec(),
+        )),
+        Arc::new(McpRemoteTransport::default()),
+        None,
+    );
+    let state = ModuleState {
+        health: Arc::new(crate::health::HealthState::default()),
+        runtime,
+    };
+    let reply = check(&store, &[&signed], &fleet()).await;
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let offer = stored_offer(&store, &reply);
+    let pins = [&signed];
+    let peer = Peer::new("install", &pins).card(Ok(approved(&offer.picks_digest, &[A])));
+    Activation::default()
+        .reconcile(
+            &store,
+            &peer,
+            |ids, refresh| refresh_tools(&state, ids, refresh),
+            &Events::default(),
+        )
+        .await
+        .unwrap();
+    assert_binding(&state, "auth_required", None, None);
+    assert!(!state.runtime.rest_transport.has_connection(ID));
+
+    let credential = "oauth:linear";
+    vault::Reconcile::default()
+        .reconcile(&state, Some(&vault(vec![oauth(credential, "active")])))
+        .unwrap();
+    assert_binding(&state, "active", Some(credential), Some(credential));
+
+    tokio::task::spawn_blocking(move || {
+        let caller = plexus_core::github::PREFRONTAL_PRINCIPAL;
+        let scope = CallScope {
+            owner: caller.into(),
+            scope_ref: "head-1".into(),
+            scope_epoch: 1,
+            kind: Some("head".into()),
+            parent: None,
+            parent_state: None,
+            agent_id: Some(A.into()),
+            delegates: true,
+            owner_authorized: true,
+            flow_id: None,
+        };
+        let request = AuthorizationRequest::new(caller, ID, "find", json!({}))
+            .with_scope(scope)
+            .with_attributed_agent(A);
+        let reservation = state.runtime.engine.authorize(request).unwrap();
+        let outcome = state.runtime.engine.revalidate_and_dispatch(&reservation);
+        assert!(
+            matches!(outcome.outcome, TransportOutcome::Completed { .. }),
+            "{outcome:?}"
+        );
+        vendor.join().unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn activation_pins_card_decisions_and_ordered_pair_changes() {
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
     let mut fixture = serde_json::Map::new();
@@ -674,6 +770,7 @@ fn one_action(package: &str, action: &str, tag: Option<&str>) -> Signed {
     let mut connector = parse_catalog_manifest(&linear(&key)).unwrap().json;
     connector["auth"] = json!({"mode":"none"});
     connector["credential_bindings"] = json!([]);
+    connector["resource_filters"]["write_enabling"] = json!([]);
     connector["actions_baseline"]
         .as_array_mut()
         .unwrap()

@@ -188,6 +188,24 @@ async fn check_packages(
             ))
         }) {
             Ok(Some(connector)) => {
+                let manifest = &connector.manifest.manifest;
+                if manifest.resource_filters.write_enabling.is_empty()
+                    && manifest
+                        .actions_baseline
+                        .iter()
+                        .any(|action| action.risk != Risk::Read)
+                {
+                    // Already-approved plugin versions stay installable, but governance
+                    // refuses their unscoped writes until a scoped version replaces them.
+                    refusals.push(
+                        Refusal::new(
+                            "plugin_writes_unscoped",
+                            "write actions require at least one resource_filters.write_enabling key",
+                        )
+                        .entry(&package.name),
+                    );
+                    continue;
+                }
                 if let Err(error) = claims.claim(
                     &package.name,
                     Some(&connector.capability.tag),
@@ -196,9 +214,7 @@ async fn check_packages(
                     refusals.push(error.entry(&package.name));
                     continue;
                 }
-                let provider = connector
-                    .manifest
-                    .manifest
+                let provider = manifest
                     .auth
                     .oauth
                     .as_ref()
@@ -296,8 +312,7 @@ async fn review_package(
     })?;
     let ingested = review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)?;
     let (reads, writes) = action_counts(&ingested.manifest);
-    // The card checks that the reviewed sign-in and transport are supported;
-    // activation must not accept a package that check would refuse.
+    // Review and activation share the card's sign-in and transport checks.
     let card = render_card(&ingested.manifest, reads, writes)?;
     let tool_names = claims::tool_names(&package.name, &ingested.manifest)?;
     Ok(Some(ReviewedConnector {
