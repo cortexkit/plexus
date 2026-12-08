@@ -38,8 +38,8 @@ fn connector(name: &str, version: &str) -> Signed {
 }
 
 fn project(generation: &mut Value, pins: &[&Signed]) {
-    // The captured prefrontal replies contain skills. Use signed plugin pins
-    // instead, translating the captured status to the corresponding plugin.
+    // Entorhinal's recorded status replies pin skills, not plugins. Swap in
+    // signed plugin pins and carry each captured status over to its plugin.
     generation["closure"] = json!(pins.iter().map(|signed| &signed.pin).collect::<Vec<_>>());
     for status in generation
         .get_mut("pinned_status")
