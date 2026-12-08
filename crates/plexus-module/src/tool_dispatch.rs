@@ -403,6 +403,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             Some(
                 plexus_core::github::reads::bot::BULK_METHOD
                     | plugin_access::GET
+                    | plugin_access::LIST
                     | plugin_access::GRANT
                     | plugin_access::REVOKE
             )

@@ -17,6 +17,8 @@ files pin the corresponding facade refusals.
 To regenerate the tool replies, run
 `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module facade::plugin_tests::`.
 
+`list.json` pins the list replies: no installs, two installs with one granted, a Direct revoke of that grant, and the refusal for a list that names a package.
+
 `switch.json` pins the grant, get and revoke replies and a version 1
 `plugin_access_changed` event with its filter headers. `switch-*.json` pins
 refusals and the admin revoke reply. `migration.json` pins the legacy permissions

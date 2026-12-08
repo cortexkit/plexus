@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod access;
 pub(super) use access::RecoveryFence;
 use access::{current_pairs, pair_changes, GrantPlan, Grants, Guard, JournalIds, Served, Source};
-pub use access::{PluginAccessState, PluginGrantOutcome, PluginPairChange};
+pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange};
 
 pub const OWNER: &str = "direct";
 

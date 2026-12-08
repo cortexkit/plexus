@@ -44,9 +44,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        // The plugin access switch adds three management operations and an
+        // The plugin access feature adds four management operations and an
         // inline change event with agent and package filter headers.
-        "2013ab37ce22528612220942994549672a1ecd0b74a0f6e749335b924f527c9a",
+        "0e8b076b272f67ed7216599c5b147ffd97b61fd13d0a543d8f3a4423443f6707",
         "registration HELLO bytes outside build provenance changed"
     );
 }
