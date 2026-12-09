@@ -16,8 +16,9 @@ recorded frames, not additional fields on the wire.
   store failure comes from a SQLite trigger rejecting the audit row; the limit
   and audit roll back together. `detail.retryable` describes that refusal.
 - `admission.json`: request and bind refusals plus one successful paired app
-  write without build proof. The paired app bind is synthetic: it uses the
-  vendored tagged phone bind shape with an app harness and class. A simulated
+  write without build proof. The paired app bind is Callosum's recorded `app`
+  case from `../provider-route-binds-v1/` (tag
+  `provider-route-binds-vectors-v1.1`). A simulated
   peer or a paired-app harness claiming the computer class is refused at bind
   with `principal_denied`; other refused routes bind but cannot start the watch.
 
