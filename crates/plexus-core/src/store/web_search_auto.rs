@@ -130,7 +130,7 @@ impl PlexusStore {
         key: &SearchKey,
         key_removed: bool,
     ) -> Result<Option<String>, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             let version = i64::try_from(key.record_version)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             let id: Option<String> = conn.query_row(

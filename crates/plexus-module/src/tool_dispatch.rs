@@ -31,6 +31,10 @@ pub(super) async fn handle_frame(
             route_bindings.remove(frame.header.channel, frame.header.epoch)?;
             Ok(true)
         }
+        FrameType::Cancel => {
+            route_bindings.connections_watches.cancel(&frame);
+            Ok(true)
+        }
         FrameType::Request if frame.header.channel == 0 => {
             handle_control_request(frame, writer, state, route_bindings).await?;
             Ok(true)
@@ -83,15 +87,27 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
             };
+            let body = ((federated_route || binding.connections_app)
+                && frame.body.len() <= MAX_REQUEST_BYTES)
+                .then(|| serde_json::from_slice::<Value>(&frame.body).ok())
+                .flatten();
+            let method = body
+                .as_ref()
+                .and_then(|body| body.get("method"))
+                .and_then(Value::as_str);
+            let app_method = method.filter(|method| connections_app::is_method(method));
+            if app_method.is_some() && !binding.connections_app {
+                connections_app::reply(writer, &frame, Err(connections_app::unadmitted())).await?;
+                return Ok(true);
+            }
             // Classify federated frames as soon as the binding is known, before
             // capacity, deadline, identity validation or method/tool dispatch.
-            if federated_route {
-                let body = (frame.body.len() <= MAX_REQUEST_BYTES)
-                    .then(|| serde_json::from_slice::<Value>(&frame.body).ok())
-                    .flatten();
+            if federated_route && app_method.is_none() {
                 let object = body.as_ref().and_then(Value::as_object);
                 if !object.is_some_and(|object| {
-                    if binding.phone_route {
+                    if binding.connections_app {
+                        false
+                    } else if binding.phone_route {
                         plugin_access::phone_serves(
                             &binding,
                             object.get("method").and_then(Value::as_str),
@@ -127,6 +143,20 @@ pub(super) async fn handle_frame(
                 send(writer, response).await?;
                 return Ok(true);
             };
+            if app_method == Some(connections_app::WATCH) {
+                route_bindings
+                    .connections_watches
+                    .start(
+                        state,
+                        writer,
+                        frame,
+                        body.expect("app method decoded"),
+                        (permit, principal_permit),
+                    )
+                    .await?;
+                return Ok(true);
+            }
+            let app_request = app_method.is_some().then_some(body).flatten();
             let writer = writer.clone();
             let state = Arc::clone(state);
             if catalog_route {
@@ -181,7 +211,14 @@ pub(super) async fn handle_frame(
                         budget.clone(),
                     );
                     runtime.block_on(async {
-                        serve_tool_request(frame, &writer, &state, &route_bindings, budget).await;
+                        if let Some(request) = app_request {
+                            let result = connections_app::execute(&state, &binding.principal, request);
+                            if let Err(error) = connections_app::reply(&writer, &frame, result).await {
+                                plexus_core::diag!(warn wire: "could not send connections app reply: {error}");
+                            }
+                        } else {
+                            serve_tool_request(frame, &writer, &state, &route_bindings, budget).await;
+                        }
                     })
                 })
                 .await;
@@ -404,6 +441,9 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     };
     // Bulk reads use the facade's identical validation and refusal rendering.
     let method = object.get("method").and_then(Value::as_str);
+    if method.is_some_and(connections_app::is_method) {
+        return connections_app::reply(writer, &frame, Err(connections_app::unadmitted())).await;
+    }
     if object.contains_key("method")
         && !matches!(
             method,

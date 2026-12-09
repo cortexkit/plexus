@@ -1,0 +1,31 @@
+# Connections and search settings for the Alfonso app
+
+Plexus records these samples by sending requests to its route and operation
+handlers against a fixed store fixture and a fixed UTC search clock. IDs and
+repositories are synthetic. Labels and `type`/`body` wrappers describe the
+recorded frames, not additional fields on the wire.
+
+- `overview.json`: the body of `connections.overview {}`. The digest covers
+  canonical JSON without `digest` or `used_this_month`. A count is per connection
+  owner, not per caller. Credential IDs are vault references, never secrets.
+- `watch.json`: `connections.watch {digest}` with a stale digest, followed by a
+  committed connection health change, a search count change, and cancellation.
+  The third `StreamData` has the same digest as the second; clients re-read the
+  overview for counts. `StreamEnd` has no wire body (`null` in the capture).
+- `monthly-limit.json`: set, replace and clear results, and all refusals. The
+  store failure comes from a SQLite trigger rejecting the audit row; the limit
+  and audit roll back together. `detail.retryable` describes that refusal.
+- `admission.json`: request and bind refusals plus one successful paired app
+  write without build proof. The paired app bind is synthetic: it uses the
+  vendored tagged phone bind shape with an app harness and class. A simulated
+  peer or a paired-app harness claiming the computer class is refused at bind
+  with `principal_denied`; other refused routes bind but cannot start the watch.
+
+Regenerate on Linux from the repository root:
+
+```sh
+PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::connections_app_samples -- --exact
+```
+
+The test regenerates `SHA256SUMS` with the samples. In compare mode it checks
+the captures byte for byte.

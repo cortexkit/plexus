@@ -21,6 +21,7 @@ macro_rules! eprintln {
 mod background;
 mod catalog_consumer;
 mod catalog_loader;
+mod connections_app;
 mod facade;
 mod facade_catalog;
 mod facade_connections;
@@ -308,6 +309,8 @@ mod relay_vectors;
 mod call_mode_tests;
 #[cfg(test)]
 mod code_search_tests;
+#[cfg(test)]
+mod connections_app_tests;
 #[cfg(test)]
 mod federated_tests;
 #[cfg(test)]

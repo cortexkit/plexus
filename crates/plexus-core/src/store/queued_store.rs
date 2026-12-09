@@ -7,12 +7,14 @@ use std::sync::{Condvar, Mutex, PoisonError};
 pub(super) struct SqliteStore {
     sqlite: cortexkit_store::SqliteStore,
     writers: WriterQueue,
+    pub(super) overview_changes: tokio::sync::watch::Sender<super::OverviewChanges>,
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
     Ok(SqliteStore {
         sqlite: cortexkit_store::open_sqlite(descriptor)?,
         writers: WriterQueue::default(),
+        overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
     })
 }
 
@@ -36,6 +38,31 @@ impl SqliteStore {
         // queued request on every iteration, even with short transactions.
         let _turn = self.writers.enter();
         self.sqlite.with_conn_fenced(work)
+    }
+
+    /// Tag only transactions that can change the overview projection. The
+    /// generation advances after commit, not on rollback or an empty write.
+    pub(super) fn with_overview_write<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let (value, changed) = self.with_conn_fenced(|conn| {
+            let before = conn.total_changes();
+            let value = work(conn)?;
+            Ok((value, conn.total_changes() != before))
+        })?;
+        if changed {
+            self.overview_changes.send_modify(|signal| {
+                signal.structure = signal.structure.wrapping_add(1);
+            });
+        }
+        Ok(value)
+    }
+
+    pub(super) fn wake_overview_counts(&self) {
+        self.overview_changes.send_modify(|signal| {
+            signal.counts = signal.counts.wrapping_add(1);
+        });
     }
 
     pub(super) fn migrate(

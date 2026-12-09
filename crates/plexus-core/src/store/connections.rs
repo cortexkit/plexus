@@ -409,7 +409,7 @@ impl PlexusStore {
         let filters = serde_json::to_string(resource_filters)
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             conn.execute(
                 "INSERT INTO connections
                     (connection_id, principal, app_key, status, resource_filters,
@@ -644,7 +644,7 @@ impl PlexusStore {
         connection_id: &str,
     ) -> Result<bool, StoreError> {
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             let changed = conn.execute(
                 "UPDATE connections SET status = 'active', health_state = ?1,
                         generation = generation + 1, updated_at_ms = ?2
@@ -677,7 +677,7 @@ impl PlexusStore {
         let health = serde_json::to_string(health_state)
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             let changed = conn.execute(
                 "UPDATE connections SET status = ?1, health_state = ?2,
                         generation = generation + 1, updated_at_ms = ?3
@@ -698,8 +698,9 @@ impl PlexusStore {
         connection_id: &str,
     ) -> Result<bool, StoreError> {
         let now = now_ms();
-        self.inner
-            .with_conn_fenced(|conn| revoke_connection_on_conn(conn, principal, connection_id, now))
+        self.inner.with_overview_write(|conn| {
+            revoke_connection_on_conn(conn, principal, connection_id, now)
+        })
     }
 
     /// [`Self::revoke_connection`] on behalf of `caller`, who must hold a live
@@ -721,7 +722,7 @@ impl PlexusStore {
         }
         race_point("connection_admin_revoke");
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
                 return Ok(ConnectionAdminRevokeOutcome::AdminRequired);
             }
@@ -764,7 +765,7 @@ impl PlexusStore {
         apply: bool,
     ) -> Result<DeleteConnectionOutcome, StoreError> {
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             self.delete_connection_on_conn(conn, principal, connection_id, apply, now)
         })
     }
@@ -901,7 +902,7 @@ impl PlexusStore {
         };
         let takes_instance_url = self.manifest_takes_instance_url(&app_key)?;
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             let ticket: Option<TicketRow> = conn
                 .query_row(
                     "SELECT connection_id, expires_at, status, risk_ceiling, action_selectors,
@@ -1103,7 +1104,7 @@ impl PlexusStore {
         credential_id: &str,
     ) -> Result<bool, StoreError> {
         let binding = encode_reference_binding(credential_id).map_err(StoreError::Backend)?;
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             let changed = conn.execute(
                 "UPDATE connections SET credential_binding = ?1, generation = generation + 1,
                      updated_at_ms = ?2

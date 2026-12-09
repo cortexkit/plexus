@@ -69,7 +69,7 @@ impl PlexusStore {
     }
 
     pub(crate) fn retire_github_agent(&self, agent: &str) -> Result<(), StoreError> {
-        let changed = self.inner.with_conn_fenced(|conn| {
+        let changed = self.inner.with_overview_write(|conn| {
             let changed = conn.execute("UPDATE github_app_handle SET status='disabled',proven_at=NULL WHERE agent_id=?1
                 AND (status<>'disabled' OR app_handle_id IN (SELECT app_handle_id FROM github_attested_probe))", [agent])?;
             conn.execute("UPDATE action_requests SET status='denied' WHERE agent_id=?1 AND status IN ('pending','approved')", [agent])?;
@@ -102,7 +102,7 @@ impl PlexusStore {
     /// rejects an agent or credential assigned to two different handles.
     #[cfg(any(test, feature = "test-support"))]
     pub fn put_github_handle(&self, handle: &GithubHandle) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             conn.execute(
                 "INSERT INTO github_app_handle
                  (app_handle_id, agent_id, app_id, installation_id, credential_reference,
@@ -144,7 +144,7 @@ impl PlexusStore {
         repository: &str,
         app_handle_id: &str,
     ) -> Result<i64, StoreError> {
-        let generation = self.inner.with_conn_fenced(|conn| {
+        let generation = self.inner.with_overview_write(|conn| {
             bind_repo_on_conn(conn, repository, app_handle_id)?;
             conn.query_row(
                 "SELECT generation FROM github_repo_binding_generation WHERE singleton=1",
@@ -196,7 +196,7 @@ impl PlexusStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn unbind_github_repo(&self, repository: &str) -> Result<i64, StoreError> {
         let repository = &crate::github::canonical_repository(repository);
-        let (generation, changed) = self.inner.with_conn_fenced(|conn| {
+        let (generation, changed) = self.inner.with_overview_write(|conn| {
             let tx = conn;
             let previous: Option<String> = tx
                 .query_row(
@@ -1831,7 +1831,7 @@ impl PlexusStore {
         attested: Option<AttestedImportGuard<'_>>,
     ) -> Result<Result<bool, String>, StoreError> {
         let refusal = std::sync::Mutex::new(None::<String>);
-        let result = self.inner.with_conn_fenced(|conn| {
+        let result = self.inner.with_overview_write(|conn| {
             let tx = conn;
             let refuse = |code: String| {
                 *refusal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(code);
@@ -2558,7 +2558,7 @@ impl PlexusStore {
             .iter()
             .map(|name| crate::github::canonical_repository(name))
             .collect();
-        let result = self.inner.with_conn_fenced(|tx| {
+        let result = self.inner.with_overview_write(|tx| {
             // The switch may have flipped after the watcher's installation read.
             if manifest.is_some() && policy_apply::enabled_on_conn(tx)? {
                 return Ok((json!({"deferred_to_policy": true}), false));
@@ -2692,7 +2692,7 @@ impl PlexusStore {
     ) -> Result<Result<Value, String>, StoreError> {
         let repository = &crate::github::canonical_repository(repository);
         let refusal = std::sync::Mutex::new(None::<String>);
-        let result = self.inner.with_conn_fenced(|tx| {
+        let result = self.inner.with_overview_write(|tx| {
             let refuse = |code: String| -> rusqlite::Result<Value> {
                 *refusal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(code);
                 Err(rusqlite::Error::QueryReturnedNoRows)
@@ -2884,7 +2884,7 @@ impl PlexusStore {
         binding_generation: i64,
         proven_at: Option<i64>,
     ) -> Result<bool, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             Ok(conn.execute(
                 "UPDATE github_app_handle SET proven_at=?2 WHERE app_handle_id=?1 AND credential_generation=?3
                     AND (SELECT generation FROM github_repo_binding_generation WHERE singleton=1)=?4",

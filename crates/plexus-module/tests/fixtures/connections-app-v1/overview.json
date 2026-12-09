@@ -1,0 +1,105 @@
+{
+  "bots": [
+    {
+      "agent_id": "agent-bot-off",
+      "app": "bot-off",
+      "credential": "github_app:bot-off",
+      "enabled": false,
+      "proved_at_ms": null,
+      "repositories": []
+    },
+    {
+      "agent_id": "agent-bot-on",
+      "app": "bot-on",
+      "credential": "github_app:bot-on",
+      "enabled": true,
+      "proved_at_ms": 1767484800000,
+      "repositories": [
+        "example/alpha",
+        "example/zeta"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "app_key": "brave_rest",
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "owner": "direct",
+      "state": "active"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "disabled-connection",
+      "credential": null,
+      "owner": "direct",
+      "state": "disabled"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "needs-key",
+      "credential": null,
+      "owner": "direct",
+      "state": "auth_required"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "old-connection",
+      "credential": null,
+      "owner": "direct",
+      "state": "revoked"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "pending-connection",
+      "credential": null,
+      "owner": "direct",
+      "state": "pending"
+    },
+    {
+      "app_key": "ck__linear",
+      "connection_id": "plugin-ck__linear",
+      "credential": null,
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-linear",
+      "state": "active"
+    },
+    {
+      "app_key": "exa_rest",
+      "connection_id": "exa",
+      "credential": null,
+      "owner": "reserved:prefrontal",
+      "state": "degraded"
+    }
+  ],
+  "digest": "sha256:be4bfa8600a22c403e3747b33d4e8a41d934f7cc348ce854304c2f0f19ffaeb2",
+  "search": [
+    {
+      "connected": true,
+      "connection_id": "exa",
+      "credential": "apikey:exa",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": null,
+      "provider": "exa",
+      "used_this_month": 0
+    },
+    {
+      "connected": true,
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 100,
+      "provider": "brave",
+      "used_this_month": 1
+    },
+    {
+      "connected": false,
+      "connection_id": null,
+      "credential": "apikey:kagi",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 10,
+      "provider": "kagi",
+      "used_this_month": 0
+    }
+  ]
+}

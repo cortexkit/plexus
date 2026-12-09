@@ -1,0 +1,194 @@
+//! Operator-app routes for connection facts, watch delivery and spending limits.
+
+use super::*;
+use plexus_core::{jcs::jcs_sha256, web_search::providers::provider_named};
+use serde::Deserialize;
+
+pub(super) const OVERVIEW: &str = "connections.overview";
+pub(super) const WATCH: &str = "connections.watch";
+pub(super) const LIMIT: &str = "search.set_monthly_limit";
+
+mod watches;
+pub(super) use watches::Watches;
+
+pub(super) fn is_method(method: &str) -> bool {
+    matches!(method, OVERVIEW | WATCH | LIMIT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    method: String,
+    params: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverviewParams {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WatchParams {
+    digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LimitParams {
+    provider: String,
+    limit: Value,
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
+    serde_json::from_value(value).map_err(|_| invalid_request())
+}
+
+fn invalid_request() -> ErrorBody {
+    ErrorBody::new("invalid_request", "invalid connections app request")
+}
+
+pub(super) fn unadmitted() -> ErrorBody {
+    ErrorBody::new(
+        "caller_not_allowed",
+        "this operation requires an Alfonso desktop app route",
+    )
+}
+
+fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
+    plexus_core::diag!(warn storage: "connections app store operation failed: {error}");
+    ErrorBody::new(
+        "store_failure",
+        "connections app data could not be read or changed",
+    )
+    .with_detail(json!({"retryable":true}))
+}
+
+pub(super) fn execute(
+    state: &ModuleState,
+    principal: &Principal,
+    value: Value,
+) -> Result<Value, ErrorBody> {
+    let envelope: Envelope = decode(value)?;
+    match envelope.method.as_str() {
+        OVERVIEW => {
+            let _: OverviewParams = decode(envelope.params)?;
+            let facts = state
+                .store()
+                .connections_overview(state.runtime.web_search.now_ms(), true)
+                .map_err(|error| store_failure(&error))?;
+            let mut reply = serde_json::to_value(facts).map_err(|error| store_failure(&error))?;
+            reply["digest"] = json!(digest(&reply)?);
+            Ok(reply)
+        }
+        LIMIT => {
+            let LimitParams { provider, limit } = decode(envelope.params)?;
+            let limit = if limit.is_null() {
+                None
+            } else {
+                Some(
+                    limit
+                        .as_u64()
+                        .and_then(|limit| u32::try_from(limit).ok())
+                        .filter(|limit| {
+                            (1..=plexus_core::storage::web_search_store::MAX_WEB_SEARCH_ALLOWANCE)
+                                .contains(limit)
+                        })
+                        .ok_or_else(invalid_request)?,
+                )
+            };
+            if provider_named(&provider).is_none() {
+                return Err(ErrorBody::new(
+                    "unknown_provider",
+                    "unknown web search provider",
+                ));
+            }
+            let previous = state
+                .store()
+                .set_web_search_allowance_audited(
+                    &provider,
+                    limit,
+                    &principal::principal_key(principal),
+                )
+                .map_err(|error| store_failure(&error))?;
+            Ok(json!({"provider":provider,"previous":previous,"limit":limit}))
+        }
+        _ => Err(invalid_request()),
+    }
+}
+
+fn digest(reply: &Value) -> Result<String, ErrorBody> {
+    let mut structure = reply.clone();
+    if let Some(fields) = structure.as_object_mut() {
+        fields.remove("digest");
+    }
+    if let Some(rows) = structure["search"].as_array_mut() {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            row.remove("used_this_month");
+        }
+    }
+    jcs_sha256(&structure).map_err(|error| store_failure(&error))
+}
+
+pub(super) async fn reply(
+    writer: &mpsc::Sender<Frame>,
+    request: &Frame,
+    result: Result<Value, ErrorBody>,
+) -> Result<(), ModuleError> {
+    match result {
+        Ok(body) => write_frame_body(writer, request, FrameType::Response, &body).await,
+        Err(error) => write_frame_body(writer, request, FrameType::Error, &error).await,
+    }
+}
+
+async fn write_frame_body(
+    writer: &mpsc::Sender<Frame>,
+    request: &Frame,
+    kind: FrameType,
+    body: &impl serde::Serialize,
+) -> Result<(), ModuleError> {
+    write_frame_bytes(
+        writer,
+        request,
+        kind,
+        serde_json::to_vec(body).map_err(ModuleError::Json)?,
+    )
+    .await
+}
+
+async fn write_frame_bytes(
+    writer: &mpsc::Sender<Frame>,
+    request: &Frame,
+    kind: FrameType,
+    body: Vec<u8>,
+) -> Result<(), ModuleError> {
+    let frame = Frame::build_with_version(
+        request.header.ver,
+        kind,
+        Flags::new(false, Priority::Interactive, false),
+        request.header.channel,
+        request.header.epoch,
+        request.header.corr,
+        body,
+    )
+    .map_err(|error| ModuleError::Message(error.to_string()))?;
+    send(writer, frame).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_ignores_search_counts_but_not_limits() {
+        let structure = json!({"connections":[],"bots":[],"search":[{"monthly_limit":5}]});
+        let mut reply = structure.clone();
+        let expected = jcs_sha256(&structure).unwrap();
+        reply["digest"] = json!(expected);
+        reply["search"][0]["used_this_month"] = json!(2);
+        assert_eq!(digest(&reply).unwrap(), expected);
+        reply["search"][0]["used_this_month"] = json!(3);
+        assert_eq!(digest(&reply).unwrap(), expected);
+        reply["search"][0]["monthly_limit"] = json!(6);
+        assert_ne!(digest(&reply).unwrap(), expected);
+    }
+}

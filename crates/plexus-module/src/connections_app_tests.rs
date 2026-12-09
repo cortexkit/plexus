@@ -1,0 +1,574 @@
+use super::*;
+use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
+use plexus_core::web_search::{ExaRestBackend, WebSearchService};
+
+const OVERVIEW: &str = "connections.overview";
+const WATCH: &str = "connections.watch";
+const LIMIT: &str = "search.set_monthly_limit";
+const NOW_MS: i64 = 1_767_484_800_000;
+
+struct Rig {
+    state: Arc<ModuleState>,
+    routes: Arc<RouteBindings>,
+    writer: mpsc::Sender<Frame>,
+    replies: mpsc::Receiver<Frame>,
+    correlation: u64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self::with_store(test_support::open_memory_store("connections-app"))
+    }
+
+    fn with_store(store: PlexusStore) -> Self {
+        let (writer, replies) = mpsc::channel(16);
+        let mut runtime = runtime_for_test(Arc::new(store));
+        runtime.web_search = Arc::new(WebSearchService::with_clock(
+            Arc::new(ExaRestBackend),
+            Arc::new(|| NOW_MS),
+        ));
+        Self {
+            state: Arc::new(ModuleState {
+                health: Arc::new(health::HealthState::new()),
+                runtime,
+            }),
+            routes: Arc::new(RouteBindings::new()),
+            writer,
+            replies,
+            correlation: 0,
+        }
+    }
+
+    async fn request(&mut self, channel: u16, epoch: u32, body: Value) -> u64 {
+        self.correlation += 1;
+        let frame = Frame::build(
+            FrameType::Request,
+            wire::control_flags(),
+            channel,
+            epoch,
+            self.correlation,
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .unwrap();
+        assert!(handle_frame(frame, &self.writer, &self.state, &self.routes)
+            .await
+            .unwrap());
+        self.correlation
+    }
+
+    async fn frame(&mut self, correlation: u64) -> Frame {
+        let frame = bounded::recv_within(
+            self.replies.recv(),
+            std::time::Duration::from_secs(5),
+            "connections app reply",
+        )
+        .await;
+        assert_eq!(frame.header.corr, correlation);
+        frame
+    }
+
+    async fn bind(&mut self, app: Option<&str>) {
+        assert_eq!(
+            self.bind_wire(local_bind(app)).await.header.ty,
+            FrameType::Response
+        );
+    }
+
+    async fn bind_wire(&mut self, bind: Value) -> Frame {
+        let id = self.request(0, 0, bind).await;
+        self.frame(id).await
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Frame {
+        let id = self
+            .request(17, 3, json!({"method":method,"params":params}))
+            .await;
+        self.frame(id).await
+    }
+
+    async fn cancel(&mut self, correlation: u64) -> Frame {
+        let frame = Frame::build(
+            FrameType::Cancel,
+            wire::control_flags(),
+            17,
+            3,
+            correlation,
+            vec![],
+        )
+        .unwrap();
+        assert!(handle_frame(frame, &self.writer, &self.state, &self.routes)
+            .await
+            .unwrap());
+        self.frame(correlation).await
+    }
+}
+
+fn local_bind(app: Option<&str>) -> Value {
+    let mut bind = serde_json::to_value(ModuleControlRequest::RouteBind {
+        route_channel: 17,
+        epoch: 3,
+        target: subc_protocol::RouteTarget::ManagementSurface {
+            module_id: DEFAULT_MODULE_ID.into(),
+        },
+        identity: subc_protocol::BindIdentity::new("direct", "session"),
+        principal: Some(Principal::Direct),
+        scope: None,
+        call_mode: None,
+        role_versions: None,
+        consumer_capabilities: None,
+        admission_facts: None,
+    })
+    .unwrap();
+    if let Some(app) = app {
+        bind["operator_app"] = json!({"app":app,"pid":42});
+    }
+    bind
+}
+
+fn paired_bind(prefix: &str, class: &str) -> Value {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../tests/fixtures/provider-route-binds-v1/cases.json"
+    ))
+    .unwrap();
+    let source = if class == "computer" {
+        "computer"
+    } else {
+        "phone_no_proof"
+    };
+    let mut bind = vectors["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["case"] == source)
+        .unwrap()["binds"][0]
+        .clone();
+    let fingerprint = bind["scope"]["attributes"]["federated"]["peer_fingerprint"]
+        .as_str()
+        .unwrap();
+    bind["identity"]["harness"] = json!(format!("{prefix}:{fingerprint}"));
+    bind["scope"]["attributes"]["federated"]["peer_class"] = json!(class);
+    bind["route_channel"] = json!(17);
+    bind["epoch"] = json!(3);
+    bind["target"] = json!({"kind":"management_surface","module_id":"plexus"});
+    bind
+}
+
+fn body(frame: &Frame) -> Value {
+    serde_json::from_slice(&frame.body).unwrap()
+}
+
+fn refused(frame: &Frame, code: &str) {
+    assert_eq!(frame.header.ty, FrameType::Error, "{}", body(frame));
+    assert_eq!(body(frame)["code"], code);
+}
+
+#[tokio::test]
+async fn app_stamp_is_required_and_only_the_daemon_bind_counts() {
+    let mut rig = Rig::new();
+    for app in [None, Some("another-app")] {
+        rig.bind(app).await;
+        for (method, params) in [
+            (OVERVIEW, json!({})),
+            (WATCH, json!({"digest":"stale"})),
+            (LIMIT, json!({"provider":"brave","limit":5})),
+        ] {
+            refused(&rig.call(method, params).await, "caller_not_allowed");
+        }
+    }
+    rig.bind(Some("alfonso-desktop")).await;
+    let overview = rig.call(OVERVIEW, json!({})).await;
+    assert_eq!(
+        overview.header.ty,
+        FrameType::Response,
+        "{}",
+        body(&overview)
+    );
+    refused(
+        &rig.call(OVERVIEW, json!({"operator_app":"alfonso-desktop"}))
+            .await,
+        "invalid_request",
+    );
+}
+
+#[tokio::test]
+async fn limits_are_set_replaced_cleared_and_validated() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    for (limit, previous) in [
+        (json!(5), Value::Null),
+        (json!(6), json!(5)),
+        (Value::Null, json!(6)),
+    ] {
+        let reply = rig
+            .call(LIMIT, json!({"provider":"brave","limit":limit}))
+            .await;
+        assert_eq!(reply.header.ty, FrameType::Response);
+        assert_eq!(
+            body(&reply),
+            json!({"provider":"brave","previous":previous,"limit":limit})
+        );
+    }
+    for params in [
+        json!({"provider":"brave"}),
+        json!({"provider":"brave","limit":0}),
+        json!({"provider":"brave","limit":1.0}),
+        json!({"provider":"brave","limit":5,"unexpected":true}),
+    ] {
+        refused(&rig.call(LIMIT, params).await, "invalid_request");
+    }
+    refused(
+        &rig.call(LIMIT, json!({"provider":"not-a-provider","limit":5}))
+            .await,
+        "unknown_provider",
+    );
+    assert_eq!(
+        rig.state.store().web_search_allowance("brave").unwrap(),
+        None
+    );
+    assert_eq!(rig.state.store().list_audit("direct").unwrap().len(), 3);
+}
+
+fn seed(store: &PlexusStore) {
+    use plexus_core::storage::catalog_plugins::ReviewedPlugin;
+
+    for (owner, id, key, state) in [
+        ("direct", "brave", "brave_rest", "active"),
+        ("reserved:prefrontal", "exa", "exa_rest", "degraded"),
+        ("direct", "needs-key", "example", "auth_required"),
+        ("direct", "old-connection", "example", "revoked"),
+        ("direct", "disabled-connection", "example", "disabled"),
+        ("direct", "pending-connection", "example", "pending"),
+    ] {
+        store
+            .insert_connection(owner, id, key, state, &json!({}))
+            .unwrap();
+    }
+    let brave = store.connection("direct", "brave").unwrap().unwrap();
+    assert!(store
+        .rebind_credential_reference("direct", "brave", brave.generation, "apikey:brave:work")
+        .unwrap());
+    store.set_web_search_allowance("brave", 100).unwrap();
+    store.set_web_search_allowance("kagi", 10).unwrap();
+    store
+        .reserve_web_search_allowance("brave", "direct", NOW_MS)
+        .unwrap();
+    store
+        .reserve_web_search_allowance("brave", "not-the-owner", NOW_MS)
+        .unwrap();
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version":1, "key":"ck__linear", "name":"Linear", "description":"Plugin fixture", "tier":"S2",
+        "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+        "transport":{"kind":"mcp_remote", "url":"https://example.test/mcp"}, "auth":{"mode":"none"},
+        "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+        "actions_baseline":[{"name":"search", "risk":"read", "input_schema":{"type":"object"}}],
+        "defaults":{"ask_first_risk":["write"]}, "availability":"ga",
+    })).unwrap();
+    store
+        .apply_catalog_plugins(
+            "v1",
+            &[ReviewedPlugin {
+                package: "@cortexkit/plugin-linear".into(),
+                version: "v1".into(),
+                manifest_sha256: "manifest".into(),
+                archive_sha256: "archive".into(),
+                key_provider: None,
+                manifest,
+            }],
+            &Default::default(),
+        )
+        .unwrap();
+
+    for (app, status, proof) in [
+        ("bot-on", "enabled", Some(NOW_MS)),
+        ("bot-off", "disabled", None),
+    ] {
+        let connection_id = format!("github-handle-{app}");
+        store
+            .insert_connection("direct", &connection_id, "github", "active", &json!({}))
+            .unwrap();
+        store
+            .put_github_handle(&GithubHandle {
+                app_handle_id: app.into(),
+                agent_id: format!("agent-{app}"),
+                app_id: 1,
+                installation_id: Some(999),
+                credential_reference: format!("github_app:{app}"),
+                credential_generation: 1,
+                status: status.into(),
+                proven_at: proof,
+                connection_principal: "direct".into(),
+                connection_id,
+            })
+            .unwrap();
+    }
+    for repository in ["example/zeta", "example/alpha"] {
+        store.bind_github_repo(repository, "bot-on").unwrap();
+    }
+}
+
+fn sample_frame(frame: &Frame) -> Value {
+    let body = if frame.body.is_empty() {
+        Value::Null
+    } else {
+        body(frame)
+    };
+    json!({"type":format!("{:?}",frame.header.ty),"body":body})
+}
+
+async fn capture_overview_and_watch() -> (Value, Value) {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    seed(&store);
+    rig.bind(Some("alfonso-desktop")).await;
+    let frame = rig.call(OVERVIEW, json!({})).await;
+    let overview = body(&frame);
+    assert_eq!(frame.header.ty, FrameType::Response, "{overview}");
+    assert_eq!(overview["search"].as_array().unwrap().len(), 3);
+    assert_eq!(overview["search"][1]["used_this_month"], 1); // Brave, after Exa.
+    assert_eq!(overview["search"][1]["credential"], "apikey:brave:work");
+    assert_eq!(
+        overview["search"][1]["month_starts_again_ms"],
+        1_769_904_000_000_i64
+    );
+    assert_eq!(
+        overview["bots"][1]["repositories"],
+        json!(["example/alpha", "example/zeta"])
+    );
+    assert!(overview["bots"][1].get("installation_id").is_none());
+    let connections = overview["connections"].as_array().unwrap();
+    assert!(connections
+        .iter()
+        .any(|row| row["plugin"] == "@cortexkit/plugin-linear"));
+    assert!(connections.iter().all(|row| !row["connection_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("github-handle-")));
+
+    let watch = rig
+        .request(17, 3, json!({"method":WATCH,"params":{"digest":"stale"}}))
+        .await;
+    let first = rig.frame(watch).await;
+    assert_eq!(first.header.ty, FrameType::StreamData);
+    assert_eq!(body(&first), json!({"digest":overview["digest"]}));
+
+    let mut store_changes = store.subscribe_connections_overview();
+    let previous = *store_changes.borrow_and_update();
+    store
+        .append_audit(&AuditRecord::ceremony(
+            "direct", None, None, "test", "read", None,
+        ))
+        .unwrap();
+    assert!(!store_changes.has_changed().unwrap());
+    assert!(rig.replies.try_recv().is_err());
+
+    store
+        .set_connection_health("direct", "brave", "degraded", &json!({}))
+        .unwrap();
+    let after_health = *store_changes.borrow_and_update();
+    assert_eq!(after_health.structure, previous.structure + 1);
+    assert_eq!(after_health.counts, previous.counts);
+    let changed = rig.frame(watch).await;
+    assert_eq!(changed.header.ty, FrameType::StreamData);
+    assert_ne!(body(&changed), body(&first));
+    let after_structure = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(body(&changed), json!({"digest":after_structure["digest"]}));
+
+    store
+        .reserve_web_search_allowance("brave", "direct", NOW_MS)
+        .unwrap();
+    let after_search = *store_changes.borrow_and_update();
+    assert_eq!(after_search.structure, after_health.structure);
+    assert_eq!(after_search.counts, after_health.counts + 1);
+    let count = rig.frame(watch).await;
+    assert_eq!(count.header.ty, FrameType::StreamData);
+    assert_eq!(body(&count), body(&changed));
+    let after_count = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(after_count["search"][1]["used_this_month"], 2);
+    assert_eq!(after_count["digest"], after_structure["digest"]);
+    let end = rig.cancel(watch).await;
+    assert_eq!(end.header.ty, FrameType::StreamEnd);
+    assert!(end.body.is_empty());
+
+    (
+        overview,
+        json!({"request":{"digest":"stale"},"frames":[sample_frame(&first),sample_frame(&changed),sample_frame(&count),sample_frame(&end)]}),
+    )
+}
+
+async fn capture_limits() -> Value {
+    let scratch = Scratch::database("connections-app-limit-fixture");
+    let mut rig = Rig::with_store(crate::test_fixtures::open_file_store(&scratch));
+    let mut replies = serde_json::Map::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    for (name, limit, previous) in [
+        ("set", json!(5), Value::Null),
+        ("replace", json!(10), json!(5)),
+        ("clear", Value::Null, json!(10)),
+    ] {
+        let frame = rig
+            .call(LIMIT, json!({"provider":"brave","limit":limit}))
+            .await;
+        assert_eq!(frame.header.ty, FrameType::Response);
+        assert_eq!(
+            body(&frame),
+            json!({"provider":"brave","previous":previous,"limit":limit})
+        );
+        replies.insert(name.into(), sample_frame(&frame));
+    }
+    for (name, code, params) in [
+        (
+            "invalid_request",
+            "invalid_request",
+            json!({"provider":"brave","limit":0}),
+        ),
+        (
+            "unknown_provider",
+            "unknown_provider",
+            json!({"provider":"unknown","limit":5}),
+        ),
+    ] {
+        let frame = rig.call(LIMIT, params).await;
+        refused(&frame, code);
+        replies.insert(name.into(), sample_frame(&frame));
+    }
+    rig.bind(None).await;
+    let unadmitted = rig.call(LIMIT, json!({"provider":"brave","limit":5})).await;
+    refused(&unadmitted, "caller_not_allowed");
+    replies.insert("caller_not_allowed".into(), sample_frame(&unadmitted));
+    rig.bind(Some("alfonso-desktop")).await;
+
+    let sqlite = rusqlite::Connection::open(&scratch).unwrap();
+    sqlite
+        .execute_batch(
+            "CREATE TRIGGER test_refuse_audit BEFORE INSERT ON audit_journal
+        WHEN NEW.action = 'set_web_search_allowance'
+        BEGIN SELECT RAISE(ABORT, 'fixture audit failure'); END;",
+        )
+        .unwrap();
+    let failure = rig.call(LIMIT, json!({"provider":"brave","limit":5})).await;
+    refused(&failure, "store_failure");
+    assert_eq!(body(&failure)["detail"]["retryable"], true);
+    assert_eq!(
+        rig.state.store().web_search_allowance("brave").unwrap(),
+        None
+    );
+    assert_eq!(rig.state.store().list_audit("direct").unwrap().len(), 3);
+    replies.insert("store_failure".into(), sample_frame(&failure));
+    Value::Object(replies)
+}
+
+fn scoped_bind(flow: bool) -> Value {
+    use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
+    let mut bind = local_bind(None);
+    let owner = Principal::Reserved {
+        module_id: "prefrontal".into(),
+    };
+    let stamp = ScopeStamp::new(owner.clone(), "fixture", 1, ScopeKind::Head).with_attributes(
+        ScopeAttributes::new()
+            .with_agent_id(Some("fixture-agent".into()))
+            .with_flow_id(flow.then(|| "fixture-flow".into())),
+    );
+    bind["principal"] = serde_json::to_value(owner).unwrap();
+    bind["scope"] = serde_json::to_value(stamp).unwrap();
+    bind
+}
+
+async fn capture_admission() -> Value {
+    let mut rig = Rig::new();
+    let mut samples = serde_json::Map::new();
+    for (kind, bind, bind_refused) in [
+        ("direct", local_bind(None), false),
+        ("other_app", local_bind(Some("another-app")), false),
+        ("agent", scoped_bind(false), false),
+        ("flow", scoped_bind(true), false),
+        ("fed_phone", paired_bind("fed-phone", "phone"), false),
+        (
+            "fed_computer",
+            paired_bind("fed-computer", "computer"),
+            false,
+        ),
+        ("fed_sim", paired_bind("fed-sim", "sim"), true),
+        (
+            "fed_app_wrong_class",
+            paired_bind("fed-app", "computer"),
+            true,
+        ),
+    ] {
+        let bind_reply = rig.bind_wire(bind.clone()).await;
+        let (stage, refusal) = if bind_refused {
+            refused(&bind_reply, "principal_denied");
+            ("bind", bind_reply)
+        } else {
+            assert_eq!(bind_reply.header.ty, FrameType::Response);
+            let refusal = rig.call(WATCH, json!({"digest":"stale"})).await;
+            refused(&refusal, "caller_not_allowed");
+            ("watch", refusal)
+        };
+        samples.insert(
+            kind.into(),
+            json!({"stage":stage,"bind":bind,"refusal":sample_frame(&refusal)}),
+        );
+    }
+
+    let app = paired_bind("fed-app", "app");
+    assert!(app.get("peer_build").is_none());
+    assert_eq!(
+        rig.bind_wire(app.clone()).await.header.ty,
+        FrameType::Response
+    );
+    let binding = rig.routes.binding(17, 3).unwrap().unwrap();
+    assert!(binding.federated_caller.is_none());
+    assert_eq!(
+        rig.call(OVERVIEW, json!({})).await.header.ty,
+        FrameType::Response
+    );
+    let limit = rig.call(LIMIT, json!({"provider":"brave","limit":5})).await;
+    assert_eq!(limit.header.ty, FrameType::Response);
+    assert_eq!(body(&limit)["limit"], 5);
+    let plugin_access = rig.call(crate::plugin_access::GRANT, json!({})).await;
+    assert_eq!(body(&plugin_access)["error"]["code"], "caller_not_allowed");
+    let mut malformed_harness = app.clone();
+    malformed_harness["identity"]["harness"] = json!(format!("fed-app:{}", "A".repeat(32)));
+    refused(&rig.bind_wire(malformed_harness).await, "principal_denied");
+    samples.insert(
+        "fed_app".into(),
+        json!({"bind":app,"limit":sample_frame(&limit)}),
+    );
+    Value::Object(samples)
+}
+
+#[tokio::test]
+async fn connections_app_samples() {
+    let (overview, watch) = capture_overview_and_watch().await;
+    crate::test_fixtures::check_captured_samples(
+        "connections-app-v1",
+        "PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES",
+        vec![
+            ("overview.json", overview),
+            ("watch.json", watch),
+            ("monthly-limit.json", capture_limits().await),
+            ("admission.json", capture_admission().await),
+        ],
+    );
+}
+
+#[test]
+fn manifest_delivers_the_watch_and_requests_app_stamps() {
+    let manifest = manifest::build(DEFAULT_MODULE_ID);
+    assert!(manifest.is_watch_operation(WATCH));
+    assert!(!manifest.is_watch_operation(OVERVIEW));
+    assert!(!manifest.is_watch_operation(LIMIT));
+    assert!(manifest
+        .capabilities
+        .as_ref()
+        .unwrap()
+        .provides
+        .iter()
+        .any(|name| name == subc_protocol::peer::OPERATOR_APP_CAPABILITY));
+    assert!(!manifest
+        .confirm_operations
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|name| name == LIMIT));
+}

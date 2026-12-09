@@ -333,7 +333,7 @@ impl PlexusStore {
             status: "issued".to_string(),
             instance_url: instance.cloned(),
         };
-        let refusal = self.inner.with_conn_fenced(|conn| {
+        let refusal = self.inner.with_overview_write(|conn| {
             let existing: Option<(String, String, Option<String>, Option<String>)> = conn
                 .query_row(
                     "SELECT app_key, status, ceiling_risk, ceiling_selectors FROM connections

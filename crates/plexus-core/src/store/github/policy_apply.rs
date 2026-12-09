@@ -62,7 +62,7 @@ impl PlexusStore {
         checked: Checked<'_>,
         connector_home: impl Fn() -> bool,
     ) -> Result<ApplyPlan, StoreError> {
-        let (remaining, bindings_changed) = self.inner.with_conn_fenced(|conn| {
+        let (remaining, bindings_changed) = self.inner.with_overview_write(|conn| {
             let now = now_ms();
             let before = read_view(conn)?;
             let mut plan = plan::derive(Some(checked), &before, now);

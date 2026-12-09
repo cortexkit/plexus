@@ -43,7 +43,10 @@ pub(super) fn order_on_conn(conn: &rusqlite::Connection) -> rusqlite::Result<Opt
     .optional()
 }
 
-fn allowance_on_conn(conn: &rusqlite::Connection, provider: &str) -> rusqlite::Result<Option<u32>> {
+pub(super) fn allowance_on_conn(
+    conn: &rusqlite::Connection,
+    provider: &str,
+) -> rusqlite::Result<Option<u32>> {
     conn.query_row(
         "SELECT allowance FROM web_search_allowances WHERE provider = ?1",
         [provider],
@@ -52,12 +55,29 @@ fn allowance_on_conn(conn: &rusqlite::Connection, provider: &str) -> rusqlite::R
     .optional()
 }
 
-fn month_on_conn(conn: &rusqlite::Connection, at_ms: i64) -> rusqlite::Result<String> {
+pub(super) fn month_on_conn(conn: &rusqlite::Connection, at_ms: i64) -> rusqlite::Result<String> {
     conn.query_row(
         "SELECT strftime('%Y-%m', ?1 / 1000.0, 'unixepoch')",
         [at_ms],
         |row| row.get(0),
     )
+}
+
+pub(super) fn allowance_used_on_conn(
+    conn: &rusqlite::Connection,
+    provider: &str,
+    owner_principal: &str,
+    month: &str,
+) -> rusqlite::Result<u32> {
+    Ok(conn
+        .query_row(
+            "SELECT used FROM web_search_allowance_counts
+         WHERE principal = ?1 AND provider = ?2 AND month_utc = ?3",
+            (owner_principal, provider, month),
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
 }
 
 /// Operator-set per-minute limits for one web search backend.
@@ -128,32 +148,67 @@ impl PlexusStore {
         provider: &str,
         allowance: u32,
     ) -> Result<Option<u32>, StoreError> {
-        validate_provider(provider)?;
-        if !(1..=MAX_WEB_SEARCH_ALLOWANCE).contains(&allowance) {
-            return Err(StoreError::Backend(
-                "web search allowance must be between 1 and 10000000".into(),
-            ));
-        }
-        self.inner.with_conn_fenced(|conn| {
-            let previous = allowance_on_conn(conn, provider)?;
-            conn.execute(
-                "INSERT INTO web_search_allowances (provider, allowance) VALUES (?1, ?2)
-                ON CONFLICT (provider) DO UPDATE SET allowance = excluded.allowance",
-                (provider, allowance),
-            )?;
-            Ok(previous)
-        })
+        self.write_web_search_allowance(provider, Some(allowance), None)
     }
 
     /// Remove only the limit. Retained usage applies if the limit is set again.
     pub fn clear_web_search_allowance(&self, provider: &str) -> Result<Option<u32>, StoreError> {
+        self.write_web_search_allowance(provider, None, None)
+    }
+
+    /// App allowance changes and their audit records commit together.
+    pub fn set_web_search_allowance_audited(
+        &self,
+        provider: &str,
+        allowance: Option<u32>,
+        principal: &str,
+    ) -> Result<Option<u32>, StoreError> {
+        self.write_web_search_allowance(provider, allowance, Some(principal))
+    }
+
+    fn write_web_search_allowance(
+        &self,
+        provider: &str,
+        allowance: Option<u32>,
+        audit_principal: Option<&str>,
+    ) -> Result<Option<u32>, StoreError> {
         validate_provider(provider)?;
-        self.inner.with_conn_fenced(|conn| {
+        if allowance.is_some_and(|count| !(1..=MAX_WEB_SEARCH_ALLOWANCE).contains(&count)) {
+            return Err(StoreError::Backend(
+                "web search allowance must be between 1 and 10000000".into(),
+            ));
+        }
+        self.inner.with_overview_write(|conn| {
             let previous = allowance_on_conn(conn, provider)?;
-            conn.execute(
-                "DELETE FROM web_search_allowances WHERE provider = ?1",
-                [provider],
-            )?;
+            if let Some(allowance) = allowance {
+                conn.execute(
+                    "INSERT INTO web_search_allowances (provider, allowance) VALUES (?1, ?2)
+                     ON CONFLICT (provider) DO UPDATE SET allowance = excluded.allowance",
+                    (provider, allowance),
+                )?;
+            } else {
+                conn.execute(
+                    "DELETE FROM web_search_allowances WHERE provider = ?1",
+                    [provider],
+                )?;
+            }
+            if let Some(principal) = audit_principal {
+                let mut record = AuditRecord::ceremony(
+                    principal,
+                    None,
+                    None,
+                    "set_web_search_allowance",
+                    "write",
+                    None,
+                );
+                record.args_redaction_summary = Some(
+                    serde_json::json!({
+                        "provider": provider, "previous": previous, "new": allowance,
+                    })
+                    .to_string(),
+                );
+                super::append_audit_on_conn(conn, &record, None, None, None, None)?;
+            }
             Ok(previous)
         })
     }
@@ -170,15 +225,7 @@ impl PlexusStore {
         validate_provider(provider)?;
         self.inner.with_read(|conn| {
             let month = month_on_conn(conn, at_ms)?;
-            Ok(conn
-                .query_row(
-                    "SELECT used FROM web_search_allowance_counts
-                WHERE principal = ?1 AND provider = ?2 AND month_utc = ?3",
-                    (owner_principal, provider, month),
-                    |row| row.get(0),
-                )
-                .optional()?
-                .unwrap_or(0))
+            allowance_used_on_conn(conn, provider, owner_principal, &month)
         })
     }
 
@@ -193,7 +240,7 @@ impl PlexusStore {
         at_ms: i64,
     ) -> Result<WebSearchAllowanceAdmission, StoreError> {
         validate_provider(provider)?;
-        self.inner.with_conn_fenced(|conn| {
+        let admission = self.inner.with_conn_fenced(|conn| {
             let Some(allowance) = allowance_on_conn(conn, provider)? else {
                 return Ok(WebSearchAllowanceAdmission::Unlimited);
             };
@@ -215,7 +262,11 @@ impl PlexusStore {
                     month_utc: month,
                 },
             ))
-        })
+        })?;
+        if matches!(admission, WebSearchAllowanceAdmission::Reserved(_)) {
+            self.inner.wake_overview_counts();
+        }
+        Ok(admission)
     }
 
     /// Release a NotSent attempt against its original month, even if the month
@@ -225,7 +276,7 @@ impl PlexusStore {
         &self,
         reservation: WebSearchAllowanceReservation,
     ) -> Result<bool, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let changed = self.inner.with_conn_fenced(|conn| {
             Ok(conn.execute(
                 "UPDATE web_search_allowance_counts SET used = used - 1
                 WHERE principal = ?1 AND provider = ?2 AND month_utc = ?3 AND used > 0",
@@ -235,7 +286,11 @@ impl PlexusStore {
                     reservation.month_utc,
                 ),
             )? == 1)
-        })
+        })?;
+        if changed {
+            self.inner.wake_overview_counts();
+        }
+        Ok(changed)
     }
 
     /// The stored limits for `backend`, or `None` when the operator never set

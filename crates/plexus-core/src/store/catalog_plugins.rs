@@ -261,7 +261,7 @@ impl PlexusStore {
         unchanged: &BTreeSet<&str>,
         access: &BTreeMap<String, PluginPackageAccess>,
     ) -> Result<CatalogPluginApply, StoreError> {
-        self.plugin_write(|conn| {
+        self.plugin_write(true, |conn| {
             let installed = installs_on_conn(conn)?;
             check_claims(conn, &installed, reviewed, unchanged, access)?;
             let journal = JournalIds::read(self)?;
@@ -436,7 +436,7 @@ impl PlexusStore {
             .map(encode_reference_binding)
             .transpose()
             .map_err(StoreError::Backend)?;
-        self.inner.with_conn_fenced(|conn| {
+        self.inner.with_overview_write(|conn| {
             let status = if binding.is_some() { "active" } else { "auth_required" };
             let changed = conn.execute(
                 "UPDATE connections SET status=?1, credential_binding=?2, generation=generation+1, updated_at_ms=?3

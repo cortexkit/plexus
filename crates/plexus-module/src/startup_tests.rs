@@ -44,7 +44,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "d5494e2b82b78886030b924aa038500f9d8dc24e96ef7f7e2a09f7c029125dcd",
+        "61e6be8ef0d3c362390df2fc8568ad2f5ab902da7253f00cfb045b4c77778abf",
         "registration HELLO bytes outside build provenance changed"
     );
 }

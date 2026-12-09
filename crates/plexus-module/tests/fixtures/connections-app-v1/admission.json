@@ -1,0 +1,371 @@
+{
+  "agent": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "direct",
+        "session": "session"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "agent_id": "fixture-agent"
+        },
+        "kind": "head",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "prefrontal"
+        },
+        "owner_authorized": false,
+        "ref": "fixture",
+        "scope_epoch": 1
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "caller_not_allowed",
+        "message": "this operation requires an Alfonso desktop app route"
+      },
+      "type": "Error"
+    },
+    "stage": "watch"
+  },
+  "direct": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "direct",
+        "session": "session"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "direct"
+      },
+      "route_channel": 17,
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "caller_not_allowed",
+        "message": "this operation requires an Alfonso desktop app route"
+      },
+      "type": "Error"
+    },
+    "stage": "watch"
+  },
+  "fed_app": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "fed-app:5eb94746bbabfdb0835f9ea91fe36f6c",
+        "project_root": "/",
+        "session": "fed-peer-scripted"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "federated": {
+            "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+            "peer_class": "app",
+            "peer_fingerprint": "5eb94746bbabfdb0835f9ea91fe36f6c",
+            "peer_name": "scripted-peer"
+          }
+        },
+        "kind": "federated",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "owner_authorized": false,
+        "ref": "fed-base:5eb94746bbabfdb0835f9ea91fe36f6c:00000000-0000-4000-8000-000000000001:0",
+        "scope_epoch": 2
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "limit": {
+      "body": {
+        "limit": 5,
+        "previous": null,
+        "provider": "brave"
+      },
+      "type": "Response"
+    }
+  },
+  "fed_app_wrong_class": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "fed-app:8cc5e76e360c2208d19ea6a490354c2f",
+        "project_root": "/",
+        "session": "fed-peer-sample-computer"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "federated": {
+            "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+            "peer_box_id": "0123456789abcdef0123456789abcdef",
+            "peer_class": "computer",
+            "peer_fingerprint": "8cc5e76e360c2208d19ea6a490354c2f",
+            "peer_name": "sample-computer"
+          }
+        },
+        "kind": "federated",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "owner_authorized": false,
+        "ref": "fed-base:8cc5e76e360c2208d19ea6a490354c2f:00000000-0000-4000-8000-000000000001:0",
+        "scope_epoch": 2
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "principal_denied",
+        "message": "plexus connector tools are first-party only; principal 'reserved:callosum' is not eligible"
+      },
+      "type": "Error"
+    },
+    "stage": "bind"
+  },
+  "fed_computer": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "fed-computer:8cc5e76e360c2208d19ea6a490354c2f",
+        "project_root": "/",
+        "session": "fed-peer-sample-computer"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "federated": {
+            "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+            "peer_box_id": "0123456789abcdef0123456789abcdef",
+            "peer_class": "computer",
+            "peer_fingerprint": "8cc5e76e360c2208d19ea6a490354c2f",
+            "peer_name": "sample-computer"
+          }
+        },
+        "kind": "federated",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "owner_authorized": false,
+        "ref": "fed-base:8cc5e76e360c2208d19ea6a490354c2f:00000000-0000-4000-8000-000000000001:0",
+        "scope_epoch": 2
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "caller_not_allowed",
+        "message": "this operation requires an Alfonso desktop app route"
+      },
+      "type": "Error"
+    },
+    "stage": "watch"
+  },
+  "fed_phone": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "fed-phone:5eb94746bbabfdb0835f9ea91fe36f6c",
+        "project_root": "/",
+        "session": "fed-peer-scripted"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "federated": {
+            "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+            "peer_class": "phone",
+            "peer_fingerprint": "5eb94746bbabfdb0835f9ea91fe36f6c",
+            "peer_name": "scripted-peer"
+          }
+        },
+        "kind": "federated",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "owner_authorized": false,
+        "ref": "fed-base:5eb94746bbabfdb0835f9ea91fe36f6c:00000000-0000-4000-8000-000000000001:0",
+        "scope_epoch": 2
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "caller_not_allowed",
+        "message": "this operation requires an Alfonso desktop app route"
+      },
+      "type": "Error"
+    },
+    "stage": "watch"
+  },
+  "fed_sim": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "fed-sim:5eb94746bbabfdb0835f9ea91fe36f6c",
+        "project_root": "/",
+        "session": "fed-peer-scripted"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "federated": {
+            "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+            "peer_class": "sim",
+            "peer_fingerprint": "5eb94746bbabfdb0835f9ea91fe36f6c",
+            "peer_name": "scripted-peer"
+          }
+        },
+        "kind": "federated",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "owner_authorized": false,
+        "ref": "fed-base:5eb94746bbabfdb0835f9ea91fe36f6c:00000000-0000-4000-8000-000000000001:0",
+        "scope_epoch": 2
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "principal_denied",
+        "message": "plexus connector tools are first-party only; principal 'reserved:callosum' is not eligible"
+      },
+      "type": "Error"
+    },
+    "stage": "bind"
+  },
+  "flow": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "direct",
+        "session": "session"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "agent_id": "fixture-agent",
+          "flow_id": "fixture-flow"
+        },
+        "kind": "head",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "prefrontal"
+        },
+        "owner_authorized": false,
+        "ref": "fixture",
+        "scope_epoch": 1
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "caller_not_allowed",
+        "message": "this operation requires an Alfonso desktop app route"
+      },
+      "type": "Error"
+    },
+    "stage": "watch"
+  },
+  "other_app": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "direct",
+        "session": "session"
+      },
+      "op": "route.bind",
+      "operator_app": {
+        "app": "another-app",
+        "pid": 42
+      },
+      "principal": {
+        "kind": "direct"
+      },
+      "route_channel": 17,
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "refusal": {
+      "body": {
+        "code": "caller_not_allowed",
+        "message": "this operation requires an Alfonso desktop app route"
+      },
+      "type": "Error"
+    },
+    "stage": "watch"
+  }
+}

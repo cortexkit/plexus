@@ -1,0 +1,57 @@
+{
+  "caller_not_allowed": {
+    "body": {
+      "code": "caller_not_allowed",
+      "message": "this operation requires an Alfonso desktop app route"
+    },
+    "type": "Error"
+  },
+  "clear": {
+    "body": {
+      "limit": null,
+      "previous": 10,
+      "provider": "brave"
+    },
+    "type": "Response"
+  },
+  "invalid_request": {
+    "body": {
+      "code": "invalid_request",
+      "message": "invalid connections app request"
+    },
+    "type": "Error"
+  },
+  "replace": {
+    "body": {
+      "limit": 10,
+      "previous": 5,
+      "provider": "brave"
+    },
+    "type": "Response"
+  },
+  "set": {
+    "body": {
+      "limit": 5,
+      "previous": null,
+      "provider": "brave"
+    },
+    "type": "Response"
+  },
+  "store_failure": {
+    "body": {
+      "code": "store_failure",
+      "detail": {
+        "retryable": true
+      },
+      "message": "connections app data could not be read or changed"
+    },
+    "type": "Error"
+  },
+  "unknown_provider": {
+    "body": {
+      "code": "unknown_provider",
+      "message": "unknown web search provider"
+    },
+    "type": "Error"
+  }
+}

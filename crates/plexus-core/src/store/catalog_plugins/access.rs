@@ -617,6 +617,7 @@ fn access_on_conn(
 impl PlexusStore {
     pub(super) fn plugin_write<T>(
         &self,
+        changes_overview: bool,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         let _writer = self
@@ -629,7 +630,11 @@ impl PlexusStore {
                 "plugin grant recovery is pending".into(),
             ));
         }
-        let result = self.inner.with_conn_fenced(|conn| work(conn));
+        let result = if changes_overview {
+            self.inner.with_overview_write(|conn| work(conn))
+        } else {
+            self.inner.with_conn_fenced(|conn| work(conn))
+        };
         if result.is_ok() {
             self.plugin_recovery.clear();
         }
@@ -806,7 +811,7 @@ impl PlexusStore {
         manifest_sha256: &str,
         request_id: &str,
     ) -> Result<PluginGrantOutcome, StoreError> {
-        self.plugin_write(|conn| {
+        self.plugin_write(false, |conn| {
             let now = now_ms();
             let Some(install) = install_for_package(conn, package)?.filter(|install| {
                 install.capability_tag.is_some() && install.capability_title.is_some()
@@ -876,7 +881,7 @@ impl PlexusStore {
         expected_connection: Option<&str>,
         actor: &str,
     ) -> Result<Option<CheckedRevoke>, StoreError> {
-        self.plugin_write(|conn| {
+        self.plugin_write(false, |conn| {
             let Some(install) = install_for_package(conn, package)? else {
                 return Ok(None);
             };
@@ -922,7 +927,7 @@ impl PlexusStore {
         if principal != OWNER {
             return Ok(None);
         }
-        self.plugin_write(|conn| {
+        self.plugin_write(false, |conn| {
             let package: Option<String> = conn.query_row(
                 "SELECT i.package FROM grants g JOIN catalog_plugin_installs i USING (connection_id)
                  WHERE g.principal=?1 AND g.grant_id=?2",

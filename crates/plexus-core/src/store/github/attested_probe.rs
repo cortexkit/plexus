@@ -62,7 +62,7 @@ impl PlexusStore {
         proven_at: i64,
         held: &dyn Fn() -> bool,
     ) -> Result<bool, StoreError> {
-        let wrote = self.inner.with_conn_fenced(|conn| {
+        let wrote = self.inner.with_overview_write(|conn| {
             if !held() {
                 return Ok(false);
             }

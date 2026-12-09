@@ -11,16 +11,23 @@ use subc_protocol::{
 pub const FEDERATED_CALLERS_ENABLED: bool = true;
 
 const PHONE_HARNESS_PREFIX: &str = "fed-phone:";
+const APP_HARNESS_PREFIX: &str = "fed-app:";
 
 pub(super) fn is_phone_harness(harness: &str) -> bool {
-    harness
-        .strip_prefix(PHONE_HARNESS_PREFIX)
-        .is_some_and(|id| {
-            id.len() == 32
-                && id
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        })
+    has_peer_harness(harness, PHONE_HARNESS_PREFIX)
+}
+
+pub(super) fn is_app_harness(harness: &str) -> bool {
+    has_peer_harness(harness, APP_HARNESS_PREFIX)
+}
+
+fn has_peer_harness(harness: &str, prefix: &str) -> bool {
+    harness.strip_prefix(prefix).is_some_and(|id| {
+        id.len() == 32
+            && id
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 /// The module runtime owns one switch; only Rust test code may override it.
@@ -65,10 +72,12 @@ impl Admission {
                             .is_some_and(|attributes| {
                                 let peer_matches = match attributes.peer_class {
                                     FederatedPeerClass::Phone => is_phone_harness(harness),
-                                    // A phone harness never opens the computer consent path,
-                                    // even if the scope claims it is a computer.
+                                    FederatedPeerClass::App => is_app_harness(harness),
+                                    // App and phone harnesses cannot open computer consent,
+                                    // even if the scope claims to be a computer.
                                     FederatedPeerClass::Computer => {
                                         !harness.starts_with(PHONE_HARNESS_PREFIX)
+                                            && !harness.starts_with(APP_HARNESS_PREFIX)
                                     }
                                     _ => false,
                                 };

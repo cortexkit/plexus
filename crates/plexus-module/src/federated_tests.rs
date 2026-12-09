@@ -572,7 +572,7 @@ async fn noncomputer_peer_is_refused() {
 }
 
 #[tokio::test]
-async fn app_peer_decodes_but_is_refused_at_bind() {
+async fn app_peer_without_an_app_harness_is_refused_at_bind() {
     let mut body = bind_body(reserved("callosum"), Some(stamp()), CallMode::Classic);
     body["scope"]["attributes"]["federated"]["peer_class"] = json!("app");
     assert_bind_denied(body, true).await;
@@ -744,7 +744,18 @@ async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name
         denied.push(json!({"method":method,"params":{}}));
     }
     for body in denied {
-        assert_frame_denied(&body, call(&state, &routes, body.clone()).await);
+        let frame = call(&state, &routes, body.clone()).await;
+        if matches!(
+            body.get("method").and_then(Value::as_str),
+            Some("connections.overview" | "connections.watch" | "search.set_monthly_limit")
+        ) {
+            // The app surface uses protocol errors, including before a watch
+            // starts. A legacy response would look like a reply to the watch.
+            assert_eq!(frame.header.ty, FrameType::Error, "{body}");
+            assert_eq!(reply(frame)["code"], "caller_not_allowed", "{body}");
+        } else {
+            assert_frame_denied(&body, frame);
+        }
     }
     assert!(state
         .store()

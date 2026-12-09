@@ -253,10 +253,13 @@ pub fn build_with_launch_nonce_source(
         // that plexus serves the web_search agent tool, governed web search
         // through the person's search provider keys.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-        provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string()],
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))
+    .operation_delivery(std::collections::BTreeMap::from([(
+        crate::connections_app::WATCH.into(), subc_protocol::manifest::OperationDelivery::Watch,
+    )]))
         // No self-signal declarations: plexus emits vendor-sourced trigger
         // events through its own events facade, which is an observation plane
         // for external systems — not module self-signals. The registry models
@@ -359,6 +362,9 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List an Alfonso's access to every installed plugin, sorted by package; reserved:prefrontal and Direct only".into()) },
                 ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let an Alfonso use an installed plugin after operator confirmation; Direct only".into()) },
                 ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke an Alfonso's access to an installed plugin; reserved:prefrontal and Direct only".into()) },
+                ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
+                ManagementOperation { name: crate::connections_app::WATCH.into(), kind: ManagementOperationKind::Query, description: Some("Watch for connection overview changes for the operator app".into()) },
+                ManagementOperation { name: crate::connections_app::LIMIT.into(), kind: ManagementOperationKind::Mutate, description: Some("Set or clear a search provider's monthly limit for the operator app".into()) },
                 ManagementOperation { name: ADMIN_RECIPIENTS_ADD_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Widen send authority by adding a recipient; preview by default, Direct only".into()) },
                 ManagementOperation { name: ADMIN_RECIPIENTS_REMOVE_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Narrow send authority by removing a recipient; preview by default, Direct only".into()) },
                 ManagementOperation { name: ADMIN_RECIPIENTS_LIST_OP.into(), kind: ManagementOperationKind::Query, description: Some("Read one connection and agent's recipient allowlist; Direct only".into()) },

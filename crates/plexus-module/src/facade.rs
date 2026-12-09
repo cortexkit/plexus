@@ -1294,6 +1294,7 @@ pub(crate) mod plugin_tests {
                 caller,
                 false,
                 None,
+                false,
             )
             .unwrap();
         routes

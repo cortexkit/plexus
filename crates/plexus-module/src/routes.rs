@@ -22,6 +22,7 @@ pub(super) struct RouteBinding {
     pub(super) federated_caller: Option<plexus_core::federated::FederatedCaller>,
     pub(super) phone_route: bool,
     pub(super) peer_build: Option<String>,
+    pub(super) connections_app: bool,
 }
 
 // Held approval calls live for up to 110 seconds and share this budget with
@@ -40,6 +41,7 @@ pub struct RouteBindings {
     pub(super) inner: Arc<RwLock<HashMap<(u16, u32), RouteBinding>>>,
     pub(super) in_flight: Arc<tokio::sync::Semaphore>,
     pub(super) blocking: Arc<tokio::sync::Semaphore>,
+    pub(super) connections_watches: Arc<connections_app::Watches>,
     last_capacity_warning: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     principals: Arc<std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Semaphore>>>>,
 }
@@ -51,6 +53,7 @@ impl Default for RouteBindings {
             inner: Arc::default(),
             in_flight: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
             blocking: Arc::new(tokio::sync::Semaphore::new(MAX_BLOCKING_REQUESTS)),
+            connections_watches: Arc::default(),
             last_capacity_warning: Arc::default(),
             principals: Arc::default(),
         }
@@ -82,6 +85,7 @@ impl RouteBindings {
             None,
             false,
             None,
+            false,
         )
     }
 
@@ -98,6 +102,7 @@ impl RouteBindings {
         federated_caller: Option<plexus_core::federated::FederatedCaller>,
         phone_route: bool,
         peer_build: Option<String>,
+        connections_app: bool,
     ) -> Result<(), ModuleError> {
         let mut routes = self
             .inner
@@ -105,6 +110,7 @@ impl RouteBindings {
             .map_err(|_| ModuleError::Message("route binding state was poisoned".to_string()))?;
         // The daemon's bind for a reused channel supersedes its released epoch.
         routes.retain(|(bound_channel, _), _| *bound_channel != channel);
+        self.connections_watches.close(Some(channel), None);
         if routes.len() >= MAX_ROUTE_BINDINGS {
             if self.should_log_route_capacity(std::time::Instant::now()) {
                 eprintln!(warn wire: "route binding capacity exhausted ({MAX_ROUTE_BINDINGS} open routes); daemon close notifications may be missing");
@@ -139,6 +145,7 @@ impl RouteBindings {
                 federated_caller,
                 phone_route,
                 peer_build,
+                connections_app,
             },
         );
         Ok(())
@@ -176,6 +183,7 @@ impl RouteBindings {
 
     fn clear(&self) {
         self.control_replies.clear();
+        self.connections_watches.close(None, None);
         self.inner
             .write()
             .unwrap_or_else(|error| error.into_inner())
@@ -183,6 +191,7 @@ impl RouteBindings {
     }
 
     pub(super) fn remove(&self, channel: u16, epoch: u32) -> Result<(), ModuleError> {
+        self.connections_watches.close(Some(channel), Some(epoch));
         self.inner
             .write()
             .map_err(|_| ModuleError::Message("route binding state was poisoned".into()))?
@@ -325,13 +334,23 @@ pub(super) async fn handle_control_request(
                 .and_then(|stamp| stamp.attributes.on_behalf_of_agent.clone());
             let phone_route = federated::is_callosum(Some(&accepted))
                 && federated::is_phone_harness(&identity.harness);
+            let federated_app = federated::is_callosum(Some(&accepted))
+                && federated::is_app_harness(&identity.harness);
+            let peer =
+                serde_json::from_slice::<subc_protocol::peer::RouteBindPeer>(&frame.body).ok();
+            let local_app = accepted == Principal::Direct
+                && scope.is_none()
+                && peer
+                    .as_ref()
+                    .and_then(|peer| peer.operator_app.as_ref())
+                    .is_some_and(|app| app.app == "alfonso-desktop");
             let (federated_caller, peer_build) = if phone_route {
                 // Only the daemon's top-level proof counts, never identity.build_class.
-                let peer_build =
-                    serde_json::from_slice::<subc_protocol::peer::RouteBindPeer>(&frame.body)
-                        .ok()
-                        .and_then(|peer| peer.peer_build);
-                (None, peer_build)
+                (None, peer.and_then(|peer| peer.peer_build))
+            } else if federated_app {
+                // App routes serve only the connections app surface; they never
+                // carry the computer authority used by connector consent.
+                (None, None)
             } else {
                 let caller = scope
                     .as_ref()
@@ -372,6 +391,7 @@ pub(super) async fn handle_control_request(
                 federated_caller,
                 phone_route,
                 peer_build,
+                local_app || federated_app,
             ) {
                 Ok(()) => {}
                 Err(ModuleError::RouteCapacity) => {

@@ -187,8 +187,11 @@ mod exact_argument_tests;
 #[path = "store/counted_store_tests.rs"]
 mod counted_store;
 
+#[path = "store/connections_overview.rs"]
+mod connections_overview;
 #[path = "store/queued_store.rs"]
 mod queued_store;
+pub use connections_overview::{ConnectionsOverview, OverviewChanges};
 
 #[path = "store/relay.rs"]
 pub mod relay;
