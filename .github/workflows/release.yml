@@ -85,7 +85,9 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: verify
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ startsWith(matrix.target, 'windows-') && 75 || 60 }}
+    # Windows runs the whole native test suite before building; on Arm that
+    # alone took 67 minutes on 9 Dec 2026, so the build needs room after it.
+    timeout-minutes: ${{ startsWith(matrix.target, 'windows-') && 100 || 60 }}
     strategy:
       fail-fast: false
       matrix:
