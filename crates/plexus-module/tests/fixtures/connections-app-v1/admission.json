@@ -69,9 +69,9 @@
     "bind": {
       "epoch": 3,
       "identity": {
-        "harness": "fed-app:5eb94746bbabfdb0835f9ea91fe36f6c",
+        "harness": "fed-app:f05fcd1fe8d7be51f79bf91c6b7cf285",
         "project_root": "/",
-        "session": "fed-peer-scripted"
+        "session": "fed-peer-sample-app"
       },
       "op": "route.bind",
       "principal": {
@@ -84,8 +84,8 @@
           "federated": {
             "pairing_id": "00000000-0000-4000-8000-000000000001:0",
             "peer_class": "app",
-            "peer_fingerprint": "5eb94746bbabfdb0835f9ea91fe36f6c",
-            "peer_name": "scripted-peer"
+            "peer_fingerprint": "f05fcd1fe8d7be51f79bf91c6b7cf285",
+            "peer_name": "sample-app"
           }
         },
         "kind": "federated",
@@ -94,7 +94,7 @@
           "module_id": "callosum"
         },
         "owner_authorized": false,
-        "ref": "fed-base:5eb94746bbabfdb0835f9ea91fe36f6c:00000000-0000-4000-8000-000000000001:0",
+        "ref": "fed-base:f05fcd1fe8d7be51f79bf91c6b7cf285:00000000-0000-4000-8000-000000000001:0",
         "scope_epoch": 2
       },
       "target": {

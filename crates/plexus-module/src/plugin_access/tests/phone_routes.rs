@@ -53,6 +53,11 @@ async fn sampled_phone_routes_expose_only_the_plugin_switch() {
             assert_ne!(discovery, refused);
             assert!(discovery.get("result").is_some(), "{discovery}");
             assert_eq!(listed, refused);
+        } else if name == "app" {
+            // A paired app cannot reach the phone's plugin switch: the app
+            // route serves only the connections app surface.
+            assert_eq!(discovery, refused);
+            assert_eq!(listed, refused);
         } else {
             assert_eq!(discovery, refused);
             assert_eq!(

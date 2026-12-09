@@ -132,6 +132,8 @@ fn paired_bind(prefix: &str, class: &str) -> Value {
     .unwrap();
     let source = if class == "computer" {
         "computer"
+    } else if class == "app" {
+        "app"
     } else {
         "phone_no_proof"
     };
@@ -142,11 +144,15 @@ fn paired_bind(prefix: &str, class: &str) -> Value {
         .find(|case| case["case"] == source)
         .unwrap()["binds"][0]
         .clone();
-    let fingerprint = bind["scope"]["attributes"]["federated"]["peer_fingerprint"]
-        .as_str()
-        .unwrap();
-    bind["identity"]["harness"] = json!(format!("{prefix}:{fingerprint}"));
-    bind["scope"]["attributes"]["federated"]["peer_class"] = json!(class);
+    if class != "app" {
+        // Negative admission cases reuse a recorded bind with a rewritten
+        // harness and class to force a mismatch the daemon must refuse.
+        let fingerprint = bind["scope"]["attributes"]["federated"]["peer_fingerprint"]
+            .as_str()
+            .unwrap();
+        bind["identity"]["harness"] = json!(format!("{prefix}:{fingerprint}"));
+        bind["scope"]["attributes"]["federated"]["peer_class"] = json!(class);
+    }
     bind["route_channel"] = json!(17);
     bind["epoch"] = json!(3);
     bind["target"] = json!({"kind":"management_surface","module_id":"plexus"});
