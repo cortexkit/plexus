@@ -455,6 +455,43 @@ impl PlexusStore {
         )
     }
 
+    /// Set a standing policy on a connection the app's route owns. Never leave
+    /// a new policy behind if the connection disappeared during confirmation.
+    pub fn set_owned_policy_audited(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        action_selector: &str,
+        effect: &str,
+        audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
+    ) -> Result<OwnedPolicyOutcome, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let exists = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2)",
+                (principal, connection_id), |row| row.get::<_, bool>(0),
+            )?;
+            if !exists {
+                return Ok(OwnedPolicyOutcome::ConnectionNotFound);
+            }
+            if action_selector != "*" && !conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND name=?3)",
+                (principal, connection_id, action_selector), |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(OwnedPolicyOutcome::ActionNotFound);
+            }
+            let unchanged = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM policies WHERE principal=?1 AND connection_id=?2
+                    AND action_selector=?3 AND effect=?4 AND expires_at IS NULL)",
+                (principal, connection_id, action_selector, effect), |row| row.get::<_, bool>(0),
+            )?;
+            if unchanged {
+                return Ok(OwnedPolicyOutcome::Unchanged);
+            }
+            Self::set_policy_on_conn(conn, principal, connection_id, action_selector, effect, None, Some(audit))?;
+            Ok(OwnedPolicyOutcome::Set)
+        })
+    }
+
     fn set_policy_with(
         &self,
         principal: &str,
@@ -464,63 +501,83 @@ impl PlexusStore {
         expires_at: Option<i64>,
         audit: AuditFor<'_, PolicyRecord>,
     ) -> Result<PolicyRecord, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            Self::set_policy_on_conn(
+                conn,
+                principal,
+                connection_id,
+                action_selector,
+                effect,
+                expires_at,
+                audit,
+            )
+        })
+    }
+
+    fn set_policy_on_conn(
+        conn: &rusqlite::Connection,
+        principal: &str,
+        connection_id: &str,
+        action_selector: &str,
+        effect: &str,
+        expires_at: Option<i64>,
+        audit: AuditFor<'_, PolicyRecord>,
+    ) -> rusqlite::Result<PolicyRecord> {
         let candidate_id = new_id("policy");
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
-            let existing: Option<String> = conn
-                .query_row(
-                    "SELECT policy_id FROM policies
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT policy_id FROM policies
                      WHERE principal = ?1 AND connection_id = ?2 AND action_selector = ?3
                      ORDER BY policy_id LIMIT 1",
-                    (principal, connection_id, action_selector),
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let policy_id = match existing {
-                Some(policy_id) => {
-                    conn.execute(
-                        "UPDATE policies SET effect = ?1, expires_at = ?2,
+                (principal, connection_id, action_selector),
+                |row| row.get(0),
+            )
+            .optional()?;
+        let policy_id = match existing {
+            Some(policy_id) => {
+                conn.execute(
+                    "UPDATE policies SET effect = ?1, expires_at = ?2,
                                 generation = generation + 1, updated_at_ms = ?3
                          WHERE principal = ?4 AND policy_id = ?5",
-                        rusqlite::params![effect, expires_at, now, principal, policy_id],
-                    )?;
-                    policy_id
-                }
-                None => {
-                    insert_policy_on_conn(
-                        conn,
-                        &PolicyInput {
-                            policy_id: candidate_id.clone(),
-                            principal: principal.to_string(),
-                            connection_id: connection_id.to_string(),
-                            action_selector: action_selector.to_string(),
-                            effect: effect.to_string(),
-                            expires_at,
-                        },
-                    )?;
-                    candidate_id.clone()
-                }
-            };
-            let policy = conn.query_row(
-                "SELECT policy_id, principal, connection_id, action_selector, effect,
+                    rusqlite::params![effect, expires_at, now, principal, policy_id],
+                )?;
+                policy_id
+            }
+            None => {
+                insert_policy_on_conn(
+                    conn,
+                    &PolicyInput {
+                        policy_id: candidate_id.clone(),
+                        principal: principal.to_string(),
+                        connection_id: connection_id.to_string(),
+                        action_selector: action_selector.to_string(),
+                        effect: effect.to_string(),
+                        expires_at,
+                    },
+                )?;
+                candidate_id.clone()
+            }
+        };
+        let policy = conn.query_row(
+            "SELECT policy_id, principal, connection_id, action_selector, effect,
                         expires_at, generation
                  FROM policies WHERE principal = ?1 AND policy_id = ?2",
-                (principal, &policy_id),
-                |row| {
-                    Ok(PolicyRecord {
-                        policy_id: row.get(0)?,
-                        principal: row.get(1)?,
-                        connection_id: row.get(2)?,
-                        action_selector: row.get(3)?,
-                        effect: row.get(4)?,
-                        expires_at: row.get(5)?,
-                        generation: row.get(6)?,
-                    })
-                },
-            )?;
-            append_audit_for(conn, audit, &policy)?;
-            Ok(policy)
-        })
+            (principal, &policy_id),
+            |row| {
+                Ok(PolicyRecord {
+                    policy_id: row.get(0)?,
+                    principal: row.get(1)?,
+                    connection_id: row.get(2)?,
+                    action_selector: row.get(3)?,
+                    effect: row.get(4)?,
+                    expires_at: row.get(5)?,
+                    generation: row.get(6)?,
+                })
+            },
+        )?;
+        append_audit_for(conn, audit, &policy)?;
+        Ok(policy)
     }
 
     /// Remove a policy. Returning false for an absent id makes retried operator

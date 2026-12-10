@@ -360,6 +360,10 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::WATCH.into(), kind: ManagementOperationKind::Query, description: Some("Watch for connection overview changes for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::LIMIT.into(), kind: ManagementOperationKind::Mutate, description: Some("Set or clear a search provider's monthly limit for the operator app".into()) },
+                ManagementOperation { name: crate::app_ops::Method::AddRule.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a person's rule for a connection after the computer checks".into()) },
+                ManagementOperation { name: crate::app_ops::Method::ListPolicies.name().into(), kind: ManagementOperationKind::Query, description: Some("Read a connection's action settings and defaults".into()) },
+                ManagementOperation { name: crate::app_ops::Method::SetPolicy.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Set a connection's action setting".into()) },
+                ManagementOperation { name: crate::app_ops::Method::ListAudit.name().into(), kind: ManagementOperationKind::Query, description: Some("Read what was done in your name, one page at a time".into()) },
                 ManagementOperation { name: ADMIN_SENT_TEXT_READ_OP.into(), kind: ManagementOperationKind::Query, description: Some("Open an archived sent message through the vault and audit the read; Direct only".into()) },
                 ManagementOperation { name: ADMIN_SENT_TEXT_RETENTION_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Set sent-text retention independently of audit retention; Direct only".into()) },
                 ManagementOperation {

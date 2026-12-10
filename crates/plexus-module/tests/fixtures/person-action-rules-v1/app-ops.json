@@ -1,0 +1,210 @@
+{
+  "audit_list": {
+    "body": {
+      "entries": [
+        {
+          "action_label": "send",
+          "card_ref": null,
+          "connection_label": "Test Mail",
+          "holder_name": "an Alfonso (agent-a)",
+          "journal_id": 4,
+          "outcome": "no outcome recorded",
+          "reason": "The call passed the safety checks",
+          "request_id": null,
+          "rule_id": null,
+          "targets": [
+            {
+              "kind": "email",
+              "rule_id": null,
+              "value": "bob@aab.com"
+            }
+          ],
+          "ts": 1767484800000,
+          "verdict": "Allowed"
+        }
+      ],
+      "next_cursor": null
+    },
+    "type": "Response"
+  },
+  "check_declined": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "rules.add",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow any Alfonso: send mail with “Test Mail” (send) on connection “shared” — bob@aab.com"
+    },
+    "reply": {
+      "body": {
+        "outcome": "declined"
+      },
+      "type": "Response"
+    }
+  },
+  "check_summary_too_long": {
+    "body": {
+      "code": "operator_confirmation_unavailable",
+      "detail": {
+        "reason": "the confirmation summary is 325 characters; the computer accepts at most 200"
+      },
+      "message": "the computer could not check this change"
+    },
+    "type": "Error"
+  },
+  "check_unavailable": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "rules.add",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow any Alfonso: send mail with “Test Mail” (send) on connection “shared” — bob@aab.com"
+    },
+    "reply": {
+      "body": {
+        "code": "operator_confirmation_unavailable",
+        "detail": {
+          "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
+        },
+        "message": "the computer could not check this change"
+      },
+      "type": "Error"
+    }
+  },
+  "foreign_connection": {
+    "body": {
+      "code": "unknown_connection",
+      "message": "there is no connection with that id on this route"
+    },
+    "type": "Error"
+  },
+  "invalid_kind": {
+    "body": {
+      "code": "invalid_request",
+      "message": "invalid operator app parameters"
+    },
+    "type": "Error"
+  },
+  "invalid_scope": {
+    "body": {
+      "code": "invalid_request",
+      "message": "invalid operator app parameters"
+    },
+    "type": "Error"
+  },
+  "invalid_value": {
+    "body": {
+      "code": "invalid_request",
+      "message": "that target value cannot be used with this scope"
+    },
+    "type": "Error"
+  },
+  "not_admitted": {
+    "body": {
+      "code": "caller_not_allowed",
+      "message": "this operation requires an admitted operator app route"
+    },
+    "type": "Error"
+  },
+  "policies_list": {
+    "body": {
+      "policies": [
+        {
+          "action": "inspect",
+          "baseline": "block",
+          "default": "allow",
+          "effect": null,
+          "label": "The connection setting blocks calls to use “Test Mail” for inspect"
+        },
+        {
+          "action": "navigate",
+          "baseline": "block",
+          "default": "ask_first",
+          "effect": null,
+          "label": "The connection setting blocks calls to open a site with “Test Mail”"
+        },
+        {
+          "action": "send",
+          "baseline": "block",
+          "default": "ask_first",
+          "effect": null,
+          "label": "The connection setting blocks calls to send mail with “Test Mail”"
+        },
+        {
+          "action": "*",
+          "baseline": null,
+          "default": null,
+          "effect": "block",
+          "label": "the setting for actions without their own"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "policies_set": {
+    "body": {
+      "outcome": "set"
+    },
+    "type": "Response"
+  },
+  "rules_add": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "rules.add",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow any Alfonso: send mail with “Test Mail” (send) on connection “shared” — bob@aab.com"
+    },
+    "reply": {
+      "body": {
+        "outcome": "added",
+        "rule_id": "plxr_fixture"
+      },
+      "type": "Response"
+    }
+  },
+  "rules_add_unchanged": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "rules.add",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow any Alfonso: send mail with “Test Mail” (send) on connection “shared” — bob@aab.com"
+    },
+    "reply": {
+      "body": {
+        "outcome": "unchanged",
+        "rule_id": "plxr_fixture"
+      },
+      "type": "Response"
+    }
+  },
+  "store_failure": {
+    "body": {
+      "code": "store_failure",
+      "detail": {
+        "retryable": true
+      },
+      "message": "the operator app operation could not access the store"
+    },
+    "type": "Error"
+  },
+  "unknown_action": {
+    "body": {
+      "code": "unknown_action",
+      "message": "the connection does not have that action"
+    },
+    "type": "Error"
+  },
+  "unknown_connection": {
+    "body": {
+      "code": "unknown_connection",
+      "message": "there is no connection with that id on this route"
+    },
+    "type": "Error"
+  }
+}

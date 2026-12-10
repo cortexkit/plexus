@@ -18,6 +18,7 @@ macro_rules! eprintln {
     };
 }
 
+mod app_ops;
 mod background;
 mod catalog_consumer;
 mod catalog_loader;

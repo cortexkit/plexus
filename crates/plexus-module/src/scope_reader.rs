@@ -119,6 +119,49 @@ impl DaemonScopeReader {
         owner: &str,
         scope_ref: &str,
     ) -> Result<ScopeDescription, ScopeReadError> {
+        let reply =
+            self.request_scope(owner, scope_ref, std::time::Instant::now() + self.timeout)?;
+        describe_reply(&reply)
+    }
+
+    /// Use the live daemon stamp rather than a historical name from a rule or
+    /// card. Match both components so a replaced pairing cannot name old rows.
+    pub(super) fn audit_pairing_name(
+        &self,
+        fingerprint: &str,
+        pairing: &str,
+        deadline: std::time::Instant,
+    ) -> Option<String> {
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        let scope_ref = format!("fed-base:{fingerprint}:{pairing}");
+        let reply = self
+            .request_scope("reserved:callosum", &scope_ref, deadline)
+            .ok()?;
+        let ModuleControlResponseToModule::ScopeDescribe {
+            status: subc_protocol::scope::ScopeStatus::Live,
+            scope: Some(stamp),
+            ..
+        } = serde_json::from_slice(&reply.body).ok()?
+        else {
+            return None;
+        };
+        let attributes = stamp.attributes.federated?;
+        (reply.header.ty == FrameType::Response
+            && crate::federated::is_callosum(Some(&stamp.owner))
+            && stamp.scope_ref == scope_ref
+            && attributes.peer_fingerprint == fingerprint
+            && attributes.pairing_id == pairing)
+            .then_some(attributes.peer_name)
+    }
+
+    fn request_scope(
+        &self,
+        owner: &str,
+        scope_ref: &str,
+        deadline: std::time::Instant,
+    ) -> Result<Frame, ScopeReadError> {
         let owner_principal = parse_scope_owner(owner).ok_or_else(|| {
             ScopeReadError(format!(
                 "'{owner}' is not a module principal that can own a scope"
@@ -132,7 +175,6 @@ impl DaemonScopeReader {
         // One deadline covers both queuing the request and waiting for the
         // reply: a full egress queue must not hold this caller past the
         // timeout any more than a silent daemon may.
-        let deadline = std::time::Instant::now() + self.timeout;
         let (correlation, replies) = self.pending.register()?;
         let frame = Frame::build_with_version(
             self.version,
@@ -180,7 +222,7 @@ impl DaemonScopeReader {
                 ));
             }
         };
-        describe_reply(&reply)
+        Ok(reply)
     }
 }
 

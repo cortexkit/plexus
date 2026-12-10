@@ -20,11 +20,14 @@ pub(super) fn phone_serves(binding: &RouteBinding, method: Option<&str>) -> bool
     binding.phone_route
         && match method {
             Some(LIST) => true,
-            Some(GRANT | REVOKE) => {
-                binding.peer_build.as_deref() == Some(subc_protocol::BUILD_CLASS_PRODUCTION)
-            }
+            Some(GRANT | REVOKE) => phone_has_production_proof(binding),
             _ => false,
         }
+}
+
+pub(super) fn phone_has_production_proof(binding: &RouteBinding) -> bool {
+    binding.phone_route
+        && binding.peer_build.as_deref() == Some(subc_protocol::BUILD_CLASS_PRODUCTION)
 }
 
 pub(super) fn admits_grant(binding: &RouteBinding) -> bool {

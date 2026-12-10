@@ -1,0 +1,516 @@
+use super::*;
+use subc_protocol::session::{OperatorConfirmKind, OperatorConfirmReply, OperatorConfirmRequest};
+
+mod audit_pairing;
+mod samples;
+
+const ADD: &str = "rules.add";
+const LIST: &str = "policies.list";
+const SET: &str = "policies.set";
+const AUDIT: &str = "audit.list";
+const SHARED: &str = "shared";
+const SEND: &str = "send";
+
+fn seed_app(store: &PlexusStore, owner: &str, connection: &str) {
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version":1, "key":"app_ops", "name":"Test Mail", "description":"Test connector",
+        "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+        "transport":{"kind":"mcp_remote", "url":"https://example.test/mcp"}, "auth":{"mode":"none"},
+        "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+        "actions_baseline":[
+            {"name":"inspect", "risk":"read", "input_schema":{"type":"object"}},
+            {"name":"send", "risk":"write", "words":{"to":"send mail","does":"sends mail"},
+             "input_schema":{"type":"object","properties":{"to":{"type":"string"}}},
+             "targets":[{"kind":"email","pointer":"/to"}]},
+            {"name":"navigate", "risk":"write", "words":{"to":"open a site","does":"opens a site"},
+             "input_schema":{"type":"object","properties":{"url":{"type":"string"}}},
+             "targets":[{"kind":"web.host","pointer":"/url"}]}
+        ],
+        "defaults":{"ask_first_risk":["write"]}, "availability":"ga"
+    })).unwrap();
+    store.upsert_manifest("system", &manifest).unwrap();
+    store
+        .insert_connection(owner, connection, "app_ops", "active", &json!({}))
+        .unwrap();
+    assert_eq!(
+        store
+            .seed_catalog_from_manifest(owner, connection, "app_ops")
+            .unwrap(),
+        3
+    );
+}
+
+fn add_params(action: &str, kind: &str, scope: &str, value: &str, effect: &str) -> Value {
+    json!({"connection_id":SHARED,"action":action,"holder":{"kind":"any_local"},
+           "target":{"kind":kind,"scope":scope,"value":value},"effect":effect})
+}
+
+fn policy(action: &str, effect: &str) -> Value {
+    json!({"connection_id":SHARED,"action":action,"effect":effect})
+}
+
+fn phone_bind(proof: Option<&str>) -> Value {
+    let mut bind = paired_bind("fed-phone", "phone");
+    if let Some(proof) = proof {
+        bind["peer_build"] = json!(proof);
+    } else {
+        bind.as_object_mut().unwrap().remove("peer_build");
+    }
+    bind
+}
+
+async fn bind_owner(rig: &mut Rig, bind: Value) -> String {
+    let reply = rig.bind_wire(bind).await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    let binding = rig.routes.binding(17, 3).unwrap().unwrap();
+    principal::principal_key(&binding.principal)
+}
+
+async fn begin_check(rig: &mut Rig, method: &str, params: Value) -> (u64, Frame, Value) {
+    let id = rig
+        .request(17, 3, json!({"method":method,"params":params}))
+        .await;
+    let check = bounded::recv_within(
+        rig.replies.recv(),
+        std::time::Duration::from_secs(5),
+        "app operation confirmation",
+    )
+    .await;
+    assert_eq!(
+        (check.header.channel, check.header.ty),
+        (0, FrameType::Request),
+        "{}",
+        body(&check)
+    );
+    let request: OperatorConfirmRequest = serde_json::from_slice(&check.body).unwrap();
+    assert_eq!(request.kind, Some(OperatorConfirmKind::Operation));
+    assert_eq!(request.operation.as_deref(), Some(method));
+    assert_eq!((request.route_channel, request.route_epoch), (17, 3));
+    let wire = body(&check);
+    (id, check, wire)
+}
+
+async fn answer_check(rig: &mut Rig, id: u64, check: &Frame, refusal: Option<&str>) -> Frame {
+    let (ty, response) = match refusal {
+        Some(code) => (
+            FrameType::Error,
+            serde_json::to_value(ErrorBody::new(code, "fixture check refusal")).unwrap(),
+        ),
+        None => (
+            FrameType::Response,
+            serde_json::to_value(OperatorConfirmReply::confirmed()).unwrap(),
+        ),
+    };
+    let frame = Frame::build_with_version(
+        check.header.ver,
+        ty,
+        wire::control_flags(),
+        0,
+        0,
+        check.header.corr,
+        serde_json::to_vec(&response).unwrap(),
+    )
+    .unwrap();
+    assert!(rig.routes.control_replies.complete(frame));
+    rig.frame(id).await
+}
+
+#[tokio::test]
+async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_proof() {
+    let mut rig = Rig::new();
+    let direct = bind_owner(&mut rig, local_bind(Some("alfonso-desktop"))).await;
+    let paired = bind_owner(&mut rig, paired_bind("fed-app", "app")).await;
+    assert_ne!(direct, paired);
+    seed_app(rig.state.store(), &direct, SHARED);
+    seed_app(rig.state.store(), &paired, SHARED);
+    for (bind, reads, writes) in [
+        (local_bind(None), false, false),
+        (local_bind(Some("alfonso-desktop")), true, true),
+        (paired_bind("fed-app", "app"), true, true),
+        (phone_bind(Some("production")), true, true),
+        (phone_bind(None), true, false),
+        (phone_bind(Some("development")), true, false),
+        (scoped_bind(false), false, false),
+        (paired_bind("fed-computer", "computer"), false, false),
+    ] {
+        bind_owner(&mut rig, bind).await;
+        for (method, params) in [(LIST, json!({"connection_id":SHARED})), (AUDIT, json!({}))] {
+            let reply = rig.call(method, params).await;
+            if reads {
+                assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+            } else {
+                refused(&reply, "caller_not_allowed");
+            }
+        }
+        let reply = rig.call(SET, policy(SEND, "block")).await;
+        if writes {
+            assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+        } else {
+            refused(&reply, "caller_not_allowed");
+        }
+        let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "allow");
+        if writes {
+            let (id, check, request) = begin_check(&mut rig, ADD, params).await;
+            assert!(request["summary"].as_str().unwrap().contains("bob@aab.com"));
+            assert_eq!(
+                body(
+                    &answer_check(
+                        &mut rig,
+                        id,
+                        &check,
+                        Some(subc_protocol::error_codes::OPERATOR_DECLINED)
+                    )
+                    .await
+                ),
+                json!({"outcome":"declined"})
+            );
+        } else {
+            refused(&rig.call(ADD, params).await, "caller_not_allowed");
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_add_checks_the_canonical_rule_before_writing() {
+    use plexus_core::storage::target_rules::{RuleEffect, RuleTarget};
+    let mut rig = Rig::new();
+    let owner = bind_owner(&mut rig, phone_bind(Some("production"))).await;
+    seed_app(rig.state.store(), &owner, SHARED);
+    let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "deny");
+    for code in [
+        subc_protocol::error_codes::OPERATOR_DECLINED,
+        "OPERATOR_UNAVAILABLE",
+    ] {
+        let (id, check, request) = begin_check(&mut rig, ADD, params.clone()).await;
+        let summary = request["summary"].as_str().unwrap();
+        assert!(summary.contains("bob@aab.com") && !summary.contains("BOB@aab.com"));
+        let reply = answer_check(&mut rig, id, &check, Some(code)).await;
+        if code == subc_protocol::error_codes::OPERATOR_DECLINED {
+            assert_eq!(body(&reply), json!({"outcome":"declined"}));
+        } else {
+            refused(&reply, "operator_confirmation_unavailable");
+        }
+        assert!(rig
+            .state
+            .store()
+            .list_target_rules(&owner, None)
+            .unwrap()
+            .is_empty());
+    }
+    let (id, check, _) = begin_check(&mut rig, ADD, params.clone()).await;
+    let added = body(&answer_check(&mut rig, id, &check, None).await);
+    assert_eq!(added["outcome"], "added");
+    assert!(added["rule_id"].as_str().unwrap().starts_with("plxr_"));
+    let rules = rig.state.store().list_target_rules(&owner, None).unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].rule.effect, RuleEffect::Deny);
+    assert!(
+        matches!(&rules[0].rule.target, RuleTarget::Target { value, .. } if value == "bob@aab.com")
+    );
+    let (id, check, _) = begin_check(&mut rig, ADD, params.clone()).await;
+    assert_eq!(
+        body(&answer_check(&mut rig, id, &check, None).await),
+        json!({"outcome":"unchanged","rule_id":added["rule_id"]})
+    );
+
+    let (id, check, _) = begin_check(
+        &mut rig,
+        ADD,
+        add_params(SEND, "email", "domain", "aab.com", "allow"),
+    )
+    .await;
+    let goodbye =
+        Frame::build(FrameType::Goodbye, wire::control_flags(), 17, 3, 0, vec![]).unwrap();
+    assert!(handle_frame(goodbye, &rig.writer, &rig.state, &rig.routes)
+        .await
+        .unwrap());
+    refused(
+        &answer_check(&mut rig, id, &check, None).await,
+        "operator_confirmation_unavailable",
+    );
+    assert_eq!(
+        rig.state.store().list_target_rules(&owner, None).unwrap(),
+        rules
+    );
+}
+
+#[tokio::test]
+async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    seed_app(rig.state.store(), "reserved:callosum", "foreign");
+    for (action, kind, scope, value) in [
+        (SEND, "unknown", "exact", "bob@aab.com"),
+        (SEND, "email", "unknown", "bob@aab.com"),
+        (SEND, "email", "exact", "not an address"),
+        (SEND, "web.host", "exact", "aab.com"),
+        (SEND, "email", "domain", "mail.yahoo.com"),
+        (SEND, "email", "domain", "co.uk"),
+        (SEND, "email", "domain", "intranet"),
+        ("navigate", "web.host", "domain", "github.io"),
+        ("navigate", "web.host", "domain", "127.0.0.1"),
+        ("navigate", "web.host", "domain", "localhost"),
+        ("navigate", "web.host", "domain", "www.aab.com"),
+        ("navigate", "web.host", "exact", "https://aab.com/"),
+    ] {
+        let response = rig
+            .call(ADD, add_params(action, kind, scope, value, "allow"))
+            .await;
+        refused(&response, "invalid_request");
+    }
+    let valid = add_params(SEND, "email", "exact", "bob@aab.com", "allow");
+    for (key, value, code) in [
+        ("connection_id", json!("foreign"), "unknown_connection"),
+        ("connection_id", json!("missing"), "unknown_connection"),
+        ("action", json!("missing"), "unknown_action"),
+        ("holder", json!({"kind":"agent"}), "invalid_request"),
+        (
+            "holder",
+            json!({"kind":"any_local","agent_id":"not-allowed"}),
+            "invalid_request",
+        ),
+        ("holder", json!({"kind":"module"}), "invalid_request"),
+        ("effect", json!("block"), "invalid_request"),
+        ("owner", json!("reserved:callosum"), "invalid_request"),
+    ] {
+        let mut params = valid.clone();
+        params[key] = value;
+        refused(&rig.call(ADD, params).await, code);
+    }
+    let long = format!(
+        "{}@{}.{}.{}.com",
+        "a".repeat(60),
+        "b".repeat(60),
+        "c".repeat(60),
+        "d".repeat(60)
+    );
+    let reply = rig
+        .call(ADD, add_params(SEND, "email", "exact", &long, "allow"))
+        .await;
+    refused(&reply, "operator_confirmation_unavailable");
+    assert!(body(&reply)["detail"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("200"));
+    assert!(rig
+        .state
+        .store()
+        .list_target_rules("direct", None)
+        .unwrap()
+        .is_empty());
+
+    let (id, check, request) = begin_check(
+        &mut rig,
+        ADD,
+        add_params("*", "web.host", "domain", "AAB.COM", "allow"),
+    )
+    .await;
+    assert!(request["summary"]
+        .as_str()
+        .unwrap()
+        .contains("aab.com and its subdomains"));
+    assert_eq!(
+        body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
+        "added"
+    );
+}
+
+#[tokio::test]
+async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_allows() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    rig.state
+        .store()
+        .disable_catalog_action("direct", SHARED, "inspect")
+        .unwrap();
+    assert_eq!(
+        body(&rig.call(SET, policy("*", "block")).await),
+        json!({"outcome":"set"})
+    );
+    let pick = |list: &Value, action: &str| {
+        list["policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["action"] == action)
+            .unwrap()
+            .clone()
+    };
+    let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+    assert_eq!(list["policies"].as_array().unwrap().len(), 4);
+    let wildcard = pick(&list, "*");
+    assert_eq!(
+        wildcard,
+        json!({"action":"*","effect":"block","default":null,"baseline":null,
+        "label":"the setting for actions without their own"})
+    );
+    let send = pick(&list, SEND);
+    assert_eq!(
+        (
+            send["effect"].clone(),
+            send["default"].clone(),
+            send["baseline"].clone()
+        ),
+        (Value::Null, json!("ask_first"), json!("block"))
+    );
+    assert!(send["label"].as_str().unwrap().contains("Test Mail"));
+    assert_eq!(pick(&list, "inspect")["default"], "allow");
+
+    for answer in [
+        Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+        Some("OPERATOR_UNAVAILABLE"),
+        None,
+    ] {
+        let (id, check, _) = begin_check(&mut rig, SET, policy(SEND, "allow")).await;
+        let reply = answer_check(&mut rig, id, &check, answer).await;
+        match answer {
+            Some(subc_protocol::error_codes::OPERATOR_DECLINED) => {
+                assert_eq!(body(&reply), json!({"outcome":"declined"}))
+            }
+            Some(_) => refused(&reply, "operator_confirmation_unavailable"),
+            None => assert_eq!(body(&reply), json!({"outcome":"set"})),
+        }
+        let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+        assert_eq!(
+            pick(&list, SEND)["baseline"],
+            if answer.is_none() { "allow" } else { "block" }
+        );
+    }
+    assert_eq!(
+        body(&rig.call(SET, policy(SEND, "allow")).await),
+        json!({"outcome":"unchanged"})
+    );
+    assert_eq!(
+        body(&rig.call(SET, policy(SEND, "ask_first")).await),
+        json!({"outcome":"set"})
+    );
+    assert_eq!(
+        body(&rig.call(SET, policy(SEND, "ask_first")).await),
+        json!({"outcome":"unchanged"})
+    );
+    rig.state
+        .store()
+        .set_policy("direct", SHARED, SEND, "allow", Some(1))
+        .unwrap();
+    let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+    assert_eq!(pick(&list, SEND)["effect"], "allow");
+    assert_eq!(pick(&list, SEND)["baseline"], "block");
+    let (id, check, _) = begin_check(&mut rig, SET, policy(SEND, "allow")).await;
+    assert_eq!(
+        body(&answer_check(&mut rig, id, &check, None).await),
+        json!({"outcome":"set"})
+    );
+}
+
+fn decision(store: &PlexusStore, owner: &str, connection: &str, agent: &str, key: &str) {
+    let mut row = AuditRecord::ceremony(owner, None, Some(connection), SEND, "", None);
+    row.agent_id = Some(agent.into());
+    row.gate = Some("policy".into());
+    row.outcome = None;
+    row.decision = "allow".into();
+    row.reason_code = "credential_resolved".into();
+    row.args_redaction_summary = Some(format!(
+        "args_hash:fixture targets:{}",
+        json!([{"kind":"email","value":key,"rule_id":null}])
+    ));
+    store.append_audit(&row).unwrap();
+}
+
+#[tokio::test]
+async fn shared_connection_ids_do_not_share_rules_policies_or_audit_pages() {
+    let mut rig = Rig::new();
+    let direct = bind_owner(&mut rig, local_bind(Some("alfonso-desktop"))).await;
+    let paired = bind_owner(&mut rig, paired_bind("fed-app", "app")).await;
+    seed_app(rig.state.store(), &direct, SHARED);
+    seed_app(rig.state.store(), &paired, SHARED);
+    seed_app(rig.state.store(), &direct, "local_only");
+    assert_eq!(
+        body(&rig.call(SET, policy(SEND, "block")).await)["outcome"],
+        "set"
+    );
+    decision(rig.state.store(), &direct, SHARED, "agent-a", "direct-old");
+    decision(rig.state.store(), &paired, SHARED, "agent-a", "paired-old");
+    decision(rig.state.store(), &direct, SHARED, "agent-a", "direct-new");
+    decision(rig.state.store(), &paired, SHARED, "agent-a", "paired-new");
+    decision(rig.state.store(), &direct, SHARED, "agent-b", "other-agent");
+    decision(
+        rig.state.store(),
+        &direct,
+        "local_only",
+        "agent-a",
+        "other-connection",
+    );
+    for (bind, own, prefix, baseline) in [
+        (
+            local_bind(Some("alfonso-desktop")),
+            &direct,
+            "direct",
+            "ask_first",
+        ),
+        (paired_bind("fed-app", "app"), &paired, "paired", "block"),
+        (phone_bind(Some("production")), &paired, "paired", "block"),
+        (phone_bind(None), &paired, "paired", "block"),
+    ] {
+        assert_eq!(bind_owner(&mut rig, bind).await, *own);
+        let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+        assert_eq!(
+            list["policies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["action"] == SEND)
+                .unwrap()["baseline"],
+            baseline
+        );
+        let params = json!({"connection_id":SHARED,"agent_id":"agent-a","limit":1});
+        let first = body(&rig.call(AUDIT, params.clone()).await);
+        assert_eq!(
+            first["entries"][0]["targets"][0]["value"],
+            format!("{prefix}-new")
+        );
+        assert_eq!(first["entries"][0]["holder_name"], "an Alfonso (agent-a)");
+        let mut params = params;
+        params["cursor"] = first["next_cursor"].clone();
+        let second = body(&rig.call(AUDIT, params).await);
+        assert_eq!(
+            second["entries"][0]["targets"][0]["value"],
+            format!("{prefix}-old")
+        );
+        assert!(second["next_cursor"].is_null());
+    }
+    bind_owner(&mut rig, phone_bind(Some("production"))).await;
+    let mut params = policy(SEND, "block");
+    params["connection_id"] = json!("local_only");
+    refused(&rig.call(SET, params).await, "unknown_connection");
+    refused(
+        &rig.call(LIST, json!({"connection_id":"local_only"})).await,
+        "unknown_connection",
+    );
+    assert_eq!(
+        body(&rig.call(AUDIT, json!({"connection_id":"local_only"})).await),
+        json!({"entries":[],"next_cursor":null})
+    );
+    let mut add = add_params(SEND, "email", "exact", "paired@aab.com", "allow");
+    add["holder"] = json!({"kind":"agent","agent_id":"agent-a"});
+    let (id, check, _) = begin_check(&mut rig, ADD, add).await;
+    assert_eq!(
+        body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
+        "added"
+    );
+    assert!(rig
+        .state
+        .store()
+        .list_target_rules(&direct, None)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        rig.state
+            .store()
+            .list_target_rules(&paired, None)
+            .unwrap()
+            .len(),
+        1
+    );
+}

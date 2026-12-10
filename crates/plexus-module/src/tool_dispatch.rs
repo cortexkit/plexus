@@ -87,7 +87,9 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
             };
-            let body = ((federated_route || binding.connections_app)
+            // RouteBind admits Entorhinal only to the catalog consumer service.
+            let catalog_route = catalog_consumer::is_caller(Some(&binding.principal));
+            let body = ((federated_route || binding.connections_app || catalog_route)
                 && frame.body.len() <= MAX_REQUEST_BYTES)
                 .then(|| serde_json::from_slice::<Value>(&frame.body).ok())
                 .flatten();
@@ -96,13 +98,18 @@ pub(super) async fn handle_frame(
                 .and_then(|body| body.get("method"))
                 .and_then(Value::as_str);
             let app_method = method.filter(|method| connections_app::is_method(method));
+            let operator_op = method.and_then(app_ops::Method::parse);
+            if operator_op.is_some_and(|op| !op.admitted(&binding)) {
+                connections_app::reply(writer, &frame, Err(app_ops::unadmitted())).await?;
+                return Ok(true);
+            }
             if app_method.is_some() && !binding.connections_app {
                 connections_app::reply(writer, &frame, Err(connections_app::unadmitted())).await?;
                 return Ok(true);
             }
             // Classify federated frames as soon as the binding is known, before
             // capacity, deadline, identity validation or method/tool dispatch.
-            if federated_route && app_method.is_none() {
+            if federated_route && app_method.is_none() && operator_op.is_none() {
                 let object = body.as_ref().and_then(Value::as_object);
                 if !object.is_some_and(|object| {
                     if binding.connections_app {
@@ -128,8 +135,6 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
             }
-            // RouteBind admits Entorhinal only to the catalog consumer service.
-            let catalog_route = catalog_consumer::is_caller(Some(&binding.principal));
             let principal_permit = binding.admission.try_acquire_owned();
             let permit = route_bindings.in_flight.clone().try_acquire_owned();
             let (Ok(permit), Ok(principal_permit)) = (permit, principal_permit) else {
@@ -143,6 +148,22 @@ pub(super) async fn handle_frame(
                 send(writer, response).await?;
                 return Ok(true);
             };
+            if let Some(method) = operator_op {
+                let writer = writer.clone();
+                let state = Arc::clone(state);
+                let routes = Arc::clone(route_bindings);
+                tokio::spawn(async move {
+                    let _permits = (permit, principal_permit);
+                    let request = app_ops::Request::new(&frame, binding.principal, writer, routes);
+                    let result = request
+                        .run(&state, method, body.expect("app operation decoded"))
+                        .await;
+                    if let Err(error) = request.reply(&frame, result).await {
+                        plexus_core::diag!(warn wire: "could not send operator app reply: {error}");
+                    }
+                });
+                return Ok(true);
+            }
             if app_method == Some(connections_app::WATCH) {
                 route_bindings
                     .connections_watches
@@ -441,6 +462,9 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     };
     // Bulk reads use the facade's identical validation and refusal rendering.
     let method = object.get("method").and_then(Value::as_str);
+    if method.and_then(app_ops::Method::parse).is_some() {
+        return connections_app::reply(writer, &frame, Err(app_ops::unadmitted())).await;
+    }
     if method.is_some_and(connections_app::is_method) {
         return connections_app::reply(writer, &frame, Err(connections_app::unadmitted())).await;
     }

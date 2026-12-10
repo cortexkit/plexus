@@ -2,6 +2,8 @@ use super::*;
 use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
 use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
+mod app_ops;
+
 const OVERVIEW: &str = "connections.overview";
 const WATCH: &str = "connections.watch";
 const LIMIT: &str = "search.set_monthly_limit";

@@ -1112,6 +1112,14 @@ pub struct PolicyRecord {
     pub generation: i64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnedPolicyOutcome {
+    Set,
+    Unchanged,
+    ConnectionNotFound,
+    ActionNotFound,
+}
+
 /// One policy as an operator reads it, with the connection's vendor and its
 /// current liveness derived by the store.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
