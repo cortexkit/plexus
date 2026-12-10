@@ -762,10 +762,17 @@ async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name
         let frame = call(&state, &routes, body.clone()).await;
         if matches!(
             body.get("method").and_then(Value::as_str),
-            Some("connections.overview" | "connections.watch" | "search.set_monthly_limit")
+            Some(
+                "connections.overview"
+                    | "connections.watch"
+                    | "search.set_monthly_limit"
+                    | "rules.add"
+                    | "policies.list"
+                    | "policies.set"
+                    | "audit.list"
+            )
         ) {
-            // The app surface uses protocol errors, including before a watch
-            // starts. A legacy response would look like a reply to the watch.
+            // App methods refuse with protocol errors, not legacy response envelopes.
             assert_eq!(frame.header.ty, FrameType::Error, "{body}");
             assert_eq!(reply(frame)["code"], "caller_not_allowed", "{body}");
         } else {
