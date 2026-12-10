@@ -18,7 +18,7 @@ use plexus_core::scope::{CallScope, ScopeDescription, ScopeReadError, ScopeReade
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     AuthorizationRequest, CatalogActionInput, ConsentCards, Denial, GovernanceEngine, GrantInput,
-    MockTransport, PlexusStore, StubCredentialSource, SubcPrefrontalRoutePeer,
+    MockTransport, PlexusStore, StubCredentialSource, SubcPrefrontalRoutePeer, TransmissionState,
 };
 use plexus_module::{manifest, wire};
 use serde_json::{json, Value};
@@ -368,7 +368,13 @@ async fn cingulate_module_fixture() {
             assert_eq!(params["kind"], "consent");
             assert_eq!(params["on_expiry"], "deny");
             assert_eq!(params["default"], "deny");
-            assert_eq!(params["options"][1]["effect"], "decline");
+            let options = params["options"].as_array().unwrap();
+            assert_eq!(options[0]["id"], "approve");
+            assert!(options[..options.len() - 1]
+                .iter()
+                .all(|option| option["effect"] == "grant"));
+            assert_eq!(options.last().unwrap()["id"], params["default"]);
+            assert_eq!(options.last().unwrap()["effect"], "decline");
             let id = format!("el_{}", cards.len() + 1);
             let mut record = params.clone();
             record["elicitation_id"] = json!(id);
@@ -408,7 +414,13 @@ async fn cingulate_module_fixture() {
         .unwrap_or("pending");
         if record["state"] == "pending" {
             match answer {
-                "approve" | "deny" => {
+                choice
+                    if record["options"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|option| option["id"] == choice) =>
+                {
                     record["state"] = json!("answered");
                     record["answered_choice_id"] = json!(answer);
                 }
@@ -465,6 +477,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_email_target(false).await
+    }
+
+    async fn with_email_target(targeted: bool) -> Self {
         let daemon = Daemon::new().await;
         let database = Scratch::database("consent-held-call");
         let store = Arc::new(
@@ -487,7 +503,11 @@ impl Fixture {
                 &json!({"required":[],"optional":[],"write_enabling":["text"]}),
             )
             .unwrap();
-        let schema = json!({"type":"object"});
+        let schema = if targeted {
+            json!({"type":"object", "properties":{"text":{"type":"string"}, "to":{"type":"string"}}})
+        } else {
+            json!({"type":"object"})
+        };
         let handle = b"test:consent-cards-handle";
         let ticket = store
             .create_binding_ticket("direct", "conn", handle)
@@ -536,13 +556,19 @@ impl Fixture {
             [],
         )
         .unwrap();
+        let mut baseline =
+            json!({"name":ACTION,"risk":"write","ask_first":true,"input_schema":schema});
+        if targeted {
+            baseline["targets"] = json!([{"pointer":"/to", "kind":"email"}]);
+            baseline["words"] = json!({"to":"send mail to", "does":"sends mail"});
+        }
         let reviewed = plexus_core::ingest_value(json!({
             "schema_version":1,"key":"mock","name":"Mock Chat","description":"Consent requester fixture",
             "reuse_path":"mcp_direct","reuse_rationale":"Test fixture","tier":"S1",
             "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},
             "auth":{"mode":"none"},"credential_bindings":[],
             "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
-            "actions_baseline":[{"name":ACTION,"risk":"write","ask_first":true,"input_schema":schema}],
+            "actions_baseline":[baseline],
             "defaults":{"ask_first_risk":["write","destructive"],"rate_limit":{"calls_per_min":30}},
             "availability":"ga"
         })).unwrap();
@@ -613,6 +639,14 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
     assert_eq!(body["requester_ref"], row.request_id);
     assert_eq!(body["dedup_key"], format!("{CARRIER}:original"));
     assert_eq!(body["preview"]["text"], "note: [withheld]\ntext: hello");
+    assert_eq!(
+        body["options"][1],
+        json!({"id":"always_action", "label":"Always allow an Alfonso (agent) to do this", "effect":"grant"})
+    );
+    assert_eq!(
+        body["facts"][0]["value"],
+        "use “Mock Chat” for Post a message"
+    );
     assert!(!body.to_string().contains(&token));
     for field in [
         "subject",
@@ -638,6 +672,75 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
     );
     assert_eq!(bind["scope"]["ref"], "head");
     assert_eq!(bind["scope"]["scope_epoch"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_card_email_sample_matches_the_requester() {
+    let f = Fixture::with_email_target(true).await;
+    let mut request = f.request("sample", "hello");
+    request.args["to"] = json!("abc@aab.com");
+    assert!(matches!(
+        f.engine.authorize(request),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    let mut body = f.ops(CONSENT_REQUEST)[0].clone();
+    let rows = f.rows();
+    assert_eq!(body["requester_ref"], rows[0].request_id);
+    assert!(
+        rows[0].elicitation_id.is_some(),
+        "the consent peer accepted the request"
+    );
+    assert!(body["expires_in_ms"].as_i64().is_some_and(|ttl| ttl > 0));
+    assert_eq!(
+        body["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["approve", "always_exact", "always_scope", "deny"]
+    );
+    body["requester_ref"] = json!("req_fixture");
+    body["expires_in_ms"] = json!(60000);
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&body).unwrap());
+    let file = "local-consent-request.json";
+    let checksum = format!("{:x}  {file}", Sha256::digest(bytes.as_bytes()));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/person-action-rules-v1");
+    if std::env::var_os("PLEXUS_REGENERATE_LOCAL_CARD_FIXTURE").is_some() {
+        fs::write(root.join(file), &bytes).unwrap();
+        let sums_path = root.join("SHA256SUMS");
+        let prior = fs::read_to_string(&sums_path).unwrap_or_default();
+        let mut sums = prior
+            .lines()
+            .filter(|line| !line.ends_with(&format!("  {file}")))
+            .chain(std::iter::once(checksum.as_str()))
+            .collect::<Vec<_>>();
+        sums.sort_by_key(|line| line.split_once("  ").unwrap().1);
+        fs::write(sums_path, format!("{}\n", sums.join("\n"))).unwrap();
+    }
+    assert_eq!(fs::read_to_string(root.join(file)).unwrap(), bytes);
+    assert!(fs::read_to_string(root.join("SHA256SUMS"))
+        .unwrap()
+        .lines()
+        .any(|line| line == checksum));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scoped_email_answer_dispatches_and_covers_the_next_address() {
+    let f = Fixture::with_email_target(true).await;
+    f.daemon.behavior(json!({"answer":"always_scope"}));
+    for (key, address) in [("original", "abc@aab.com"), ("next", "def@aab.com")] {
+        let mut request = f.request(key, "hello");
+        request.args["to"] = json!(address);
+        let result = f
+            .engine
+            .invoke_held(request, Instant::now() + CONTROL_RPC_TIMEOUT);
+        assert_eq!(result.unwrap().transmission, TransmissionState::Sent);
+    }
+    assert_eq!(f.sent(), 2);
+    assert_eq!(f.ops(CONSENT_REQUEST).len(), 1);
+    assert_eq!(f.ops(CONSENT_REPORT_EXECUTION).len(), 1);
+    assert_eq!(f.rows()[0].status, "consumed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

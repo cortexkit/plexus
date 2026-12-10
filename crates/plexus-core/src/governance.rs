@@ -593,6 +593,7 @@ pub enum GrantDenial {
 pub enum PolicyDenial {
     Blocked,
     TargetDenied,
+    TargetDeclarationChanged,
     AskFirst,
     ApprovalMissing,
     ApprovalExpired,
@@ -845,6 +846,7 @@ impl Denial {
             Self::Policy(reason) => match reason {
                 PolicyDenial::Blocked => "policy_blocked",
                 PolicyDenial::TargetDenied => TARGET_DENIED_CODE,
+                PolicyDenial::TargetDeclarationChanged => "target_declaration_changed",
                 PolicyDenial::AskFirst => "policy_ask_first",
                 PolicyDenial::ApprovalMissing => "approval_missing",
                 PolicyDenial::ApprovalExpired => "approval_expired",
@@ -1361,6 +1363,7 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::Policy(reason) => match reason {
             PolicyDenial::Blocked => "Policy(Blocked)",
             PolicyDenial::TargetDenied => TARGET_DENIED_CODE,
+            PolicyDenial::TargetDeclarationChanged => "target_declaration_changed",
             PolicyDenial::AskFirst => "Policy(AskFirst)",
             PolicyDenial::ApprovalMissing => "Policy(ApprovalMissing)",
             PolicyDenial::ApprovalExpired => "Policy(ApprovalExpired)",
@@ -2782,6 +2785,10 @@ where
                         || held.connection_id != request.connection_id
                         || held.action != request.action
                         || !same_scope
+                        || !self
+                            .store
+                            .consent_request_context_matches(&held, &request)
+                            .map_err(|_| Denial::StoreFailure)?
                     {
                         return Err(self.audited_refusal(
                             &request,

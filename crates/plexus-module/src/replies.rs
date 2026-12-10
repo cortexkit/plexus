@@ -66,6 +66,14 @@ pub(super) const CONSENT_PENDING_TEXT: &str = "Waiting for the user to approve <
 pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     if matches!(
         denial,
+        plexus_core::Denial::Policy(plexus_core::PolicyDenial::TargetDeclarationChanged)
+    ) {
+        return json!({"error": {"code": denial.reason_code(),
+            "message": "The card's choices changed. Retry with a new call key to ask again.",
+            "retryable": true, "transmission": "not_sent"}});
+    }
+    if matches!(
+        denial,
         plexus_core::Denial::FederatedPairingEnded
             | plexus_core::Denial::FederatedLivenessUnavailable
     ) {
@@ -748,4 +756,18 @@ pub(super) async fn send(writer: &mpsc::Sender<Frame>, frame: Frame) -> Result<(
         .send(frame)
         .await
         .map_err(|_| ModuleError::Message("egress channel closed".to_string()))
+}
+
+#[cfg(test)]
+mod local_card_reply_tests {
+    use super::*;
+
+    #[test]
+    fn stale_offer_is_retryable_without_transmission() {
+        use plexus_core::{Denial, PolicyDenial};
+        let reply = denial_response(&Denial::Policy(PolicyDenial::TargetDeclarationChanged));
+        assert_eq!(reply["error"]["code"], "target_declaration_changed");
+        assert_eq!(reply["error"]["retryable"], true);
+        assert_eq!(reply["error"]["transmission"], "not_sent");
+    }
 }

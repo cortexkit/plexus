@@ -6,7 +6,7 @@ mod body;
 mod claims;
 mod picks;
 pub(super) mod uses;
-pub(super) use picks::{EntorhinalFleet, Fleet};
+pub(super) use picks::{card_fleet_labels, EntorhinalFleet, Fleet};
 
 use crate::{
     catalog_loader::parse_catalog_manifest,

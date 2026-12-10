@@ -18,9 +18,8 @@ fn action_request_reuse_distinguishes_large_integers() {
     let a = json!({"n": 9007199254740992_u64});
     let b = json!({"n": 9007199254740993_u64});
     let expires = now_ms() + 60_000;
-    let offer = target_rules::RuleOffer {
-        holder: target_rules::LocalRuleHolder::Module,
-    };
+    let offer =
+        target_rules::RuleOffer::once(target_rules::LocalRuleHolder::Module, &Default::default());
     let first = store
         .ensure_action_request(
             "direct", "conn", "write", &a, "schema", "actor", expires, None, None, &offer,

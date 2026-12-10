@@ -592,7 +592,23 @@ fn production_consent_cards(connection_file: &Path) -> Option<Arc<ConsentCards>>
         module_id,
     )?
     .with_call_timeout(CONSENT_CARD_CALL_TIMEOUT);
-    Some(Arc::new(ConsentCards::new(Arc::new(peer))))
+    let connection_file = connection_file.to_owned();
+    let cards = ConsentCards::new(Arc::new(peer)).with_fleet_labels(move |agents| {
+        use crate::catalog_consumer::{card_fleet_labels, EntorhinalFleet};
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return Default::default();
+        };
+        if runtime.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+            return Default::default();
+        }
+        crate::blocking_section(|| {
+            runtime.block_on(card_fleet_labels(
+                &EntorhinalFleet(Some(&connection_file)),
+                agents,
+            ))
+        })
+    });
+    Some(Arc::new(cards))
 }
 
 #[cfg(test)]

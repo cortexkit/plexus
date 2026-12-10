@@ -1,0 +1,104 @@
+use super::*;
+use crate::storage::target_rules::{
+    RuleOffer, RuleTarget, ALWAYS_ACTION, ALWAYS_EXACT, ALWAYS_SCOPE,
+};
+use crate::text::{bounded_label, shorten_label};
+
+const LABEL_CHARS: usize = 200;
+
+fn option(id: &str, label: &str) -> Value {
+    json!({"id":id, "label":label, "effect":if id == OPTION_DENY { "decline" } else { "grant" }})
+}
+
+pub(super) fn once_options() -> Value {
+    json!([
+        option(OPTION_APPROVE, "Allow once"),
+        option(OPTION_DENY, "Don't allow")
+    ])
+}
+
+fn use_connection(service: &str, action: &str) -> String {
+    let service = bounded_label(service, 90).unwrap_or_else(|| "connection".into());
+    let service = service.replace('“', "‘").replace('”', "’");
+    let action = bounded_label(action, 90).unwrap_or_else(|| "the action".into());
+    format!("use “{service}” for {action}")
+}
+
+pub(super) fn offered_request_body(
+    parked: &ParkedApproval<'_>,
+    offer: &RuleOffer,
+    labels: Option<&BTreeMap<String, String>>,
+) -> Value {
+    let Some(agent) = offer.holder.agent_id() else {
+        return consent_request_body(parked);
+    };
+    let holder = offer
+        .holder
+        .as_rule_holder()
+        .local_label(
+            labels
+                .and_then(|labels| labels.get(agent))
+                .map(String::as_str),
+        )
+        .expect("a card's agent is local");
+    // Leave room for both the action phrase and destination in the label.
+    let holder = shorten_label(&holder, 64);
+    let fallback = use_connection(parked.service_label, parked.action_label);
+    let verb = offer
+        .words
+        .as_ref()
+        .and_then(|words| bounded_label(&words.to, 60))
+        .unwrap_or_else(|| shorten_label(&fallback, 60));
+    let prefix = format!("Always allow {holder} to {verb} ");
+    let room = LABEL_CHARS - prefix.chars().count();
+    let mut options = vec![option(OPTION_APPROVE, "Allow once")];
+    for choice in [ALWAYS_EXACT, ALWAYS_SCOPE, ALWAYS_ACTION] {
+        let Some(rules) = offer.choices.get(choice) else {
+            continue;
+        };
+        let label = match rules.first().map(|rule| &rule.target) {
+            Some(RuleTarget::Target { kind, scope, value }) if rules.len() == 1 => {
+                let fixed = kind.format_rule_value(*scope, "").chars().count();
+                let value =
+                    bounded_label(value, room - fixed).unwrap_or_else(|| "destination".into());
+                format!("{prefix}{}", kind.format_rule_value(*scope, &value))
+            }
+            Some(RuleTarget::Target { kind, .. }) => {
+                let same_kind = rules.iter().all(|rule| matches!(rule.target, RuleTarget::Target { kind: other, .. } if other == *kind));
+                let noun = if same_kind {
+                    kind.nouns().1
+                } else {
+                    "destinations"
+                };
+                format!("{prefix}these {} {noun}", rules.len())
+            }
+            _ => format!("Always allow {holder} to do this"),
+        };
+        options.push(option(choice, &shorten_label(&label, LABEL_CHARS)));
+    }
+    options.push(option(OPTION_DENY, "Don't allow"));
+    local_request_body(
+        parked,
+        json!(options),
+        offer.words.is_none().then_some(fallback),
+    )
+}
+
+pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &RuleOffer) -> usize {
+    let mut body = consent_request_body(parked);
+    if offer.holder.agent_id().is_some() {
+        // A refresh may use a wider stored offer than the current coverage
+        // suggests. Measure the largest option list without calling the fleet.
+        let longest = "\u{10000}".repeat(LABEL_CHARS);
+        for choice in [ALWAYS_EXACT, ALWAYS_SCOPE] {
+            body["options"]
+                .as_array_mut()
+                .expect("card options array")
+                .push(option(choice, &longest));
+        }
+    }
+    body["require_presence"] = Value::Bool(true);
+    serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": body}))
+        .expect("consent body is serializable JSON")
+        .len()
+}

@@ -10,6 +10,10 @@ use crate::rule_journal;
 use crate::targets::{Target, TargetScope};
 use rusqlite::{params, Row, Transaction};
 
+#[path = "target_rules/offer.rs"]
+mod offer;
+pub(crate) use offer::{Declaration, RuleOffer, ALWAYS_ACTION, ALWAYS_EXACT, ALWAYS_SCOPE};
+
 /// A standing rule's holder. `AnyLocal` covers calls from agents on this
 /// computer, not module-only calls or calls from a paired computer.
 /// For an invocation, use the identity stamped by the daemon.
@@ -24,10 +28,25 @@ pub enum RuleHolder {
     },
 }
 
-/// The immutable rule context of a local consent offer.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RuleOffer {
-    pub holder: LocalRuleHolder,
+impl RuleHolder {
+    /// Name a local holder using a fleet label supplied by the module, if known.
+    /// Paired holders use the pairing's peer name instead.
+    pub fn local_label(&self, fleet_label: Option<&str>) -> Option<String> {
+        use crate::text::bounded_label;
+        Some(match self {
+            Self::Agent(id) => fleet_label
+                .and_then(|label| bounded_label(label, 200))
+                .unwrap_or_else(|| {
+                    format!(
+                        "an Alfonso ({})",
+                        bounded_label(id, 186).unwrap_or_else(|| "unknown".into())
+                    )
+                }),
+            Self::AnyLocal => "any Alfonso".into(),
+            Self::Module => "calls made without an Alfonso".into(),
+            Self::Paired { .. } => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -54,7 +73,7 @@ impl LocalRuleHolder {
         }
     }
 
-    fn as_rule_holder(&self) -> RuleHolder {
+    pub(crate) fn as_rule_holder(&self) -> RuleHolder {
         match self {
             Self::Agent { agent_id } => RuleHolder::Agent(agent_id.clone()),
             Self::Module => RuleHolder::Module,
@@ -62,7 +81,8 @@ impl LocalRuleHolder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuleTarget {
     Action,
     Target {
@@ -130,6 +150,20 @@ pub enum TargetRuleMatches {
 }
 
 impl TargetRuleMatches {
+    pub(crate) fn uncovered<'a>(
+        &'a self,
+        targets: &'a [Target],
+    ) -> impl Iterator<Item = &'a Target> {
+        let winners = match self {
+            Self::Action(_) => &[][..],
+            Self::Targets(winners) => winners.as_slice(),
+        };
+        targets
+            .iter()
+            .zip(winners)
+            .filter_map(|(target, winner)| winner.is_none().then_some(target))
+    }
+
     pub(crate) fn first_deny(&self) -> Option<&RuleMatch> {
         self.winners()
             .find(|winner| winner.effect == RuleEffect::Deny)

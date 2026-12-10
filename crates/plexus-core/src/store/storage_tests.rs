@@ -2422,9 +2422,10 @@ fn action_request_hash_failures_abort_create_and_reuse_writes() {
             now_ms() + 60_000,
             None,
             None,
-            &target_rules::RuleOffer {
-                holder: target_rules::LocalRuleHolder::Module,
-            },
+            &target_rules::RuleOffer::once(
+                target_rules::LocalRuleHolder::Module,
+                &Default::default(),
+            ),
         )
     });
     assert!(reused.is_err(), "reuse lookup must return the hash failure");
@@ -2640,9 +2641,10 @@ fn a_concurrent_identical_write_raises_one_action_request() {
                 now_ms() + 60_000,
                 None,
                 None,
-                &target_rules::RuleOffer {
-                    holder: target_rules::LocalRuleHolder::Module,
-                },
+                &target_rules::RuleOffer::once(
+                    target_rules::LocalRuleHolder::Module,
+                    &Default::default(),
+                ),
             )
             .expect("ensure request")
     };

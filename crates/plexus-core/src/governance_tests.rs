@@ -336,12 +336,15 @@ fn consent_denial_expiry_and_withdrawal_are_audited() {
     ] {
         let engine = ordinary_test_engine();
         let id = pending_request(&engine, "write", vec!["*".into()]);
-        let mut request = engine
+        engine
+            .store()
+            .set_action_request_elicitation_id("direct", &id, "card")
+            .unwrap();
+        let request = engine
             .store()
             .action_request("direct", &id)
             .unwrap()
             .unwrap();
-        request.elicitation_id = Some("card".into());
         let digest = request.args_hash.clone();
         let scope = CallScope {
             owner: "direct".into(),
@@ -389,9 +392,10 @@ fn shape_reuse_never_crosses_requesters() {
                     crate::storage::now_ms() + 60_000,
                     None,
                     None,
-                    &crate::storage::target_rules::RuleOffer {
-                        holder: crate::storage::target_rules::LocalRuleHolder::Module,
-                    },
+                    &crate::storage::target_rules::RuleOffer::once(
+                        crate::storage::target_rules::LocalRuleHolder::Module,
+                        &Default::default(),
+                    ),
                 )
                 .unwrap(),
         );

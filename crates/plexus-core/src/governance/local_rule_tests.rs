@@ -6,9 +6,21 @@ use crate::storage::target_rules::{
 use crate::targets::TargetScope;
 use serde_json::json;
 
+#[path = "local_card_tests.rs"]
+mod local_card_tests;
+
 type Engine = GovernanceEngine<StubCredentialSource, MockTransport>;
 
 fn manifest(store: &PlexusStore, targeted: bool) {
+    manifest_with(store, targeted, "Mail fixture", |_| {});
+}
+
+fn manifest_with(
+    store: &PlexusStore,
+    targeted: bool,
+    name: &str,
+    customize: impl FnOnce(&mut Value),
+) {
     let mut baseline = json!({
         "name":"write_item", "risk":"write",
         "input_schema":{"type":"object", "properties":{
@@ -19,8 +31,9 @@ fn manifest(store: &PlexusStore, targeted: bool) {
         baseline["targets"] = json!([{"pointer":"/repo","kind":"email"}]);
         baseline["words"] = json!({"to":"send to","does":"sends"});
     }
+    customize(&mut baseline);
     let manifest = crate::ingest_value(json!({
-        "schema_version":1, "key":"mock", "name":"Mail fixture",
+        "schema_version":1, "key":"mock", "name":name,
         "description":"A test-only connector with email targets",
         "reuse_path":"mcp_direct", "reuse_rationale":"test fixture", "tier":"S1",
         "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},
@@ -866,7 +879,7 @@ fn approval_rejects_a_different_holder_in_the_same_scope() {
         )
     });
     assert_eq!(
-        serde_json::from_str::<Value>(&envelope).unwrap(),
-        json!({"holder":{"kind":"agent","agent_id":"agent-a"}})
+        serde_json::from_str::<Value>(&envelope).unwrap()["holder"],
+        json!({"kind":"agent","agent_id":"agent-a"})
     );
 }

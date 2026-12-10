@@ -1,3 +1,4 @@
+use super::target_rules::Declaration;
 use super::*;
 
 impl PlexusStore {
@@ -8,16 +9,33 @@ impl PlexusStore {
         app_key: &str,
         action: &str,
     ) -> Result<Option<Vec<crate::manifest::TargetDeclaration>>, StoreError> {
-        let manifest = self.cached_manifest(app_key)?;
-        let baseline = manifest
-            .actions_baseline
-            .iter()
-            .find(|baseline| baseline.name == action)
-            .ok_or_else(|| {
-                StoreError::Backend(format!("manifest action missing: {app_key}/{action}"))
-            })?;
-        Ok(baseline.targets.clone())
+        Ok(self.reviewed_target_declaration(app_key, action)?.targets)
     }
+
+    pub(crate) fn reviewed_target_declaration(
+        &self,
+        app_key: &str,
+        action: &str,
+    ) -> Result<Declaration, StoreError> {
+        let manifest = self.cached_manifest(app_key)?;
+        declaration_in(&manifest, action).ok_or_else(|| {
+            StoreError::Backend(format!("manifest action missing: {app_key}/{action}"))
+        })
+    }
+}
+
+pub(super) fn declaration_in(
+    manifest: &crate::manifest::AppManifest,
+    action: &str,
+) -> Option<Declaration> {
+    let baseline = manifest
+        .actions_baseline
+        .iter()
+        .find(|baseline| baseline.name == action)?;
+    Some(Declaration {
+        targets: baseline.targets.clone(),
+        words: baseline.words.clone(),
+    })
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 //! The requester wire is pinned under the module's cingulate-consent-requester
 //! fixtures. Plexus never answers a card on the user's behalf.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -134,6 +135,14 @@ pub struct ParkedApproval<'a> {
 /// secret is rendered, and the body as a whole never names a secret-looking
 /// key (`contains_secret_input` holds false for it).
 pub fn consent_request_body(parked: &ParkedApproval<'_>) -> Value {
+    local_request_body(parked, local_options::once_options(), None)
+}
+
+fn local_request_body(
+    parked: &ParkedApproval<'_>,
+    options: Value,
+    action_fact: Option<String>,
+) -> Value {
     let consequence = match parked.risk {
         "read" => format!(
             "It reads data from {} and changes nothing.",
@@ -145,19 +154,28 @@ pub fn consent_request_body(parked: &ParkedApproval<'_>) -> Value {
         ),
         _ => format!("It changes data in {}.", parked.service_label),
     };
-    request_body(
+    let mut body = request_body(
         parked,
         &format!(
             "Allow {} to run once on {} with the arguments shown? {consequence}",
             parked.action_label, parked.service_label
         ),
-        json!([
-            {"id": OPTION_APPROVE, "label": "Approve", "effect": "grant"},
-            {"id": OPTION_DENY, "label": "Deny", "effect": "decline"},
-        ]),
+        options,
         OPTION_DENY,
-    )
+    );
+    body["title"] = Value::String(crate::text::shorten_label(
+        body["title"].as_str().expect("card title"),
+        200,
+    ));
+    if let Some(action_fact) = action_fact {
+        body["facts"][0]["value"] = Value::String(action_fact);
+    }
+    body
 }
+
+#[path = "consent_card/local_options.rs"]
+mod local_options;
+pub(crate) use local_options::local_request_wire_bound;
 
 /// Requester members shared by local and federated cards. Their prompt and
 /// choices differ, but expiry, call previews and presentation rules do not.
@@ -287,7 +305,10 @@ fn truncate_chars_with_ellipsis(text: &str, max: usize) -> String {
 /// scope; manifest-binding cards use Plexus's own unscoped owner.
 pub struct ConsentCards {
     route: Arc<dyn ElicitationRoute>,
+    fleet_labels: Option<Arc<FleetLabels>>,
 }
+
+type FleetLabels = dyn Fn(&[&str]) -> BTreeMap<String, String> + Send + Sync;
 
 impl crate::github::manifest_binding::BindingCards for ConsentCards {
     fn manifest_binding_card(
@@ -458,7 +479,20 @@ mod manifest_binding;
 
 impl ConsentCards {
     pub fn new(route: Arc<dyn ElicitationRoute>) -> Self {
-        Self { route }
+        Self {
+            route,
+            fleet_labels: None,
+        }
+    }
+
+    /// Supply display names from the module's fleet service. Labels do not
+    /// participate in identity checks or in the payload replayed by an answer.
+    pub fn with_fleet_labels(
+        mut self,
+        lookup: impl Fn(&[&str]) -> BTreeMap<String, String> + Send + Sync + 'static,
+    ) -> Self {
+        self.fleet_labels = Some(Arc::new(lookup));
+        self
     }
 
     pub fn available_scope(scope: Option<&CallScope>) -> bool {
@@ -472,15 +506,20 @@ impl ConsentCards {
         })
     }
 
-    pub fn file(
+    pub(crate) fn file(
         &self,
         store: &PlexusStore,
         principal: &str,
         scope: &CallScope,
         parked: &ParkedApproval<'_>,
+        offer: &crate::storage::target_rules::RuleOffer,
         require_presence: bool,
     ) -> Result<String, ElicitationCallError> {
-        let mut body = consent_request_body(parked);
+        let labels = self
+            .fleet_labels
+            .as_ref()
+            .and_then(|lookup| offer.holder.agent_id().map(|agent| lookup(&[agent])));
+        let mut body = local_options::offered_request_body(parked, offer, labels.as_ref());
         if contains_secret_input(&body) {
             return Err(ElicitationCallError::Refused {
                 code: "consent_card_secret_field".into(),

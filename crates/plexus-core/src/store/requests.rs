@@ -1,7 +1,12 @@
 //! Action-request consent settlement and reservation fencing.
 
-use super::target_rules::{LocalRuleCheck, RuleOffer};
+use super::target_rules::{
+    add_target_rule_on_conn, match_target_rules_on_conn, AddRuleOutcome, Declaration,
+    LocalRuleCheck, NewTargetRule, RuleEffect, RuleOffer, RuleOrigin, TargetRuleMatches,
+};
 use super::*;
+use crate::consent_card::OPTION_DENY;
+use crate::governance::{Denial, PolicyDenial};
 
 /// Find a reusable logical-write row for the same principal/connection/action/args/schema.
 /// Pending rows are preferred; approved rows are accepted for re-attempts after a transient
@@ -62,7 +67,7 @@ fn find_action_request_by_shape_on_conn(
             && row
                 .rule_offer
                 .as_ref()
-                .is_some_and(|saved| saved.holder == offer.holder)
+                .is_some_and(|saved| saved.same_context(offer))
         {
             return Ok(Some(row));
         }
@@ -279,6 +284,20 @@ pub(crate) enum ReservationClaim {
     TargetDenied,
 }
 
+pub(crate) struct LocalCardRefusal {
+    pub denial: Denial,
+    pub evaluated: Option<(Vec<crate::targets::Target>, TargetRuleMatches)>,
+}
+
+impl From<Denial> for LocalCardRefusal {
+    fn from(denial: Denial) -> Self {
+        Self {
+            denial,
+            evaluated: None,
+        }
+    }
+}
+
 /// Retire the approval in the transaction that found a winning deny, before
 /// another claim can race with removal of the rule.
 pub(super) fn retire_target_denied_on_conn(
@@ -292,6 +311,66 @@ pub(super) fn retire_target_denied_on_conn(
         (owner, id),
     )?;
     Ok(())
+}
+
+fn live_request_declaration_on_conn(
+    conn: &Connection,
+    request: &ActionRequestRecord,
+) -> rusqlite::Result<(String, Declaration)> {
+    let (schema, doc): (String, String) = conn.query_row(
+        "SELECT a.schema_hash, m.manifest_json FROM catalog_actions a
+         JOIN connections c ON c.principal=a.principal AND c.connection_id=a.connection_id
+         JOIN app_manifests m ON m.principal=?4 AND m.key=c.app_key
+         WHERE a.principal=?1 AND a.connection_id=?2 AND a.name=?3",
+        (
+            &request.principal,
+            &request.connection_id,
+            &request.action,
+            CATALOG_PRINCIPAL,
+        ),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let manifest = parse_json_column::<crate::manifest::AppManifest>(&doc)?;
+    let declaration = super::recipients_store::declaration_in(&manifest, &request.action)
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    Ok((schema, declaration))
+}
+
+fn consent_request_context_matches_on_conn(
+    conn: &Connection,
+    held: &ActionRequestRecord,
+    call: &crate::governance::AuthorizationRequest,
+) -> rusqlite::Result<bool> {
+    let Some(offer) = held.rule_offer.as_ref() else {
+        return Ok(false);
+    };
+    if offer.holder != call.local_rule_holder()
+        || held.scope_outcome.as_deref() == Some("not_run:target_declaration_changed")
+    {
+        return Ok(false);
+    }
+    let (schema, declaration) = live_request_declaration_on_conn(conn, held)?;
+    Ok(schema == held.schema_hash && declaration.hash() == offer.declaration_hash)
+}
+
+fn decide_action_request_on_conn(
+    conn: &Connection,
+    principal: &str,
+    request_id: &str,
+    approved: bool,
+    decider: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let (status, decision) = if approved {
+        ("approved", "allow")
+    } else {
+        ("denied", "block")
+    };
+    Ok(conn.execute(
+        "UPDATE action_requests SET status = ?1, decision = ?2, decider = ?3
+         WHERE principal = ?4 AND request_id = ?5 AND status = 'pending' AND expires_at > ?6",
+        rusqlite::params![status, decision, decider, principal, request_id, now],
+    )? != 0)
 }
 
 impl PlexusStore {
@@ -326,11 +405,12 @@ impl PlexusStore {
             expires_at,
             scope,
             relay_origin,
-            &RuleOffer {
-                holder: target_rules::LocalRuleHolder::new(
+            &RuleOffer::once(
+                target_rules::LocalRuleHolder::new(
                     scope.and_then(|scope| scope.agent_id.as_deref()),
                 ),
-            },
+                &Declaration::default(),
+            ),
         )?;
         self.inner
             .with_conn_fenced(|conn| insert_action_request_on_conn(conn, &row))?;
@@ -492,7 +572,7 @@ impl PlexusStore {
                 && existing.action == action
                 && existing.args_snapshot == *args
                 && existing.schema_hash == schema_hash
-                && existing.rule_offer.as_ref().is_some_and(|saved| saved.holder == offer.holder)
+                && existing.rule_offer.as_ref().is_some_and(|saved| saved.same_context(offer))
                 && same_scope;
             Ok(if reusable {
                 EnsuredRequest::Held(existing.request_id)
@@ -779,16 +859,88 @@ impl PlexusStore {
         approved: bool,
         decider: &str,
     ) -> Result<bool, StoreError> {
-        let status = if approved { "approved" } else { "denied" };
-        let decision = if approved { "allow" } else { "block" };
         self.inner.with_conn_fenced(|conn| {
-            let changed = conn.execute(
-                "UPDATE action_requests SET status = ?1, decision = ?2, decider = ?3
-                 WHERE principal = ?4 AND request_id = ?5 AND status = 'pending'
-                   AND expires_at > ?6",
-                rusqlite::params![status, decision, decider, principal, request_id, now_ms()],
+            decide_action_request_on_conn(conn, principal, request_id, approved, decider, now_ms())
+        })
+    }
+
+    /// Validate and replay the pending card's immutable offer under the same
+    /// writer fence as settlement. No answer can race a new deny or catalog write.
+    pub(crate) fn decide_local_card(
+        &self,
+        filed: &ActionRequestRecord,
+        choice: &str,
+        decider: &str,
+    ) -> Result<Option<LocalCardRefusal>, StoreError> {
+        self.inner.with_conn_fenced(|tx| {
+            let current = tx.query_row(
+                &format!("SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests WHERE principal=?1 AND request_id=?2"),
+                (&filed.principal, &filed.request_id), map_action_request_row,
             )?;
-            Ok(changed != 0)
+            if current.status != "pending" {
+                return Ok(None);
+            }
+            let now = now_ms();
+            if current.expires_at <= now {
+                tx.execute("UPDATE action_requests SET status='expired' WHERE principal=?1 AND request_id=?2",
+                    (&current.principal, &current.request_id))?;
+                return Ok(Some(Denial::Policy(PolicyDenial::ApprovalExpired).into()));
+            }
+            if current.elicitation_id != filed.elicitation_id || current.args_snapshot != filed.args_snapshot
+                || current.args_hash != filed.args_hash || current.schema_hash != filed.schema_hash
+                || current.rule_offer != filed.rule_offer
+                || jcs_sqlite_hash(&current.args_snapshot)? != current.args_hash
+            {
+                return Ok(Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into()));
+            }
+            let offer = current.rule_offer.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+            let Some(rules) = offer.choices.get(choice) else {
+                return Ok(Some(Denial::ConsentUnavailable { action: current.action }.into()));
+            };
+            if choice == OPTION_DENY {
+                decide_action_request_on_conn(tx, &current.principal, &current.request_id, false, decider, now)?;
+                return Ok(None);
+            }
+
+            let (schema, declaration) = live_request_declaration_on_conn(tx, &current)?;
+            let refusal: Option<LocalCardRefusal> = if schema != current.schema_hash {
+                Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into())
+            } else if declaration.hash() != offer.declaration_hash || !offer.valid_under_live_scopes() {
+                Some(Denial::Policy(PolicyDenial::TargetDeclarationChanged).into())
+            } else {
+                let targets = declaration.targets.as_ref().map(|targets| {
+                    crate::targets::collect_targets(targets, &current.args_snapshot)
+                }).transpose().map_err(|_| rusqlite::Error::InvalidQuery)?.unwrap_or_default();
+                let live = match_target_rules_on_conn(tx, &current.principal, &current.connection_id,
+                    &current.action, &offer.holder.as_rule_holder(), &targets)?;
+                live.first_deny().is_some().then_some(LocalCardRefusal {
+                    denial: Denial::Policy(PolicyDenial::TargetDenied), evaluated: Some((targets, live)),
+                })
+            };
+            if let Some(refusal) = refusal {
+                tx.execute("UPDATE action_requests SET status='consumed', decider=?3, scope_outcome=?4,
+                         settled_outcome='not_sent' WHERE principal=?1 AND request_id=?2",
+                    rusqlite::params![current.principal, current.request_id, decider, format!("not_run:{}", refusal.denial.reason_code())])?;
+                return Ok(Some(refusal));
+            }
+            if !decide_action_request_on_conn(tx, &current.principal, &current.request_id, true, decider, now)? {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            for rule in rules {
+                if rule.owner != current.principal || rule.connection != current.connection_id
+                    || rule.action != current.action || rule.holder != offer.holder || rule.holder.agent_id().is_none()
+                {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                let outcome = add_target_rule_on_conn(tx, &rule.owner, &rule.connection, &NewTargetRule {
+                    holder: rule.holder.as_rule_holder(), action: rule.action.clone(), target: rule.target.clone(),
+                    effect: RuleEffect::Allow, made_by: RuleOrigin::Card(current.elicitation_id.clone().ok_or(rusqlite::Error::InvalidQuery)?),
+                }, now)?;
+                if !matches!(outcome, AddRuleOutcome::Applied(_) | AddRuleOutcome::Unchanged(_)) {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+            }
+            Ok(None)
         })
     }
 
@@ -862,10 +1014,21 @@ impl PlexusStore {
                     (Some(held), Some(scope)) => held.owner == scope.owner && held.scope_ref == scope.scope_ref && held.scope_epoch == scope.scope_epoch,
                     _ => false,
                 };
-                if same_scope && row.args_snapshot == call.args { return Ok(Some(row)); }
+                if same_scope && row.args_snapshot == call.args && consent_request_context_matches_on_conn(conn, &row, call)? {
+                    return Ok(Some(row));
+                }
             }
             Ok(None)
         })
+    }
+
+    pub(crate) fn consent_request_context_matches(
+        &self,
+        held: &ActionRequestRecord,
+        call: &crate::governance::AuthorizationRequest,
+    ) -> Result<bool, StoreError> {
+        self.inner
+            .with_read(|conn| consent_request_context_matches_on_conn(conn, held, call))
     }
 
     /// Record the current card id, including a fresh card replacing one that

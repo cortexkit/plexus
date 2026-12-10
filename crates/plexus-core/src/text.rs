@@ -39,6 +39,38 @@ pub fn prefix_within_chars(text: &str, max_chars: usize) -> (&str, bool) {
     }
 }
 
+/// A nonblank, single-line operator label. Strip characters that can split
+/// or reorder the line before measuring it in Unicode scalar values.
+pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {
+    let clean: String = text
+        .chars()
+        .map(|ch| {
+            if ch.is_control()
+                || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() || max_chars == 0 {
+        return None;
+    }
+    Some(shorten_label(clean, max_chars))
+}
+
+pub(crate) fn shorten_label(text: &str, max_chars: usize) -> String {
+    if prefix_within_chars(text, max_chars).1 {
+        let (prefix, _) = prefix_within_chars(text, max_chars.saturating_sub(1));
+        format!("{prefix}…")
+    } else {
+        text.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

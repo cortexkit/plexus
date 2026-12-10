@@ -1,6 +1,9 @@
 //! Held approval execution, consent-card filing and waits, and consent resolution.
 
+use super::dispatch::LocalDecisionAudit;
 use super::*;
+use crate::storage::target_rules::TargetRuleMatches;
+use crate::targets::Target;
 
 impl<C, T> GovernanceEngine<C, T>
 where
@@ -139,6 +142,16 @@ where
         actor: &str,
         reason: &str,
     ) {
+        self.audit_approval_resolution_with_rules(request, actor, reason, None);
+    }
+
+    fn audit_approval_resolution_with_rules(
+        &self,
+        request: &ActionRequestRecord,
+        actor: &str,
+        reason: &str,
+        evaluated: Option<(&[Target], &TargetRuleMatches)>,
+    ) {
         let mut authorization = AuthorizationRequest::new(
             &request.requester,
             &request.connection_id,
@@ -159,7 +172,17 @@ where
             .catalog_action(&request.principal, &request.connection_id, &request.action)
             .ok()
             .flatten();
-        self.audit_authorization_decision(
+        let rules =
+            evaluated
+                .zip(request.rule_offer.as_ref())
+                .map(|((targets, winners), offer)| LocalDecisionAudit {
+                    holder: &offer.holder,
+                    targets,
+                    winners: Some(winners),
+                    rule_id: winners.first_deny().map(|deny| deny.rule_id.as_str()),
+                    held_request_id: Some(&request.request_id),
+                });
+        self.audit_decision_with_rules(
             &authorization,
             &request.args_hash,
             connection.as_ref(),
@@ -169,6 +192,7 @@ where
             "deny",
             reason,
             None,
+            rules,
         );
     }
 
@@ -222,32 +246,35 @@ where
         action: &CatalogAction,
         scope: Option<&CallScope>,
         request_id: &str,
-        complete_preview: bool,
-    ) {
+    ) -> Result<(), Denial> {
         let Some(cards) = self.consent_cards.as_ref() else {
-            return;
+            return Ok(());
         };
         let request = match self.store.action_request(&connection.principal, request_id) {
             Ok(Some(request)) => request,
-            Ok(None) => return,
+            Ok(None) => return Err(Denial::StoreFailure),
             Err(error) => {
                 eprintln!(warn consent:
                     "consent card for request {request_id} was not filed (store_failure): {error}"
                 );
-                return;
+                return Err(Denial::StoreFailure);
             }
         };
         // The call may have reused a request the operator already approved;
         // that request needs no card.
         if RequestStatus::of(&request.status) != RequestStatus::Pending {
-            return;
+            return Ok(());
         }
         let expires_in_ms = request.expires_at.saturating_sub(self.now_ms());
         if expires_in_ms <= 0 {
-            return;
+            return Ok(());
         }
         let service_label = self.service_label(&connection.app_key);
-        let action_label = action_label(action, &request.action);
+        let service_label =
+            crate::text::bounded_label(&service_label, 200).unwrap_or_else(|| "connection".into());
+        let action_label = crate::text::bounded_label(action_label(action, &request.action), 200)
+            .unwrap_or_else(|| "action".into());
+        let offer = request.rule_offer.as_ref().ok_or(Denial::StoreFailure)?;
         let parked = ParkedApproval {
             request_id,
             dedup_key: &request
@@ -255,22 +282,23 @@ where
                 .as_ref()
                 .map(|key| format!("{}:{key}", request.requester))
                 .unwrap_or_else(|| request_id.to_string()),
-            action_label,
+            action_label: &action_label,
             service_label: &service_label,
             risk: &action.risk,
             args: &request.args_snapshot,
-            complete_preview,
+            complete_preview: offer.complete_preview,
             args_digest: &request.args_hash,
             expires_in_ms,
         };
         let Some(scope) = scope else {
-            return;
+            return Ok(());
         };
         if let Err(error) = cards.file(
             &self.store,
             &connection.principal,
             scope,
             &parked,
+            offer,
             self.safety_settings.choices().require_card_presence,
         ) {
             eprintln!(warn consent:
@@ -278,6 +306,7 @@ where
                 error.code()
             );
         }
+        Ok(())
     }
 
     /// The service's catalog name for a card: the app manifest's `name`,
@@ -349,34 +378,45 @@ where
                     action,
                 })
             }
-            (Some("answered"), Some(crate::consent_card::OPTION_APPROVE)) => {
+            (Some("answered"), Some(choice)) if choice != crate::consent_card::OPTION_DENY => {
                 let cards = self.consent_cards.as_ref().ok_or(Denial::StoreFailure)?;
                 let decider = format!("{CONSENT_CARD_DECIDER_PREFIX}{id}");
-                if RequestStatus::of(&request.status) == RequestStatus::Pending {
-                    self.store
-                        .decide_action_request(
-                            &request.principal,
-                            &request.request_id,
-                            true,
-                            &decider,
-                        )
-                        .map_err(|_| Denial::StoreFailure)?;
-                }
+                let refusal = self
+                    .store
+                    .decide_local_card(&request, choice, &decider)
+                    .map_err(|_| Denial::StoreFailure)?;
                 let current = self
                     .store
                     .action_request(&request.principal, &request.request_id)
                     .map_err(|_| Denial::StoreFailure)?
                     .ok_or(Denial::StoreFailure)?;
-                if RequestStatus::of(&current.status) == RequestStatus::Consumed {
+                if refusal.is_none()
+                    && RequestStatus::of(&current.status) == RequestStatus::Consumed
+                {
                     return Err(Denial::Policy(PolicyDenial::ApprovalConsumed));
                 }
-                let result = if current.args_snapshot != request.args_snapshot
+                let result = if let Some(refusal) = refusal {
+                    self.audit_approval_resolution_with_rules(
+                        &request,
+                        &decider,
+                        refusal.denial.reason_code(),
+                        refusal
+                            .evaluated
+                            .as_ref()
+                            .map(|(targets, winners)| (targets.as_slice(), winners)),
+                    );
+                    Err(refusal.denial)
+                } else if current.args_snapshot != request.args_snapshot
                     || current.args_hash != request.args_hash
                     || current.schema_hash != request.schema_hash
                 {
                     Err(Denial::Policy(PolicyDenial::ApprovalShapeMismatch))
                 } else if RequestStatus::of(&current.status) == RequestStatus::Approved
                     && current.decider.as_deref() == Some(&decider)
+                    && current
+                        .rule_offer
+                        .as_ref()
+                        .is_some_and(|offer| offer.choices.contains_key(choice))
                 {
                     self.dispatch_approved(current, &decider)
                 } else {
@@ -412,20 +452,39 @@ where
                 }
                 result
             }
-            (Some(state @ ("answered" | "expired" | "withdrawn")), _) => {
+            (Some(state @ ("answered" | "expired" | "withdrawn")), choice) => {
                 let code = match state {
                     "answered" => "consent_denied",
                     "expired" => "consent_expired",
                     _ => "consent_withdrawn",
                 };
-                self.store
-                    .settle_consent_request(
-                        &request.principal,
-                        &request.request_id,
-                        state,
-                        &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),
-                    )
-                    .map_err(|_| Denial::StoreFailure)?;
+                if state == "answered" {
+                    let Some(crate::consent_card::OPTION_DENY) = choice else {
+                        return Err(Denial::ConsentUnavailable {
+                            action: request.action,
+                        });
+                    };
+                    if let Some(refusal) = self
+                        .store
+                        .decide_local_card(
+                            &request,
+                            crate::consent_card::OPTION_DENY,
+                            &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),
+                        )
+                        .map_err(|_| Denial::StoreFailure)?
+                    {
+                        return Err(refusal.denial);
+                    }
+                } else {
+                    self.store
+                        .settle_consent_request(
+                            &request.principal,
+                            &request.request_id,
+                            state,
+                            &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),
+                        )
+                        .map_err(|_| Denial::StoreFailure)?;
+                }
                 self.audit_approval_resolution(
                     &request,
                     &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),

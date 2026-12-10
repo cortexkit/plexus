@@ -5,7 +5,7 @@ use super::*;
 use crate::storage::target_rules::{LocalRuleCheck, LocalRuleHolder, RuleOffer};
 
 impl AuthorizationRequest {
-    fn local_rule_holder(&self) -> LocalRuleHolder {
+    pub(crate) fn local_rule_holder(&self) -> LocalRuleHolder {
         let attributed = self.attributed_agent_id.as_deref();
         let agent = if self.origin == RequestOrigin::Facade {
             attributed
@@ -380,11 +380,12 @@ where
         let now = self.now_ms();
         // Every declaration must resolve, even when policy would allow or an
         // approval is presented. Missing arguments never disable this gate.
-        let target_declarations = self
+        let declaration = self
             .store
-            .target_declarations(&connection.app_key, &action.name)
+            .reviewed_target_declaration(&connection.app_key, &action.name)
             .map_err(|_| Denial::StoreFailure)?;
-        let targets = match target_declarations
+        let targets = match declaration
+            .targets
             .as_ref()
             .map(|targets| crate::targets::collect_targets(targets, &request.args))
             .transpose()
@@ -602,6 +603,7 @@ where
         // never authorize a call, and the refusal says so by name.
         let mut ordinary_approval_withdrawn = false;
         let holder = request.local_rule_holder();
+        let declaration_hash = ordinary_approval.as_ref().map(|_| declaration.hash());
         let approved = if request.origin == RequestOrigin::Facade {
             facade_approval.as_ref().is_some_and(|approved| {
                 request.receipt_approval.as_ref().is_some_and(|receipt| {
@@ -624,10 +626,10 @@ where
                     && row.requester == request.principal
                     && row.schema_hash == action.schema_hash
                     && routing_matches
-                    && row
-                        .rule_offer
-                        .as_ref()
-                        .is_some_and(|offer| offer.holder == holder)
+                    && row.rule_offer.as_ref().is_some_and(|offer| {
+                        offer.holder == holder
+                            && declaration_hash.as_ref() == Some(&offer.declaration_hash)
+                    })
             };
             match ordinary_approval.as_ref() {
                 Some(approved)
@@ -775,7 +777,13 @@ where
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
-            if target_declarations.is_some() {
+            let offer = RuleOffer::once(holder.clone(), &declaration).local_card(
+                &connection.principal,
+                &request.connection_id,
+                &request.action,
+                winners.uncovered(&targets),
+            );
+            if offer.complete_preview {
                 let service_label = self.service_label(&connection.app_key);
                 let action_label = action_label(&action, &request.action);
                 let preview_id = crate::storage::new_id("req");
@@ -795,7 +803,7 @@ where
                     args_digest: &args_hash,
                     expires_in_ms: APPROVAL_TTL_MS,
                 };
-                let length = crate::consent_card::consent_request_wire_len(&preview);
+                let length = crate::consent_card::local_request_wire_bound(&preview, &offer);
                 let limit = subc_protocol::MAX_FRAME_BODY_LEN as usize;
                 if length > limit {
                     let denial = Denial::ApprovalPreviewTooLong {
@@ -821,9 +829,6 @@ where
                 held.delegates = held.delegates && request.scope_grants_agent;
                 held
             });
-            let offer = RuleOffer {
-                holder: holder.clone(),
-            };
             let ensured = match request.call_key.as_deref() {
                 // A call that arrived with a key is stored under the pair
                 // (carrier, call_key), where the carrier is the module that
@@ -885,13 +890,8 @@ where
                     Denial::Policy(PolicyDenial::ApprovalShapeMismatch),
                 ));
             }
-            self.file_consent_card(
-                &connection,
-                &action,
-                request.scope.as_ref(),
-                &request_id,
-                target_declarations.is_some(),
-            );
+            let filing =
+                self.file_consent_card(&connection, &action, request.scope.as_ref(), &request_id);
             let denial = Denial::ActionRequestCreated {
                 request_id: request_id.clone(),
             };
@@ -902,6 +902,7 @@ where
                     ..rule_audit
                 },
             );
+            filing?;
             return Err(denial);
         }
         if let Some(reason) = resource_denial_with_repositories(
@@ -1129,9 +1130,11 @@ where
                 held.delegates = held.delegates && request.scope_grants_agent;
                 held
             });
-            let offer = RuleOffer {
-                holder: request.local_rule_holder(),
-            };
+            let declaration = self
+                .store
+                .reviewed_target_declaration(&connection.app_key, &action.name)
+                .map_err(|_| Denial::StoreFailure)?;
+            let offer = RuleOffer::once(request.local_rule_holder(), &declaration);
             let ensured = if let Some(key) = request.call_key.as_deref() {
                 self.store.ensure_keyed_action_request(
                     &connection.principal,

@@ -1,12 +1,13 @@
 use super::{blobs::CatalogPeer, Package, Refusal, ReviewedConnector};
 use crate::blocking_section;
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use plexus_core::storage::catalog_plugins::{
     preserves_plugin_authority, Install, InstallPicks, PluginPickOffer,
 };
 use plexus_core::{jcs_sha256, now_ms, PlexusStore, SubcPrefrontalRoutePeer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
@@ -51,6 +52,65 @@ impl Fleet for EntorhinalFleet<'_> {
         })
         .await
         .map_err(|_| fleet_unavailable())?
+    }
+}
+
+/// A slow lookup must not delay the other names or extend a card's budget.
+/// Missing names are left absent for Plexus core to render consistently.
+pub(crate) async fn card_fleet_labels(
+    fleet: &impl Fleet,
+    agents: &[&str],
+) -> BTreeMap<String, String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut pending = agents
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|agent| async move { (agent, fleet.display_name(agent).await) })
+        .collect::<FuturesUnordered<_>>();
+    let mut labels = BTreeMap::new();
+    while let Ok(Some((agent, result))) = tokio::time::timeout_at(deadline, pending.next()).await {
+        if let Ok(label) = result {
+            labels.insert(agent.to_owned(), label);
+        }
+    }
+    labels
+}
+
+#[cfg(test)]
+mod card_fleet_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Stub(std::sync::Mutex<Vec<String>>);
+
+    impl Fleet for Stub {
+        async fn identity(&self) -> Result<Value, Refusal> {
+            unreachable!()
+        }
+
+        async fn display_name(&self, agent: &str) -> Result<String, Refusal> {
+            self.0.lock().unwrap().push(agent.into());
+            match agent {
+                "ALF" => Ok("Alf the writer".into()),
+                "gone" => Err(fleet_unavailable()),
+                _ => std::future::pending().await,
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deduplicates_lookups_and_keeps_only_names_returned_within_one_budget() {
+        let stub = Stub::default();
+        let start = tokio::time::Instant::now();
+        let names =
+            card_fleet_labels(&stub, &["hang", "ALF", "ALF", "hang", "gone", "stuck"]).await;
+        assert_eq!(names, [("ALF".into(), "Alf the writer".into())].into());
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+        let mut looked_up = stub.0.into_inner().unwrap();
+        looked_up.sort();
+        assert_eq!(looked_up, ["ALF", "gone", "hang", "stuck"]);
     }
 }
 
