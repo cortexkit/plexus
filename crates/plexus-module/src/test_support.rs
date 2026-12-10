@@ -301,20 +301,41 @@ pub(crate) fn assert_bind_ack(frame: &subc_protocol::Frame) {
     );
 }
 
-/// Create a credential-free MCP manifest by replacing the shipped DeepWiki
-/// manifest's key and endpoint with `key` and `url`. Tests can store it so the
-/// pre-write catalog check can load the connection's manifest without needing
-/// credentials. Creating the manifest alone does not establish catalog freshness.
-pub(crate) fn test_mcp_manifest(key: &str, url: &str) -> plexus_core::IngestedManifest {
-    let source = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/deepwiki.jsonc"),
-    )
-    .expect("read the shipped deepwiki manifest");
-    let mut value: serde_json::Value =
-        serde_json::from_str(&subc_jsonc::jsonc_to_json(&source).expect("normalize manifest"))
-            .expect("parse manifest");
+fn catalog_manifest_value(file: &str) -> serde_json::Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../catalog")
+        .join(file);
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{file}: {error}"));
+    serde_json::from_str(&subc_jsonc::jsonc_to_json(&source).expect("normalize manifest"))
+        .expect("parse manifest")
+}
+
+pub(crate) fn install_catalog_manifest(
+    store: &plexus_core::PlexusStore,
+    file: &str,
+) -> plexus_core::manifest::AppManifest {
+    let manifest =
+        plexus_core::ingest_value(catalog_manifest_value(file)).expect("manifest ingests");
+    store
+        .upsert_manifest(plexus_core::storage::CATALOG_PRINCIPAL, &manifest)
+        .expect("store reviewed manifest");
+    manifest.manifest
+}
+
+/// A credential-free manifest for an MCP write whose schema can be refreshed
+/// without resolving credentials.
+pub(crate) fn test_mcp_manifest(
+    key: &str,
+    url: &str,
+    schema: &serde_json::Value,
+) -> plexus_core::IngestedManifest {
+    let mut value = catalog_manifest_value("deepwiki.jsonc");
     value["key"] = serde_json::json!(key);
     value["transport"]["url"] = serde_json::json!(url);
+    value["resource_filters"]["write_enabling"] = serde_json::json!(["team"]);
+    value["actions_baseline"] = serde_json::json!([{
+        "name": "held_write", "risk": "write", "input_schema": schema
+    }]);
     plexus_core::ingest_value(value).expect("ingest test manifest")
 }
 

@@ -162,6 +162,25 @@ fn metadata_state() -> Arc<ModuleState> {
     )
     .unwrap();
     manifest["tier"] = json!("S3");
+    let actions = [
+        ("meta.read", "read"),
+        ("meta.write", "write"),
+        ("meta.destructive", "destructive"),
+    ];
+    let schema = json!({"type":"object", "properties":{"query":{"type":"string"}}});
+    let template = manifest["actions_baseline"][0].clone();
+    manifest["actions_baseline"] = Value::Array(
+        actions
+            .iter()
+            .map(|(name, risk)| {
+                let mut baseline = template.clone();
+                baseline["name"] = json!(name);
+                baseline["risk"] = json!(risk);
+                baseline["http"]["args_schema"] = schema.clone();
+                baseline
+            })
+            .collect(),
+    );
     store
         .upsert_manifest(
             plexus_core::storage::CATALOG_PRINCIPAL,
@@ -185,18 +204,14 @@ fn metadata_state() -> Arc<ModuleState> {
                 &json!({"private_filter":"private-value"}),
             )
             .unwrap();
-        for (name, risk) in [
-            ("meta.read", "read"),
-            ("meta.write", "write"),
-            ("meta.destructive", "destructive"),
-        ] {
+        for (name, risk) in actions {
             store
                 .upsert_catalog_action(&plexus_core::storage::CatalogActionInput {
                     connection_id: id.into(),
                     principal: principal.into(),
                     name: name.into(),
                     title: Some(format!("{principal} {name}")),
-                    schema: json!({"type":"object", "properties":{"query":{"type":"string"}}}),
+                    schema: schema.clone(),
                     schema_hash: "private-schema-hash".into(),
                     risk: risk.into(),
                     // Deliberately stale: discovery must compute severity, not copy it.

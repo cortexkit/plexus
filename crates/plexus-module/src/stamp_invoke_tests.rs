@@ -1,6 +1,8 @@
 use super::*;
 use plexus_core::{jcs_sha256, CatalogActionInput, GrantInput};
 
+const STAMP_ACTION: &str = "github.issue.get";
+
 fn seeded_runtime(label: &str) -> (ModuleRuntime, Arc<PlexusStore>, Arc<MockTransport>, Scratch) {
     let path = Scratch::database(&format!("stamp-{label}"));
     let store = Arc::new(
@@ -14,6 +16,16 @@ fn seeded_runtime(label: &str) -> (ModuleRuntime, Arc<PlexusStore>, Arc<MockTran
         })
         .expect("open stamp facade store"),
     );
+    let manifest = crate::test_support::install_catalog_manifest(&store, "github_rest.jsonc");
+    let schema = &manifest
+        .actions_baseline
+        .iter()
+        .find(|baseline| baseline.name == STAMP_ACTION)
+        .unwrap()
+        .http
+        .as_ref()
+        .unwrap()
+        .args_schema;
     store
         .insert_connection(
             "direct",
@@ -31,15 +43,14 @@ fn seeded_runtime(label: &str) -> (ModuleRuntime, Arc<PlexusStore>, Arc<MockTran
         .connect_with_ticket("direct", &ticket.ticket_id)
         .expect("consume binding ticket")
         .expect("activate connection");
-    let schema = json!({"type": "object"});
     store
         .upsert_catalog_action(&CatalogActionInput {
             connection_id: "conn-github".to_string(),
             principal: "direct".to_string(),
-            name: "read_item".to_string(),
+            name: STAMP_ACTION.to_string(),
             title: Some("Read item".to_string()),
             schema: schema.clone(),
-            schema_hash: jcs_sha256(&schema).expect("test JSON is JCS-compatible"),
+            schema_hash: jcs_sha256(schema).expect("test JSON is JCS-compatible"),
             risk: "read".to_string(),
             severity: "S1".to_string(),
             ask_first: false,
@@ -55,7 +66,7 @@ fn seeded_runtime(label: &str) -> (ModuleRuntime, Arc<PlexusStore>, Arc<MockTran
             connection_id: "conn-github".to_string(),
             grantee_principal: "direct".to_string(),
             risk_ceiling: "read".to_string(),
-            action_selectors: vec!["read_item".to_string()],
+            action_selectors: vec![STAMP_ACTION.to_string()],
             authority_kind: "invoke".to_string(),
             expires_at: None,
         })
@@ -75,8 +86,8 @@ fn invoke_frame(correlation: u64) -> Frame {
     let arguments = json!({
         "op": "call",
         "connection": "conn-github",
-        "action": "read_item",
-        "args": {"query": "safe"}
+        "action": STAMP_ACTION,
+        "args": {"owner": "org", "repo": "repo", "issue_number": 1}
     });
     Frame::build_with_version(
         PROTOCOL_VERSION,
@@ -335,7 +346,10 @@ async fn stamped_invoke_sends_only_vendor_args_and_audits_agent() {
     );
     let requests = transport.requests();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].args, json!({"query": "safe"}));
+    assert_eq!(
+        requests[0].args,
+        json!({"owner": "org", "repo": "repo", "issue_number": 1})
+    );
     assert!(store
         .list_audit("direct")
         .expect("audit rows")

@@ -948,8 +948,12 @@ fn mcp_write_fixture(label: &str, url: &str, ask_first: bool, granted: bool) -> 
     crate::test_support::assert_loopback_is_not_proxied();
     let scratch = Scratch::database(label);
     let store = Arc::new(crate::test_support::open_file_store(&scratch));
+    let schema = write_schema();
     store
-        .upsert_manifest("system", &crate::test_mcp_manifest("stubmcp", url))
+        .upsert_manifest(
+            plexus_core::storage::CATALOG_PRINCIPAL,
+            &crate::test_mcp_manifest("stubmcp", url, &schema),
+        )
         .unwrap();
     store
         .insert_connection(
@@ -960,7 +964,6 @@ fn mcp_write_fixture(label: &str, url: &str, ask_first: bool, granted: bool) -> 
             &json!({"required": [], "optional": [], "write_enabling": ["team"]}),
         )
         .unwrap();
-    let schema = write_schema();
     store
         .upsert_catalog_action(&plexus_core::CatalogActionInput {
             connection_id: "conn-mcp".to_string(),

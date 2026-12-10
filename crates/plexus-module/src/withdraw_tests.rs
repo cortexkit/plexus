@@ -119,12 +119,23 @@ impl Fixture {
             reader: Arc::new(ScriptedReader::default()),
             path,
         };
-        fixture.add_connection(HELD, true);
-        fixture.add_connection(OPEN, false);
+        let manifest =
+            crate::test_support::install_catalog_manifest(&fixture.store, "exa_rest.jsonc");
+        let schema = &manifest
+            .actions_baseline
+            .iter()
+            .find(|baseline| baseline.name == "search")
+            .unwrap()
+            .http
+            .as_ref()
+            .unwrap()
+            .args_schema;
+        fixture.add_connection(HELD, true, schema);
+        fixture.add_connection(OPEN, false, schema);
         fixture
     }
 
-    fn add_connection(&self, connection_id: &str, ask_first: bool) {
+    fn add_connection(&self, connection_id: &str, ask_first: bool, schema: &Value) {
         self.store
             .insert_connection(
                 "direct",
@@ -142,7 +153,6 @@ impl Fixture {
             .connect_with_ticket("direct", &ticket.ticket_id)
             .expect("consume binding ticket")
             .expect("activate connection");
-        let schema = json!({"type": "object"});
         self.store
             .upsert_catalog_action(&CatalogActionInput {
                 connection_id: connection_id.to_string(),
@@ -150,7 +160,7 @@ impl Fixture {
                 name: "search".to_string(),
                 title: Some("Search".to_string()),
                 schema: schema.clone(),
-                schema_hash: jcs_sha256(&schema).expect("schema is JCS-compatible"),
+                schema_hash: jcs_sha256(schema).expect("schema is JCS-compatible"),
                 risk: "read".to_string(),
                 severity: "S1".to_string(),
                 ask_first,

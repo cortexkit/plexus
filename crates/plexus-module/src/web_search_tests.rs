@@ -199,6 +199,17 @@ impl Fixture {
     /// An active connection of `app_key` owned by `direct`, with an active
     /// search action.
     fn add_provider_connection(&self, connection_id: &str, app_key: &str) {
+        let manifest =
+            crate::test_support::install_catalog_manifest(&self.store, &format!("{app_key}.jsonc"));
+        let schema = &manifest
+            .actions_baseline
+            .iter()
+            .find(|baseline| baseline.name == "search")
+            .unwrap()
+            .http
+            .as_ref()
+            .unwrap()
+            .args_schema;
         self.store
             .insert_connection(
                 "direct",
@@ -216,7 +227,6 @@ impl Fixture {
             .connect_with_ticket("direct", &ticket.ticket_id)
             .expect("consume binding ticket")
             .expect("activate connection");
-        let schema = json!({"type": "object"});
         self.store
             .upsert_catalog_action(&CatalogActionInput {
                 connection_id: connection_id.to_string(),
@@ -224,7 +234,7 @@ impl Fixture {
                 name: "search".to_string(),
                 title: Some("Search".to_string()),
                 schema: schema.clone(),
-                schema_hash: jcs_sha256(&schema).expect("schema is JCS-compatible"),
+                schema_hash: jcs_sha256(schema).expect("schema is JCS-compatible"),
                 risk: "read".to_string(),
                 severity: "S1".to_string(),
                 ask_first: false,
@@ -366,25 +376,7 @@ impl Fixture {
         rows.collect::<Result<_, _>>().expect("audit rows")
     }
 
-    /// Pin the connection's `search` action to the shipped reviewed schema from
-    /// `catalog/exa_rest.jsonc`, which closes its top level, instead of the
-    /// open `{"type": "object"}` the fixture starts with.
-    fn pin_shipped_search_schema(&self) {
-        let source = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/exa_rest.jsonc"),
-        )
-        .expect("read shipped exa_rest catalog");
-        let manifest: Value =
-            serde_json::from_str(&subc_jsonc::jsonc_to_json(&source).expect("catalog is JSONC"))
-                .expect("catalog is JSON");
-        let schema = manifest["actions_baseline"]
-            .as_array()
-            .expect("actions")
-            .iter()
-            .find(|action| action["name"] == "search")
-            .expect("search is declared")["http"]["args_schema"]
-            .clone();
-        assert!(schema["properties"].is_object(), "{schema}");
+    fn set_search_schema(&self, schema: Value) {
         let db = Connection::open(self.path.as_ref() as &Path).expect("open store file");
         let updated = db
             .execute(
@@ -991,7 +983,6 @@ async fn a_bad_argument_is_refused_by_field_before_the_vendor() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invoke_refuses_an_undeclared_top_level_argument_by_name() {
     let fixture = Fixture::new("undeclared-argument");
-    fixture.pin_shipped_search_schema();
     let reply = fixture
         .invoke_search(json!({
             "query": "q",
@@ -1019,7 +1010,6 @@ async fn invoke_refuses_an_undeclared_top_level_argument_by_name() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invoke_with_only_declared_arguments_dispatches() {
     let fixture = Fixture::new("declared-arguments");
-    fixture.pin_shipped_search_schema();
     let reply = fixture
         .invoke_search(json!({"query": "q", "numResults": 3}))
         .await;
@@ -1032,7 +1022,6 @@ async fn invoke_with_only_declared_arguments_dispatches() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_key_nested_in_a_declared_argument_is_not_refused() {
     let fixture = Fixture::new("nested-unknown");
-    fixture.pin_shipped_search_schema();
     let reply = fixture
         .invoke_search(json!({"query": "q", "contents": {"notAnExaOption": true}}))
         .await;
@@ -1046,6 +1035,7 @@ async fn an_unknown_key_nested_in_a_declared_argument_is_not_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_schema_without_properties_does_not_refuse_arguments() {
     let fixture = Fixture::new("no-properties");
+    fixture.set_search_schema(json!({"type": "object"}));
     let reply = fixture
         .invoke_search(json!({"query": "q", "anything": 1}))
         .await;
@@ -1059,7 +1049,6 @@ async fn a_schema_without_properties_does_not_refuse_arguments() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn web_search_with_recency_dispatches_against_the_shipped_schema() {
     let fixture = Fixture::new("recency-declared");
-    fixture.pin_shipped_search_schema();
     let reply = fixture
         .search(
             Principal::Direct,
@@ -2649,7 +2638,6 @@ async fn an_origin_without_a_top_level_call_key_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_origin_inside_arguments_is_still_an_undeclared_argument() {
     let fixture = Fixture::new("origin-in-arguments");
-    fixture.pin_shipped_search_schema();
     let invoked = fixture
         .send(
             aft(),
