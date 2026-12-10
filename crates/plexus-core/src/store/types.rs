@@ -1381,6 +1381,13 @@ pub struct AgentHeldGrant {
     pub connection_id: String,
 }
 
+/// The caller performing an audited operation on an owner's data.
+#[derive(Clone, Copy)]
+pub struct AuditActor<'a> {
+    pub kind: &'a str,
+    pub principal: &'a str,
+}
+
 /// The append-only audit input. Optional fields are nullable because startup
 /// manifest events do not have a connection, request, or vendor response yet.
 #[derive(Debug, Clone, PartialEq, Eq)]

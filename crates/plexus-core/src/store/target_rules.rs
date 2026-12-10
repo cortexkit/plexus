@@ -245,6 +245,19 @@ impl PlexusStore {
             .with_conn_fenced(|tx| add_target_rule_on_conn(tx, owner, connection, rule, now_ms()))
     }
 
+    /// Record the app caller without using its route principal as the rule owner.
+    pub fn add_target_rule_audited(
+        &self,
+        owner: &str,
+        connection: &str,
+        rule: &NewTargetRule,
+        actor: AuditActor<'_>,
+    ) -> Result<AddRuleOutcome, StoreError> {
+        self.inner.with_conn_fenced(|tx| {
+            add_target_rule_on_conn_as(tx, owner, connection, rule, now_ms(), actor)
+        })
+    }
+
     pub fn revoke_target_rule(
         &self,
         owner: &str,
@@ -310,6 +323,17 @@ pub(crate) fn add_target_rule_on_conn(
     connection: &str,
     rule: &NewTargetRule,
     now: i64,
+) -> rusqlite::Result<AddRuleOutcome> {
+    add_target_rule_on_conn_as(tx, owner, connection, rule, now, owner_rule_actor(owner))
+}
+
+fn add_target_rule_on_conn_as(
+    tx: &Transaction<'_>,
+    owner: &str,
+    connection: &str,
+    rule: &NewTargetRule,
+    now: i64,
+    actor: AuditActor<'_>,
 ) -> rusqlite::Result<AddRuleOutcome> {
     let (holder_kind, holder_id) = rule.holder.storage_key();
     let made_by = match &rule.made_by {
@@ -391,6 +415,7 @@ pub(crate) fn add_target_rule_on_conn(
         tx,
         RuleChange {
             owner,
+            actor,
             connection,
             agent_id,
             rule_id: &id,
@@ -432,6 +457,7 @@ fn revoke_target_rule_on_conn(
         tx,
         RuleChange {
             owner,
+            actor: owner_rule_actor(owner),
             connection: &connection,
             agent_id: agent_id.as_deref(),
             rule_id,
@@ -497,6 +523,7 @@ fn fence_reservations(tx: &Transaction<'_>, owner: &str, connection: &str) -> ru
 
 struct RuleChange<'a> {
     owner: &'a str,
+    actor: AuditActor<'a>,
     connection: &'a str,
     agent_id: Option<&'a str>,
     rule_id: &'a str,
@@ -505,9 +532,17 @@ struct RuleChange<'a> {
     now: i64,
 }
 
+fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
+    AuditActor {
+        kind: "direct",
+        principal: owner,
+    }
+}
+
 fn record_rule_change(tx: &Transaction<'_>, change: RuleChange<'_>) -> rusqlite::Result<()> {
     let RuleChange {
         owner,
+        actor,
         connection,
         agent_id,
         rule_id,
@@ -520,8 +555,8 @@ fn record_rule_change(tx: &Transaction<'_>, change: RuleChange<'_>) -> rusqlite:
     }
     tx.execute(
         "INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,agent_id,action,risk,severity,decision,reason_code,gate,rule_id)
-         VALUES (?1,?2,'direct',?2,?3,?4,?5,'write','S1','allow',?6,'ceremony',?7)",
-        params![now, owner, connection, agent_id, operation, if applied { "applied" } else { "unchanged" }, rule_id],
+         VALUES (?1,?2,?3,?4,?5,?6,?7,'write','S1','allow',?8,'ceremony',?9)",
+        params![now, owner, actor.kind, actor.principal, connection, agent_id, operation, if applied { "applied" } else { "unchanged" }, rule_id],
     )?;
     Ok(())
 }

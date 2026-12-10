@@ -154,7 +154,13 @@ pub(super) async fn handle_frame(
                 let routes = Arc::clone(route_bindings);
                 tokio::spawn(async move {
                     let _permits = (permit, principal_permit);
-                    let request = app_ops::Request::new(&frame, binding.principal, writer, routes);
+                    let request = app_ops::Request::new(
+                        &frame,
+                        binding.principal,
+                        binding.phone_route,
+                        writer,
+                        routes,
+                    );
                     let result = request
                         .run(&state, method, body.expect("app operation decoded"))
                         .await;

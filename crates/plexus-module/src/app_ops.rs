@@ -8,11 +8,17 @@ use plexus_core::manifest::{AppManifest, TargetKind};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
-use plexus_core::storage::{AuditRecord, CatalogAction, PolicySummary};
+use plexus_core::storage::{
+    AuditActor, AuditRecord, CatalogAction, ConnectionRecord, PolicySummary,
+};
 use plexus_core::targets::TargetScope;
 use plexus_core::text::bounded_label;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+// Paired apps act for the same operator as the local app. Their transport
+// principal identifies the actor, not a second owner of the operator's data.
+const OPERATOR_OWNER: &str = "direct";
 
 #[derive(Clone, Copy)]
 pub(super) enum Method {
@@ -112,7 +118,7 @@ fn empty_params() -> Value {
 pub(super) struct Request {
     route: RouteFrameContext,
     principal: Principal,
-    owner: String,
+    route_kind: &'static str,
     writer: mpsc::Sender<Frame>,
     bindings: Arc<RouteBindings>,
 }
@@ -121,6 +127,7 @@ impl Request {
     pub(super) fn new(
         frame: &Frame,
         principal: Principal,
+        phone_route: bool,
         writer: mpsc::Sender<Frame>,
         bindings: Arc<RouteBindings>,
     ) -> Self {
@@ -131,7 +138,7 @@ impl Request {
                 epoch: frame.header.epoch,
                 correlation: frame.header.corr,
             },
-            owner: principal::principal_key(&principal),
+            route_kind: route_kind(&principal, phone_route),
             principal,
             writer,
             bindings,
@@ -165,7 +172,7 @@ impl Request {
     async fn store_work<T: Send + 'static>(
         &self,
         store: &Arc<PlexusStore>,
-        work: impl FnOnce(&PlexusStore, &str) -> Result<T, ErrorBody> + Send + 'static,
+        work: impl FnOnce(&PlexusStore) -> Result<T, ErrorBody> + Send + 'static,
     ) -> Result<T, ErrorBody> {
         // A person can take time to answer. Only the short store phases occupy
         // the blocking queue, never the wait for operator.confirm.
@@ -183,10 +190,10 @@ impl Request {
             )
             .with_detail(json!({"retryable":true}))
         })?;
-        let (store, owner) = (Arc::clone(store), self.owner.clone());
+        let store = Arc::clone(store);
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            work(&store, &owner)
+            work(&store)
         })
         .await
         .map_err(|error| store_failure(&error))?
@@ -196,14 +203,15 @@ impl Request {
         &self,
         store: &Arc<PlexusStore>,
         method: Method,
-        work: impl FnOnce(&PlexusStore, &str) -> Result<T, ErrorBody> + Send + 'static,
+        work: impl FnOnce(&PlexusStore, AuditActor<'_>) -> Result<T, ErrorBody> + Send + 'static,
     ) -> Result<T, ErrorBody> {
-        let (bindings, route, principal) = (
+        let (bindings, route, principal, kind) = (
             Arc::clone(&self.bindings),
             self.route,
             self.principal.clone(),
+            self.route_kind,
         );
-        self.store_work(store, move |store, owner| {
+        self.store_work(store, move |store| {
             // Keep the original route live through the write. A queued Goodbye
             // or rebind must not authorize work on a replacement route.
             let routes = bindings
@@ -212,13 +220,23 @@ impl Request {
                 .map_err(|error| store_failure(&error))?;
             if !routes
                 .get(&(route.channel, route.epoch))
-                .is_some_and(|binding| binding.principal == principal && method.admitted(binding))
+                .is_some_and(|binding| {
+                    binding.principal == principal
+                        && method.admitted(binding)
+                        && route_kind(&binding.principal, binding.phone_route) == kind
+                })
             {
                 return Err(check_unavailable(
                     "the caller route closed before the change was written",
                 ));
             }
-            work(store, owner)
+            work(
+                store,
+                AuditActor {
+                    kind,
+                    principal: &principal::principal_key(&principal),
+                },
+            )
         })
         .await
     }
@@ -247,8 +265,9 @@ impl Request {
 
     async fn add_rule(&self, state: &ModuleState, params: AddRule) -> Result<Value, ErrorBody> {
         let (connection, rule, summary, manifest) = self
-            .store_work(state.store(), move |store, owner| {
-                let manifest = reviewed_manifest(store, owner, &params.connection_id)?;
+            .store_work(state.store(), move |store| {
+                let connection = operator_connection(store, &params.connection_id)?;
+                let manifest = reviewed_manifest(store, &connection)?;
                 let rule = params.rule(&manifest)?;
                 let phrase = action_phrase(&manifest, &rule.action, &rule.action);
                 let holder = match &rule.holder {
@@ -275,14 +294,20 @@ impl Request {
         if !self.confirm(Method::AddRule, &summary).await? {
             return Ok(json!({"outcome":"declined"}));
         }
-        self.write(state.store(), Method::AddRule, move |store, owner| {
-            if reviewed_manifest(store, owner, &connection)? != manifest {
+        self.write(state.store(), Method::AddRule, move |store, actor| {
+            let connection = operator_connection(store, &connection)?;
+            if reviewed_manifest(store, &connection)? != manifest {
                 return Err(check_unavailable(
                     "the connection's reviewed actions changed while awaiting confirmation",
                 ));
             }
             let (outcome, id) = match store
-                .add_target_rule(owner, &connection, &rule)
+                .add_target_rule_audited(
+                    &connection.principal,
+                    &connection.connection_id,
+                    &rule,
+                    actor,
+                )
                 .map_err(|error| store_failure(&error))?
             {
                 AddRuleOutcome::Applied(id) => ("added", id),
@@ -300,9 +325,11 @@ impl Request {
         state: &ModuleState,
         params: ListPolicies,
     ) -> Result<Value, ErrorBody> {
-        self.store_work(state.store(), move |store, owner| {
-            let connection = &params.connection_id;
-            let manifest = reviewed_manifest(store, owner, connection)?;
+        self.store_work(state.store(), move |store| {
+            let connection = operator_connection(store, &params.connection_id)?;
+            let manifest = reviewed_manifest(store, &connection)?;
+            let owner = &connection.principal;
+            let connection = &connection.connection_id;
             let actions = store
                 .list_catalog_actions_all(owner, connection)
                 .map_err(|error| store_failure(&error))?;
@@ -337,8 +364,10 @@ impl Request {
         let effect = params.effect.name();
         let (params, expected_manifest) = if effect == "allow" {
             let (params, check) = self
-                .store_work(state.store(), move |store, owner| {
-                    let manifest = reviewed_manifest(store, owner, &params.connection_id)?;
+                .store_work(state.store(), move |store| {
+                    let connection = operator_connection(store, &params.connection_id)?;
+                    let manifest = reviewed_manifest(store, &connection)?;
+                    let owner = &connection.principal;
                     let label = if params.action == "*" {
                         "*".to_string()
                     } else {
@@ -379,9 +408,11 @@ impl Request {
         } else {
             (params, None)
         };
-        self.write(state.store(), Method::SetPolicy, move |store, owner| {
+        self.write(state.store(), Method::SetPolicy, move |store, actor| {
+            let connection = operator_connection(store, &params.connection_id)?;
+            let owner = &connection.principal;
             if let Some(expected) = expected_manifest {
-                if reviewed_manifest(store, owner, &params.connection_id)? != expected {
+                if reviewed_manifest(store, &connection)? != expected {
                     return Err(check_unavailable(
                         "the connection's reviewed actions changed while awaiting confirmation",
                     ));
@@ -402,6 +433,8 @@ impl Request {
                             "write",
                             None,
                         );
+                        audit.actor = actor.kind.into();
+                        audit.acting_principal = actor.principal.into();
                         audit.risk = None;
                         audit.args_redaction_summary = Some(format!("policy effect={effect}"));
                         audit
@@ -420,10 +453,10 @@ impl Request {
 
     async fn list_audit(&self, state: &ModuleState, params: ListAudit) -> Result<Value, ErrorBody> {
         let rows = self
-            .store_work(state.store(), move |store, owner| {
+            .store_work(state.store(), move |store| {
                 store
                     .invoke_audit_rows(
-                        owner,
+                        OPERATOR_OWNER,
                         InvokeAuditFilter {
                             connection_id: params.connection_id.as_deref(),
                             agent_id: params.agent_id.as_deref(),
@@ -573,15 +606,30 @@ fn validate_rule_action(
     Ok(())
 }
 
+fn route_kind(principal: &Principal, phone: bool) -> &'static str {
+    if phone {
+        "fed-phone"
+    } else if *principal == Principal::Direct {
+        "operator_app"
+    } else {
+        "fed-app"
+    }
+}
+
+fn operator_connection(
+    store: &PlexusStore,
+    connection: &str,
+) -> Result<ConnectionRecord, ErrorBody> {
+    store
+        .connection(OPERATOR_OWNER, connection)
+        .map_err(|error| store_failure(&error))?
+        .ok_or_else(unknown_connection)
+}
+
 fn reviewed_manifest(
     store: &PlexusStore,
-    owner: &str,
-    connection: &str,
+    record: &ConnectionRecord,
 ) -> Result<Arc<AppManifest>, ErrorBody> {
-    let record = store
-        .connection(owner, connection)
-        .map_err(|error| store_failure(&error))?
-        .ok_or_else(unknown_connection)?;
     store
         .cached_manifest(&record.app_key)
         .map_err(|error| store_failure(&error))

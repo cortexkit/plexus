@@ -2,6 +2,7 @@ use super::*;
 use subc_protocol::session::{OperatorConfirmKind, OperatorConfirmReply, OperatorConfirmRequest};
 
 mod audit_pairing;
+mod paired_owner;
 mod samples;
 
 const ADD: &str = "rules.add";
@@ -122,7 +123,6 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
     let paired = bind_owner(&mut rig, paired_bind("fed-app", "app")).await;
     assert_ne!(direct, paired);
     seed_app(rig.state.store(), &direct, SHARED);
-    seed_app(rig.state.store(), &paired, SHARED);
     for (bind, reads, writes) in [
         (local_bind(None), false, false),
         (local_bind(Some("alfonso-desktop")), true, true),
@@ -174,8 +174,9 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
 async fn every_add_checks_the_canonical_rule_before_writing() {
     use plexus_core::storage::target_rules::{RuleEffect, RuleTarget};
     let mut rig = Rig::new();
-    let owner = bind_owner(&mut rig, phone_bind(Some("production"))).await;
-    seed_app(rig.state.store(), &owner, SHARED);
+    bind_owner(&mut rig, phone_bind(Some("production"))).await;
+    let owner = "direct";
+    seed_app(rig.state.store(), owner, SHARED);
     let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "deny");
     for code in [
         subc_protocol::error_codes::OPERATOR_DECLINED,
@@ -193,7 +194,7 @@ async fn every_add_checks_the_canonical_rule_before_writing() {
         assert!(rig
             .state
             .store()
-            .list_target_rules(&owner, None)
+            .list_target_rules(owner, None)
             .unwrap()
             .is_empty());
     }
@@ -201,7 +202,7 @@ async fn every_add_checks_the_canonical_rule_before_writing() {
     let added = body(&answer_check(&mut rig, id, &check, None).await);
     assert_eq!(added["outcome"], "added");
     assert!(added["rule_id"].as_str().unwrap().starts_with("plxr_"));
-    let rules = rig.state.store().list_target_rules(&owner, None).unwrap();
+    let rules = rig.state.store().list_target_rules(owner, None).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].rule.effect, RuleEffect::Deny);
     assert!(
@@ -229,7 +230,7 @@ async fn every_add_checks_the_canonical_rule_before_writing() {
         "operator_confirmation_unavailable",
     );
     assert_eq!(
-        rig.state.store().list_target_rules(&owner, None).unwrap(),
+        rig.state.store().list_target_rules(owner, None).unwrap(),
         rules
     );
 }
@@ -419,17 +420,17 @@ fn decision(store: &PlexusStore, owner: &str, connection: &str, agent: &str, key
 }
 
 #[tokio::test]
-async fn shared_connection_ids_do_not_share_rules_policies_or_audit_pages() {
+async fn apps_ignore_non_operator_data_even_when_connection_ids_collide() {
     let mut rig = Rig::new();
     let direct = bind_owner(&mut rig, local_bind(Some("alfonso-desktop"))).await;
     let paired = bind_owner(&mut rig, paired_bind("fed-app", "app")).await;
     seed_app(rig.state.store(), &direct, SHARED);
     seed_app(rig.state.store(), &paired, SHARED);
-    seed_app(rig.state.store(), &direct, "local_only");
-    assert_eq!(
-        body(&rig.call(SET, policy(SEND, "block")).await)["outcome"],
-        "set"
-    );
+    seed_app(rig.state.store(), &paired, "foreign_only");
+    rig.state
+        .store()
+        .set_policy(&paired, SHARED, SEND, "block", None)
+        .unwrap();
     decision(rig.state.store(), &direct, SHARED, "agent-a", "direct-old");
     decision(rig.state.store(), &paired, SHARED, "agent-a", "paired-old");
     decision(rig.state.store(), &direct, SHARED, "agent-a", "direct-new");
@@ -437,23 +438,18 @@ async fn shared_connection_ids_do_not_share_rules_policies_or_audit_pages() {
     decision(rig.state.store(), &direct, SHARED, "agent-b", "other-agent");
     decision(
         rig.state.store(),
-        &direct,
-        "local_only",
+        &paired,
+        "foreign_only",
         "agent-a",
         "other-connection",
     );
-    for (bind, own, prefix, baseline) in [
-        (
-            local_bind(Some("alfonso-desktop")),
-            &direct,
-            "direct",
-            "ask_first",
-        ),
-        (paired_bind("fed-app", "app"), &paired, "paired", "block"),
-        (phone_bind(Some("production")), &paired, "paired", "block"),
-        (phone_bind(None), &paired, "paired", "block"),
+    for (bind, actor) in [
+        (local_bind(Some("alfonso-desktop")), &direct),
+        (paired_bind("fed-app", "app"), &paired),
+        (phone_bind(Some("production")), &paired),
+        (phone_bind(None), &paired),
     ] {
-        assert_eq!(bind_owner(&mut rig, bind).await, *own);
+        assert_eq!(bind_owner(&mut rig, bind).await, *actor);
         let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
         assert_eq!(
             list["policies"]
@@ -462,34 +458,32 @@ async fn shared_connection_ids_do_not_share_rules_policies_or_audit_pages() {
                 .iter()
                 .find(|row| row["action"] == SEND)
                 .unwrap()["baseline"],
-            baseline
+            "ask_first"
         );
         let params = json!({"connection_id":SHARED,"agent_id":"agent-a","limit":1});
         let first = body(&rig.call(AUDIT, params.clone()).await);
-        assert_eq!(
-            first["entries"][0]["targets"][0]["value"],
-            format!("{prefix}-new")
-        );
+        assert_eq!(first["entries"][0]["targets"][0]["value"], "direct-new");
         assert_eq!(first["entries"][0]["holder_name"], "an Alfonso (agent-a)");
         let mut params = params;
         params["cursor"] = first["next_cursor"].clone();
         let second = body(&rig.call(AUDIT, params).await);
-        assert_eq!(
-            second["entries"][0]["targets"][0]["value"],
-            format!("{prefix}-old")
-        );
+        assert_eq!(second["entries"][0]["targets"][0]["value"], "direct-old");
         assert!(second["next_cursor"].is_null());
     }
     bind_owner(&mut rig, phone_bind(Some("production"))).await;
     let mut params = policy(SEND, "block");
-    params["connection_id"] = json!("local_only");
+    params["connection_id"] = json!("foreign_only");
     refused(&rig.call(SET, params).await, "unknown_connection");
     refused(
-        &rig.call(LIST, json!({"connection_id":"local_only"})).await,
+        &rig.call(LIST, json!({"connection_id":"foreign_only"}))
+            .await,
         "unknown_connection",
     );
     assert_eq!(
-        body(&rig.call(AUDIT, json!({"connection_id":"local_only"})).await),
+        body(
+            &rig.call(AUDIT, json!({"connection_id":"foreign_only"}))
+                .await
+        ),
         json!({"entries":[],"next_cursor":null})
     );
     let mut add = add_params(SEND, "email", "exact", "paired@aab.com", "allow");
@@ -502,13 +496,13 @@ async fn shared_connection_ids_do_not_share_rules_policies_or_audit_pages() {
     assert!(rig
         .state
         .store()
-        .list_target_rules(&direct, None)
+        .list_target_rules(&paired, None)
         .unwrap()
         .is_empty());
     assert_eq!(
         rig.state
             .store()
-            .list_target_rules(&paired, None)
+            .list_target_rules(&direct, None)
             .unwrap()
             .len(),
         1
