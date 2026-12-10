@@ -1,9 +1,12 @@
 //! Standing target and action rules owned by a connection principal.
 
+use std::path::Path;
+
 use super::*;
 use crate::federated::card::CallerIdentity;
 use crate::governance::Denial;
 use crate::manifest::TargetKind;
+use crate::rule_journal;
 use crate::targets::{Target, TargetScope};
 use rusqlite::{params, Row, Transaction};
 
@@ -210,8 +213,13 @@ impl PlexusStore {
         owner: &str,
         rule_id: &str,
     ) -> Result<RevokeRuleOutcome, StoreError> {
-        self.inner
-            .with_conn_fenced(|tx| revoke_target_rule_on_conn(tx, owner, rule_id, now_ms()))
+        let journal = self
+            .grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(rule_journal::NAME));
+        self.inner.with_conn_fenced(|tx| {
+            revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref())
+        })
     }
 
     pub fn list_target_rules(
@@ -361,21 +369,22 @@ pub(crate) fn add_target_rule_on_conn(
     })
 }
 
-pub(crate) fn revoke_target_rule_on_conn(
+fn revoke_target_rule_on_conn(
     tx: &Transaction<'_>,
     owner: &str,
     rule_id: &str,
     now: i64,
+    journal: Option<&Path>,
 ) -> rusqlite::Result<RevokeRuleOutcome> {
-    let row: Option<(String, Option<String>)> = tx
+    let row: Option<(String, Option<String>, String)> = tx
         .query_row(
-            "SELECT connection_id, CASE WHEN holder_kind='agent' THEN holder_id END
+            "SELECT connection_id, CASE WHEN holder_kind='agent' THEN holder_id END, effect
          FROM target_rules WHERE owner=?1 AND rule_id=?2",
             (owner, rule_id),
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((connection, agent_id)) = row else {
+    let Some((connection, agent_id, effect)) = row else {
         return Ok(RevokeRuleOutcome::NotFound);
     };
     let applied = tx.execute(
@@ -394,11 +403,59 @@ pub(crate) fn revoke_target_rule_on_conn(
             now,
         },
     )?;
+    // Sync before the transaction commits. If the journal write fails, roll
+    // back the rule change, reservation fence and audit row together.
+    if let Some(path) = journal.filter(|_| applied && effect == "allow") {
+        rule_journal::append(
+            path,
+            &[rule_journal::Revocation {
+                rule_id: rule_id.into(),
+                revoked_at_ms: now,
+            }],
+        )?;
+    }
     Ok(if applied {
         RevokeRuleOutcome::Applied
     } else {
         RevokeRuleOutcome::Unchanged
     })
+}
+
+pub(crate) fn replay_rule_revocation(
+    tx: &Transaction<'_>,
+    entry: &rule_journal::Revocation,
+) -> rusqlite::Result<()> {
+    // Rule ids are fresh on creation, so a deleted rule cannot match a new one.
+    // Only narrow authority: neither this replay nor an old entry can revoke a deny.
+    let changed: Option<(String, String)> = tx
+        .query_row(
+            "UPDATE target_rules SET revoked_at_ms=?2
+             WHERE rule_id=?1 AND revoked_at_ms IS NULL AND effect='allow'
+             RETURNING owner, connection_id",
+            (&entry.rule_id, entry.revoked_at_ms),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((owner, connection)) = changed {
+        fence_reservations(tx, &owner, &connection)?;
+    }
+    Ok(())
+}
+
+fn fence_reservations(tx: &Transaction<'_>, owner: &str, connection: &str) -> rusqlite::Result<()> {
+    // A reservation made under the old rules must be authorized again.
+    if tx.execute(
+        "UPDATE connections SET generation=generation+1 WHERE principal=?1 AND connection_id=?2",
+        (owner, connection),
+    )? != 1
+    {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    tx.execute(
+        "UPDATE reservations SET status='invalidated' WHERE principal=?1 AND connection_id=?2 AND status='reserved'",
+        (owner, connection),
+    )?;
+    Ok(())
 }
 
 struct RuleChange<'a> {
@@ -422,17 +479,7 @@ fn record_rule_change(tx: &Transaction<'_>, change: RuleChange<'_>) -> rusqlite:
         now,
     } = change;
     if applied {
-        // A reservation made under the old rules must be authorized again.
-        if tx.execute(
-            "UPDATE connections SET generation=generation+1 WHERE principal=?1 AND connection_id=?2",
-            (owner, connection),
-        )? != 1 {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
-        tx.execute(
-            "UPDATE reservations SET status='invalidated' WHERE principal=?1 AND connection_id=?2 AND status='reserved'",
-            (owner, connection),
-        )?;
+        fence_reservations(tx, owner, connection)?;
     }
     tx.execute(
         "INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,agent_id,action,risk,severity,decision,reason_code,gate,rule_id)

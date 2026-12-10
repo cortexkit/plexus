@@ -1,12 +1,13 @@
 //! Offline cutover: preserve durable authority and undelivered work, not spent authority.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cortexkit_store::{open_sqlite, StorageDescriptor};
 use rusqlite::{params, types::Value, Connection, OptionalExtension};
 
+use crate::rule_journal;
 use crate::storage::{allowlist_upgrade, plexus_store_descriptor, CATALOG_PRINCIPAL, MIGRATIONS};
 
 type Result<T> = std::result::Result<T, String>;
@@ -210,6 +211,23 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
     if source_journal != destination_journal {
         revocations.extend(crate::grant_journal::read(&source_journal)?);
     }
+    let destination_rules = parent.join(rule_journal::NAME);
+    let source_rules = source_journal.with_file_name(rule_journal::NAME);
+    let mut rule_revocations = Vec::new();
+    rule_journal::scan(&destination_rules, |entry| {
+        rule_revocations.push(entry);
+        Ok(())
+    })?;
+    let existing_rule_revocations = rule_revocations.len();
+    if source_rules != destination_rules {
+        let mut seen: HashSet<_> = rule_revocations.iter().map(|r| r.rule_id.clone()).collect();
+        rule_journal::scan(&source_rules, |entry| {
+            if seen.insert(entry.rule_id.clone()) {
+                rule_revocations.push(entry);
+            }
+            Ok(())
+        })?;
+    }
     let destination_labels = parent.join(crate::label_journal::NAME);
     let source_labels = source_journal.with_file_name(crate::label_journal::NAME);
     let mut label_narrowings = Vec::new();
@@ -255,8 +273,15 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
     let summary = source
         .with_conn(|old| {
             old.execute_batch("PRAGMA query_only = ON; BEGIN")?;
-            let result = destination
-                .with_conn(|new| Ok(copy_store(old, new, &revocations, &label_narrowings)));
+            let result = destination.with_conn(|new| {
+                Ok(copy_store(
+                    old,
+                    new,
+                    &revocations,
+                    &label_narrowings,
+                    &rule_revocations,
+                ))
+            });
             old.execute_batch("ROLLBACK")?;
             Ok(result)
         })
@@ -296,6 +321,12 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
         &label_narrowings[existing_narrowings..],
     )
     .map_err(|e| e.to_string())?;
+    crate::grant_journal::ensure(&destination_rules).map_err(|e| e.to_string())?;
+    rule_journal::append(
+        &destination_rules,
+        &rule_revocations[existing_rule_revocations..],
+    )
+    .map_err(|e| e.to_string())?;
     // Reserve the final name with a hard link to the COMPLETE database. Unlike
     // an exists-then-rename check this cannot overwrite a concurrent creator.
     // Both names contain the same complete file even if the final rename fails.
@@ -317,6 +348,7 @@ fn copy_store(
     new: &Connection,
     revocations: &[crate::grant_journal::Revocation],
     label_narrowings: &[crate::label_journal::Narrowing],
+    rule_revocations: &[rule_journal::Revocation],
 ) -> Result<Vec<TableSummary>> {
     let tx = new.unchecked_transaction().map_err(|e| e.to_string())?;
     let mut summaries = Vec::new();
@@ -479,6 +511,10 @@ fn copy_store(
     }
     tx.execute_batch("DROP TABLE recipient_allowlist")
         .map_err(|e| e.to_string())?;
+    for entry in rule_revocations {
+        crate::storage::target_rules::replay_rule_revocation(&tx, entry)
+            .map_err(|e| e.to_string())?;
+    }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(summaries)
 }

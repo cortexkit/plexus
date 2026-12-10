@@ -215,6 +215,9 @@ mod allowlist_upgrade_tests;
 #[path = "store/recipients.rs"]
 mod recipients_store;
 
+#[cfg(test)]
+#[path = "store/rule_journal_tests.rs"]
+mod rule_journal_tests;
 #[path = "store/target_rules.rs"]
 pub mod target_rules;
 
@@ -333,6 +336,9 @@ impl PlexusStore {
         let label_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::label_journal::NAME));
+        let rule_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(crate::rule_journal::NAME));
         // Parse before opening SQLite: malformed restore evidence must cause no writes.
         let revocations = grant_journal
             .as_deref()
@@ -352,6 +358,12 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let rule_revocations = rule_journal
+            .as_deref()
+            .map(|path| crate::rule_journal::scan(path, |_| Ok(())))
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let store = open_sqlite(descriptor)?;
         if let Some(path) = &grant_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
@@ -360,6 +372,9 @@ impl PlexusStore {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &label_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &rule_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         // Migration 63 copies every legacy prefrontal grant to the renamed
@@ -460,6 +475,18 @@ impl PlexusStore {
                 crate::label_journal::scan(
                     label_journal.as_deref().expect("journal was scanned"),
                     |entry| entry.apply(conn).map(|_| ()).map_err(|e| e.to_string()),
+                )
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+                Ok(())
+            })?;
+        }
+        if rule_revocations != 0 {
+            store.with_conn_fenced(|tx| {
+                crate::rule_journal::scan(
+                    rule_journal.as_deref().expect("journal was scanned"),
+                    |entry| {
+                        target_rules::replay_rule_revocation(tx, &entry).map_err(|e| e.to_string())
+                    },
                 )
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
                 Ok(())

@@ -699,6 +699,89 @@ fn revoked_allow_stops_reserved_dispatch_and_the_next_call_asks() {
 }
 
 #[test]
+fn rule_journal_restore_fences_a_reserved_allow_before_claim() {
+    let live = crate::test_scratch::Scratch::database("rule-journal-live");
+    let backup = crate::test_scratch::Scratch::database("rule-journal-backup");
+    let descriptor = crate::storage::plexus_store_descriptor(live.to_str().unwrap());
+    let engine = hash_test_engine_for_descriptor(&descriptor);
+    manifest(engine.store(), true);
+    set_policy(&engine, "allow");
+    engine
+        .transport()
+        .set_response(crate::MockResponse::Success(json!({"id":"sent"})));
+    let rule = add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Allow,
+        email(TargetScope::Exact, "bob@aab.com"),
+    );
+    let reservation = engine.authorize(call(&["bob@aab.com"])).unwrap();
+    let store = engine.store();
+    store
+        .insert_connection("other-owner", "connection", "mock", "disabled", &json!({}))
+        .unwrap();
+    store.sql_for_test(|conn| conn.execute(
+        "INSERT INTO reservations (reservation_id, principal, connection_id, action, snapshot_generations, approved_args_hash, schema_hash, expires_at, status, created_at_ms)
+         SELECT 'other-reservation', 'other-owner', connection_id, action, snapshot_generations, approved_args_hash, schema_hash, expires_at, status, created_at_ms
+         FROM reservations WHERE reservation_id=?1", [&reservation.reservation_id],
+    ));
+    let generation = |store: &PlexusStore, owner| {
+        store
+            .connection(owner, "connection")
+            .unwrap()
+            .unwrap()
+            .generation
+    };
+    let before = generation(store, "direct");
+    let other_before = generation(store, "other-owner");
+    rusqlite::Connection::open(live.path())
+        .unwrap()
+        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+    store.revoke_target_rule("direct", &rule).unwrap();
+    let credentials = engine.credential_source().clone();
+    let transport = engine.transport().clone();
+    drop(engine);
+    std::fs::copy(backup.path(), live.path()).unwrap();
+    let restored = PlexusStore::open(&descriptor).unwrap();
+    assert_eq!(generation(&restored, "direct"), before + 1);
+    assert_eq!(generation(&restored, "other-owner"), other_before);
+    assert_eq!(
+        restored
+            .reservation("direct", &reservation.reservation_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        "invalidated"
+    );
+    assert_eq!(
+        restored
+            .reservation("other-owner", "other-reservation")
+            .unwrap()
+            .unwrap()
+            .status,
+        "reserved"
+    );
+    let engine = GovernanceEngine::new(Arc::new(restored), credentials, transport);
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::NotSent
+    );
+    assert!(engine.transport().requests().is_empty());
+    held(&engine, call(&["bob@aab.com"]));
+    drop(engine);
+
+    let reopened = PlexusStore::open(&descriptor).unwrap();
+    assert_eq!(generation(&reopened, "direct"), before + 1);
+    let journal = std::fs::read_to_string(live.with_file_name("rule-revocations.jsonl")).unwrap();
+    assert_eq!(
+        journal.lines().count(),
+        1,
+        "replay must not append another revocation"
+    );
+}
+
+#[test]
 fn invalidation_preserves_once_approval_and_another_owners_reservation() {
     let engine = fixture(true, "allow");
     let store = engine.store();
