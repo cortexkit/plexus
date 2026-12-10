@@ -166,7 +166,8 @@ pub(crate) use grants_store::{insert_policy_on_conn, mint_grants_bounded_on_conn
 
 #[path = "store/requests.rs"]
 mod requests_store;
-pub(crate) use requests_store::EnsuredRequest;
+pub(crate) use audit_store::RuleAudit;
+pub(crate) use requests_store::{EnsuredRequest, ReservationClaim};
 
 #[path = "store/audit.rs"]
 mod audit_store;

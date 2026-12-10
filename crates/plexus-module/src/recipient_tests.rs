@@ -1,7 +1,12 @@
 use super::*;
 use plexus_core::{
     consent_card::{ElicitationCallError, ElicitationRoute},
+    manifest::TargetKind,
+    storage::target_rules::{
+        AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    },
     storage::GrantInput,
+    targets::TargetScope,
 };
 use std::sync::Mutex;
 
@@ -217,10 +222,30 @@ impl Fixture {
     async fn manage(&self, method: &str, params: Value) -> Value {
         self.call(json!({"method":method,"params":params})).await
     }
-    fn list(&self, agent: Option<&str>, recipient: &str) {
-        self.store()
-            .change_recipient("direct", "mail", agent, recipient, true, true)
+    fn list(&self, agent: Option<&str>, recipient: &str) -> String {
+        let result = self
+            .store()
+            .add_target_rule(
+                "direct",
+                "mail",
+                &NewTargetRule {
+                    holder: agent
+                        .map_or(RuleHolder::Module, |agent| RuleHolder::Agent(agent.into())),
+                    action: "send".into(),
+                    target: RuleTarget::Target {
+                        kind: TargetKind::Email,
+                        scope: TargetScope::Exact,
+                        value: recipient.into(),
+                    },
+                    effect: RuleEffect::Allow,
+                    made_by: RuleOrigin::App,
+                },
+            )
             .unwrap();
+        let AddRuleOutcome::Applied(id) = result else {
+            panic!("{result:?}")
+        };
+        id
     }
     fn request_id(&self, reply: &Value) -> String {
         assert_eq!(
@@ -290,25 +315,28 @@ async fn gmail_sent_text_admin_is_direct_only_and_audits_failed_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn listed_recipients_under_allow_dispatch_and_audit_normalized_identities() {
     let f = Fixture::new(true);
-    f.list(None, "alice@example.com");
-    f.list(None, " BOB@EXAMPLE.COM ");
+    let alice = f.list(None, "alice@example.com");
+    let bob = f.list(None, " BOB@EXAMPLE.COM ");
     let reply = f.send(args()).await;
     assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(f.transport.requests().len(), 1);
     let conn = rusqlite::Connection::open(f.scratch.path()).unwrap();
     let summaries = conn
-        .prepare("SELECT args_redaction_summary FROM audit_journal WHERE action='send'")
+        .prepare("SELECT args_redaction_summary, rule_id FROM audit_journal WHERE action='send' ORDER BY journal_id")
         .unwrap()
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(summaries.len(), 2);
-    for summary in summaries {
-        assert!(
-            summary.contains(r#"recipients:["alice@example.com","bob@example.com"]"#),
-            "{summary}"
-        );
+    assert_eq!(summaries[0].1.as_deref(), Some(alice.as_str()));
+    assert!(summaries[1].1.is_none());
+    for (index, (summary, _)) in summaries.into_iter().enumerate() {
+        let targets = json!([
+            {"kind":"email", "value":"alice@example.com", "rule_id":(index == 0).then_some(&alice)},
+            {"kind":"email", "value":"bob@example.com", "rule_id":(index == 0).then_some(&bob)},
+        ]);
+        assert!(summary.contains(&format!("targets:{targets}")), "{summary}");
         assert!(!summary.contains("Message from the operator"));
     }
 }
@@ -439,9 +467,11 @@ async fn recipients_management_preview_apply_remove_and_direct_boundary() {
             .await;
         assert_eq!(applied["result"]["outcome"], "added", "{applied}");
     }
-    let reply = f.send(args()).await;
-    assert!(reply.get("error").is_none(), "{reply}");
-    assert_eq!(f.transport.requests().len(), 1);
+    // The legacy operation can still edit its table, but the invoke gate
+    // no longer uses those rows to decide if a call needs approval.
+    let held = f.send(args()).await;
+    assert!(!f.request_id(&held).is_empty());
+    assert!(f.transport.requests().is_empty());
     let listed = f
         .manage(
             manifest::ADMIN_RECIPIENTS_LIST_OP,
@@ -471,7 +501,7 @@ async fn recipients_management_preview_apply_remove_and_direct_boundary() {
     .await;
     let held = f.send(args()).await;
     assert!(!f.request_id(&held).is_empty());
-    assert_eq!(f.transport.requests().len(), 1);
+    assert!(f.transport.requests().is_empty());
     f.routes
         .insert(
             3,
@@ -524,7 +554,7 @@ fn non_rest_declaration_requires_and_accepts_its_reviewed_input_schema() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn listed_recipients_keep_default_ask_first_until_policy_allows() {
+async fn target_rules_cover_recipients_under_default_ask_first() {
     let f = Fixture::new(true);
     f.list(None, "alice@example.com");
     f.list(None, "bob@example.com");
@@ -538,8 +568,9 @@ async fn listed_recipients_keep_default_ask_first_until_policy_allows() {
         .remove_policy("direct", &policy.policy_id)
         .unwrap();
     let reply = f.send(args()).await;
-    assert!(!f.request_id(&reply).is_empty());
-    assert!(f.transport.requests().is_empty());
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(f.transport.requests().len(), 1);
+    assert_eq!(f.count("action_requests"), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -582,8 +613,8 @@ async fn recipient_keys_separate_agents_connections_and_module_only_calls() {
     f.list(Some("agent-one"), "bob@example.com");
     let held = f.send(args()).await;
     assert!(!f.request_id(&held).is_empty());
-    // A scope identifying an agent without delegating its authority still makes
-    // a module-only call, so it cannot use that agent's recipient list.
+    // A scope identifying an agent without delegating may use its rules,
+    // while still relying on the module grant alone.
     f.routes
         .insert_scoped(
             2,
@@ -603,8 +634,9 @@ async fn recipient_keys_separate_agents_connections_and_module_only_calls() {
             }),
         )
         .unwrap();
-    let held = f.send(args()).await;
-    assert_eq!(held["error"]["code"], "consent_unavailable");
+    let reply = f.send(args()).await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(f.transport.requests().len(), 1);
     f.store()
         .insert_grant(&GrantInput {
             grant_id: "agent".into(),
@@ -645,24 +677,25 @@ async fn recipient_keys_separate_agents_connections_and_module_only_calls() {
         .unwrap();
     let reply = f.send(args()).await;
     assert!(reply.get("error").is_none(), "{reply}");
-    assert_eq!(f.transport.requests().len(), 1);
+    assert_eq!(f.transport.requests().len(), 2);
     assert!(f
         .store()
-        .list_recipients("direct", "other-connection", Some("agent-one"))
+        .list_target_rules("direct", Some("other-connection"))
         .unwrap()
         .is_empty());
     assert!(f
         .store()
-        .list_recipients("direct", "mail", Some("agent-two"))
+        .list_target_rules("direct", Some("mail"))
         .unwrap()
-        .is_empty());
+        .iter()
+        .all(|rule| rule.rule.holder == RuleHolder::Agent("agent-one".into())));
 }
 
 #[test]
 fn removed_recipient_invalidates_an_outstanding_reservation() {
     let f = Fixture::new(true);
     f.list(None, "alice@example.com");
-    f.list(None, "bob@example.com");
+    let bob = f.list(None, "bob@example.com");
     let reservation = f
         .state
         .runtime
@@ -674,9 +707,7 @@ fn removed_recipient_invalidates_an_outstanding_reservation() {
             args(),
         ))
         .unwrap();
-    f.store()
-        .change_recipient("direct", "mail", None, "bob@example.com", false, true)
-        .unwrap();
+    f.store().revoke_target_rule("direct", &bob).unwrap();
     let outcome = f.state.runtime.engine.revalidate_and_dispatch(&reservation);
     assert_eq!(
         outcome.transmission,

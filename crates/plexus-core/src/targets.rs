@@ -7,7 +7,7 @@ mod kinds;
 pub use kinds::TargetScope;
 
 /// A kind and its normalized invocation value.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Target {
     pub kind: TargetKind,
     pub value: String,

@@ -18,14 +18,17 @@ fn action_request_reuse_distinguishes_large_integers() {
     let a = json!({"n": 9007199254740992_u64});
     let b = json!({"n": 9007199254740993_u64});
     let expires = now_ms() + 60_000;
+    let offer = target_rules::RuleOffer {
+        holder: target_rules::LocalRuleHolder::Module,
+    };
     let first = store
         .ensure_action_request(
-            "direct", "conn", "write", &a, "schema", "actor", expires, None, None,
+            "direct", "conn", "write", &a, "schema", "actor", expires, None, None, &offer,
         )
         .unwrap();
     let second = store
         .ensure_action_request(
-            "direct", "conn", "write", &b, "schema", "actor", expires, None, None,
+            "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer,
         )
         .unwrap();
     assert_ne!(first, second);
@@ -33,14 +36,15 @@ fn action_request_reuse_distinguishes_large_integers() {
         second,
         store
             .ensure_action_request(
-                "direct", "conn", "write", &b, "schema", "actor", expires, None, None
+                "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer,
             )
             .unwrap()
     );
     assert!(matches!(
         store
             .ensure_keyed_action_request(
-                "direct", "conn", "write", &a, "schema", "actor", "key", expires, None, None
+                "direct", "conn", "write", &a, "schema", "actor", "key", expires, None, None,
+                &offer,
             )
             .unwrap(),
         EnsuredRequest::Held(_)
@@ -48,7 +52,8 @@ fn action_request_reuse_distinguishes_large_integers() {
     assert!(matches!(
         store
             .ensure_keyed_action_request(
-                "direct", "conn", "write", &b, "schema", "actor", "key", expires, None, None
+                "direct", "conn", "write", &b, "schema", "actor", "key", expires, None, None,
+                &offer,
             )
             .unwrap(),
         EnsuredRequest::KeyTaken(_)

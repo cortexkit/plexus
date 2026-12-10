@@ -66,6 +66,15 @@ where
             }
             authorization = authorization.with_scope(scope.to_call_scope());
         }
+        // The decider is the audit actor, not the holder of the call. Restore
+        // the route's attribution in case it was stamped outside the scope.
+        if let Some(agent) = request
+            .rule_offer
+            .as_ref()
+            .and_then(|offer| offer.holder.agent_id())
+        {
+            authorization = authorization.with_attributed_agent(agent);
+        }
         // The approved send is still the relayed call, so its audit rows name
         // the same original call as the approval request does.
         if let Some(relay_origin) = request.relay_origin {
@@ -88,10 +97,10 @@ where
         // The target may have changed while the request waited for approval,
         // so it is checked again here, after re-authorization.
         let outcome = self.dispatch_checked(&reservation);
-        // Any pre-claim refusal leaves consent unspent. Retry from full
-        // authorization instead of stranding an approved request forever.
+        // Retry pre-claim failures from full authorization, unless the claim
+        // found a deny and retired the approval permanently.
         if matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. }
-                if code != crate::scope::APPROVED_WAITING)
+                 if code != crate::scope::APPROVED_WAITING && code != TARGET_DENIED_CODE)
         {
             self.hold_approval_for_retry(&request.principal, &request_id);
         }

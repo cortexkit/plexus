@@ -180,6 +180,7 @@ pub struct AuthorizationRequest {
 
 /// Authority claimed by an interactive call an agent or operator made.
 pub const AUTHORITY_INVOKE: &str = "invoke";
+const TARGET_DENIED_CODE: &str = "target_denied";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestStatus {
@@ -591,6 +592,7 @@ pub enum GrantDenial {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyDenial {
     Blocked,
+    TargetDenied,
     AskFirst,
     ApprovalMissing,
     ApprovalExpired,
@@ -842,6 +844,7 @@ impl Denial {
             },
             Self::Policy(reason) => match reason {
                 PolicyDenial::Blocked => "policy_blocked",
+                PolicyDenial::TargetDenied => TARGET_DENIED_CODE,
                 PolicyDenial::AskFirst => "policy_ask_first",
                 PolicyDenial::ApprovalMissing => "approval_missing",
                 PolicyDenial::ApprovalExpired => "approval_expired",
@@ -1030,6 +1033,7 @@ pub struct Reservation {
     pub federated_card_ref: Option<String>,
     pub(crate) federated_search_use: bool,
     pub(crate) federated_read_setting: Option<(String, String)>,
+    pub(crate) local_rule_check: Option<crate::storage::target_rules::LocalRuleCheck>,
 }
 
 impl AuditRecord {
@@ -1356,6 +1360,7 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         },
         Denial::Policy(reason) => match reason {
             PolicyDenial::Blocked => "Policy(Blocked)",
+            PolicyDenial::TargetDenied => TARGET_DENIED_CODE,
             PolicyDenial::AskFirst => "Policy(AskFirst)",
             PolicyDenial::ApprovalMissing => "Policy(ApprovalMissing)",
             PolicyDenial::ApprovalExpired => "Policy(ApprovalExpired)",
@@ -2132,8 +2137,17 @@ where
                 read_setting_call
                     .as_ref()
                     .map(|call| (call, &self.safety_settings)),
+                reservation.local_rule_check.as_ref(),
             ) {
-                Ok(claimed) => claimed,
+                Ok(crate::storage::ReservationClaim::Claimed) => true,
+                Ok(crate::storage::ReservationClaim::Stale) => false,
+                Ok(crate::storage::ReservationClaim::TargetDenied) => {
+                    return self.refuse_before_transmit(
+                        reservation,
+                        TARGET_DENIED_CODE,
+                        "a standing rule forbids this target",
+                    );
+                }
                 Err(error) => {
                     // The claim's transaction did not commit, so neither the
                     // reservation nor an approval behind it was consumed.

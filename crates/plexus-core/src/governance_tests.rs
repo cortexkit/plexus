@@ -4,6 +4,9 @@ use crate::storage::{CatalogActionInput, GrantInput};
 use crate::transport::MockTransport;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 
+#[path = "governance/local_rule_tests.rs"]
+mod local_rule_tests;
+
 fn ordinary_test_engine() -> GovernanceEngine<StubCredentialSource, MockTransport> {
     let (engine, seams) = facade_test_engine();
     seams.0.lock().unwrap().facade_only = false;
@@ -386,6 +389,9 @@ fn shape_reuse_never_crosses_requesters() {
                     crate::storage::now_ms() + 60_000,
                     None,
                     None,
+                    &crate::storage::target_rules::RuleOffer {
+                        holder: crate::storage::target_rules::LocalRuleHolder::Module,
+                    },
                 )
                 .unwrap(),
         );
@@ -565,16 +571,20 @@ fn missing_connection_or_action_invalidates_claim_without_store_error() {
             .unwrap()
             .execute(&format!("DELETE FROM {table}"), [])
             .unwrap();
-        assert!(!engine
-            .store()
-            .claim_reservation(
-                &reservation_record(&reservation),
-                "attempt",
-                &crate::storage::now_ms,
-                false,
-                None,
-            )
-            .unwrap());
+        assert_eq!(
+            engine
+                .store()
+                .claim_reservation(
+                    &reservation_record(&reservation),
+                    "attempt",
+                    &crate::storage::now_ms,
+                    false,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            crate::storage::ReservationClaim::Stale
+        );
         assert_eq!(
             engine
                 .store()
@@ -628,16 +638,20 @@ fn claim_pins_policy_identity_not_only_generation() {
         .store()
         .set_policy("direct", "connection", "write_item", "block", None)
         .unwrap();
-    assert!(!engine
-        .store()
-        .claim_reservation(
-            &reservation_record(&reservation),
-            "attempt",
-            &crate::storage::now_ms,
-            false,
-            None,
-        )
-        .unwrap());
+    assert_eq!(
+        engine
+            .store()
+            .claim_reservation(
+                &reservation_record(&reservation),
+                "attempt",
+                &crate::storage::now_ms,
+                false,
+                None,
+                reservation.local_rule_check.as_ref(),
+            )
+            .unwrap(),
+        crate::storage::ReservationClaim::Stale
+    );
     assert!(engine.transport().requests().is_empty());
 }
 
@@ -671,11 +685,19 @@ fn claim_rechecks_module_and_agent_expiry() {
             conn.execute("UPDATE grants SET expires_at=1 WHERE grant_id='grant'", [])
                 .unwrap();
         }
-        assert!(
-            !engine
+        assert_eq!(
+            engine
                 .store()
-                .claim_reservation(&record, "attempt", &crate::storage::now_ms, false, None)
+                .claim_reservation(
+                    &record,
+                    "attempt",
+                    &crate::storage::now_ms,
+                    false,
+                    None,
+                    reservation.local_rule_check.as_ref()
+                )
                 .unwrap(),
+            crate::storage::ReservationClaim::Stale,
             "agent={agent}"
         );
     }
@@ -2242,6 +2264,7 @@ fn reservation_argument_mismatch_aborts_before_dispatch() {
         federated_card_ref: None,
         federated_search_use: false,
         federated_read_setting: None,
+        local_rule_check: None,
     };
 
     let outcome = engine.revalidate_and_dispatch(&reservation);
@@ -2635,6 +2658,7 @@ fn reservation_audit_rows_record_the_app_handle_only_for_facade_calls() {
         federated_card_ref: None,
         federated_search_use: false,
         federated_read_setting: None,
+        local_rule_check: None,
     };
     let expected = |app_handle_id: Option<&str>| AuditRecord {
         principal: "owner".to_string(),

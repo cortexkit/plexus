@@ -21,6 +21,44 @@ pub enum RuleHolder {
     },
 }
 
+/// The immutable rule context of a local consent offer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RuleOffer {
+    pub holder: LocalRuleHolder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum LocalRuleHolder {
+    Agent { agent_id: String },
+    Module,
+}
+
+impl LocalRuleHolder {
+    pub(crate) fn new(agent_id: Option<&str>) -> Self {
+        match agent_id {
+            Some(agent_id) => Self::Agent {
+                agent_id: agent_id.into(),
+            },
+            None => Self::Module,
+        }
+    }
+
+    pub(crate) fn agent_id(&self) -> Option<&str> {
+        match self {
+            Self::Agent { agent_id } => Some(agent_id),
+            Self::Module => None,
+        }
+    }
+
+    fn as_rule_holder(&self) -> RuleHolder {
+        match self {
+            Self::Agent { agent_id } => RuleHolder::Agent(agent_id.clone()),
+            Self::Module => RuleHolder::Module,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleTarget {
     Action,
@@ -88,7 +126,73 @@ pub enum TargetRuleMatches {
     Targets(Vec<Option<RuleMatch>>),
 }
 
+impl TargetRuleMatches {
+    pub(crate) fn first_deny(&self) -> Option<&RuleMatch> {
+        self.winners()
+            .find(|winner| winner.effect == RuleEffect::Deny)
+    }
+
+    pub(crate) fn covers_call(&self) -> bool {
+        let allows = |winner: &Option<RuleMatch>| {
+            winner
+                .as_ref()
+                .is_some_and(|winner| winner.effect == RuleEffect::Allow)
+        };
+        match self {
+            Self::Action(winner) => allows(winner),
+            Self::Targets(winners) => winners.iter().all(allows),
+        }
+    }
+
+    pub(crate) fn first_allow(&self) -> Option<&RuleMatch> {
+        self.winners()
+            .find(|winner| winner.effect == RuleEffect::Allow)
+    }
+
+    fn winners(&self) -> impl Iterator<Item = &RuleMatch> {
+        let slots = match self {
+            Self::Action(winner) => std::slice::from_ref(winner),
+            Self::Targets(winners) => winners.as_slice(),
+        };
+        slots.iter().flatten()
+    }
+}
+
+/// Facts from the approved argument snapshot, used to read live rules in the
+/// same transaction as the reservation claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LocalRuleCheck {
+    pub holder: LocalRuleHolder,
+    pub targets: Vec<Target>,
+    pub requires_rule_allow: bool,
+}
+
 impl PlexusStore {
+    pub(crate) fn evaluate_local_rules(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        holder: &LocalRuleHolder,
+        targets: &[Target],
+        approved_id: Option<&str>,
+    ) -> Result<TargetRuleMatches, Denial> {
+        let holder = holder.as_rule_holder();
+        let Some(id) = approved_id else {
+            return self.match_target_rules(owner, connection, action, &holder, targets);
+        };
+        self.inner
+            .with_conn_fenced(|conn| {
+                let matches =
+                    match_target_rules_on_conn(conn, owner, connection, action, &holder, targets)?;
+                if matches.first_deny().is_some() {
+                    super::requests_store::retire_target_denied_on_conn(conn, owner, id)?;
+                }
+                Ok(matches)
+            })
+            .map_err(|_| Denial::StoreFailure)
+    }
+
     /// Add a rule to the owner's connection after the caller has authorized
     /// the change. Equivalent live rules return their existing id.
     pub fn add_target_rule(
@@ -134,6 +238,23 @@ impl PlexusStore {
                 match_target_rules_on_conn(conn, owner, connection, action, holder, targets)
             })
             .map_err(|_| Denial::StoreFailure)
+    }
+}
+
+impl LocalRuleCheck {
+    pub(super) fn evaluate(
+        &self,
+        conn: &Connection,
+        reservation: &ReservationRecord,
+    ) -> rusqlite::Result<TargetRuleMatches> {
+        match_target_rules_on_conn(
+            conn,
+            &reservation.principal,
+            &reservation.connection_id,
+            &reservation.action,
+            &self.holder.as_rule_holder(),
+            &self.targets,
+        )
     }
 }
 

@@ -1,0 +1,615 @@
+use super::*;
+use crate::manifest::TargetKind;
+use crate::storage::target_rules::{
+    AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+};
+use crate::targets::TargetScope;
+use serde_json::json;
+
+type Engine = GovernanceEngine<StubCredentialSource, MockTransport>;
+
+fn manifest(store: &PlexusStore, targeted: bool) {
+    let mut baseline = json!({
+        "name":"write_item", "risk":"write",
+        "input_schema":{"type":"object", "properties":{
+            "repo":{"type":"array","items":{"type":"string"}}, "agent_id":{"type":"string"}
+        }}
+    });
+    if targeted {
+        baseline["targets"] = json!([{"pointer":"/repo","kind":"email"}]);
+        baseline["words"] = json!({"to":"send to","does":"sends"});
+    }
+    let manifest = crate::ingest_value(json!({
+        "schema_version":1, "key":"mock", "name":"Mail fixture",
+        "description":"A test-only connector with email targets",
+        "reuse_path":"mcp_direct", "reuse_rationale":"test fixture", "tier":"S1",
+        "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},
+        "auth":{"mode":"none"}, "credential_bindings":[],
+        "resource_filters":{"required":[],"optional":[],"write_enabling":["repo"]},
+        "actions_baseline":[baseline],
+        "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},
+        "availability":"ga"
+    }))
+    .unwrap();
+    store
+        .upsert_manifest(crate::storage::CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
+}
+
+fn fixture(targeted: bool, policy: &str) -> Engine {
+    let engine = hash_test_engine();
+    manifest(engine.store(), targeted);
+    set_policy(&engine, policy);
+    engine
+        .transport()
+        .set_response(crate::MockResponse::Success(json!({"id":"sent"})));
+    engine
+}
+
+fn set_policy(engine: &Engine, policy: &str) {
+    engine
+        .store()
+        .set_policy("direct", "connection", "*", policy, None)
+        .unwrap();
+}
+
+fn call(addrs: &[&str]) -> AuthorizationRequest {
+    AuthorizationRequest::new(
+        "direct",
+        "connection",
+        "write_item",
+        json!({"repo":addrs,"agent_id":"agent-a"}),
+    )
+}
+
+fn agent_scope(agent: &str, delegates: bool) -> CallScope {
+    CallScope {
+        owner: "daemon-owner".into(),
+        scope_ref: "session".into(),
+        scope_epoch: 1,
+        kind: Some("head".into()),
+        parent: None,
+        parent_state: None,
+        agent_id: Some(agent.into()),
+        delegates,
+        owner_authorized: true,
+        flow_id: None,
+    }
+}
+
+fn email(scope: TargetScope, value: &str) -> RuleTarget {
+    RuleTarget::Target {
+        kind: TargetKind::Email,
+        scope,
+        value: value.into(),
+    }
+}
+
+fn add(engine: &Engine, holder: RuleHolder, effect: RuleEffect, target: RuleTarget) -> String {
+    let result = engine
+        .store()
+        .add_target_rule(
+            "direct",
+            "connection",
+            &NewTargetRule {
+                holder,
+                action: "write_item".into(),
+                target,
+                effect,
+                made_by: RuleOrigin::App,
+            },
+        )
+        .unwrap();
+    let AddRuleOutcome::Applied(id) = result else {
+        panic!("{result:?}")
+    };
+    id
+}
+
+fn held(engine: &Engine, request: AuthorizationRequest) -> String {
+    let result = engine.authorize(request);
+    let Err(Denial::ActionRequestCreated { request_id }) = result else {
+        panic!("{result:?}")
+    };
+    request_id
+}
+
+#[test]
+fn exact_deny_beats_domain_allow_and_block_beats_both() {
+    for policy in ["allow", "ask_first"] {
+        let engine = fixture(true, policy);
+        let allow = add(
+            &engine,
+            RuleHolder::Module,
+            RuleEffect::Allow,
+            email(TargetScope::Domain, "aab.com"),
+        );
+        let deny = add(
+            &engine,
+            RuleHolder::Module,
+            RuleEffect::Deny,
+            email(TargetScope::Exact, "ceo@aab.com"),
+        );
+        let refused = engine
+            .authorize(call(&["bob@aab.com", "ceo@aab.com"]))
+            .unwrap_err();
+        assert_eq!(refused.reason_code(), "target_denied");
+        assert!(refused.terminal());
+        assert!(engine.transport().requests().is_empty());
+        let reserved = engine.authorize(call(&["bob@aab.com"])).unwrap();
+        assert_eq!(
+            engine.revalidate_and_dispatch(&reserved).transmission,
+            TransmissionState::Sent
+        );
+        let rows: Vec<(Option<String>, String)> = engine.store().sql_for_test(|conn| {
+            conn.prepare("SELECT rule_id, args_redaction_summary FROM audit_journal WHERE principal='direct' AND reason_code IN ('target_denied','credential_resolved') ORDER BY journal_id")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+        });
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0.as_deref(), Some(deny.as_str()));
+        assert!(rows[0].1.contains(&format!(
+            "targets:{}",
+            json!([
+                {"kind":"email","value":"bob@aab.com","rule_id":allow},
+                {"kind":"email","value":"ceo@aab.com","rule_id":deny}
+            ])
+        )));
+        assert_eq!(rows[1].0.as_deref(), Some(allow.as_str()));
+        assert!(engine
+            .store()
+            .list_action_requests("direct")
+            .unwrap()
+            .is_empty());
+        held(&engine, call(&["x@eng.aab.com"]));
+        set_policy(&engine, "block");
+        for addr in ["ceo@aab.com", "bob@aab.com"] {
+            assert_eq!(
+                engine.authorize(call(&[addr])),
+                Err(Denial::Policy(PolicyDenial::Blocked))
+            );
+        }
+    }
+}
+
+#[test]
+fn agents_use_daemon_stamps_but_rules_do_not_supply_grants() {
+    let engine = fixture(true, "allow");
+    let a = call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-a", true));
+    let b = call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-b", true));
+    add(
+        &engine,
+        RuleHolder::Agent("agent-a".into()),
+        RuleEffect::Allow,
+        email(TargetScope::Exact, "bob@aab.com"),
+    );
+    assert!(engine.authorize(a.clone()).is_ok());
+    held(&engine, b.clone());
+    assert!(
+        matches!(engine.authorize(call(&["bob@aab.com"]).with_scope(agent_scope("agent-a", true))), Err(Denial::GrantRefusal(refusal)) if refusal.detail().layer == crate::grant_refusal::Layer::Agent)
+    );
+    add(
+        &engine,
+        RuleHolder::AnyLocal,
+        RuleEffect::Allow,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    assert!(engine.authorize(a).is_ok());
+    assert!(engine.authorize(b).is_ok());
+    held(&engine, call(&["bob@aab.com"]));
+    engine
+        .store()
+        .sql_for_test(|conn| conn.execute("DELETE FROM grants WHERE grant_id='grant'", []));
+    assert_eq!(
+        engine.authorize(
+            call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-a", true))
+        ),
+        Err(Denial::Grant(GrantDenial::Missing))
+    );
+}
+
+#[test]
+fn delegating_and_facade_calls_keep_their_distinct_agent_grants() {
+    let engine = fixture(true, "allow");
+    let request = call(&["bob@aab.com"])
+        .with_scope(agent_scope("agent-b", true))
+        .with_attributed_agent("agent-a");
+    engine
+        .store()
+        .insert_agent_grant_for_test(
+            &GrantInput {
+                grant_id: "agent-grant".into(),
+                principal: "direct".into(),
+                connection_id: "connection".into(),
+                grantee_principal: "direct".into(),
+                risk_ceiling: "write".into(),
+                action_selectors: vec!["write_item".into()],
+                authority_kind: AUTHORITY_INVOKE.into(),
+                expires_at: None,
+            },
+            "agent-b",
+        )
+        .unwrap();
+    add(
+        &engine,
+        RuleHolder::Agent("agent-b".into()),
+        RuleEffect::Allow,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    let reserved = engine.authorize(request).unwrap();
+    assert_eq!(reserved.agent_grant.unwrap().grant_id, "agent-grant");
+    assert_eq!(reserved.attributed_agent_id.as_deref(), Some("agent-b"));
+
+    let (engine, seams) = facade_test_engine();
+    manifest(engine.store(), true);
+    let request = facade_origin::request(
+        call(&["bob@aab.com"])
+            .with_scope(agent_scope("agent-b", true))
+            .with_bound_agent("agent-a", "handle-a"),
+        None,
+    );
+    add(
+        &engine,
+        RuleHolder::Agent("agent-b".into()),
+        RuleEffect::Deny,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    add(
+        &engine,
+        RuleHolder::Agent("agent-a".into()),
+        RuleEffect::Allow,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    assert_eq!(
+        engine
+            .authorize(request.clone())
+            .unwrap()
+            .attributed_agent_id
+            .as_deref(),
+        Some("agent-a")
+    );
+    seams.0.lock().unwrap().agent = false;
+    assert_eq!(
+        engine.authorize(request),
+        Err(Denial::Grant(GrantDenial::Missing))
+    );
+}
+
+#[test]
+fn targetless_action_deny_has_an_empty_target_list_and_the_rule_id() {
+    let engine = fixture(false, "allow");
+    assert!(engine.authorize(call(&[])).is_ok());
+    let deny = add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Deny,
+        RuleTarget::Action,
+    );
+    assert_eq!(
+        engine.authorize(call(&[])).unwrap_err().reason_code(),
+        "target_denied"
+    );
+    let row: (String, String) = engine.store().sql_for_test(|conn| conn.query_row(
+        "SELECT rule_id, args_redaction_summary FROM audit_journal WHERE reason_code='target_denied'", [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ));
+    assert_eq!(row.0, deny);
+    assert!(row.1.ends_with(" targets:[]"), "{row:?}");
+    assert!(engine.transport().requests().is_empty());
+}
+
+#[test]
+fn ask_first_respects_targetless_rules_and_does_not_skip_uncovered_targets() {
+    let engine = fixture(false, "ask_first");
+    held(&engine, call(&[]));
+    engine
+        .safety_settings()
+        .apply(crate::safety_settings::SafetyChoices {
+            allow_ask_first_writes: true,
+            ..Default::default()
+        });
+    engine.authorize(call(&[])).unwrap();
+    engine.safety_settings().apply(Default::default());
+    add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Allow,
+        RuleTarget::Action,
+    );
+    engine.authorize(call(&[])).unwrap();
+
+    let engine = fixture(true, "ask_first");
+    add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Allow,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    for skip in [false, true] {
+        engine
+            .safety_settings()
+            .apply(crate::safety_settings::SafetyChoices {
+                allow_ask_first_writes: skip,
+                ..Default::default()
+            });
+        assert!(engine.authorize(call(&["bob@aab.com"])).is_ok());
+        held(&engine, call(&["bob@aab.com", "alice@other.com"]));
+        assert_eq!(
+            engine.authorize(call(&["alice@other.com"]).without_per_call_approval()),
+            Err(Denial::Policy(PolicyDenial::AskFirst))
+        );
+        let mut flow = agent_scope("agent-a", false);
+        flow.flow_id = Some("flow".into());
+        assert!(matches!(
+            engine.authorize(call(&["alice@other.com"]).with_scope_attribution_only(flow)),
+            Err(Denial::ConsentUnavailable { .. })
+        ));
+    }
+}
+
+fn approve(engine: &Engine, id: &str) {
+    assert!(engine
+        .store()
+        .decide_action_request("direct", id, true, "operator")
+        .unwrap());
+}
+
+fn assert_retired(engine: &Engine, id: &str) {
+    let row = engine
+        .store()
+        .action_request("direct", id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.status, "consumed");
+    assert_eq!(row.scope_outcome.as_deref(), Some("not_run:target_denied"));
+    assert_eq!(engine.retry_waiting_approvals(10), 0);
+    assert!(engine.transport().requests().is_empty());
+}
+
+#[test]
+fn a_deny_added_to_a_pending_call_refuses_the_approval_permanently() {
+    let engine = fixture(true, "allow");
+    engine
+        .store()
+        .insert_grant(&GrantInput {
+            grant_id: "admin".into(),
+            principal: "direct".into(),
+            connection_id: "connection".into(),
+            grantee_principal: "operator".into(),
+            risk_ceiling: "write".into(),
+            action_selectors: vec!["write_item".into()],
+            authority_kind: "connection_admin".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let id = held(&engine, call(&["bob@aab.com"]));
+    let deny = add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Deny,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    assert_eq!(
+        engine
+            .approve_request("direct", &id, "operator")
+            .unwrap_err()
+            .reason_code(),
+        "target_denied"
+    );
+    engine.store().revoke_target_rule("direct", &deny).unwrap();
+    assert_retired(&engine, &id);
+    assert_eq!(
+        engine.authorize(call(&["bob@aab.com"]).approved_from(&id)),
+        Err(Denial::Policy(PolicyDenial::ApprovalConsumed))
+    );
+}
+
+#[test]
+fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
+    use crate::consent_card::{ElicitationCallError, ElicitationRoute};
+    struct ExecutionReport;
+    impl ElicitationRoute for ExecutionReport {
+        fn call_scoped(
+            &self,
+            _: &CallScope,
+            _: &str,
+            params: Value,
+            _: std::time::Duration,
+        ) -> Result<Value, ElicitationCallError> {
+            assert_eq!(
+                params,
+                json!({"elicitation_id":"card", "execution":"approved_not_executed"})
+            );
+            Ok(Value::Null)
+        }
+    }
+
+    let engine = fixture(true, "ask_first");
+    let scope = agent_scope("agent-a", true);
+    let request = call(&["bob@aab.com"]).with_scope_attribution_only(scope.clone());
+    let id = held(&engine, request.clone());
+    assert_eq!(held(&engine, request), id);
+    let held_audit: Vec<String> = engine.store().sql_for_test(|conn| conn.prepare(
+        "SELECT held_request_id FROM audit_journal WHERE reason_code='action_request_created' AND agent_id='agent-a'"
+    )?.query_map([], |row| row.get(0))?.collect());
+    assert_eq!(held_audit, vec![id.clone(), id.clone()]);
+    engine
+        .store()
+        .set_action_request_elicitation_id("direct", &id, "card")
+        .unwrap();
+    let row = engine
+        .store()
+        .action_request("direct", &id)
+        .unwrap()
+        .unwrap();
+    let answer = json!({"elicitation_id":"card","kind":"consent","args_digest":row.args_hash,"state":"answered","answered_choice_id":"approve"});
+    let deny = add(
+        &engine,
+        RuleHolder::Agent("agent-a".into()),
+        RuleEffect::Deny,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    let engine = engine.with_consent_cards(Arc::new(ConsentCards::new(Arc::new(ExecutionReport))));
+    assert_eq!(
+        engine
+            .finish_consent(row, &scope, answer)
+            .unwrap_err()
+            .reason_code(),
+        "target_denied"
+    );
+    engine.store().revoke_target_rule("direct", &deny).unwrap();
+    assert_retired(&engine, &id);
+}
+
+#[test]
+fn claim_refuses_a_late_deny_without_queueing_the_approval() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let engine = fixture(true, "allow");
+    let id = held(&engine, call(&["bob@aab.com"]));
+    approve(&engine, &id);
+    let request = engine
+        .store()
+        .action_request("direct", &id)
+        .unwrap()
+        .unwrap();
+    let calls = AtomicUsize::new(0);
+    let mutation_engine = engine.clone();
+    let rule = Arc::new(std::sync::Mutex::new(None));
+    let saved_rule = rule.clone();
+    let engine = engine.with_connector_home_guard(Arc::new(move || {
+        // The second home check is the first dispatch fence, after the
+        // approval passed authorization and acquired a reservation.
+        if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+            *saved_rule.lock().unwrap() = Some(add(
+                &mutation_engine,
+                RuleHolder::Module,
+                RuleEffect::Deny,
+                email(TargetScope::Exact, "bob@aab.com"),
+            ));
+        }
+        None
+    }));
+    let outcome = engine.dispatch_approved(request, "operator").unwrap();
+    assert_eq!(outcome.transmission, TransmissionState::NotSent);
+    assert_eq!(outcome.retryability, Retryability::Terminal);
+    assert!(
+        matches!(outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "target_denied")
+    );
+    engine
+        .store()
+        .revoke_target_rule("direct", rule.lock().unwrap().as_ref().unwrap())
+        .unwrap();
+    assert_retired(&engine, &id);
+}
+
+#[test]
+fn revoked_allow_stops_reserved_dispatch_and_legacy_rows_do_not_cover_it() {
+    let engine = fixture(true, "allow");
+    engine
+        .store()
+        .change_recipient("direct", "connection", None, "bob@aab.com", true, true)
+        .unwrap();
+    let rule = add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Allow,
+        email(TargetScope::Domain, "aab.com"),
+    );
+    let reservation = engine.authorize(call(&["bob@aab.com"])).unwrap();
+    engine.store().revoke_target_rule("direct", &rule).unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::NotSent
+    );
+    held(&engine, call(&["bob@aab.com"]));
+    assert!(engine.transport().requests().is_empty());
+}
+
+#[test]
+fn invalidation_preserves_once_approval_and_another_owners_reservation() {
+    let engine = fixture(true, "allow");
+    let store = engine.store();
+    let id = held(&engine, call(&["bob@aab.com"]));
+    approve(&engine, &id);
+    let approved = call(&["bob@aab.com"]).approved_from(&id);
+    let before = engine.authorize(approved.clone()).unwrap();
+    store
+        .insert_connection("other-owner", "connection", "mock", "disabled", &json!({}))
+        .unwrap();
+    store.sql_for_test(|conn| conn.execute(
+        "INSERT INTO reservations (reservation_id, principal, connection_id, action, snapshot_generations, approved_args_hash, schema_hash, expires_at, status, created_at_ms)
+         SELECT 'other-reservation', 'other-owner', connection_id, action, snapshot_generations, approved_args_hash, schema_hash, expires_at, status, created_at_ms
+         FROM reservations WHERE reservation_id=?1", [&before.reservation_id],
+    ));
+    add(
+        &engine,
+        RuleHolder::Module,
+        RuleEffect::Allow,
+        email(TargetScope::Exact, "other@aab.com"),
+    );
+    assert_eq!(
+        store
+            .reservation("other-owner", "other-reservation")
+            .unwrap()
+            .unwrap()
+            .status,
+        "reserved"
+    );
+    assert_eq!(
+        engine.revalidate_and_dispatch(&before).transmission,
+        TransmissionState::NotSent
+    );
+    let after = engine.authorize(approved).unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&after).transmission,
+        TransmissionState::Sent
+    );
+    assert_eq!(store.list_action_requests("direct").unwrap().len(), 1);
+    assert_eq!(engine.transport().requests().len(), 1);
+}
+
+#[test]
+fn rule_read_failure_does_not_fall_back_to_policy_or_consent() {
+    let engine = fixture(false, "allow");
+    engine.store().sql_for_test(|conn| {
+        conn.execute("ALTER TABLE target_rules RENAME TO inaccessible_rules", [])
+    });
+    assert_eq!(engine.authorize(call(&[])), Err(Denial::StoreFailure));
+    set_policy(&engine, "block");
+    assert_eq!(
+        engine.authorize(call(&[])),
+        Err(Denial::Policy(PolicyDenial::Blocked))
+    );
+    assert!(engine
+        .store()
+        .list_action_requests("direct")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn approval_rejects_a_different_holder_in_the_same_scope() {
+    let engine = fixture(true, "allow");
+    let id = held(
+        &engine,
+        call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-a", false)),
+    );
+    approve(&engine, &id);
+    let other = call(&["bob@aab.com"])
+        .with_scope_attribution_only(agent_scope("agent-b", false))
+        .approved_from(&id);
+    assert_eq!(
+        engine.authorize(other),
+        Err(Denial::Policy(PolicyDenial::ApprovalShapeMismatch))
+    );
+    let envelope: String = engine.store().sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT offered_rules_json FROM action_requests WHERE request_id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(
+        serde_json::from_str::<Value>(&envelope).unwrap(),
+        json!({"holder":{"kind":"agent","agent_id":"agent-a"}})
+    );
+}

@@ -32,6 +32,13 @@ struct AuditContext<'a> {
     federated_caller: Option<&'a crate::federated::FederatedCaller>,
     federated_row_id: Option<&'a str>,
     card_ref: Option<&'a str>,
+    rules: RuleAudit<'a>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct RuleAudit<'a> {
+    pub rule_id: Option<&'a str>,
+    pub held_request_id: Option<&'a str>,
 }
 
 pub(super) fn append_audit_on_conn(
@@ -69,6 +76,7 @@ fn append_audit_on_conn_with(
         federated_caller,
         federated_row_id,
         card_ref,
+        rules,
     } = *context;
     let now = now_ms();
     let scope_epoch = scope.map(|scope| epoch_to_sql(scope.scope_epoch));
@@ -84,12 +92,12 @@ fn append_audit_on_conn_with(
             scope_parent_state, scope_delegates, scope_owner_authorized,
             origin_carrier, origin_call_key, scope_flow_id, scope_on_behalf_of_agent,
             peer_fingerprint, pairing_id, peer_class, claim_kind, canonical_claim_identity,
-            federated_row_id, card_ref
+            federated_row_id, card_ref, rule_id, held_request_id
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
             ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
             ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34,
-            ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47
+            ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49
         )",
         rusqlite::params![
             now,
@@ -147,6 +155,8 @@ fn append_audit_on_conn_with(
             federated_caller.map(|caller| caller.claim.canonical_claim_identity.as_str()),
             federated_row_id,
             card_ref,
+            rules.rule_id,
+            rules.held_request_id,
         ],
     )?;
     // A settled send of a claimed approval also settles the approval
@@ -212,6 +222,7 @@ impl PlexusStore {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
         on_behalf_of_agent: Option<&str>,
+        rules: RuleAudit<'_>,
     ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
             append_audit_on_conn_with(
@@ -221,6 +232,7 @@ impl PlexusStore {
                     scope,
                     relay_origin,
                     on_behalf_of_agent,
+                    rules,
                     ..AuditContext::default()
                 },
             )

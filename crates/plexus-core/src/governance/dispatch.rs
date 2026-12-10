@@ -1,6 +1,18 @@
 //! Dispatch preparation, credential resolution, outcome reporting and governance audit records.
 
 use super::*;
+use crate::storage::target_rules::{LocalRuleHolder, TargetRuleMatches};
+use crate::storage::RuleAudit;
+use crate::targets::Target;
+
+#[derive(Clone, Copy)]
+pub(super) struct LocalDecisionAudit<'a> {
+    pub holder: &'a LocalRuleHolder,
+    pub targets: &'a [Target],
+    pub winners: Option<&'a TargetRuleMatches>,
+    pub rule_id: Option<&'a str>,
+    pub held_request_id: Option<&'a str>,
+}
 
 impl<C, T> GovernanceEngine<C, T>
 where
@@ -495,13 +507,45 @@ where
         reason: &str,
         credential_fingerprint: Option<String>,
     ) {
+        self.audit_decision_with_rules(
+            request,
+            args_hash,
+            connection,
+            action,
+            grant,
+            gate,
+            decision,
+            reason,
+            credential_fingerprint,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn audit_decision_with_rules(
+        &self,
+        request: &AuthorizationRequest,
+        args_hash: &str,
+        connection: Option<&ConnectionRecord>,
+        action: Option<&CatalogAction>,
+        grant: Option<&GrantRecord>,
+        gate: &str,
+        decision: &str,
+        reason: &str,
+        credential_fingerprint: Option<String>,
+        rules: Option<LocalDecisionAudit<'_>>,
+    ) {
+        let grant_id = grant.map(|value| value.grant_id.as_str());
         let record = AuditRecord {
             principal: connection
                 .map(|value| value.principal.clone())
                 .unwrap_or_else(|| request.principal.clone()),
             actor: request.actor.clone(),
             acting_principal: request.principal.clone(),
-            agent_id: request.attributed_agent_id.clone(),
+            agent_id: match rules {
+                Some(rules) => rules.holder.agent_id().map(str::to_string),
+                None => request.attributed_agent_id.clone(),
+            },
             app_handle_id: if request.origin == RequestOrigin::Facade {
                 request.bound_agent_handle.clone()
             } else {
@@ -522,13 +566,18 @@ where
             decision: decision.to_string(),
             reason_code: reason.to_string(),
             gate: Some(gate.to_string()),
-            args_redaction_summary: Some(self.recipient_audit_summary(
-                args_hash,
-                connection.map(|connection| connection.app_key.as_str()),
-                &request.action,
-                &request.args,
-                grant.map(|value| value.grant_id.as_str()),
-            )),
+            args_redaction_summary: Some(match rules {
+                Some(rules) => {
+                    target_audit_summary(args_hash, grant_id, rules.targets, rules.winners)
+                }
+                None => self.unmatched_target_summary(
+                    args_hash,
+                    grant_id,
+                    connection.map(|connection| connection.app_key.as_str()),
+                    &request.action,
+                    &request.args,
+                ),
+            }),
             outcome: None,
             latency_ms: None,
             request_id: Some(request.request_id.clone()),
@@ -555,6 +604,10 @@ where
                 request.scope.as_ref(),
                 request.relay_origin.as_ref(),
                 request.on_behalf_of_agent.as_deref(),
+                rules.map_or_else(RuleAudit::default, |rules| RuleAudit {
+                    rule_id: rules.rule_id,
+                    held_request_id: rules.held_request_id,
+                }),
             )
         };
         if let Err(error) = result {
@@ -603,13 +656,7 @@ where
             &AuditRecord {
                 risk: Some(risk_str(reservation.risk).to_string()),
                 severity: Some(reservation.severity.as_str().to_string()),
-                args_redaction_summary: Some(self.recipient_audit_summary(
-                    &reservation.approved_args_hash,
-                    Some(&reservation.app_key),
-                    &reservation.action,
-                    &reservation.approved_args,
-                    Some(&reservation.grant_id),
-                )),
+                args_redaction_summary: Some(self.dispatch_target_summary(reservation)),
                 outcome: Some("not_sent".to_string()),
                 credential_fingerprint: Some(credential_fingerprint.to_string()),
                 attempt_no: Some(1),
@@ -678,13 +725,7 @@ where
             &AuditRecord {
                 risk: Some(risk_str(reservation.risk).to_string()),
                 severity: Some(reservation.severity.as_str().to_string()),
-                args_redaction_summary: Some(self.recipient_audit_summary(
-                    &reservation.approved_args_hash,
-                    Some(&reservation.app_key),
-                    &reservation.action,
-                    &reservation.approved_args,
-                    Some(&reservation.grant_id),
-                )),
+                args_redaction_summary: Some(self.dispatch_target_summary(reservation)),
                 outcome: Some(outcome.to_string()),
                 credential_fingerprint: Some(reservation.credential_fingerprint.clone()),
                 attempt_no: Some(1),
@@ -698,41 +739,62 @@ where
         }
     }
 
-    /// Keep the message text out of the audit: only normalized recipients are
-    /// recorded beside the existing argument hash, preserving recipient
-    /// accountability without storing the private message text.
-    fn recipient_audit_summary(
+    fn dispatch_target_summary(&self, reservation: &Reservation) -> String {
+        let hash = &reservation.approved_args_hash;
+        let grant_id = Some(reservation.grant_id.as_str());
+        if let Some(check) = reservation.local_rule_check.as_ref() {
+            target_audit_summary(hash, grant_id, &check.targets, None)
+        } else {
+            self.unmatched_target_summary(
+                hash,
+                grant_id,
+                Some(&reservation.app_key),
+                &reservation.action,
+                &reservation.approved_args,
+            )
+        }
+    }
+
+    fn unmatched_target_summary(
         &self,
         hash: &str,
+        grant_id: Option<&str>,
         app_key: Option<&str>,
         action: &str,
         args: &Value,
-        grant_id: Option<&str>,
     ) -> String {
-        let mut summary = format!("args_hash:{hash}");
-        if let Some(id) = grant_id.filter(|id| id.starts_with("lg_")) {
-            summary.push_str(&format!(" grant_id:{id}"));
-        }
-        if let Some(app_key) = app_key {
-            if let Ok(Some(declarations)) = self.store.target_declarations(app_key, action) {
-                match crate::targets::collect_targets(&declarations, args) {
-                    Ok(targets) => {
-                        let recipients: Vec<_> = targets
-                            .into_iter()
-                            .filter(|target| target.kind == crate::manifest::TargetKind::Email)
-                            .map(|target| target.value)
-                            .collect();
-                        if !recipients.is_empty() {
-                            summary.push_str(&format!(
-                                " recipients:{}",
-                                serde_json::json!(recipients)
-                            ));
-                        }
-                    }
-                    Err(_) => summary.push_str(" recipients:invalid"),
-                }
-            }
-        }
-        summary
+        let targets = app_key
+            .and_then(|app| self.store.target_declarations(app, action).ok().flatten())
+            .and_then(|declarations| crate::targets::collect_targets(&declarations, args).ok());
+        target_audit_summary(hash, grant_id, targets.as_deref().unwrap_or_default(), None)
     }
+}
+
+/// Only normalized targets go into the journal, never the message text.
+fn target_audit_summary(
+    hash: &str,
+    grant_id: Option<&str>,
+    targets: &[Target],
+    winners: Option<&TargetRuleMatches>,
+) -> String {
+    let mut summary = format!("args_hash:{hash}");
+    if let Some(id) = grant_id.filter(|id| id.starts_with("lg_")) {
+        summary.push_str(&format!(" grant_id:{id}"));
+    }
+    if targets.is_empty() && !matches!(winners, Some(TargetRuleMatches::Action(Some(_)))) {
+        return summary;
+    }
+    const LIMIT: usize = 20;
+    let included: Vec<_> = targets.iter().take(LIMIT).enumerate().map(|(index, target)| {
+        let rule_id = match winners {
+            Some(TargetRuleMatches::Targets(winners)) => winners[index].as_ref().map(|winner| winner.rule_id.as_str()),
+            _ => None,
+        };
+        serde_json::json!({"kind": target.kind, "value": target.value.chars().take(254).collect::<String>(), "rule_id": rule_id})
+    }).collect();
+    summary.push_str(&format!(" targets:{}", serde_json::json!(included)));
+    if targets.len() > LIMIT {
+        summary.push_str(&format!(" targets_omitted:{}", targets.len() - LIMIT));
+    }
+    summary
 }

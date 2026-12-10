@@ -3568,14 +3568,32 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
 }
 
 #[test]
-fn target_declaration_web_host_is_not_covered_by_the_email_allowlist() {
+fn target_declaration_web_host_is_not_covered_by_an_email_rule() {
+    use plexus_core::storage::target_rules::{
+        AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
     let (_path, engine) = seed("web-host-target");
     let store = engine.store();
-    for value in ["x@example.com", "example.com"] {
+    assert!(matches!(
         store
-            .change_recipient("direct", "conn-1", None, value, true, true)
-            .unwrap();
-    }
+            .add_target_rule(
+                "direct",
+                "conn-1",
+                &NewTargetRule {
+                    holder: RuleHolder::Module,
+                    action: "write_item".into(),
+                    effect: RuleEffect::Allow,
+                    target: RuleTarget::Target {
+                        kind: plexus_core::manifest::TargetKind::Email,
+                        scope: plexus_core::targets::TargetScope::Domain,
+                        value: "example.com".into()
+                    },
+                    made_by: RuleOrigin::App,
+                }
+            )
+            .unwrap(),
+        AddRuleOutcome::Applied(_)
+    ));
     let mut manifest = mock_manifest_value("S1");
     manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
     let request =
@@ -3590,7 +3608,7 @@ fn target_declaration_web_host_is_not_covered_by_the_email_allowlist() {
         .unwrap();
     engine
         .authorize(request("X <X@EXAMPLE.COM>"))
-        .expect("the legacy email allowlist covers a listed email target");
+        .expect("the email domain rule covers a matching email target");
 
     manifest["actions_baseline"][0]["targets"][0]["kind"] = json!("web.host");
     store
@@ -3671,10 +3689,7 @@ fn target_declaration_gate_refuses_reads_and_writes_without_a_manifest() {
 /// Connection ids are unique only per owner, but transports are registered by
 /// bare id. When two owners each have an active connection called `mail`,
 /// neither may send: the transport could deliver one owner's call through the
-/// other's endpoint. So one owner's recipient allowlist can never authorize the
-/// other's send either. The store test
-/// `owners_sharing_a_connection_id_never_share_a_recipient_list` pins that the
-/// lists themselves stay per owner.
+/// other's endpoint, regardless of the owner's target rules.
 #[test]
 fn owners_sharing_a_connection_id_cannot_send_through_it() {
     let (_path, store) = test_store("recipient-owners");
@@ -3722,9 +3737,29 @@ fn owners_sharing_a_connection_id_cannot_send_through_it() {
             .set_policy(owner, "mail", "send", "allow", None)
             .unwrap();
     }
-    store
-        .change_recipient("owner-a", "mail", None, "alice@example.com", true, true)
-        .unwrap();
+    use plexus_core::storage::target_rules::{
+        NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
+    assert!(matches!(
+        store
+            .add_target_rule(
+                "owner-a",
+                "mail",
+                &NewTargetRule {
+                    holder: RuleHolder::Module,
+                    action: "send".into(),
+                    effect: RuleEffect::Allow,
+                    target: RuleTarget::Target {
+                        kind: plexus_core::manifest::TargetKind::Email,
+                        scope: plexus_core::targets::TargetScope::Exact,
+                        value: "alice@example.com".into()
+                    },
+                    made_by: RuleOrigin::App,
+                }
+            )
+            .unwrap(),
+        plexus_core::storage::target_rules::AddRuleOutcome::Applied(_)
+    ));
     let engine = GovernanceEngine::new(
         Arc::new(store),
         Arc::new(StubCredentialSource::default()),

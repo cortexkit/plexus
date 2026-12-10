@@ -1,5 +1,6 @@
 //! Action-request consent settlement and reservation fencing.
 
+use super::target_rules::{LocalRuleCheck, RuleOffer};
 use super::*;
 
 /// Find a reusable logical-write row for the same principal/connection/action/args/schema.
@@ -26,6 +27,7 @@ fn find_action_request_by_shape_on_conn(
     now: i64,
     scope: Option<&CallScope>,
     requester: &str,
+    offer: &RuleOffer,
 ) -> rusqlite::Result<Option<ActionRequestRecord>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {ACTION_REQUEST_COLUMNS}
@@ -56,7 +58,12 @@ fn find_action_request_by_shape_on_conn(
     )?;
     for row in rows {
         let row = row?;
-        if row.args_snapshot == *args {
+        if row.args_snapshot == *args
+            && row
+                .rule_offer
+                .as_ref()
+                .is_some_and(|saved| saved.holder == offer.holder)
+        {
             return Ok(Some(row));
         }
     }
@@ -107,6 +114,11 @@ fn map_action_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionReq
             _ => None,
         },
         elicitation_id: row.get(24)?,
+        rule_offer: row
+            .get::<_, Option<String>>(26)?
+            .as_deref()
+            .map(parse_json_column)
+            .transpose()?,
     })
 }
 
@@ -134,6 +146,7 @@ struct NewActionRequest<'a> {
     expires_at: i64,
     scope: Option<&'a CallScope>,
     relay_origin: Option<&'a RelayOrigin>,
+    offer_json: String,
 }
 
 impl<'a> NewActionRequest<'a> {
@@ -149,6 +162,7 @@ impl<'a> NewActionRequest<'a> {
         expires_at: i64,
         scope: Option<&'a CallScope>,
         relay_origin: Option<&'a RelayOrigin>,
+        offer: &RuleOffer,
     ) -> Result<Self, StoreError> {
         Ok(Self {
             request_id: new_id("req"),
@@ -164,6 +178,8 @@ impl<'a> NewActionRequest<'a> {
             expires_at,
             scope,
             relay_origin,
+            offer_json: serde_json::to_string(offer)
+                .map_err(|error| StoreError::Backend(error.to_string()))?,
         })
     }
 }
@@ -178,9 +194,9 @@ fn insert_action_request_on_conn(
             (request_id, principal, connection_id, action, args_snapshot, args_hash,
              schema_hash, requester, status, expires_at, created_at_ms, agent_id,
               scope_owner, scope_ref, scope_epoch, scope_delegates, scope_owner_authorized,
-              call_key, origin_carrier, origin_call_key, scope_flow_id)
+              call_key, origin_carrier, origin_call_key, scope_flow_id, offered_rules_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18, ?19, ?20)",
+                 ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         rusqlite::params![
             row.request_id,
             row.principal,
@@ -202,6 +218,7 @@ fn insert_action_request_on_conn(
             row.relay_origin.map(|origin| origin.carrier.as_str()),
             row.relay_origin.map(|origin| origin.call_key.as_str()),
             scope.and_then(|scope| scope.flow_id.as_deref()),
+            row.offer_json,
         ],
     )?;
     // Approval dispatch and exact-argument re-calls need plaintext while the
@@ -253,7 +270,29 @@ const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, acti
     args_hash, schema_hash, requester, status, decision, decider, expires_at, decision_id,
     reconciliation_status, agent_id, scope_owner, scope_ref, scope_epoch, scope_delegates,
     scope_owner_authorized, scope_outcome, call_key, origin_carrier, origin_call_key,
-    elicitation_id, scope_flow_id";
+    elicitation_id, scope_flow_id, offered_rules_json";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReservationClaim {
+    Claimed,
+    Stale,
+    TargetDenied,
+}
+
+/// Retire the approval in the transaction that found a winning deny, before
+/// another claim can race with removal of the rule.
+pub(super) fn retire_target_denied_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE action_requests SET status='consumed', scope_outcome='not_run:target_denied',
+             settled_outcome='not_sent' WHERE principal=?1 AND request_id=?2 AND status='approved'",
+        (owner, id),
+    )?;
+    Ok(())
+}
 
 impl PlexusStore {
     /// `scope` is the daemon scope the raising call's route was bound under.
@@ -287,6 +326,11 @@ impl PlexusStore {
             expires_at,
             scope,
             relay_origin,
+            &RuleOffer {
+                holder: target_rules::LocalRuleHolder::new(
+                    scope.and_then(|scope| scope.agent_id.as_deref()),
+                ),
+            },
         )?;
         self.inner
             .with_conn_fenced(|conn| insert_action_request_on_conn(conn, &row))?;
@@ -338,6 +382,7 @@ impl PlexusStore {
         expires_at: i64,
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
+        offer: &RuleOffer,
     ) -> Result<String, StoreError> {
         let row = NewActionRequest::new(
             principal,
@@ -350,6 +395,7 @@ impl PlexusStore {
             expires_at,
             scope,
             relay_origin,
+            offer,
         )?;
         race_point("action_request_insert");
         self.inner.with_conn_fenced(|conn| {
@@ -363,6 +409,7 @@ impl PlexusStore {
                 now_ms(),
                 scope,
                 requester,
+                offer,
             )? {
                 return Ok(existing.request_id);
             }
@@ -398,6 +445,7 @@ impl PlexusStore {
         expires_at: i64,
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
+        offer: &RuleOffer,
     ) -> Result<EnsuredRequest, StoreError> {
         let row = NewActionRequest::new(
             principal,
@@ -410,6 +458,7 @@ impl PlexusStore {
             expires_at,
             scope,
             relay_origin,
+            offer,
         )?;
         self.inner.with_conn_fenced(|conn| {
             let existing = conn
@@ -443,6 +492,7 @@ impl PlexusStore {
                 && existing.action == action
                 && existing.args_snapshot == *args
                 && existing.schema_hash == schema_hash
+                && existing.rule_offer.as_ref().is_some_and(|saved| saved.holder == offer.holder)
                 && same_scope;
             Ok(if reusable {
                 EnsuredRequest::Held(existing.request_id)
@@ -1019,7 +1069,8 @@ impl PlexusStore {
             &crate::federated::matcher::Call<'_>,
             &crate::safety_settings::SafetySettings,
         )>,
-    ) -> Result<bool, StoreError> {
+        local_rules: Option<&LocalRuleCheck>,
+    ) -> Result<ReservationClaim, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             let claim_now = now_ms();
             let read_setting_valid = match read_setting {
@@ -1114,7 +1165,7 @@ impl PlexusStore {
                 agent_grant,
             )) = current
             else {
-                return Ok(false);
+                return Ok(ReservationClaim::Stale);
             };
             let policy = governing_policy(
                 conn,
@@ -1123,6 +1174,28 @@ impl PlexusStore {
                 &reservation.action,
                 claim_now,
             )?;
+            // A rule mutation invalidates reservations, but an invalidated live
+            // reservation must still recognize a deny and retire its approval.
+            let mut covered = true;
+            if let Some(check) = local_rules.filter(|_| {
+                matches!(status.as_str(), "reserved" | "invalidated")
+                    && expires_at > claim_now
+                    && !policy.as_ref().is_some_and(|row| row.effect == "block")
+            }) {
+                let matches = check.evaluate(conn, reservation)?;
+                if matches.first_deny().is_some() {
+                    if let Some(id) = approval_request_id.as_deref() {
+                        retire_target_denied_on_conn(conn, &reservation.principal, id)?;
+                    }
+                    conn.execute(
+                        "UPDATE reservations SET status='invalidated'
+                         WHERE principal=?1 AND reservation_id=?2 AND status='reserved'",
+                        (&reservation.principal, &reservation.reservation_id),
+                    )?;
+                    return Ok(ReservationClaim::TargetDenied);
+                }
+                covered = !check.requires_rule_allow || matches.covers_call();
+            }
             let agent_grant_unchanged = match reservation.agent_grant.as_ref() {
                 Some(pinned) => agent_grant == Some(pinned.generation),
                 None => true,
@@ -1135,7 +1208,8 @@ impl PlexusStore {
                 && policy.as_ref().map_or(0, |value| value.generation) == reservation.snapshot.policy
                 && policy.as_ref().map(|value| &value.policy_id) == reservation.snapshot.policy_id.as_ref()
                 && (read_setting.is_none() || read_setting_valid)
-                && agent_grant_unchanged;
+                && agent_grant_unchanged
+                && covered;
             if valid {
                 if let Some(approval_request_id) = approval_request_id.as_deref() {
                     // Zero rows means the approval was already consumed by
@@ -1174,7 +1248,7 @@ impl PlexusStore {
                     reservation.reservation_id.as_str(),
                 ),
             )?;
-            Ok(valid)
+            Ok(if valid { ReservationClaim::Claimed } else { ReservationClaim::Stale })
         })
     }
 

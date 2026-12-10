@@ -1233,6 +1233,8 @@ pub struct ActionRequestRecord {
     /// filing succeeded. The user can answer the request from that card.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elicitation_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) rule_offer: Option<super::target_rules::RuleOffer>,
 }
 
 /// How one consent answer settles a still-pending approval request, stored by

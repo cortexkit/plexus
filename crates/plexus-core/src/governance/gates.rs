@@ -1,6 +1,26 @@
 //! Authorization gates for connection, catalog, grants, policy, resources and the decision plane.
 
+use super::dispatch::LocalDecisionAudit;
 use super::*;
+use crate::storage::target_rules::{LocalRuleCheck, LocalRuleHolder, RuleOffer};
+
+impl AuthorizationRequest {
+    fn local_rule_holder(&self) -> LocalRuleHolder {
+        let attributed = self.attributed_agent_id.as_deref();
+        let agent = if self.origin == RequestOrigin::Facade {
+            attributed
+        } else {
+            self.acting_agent()
+                .or_else(|| {
+                    self.scope
+                        .as_ref()
+                        .and_then(|scope| scope.agent_id.as_deref())
+                })
+                .or(attributed)
+        };
+        LocalRuleHolder::new(agent)
+    }
+}
 
 impl<C, T> GovernanceEngine<C, T>
 where
@@ -403,57 +423,44 @@ where
                 return Err(denial);
             }
         };
-        // The allowlist only narrows policy and cannot override a block. A NULL
-        // agent key selects the module-only list, separate from each agent's own
-        // list, so module-only calls cannot use an agent's recipient authority.
-        let unlisted = if let Some(targets) = targets.as_ref() {
-            // The local email allowlist covers neither federated calls nor web hosts.
-            if request.federated_caller.is_some()
-                || targets
-                    .iter()
-                    .any(|target| target.kind != crate::manifest::TargetKind::Email)
-            {
-                true
-            } else {
-                let listed = self
-                    .store
-                    .list_recipients(
-                        &connection.principal,
-                        &request.connection_id,
-                        if request.origin == RequestOrigin::Facade {
-                            request.attributed_agent_id.as_deref()
-                        } else {
-                            request.acting_agent()
-                        },
-                    )
-                    .map_err(|_| Denial::StoreFailure)?;
-                targets.iter().any(|target| !listed.contains(&target.value))
-            }
-        } else {
-            false
-        };
-        let policy_effect = if unlisted && policy_effect != "block" {
-            "ask_first"
-        } else {
-            policy_effect
-        };
         // A block is a current narrowing, including approved-but-unsent calls.
         // Refuse before claiming the reservation that consumes an approval.
         if policy_effect == "block" {
             let denial = Denial::Policy(PolicyDenial::Blocked);
-            self.audit_denial(
+            let holder = request.local_rule_holder();
+            self.audit_decision_with_rules(
                 &request,
                 &args_hash,
                 Some(&connection),
                 Some(&action),
                 grant.as_ref(),
-                &denial,
+                gate_for_denial(&denial),
+                "deny",
+                denial.reason_code(),
+                None,
+                request
+                    .federated_caller
+                    .is_none()
+                    .then_some(LocalDecisionAudit {
+                        holder: &holder,
+                        targets: targets.as_deref().unwrap_or_default(),
+                        winners: None,
+                        rule_id: None,
+                        held_request_id: None,
+                    }),
             );
             return Err(denial);
         }
         let severity = effective_severity(&action, &connection.app_key, &self.store)
             .map_err(|_| Denial::StoreFailure)?;
         if request.federated_caller.is_some() {
+            // Paired target consent is handled separately; targeted paired
+            // calls still ask even under an allow policy.
+            let policy_effect = if targets.is_some() {
+                "ask_first"
+            } else {
+                policy_effect
+            };
             let denial = if matches!(severity, Severity::S3 | Severity::S4)
                 || !matches!(action.risk.as_str(), "read" | "write")
             {
@@ -594,6 +601,7 @@ where
         // True when the ordinary approval presented was withdrawn: it can
         // never authorize a call, and the refusal says so by name.
         let mut ordinary_approval_withdrawn = false;
+        let holder = request.local_rule_holder();
         let approved = if request.origin == RequestOrigin::Facade {
             facade_approval.as_ref().is_some_and(|approved| {
                 request.receipt_approval.as_ref().is_some_and(|receipt| {
@@ -616,6 +624,10 @@ where
                     && row.requester == request.principal
                     && row.schema_hash == action.schema_hash
                     && routing_matches
+                    && row
+                        .rule_offer
+                        .as_ref()
+                        .is_some_and(|offer| offer.holder == holder)
             };
             match ordinary_approval.as_ref() {
                 Some(approved)
@@ -641,6 +653,52 @@ where
                 _ => false,
             }
         };
+        let targets = targets.unwrap_or_default();
+        let winners = self.store.evaluate_local_rules(
+            &connection.principal,
+            &request.connection_id,
+            &request.action,
+            &holder,
+            &targets,
+            ordinary_approval
+                .as_ref()
+                .filter(|_| approved)
+                .map(|row| row.request_id.as_str()),
+        )?;
+        let covered = winners.covers_call();
+        let uncovered_target = !targets.is_empty() && !covered;
+        let rule_audit = LocalDecisionAudit {
+            holder: &holder,
+            targets: &targets,
+            winners: Some(&winners),
+            rule_id: None,
+            held_request_id: None,
+        };
+        let audit_refusal = |denial: &Denial, rules| {
+            self.audit_decision_with_rules(
+                &request,
+                &args_hash,
+                Some(&connection),
+                Some(&action),
+                Some(&grant),
+                gate_for_denial(denial),
+                "deny",
+                denial.reason_code(),
+                None,
+                Some(rules),
+            );
+        };
+        if let Some(deny) = winners.first_deny() {
+            let denial = Denial::Policy(PolicyDenial::TargetDenied);
+            audit_refusal(
+                &denial,
+                LocalDecisionAudit {
+                    rule_id: Some(&deny.rule_id),
+                    ..rule_audit
+                },
+            );
+            return Err(denial);
+        }
         if approval_id.is_some() && !approved {
             let expires_at = facade_approval
                 .as_ref()
@@ -654,27 +712,22 @@ where
                 Some(_) => PolicyDenial::ApprovalShapeMismatch,
             };
             let denial = Denial::Policy(reason);
-            self.audit_denial(
-                &request,
-                &args_hash,
-                Some(&connection),
-                Some(&action),
-                Some(&grant),
-                &denial,
-            );
+            audit_refusal(&denial, rule_audit);
             return Err(denial);
         }
-        // A recipient allowlist can still require consent independently of the
-        // governing policy. GitHub bot writes use separate authorization.
         let ask_skipped = policy_effect == "ask_first"
             && !approved
-            && !unlisted
+            && !covered
+            && !uncovered_target
             && action.risk == "write"
             && !matches!(severity, Severity::S3 | Severity::S4)
             && request.origin == RequestOrigin::Ordinary
             && request.authority_kind == AUTHORITY_INVOKE
             && self.safety_settings.choices().allow_ask_first_writes;
-        if policy_effect == "ask_first" && !approved && !ask_skipped {
+        if !approved
+            && !ask_skipped
+            && (uncovered_target || (policy_effect == "ask_first" && !covered))
+        {
             // Flows have no interactive consent surface; refuse before holding
             // an approval or reserving a dispatch, while retaining the decision audit.
             if request
@@ -685,29 +738,15 @@ where
                 let denial = Denial::ConsentUnavailable {
                     action: request.action.clone(),
                 };
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    Some(&grant),
-                    &denial,
-                );
+                audit_refusal(&denial, rule_audit);
                 return Err(denial);
             }
             if per_call_approval_unsupported(
-                policy_effect,
+                "ask_first",
                 request.supports_per_call_approval && request.authority_kind == AUTHORITY_INVOKE,
             ) {
                 let denial = Denial::Policy(PolicyDenial::AskFirst);
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    Some(&grant),
-                    &denial,
-                );
+                audit_refusal(&denial, rule_audit);
                 return Err(denial);
             }
             // Flow calls never get a card: they were refused
@@ -727,26 +766,12 @@ where
                 let denial = Denial::ConsentUnavailable {
                     action: request.action.clone(),
                 };
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    Some(&grant),
-                    &denial,
-                );
+                audit_refusal(&denial, rule_audit);
                 return Err(denial);
             }
             if request.origin == RequestOrigin::Facade {
                 let denial = Denial::Policy(PolicyDenial::ApprovalMissing);
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    Some(&grant),
-                    &denial,
-                );
+                audit_refusal(&denial, rule_audit);
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
@@ -778,14 +803,7 @@ where
                         length,
                         limit,
                     };
-                    self.audit_denial(
-                        &request,
-                        &args_hash,
-                        Some(&connection),
-                        Some(&action),
-                        Some(&grant),
-                        &denial,
-                    );
+                    audit_refusal(&denial, rule_audit);
                     return Err(denial);
                 }
             }
@@ -803,6 +821,9 @@ where
                 held.delegates = held.delegates && request.scope_grants_agent;
                 held
             });
+            let offer = RuleOffer {
+                holder: holder.clone(),
+            };
             let ensured = match request.call_key.as_deref() {
                 // A call that arrived with a key is stored under the pair
                 // (carrier, call_key), where the carrier is the module that
@@ -819,6 +840,7 @@ where
                     expires_at,
                     held_scope.as_ref(),
                     request.relay_origin.as_ref(),
+                    &offer,
                 ),
                 None => self
                     .store
@@ -832,6 +854,7 @@ where
                         expires_at,
                         held_scope.as_ref(),
                         request.relay_origin.as_ref(),
+                        &offer,
                     )
                     .map(EnsuredRequest::Held),
             };
@@ -843,14 +866,7 @@ where
                     } else {
                         PolicyDenial::CallKeyReused
                     });
-                    self.audit_denial(
-                        &request,
-                        &args_hash,
-                        Some(&connection),
-                        Some(&action),
-                        Some(&grant),
-                        &denial,
-                    );
+                    audit_refusal(&denial, rule_audit);
                     return Err(denial);
                 }
                 Err(_) => return Err(Denial::StoreFailure),
@@ -876,14 +892,15 @@ where
                 &request_id,
                 target_declarations.is_some(),
             );
-            let denial = Denial::ActionRequestCreated { request_id };
-            self.audit_denial(
-                &request,
-                &args_hash,
-                Some(&connection),
-                Some(&action),
-                Some(&grant),
+            let denial = Denial::ActionRequestCreated {
+                request_id: request_id.clone(),
+            };
+            audit_refusal(
                 &denial,
+                LocalDecisionAudit {
+                    held_request_id: Some(&request_id),
+                    ..rule_audit
+                },
             );
             return Err(denial);
         }
@@ -894,28 +911,14 @@ where
             request.resolved_github_search_repositories(),
         ) {
             let denial = Denial::ResourceFilter(reason);
-            self.audit_denial(
-                &request,
-                &args_hash,
-                Some(&connection),
-                Some(&action),
-                Some(&grant),
-                &denial,
-            );
+            audit_refusal(&denial, rule_audit);
             return Err(denial);
         }
         let (credential_fingerprint, credential) =
             match self.resolve_credential(&request, &connection) {
                 Ok(value) => value,
                 Err(denial) => {
-                    self.audit_denial(
-                        &request,
-                        &args_hash,
-                        Some(&connection),
-                        Some(&action),
-                        Some(&grant),
-                        &denial,
-                    );
+                    audit_refusal(&denial, rule_audit);
                     return Err(denial);
                 }
             };
@@ -925,14 +928,7 @@ where
             match self.capture_authority_baseline(&connection, &request, &action) {
                 Ok(baseline) => Some(baseline),
                 Err(denial) => {
-                    self.audit_denial(
-                        &request,
-                        &args_hash,
-                        Some(&connection),
-                        Some(&action),
-                        Some(&grant),
-                        &denial,
-                    );
+                    audit_refusal(&denial, rule_audit);
                     return Err(denial);
                 }
             }
@@ -955,14 +951,7 @@ where
                 .is_some_and(|seams| seams.ownership_reads_complete(&request))
         {
             let denial = Denial::OwnershipProofMissing;
-            self.audit_denial(
-                &request,
-                &args_hash,
-                Some(&connection),
-                Some(&action),
-                Some(&grant),
-                &denial,
-            );
+            audit_refusal(&denial, rule_audit);
             return Err(denial);
         }
         let mut decision_id = None;
@@ -983,14 +972,7 @@ where
                     intent_id = Some(authorization.intent_id);
                 }
                 Err(denial) => {
-                    self.audit_denial(
-                        &request,
-                        &args_hash,
-                        Some(&connection),
-                        Some(&action),
-                        Some(&grant),
-                        &denial,
-                    );
+                    audit_refusal(&denial, rule_audit);
                     return Err(denial);
                 }
             }
@@ -1028,18 +1010,11 @@ where
                         &Denial::StoreFailure,
                     );
                 }
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    Some(&grant),
-                    &Denial::StoreFailure,
-                );
+                audit_refusal(&Denial::StoreFailure, rule_audit);
                 return Err(Denial::StoreFailure);
             }
         };
-        self.audit_authorization_decision(
+        self.audit_decision_with_rules(
             &request,
             &args_hash,
             Some(&connection),
@@ -1053,6 +1028,14 @@ where
                 "credential_resolved"
             },
             Some(credential_fingerprint.clone()),
+            Some(LocalDecisionAudit {
+                rule_id: if !approved && covered {
+                    winners.first_allow().map(|winner| winner.rule_id.as_str())
+                } else {
+                    None
+                },
+                ..rule_audit
+            }),
         );
         // A stored approval raised under a scope runs only after that scope is
         // re-checked with the daemon, just before the claim that consumes it.
@@ -1066,7 +1049,7 @@ where
             principal: connection.principal,
             acting_principal: request.principal,
             actor: request.actor,
-            attributed_agent_id: request.attributed_agent_id,
+            attributed_agent_id: holder.agent_id().map(str::to_string),
             bound_agent_handle: request.bound_agent_handle,
             connection_id: request.connection_id,
             app_key: connection.app_key,
@@ -1094,6 +1077,11 @@ where
             on_behalf_of_agent: request.on_behalf_of_agent,
             agent_grant: agent_grant_pin,
             approval_scope,
+            local_rule_check: Some(LocalRuleCheck {
+                holder,
+                targets,
+                requires_rule_allow: !approved && covered,
+            }),
             federated_caller: None,
             federated_row_id: None,
             federated_card_ref: None,
@@ -1141,6 +1129,9 @@ where
                 held.delegates = held.delegates && request.scope_grants_agent;
                 held
             });
+            let offer = RuleOffer {
+                holder: request.local_rule_holder(),
+            };
             let ensured = if let Some(key) = request.call_key.as_deref() {
                 self.store.ensure_keyed_action_request(
                     &connection.principal,
@@ -1153,6 +1144,7 @@ where
                     now.saturating_add(APPROVAL_TTL_MS),
                     held_scope.as_ref(),
                     request.relay_origin.as_ref(),
+                    &offer,
                 )
             } else {
                 self.store
@@ -1166,6 +1158,7 @@ where
                         now.saturating_add(APPROVAL_TTL_MS),
                         held_scope.as_ref(),
                         request.relay_origin.as_ref(),
+                        &offer,
                     )
                     .map(EnsuredRequest::Held)
             };

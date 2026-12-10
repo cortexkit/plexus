@@ -438,6 +438,9 @@ fn gmail_rate_limit_is_one_per_second_per_owner_connection_and_survives_restart(
 #[test]
 fn gmail_recipient_gate_checks_to_cc_and_bcc() {
     use crate::governance::{AuthorizationRequest, GovernanceEngine};
+    use crate::storage::target_rules::{
+        AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
     let f = Fixture::new();
     f.store
         .upsert_manifest(crate::storage::CATALOG_PRINCIPAL, &document())
@@ -471,9 +474,27 @@ fn gmail_recipient_gate_checks_to_cc_and_bcc() {
     f.store
         .set_policy("direct", "mail", "gmail.send", "allow", None)
         .unwrap();
-    f.store
-        .change_recipient("direct", "mail", None, "alice@example.com", true, true)
+    let rule = f
+        .store
+        .add_target_rule(
+            "direct",
+            "mail",
+            &NewTargetRule {
+                holder: RuleHolder::Module,
+                action: "gmail.send".into(),
+                effect: RuleEffect::Allow,
+                target: RuleTarget::Target {
+                    kind: crate::manifest::TargetKind::Email,
+                    scope: crate::targets::TargetScope::Exact,
+                    value: "alice@example.com".into(),
+                },
+                made_by: RuleOrigin::App,
+            },
+        )
         .unwrap();
+    let AddRuleOutcome::Applied(rule_id) = rule else {
+        panic!("{rule:?}")
+    };
     let t = Arc::new(crate::MockTransport::default());
     let e = GovernanceEngine::new(
         f.store.clone(),
@@ -581,9 +602,7 @@ fn gmail_recipient_gate_checks_to_cc_and_bcc() {
         .unwrap();
     let store = f.store.clone();
     *f.vault.read_hook.lock().unwrap() = Some(Box::new(move || {
-        store
-            .change_recipient("direct", "mail", None, "alice@example.com", false, true)
-            .unwrap();
+        store.revoke_target_rule("direct", &rule_id).unwrap();
     }));
     let refused = e.revalidate_and_dispatch(&stale);
     assert!(
