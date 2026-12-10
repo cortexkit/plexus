@@ -966,11 +966,10 @@ fn poll_store_with_shape(poll_shape: Value) -> (Arc<PlexusStore>, StubCredential
             "required": true
         }],
         "resource_filters": {"required": [], "optional": [], "write_enabling": []},
-        "actions_baseline": [{
-            "name": "read_action",
-            "risk": "read",
-            "poll": poll_shape
-        }],
+        "actions_baseline": [
+            {"name": "read_action", "risk": "read", "poll": poll_shape},
+            {"name": "issue_read", "risk": "read"}
+        ],
         "defaults": {"ask_first_risk": ["write"], "rate_limit": {"calls_per_min": 60}},
         "availability": "ga"
     });

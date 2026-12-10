@@ -1677,7 +1677,9 @@ fn wrong_owner_module_grant_refuses_despite_valid_agent_grant() {
     let rows = engine.store().list_audit("direct").unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].reason_code, "grant_missing");
-    assert_eq!(rows[0].gate.as_deref(), Some("grant"));
+    assert_eq!(rows[0].decision, "deny");
+    // Facade decisions are diagnostic rows, not ordinary invoke history.
+    assert_eq!(rows[0].gate.as_deref(), Some("diagnostic"));
     let db = rusqlite::Connection::open(scratch.path()).unwrap();
     let reservations: i64 = db
         .query_row("SELECT count(*) FROM reservations", [], |row| row.get(0))

@@ -1573,11 +1573,17 @@ fn catalog_action_with_no_stored_ask_first_fails_closed() {
     // proceeds.
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
     let store = PlexusStore::open(&descriptor).expect("open store");
+    let manifest =
+        crate::ingest_value(crate::manifest::catalog_fixture("grep_app.jsonc")).expect("manifest");
+    store
+        .upsert_manifest(CATALOG_PRINCIPAL, &manifest)
+        .expect("store manifest");
+    let action = "searchGitHub";
     store
         .insert_connection(
             "direct",
             "connection",
-            "ghost_app",
+            &manifest.manifest.key,
             "active",
             &serde_json::json!({"required": [], "write_enabling": []}),
         )
@@ -1593,18 +1599,21 @@ fn catalog_action_with_no_stored_ask_first_fails_closed() {
                     (connection_id, principal, name, title, schema_json, schema_hash,
                      risk, severity, status, quarantine_reason, reconciliation_json,
                      first_seen_at_ms, last_seen_at_ms, generation)
-                 VALUES ('connection','direct','ghost_read','ghost','{\"type\":\"object\"}',
-                     'sha256:ghost','read','S1','active', NULL, NULL, 0, 0, 1)",
-                [],
+                 VALUES ('connection','direct',?1,NULL,'{\"type\":\"object\"}',
+                     ?2,'read','S1','active', NULL, NULL, 0, 0, 1)",
+                (
+                    action,
+                    crate::jcs_sha256(&serde_json::json!({"type":"object"})).unwrap(),
+                ),
             )
         })
         .expect("raw insert without ask_first");
 
     // STATE: the missing value reads back as ask-first (fail-closed default).
     let row = store
-        .catalog_action("direct", "connection", "ghost_read")
-        .expect("read ghost")
-        .expect("ghost row");
+        .catalog_action("direct", "connection", action)
+        .expect("read catalog action")
+        .expect("catalog row");
     assert!(
         row.ask_first,
         "a row with no stored ask-first must fail closed"
@@ -1614,12 +1623,12 @@ fn catalog_action_with_no_stored_ask_first_fails_closed() {
     // than proceeds, and the request row actually exists.
     store
         .insert_grant(&crate::GrantInput {
-            grant_id: "ghost-grant".to_string(),
+            grant_id: "read-grant".to_string(),
             principal: "direct".to_string(),
             connection_id: "connection".to_string(),
             grantee_principal: "direct".to_string(),
             risk_ceiling: "read".to_string(),
-            action_selectors: vec!["ghost_read".to_string()],
+            action_selectors: vec![action.to_string()],
             authority_kind: "invoke".to_string(),
             expires_at: None,
         })
@@ -1629,14 +1638,9 @@ fn catalog_action_with_no_stored_ask_first_fails_closed() {
         std::sync::Arc::new(crate::StubCredentialSource::default()),
         std::sync::Arc::new(crate::MockTransport::default()),
     );
-    let Err(crate::Denial::ActionRequestCreated { request_id }) =
-        engine.authorize(crate::AuthorizationRequest::new(
-            "direct",
-            "connection",
-            "ghost_read",
-            serde_json::json!({}),
-        ))
-    else {
+    let Err(crate::Denial::ActionRequestCreated { request_id }) = engine.authorize(
+        crate::AuthorizationRequest::new("direct", "connection", action, serde_json::json!({})),
+    ) else {
         panic!("a row with no stored ask-first must ask first, not proceed");
     };
     assert!(engine

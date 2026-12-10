@@ -234,6 +234,31 @@ pub(super) fn granted_exa_engine_with_path(
         })
         .unwrap(),
     );
+    // Load the reviewed provider catalog even when a test adds a fallback
+    // connection later. Installing a manifest alone doesn't enroll a provider.
+    let mut exa_schema = None;
+    for provider in super::providers::PROVIDER_NAMES {
+        let file = provider.manifest.strip_prefix("catalog/").unwrap();
+        let manifest = crate::ingest_value(crate::manifest::catalog_fixture(file)).unwrap();
+        store
+            .upsert_manifest(crate::storage::CATALOG_PRINCIPAL, &manifest)
+            .unwrap();
+        if provider.name == "exa" {
+            exa_schema = Some(
+                manifest
+                    .manifest
+                    .actions_baseline
+                    .iter()
+                    .find(|baseline| baseline.name == provider.action)
+                    .unwrap()
+                    .http
+                    .as_ref()
+                    .unwrap()
+                    .args_schema
+                    .clone(),
+            );
+        }
+    }
     store
         .insert_connection(
             "direct",
@@ -250,7 +275,7 @@ pub(super) fn granted_exa_engine_with_path(
         .connect_with_ticket("direct", &ticket.ticket_id)
         .unwrap()
         .unwrap();
-    let schema = json!({"type": "object"});
+    let schema = exa_schema.expect("reviewed Exa search schema");
     store
         .upsert_catalog_action(&CatalogActionInput {
             principal: "direct".into(),
