@@ -308,8 +308,10 @@ fn write_scope_requires_stored_allow_and_recipients_still_ask_per_call() {
     db.execute_batch("ALTER TABLE recipient_allowlist RENAME TO local_lists_not_for_federation")
         .unwrap();
     let engine = engine.with_scope_reader(reader(ScopeStatus::Live, true, true));
+    let mut req = request(None);
+    req.args = json!({"repo":"x@example.com"});
     assert_eq!(
-        engine.authorize(request(None)).unwrap_err().reason_code(),
+        engine.authorize(req).unwrap_err().reason_code(),
         "consent_unavailable"
     );
     no_card(&engine, &db);

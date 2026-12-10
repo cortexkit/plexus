@@ -3,6 +3,9 @@
 use crate::manifest::{TargetDeclaration, TargetKind};
 use serde_json::Value;
 
+mod kinds;
+pub use kinds::TargetScope;
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Target {
     pub kind: TargetKind,
@@ -94,7 +97,7 @@ pub fn target_pointer_valid(schema: &Value, pointer: &str) -> bool {
     }
 }
 
-/// Resolve every declaration, refusing missing, empty or non-string values.
+/// Resolve every declaration, refusing missing, non-string or unparseable values.
 pub(crate) fn collect_targets(
     declarations: &[TargetDeclaration],
     args: &Value,
@@ -132,13 +135,7 @@ pub(crate) fn collect_targets(
 
 fn append_values(targets: &mut Vec<Target>, kind: TargetKind, node: &Value) -> Option<()> {
     let mut push = |value: &Value| {
-        let value = match kind {
-            TargetKind::Email => crate::recipients::normalize_recipient(value.as_str()?),
-            TargetKind::WebHost => value.as_str()?.trim().to_owned(),
-        };
-        if value.is_empty() {
-            return None;
-        }
+        let value = kind.normalize(value.as_str()?)?;
         targets.push(Target { kind, value });
         Some(())
     };
@@ -228,6 +225,34 @@ mod tests {
         ] {
             assert_eq!(email_values(&declarations, &args), Err("/bcc".into()));
         }
+    }
+
+    #[test]
+    fn collection_deduplicates_both_kinds_after_normalizing() {
+        let declarations = [
+            email("/to"),
+            TargetDeclaration {
+                pointer: "/urls".into(),
+                kind: TargetKind::WebHost,
+            },
+        ];
+        let args = json!({
+            "to": ["Name <A@BÜCHER.DE>", "a@xn--bcher-kva.de"],
+            "urls": ["https://BÜCHER.DE/", "https://xn--bcher-kva.de:8443/path"],
+        });
+        assert_eq!(
+            collect_targets(&declarations, &args).unwrap(),
+            vec![
+                Target {
+                    kind: TargetKind::Email,
+                    value: "a@xn--bcher-kva.de".into()
+                },
+                Target {
+                    kind: TargetKind::WebHost,
+                    value: "xn--bcher-kva.de".into()
+                },
+            ]
+        );
     }
 
     #[test]

@@ -41,6 +41,11 @@ rustix = { version = "1", features = ["process"], optional = true }
 cortexkit-store = { workspace = true }
 cortexkit-store-types = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-webpki-roots-no-provider"] }
+email_address = { version = "=0.2.10", default-features = false }
+idna = "=1.1.0"
+# Embedded Public Suffix List (ICANN and private): https://publicsuffix.org/list/
+# Snapshot shipped in the psl crate artifact dated 2026-12-09.
+psl = "=2.1.276"
 rustls = { workspace = true }
 zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 httpdate = { workspace = true }

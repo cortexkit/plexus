@@ -3571,14 +3571,15 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
 fn target_declaration_web_host_is_not_covered_by_the_email_allowlist() {
     let (_path, engine) = seed("web-host-target");
     let store = engine.store();
-    let value = "https://example.com";
-    store
-        .change_recipient("direct", "conn-1", None, value, true, true)
-        .unwrap();
+    for value in ["x@example.com", "example.com"] {
+        store
+            .change_recipient("direct", "conn-1", None, value, true, true)
+            .unwrap();
+    }
     let mut manifest = mock_manifest_value("S1");
     manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
     let request =
-        || AuthorizationRequest::new("direct", "conn-1", "write_item", json!({"team":value}));
+        |value| AuthorizationRequest::new("direct", "conn-1", "write_item", json!({"team":value}));
 
     manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/team","kind":"email"}]);
     store
@@ -3588,7 +3589,7 @@ fn target_declaration_web_host_is_not_covered_by_the_email_allowlist() {
         )
         .unwrap();
     engine
-        .authorize(request())
+        .authorize(request("X <X@EXAMPLE.COM>"))
         .expect("the legacy email allowlist covers a listed email target");
 
     manifest["actions_baseline"][0]["targets"][0]["kind"] = json!("web.host");
@@ -3599,9 +3600,45 @@ fn target_declaration_web_host_is_not_covered_by_the_email_allowlist() {
         )
         .unwrap();
     assert!(matches!(
-        engine.authorize(request()),
+        engine.authorize(request("https://example.com")),
         Err(Denial::ActionRequestCreated { .. })
     ));
+    assert!(engine.transport().requests().is_empty());
+}
+
+#[test]
+fn target_declaration_gate_refuses_unparseable_values_before_filing() {
+    let (_path, engine) = seed("invalid-target-values");
+    for (kind, invalid) in [
+        ("email", "not an address"),
+        ("web.host", "ftp://example.com"),
+    ] {
+        let mut manifest = mock_manifest_value("S1");
+        manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
+        manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/team","kind":kind}]);
+        engine
+            .store()
+            .upsert_manifest(
+                plexus_core::CATALOG_PRINCIPAL,
+                &ingest_value(manifest).unwrap(),
+            )
+            .unwrap();
+        let result = engine.authorize(AuthorizationRequest::new(
+            "direct",
+            "conn-1",
+            "write_item",
+            json!({"team":invalid}),
+        ));
+        assert!(
+            matches!(&result, Err(Denial::RecipientArgumentInvalid { pointer }) if pointer == "/team"),
+            "{kind}: {result:?}"
+        );
+    }
+    assert!(engine
+        .store()
+        .list_action_requests("direct")
+        .unwrap()
+        .is_empty());
     assert!(engine.transport().requests().is_empty());
 }
 

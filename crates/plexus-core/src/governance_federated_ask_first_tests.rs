@@ -168,7 +168,7 @@ fn recipient_gate_asks_per_call_despite_local_allowlist_and_standing_allow() {
             "direct",
             "connection",
             Some("local-agent"),
-            "o/r",
+            "x@example.com",
             true,
             true,
         )
@@ -178,13 +178,14 @@ fn recipient_gate_asks_per_call_despite_local_allowlist_and_standing_allow() {
             .store()
             .list_recipients("direct", "connection", Some("local-agent"))
             .unwrap(),
-        vec!["o/r"]
+        vec!["x@example.com"]
     );
     engine
         .store()
         .set_policy("direct", "connection", "*", "allow", None)
         .unwrap();
     let mut request = req(claim);
+    request.args = json!({"repo":"x@example.com"});
     request.attributed_agent_id = Some("local-agent".into());
     request.scope.as_mut().unwrap().agent_id = Some("local-agent".into());
     request.scope.as_mut().unwrap().delegates = true;

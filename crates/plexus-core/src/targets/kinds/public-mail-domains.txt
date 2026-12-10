@@ -1,0 +1,41 @@
+# Public mailbox domains, not domains a provider merely hosts for someone else.
+# Source: selected entries from https://simpleverifier.com/blog/free-email-providers-list
+# (2026-10-02), plus concrete GMX regional variants and other entries selected
+# by the Plexus maintainer. Initial list reviewed by PLEX (Plexus) on 2026-12-10.
+126.com
+163.com
+aol.com
+fastmail.com
+gmail.com
+gmx.at
+gmx.ch
+gmx.co.uk
+gmx.com
+gmx.de
+gmx.net
+googlemail.com
+hey.com
+hotmail.com
+icloud.com
+live.com
+mac.com
+mail.com
+mail.ru
+me.com
+msn.com
+naver.com
+outlook.com
+pm.me
+proton.me
+protonmail.com
+qq.com
+rocketmail.com
+t-online.de
+tuta.io
+tutanota.com
+web.de
+yahoo.com
+yandex.com
+yandex.ru
+ymail.com
+zoho.com
