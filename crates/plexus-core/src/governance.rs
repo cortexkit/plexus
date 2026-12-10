@@ -1035,7 +1035,7 @@ pub struct Reservation {
     pub federated_card_ref: Option<String>,
     pub(crate) federated_search_use: bool,
     pub(crate) federated_read_setting: Option<(String, String)>,
-    pub(crate) local_rule_check: Option<crate::storage::target_rules::LocalRuleCheck>,
+    pub(crate) target_rule_check: Option<crate::storage::target_rules::TargetRuleCheck>,
 }
 
 impl AuditRecord {
@@ -2142,6 +2142,22 @@ where
                             subject,
                         )
                     });
+            let targeted_call = reservation
+                .target_rule_check
+                .as_ref()
+                .and(reservation.federated_caller.as_ref())
+                .map(|caller| {
+                    federated_invoke::federated_invoke_call(
+                        caller,
+                        &reservation.principal,
+                        &reservation.connection_id,
+                        if reservation.risk == Risk::Read {
+                            "read"
+                        } else {
+                            "write"
+                        },
+                    )
+                });
             match self.store.claim_reservation(
                 &reservation_record(reservation),
                 &reservation.request_id,
@@ -2149,8 +2165,9 @@ where
                 reservation.federated_search_use,
                 read_setting_call
                     .as_ref()
-                    .map(|call| (call, &self.safety_settings)),
-                reservation.local_rule_check.as_ref(),
+                    .map(|call| (call, Some(&self.safety_settings)))
+                    .or_else(|| targeted_call.as_ref().map(|call| (call, None))),
+                reservation.target_rule_check.as_ref(),
             ) {
                 Ok(crate::storage::ReservationClaim::Claimed) => true,
                 Ok(crate::storage::ReservationClaim::Stale) => false,
@@ -2159,6 +2176,13 @@ where
                         reservation,
                         TARGET_DENIED_CODE,
                         "a standing rule forbids this target",
+                    );
+                }
+                Ok(crate::storage::ReservationClaim::FederatedDenied) => {
+                    return self.refuse_before_transmit(
+                        reservation,
+                        "consent_denied",
+                        "a standing denial forbids this paired call",
                     );
                 }
                 Err(error) => {

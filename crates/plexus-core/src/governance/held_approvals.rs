@@ -1,6 +1,6 @@
 //! Held approval execution, consent-card filing and waits, and consent resolution.
 
-use super::dispatch::LocalDecisionAudit;
+use super::dispatch::DecisionRuleAudit;
 use super::*;
 use crate::storage::target_rules::TargetRuleMatches;
 use crate::targets::Target;
@@ -175,8 +175,8 @@ where
         let rules =
             evaluated
                 .zip(request.rule_offer.as_ref())
-                .map(|((targets, winners), offer)| LocalDecisionAudit {
-                    holder: &offer.holder,
+                .map(|((targets, winners), offer)| DecisionRuleAudit {
+                    agent_id: offer.holder.agent_id(),
                     targets,
                     winners: Some(winners),
                     rule_id: winners.first_deny().map(|deny| deny.rule_id.as_str()),

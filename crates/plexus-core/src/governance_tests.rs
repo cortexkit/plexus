@@ -651,7 +651,7 @@ fn claim_pins_policy_identity_not_only_generation() {
                 &crate::storage::now_ms,
                 false,
                 None,
-                reservation.local_rule_check.as_ref(),
+                reservation.target_rule_check.as_ref(),
             )
             .unwrap(),
         crate::storage::ReservationClaim::Stale
@@ -698,7 +698,7 @@ fn claim_rechecks_module_and_agent_expiry() {
                     &crate::storage::now_ms,
                     false,
                     None,
-                    reservation.local_rule_check.as_ref()
+                    reservation.target_rule_check.as_ref()
                 )
                 .unwrap(),
             crate::storage::ReservationClaim::Stale,
@@ -2274,7 +2274,7 @@ fn reservation_argument_mismatch_aborts_before_dispatch() {
         federated_card_ref: None,
         federated_search_use: false,
         federated_read_setting: None,
-        local_rule_check: None,
+        target_rule_check: None,
     };
 
     let outcome = engine.revalidate_and_dispatch(&reservation);
@@ -2668,7 +2668,7 @@ fn reservation_audit_rows_record_the_app_handle_only_for_facade_calls() {
         federated_card_ref: None,
         federated_search_use: false,
         federated_read_setting: None,
-        local_rule_check: None,
+        target_rule_check: None,
     };
     let expected = |app_handle_id: Option<&str>| AuditRecord {
         principal: "owner".to_string(),

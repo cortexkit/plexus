@@ -1,5 +1,6 @@
 use super::*;
 use crate::federated_journal::{self, Deletion};
+use crate::governance::Denial;
 
 #[path = "federated_cards.rs"]
 pub(crate) mod cards;
@@ -212,16 +213,40 @@ impl PlexusStore {
         &self,
         call: &crate::federated::matcher::Call<'_>,
         input: &FederatedReservationInput<'_>,
-    ) -> Result<(Option<FederatedStandingRow>, Option<String>), StoreError> {
+    ) -> Result<FederatedInvokeReservation, StoreError> {
         let snapshot = serde_json::to_string(input.snapshot)
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         self.inner.with_conn_fenced(|conn| {
             let row = matching_row_on_conn(conn, call, input.now)?;
-            let Some(standing) = row.as_ref().filter(|row| {
+            if row
+                .as_ref()
+                .is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny)
+            {
+                return Ok(Ok((row, None)));
+            }
+            let standing = row.as_ref().filter(|row| {
                 row.effect == crate::federated::matcher::Effect::Allow && !input.ask_first
-            }) else {
-                return Ok((row, None));
-            };
+            });
+            if let Some(check) = input.target_rules {
+                let live = super::target_rules::match_target_rules_on_conn(
+                    conn,
+                    input.principal,
+                    input.connection_id,
+                    input.action,
+                    &check.holder,
+                    &check.targets,
+                )?;
+                if live.first_deny().is_some() {
+                    return Ok(Err(Denial::Policy(
+                        crate::governance::PolicyDenial::TargetDenied,
+                    )));
+                }
+                if !live.covers_call() {
+                    return Ok(Ok((row, None)));
+                }
+            } else if standing.is_none() {
+                return Ok(Ok((row, None)));
+            }
             let id = super::new_id("res");
             conn.execute(
                 "INSERT INTO reservations
@@ -239,10 +264,10 @@ impl PlexusStore {
                     input.schema_hash,
                     input.expires_at,
                     input.now,
-                    standing.id
+                    row.as_ref().map(|row| &row.id)
                 ],
             )?;
-            Ok((row, Some(id)))
+            Ok(Ok((row, Some(id))))
         })
     }
 
@@ -394,12 +419,16 @@ pub(crate) struct FederatedReservationInput<'a> {
     pub expires_at: i64,
     pub now: i64,
     pub ask_first: bool,
+    pub args: &'a serde_json::Value,
+    pub target_rules: Option<&'a super::target_rules::TargetRuleCheck>,
 }
 
 pub(crate) struct FederatedStandingRow {
     pub id: String,
     pub effect: crate::federated::matcher::Effect,
 }
+
+type FederatedInvokeReservation = Result<(Option<FederatedStandingRow>, Option<String>), Denial>;
 
 pub(crate) fn matching_row_on_conn(
     conn: &rusqlite::Connection,

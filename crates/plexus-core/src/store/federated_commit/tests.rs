@@ -59,6 +59,7 @@ fn card(store: &PlexusStore, caller: &FederatedCaller, id: &str) -> Record {
         schema_hash: Some("schema-v1".into()),
         state: State::Pending,
         standing_choices_offered: true,
+        rule_offer: None,
         card_ref: None,
     };
     store
@@ -117,6 +118,7 @@ fn commit(
             answer,
             now_ms,
             standing_choices_offered: true,
+            invoke_grant: None,
         },
     )
 }
@@ -430,6 +432,7 @@ fn unoffered_selectors_workers_runs_and_changed_bindings_cannot_mint() {
         answer: Answer::AllowAlways,
         now_ms: 1,
         standing_choices_offered: false,
+        invoke_grant: None,
     };
     assert_eq!(
         store

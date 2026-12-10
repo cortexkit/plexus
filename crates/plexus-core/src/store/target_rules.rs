@@ -12,7 +12,10 @@ use rusqlite::{params, Row, Transaction};
 
 #[path = "target_rules/offer.rs"]
 mod offer;
-pub(crate) use offer::{Declaration, RuleOffer, ALWAYS_ACTION, ALWAYS_EXACT, ALWAYS_SCOPE};
+pub(crate) use offer::{
+    Declaration, PairedRuleHolder, PairedRuleOffer, RuleOffer, ALWAYS_ACTION, ALWAYS_EXACT,
+    ALWAYS_SCOPE,
+};
 
 /// A standing rule's holder. `AnyLocal` covers calls from agents on this
 /// computer, not module-only calls or calls from a paired computer.
@@ -198,8 +201,8 @@ impl TargetRuleMatches {
 /// Facts from the approved argument snapshot, used to read live rules in the
 /// same transaction as the reservation claim.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalRuleCheck {
-    pub holder: LocalRuleHolder,
+pub(crate) struct TargetRuleCheck {
+    pub holder: RuleHolder,
     pub targets: Vec<Target>,
     pub requires_rule_allow: bool,
 }
@@ -283,7 +286,7 @@ impl PlexusStore {
     }
 }
 
-impl LocalRuleCheck {
+impl TargetRuleCheck {
     pub(super) fn evaluate(
         &self,
         conn: &Connection,
@@ -294,7 +297,7 @@ impl LocalRuleCheck {
             &reservation.principal,
             &reservation.connection_id,
             &reservation.action,
-            &self.holder.as_rule_holder(),
+            &self.holder,
             &self.targets,
         )
     }

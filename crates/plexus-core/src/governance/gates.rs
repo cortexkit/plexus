@@ -1,8 +1,8 @@
 //! Authorization gates for connection, catalog, grants, policy, resources and the decision plane.
 
-use super::dispatch::LocalDecisionAudit;
+use super::dispatch::DecisionRuleAudit;
 use super::*;
-use crate::storage::target_rules::{LocalRuleCheck, LocalRuleHolder, RuleOffer};
+use crate::storage::target_rules::{LocalRuleHolder, RuleOffer, TargetRuleCheck};
 
 impl AuthorizationRequest {
     pub(crate) fn local_rule_holder(&self) -> LocalRuleHolder {
@@ -391,6 +391,23 @@ where
             .transpose()
         {
             Ok(targets) => targets,
+            // A replacement declaration can name arguments absent from the
+            // filed call. The answer transaction must report the stale offer
+            // for a grant or record the decline without requiring those arguments.
+            Err(_)
+                if request
+                    .federated_answer
+                    .as_ref()
+                    .is_some_and(|(record, _)| {
+                        record.binds_invoke(&connection, &action, &args_hash)
+                            && record
+                                .rule_offer
+                                .as_ref()
+                                .is_some_and(|offer| offer.declaration_hash != declaration.hash())
+                    }) =>
+            {
+                None
+            }
             Err(pointer) => {
                 let denial = Denial::RecipientArgumentInvalid { pointer };
                 self.audit_denial(
@@ -442,8 +459,8 @@ where
                 request
                     .federated_caller
                     .is_none()
-                    .then_some(LocalDecisionAudit {
-                        holder: &holder,
+                    .then_some(DecisionRuleAudit {
+                        agent_id: holder.agent_id(),
                         targets: targets.as_deref().unwrap_or_default(),
                         winners: None,
                         rule_id: None,
@@ -455,13 +472,6 @@ where
         let severity = effective_severity(&action, &connection.app_key, &self.store)
             .map_err(|_| Denial::StoreFailure)?;
         if request.federated_caller.is_some() {
-            // Paired target consent is handled separately; targeted paired
-            // calls still ask even under an allow policy.
-            let policy_effect = if targets.is_some() {
-                "ask_first"
-            } else {
-                policy_effect
-            };
             let denial = if matches!(severity, Severity::S3 | Severity::S4)
                 || !matches!(action.risk.as_str(), "read" | "write")
             {
@@ -512,7 +522,8 @@ where
                 );
                 return Err(denial);
             }
-            if request.federated_search.is_some() && policy_effect != "allow" {
+            if request.federated_search.is_some() && (policy_effect != "allow" || targets.is_some())
+            {
                 return Err(Denial::Policy(PolicyDenial::AskFirst));
             }
             if preflight {
@@ -527,6 +538,8 @@ where
                     policy_effect,
                     severity,
                     args_hash,
+                    &declaration,
+                    targets.as_deref().unwrap_or_default(),
                 )
                 .map(Some);
         }
@@ -669,8 +682,8 @@ where
         )?;
         let covered = winners.covers_call();
         let uncovered_target = !targets.is_empty() && !covered;
-        let rule_audit = LocalDecisionAudit {
-            holder: &holder,
+        let rule_audit = DecisionRuleAudit {
+            agent_id: holder.agent_id(),
             targets: &targets,
             winners: Some(&winners),
             rule_id: None,
@@ -694,7 +707,7 @@ where
             let denial = Denial::Policy(PolicyDenial::TargetDenied);
             audit_refusal(
                 &denial,
-                LocalDecisionAudit {
+                DecisionRuleAudit {
                     rule_id: Some(&deny.rule_id),
                     ..rule_audit
                 },
@@ -897,7 +910,7 @@ where
             };
             audit_refusal(
                 &denial,
-                LocalDecisionAudit {
+                DecisionRuleAudit {
                     held_request_id: Some(&request_id),
                     ..rule_audit
                 },
@@ -1029,7 +1042,7 @@ where
                 "credential_resolved"
             },
             Some(credential_fingerprint.clone()),
-            Some(LocalDecisionAudit {
+            Some(DecisionRuleAudit {
                 rule_id: if !approved && covered {
                     winners.first_allow().map(|winner| winner.rule_id.as_str())
                 } else {
@@ -1078,8 +1091,8 @@ where
             on_behalf_of_agent: request.on_behalf_of_agent,
             agent_grant: agent_grant_pin,
             approval_scope,
-            local_rule_check: Some(LocalRuleCheck {
-                holder,
+            target_rule_check: Some(TargetRuleCheck {
+                holder: holder.as_rule_holder(),
                 targets,
                 requires_rule_allow: !approved && covered,
             }),

@@ -175,7 +175,7 @@ fn local_request_body(
 
 #[path = "consent_card/local_options.rs"]
 mod local_options;
-pub(crate) use local_options::local_request_wire_bound;
+pub(crate) use local_options::{local_request_wire_bound, standing_rule_options};
 
 /// Requester members shared by local and federated cards. Their prompt and
 /// choices differ, but expiry, call previews and presentation rules do not.

@@ -41,17 +41,32 @@ pub(super) fn offered_request_body(
                 .map(String::as_str),
         )
         .expect("a card's agent is local");
-    // Leave room for both the action phrase and destination in the label.
-    let holder = shorten_label(&holder, 64);
     let fallback = use_connection(parked.service_label, parked.action_label);
+    let mut options = vec![option(OPTION_APPROVE, "Allow once")];
+    options.extend(standing_rule_options(offer, &holder, &fallback));
+    options.push(option(OPTION_DENY, "Don't allow"));
+    local_request_body(
+        parked,
+        json!(options),
+        offer.words.is_none().then_some(fallback),
+    )
+}
+
+pub(crate) fn standing_rule_options<H>(
+    offer: &RuleOffer<H>,
+    holder: &str,
+    fallback: &str,
+) -> Vec<Value> {
+    // Leave room for both the action phrase and destination in the label.
+    let holder = bounded_label(holder, 64).unwrap_or_else(|| "a paired computer".into());
     let verb = offer
         .words
         .as_ref()
         .and_then(|words| bounded_label(&words.to, 60))
-        .unwrap_or_else(|| shorten_label(&fallback, 60));
+        .unwrap_or_else(|| shorten_label(fallback, 60));
     let prefix = format!("Always allow {holder} to {verb} ");
     let room = LABEL_CHARS - prefix.chars().count();
-    let mut options = vec![option(OPTION_APPROVE, "Allow once")];
+    let mut options = Vec::new();
     for choice in [ALWAYS_EXACT, ALWAYS_SCOPE, ALWAYS_ACTION] {
         let Some(rules) = offer.choices.get(choice) else {
             continue;
@@ -76,12 +91,7 @@ pub(super) fn offered_request_body(
         };
         options.push(option(choice, &shorten_label(&label, LABEL_CHARS)));
     }
-    options.push(option(OPTION_DENY, "Don't allow"));
-    local_request_body(
-        parked,
-        json!(options),
-        offer.words.is_none().then_some(fallback),
-    )
+    options
 }
 
 pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &RuleOffer) -> usize {

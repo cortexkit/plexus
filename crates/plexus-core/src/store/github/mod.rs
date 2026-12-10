@@ -3035,7 +3035,7 @@ mod facade_seam_tests {
             federated_card_ref: None,
             federated_search_use: false,
             federated_read_setting: None,
-            local_rule_check: None,
+            target_rule_check: None,
         };
         assert!(!seams.pre_transmit(&reservation));
         reservation.risk = Risk::Read;

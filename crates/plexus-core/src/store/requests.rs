@@ -2,7 +2,7 @@
 
 use super::target_rules::{
     add_target_rule_on_conn, match_target_rules_on_conn, AddRuleOutcome, Declaration,
-    LocalRuleCheck, NewTargetRule, RuleEffect, RuleOffer, RuleOrigin, TargetRuleMatches,
+    NewTargetRule, RuleEffect, RuleOffer, RuleOrigin, TargetRuleCheck, TargetRuleMatches,
 };
 use super::*;
 use crate::consent_card::OPTION_DENY;
@@ -279,6 +279,7 @@ const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, acti
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReservationClaim {
+    FederatedDenied,
     Claimed,
     Stale,
     TargetDenied,
@@ -317,23 +318,12 @@ fn live_request_declaration_on_conn(
     conn: &Connection,
     request: &ActionRequestRecord,
 ) -> rusqlite::Result<(String, Declaration)> {
-    let (schema, doc): (String, String) = conn.query_row(
-        "SELECT a.schema_hash, m.manifest_json FROM catalog_actions a
-         JOIN connections c ON c.principal=a.principal AND c.connection_id=a.connection_id
-         JOIN app_manifests m ON m.principal=?4 AND m.key=c.app_key
-         WHERE a.principal=?1 AND a.connection_id=?2 AND a.name=?3",
-        (
-            &request.principal,
-            &request.connection_id,
-            &request.action,
-            CATALOG_PRINCIPAL,
-        ),
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let manifest = parse_json_column::<crate::manifest::AppManifest>(&doc)?;
-    let declaration = super::recipients_store::declaration_in(&manifest, &request.action)
-        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-    Ok((schema, declaration))
+    super::recipients_store::live_declaration_on_conn(
+        conn,
+        &request.principal,
+        &request.connection_id,
+        &request.action,
+    )
 }
 
 fn consent_request_context_matches_on_conn(
@@ -1257,14 +1247,15 @@ impl PlexusStore {
         attempt_request_id: &str,
         now_ms: &dyn Fn() -> i64,
         consumed_search_use: bool,
-        read_setting: Option<(
+        federated: Option<(
             &crate::federated::matcher::Call<'_>,
-            &crate::safety_settings::SafetySettings,
+            Option<&crate::safety_settings::SafetySettings>,
         )>,
-        local_rules: Option<&LocalRuleCheck>,
+        target_rules: Option<&TargetRuleCheck>,
     ) -> Result<ReservationClaim, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             let claim_now = now_ms();
+            let read_setting = federated.and_then(|(call, settings)| settings.map(|settings| (call, settings)));
             let read_setting_valid = match read_setting {
                 Some((call, settings)) => settings.choices().allow_remote_reads
                     && self.federated_read_setting_on_conn(conn, call, claim_now)?,
@@ -1312,6 +1303,7 @@ impl PlexusStore {
                                       AND c.args_digest=reservations.approved_args_hash
                                       AND c.schema_hash=reservations.schema_hash)
                                   THEN 0 ELSE -1 END ELSE -1 END
+                             WHEN ?8 AND grant_id IS NULL AND agent_grant_id IS NULL THEN 0
                              ELSE COALESCE((SELECT generation FROM call_grants
                               WHERE principal = ?1 AND connection_id = ?2
                                 AND (expires_at IS NULL OR expires_at > ?5)
@@ -1333,6 +1325,7 @@ impl PlexusStore {
                         claim_now,
                         consumed_search_use,
                         read_setting_valid,
+                        federated.is_some() && target_rules.is_some(),
                     ),
                     |row| {
                         Ok((
@@ -1369,11 +1362,20 @@ impl PlexusStore {
             // A rule mutation invalidates reservations, but an invalidated live
             // reservation must still recognize a deny and retire its approval.
             let mut covered = true;
-            if let Some(check) = local_rules.filter(|_| {
+            if let Some(check) = target_rules.filter(|_| {
                 matches!(status.as_str(), "reserved" | "invalidated")
                     && expires_at > claim_now
                     && !policy.as_ref().is_some_and(|row| row.effect == "block")
             }) {
+                if let Some((call, None)) = federated {
+                    if super::federated_store::matching_row_on_conn(conn, call, claim_now)?
+                        .is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny)
+                    {
+                        conn.execute("UPDATE reservations SET status='invalidated' WHERE principal=?1 AND reservation_id=?2 AND status='reserved'",
+                            (&reservation.principal, &reservation.reservation_id))?;
+                        return Ok(ReservationClaim::FederatedDenied);
+                    }
+                }
                 let matches = check.evaluate(conn, reservation)?;
                 if matches.first_deny().is_some() {
                     if let Some(id) = approval_request_id.as_deref() {

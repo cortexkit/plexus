@@ -1,5 +1,6 @@
-use super::{LocalRuleHolder, RuleTarget};
+use super::{LocalRuleHolder, RuleHolder, RuleTarget};
 use crate::consent_card::{OPTION_APPROVE, OPTION_DENY};
+use crate::federated::card::CallerIdentity;
 use crate::manifest::{ActionWords, TargetDeclaration};
 use crate::targets::{Target, TargetScope};
 use serde::{Deserialize, Serialize};
@@ -29,17 +30,17 @@ impl Declaration {
 /// Choices and exact rule payloads fixed at filing time. Empty payloads are
 /// meaningful: a once approval and a decline must also have been offered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RuleOffer {
-    pub holder: LocalRuleHolder,
+pub(crate) struct RuleOffer<H = LocalRuleHolder> {
+    pub holder: H,
     pub declaration_hash: String,
     pub complete_preview: bool,
     pub words: Option<ActionWords>,
-    pub choices: BTreeMap<String, Vec<OfferedRule>>,
+    pub choices: BTreeMap<String, Vec<OfferedRule<H>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct OfferedRule {
-    pub holder: LocalRuleHolder,
+pub(crate) struct OfferedRule<H = LocalRuleHolder> {
+    pub holder: H,
     pub owner: String,
     pub connection: String,
     pub action: String,
@@ -47,19 +48,38 @@ pub(crate) struct OfferedRule {
     pub target: RuleTarget,
 }
 
+pub(crate) type PairedRuleOffer = RuleOffer<PairedRuleHolder>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PairedRuleHolder {
+    pub caller: CallerIdentity,
+    pub selector: String,
+}
+
+impl PairedRuleHolder {
+    pub(crate) fn new(caller: CallerIdentity) -> Self {
+        let selector = if caller.claim_kind.is_empty() {
+            "claimless"
+        } else {
+            "exact_claim"
+        };
+        Self {
+            caller,
+            selector: selector.into(),
+        }
+    }
+
+    pub(crate) fn as_rule_holder(&self) -> RuleHolder {
+        RuleHolder::Paired {
+            caller: self.caller.clone(),
+            selector: self.selector.clone(),
+        }
+    }
+}
+
 impl RuleOffer {
     pub(crate) fn once(holder: LocalRuleHolder, declaration: &Declaration) -> Self {
-        Self {
-            holder,
-            declaration_hash: declaration.hash(),
-            complete_preview: declaration.targets.is_some(),
-            words: declaration.words.clone(),
-            choices: [
-                (OPTION_APPROVE.into(), vec![]),
-                (OPTION_DENY.into(), vec![]),
-            ]
-            .into(),
-        }
+        Self::new(holder, declaration, [OPTION_APPROVE, OPTION_DENY])
     }
 
     pub(crate) fn local_card<'a>(
@@ -72,18 +92,56 @@ impl RuleOffer {
         if self.holder.agent_id().is_none() {
             return self;
         }
-        let rule = |target| OfferedRule {
+        if self.complete_preview {
+            self.add_target_choices(owner, connection, action, uncovered);
+        } else {
+            let rule = self.rule(owner, connection, action, RuleTarget::Action);
+            self.choices.insert(ALWAYS_ACTION.into(), vec![rule]);
+        }
+        self
+    }
+}
+
+impl<H: Clone + PartialEq> RuleOffer<H> {
+    pub(crate) fn new(
+        holder: H,
+        declaration: &Declaration,
+        choices: impl IntoIterator<Item = &'static str>,
+    ) -> Self {
+        Self {
+            holder,
+            declaration_hash: declaration.hash(),
+            complete_preview: declaration.targets.is_some(),
+            words: declaration.words.clone(),
+            choices: choices.into_iter().map(|id| (id.into(), vec![])).collect(),
+        }
+    }
+
+    fn rule(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        target: RuleTarget,
+    ) -> OfferedRule<H> {
+        OfferedRule {
             holder: self.holder.clone(),
-            owner: owner.to_owned(),
-            connection: connection.to_owned(),
-            action: action.to_owned(),
+            owner: owner.into(),
+            connection: connection.into(),
+            action: action.into(),
             target,
-        };
+        }
+    }
+
+    pub(crate) fn add_target_choices<'a>(
+        &mut self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        uncovered: impl Iterator<Item = &'a Target>,
+    ) {
         let mut uncovered = uncovered.collect::<BTreeSet<_>>().into_iter();
-        if !self.complete_preview {
-            self.choices
-                .insert(ALWAYS_ACTION.into(), vec![rule(RuleTarget::Action)]);
-        } else if let Some(first) = uncovered.next() {
+        if let Some(first) = uncovered.next() {
             let mut domain = first.kind.domain_scope(&first.value);
             let exact = std::iter::once(first)
                 .chain(uncovered)
@@ -93,26 +151,35 @@ impl RuleOffer {
                     {
                         domain = None;
                     }
-                    rule(RuleTarget::Target {
-                        kind: target.kind,
-                        scope: TargetScope::Exact,
-                        value: target.value.clone(),
-                    })
+                    self.rule(
+                        owner,
+                        connection,
+                        action,
+                        RuleTarget::Target {
+                            kind: target.kind,
+                            scope: TargetScope::Exact,
+                            value: target.value.clone(),
+                        },
+                    )
                 })
                 .collect();
             self.choices.insert(ALWAYS_EXACT.into(), exact);
             if let Some(domain) = domain {
                 self.choices.insert(
                     ALWAYS_SCOPE.into(),
-                    vec![rule(RuleTarget::Target {
-                        kind: first.kind,
-                        scope: TargetScope::Domain,
-                        value: domain.to_owned(),
-                    })],
+                    vec![self.rule(
+                        owner,
+                        connection,
+                        action,
+                        RuleTarget::Target {
+                            kind: first.kind,
+                            scope: TargetScope::Domain,
+                            value: domain.to_owned(),
+                        },
+                    )],
                 );
             }
         }
-        self
     }
 
     pub(crate) fn same_context(&self, other: &Self) -> bool {

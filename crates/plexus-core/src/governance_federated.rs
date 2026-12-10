@@ -1,11 +1,24 @@
+use super::dispatch::DecisionRuleAudit;
 use super::*;
+use crate::federated::card::{CallBinding, Scope};
 use crate::federated::matcher::{Call, Effect};
 use crate::storage::federated_store::FederatedReservationInput;
+use crate::storage::target_rules::{Declaration, PairedRuleHolder, TargetRuleCheck};
+use crate::targets::Target;
 
 pub(super) fn federated_read_call<'a>(
     caller: &'a crate::federated::FederatedCaller,
     owner_principal: &'a str,
     subject: &'a str,
+) -> Call<'a> {
+    federated_invoke_call(caller, owner_principal, subject, "read")
+}
+
+pub(super) fn federated_invoke_call<'a>(
+    caller: &'a crate::federated::FederatedCaller,
+    owner_principal: &'a str,
+    subject: &'a str,
+    scope: &'a str,
 ) -> Call<'a> {
     Call {
         peer_fingerprint: &caller.attributes.peer_fingerprint,
@@ -14,7 +27,7 @@ pub(super) fn federated_read_call<'a>(
         claim: caller.attributes.remote_claim.as_ref(),
         owner_principal,
         subject,
-        scope: "read",
+        scope,
     }
 }
 
@@ -138,6 +151,7 @@ where
                         answer,
                         standing_choices_offered: record.standing_choices_offered,
                         now_ms: self.now_ms(),
+                        invoke_grant: None,
                     },
                 )
                 .map_err(|failure| failure.denial)?
@@ -201,10 +215,16 @@ where
         policy_effect: &str,
         severity: Severity,
         args_hash: String,
+        declaration: &Declaration,
+        targets: &[Target],
     ) -> Result<Reservation, Denial> {
         request.federated_row_id = None;
         request.federated_card_ref = None;
+        let mut matches = None;
         let result = (|| {
+            if policy_effect == "block" {
+                return Err(Denial::Policy(PolicyDenial::Blocked));
+            }
             let caller = request
                 .federated_caller
                 .clone()
@@ -240,15 +260,22 @@ where
                     .map_or_else(|| request.action.clone(), |binding| binding.action.clone()),
             };
             let mut card_use = request.federated_answer.take();
+            if let Some((record, _)) = &card_use {
+                if !record.binds_invoke(&connection, &action, &args_hash) {
+                    return self.authorize(request.clone());
+                }
+                request.federated_card_ref = record.card_ref.clone();
+            }
             let mut read_setting = false;
+            let mut rule_check = None;
             if let Some(used) = &request.federated_search_use {
                 if request.federated_search.as_ref() != Some(&used.binding) {
                     return Err(unavailable());
                 }
                 self.federated_live(&caller)?;
                 request.federated_card_ref = Some(used.card_ref.clone());
-            } else if card_use.is_none() {
-                // Rows decide new arrivals before even a pending-card lookup.
+            } else {
+                // Standing row denials decide before target rules or card answers.
                 let row = self
                     .store
                     .matching_federated_row(&call, self.now_ms())
@@ -264,37 +291,105 @@ where
                     if row.effect == Effect::Deny {
                         return Err(Denial::FederatedConsentDenied);
                     }
-                } else if action.risk == "read"
+                } else if targets.is_empty()
+                    && card_use.is_none()
+                    && action.risk == "read"
                     && policy_effect == "allow"
                     && self.remote_read_setting_enabled(&caller)
                 {
                     self.check_remote_read_setting(&caller, &call)?;
                     read_setting = true;
                 }
-                if !read_setting
-                    && (request.federated_row_id.is_none() || policy_effect == "ask_first")
-                {
+                let holder = PairedRuleHolder::new((&caller).into());
+                if !targets.is_empty() {
+                    let live = self.store.match_target_rules(
+                        &connection.principal,
+                        &connection.connection_id,
+                        &action.name,
+                        &holder.as_rule_holder(),
+                        targets,
+                    )?;
+                    let denied = live.first_deny().is_some();
+                    matches = Some(live);
+                    if denied {
+                        let declaration_hash = card_use
+                            .as_ref()
+                            .and_then(|(record, _)| record.rule_offer.as_ref())
+                            .map_or_else(
+                                || declaration.hash(),
+                                |offer| offer.declaration_hash.clone(),
+                            );
+                        let scope = if action.risk == "read" {
+                            Scope::Read
+                        } else {
+                            Scope::Write
+                        };
+                        self.store
+                            .retire_denied_federated_card(
+                                &CallBinding {
+                                    caller: holder.caller,
+                                    owner_principal: connection.principal.clone(),
+                                    subject: connection.connection_id.clone(),
+                                    action: action.name.clone(),
+                                    args_digest: args_hash.clone(),
+                                },
+                                scope,
+                                &action.schema_hash,
+                                &declaration_hash,
+                            )
+                            .map_err(|_| Denial::StoreFailure)?;
+                        return Err(Denial::Policy(PolicyDenial::TargetDenied));
+                    }
+                    rule_check = Some(TargetRuleCheck {
+                        holder: holder.as_rule_holder(),
+                        targets: targets.to_vec(),
+                        requires_rule_allow: card_use.is_none(),
+                    });
+                }
+                let covered = matches
+                    .as_ref()
+                    .is_some_and(|matches| matches.covers_call());
+                let needs_card = if targets.is_empty() {
+                    !read_setting
+                        && (request.federated_row_id.is_none() || policy_effect == "ask_first")
+                } else {
+                    !covered
+                };
+                if card_use.is_none() && needs_card {
                     if request.federated_search.is_some() {
                         return Err(unavailable());
                     }
-                    let answer = self.collect_federated_invoke(&request, &connection, &action)?;
+                    let uncovered = matches.iter().flat_map(|live| live.uncovered(targets));
+                    let answer = self.collect_federated_invoke(
+                        &request,
+                        &connection,
+                        &action,
+                        declaration,
+                        uncovered,
+                    )?;
                     request.federated_answer = Some(answer);
                     // A held answer must pass fresh catalog, policy and connection
                     // gates before it can create a standing row or authorize execution.
                     return self.authorize(request.clone());
                 }
-            } else if let Some((record, _)) = &card_use {
-                if record.binding.args_digest != args_hash
-                    || record.binding.action != action.name
-                    || record.schema_hash.as_deref() != Some(&action.schema_hash)
-                    || record.scope.as_str() != action.risk
-                {
-                    return self.authorize(request.clone());
+                if card_use.is_none() && covered && request.federated_row_id.is_none() {
+                    self.federated_live(&caller)?;
                 }
             }
+            let mut snapshot = SnapshotGenerations {
+                connection: connection.generation,
+                catalog_action: action.generation,
+                // Paired authority is pinned separately from local call grants.
+                grant: 0,
+                policy: policy.as_ref().map_or(0, |row| row.generation),
+                policy_id: policy.as_ref().map(|row| row.policy_id.clone()),
+            };
             if let Some((record, answer)) = card_use.as_mut() {
-                use crate::storage::federated_store::commit::{CommitInput, CommitOutcome};
-                if answer.standing_effect().is_some() {
+                use crate::storage::federated_store::commit::{
+                    CommitInput, CommitOutcome, InvokeGrant,
+                };
+                let mut needs_live = true;
+                if answer.standing_effect().is_some() || answer.target_choice().is_some() {
                     match self
                         .store
                         .commit_federated_standing_answer(
@@ -305,6 +400,11 @@ where
                                 answer: *answer,
                                 standing_choices_offered: record.standing_choices_offered,
                                 now_ms: self.now_ms(),
+                                invoke_grant: record.rule_offer.as_ref().map(|offer| InvokeGrant {
+                                    offer,
+                                    args: &request.args,
+                                    snapshot: &snapshot,
+                                }),
                             },
                         )
                         .map_err(|failure| {
@@ -318,36 +418,33 @@ where
                         CommitOutcome::Committed { .. } => {
                             record.state = crate::federated::card::State::Committed
                         }
+                        CommitOutcome::TargetCommitted {
+                            connection_generation,
+                        } => {
+                            record.state = crate::federated::card::State::Committed;
+                            snapshot.connection = connection_generation;
+                            // The target commit already checked pairing liveness and
+                            // dispatch checks it again immediately before claim.
+                            needs_live = false;
+                        }
                         CommitOutcome::Reask => return self.authorize(request.clone()),
                         CommitOutcome::PerCall(_) => return Err(unavailable()),
                     }
                 }
-                self.federated_live(&caller)?;
-                request.federated_card_ref = record.card_ref.clone();
+                if needs_live {
+                    self.federated_live(&caller)?;
+                }
             }
-            let credential_fingerprint = if card_use.as_ref().is_none_or(|(_, answer)| {
-                matches!(
-                    answer,
-                    crate::storage::federated_store::commit::Answer::AllowOnce
-                        | crate::storage::federated_store::commit::Answer::AllowAlways
-                )
-            }) {
-                let (fingerprint, credential) = self.resolve_credential(&request, &connection)?;
-                drop(credential);
-                fingerprint
-            } else {
-                String::new()
-            };
+            let credential_fingerprint =
+                if card_use.as_ref().is_none_or(|(_, answer)| answer.grants()) {
+                    let (fingerprint, credential) =
+                        self.resolve_credential(&request, &connection)?;
+                    drop(credential);
+                    fingerprint
+                } else {
+                    String::new()
+                };
             let now = self.now_ms();
-            let snapshot = SnapshotGenerations {
-                connection: connection.generation,
-                catalog_action: action.generation,
-                // There is no local grant. The dispatch claim instead pins the
-                // stored federated row and uses zero only while it still exists.
-                grant: 0,
-                policy: policy.as_ref().map_or(0, |row| row.generation),
-                policy_id: policy.as_ref().map(|row| row.policy_id.clone()),
-            };
             let expires_at_ms = now.saturating_add(RESERVATION_TTL_MS);
             let input = FederatedReservationInput {
                 principal: &connection.principal,
@@ -359,6 +456,8 @@ where
                 expires_at: expires_at_ms,
                 now,
                 ask_first: policy_effect == "ask_first",
+                args: &request.args,
+                target_rules: rule_check.as_ref(),
             };
             let (row, reservation_id) = if read_setting {
                 let id = self
@@ -382,14 +481,14 @@ where
             } else {
                 self.store
                     .reserve_federated_invoke(&call, &input)
-                    .map_err(|_| Denial::StoreFailure)?
+                    .map_err(|_| Denial::StoreFailure)??
             };
             request.federated_row_id = row.as_ref().map(|row| row.id.clone());
             if row.as_ref().is_some_and(|row| row.effect == Effect::Deny) {
                 return Err(Denial::FederatedConsentDenied);
             }
             let reservation_id = reservation_id.ok_or_else(unavailable)?;
-            self.audit_authorization_decision(
+            self.audit_decision_with_rules(
                 &request,
                 &args_hash,
                 Some(&connection),
@@ -403,6 +502,17 @@ where
                     "credential_resolved"
                 },
                 Some(credential_fingerprint.clone()),
+                matches.as_ref().map(|live| DecisionRuleAudit {
+                    agent_id: None,
+                    targets,
+                    winners: Some(live),
+                    rule_id: card_use
+                        .is_none()
+                        .then(|| live.first_allow())
+                        .flatten()
+                        .map(|rule| rule.rule_id.as_str()),
+                    held_request_id: None,
+                }),
             );
             Ok(Reservation {
                 reservation_id,
@@ -437,7 +547,7 @@ where
                 on_behalf_of_agent: None,
                 agent_grant: None,
                 approval_scope: None,
-                local_rule_check: None,
+                target_rule_check: rule_check,
                 federated_caller: request.federated_caller.clone(),
                 federated_row_id: request.federated_row_id.clone(),
                 federated_card_ref: request.federated_card_ref.clone(),
@@ -447,13 +557,23 @@ where
             })
         })();
         if let Err(denial) = &result {
-            self.audit_denial(
+            self.audit_decision_with_rules(
                 &request,
                 &args_hash,
                 Some(&connection),
                 Some(&action),
                 None,
-                denial,
+                gate_for_denial(denial),
+                "deny",
+                denial.reason_code(),
+                None,
+                matches.as_ref().map(|live| DecisionRuleAudit {
+                    agent_id: None,
+                    targets,
+                    winners: Some(live),
+                    rule_id: live.first_deny().map(|rule| rule.rule_id.as_str()),
+                    held_request_id: None,
+                }),
             );
         }
         result
@@ -472,6 +592,7 @@ where
                 caller,
                 reservation.federated_row_id.as_deref(),
                 reservation.federated_card_ref.as_deref(),
+                Default::default(),
             )
         } else {
             self.store.append_audit_relayed(

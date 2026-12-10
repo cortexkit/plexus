@@ -8,7 +8,9 @@ use super::FederatedCaller;
 use crate::consent_card::{request_body, service_label, ParkedApproval};
 use crate::jcs::{self, JcsError};
 use crate::scope::CallScope;
+use crate::storage::target_rules::{Declaration, PairedRuleHolder, PairedRuleOffer};
 use crate::storage::{CatalogAction, ConnectionRecord, PlexusStore};
+use crate::targets::Target;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,6 +106,32 @@ pub struct Record {
     pub card_ref: Option<String>,
     /// Persist the original choice set; later row changes cannot widen it.
     pub standing_choices_offered: bool,
+    pub(crate) rule_offer: Option<crate::storage::target_rules::PairedRuleOffer>,
+}
+
+impl Record {
+    pub(crate) fn binds_invoke(
+        &self,
+        connection: &ConnectionRecord,
+        action: &CatalogAction,
+        args_hash: &str,
+    ) -> bool {
+        self.binding.owner_principal == connection.principal
+            && self.binding.subject == connection.connection_id
+            && self.binding.action == action.name
+            && self.binding.args_digest == args_hash
+            && self.schema_hash.as_deref() == Some(action.schema_hash.as_str())
+            && self.scope.as_str() == action.risk
+    }
+
+    pub(crate) fn offered_target_choice(&self, choice: &str) -> bool {
+        self.standing_choices_offered
+            && self
+                .rule_offer
+                .as_ref()
+                .and_then(|offer| offer.choices.get(choice))
+                .is_some_and(|rules| !rules.is_empty())
+    }
 }
 
 /// Context from the admitted route, not from tool arguments. A standing allow
@@ -141,6 +169,31 @@ pub struct PreparedCard {
 }
 
 impl PreparedCard {
+    pub(crate) fn with_invoke_offer<'a>(
+        mut self,
+        declaration: &Declaration,
+        uncovered: impl Iterator<Item = &'a Target>,
+    ) -> Self {
+        let binding = &self.record.binding;
+        let mut offer = PairedRuleOffer::new(
+            PairedRuleHolder::new(binding.caller.clone()),
+            declaration,
+            ["allow_once", "deny_once"],
+        );
+        if self.record.standing_choices_offered {
+            offer.choices.insert("allow_always".into(), vec![]);
+            offer.choices.insert("deny_always".into(), vec![]);
+            offer.add_target_choices(
+                &binding.owner_principal,
+                &binding.subject,
+                &binding.action,
+                uncovered,
+            );
+        }
+        self.record.rule_offer = Some(offer);
+        self
+    }
+
     /// Construct an unfiled pending record and its body. This makes no store
     /// change, liveness query or requester call, including for flow/run claims.
     pub fn invoke(
@@ -235,20 +288,7 @@ impl PreparedCard {
             card_ref: None,
             standing_choices_offered: !context.per_call_only
                 && matches!(claim.claim_kind, "" | "agent" | "flow"),
-        };
-        let standing = !context.per_call_only && matches!(claim.claim_kind, "" | "agent" | "flow");
-        let options = if standing {
-            json!([
-                {"id":"allow_once","label":"Allow this time","effect":"grant"},
-                {"id":"allow_always","label":"Always allow","effect":"grant"},
-                {"id":"deny_once","label":"Don't allow","effect":"decline"},
-                {"id":"deny_always","label":"Don't allow, and don't ask again","effect":"decline"}
-            ])
-        } else {
-            json!([
-                {"id":"allow_once","label":"Allow this time","effect":"grant"},
-                {"id":"deny_once","label":"Don't allow","effect":"decline"}
-            ])
+            rule_offer: None,
         };
         let body = request_body(
             &ParkedApproval {
@@ -263,10 +303,26 @@ impl PreparedCard {
                 expires_in_ms: context.expires_in_ms,
             },
             input.prompt,
-            options,
+            Value::Array(choice_options(record.standing_choices_offered)),
             "deny_once",
         );
         Ok(Self { record, body })
+    }
+}
+
+pub(crate) fn choice_options(standing: bool) -> Vec<Value> {
+    if standing {
+        vec![
+            json!({"id":"allow_once","label":"Allow this time","effect":"grant"}),
+            json!({"id":"allow_always","label":"Always allow","effect":"grant"}),
+            json!({"id":"deny_once","label":"Don't allow","effect":"decline"}),
+            json!({"id":"deny_always","label":"Don't allow, and don't ask again","effect":"decline"}),
+        ]
+    } else {
+        vec![
+            json!({"id":"allow_once","label":"Allow this time","effect":"grant"}),
+            json!({"id":"deny_once","label":"Don't allow","effect":"decline"}),
+        ]
     }
 }
 

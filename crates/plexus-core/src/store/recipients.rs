@@ -38,6 +38,26 @@ pub(super) fn declaration_in(
     })
 }
 
+pub(super) fn live_declaration_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+) -> rusqlite::Result<(String, Declaration)> {
+    let (schema, doc): (String, String) = conn.query_row(
+        "SELECT a.schema_hash, m.manifest_json FROM catalog_actions a
+         JOIN connections c ON c.principal=a.principal AND c.connection_id=a.connection_id
+         JOIN app_manifests m ON m.principal=?4 AND m.key=c.app_key
+         WHERE a.principal=?1 AND a.connection_id=?2 AND a.name=?3",
+        (owner, connection, action, CATALOG_PRINCIPAL),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let manifest = parse_json_column::<crate::manifest::AppManifest>(&doc)?;
+    let declaration =
+        declaration_in(&manifest, action).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    Ok((schema, declaration))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

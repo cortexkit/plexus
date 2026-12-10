@@ -487,6 +487,7 @@ fn listed_mint_card_and_time_survive_absorbing_another_standing_answer() {
         state: State::Pending,
         card_ref: None,
         standing_choices_offered: true,
+        rule_offer: None,
     };
     store
         .inner
@@ -507,6 +508,7 @@ fn listed_mint_card_and_time_survive_absorbing_another_standing_answer() {
                     record: &record,
                     answer: Answer::AllowAlways,
                     standing_choices_offered: true,
+                    invoke_grant: None,
                     now_ms: 2_000_000
                 }
             )

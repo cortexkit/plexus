@@ -1,6 +1,8 @@
 use super::*;
-use crate::federated::card::{Context, PreparedCard, Record};
+use crate::federated::card::{choice_options, Context, PreparedCard, Record};
 use crate::storage::federated_store::commit::Answer;
+use crate::storage::target_rules::{Declaration, ALWAYS_EXACT, ALWAYS_SCOPE};
+use crate::targets::Target;
 use serde_json::json;
 
 impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T> {
@@ -8,33 +10,19 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         &self,
         caller: &crate::federated::FederatedCaller,
     ) -> Result<(), Denial> {
-        let base = format!(
-            "fed-base:{}:{}",
-            caller.attributes.peer_fingerprint, caller.attributes.pairing_id
-        );
-        let description = self
-            .scope_reader
-            .as_ref()
-            .ok_or(Denial::FederatedLivenessUnavailable)?
-            .describe("reserved:callosum", &base)
-            .map_err(|_| Denial::FederatedLivenessUnavailable)?;
-        match description.status {
-            crate::scope::ScopeStatus::Live => Ok(()),
-            crate::scope::ScopeStatus::Ended => Err(Denial::FederatedPairingEnded),
-            crate::scope::ScopeStatus::NotLive
-                if description.owner_synced && description.owner_configured =>
-            {
-                Err(Denial::FederatedPairingEnded)
-            }
-            _ => Err(Denial::FederatedLivenessUnavailable),
-        }
+        crate::storage::federated_store::commit::check_liveness(
+            self.scope_reader.as_deref(),
+            caller,
+        )
     }
 
-    pub(super) fn collect_federated_invoke(
+    pub(super) fn collect_federated_invoke<'a>(
         &self,
         request: &AuthorizationRequest,
         connection: &ConnectionRecord,
         action: &CatalogAction,
+        declaration: &Declaration,
+        uncovered: impl Iterator<Item = &'a Target>,
     ) -> Result<(Record, Answer), Denial> {
         let unavailable = || Denial::ConsentUnavailable {
             action: request.action.clone(),
@@ -55,12 +43,10 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             connection,
             action,
             &request.args,
-            self.store
-                .target_declarations(&connection.app_key, &action.name)
-                .map_err(|_| Denial::StoreFailure)?
-                .is_some(),
+            declaration.targets.is_some(),
         )
-        .map_err(|_| unavailable())?;
+        .map_err(|_| unavailable())?
+        .with_invoke_offer(declaration, uncovered);
         self.collect_federated_card(
             request,
             prepared,
@@ -89,14 +75,20 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         if record.card_ref.is_none() {
             let mut body = prepared.body;
             body["requester_ref"] = json!(record.id);
-            if !record.standing_choices_offered {
-                body["options"]
-                    .as_array_mut()
-                    .ok_or_else(unavailable)?
-                    .retain(|option| {
-                        matches!(option["id"].as_str(), Some("allow_once" | "deny_once"))
-                    });
+            let mut options = choice_options(record.standing_choices_offered);
+            if let Some(offer) = record
+                .rule_offer
+                .as_ref()
+                .filter(|_| record.standing_choices_offered)
+            {
+                let caller = request.federated_caller.as_ref().ok_or_else(unavailable)?;
+                options.extend(crate::consent_card::standing_rule_options(
+                    offer,
+                    &caller.attributes.peer_name,
+                    action,
+                ));
             }
+            body["options"] = Value::Array(options);
             // Identical concurrent arrivals file the same requester correlation;
             // The consent service's pending-card dedup keeps filing idempotent.
             let id = client
@@ -143,6 +135,16 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             }
             (Some("answered"), Some("deny_always")) if record.standing_choices_offered => {
                 Answer::DenyAlways
+            }
+            (Some("answered"), Some(ALWAYS_EXACT))
+                if record.offered_target_choice(ALWAYS_EXACT) =>
+            {
+                Answer::AlwaysExact
+            }
+            (Some("answered"), Some(ALWAYS_SCOPE))
+                if record.offered_target_choice(ALWAYS_SCOPE) =>
+            {
+                Answer::AlwaysScope
             }
             (Some("expired"), _) => Answer::Expired,
             (Some("withdrawn"), _) => Answer::Withdrawn,

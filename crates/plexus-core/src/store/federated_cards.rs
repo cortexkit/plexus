@@ -10,14 +10,20 @@ pub(crate) fn insert_on_conn(tx: &Transaction<'_>, record: &Record) -> rusqlite:
     }
     let filed_scope = serde_json::to_string(&record.filed_scope)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    let rule_offer = record
+        .rule_offer
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     let binding = &record.binding;
     let caller = &binding.caller;
     tx.execute(
         "INSERT INTO federated_card_records
          (id,peer_fingerprint,pairing_id,peer_class,claim_kind,canonical_claim_identity,
           owner_principal,subject,action,args_digest,selector,scope,filed_scope_json,
-           schema_hash,state,card_ref,standing_choices_offered)
-          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'pending',NULL,?15)",
+           schema_hash,state,card_ref,standing_choices_offered,offered_rules_json)
+           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'pending',NULL,?15,?16)",
         params![
             record.id,
             caller.peer_fingerprint,
@@ -33,7 +39,8 @@ pub(crate) fn insert_on_conn(tx: &Transaction<'_>, record: &Record) -> rusqlite:
             record.scope.as_str(),
             filed_scope,
             record.schema_hash,
-            record.standing_choices_offered
+            record.standing_choices_offered,
+            rule_offer,
         ],
     )?;
     Ok(())
@@ -61,7 +68,7 @@ pub(crate) fn attach_card_ref_on_conn(
 
 const COLUMNS: &str = "id,peer_fingerprint,pairing_id,peer_class,claim_kind,
     canonical_claim_identity,owner_principal,subject,action,args_digest,selector,
-    scope,filed_scope_json,schema_hash,state,card_ref,standing_choices_offered";
+    scope,filed_scope_json,schema_hash,state,card_ref,standing_choices_offered,offered_rules_json";
 
 /// Read by correlation id within the caller's fenced transaction, including
 /// terminal records. Read-only: allows no state or card-ref transitions.
@@ -82,6 +89,7 @@ pub(crate) fn pending_on_conn(
     binding: &CallBinding,
     scope: Scope,
     schema_hash: Option<&str>,
+    declaration_hash: Option<&str>,
 ) -> rusqlite::Result<Option<Record>> {
     let caller = &binding.caller;
     tx.query_row(
@@ -90,7 +98,8 @@ pub(crate) fn pending_on_conn(
              WHERE peer_fingerprint=?1 AND pairing_id=?2 AND peer_class=?3
                AND claim_kind=?4 AND canonical_claim_identity=?5 AND owner_principal=?6
                AND subject=?7 AND action=?8 AND args_digest=?9 AND scope=?10
-               AND schema_hash IS ?11 AND state='pending' ORDER BY id LIMIT 1"
+               AND schema_hash IS ?11 AND json_extract(offered_rules_json,'$.declaration_hash') IS ?12
+               AND state='pending' ORDER BY id LIMIT 1"
         ),
         params![
             caller.peer_fingerprint,
@@ -103,7 +112,8 @@ pub(crate) fn pending_on_conn(
             binding.action,
             binding.args_digest,
             scope.as_str(),
-            schema_hash
+            schema_hash,
+            declaration_hash,
         ],
         from_row,
     )
@@ -133,6 +143,11 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
         state: enum_column(row, 14)?,
         card_ref: row.get(15)?,
         standing_choices_offered: row.get(16)?,
+        rule_offer: row
+            .get::<_, Option<String>>(17)?
+            .as_deref()
+            .map(super::super::parse_json_column)
+            .transpose()?,
     })
 }
 
@@ -150,6 +165,26 @@ fn enum_column<T: serde::de::DeserializeOwned>(
 }
 
 impl crate::storage::PlexusStore {
+    pub(crate) fn retire_denied_federated_card(
+        &self,
+        binding: &CallBinding,
+        scope: Scope,
+        schema: &str,
+        declaration: &str,
+    ) -> Result<(), cortexkit_store::StoreError> {
+        self.inner.with_conn_fenced(|tx| {
+            if let Some(record) =
+                pending_on_conn(tx, binding, scope, Some(schema), Some(declaration))?
+            {
+                tx.execute(
+                    "UPDATE federated_card_records SET state='retired' WHERE id=?1",
+                    [&record.id],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn ensure_federated_card(
         &self,
         record: &Record,
@@ -160,6 +195,10 @@ impl crate::storage::PlexusStore {
                 &record.binding,
                 record.scope,
                 record.schema_hash.as_deref(),
+                record
+                    .rule_offer
+                    .as_ref()
+                    .map(|offer| offer.declaration_hash.as_str()),
             )? {
                 return Ok(pending);
             }
@@ -222,9 +261,9 @@ impl crate::storage::PlexusStore {
             }
             let card_ref = record.card_ref.as_deref().expect("checked above");
             let processed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM federated_processed_cards WHERE card_ref=?1)", [card_ref], |row| row.get(0))?;
-            if answer == Answer::AllowAlways {
+            if answer == Answer::AllowAlways || answer.target_choice().is_some() {
                 let reserved: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM reservations WHERE card_ref=?1)", [card_ref], |row| row.get(0))?;
-                if record.state != State::Committed || !processed || row.is_none() || reserved {
+                if record.state != State::Committed || !processed || (answer == Answer::AllowAlways && row.is_none()) || reserved {
                     return Ok(Err(unavailable()));
                 }
             } else if record.state != State::Pending || processed {
@@ -233,8 +272,17 @@ impl crate::storage::PlexusStore {
                 }
                 return Ok(Err(unavailable()));
             }
+            if answer.grants() {
+                let Some(offer) = record.rule_offer.as_ref() else { return Ok(Err(unavailable())); };
+                if let Err(denial) = super::commit::validate_invoke_grant_on_conn(tx, &record, &super::commit::InvokeGrant {
+                    offer, args: input.args, snapshot: input.snapshot,
+                }, input.now)? {
+                    super::commit::retire_refused_grant(tx, &record, &denial)?;
+                    return Ok(Err(denial));
+                }
+            }
             let (state, refusal) = match answer {
-                Answer::AllowOnce => (State::Consumed, None),
+                Answer::AllowOnce | Answer::AlwaysExact | Answer::AlwaysScope => (State::Consumed, None),
                 Answer::AllowAlways => (State::Committed, None),
                 Answer::Expired => (State::Expired, Some("consent_expired")),
                 Answer::Withdrawn => (State::Withdrawn, Some("consent_withdrawn")),

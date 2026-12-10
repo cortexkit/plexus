@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 #[path = "governance_federated_ask_first_tests.rs"]
 mod ask_first;
 
+#[path = "governance_federated_target_tests.rs"]
+mod target_tests;
+
 #[derive(Default)]
 struct Requester {
     cards: Mutex<Vec<Value>>,
@@ -18,6 +21,7 @@ struct Requester {
     reads: AtomicUsize,
     fail: Mutex<Option<String>>,
     supports_presence: std::sync::atomic::AtomicBool,
+    before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Requester {
@@ -42,6 +46,11 @@ impl ElicitationRoute for Requester {
         params: Value,
         _: Duration,
     ) -> Result<Value, ElicitationCallError> {
+        if op == "consent.get" {
+            if let Some(before_read) = self.before_read.lock().unwrap().take() {
+                before_read();
+            }
+        }
         self.scopes.lock().unwrap().push(scope.clone());
         if self.fail.lock().unwrap().as_deref() == Some(op) {
             return Err(ElicitationCallError::Transport);
@@ -68,6 +77,7 @@ impl ElicitationRoute for Requester {
 struct Reader {
     status: Mutex<ScopeStatus>,
     calls: AtomicUsize,
+    unsynced: std::sync::atomic::AtomicBool,
 }
 impl ScopeReader for Reader {
     fn describe(&self, owner: &str, scope: &str) -> Result<ScopeDescription, ScopeReadError> {
@@ -76,7 +86,7 @@ impl ScopeReader for Reader {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(ScopeDescription {
             status: *self.status.lock().unwrap(),
-            owner_synced: true,
+            owner_synced: !self.unsynced.load(Ordering::SeqCst),
             owner_configured: true,
             live: None,
             parent: None,
@@ -91,6 +101,7 @@ fn setup() -> (Engine, rusqlite::Connection, Arc<Requester>, Arc<Reader>) {
     let reader = Arc::new(Reader {
         status: Mutex::new(ScopeStatus::Live),
         calls: AtomicUsize::new(0),
+        unsynced: false.into(),
     });
     let engine = engine
         .with_consent_cards(Arc::new(ConsentCards::new(requester.clone())))
@@ -535,7 +546,14 @@ fn worker_and_constructed_run_answers_are_single_use_and_never_mint() {
                 &request.args,
                 false,
             )
-            .unwrap();
+            .unwrap()
+            .with_invoke_offer(
+                &engine
+                    .store()
+                    .reviewed_target_declaration(&connection.app_key, &action.name)
+                    .unwrap(),
+                std::iter::empty(),
+            );
             let mut record = engine
                 .store()
                 .ensure_federated_card(&prepared.record)
@@ -902,6 +920,7 @@ fn malformed_readback_and_unoffered_standing_choices_refuse() {
         .with_scope_reader(Arc::new(Reader {
             status: Mutex::new(ScopeStatus::Live),
             calls: AtomicUsize::new(0),
+            unsynced: false.into(),
         }));
     requester.answer(0, "answered", Some("allow_always"));
     assert_eq!(

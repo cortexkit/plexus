@@ -239,6 +239,7 @@ impl PlexusStore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn append_audit_federated(
         &self,
         record: &AuditRecord,
@@ -247,6 +248,7 @@ impl PlexusStore {
         caller: &crate::federated::FederatedCaller,
         row_id: Option<&str>,
         card_ref: Option<&str>,
+        rules: RuleAudit<'_>,
     ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
             append_audit_on_conn_with(
@@ -258,6 +260,7 @@ impl PlexusStore {
                     federated_caller: Some(caller),
                     federated_row_id: row_id,
                     card_ref,
+                    rules,
                     ..AuditContext::default()
                 },
             )

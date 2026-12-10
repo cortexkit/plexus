@@ -1,13 +1,13 @@
 //! Dispatch preparation, credential resolution, outcome reporting and governance audit records.
 
 use super::*;
-use crate::storage::target_rules::{LocalRuleHolder, TargetRuleMatches};
+use crate::storage::target_rules::TargetRuleMatches;
 use crate::storage::RuleAudit;
 use crate::targets::Target;
 
 #[derive(Clone, Copy)]
-pub(super) struct LocalDecisionAudit<'a> {
-    pub holder: &'a LocalRuleHolder,
+pub(super) struct DecisionRuleAudit<'a> {
+    pub agent_id: Option<&'a str>,
     pub targets: &'a [Target],
     pub winners: Option<&'a TargetRuleMatches>,
     pub rule_id: Option<&'a str>,
@@ -533,7 +533,7 @@ where
         decision: &str,
         reason: &str,
         credential_fingerprint: Option<String>,
-        rules: Option<LocalDecisionAudit<'_>>,
+        rules: Option<DecisionRuleAudit<'_>>,
     ) {
         let grant_id = grant.map(|value| value.grant_id.as_str());
         let record = AuditRecord {
@@ -543,7 +543,7 @@ where
             actor: request.actor.clone(),
             acting_principal: request.principal.clone(),
             agent_id: match rules {
-                Some(rules) => rules.holder.agent_id().map(str::to_string),
+                Some(rules) => rules.agent_id.map(str::to_string),
                 None => request.attributed_agent_id.clone(),
             },
             app_handle_id: if request.origin == RequestOrigin::Facade {
@@ -589,6 +589,10 @@ where
             response_class: grant.map(|value| value.authority_kind.clone()),
             reconciliation_of: None,
         };
+        let pins = rules.map_or_else(RuleAudit::default, |rules| RuleAudit {
+            rule_id: rules.rule_id,
+            held_request_id: rules.held_request_id,
+        });
         let result = if let Some(caller) = request.federated_caller.as_ref() {
             self.store.append_audit_federated(
                 &record,
@@ -597,6 +601,7 @@ where
                 caller,
                 request.federated_row_id.as_deref(),
                 request.federated_card_ref.as_deref(),
+                pins,
             )
         } else {
             self.store.append_audit_relayed(
@@ -604,10 +609,7 @@ where
                 request.scope.as_ref(),
                 request.relay_origin.as_ref(),
                 request.on_behalf_of_agent.as_deref(),
-                rules.map_or_else(RuleAudit::default, |rules| RuleAudit {
-                    rule_id: rules.rule_id,
-                    held_request_id: rules.held_request_id,
-                }),
+                pins,
             )
         };
         if let Err(error) = result {
@@ -742,7 +744,7 @@ where
     fn dispatch_target_summary(&self, reservation: &Reservation) -> String {
         let hash = &reservation.approved_args_hash;
         let grant_id = Some(reservation.grant_id.as_str());
-        if let Some(check) = reservation.local_rule_check.as_ref() {
+        if let Some(check) = reservation.target_rule_check.as_ref() {
             target_audit_summary(hash, grant_id, &check.targets, None)
         } else {
             self.unmatched_target_summary(
