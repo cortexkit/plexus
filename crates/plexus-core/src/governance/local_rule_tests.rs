@@ -306,6 +306,168 @@ fn allowlist_upgrade_withdraws_cards_once_and_old_keys_cannot_be_reused() {
 }
 
 #[test]
+fn audit_keeps_two_target_winners_but_pins_only_the_first_winning_rule() {
+    use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
+
+    let engine = fixture(true, "allow");
+    let addresses = ["a@aab.com", "z@aab.com"];
+    let allow = addresses.map(|address| {
+        add(
+            &engine,
+            RuleHolder::Module,
+            RuleEffect::Allow,
+            email(TargetScope::Exact, address),
+        )
+    });
+    let reservation = engine
+        .authorize(call(&[addresses[1], addresses[0]]))
+        .unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::Sent
+    );
+    let dispatch: (Option<String>, String) = engine.store().sql_for_test(|conn| conn.query_row(
+        "SELECT rule_id,args_redaction_summary FROM audit_journal WHERE principal='direct' AND gate='dispatch'", [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ));
+    assert!(dispatch.0.is_none());
+    assert!(dispatch.1.ends_with(&format!(
+        " targets:{}",
+        json!([
+            {"kind":"email","value":addresses[0],"rule_id":null},
+            {"kind":"email","value":addresses[1],"rule_id":null},
+        ])
+    )));
+
+    let deny = addresses.map(|address| {
+        add(
+            &engine,
+            RuleHolder::Module,
+            RuleEffect::Deny,
+            email(TargetScope::Exact, address),
+        )
+    });
+    assert_eq!(
+        engine
+            .authorize(call(&[addresses[1], addresses[0]]))
+            .unwrap_err()
+            .reason_code(),
+        "target_denied"
+    );
+    set_policy(&engine, "block");
+    assert_eq!(
+        engine
+            .authorize(call(&addresses))
+            .unwrap_err()
+            .reason_code(),
+        "policy_blocked"
+    );
+
+    let rows = engine
+        .store()
+        .invoke_audit_rows("direct", InvokeAuditFilter::default())
+        .unwrap()
+        .render(&InvokeAuditNames::default())
+        .entries;
+    let [blocked, denied, allowed] = rows.as_slice() else {
+        panic!("expected three decisions: {rows:?}")
+    };
+    assert!(blocked.rule_id.is_none());
+    assert_eq!(blocked.targets.len(), 2);
+    assert!(blocked
+        .targets
+        .iter()
+        .all(|target| target.rule_id.is_none()));
+    for (row, ids) in [(denied, deny), (allowed, allow)] {
+        assert_eq!(row.rule_id.as_deref(), Some(ids[0].as_str()));
+        assert_eq!(
+            row.targets
+                .iter()
+                .map(|t| t.value.as_str())
+                .collect::<Vec<_>>(),
+            addresses
+        );
+        assert_eq!(
+            row.targets
+                .iter()
+                .map(|t| t.rule_id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ids
+        );
+    }
+    assert_eq!(allowed.outcome, "completed");
+}
+
+#[test]
+fn audit_does_not_collect_targets_after_an_earlier_gate_refuses() {
+    use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
+
+    let engine = fixture(true, "allow");
+    let request = call(&["a@aab.com"]).with_schema_hash("stale-schema");
+    assert_eq!(
+        engine.authorize(request).unwrap_err().reason_code(),
+        "catalog_schema_mismatch"
+    );
+    let rows = engine
+        .store()
+        .invoke_audit_rows("direct", InvokeAuditFilter::default())
+        .unwrap()
+        .render(&InvokeAuditNames::default())
+        .entries;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].targets.is_empty());
+}
+
+#[test]
+fn audit_shows_a_distinct_claim_outcome_on_both_attempts_that_held_the_call() {
+    use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
+
+    let engine = fixture(true, "ask_first");
+    let mut first = call(&["a@aab.com"]);
+    first.request_id = "first-attempt".into();
+    let id = held(&engine, first.clone());
+    first.request_id = "second-attempt".into();
+    assert_eq!(held(&engine, first), id);
+    approve(&engine, &id);
+    let mut claim = call(&["a@aab.com"]).approved_from(&id);
+    claim.request_id = "claim-attempt".into();
+    let reservation = engine.authorize(claim).unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::Sent
+    );
+
+    let attempts: Vec<(String, Option<String>)> = engine.store().sql_for_test(|conn| conn.prepare(
+        "SELECT request_id,held_request_id FROM audit_journal WHERE principal='direct' AND gate IN ('policy','credential') ORDER BY journal_id",
+    )?.query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?.collect());
+    assert_eq!(
+        attempts,
+        [
+            ("first-attempt".into(), Some(id.clone())),
+            ("second-attempt".into(), Some(id.clone())),
+            ("claim-attempt".into(), None)
+        ]
+    );
+    let rows = engine
+        .store()
+        .invoke_audit_rows("direct", InvokeAuditFilter::default())
+        .unwrap()
+        .render(&InvokeAuditNames::default())
+        .entries;
+    let [claim, second, first] = rows.as_slice() else {
+        panic!("expected three decisions: {rows:?}")
+    };
+    for row in [first, second] {
+        assert_eq!(row.request_id.as_deref(), Some(id.as_str()));
+        assert_eq!(row.outcome, "completed");
+        assert!(row.rule_id.is_none());
+    }
+    assert!(claim.request_id.is_none());
+    assert!(claim.rule_id.is_none());
+    assert_eq!(claim.outcome, "completed");
+}
+
+#[test]
 fn exact_deny_beats_domain_allow_and_block_beats_both() {
     for policy in ["allow", "ask_first"] {
         let engine = fixture(true, policy);

@@ -385,6 +385,62 @@ fn cannot_wait_and_unavailable_requester_admit_nothing() {
 }
 
 #[test]
+fn audit_keeps_failed_card_filing_and_a_retry_tied_to_the_same_hold() {
+    use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
+
+    let (engine, db, requester, _) = setup();
+    let mut first = req(None);
+    first.request_id = "failed-filing-attempt".into();
+    *requester.fail.lock().unwrap() = Some("consent.request".into());
+    assert_eq!(
+        run(&engine, first).unwrap_err().reason_code(),
+        "consent_unavailable"
+    );
+    let (id, owner): (String, String) = db
+        .query_row(
+            "SELECT id, owner_principal FROM federated_card_records",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let rows = || {
+        engine
+            .store()
+            .invoke_audit_rows(&owner, InvokeAuditFilter::default())
+            .unwrap()
+            .render(&InvokeAuditNames::default())
+            .entries
+    };
+    let failed = rows();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].request_id.as_deref(), Some(id.as_str()));
+    assert!(failed[0].card_ref.is_none());
+    assert_eq!(failed[0].outcome, "no outcome recorded");
+
+    *requester.fail.lock().unwrap() = None;
+    let mut retry = req(None);
+    retry.request_id = "retry-attempt".into();
+    pending(&engine, retry);
+    let entries = rows();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry.request_id.as_deref(), Some(id.as_str()));
+        assert_eq!(entry.card_ref.as_deref(), Some("el_0"));
+        assert!(entry.rule_id.is_none());
+    }
+    let attempts: Vec<(String, String)> = db.prepare(
+        "SELECT request_id, held_request_id FROM audit_journal WHERE principal=?1 ORDER BY journal_id",
+    ).unwrap().query_map([&owner], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(
+        attempts,
+        [
+            ("failed-filing-attempt".into(), id.clone()),
+            ("retry-attempt".into(), id)
+        ]
+    );
+}
+
+#[test]
 fn per_call_outcomes_are_terminal_and_replay_asks_again() {
     for (state, choice, expected, terminal) in [
         ("answered", Some("deny_once"), "consent_denied", "declined"),

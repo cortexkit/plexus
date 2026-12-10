@@ -23,6 +23,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         action: &CatalogAction,
         declaration: &Declaration,
         uncovered: impl Iterator<Item = &'a Target>,
+        held_request_id: &mut Option<String>,
     ) -> Result<(Record, Answer), Denial> {
         let unavailable = || Denial::ConsentUnavailable {
             action: request.action.clone(),
@@ -52,6 +53,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             prepared,
             &self.service_label(&connection.app_key),
             action_label(action, &action.name),
+            Some(held_request_id),
         )
     }
 
@@ -61,6 +63,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         prepared: PreparedCard,
         service: &str,
         action: &str,
+        held_request_id: Option<&mut Option<String>>,
     ) -> Result<(Record, Answer), Denial> {
         let unavailable = || Denial::ConsentUnavailable {
             action: action.into(),
@@ -72,6 +75,9 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             .store
             .ensure_federated_card(&prepared.record)
             .map_err(|_| unavailable())?;
+        if let Some(held_request_id) = held_request_id {
+            *held_request_id = Some(record.id.clone());
+        }
         if record.card_ref.is_none() {
             let mut body = prepared.body;
             body["requester_ref"] = json!(record.id);

@@ -1,0 +1,250 @@
+use super::*;
+use crate::test_scratch::Scratch;
+use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+use rusqlite::{params, Connection};
+use serde_json::json;
+
+fn fixture() -> (Scratch, PlexusStore, Connection) {
+    let scratch = Scratch::database("invoke-audit");
+    let descriptor = StorageDescriptor {
+        module_id: "plexus".into(),
+        storage_namespace: "invoke-audit".into(),
+        isolation: Isolation::Module,
+        backend: StorageBackend::Sqlite {
+            path: scratch.to_string_lossy().into_owned(),
+        },
+    };
+    let store = PlexusStore::open(&descriptor).unwrap();
+    let db = Connection::open(scratch.as_ref()).unwrap();
+    (scratch, store, db)
+}
+
+fn page(store: &PlexusStore, filter: InvokeAuditFilter<'_>) -> InvokeAuditPage {
+    store
+        .invoke_audit_rows("owner", filter)
+        .unwrap()
+        .render(&InvokeAuditNames::default())
+}
+
+#[test]
+fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
+    let (_scratch, store, db) = fixture();
+    db.execute_batch(
+        "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+            VALUES ('owner','mail','mail-app','active',1,1), ('other','deleted','wrong-app','active',1,1);
+         INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms)
+            VALUES ('system','mail-app',1,'hash','{\"name\":\"Work Mail\"}',1);
+         INSERT INTO catalog_actions (principal,connection_id,name,title,schema_json,schema_hash,risk,severity,status,first_seen_at_ms,last_seen_at_ms)
+            VALUES ('owner','mail','send','Send mail','{}','hash','write','S2','active',1,1);
+         INSERT INTO audit_journal (ts,principal,actor,acting_principal,agent_id,peer_fingerprint,pairing_id,connection_id,action,decision,reason_code,gate,request_id,args_redaction_summary,rule_id)
+            VALUES (1,'owner','other','other','agent-1',NULL,NULL,'mail','send','deny','new_code','policy','attempt-1',NULL,'plxr_deleted'),
+                   (2,'owner','other','other','agent-1','fingerprint','pair-1','mail','send','deny','policy_blocked','policy','attempt-2',NULL,NULL),
+                   (3,'owner','other','other',NULL,'fingerprint','pair-removed','mail','read','allow','credential_resolved','credential','attempt-3',NULL,NULL),
+                   (4,'owner','other','other',NULL,NULL,NULL,'deleted','send','allow','credential_resolved','credential','attempt-4','args_hash:x recipients:[\"b@example.test\",\"a@example.test\"]',NULL),
+                   (5,'other','owner','owner','agent-1',NULL,NULL,'mail','send','allow','credential_resolved','credential','attempt-5',NULL,NULL);"
+    ).unwrap();
+    for gate in [
+        "ceremony",
+        "web_search",
+        "code_search",
+        "diagnostic",
+        "github_resolver",
+        "dispatch",
+        "decision_plane",
+    ] {
+        assert!(!INVOKE_GATES.contains(&gate), "{gate}");
+        db.execute("INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id)
+                    VALUES (6,'owner','owner','owner','mail','send','allow','credential_resolved',?1,'non-invoke')", [gate]).unwrap();
+    }
+    db.execute("INSERT INTO audit_journal (ts,principal,actor,acting_principal,action,decision,reason_code,gate,outcome)
+                VALUES (7,'owner','owner','owner','github.search','deny','repository_unbound','resolver','not_sent')", []).unwrap();
+    let rows = store
+        .invoke_audit_rows("owner", InvokeAuditFilter::default())
+        .unwrap();
+    assert_eq!(rows.agent_ids(), BTreeSet::from(["agent-1"]));
+    assert_eq!(rows.pairing_keys().len(), 2);
+    let result = rows.render(&InvokeAuditNames {
+        agents: BTreeMap::from([("agent-1".into(), "Cedar\n\u{202e} Doe".into())]),
+        pairings: BTreeMap::from([(("fingerprint".into(), "pair-1".into()), "Juniper".into())]),
+    });
+    assert_eq!(
+        result.entries.iter().map(|e| e.ts).collect::<Vec<_>>(),
+        [4, 3, 2, 1]
+    );
+    let [module, former_peer, peer, agent] = result.entries.as_slice() else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            &module.connection_label[..],
+            &module.action_label[..],
+            &module.holder_name[..]
+        ),
+        ("deleted", "send", "calls made without an Alfonso")
+    );
+    assert_eq!(
+        serde_json::to_value(&module.targets).unwrap(),
+        json!([
+            {"kind":"email", "value":"a@example.test", "rule_id":null},
+            {"kind":"email", "value":"b@example.test", "rule_id":null}
+        ])
+    );
+    assert_eq!(former_peer.holder_name, "a paired computer");
+    assert_eq!(peer.holder_name, "Juniper");
+    assert_eq!(agent.holder_name, "Cedar   Doe");
+    assert_eq!(
+        (&agent.connection_label[..], &agent.action_label[..]),
+        ("Work Mail", "Send mail")
+    );
+    assert_eq!(agent.reason, "Stopped by a safety check (new_code)");
+    assert_eq!(agent.rule_id.as_deref(), Some("plxr_deleted"));
+    assert_eq!(agent.outcome, "no outcome recorded");
+    assert!(agent.request_id.is_none());
+
+    let result = page(
+        &store,
+        InvokeAuditFilter {
+            connection_id: Some("mail"),
+            agent_id: Some("agent-1"),
+            ..Default::default()
+        },
+    );
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].holder_name, "an Alfonso (agent-1)");
+    assert!(page(
+        &store,
+        InvokeAuditFilter {
+            connection_id: Some("deleted"),
+            agent_id: Some("agent-1"),
+            ..Default::default()
+        }
+    )
+    .entries
+    .is_empty());
+}
+
+#[test]
+fn joins_held_and_direct_outcomes_by_their_distinct_attempt_ids() {
+    let (_scratch, store, db) = fixture();
+    db.execute_batch(
+        "INSERT INTO action_requests (principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,claimed_request_id,settled_outcome)
+            VALUES ('owner','held','conn','send','{}','hash','owner','consumed',10,1,'claim','not_sent'),
+                   ('owner','legacy-held','conn','send','{}','hash','owner','consumed',10,1,'legacy-claim',NULL),
+                   ('other','no-local-hold','conn','send','{}','hash','other','consumed',10,1,'claim','completed');
+         INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id,held_request_id,outcome)
+            VALUES (1,'owner','owner','owner','conn','send','deny','action_request_created','policy','attempt-1','held',NULL),
+                   (2,'owner','owner','owner','conn','send','deny','action_request_created','policy','attempt-2','held',NULL),
+                   (3,'owner','owner','owner','conn','send','deny','action_request_created','policy','attempt-3','legacy-held',NULL),
+                   (4,'owner','owner','owner','conn','send','deny','consent_unavailable','policy','attempt-4','no-local-hold',NULL),
+                   (5,'owner','owner','owner','conn','send','allow','credential_resolved','credential','direct',NULL,NULL),
+                   (6,'owner','owner','owner','conn','send','deny','policy_blocked','policy','direct',NULL,NULL),
+                   (7,'owner','owner','owner','conn','send','allow','x','dispatch','claim',NULL,'completed'),
+                   (8,'owner','owner','owner','conn','send','allow','x','dispatch','legacy-claim',NULL,NULL),
+                   (9,'other','other','other','conn','send','allow','x','dispatch','legacy-claim',NULL,'completed'),
+                   (10,'owner','owner','owner','conn','send','allow','x','dispatch','legacy-claim',NULL,'unknown'),
+                   (11,'owner','owner','owner','conn','send','allow','x','dispatch','legacy-claim',NULL,'completed'),
+                   (12,'owner','owner','owner','conn','send','allow','x','dispatch','direct',NULL,'failed'),
+                   (13,'owner','owner','owner','conn','send','allow','x','dispatch','direct',NULL,'completed'),
+                   (14,'owner','owner','owner','conn','send','allow','x','dispatch','attempt-4',NULL,'completed');"
+    ).unwrap();
+    let entries = page(&store, InvokeAuditFilter::default()).entries;
+    let actual: Vec<_> = entries
+        .iter()
+        .rev()
+        .map(|e| (e.request_id.as_deref(), e.outcome.as_str()))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (Some("held"), "not_sent"),
+            (Some("held"), "not_sent"),
+            (Some("legacy-held"), "unknown"),
+            (Some("no-local-hold"), "no outcome recorded"),
+            (None, "failed"),
+            (None, "no outcome recorded"),
+        ]
+    );
+}
+
+#[test]
+fn limits_count_and_serialized_bytes_without_skipping_rows() {
+    let (_scratch, store, db) = fixture();
+    let oversized: Vec<_> = (0..20)
+        .map(|i| {
+            json!({
+                "kind": "email", "value": format!("{i:02}{}", "\0".repeat(252)), "rule_id": null,
+            })
+        })
+        .collect();
+    let summary = format!("args_hash:x targets:{} targets_omitted:7", json!(oversized));
+    assert!(summary.len() > 16 * 1024);
+    for i in 1..=113 {
+        db.execute("INSERT INTO audit_journal (ts,principal,actor,acting_principal,action,decision,reason_code,gate,request_id,args_redaction_summary)
+                    VALUES (?1,'owner','owner','owner','send','allow','credential_resolved','credential','test',?2)",
+            params![i, ((102..=111).contains(&i) || i == 113).then_some(&summary)]).unwrap();
+    }
+    let first = page(
+        &store,
+        InvokeAuditFilter {
+            limit: Some(0),
+            ..Default::default()
+        },
+    );
+    assert_eq!(first.entries.len(), 1);
+    let oversized = &first.entries[0];
+    assert_eq!(oversized.ts, 113);
+    assert_eq!(oversized.targets.len() + oversized.targets_omitted, 27);
+    assert!(oversized.targets_omitted > 7);
+    assert!(json_bytes(oversized) <= 16 * 1024);
+    let second = page(
+        &store,
+        InvokeAuditFilter {
+            cursor: first.next_cursor,
+            limit: Some(1),
+            ..Default::default()
+        },
+    );
+    assert_eq!(second.entries[0].ts, 112);
+
+    let mut cursor = None;
+    let mut seen = Vec::new();
+    loop {
+        let results = page(
+            &store,
+            InvokeAuditFilter {
+                cursor,
+                limit: Some(100),
+                ..Default::default()
+            },
+        );
+        assert!(json_bytes(&results) <= 60 * 1024);
+        assert!(!results.entries.is_empty());
+        seen.extend(results.entries.iter().map(|e| e.ts));
+        if let Some(next) = results.next_cursor {
+            assert_ne!(cursor, Some(next));
+            assert_eq!(next, results.entries.last().unwrap().journal_id);
+            cursor = Some(next);
+        } else {
+            break;
+        }
+    }
+    assert_eq!(seen, (1..=113).rev().collect::<Vec<_>>());
+    let default = page(
+        &store,
+        InvokeAuditFilter {
+            cursor: Some(102),
+            ..Default::default()
+        },
+    );
+    assert_eq!(default.entries.len(), 50);
+    let clamped = page(
+        &store,
+        InvokeAuditFilter {
+            cursor: Some(102),
+            limit: Some(101),
+            ..Default::default()
+        },
+    );
+    assert_eq!(clamped.entries.len(), 100);
+    assert_eq!(clamped.next_cursor, Some(2));
+}

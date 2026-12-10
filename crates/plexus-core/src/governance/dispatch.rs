@@ -14,6 +14,20 @@ pub(super) struct DecisionRuleAudit<'a> {
     pub held_request_id: Option<&'a str>,
 }
 
+const NON_INVOKE_GATE: &str = "diagnostic";
+
+fn decision_gate(request: &AuthorizationRequest, gate: &str) -> String {
+    if request.authority_kind == AUTHORITY_INVOKE
+        && request.diagnostic_tool == "invoke"
+        && request.origin == RequestOrigin::Ordinary
+        && request.federated_search.is_none()
+    {
+        gate.into()
+    } else {
+        NON_INVOKE_GATE.into()
+    }
+}
+
 impl<C, T> GovernanceEngine<C, T>
 where
     C: CredentialSource + ?Sized,
@@ -544,7 +558,7 @@ where
             acting_principal: request.principal.clone(),
             agent_id: match rules {
                 Some(rules) => rules.agent_id.map(str::to_string),
-                None => request.attributed_agent_id.clone(),
+                None => request.local_rule_holder().agent_id().map(str::to_string),
             },
             app_handle_id: if request.origin == RequestOrigin::Facade {
                 request.bound_agent_handle.clone()
@@ -565,19 +579,13 @@ where
                 .map(|severity| severity.as_str().to_string()),
             decision: decision.to_string(),
             reason_code: reason.to_string(),
-            gate: Some(gate.to_string()),
-            args_redaction_summary: Some(match rules {
-                Some(rules) => {
-                    target_audit_summary(args_hash, grant_id, rules.targets, rules.winners)
-                }
-                None => self.unmatched_target_summary(
-                    args_hash,
-                    grant_id,
-                    connection.map(|connection| connection.app_key.as_str()),
-                    &request.action,
-                    &request.args,
-                ),
-            }),
+            gate: Some(decision_gate(request, gate)),
+            args_redaction_summary: Some(target_audit_summary(
+                args_hash,
+                grant_id,
+                rules.map_or(&[], |rules| rules.targets),
+                rules.and_then(|rules| rules.winners),
+            )),
             outcome: None,
             latency_ms: None,
             request_id: Some(request.request_id.clone()),
@@ -589,10 +597,17 @@ where
             response_class: grant.map(|value| value.authority_kind.clone()),
             reconciliation_of: None,
         };
-        let pins = rules.map_or_else(RuleAudit::default, |rules| RuleAudit {
-            rule_id: rules.rule_id,
-            held_request_id: rules.held_request_id,
+        let answered_card = request.federated_answer.as_ref().filter(|(card, _)| {
+            connection.zip(action).is_some_and(|(connection, action)| {
+                card.binds_invoke(connection, action, args_hash)
+            })
         });
+        let pins = RuleAudit {
+            rule_id: rules.and_then(|rules| rules.rule_id),
+            held_request_id: rules
+                .and_then(|rules| rules.held_request_id)
+                .or_else(|| answered_card.map(|(card, _)| card.id.as_str())),
+        };
         let result = if let Some(caller) = request.federated_caller.as_ref() {
             self.store.append_audit_federated(
                 &record,
@@ -600,7 +615,10 @@ where
                 request.relay_origin.as_ref(),
                 caller,
                 request.federated_row_id.as_deref(),
-                request.federated_card_ref.as_deref(),
+                request
+                    .federated_card_ref
+                    .as_deref()
+                    .or_else(|| answered_card.and_then(|(card, _)| card.card_ref.as_deref())),
                 pins,
             )
         } else {
@@ -742,33 +760,15 @@ where
     }
 
     fn dispatch_target_summary(&self, reservation: &Reservation) -> String {
-        let hash = &reservation.approved_args_hash;
-        let grant_id = Some(reservation.grant_id.as_str());
-        if let Some(check) = reservation.target_rule_check.as_ref() {
-            target_audit_summary(hash, grant_id, &check.targets, None)
-        } else {
-            self.unmatched_target_summary(
-                hash,
-                grant_id,
-                Some(&reservation.app_key),
-                &reservation.action,
-                &reservation.approved_args,
-            )
-        }
-    }
-
-    fn unmatched_target_summary(
-        &self,
-        hash: &str,
-        grant_id: Option<&str>,
-        app_key: Option<&str>,
-        action: &str,
-        args: &Value,
-    ) -> String {
-        let targets = app_key
-            .and_then(|app| self.store.target_declarations(app, action).ok().flatten())
-            .and_then(|declarations| crate::targets::collect_targets(&declarations, args).ok());
-        target_audit_summary(hash, grant_id, targets.as_deref().unwrap_or_default(), None)
+        target_audit_summary(
+            &reservation.approved_args_hash,
+            Some(reservation.grant_id.as_str()),
+            reservation
+                .target_rule_check
+                .as_ref()
+                .map_or(&[], |check| &check.targets),
+            None,
+        )
     }
 }
 
@@ -787,7 +787,9 @@ fn target_audit_summary(
         return summary;
     }
     const LIMIT: usize = 20;
-    let included: Vec<_> = targets.iter().take(LIMIT).enumerate().map(|(index, target)| {
+    let mut sorted: Vec<_> = targets.iter().enumerate().collect();
+    sorted.sort_by(|(_, a), (_, b)| (&a.kind, &a.value).cmp(&(&b.kind, &b.value)));
+    let included: Vec<_> = sorted.into_iter().take(LIMIT).map(|(index, target)| {
         let rule_id = match winners {
             Some(TargetRuleMatches::Targets(winners)) => winners[index].as_ref().map(|winner| winner.rule_id.as_str()),
             _ => None,
@@ -799,4 +801,58 @@ fn target_audit_summary(
         summary.push_str(&format!(" targets_omitted:{}", targets.len() - LIMIT));
     }
     summary
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use crate::manifest::TargetKind;
+
+    #[test]
+    fn audit_summary_sorts_and_caps_targets_without_moving_winners() {
+        let targets: Vec<_> = (0..21)
+            .rev()
+            .map(|n| Target {
+                kind: TargetKind::Email,
+                value: format!("{n:02}{}", "🌳".repeat(260)),
+            })
+            .collect();
+        let winners = TargetRuleMatches::Targets(
+            (0..21)
+                .rev()
+                .map(|n| {
+                    Some(crate::storage::target_rules::RuleMatch {
+                        rule_id: format!("plxr_{n:02}"),
+                        effect: crate::storage::target_rules::RuleEffect::Allow,
+                    })
+                })
+                .collect(),
+        );
+        let summary = target_audit_summary("safe", None, &targets, Some(&winners));
+        let array = summary
+            .strip_prefix("args_hash:safe targets:")
+            .unwrap()
+            .strip_suffix(" targets_omitted:1")
+            .unwrap();
+        let records: Vec<crate::invoke_audit::AuditTarget> = serde_json::from_str(array).unwrap();
+        assert_eq!(records.len(), 20);
+        for (n, record) in records.iter().enumerate() {
+            assert_eq!(record.kind, "email");
+            assert_eq!(record.value, format!("{n:02}{}", "🌳".repeat(252)));
+            assert_eq!(
+                record.rule_id.as_deref(),
+                Some(format!("plxr_{n:02}").as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn audit_gate_separates_search_and_bot_authorization_from_invoke() {
+        let request = AuthorizationRequest::new("owner", "conn", "act", serde_json::json!({}));
+        assert_eq!(decision_gate(&request, "credential"), "credential");
+        for tool in ["web_search", "code_search", "github"] {
+            let request = request.clone().with_diagnostic_tool(tool);
+            assert_eq!(decision_gate(&request, "credential"), "diagnostic");
+        }
+    }
 }

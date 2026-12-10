@@ -3,7 +3,9 @@ use super::*;
 use crate::federated::card::{CallBinding, Scope};
 use crate::federated::matcher::{Call, Effect};
 use crate::storage::federated_store::FederatedReservationInput;
-use crate::storage::target_rules::{Declaration, PairedRuleHolder, TargetRuleCheck};
+use crate::storage::target_rules::{
+    Declaration, PairedRuleHolder, TargetRuleCheck, TargetRuleMatches,
+};
 use crate::targets::Target;
 
 pub(super) fn federated_read_call<'a>(
@@ -99,6 +101,7 @@ where
                     "Code search"
                 },
                 &binding.action,
+                None,
             )?);
             self.federated_live(caller)?;
             return Ok(());
@@ -221,6 +224,8 @@ where
         request.federated_row_id = None;
         request.federated_card_ref = None;
         let mut matches = None;
+        let mut held_request_id = None;
+        let mut reauthorized = false;
         let result = (|| {
             if policy_effect == "block" {
                 return Err(Denial::Policy(PolicyDenial::Blocked));
@@ -262,9 +267,11 @@ where
             let mut card_use = request.federated_answer.take();
             if let Some((record, _)) = &card_use {
                 if !record.binds_invoke(&connection, &action, &args_hash) {
+                    reauthorized = true;
                     return self.authorize(request.clone());
                 }
                 request.federated_card_ref = record.card_ref.clone();
+                held_request_id = Some(record.id.clone());
             }
             let mut read_setting = false;
             let mut rule_check = None;
@@ -366,10 +373,12 @@ where
                         &action,
                         declaration,
                         uncovered,
+                        &mut held_request_id,
                     )?;
                     request.federated_answer = Some(answer);
                     // A held answer must pass fresh catalog, policy and connection
                     // gates before it can create a standing row or authorize execution.
+                    reauthorized = true;
                     return self.authorize(request.clone());
                 }
                 if card_use.is_none() && covered && request.federated_row_id.is_none() {
@@ -427,7 +436,10 @@ where
                             // dispatch checks it again immediately before claim.
                             needs_live = false;
                         }
-                        CommitOutcome::Reask => return self.authorize(request.clone()),
+                        CommitOutcome::Reask => {
+                            reauthorized = true;
+                            return self.authorize(request.clone());
+                        }
                         CommitOutcome::PerCall(_) => return Err(unavailable()),
                     }
                 }
@@ -502,16 +514,16 @@ where
                     "credential_resolved"
                 },
                 Some(credential_fingerprint.clone()),
-                matches.as_ref().map(|live| DecisionRuleAudit {
+                Some(DecisionRuleAudit {
                     agent_id: None,
                     targets,
-                    winners: Some(live),
-                    rule_id: card_use
-                        .is_none()
-                        .then(|| live.first_allow())
-                        .flatten()
+                    winners: matches.as_ref(),
+                    rule_id: matches
+                        .as_ref()
+                        .filter(|_| card_use.is_none())
+                        .and_then(TargetRuleMatches::first_allow)
                         .map(|rule| rule.rule_id.as_str()),
-                    held_request_id: None,
+                    held_request_id: held_request_id.as_deref(),
                 }),
             );
             Ok(Reservation {
@@ -556,6 +568,9 @@ where
                     .then(|| (call.owner_principal.into(), call.subject.into())),
             })
         })();
+        if reauthorized {
+            return result;
+        }
         if let Err(denial) = &result {
             self.audit_decision_with_rules(
                 &request,
@@ -567,12 +582,16 @@ where
                 "deny",
                 denial.reason_code(),
                 None,
-                matches.as_ref().map(|live| DecisionRuleAudit {
+                Some(DecisionRuleAudit {
                     agent_id: None,
                     targets,
-                    winners: Some(live),
-                    rule_id: live.first_deny().map(|rule| rule.rule_id.as_str()),
-                    held_request_id: None,
+                    winners: matches.as_ref(),
+                    rule_id: matches
+                        .as_ref()
+                        .filter(|_| matches!(denial, Denial::Policy(PolicyDenial::TargetDenied)))
+                        .and_then(TargetRuleMatches::first_deny)
+                        .map(|rule| rule.rule_id.as_str()),
+                    held_request_id: held_request_id.as_deref(),
                 }),
             );
         }

@@ -421,6 +421,28 @@ where
                 return Err(denial);
             }
         };
+        let holder = request.local_rule_holder();
+        let collected = DecisionRuleAudit {
+            agent_id: holder.agent_id(),
+            targets: targets.as_deref().unwrap_or_default(),
+            winners: None,
+            rule_id: None,
+            held_request_id: None,
+        };
+        let audit_before_matching = |denial: &Denial, grant| {
+            self.audit_decision_with_rules(
+                &request,
+                &args_hash,
+                Some(&connection),
+                Some(&action),
+                grant,
+                gate_for_denial(denial),
+                "deny",
+                denial.reason_code(),
+                None,
+                Some(collected),
+            );
+        };
         let AuthorityEvaluation {
             grant,
             agent_grant_pin,
@@ -430,14 +452,7 @@ where
         } = match self.evaluate_authority(&request, &connection, &action, now) {
             Ok(value) => value,
             Err(denial) => {
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    None,
-                    &denial,
-                );
+                audit_before_matching(&denial, None);
                 return Err(denial);
             }
         };
@@ -445,28 +460,7 @@ where
         // Refuse before claiming the reservation that consumes an approval.
         if policy_effect == "block" {
             let denial = Denial::Policy(PolicyDenial::Blocked);
-            let holder = request.local_rule_holder();
-            self.audit_decision_with_rules(
-                &request,
-                &args_hash,
-                Some(&connection),
-                Some(&action),
-                grant.as_ref(),
-                gate_for_denial(&denial),
-                "deny",
-                denial.reason_code(),
-                None,
-                request
-                    .federated_caller
-                    .is_none()
-                    .then_some(DecisionRuleAudit {
-                        agent_id: holder.agent_id(),
-                        targets: targets.as_deref().unwrap_or_default(),
-                        winners: None,
-                        rule_id: None,
-                        held_request_id: None,
-                    }),
-            );
+            audit_before_matching(&denial, grant.as_ref());
             return Err(denial);
         }
         let severity = effective_severity(&action, &connection.app_key, &self.store)
@@ -512,14 +506,7 @@ where
                 }
             };
             if let Some(denial) = denial {
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    Some(&connection),
-                    Some(&action),
-                    None,
-                    &denial,
-                );
+                audit_before_matching(&denial, None);
                 return Err(denial);
             }
             if request.federated_search.is_some() && (policy_effect != "allow" || targets.is_some())
@@ -558,14 +545,7 @@ where
                 )
                 .err()
                 .unwrap_or(Denial::StoreFailure);
-            self.audit_denial(
-                &request,
-                &args_hash,
-                Some(&connection),
-                Some(&action),
-                Some(&grant),
-                &denial,
-            );
+            audit_before_matching(&denial, Some(&grant));
             return Err(denial);
         }
         let approval_id = request
@@ -986,7 +966,16 @@ where
                     intent_id = Some(authorization.intent_id);
                 }
                 Err(denial) => {
-                    audit_refusal(&denial, rule_audit);
+                    audit_refusal(
+                        &denial,
+                        DecisionRuleAudit {
+                            held_request_id: match &denial {
+                                Denial::ActionRequestCreated { request_id } => Some(request_id),
+                                _ => None,
+                            },
+                            ..rule_audit
+                        },
+                    );
                     return Err(denial);
                 }
             }

@@ -330,3 +330,4 @@ pub use transport::{
 pub mod secret_input;
 
 pub mod grant_refusal;
+pub use storage::invoke_audit;

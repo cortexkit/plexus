@@ -383,6 +383,17 @@ fn needs_quorum_surfaces_pending_action_request_with_stable_intent() {
     let envelopes = plane.envelopes();
     assert_eq!(envelopes[0].intent_id, first);
     assert_eq!(envelopes[1].intent_id, first);
+    let audit = engine
+        .store()
+        .invoke_audit_rows("direct", Default::default())
+        .unwrap()
+        .render(&Default::default());
+    assert_eq!(audit.entries.len(), 2);
+    for entry in audit.entries {
+        assert_eq!(entry.request_id.as_deref(), Some(first.as_str()));
+        assert!(entry.rule_id.is_none());
+        assert_eq!(entry.outcome, "no outcome recorded");
+    }
 }
 
 #[test]

@@ -215,7 +215,7 @@ fn audit_resolver(
         severity: None,
         decision: "deny".into(),
         reason_code: denial.reason_code().into(),
-        gate: Some("resolver".into()),
+        gate: Some("github_resolver".into()),
         args_redaction_summary: None,
         outcome: Some("not_sent".into()),
         latency_ms: None,

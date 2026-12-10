@@ -171,6 +171,8 @@ pub(crate) use requests_store::{EnsuredRequest, ReservationClaim};
 #[path = "store/audit.rs"]
 mod audit_store;
 use audit_store::{append_audit_for, append_audit_on_conn, AuditFor};
+#[path = "invoke_audit.rs"]
+pub mod invoke_audit;
 
 #[path = "store/reconciliation.rs"]
 mod reconciliation_store;
