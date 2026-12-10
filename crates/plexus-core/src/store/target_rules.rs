@@ -125,6 +125,14 @@ pub struct TargetRule {
     pub created_at_ms: i64,
 }
 
+pub(crate) struct RuleDisplayDate {
+    pub(crate) date: Option<String>,
+    pub(crate) current_year: Option<String>,
+}
+
+const RULE_COLUMNS: &str =
+    "rule_id,connection_id,holder_kind,holder_id,action,kind,scope,value,effect,made_by,created_at_ms";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum AddRuleOutcome {
     Applied(String),
@@ -263,12 +271,22 @@ impl PlexusStore {
         owner: &str,
         rule_id: &str,
     ) -> Result<RevokeRuleOutcome, StoreError> {
+        self.revoke_target_rule_audited(owner, rule_id, owner_rule_actor(owner))
+    }
+
+    /// Revoke the owner's rule while recording the route that requested it.
+    pub(crate) fn revoke_target_rule_audited(
+        &self,
+        owner: &str,
+        rule_id: &str,
+        actor: AuditActor<'_>,
+    ) -> Result<RevokeRuleOutcome, StoreError> {
         let journal = self
             .grant_journal
             .as_ref()
             .map(|path| path.with_file_name(rule_journal::NAME));
         self.inner.with_conn_fenced(|tx| {
-            revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref())
+            revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref(), actor)
         })
     }
 
@@ -279,6 +297,26 @@ impl PlexusStore {
     ) -> Result<Vec<TargetRule>, StoreError> {
         self.inner
             .with_read(|conn| live_rules_on_conn(conn, owner, connection, None))
+    }
+
+    /// Project the card's date and the current year in the same time zone.
+    /// The caller selects the SQLite modifier, not the route request.
+    pub(crate) fn list_target_rules_for_display(
+        &self,
+        owner: &str,
+        now: i64,
+        zone: &str,
+    ) -> Result<Vec<(TargetRule, RuleDisplayDate)>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(&format!(
+                "SELECT {RULE_COLUMNS},
+                    CASE WHEN substr(made_by,1,5)='card:' THEN date(created_at_ms / 1000.0,'unixepoch',?3) END,
+                    strftime('%Y',?2 / 1000.0,'unixepoch',?3)
+                 FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL ORDER BY rule_id"
+            ))?.query_map((owner, now, zone), |row| {
+                Ok((read_rule(row)?, RuleDisplayDate { date: row.get(11)?, current_year: row.get(12)? }))
+            })?.collect()
+        })
     }
 
     /// Read live rules once for the call. Target winners follow the input
@@ -437,6 +475,7 @@ fn revoke_target_rule_on_conn(
     rule_id: &str,
     now: i64,
     journal: Option<&Path>,
+    actor: AuditActor<'_>,
 ) -> rusqlite::Result<RevokeRuleOutcome> {
     let row: Option<(String, Option<String>, String)> = tx
         .query_row(
@@ -457,7 +496,7 @@ fn revoke_target_rule_on_conn(
         tx,
         RuleChange {
             owner,
-            actor: owner_rule_actor(owner),
+            actor,
             connection: &connection,
             agent_id: agent_id.as_deref(),
             rule_id,
@@ -681,12 +720,14 @@ fn live_rules_on_conn(
     connection: Option<&str>,
     action: Option<&str>,
 ) -> rusqlite::Result<Vec<TargetRule>> {
-    conn.prepare(
-        "SELECT rule_id,connection_id,holder_kind,holder_id,action,kind,scope,value,effect,made_by,created_at_ms
+    conn.prepare(&format!(
+        "SELECT {RULE_COLUMNS}
          FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL
            AND (?2 IS NULL OR connection_id=?2) AND (?3 IS NULL OR action IN (?3,'*'))
          ORDER BY rule_id",
-    )?.query_map(params![owner, connection, action], read_rule)?.collect()
+    ))?
+    .query_map(params![owner, connection, action], read_rule)?
+    .collect()
 }
 
 pub(crate) fn match_target_rules_on_conn(

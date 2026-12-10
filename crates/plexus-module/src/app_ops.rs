@@ -1,7 +1,6 @@
 //! Owner-bound rule, policy and audit operations for the operator apps.
 
 use super::*;
-use futures_util::{stream, StreamExt};
 use plexus_core::governance::catalog_policy_effect;
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{AppManifest, TargetKind};
@@ -484,28 +483,13 @@ impl Request {
         &self,
         keys: impl Iterator<Item = (String, String)>,
     ) -> BTreeMap<(String, String), String> {
-        let reader = Arc::new(DaemonScopeReader::new(
+        DaemonScopeReader::new(
             self.writer.clone(),
             self.route.version,
             Arc::clone(&self.bindings.control_replies),
-        ));
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-        let mut pending = stream::iter(keys)
-            .map(|key| {
-                let reader = Arc::clone(&reader);
-                tokio::task::spawn_blocking(move || {
-                    let name = reader.audit_pairing_name(&key.0, &key.1, deadline.into_std());
-                    name.map(|name| (key, name))
-                })
-            })
-            .buffer_unordered(8);
-        let mut names = BTreeMap::new();
-        while let Ok(Some(outcome)) = tokio::time::timeout_at(deadline, pending.next()).await {
-            if let Ok(Some((key, name))) = outcome {
-                names.insert(key, name);
-            }
-        }
-        names
+        )
+        .pairing_names(keys)
+        .await
     }
 }
 

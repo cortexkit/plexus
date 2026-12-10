@@ -1,5 +1,5 @@
-//! `permissions/v1`: revocable GitHub bot, plugin access and module search
-//! grants, shaped as rows on the operator's permissions page.
+//! `permissions/v1`: revocable grants and standing rules, shaped as rows on
+//! the operator's permissions page.
 //!
 //! Module rows cover only web and code search. GitHub bot carrier grants
 //! stay off the page: revoking one would break bot access for every agent,
@@ -38,7 +38,11 @@ use sha2::{Digest, Sha256};
 use crate::github::{PREFRONTAL_MODULE_ID, PREFRONTAL_PRINCIPAL};
 use crate::storage::catalog_plugins::{Install, PluginPairChange, OWNER as PLUGIN_OWNER};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
-use crate::storage::{AuditRecord, PlexusStore};
+use crate::storage::target_rules::{
+    RevokeRuleOutcome, RuleDisplayDate, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
+};
+use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
+use crate::text::bounded_label;
 
 /// The capability a module declares to serve `permissions.list` and
 /// `permissions.revoke`.
@@ -47,6 +51,8 @@ pub const LIST_METHOD: &str = "permissions.list";
 pub const REVOKE_METHOD: &str = "permissions.revoke";
 /// The module id rows carry, so the page can address a revoke back here.
 const MODULE: &str = "plexus";
+// Cingulate serves the same operator inventory as the local direct route.
+const RULE_OWNER: &str = "direct";
 
 /// The selectors with a row of their own. Every other selector is speech.
 const CREATE_ISSUE: &str = "create_issue";
@@ -609,6 +615,230 @@ pub fn list_with_scope_reader(
     Ok(listed)
 }
 
+/// A live rule and the reviewed words the permissions page can show for it.
+pub struct RuleRow {
+    rule: TargetRule,
+    connection: String,
+    action: String,
+    words: Option<String>,
+    answer_date: Option<String>,
+}
+
+/// A date zone set by the module, not by a permissions request.
+pub enum RuleDateZone {
+    Local,
+    Utc,
+}
+
+/// Read the operator's rules separately from the grant inventory: a rule is
+/// never folded into a capability row, and keeps its stored id on the wire.
+pub fn list_rules(
+    store: &PlexusStore,
+    agent_id: Option<&str>,
+    now: i64,
+    zone: RuleDateZone,
+) -> Result<Vec<RuleRow>, StoreError> {
+    let mut connections = BTreeMap::new();
+    let mut rows = Vec::new();
+    let zone = match zone {
+        RuleDateZone::Local => "localtime",
+        RuleDateZone::Utc => "+00:00",
+    };
+    for (rule, date) in store.list_target_rules_for_display(RULE_OWNER, now, zone)? {
+        if let Some(agent_id) = agent_id {
+            let matches = match &rule.rule.holder {
+                RuleHolder::Agent(id) => id == agent_id,
+                RuleHolder::AnyLocal => true,
+                RuleHolder::Module | RuleHolder::Paired { .. } => false,
+            };
+            if !matches {
+                continue;
+            }
+        }
+        use std::collections::btree_map::Entry;
+        let manifest = match connections.entry(rule.connection_id.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let manifest = match store.connection(RULE_OWNER, &rule.connection_id)? {
+                    Some(connection) => store
+                        .parsed_manifest(CATALOG_PRINCIPAL, &connection.app_key)?
+                        .and_then(Result::ok),
+                    None => None,
+                };
+                entry.insert(manifest)
+            }
+        };
+        // Keep stale rules visible and revocable even if their catalog entry
+        // no longer has display text.
+        let name = manifest
+            .as_ref()
+            .map_or(rule.connection_id.as_str(), |manifest| &manifest.name);
+        let connection = bounded_label(name, 36)
+            .unwrap_or_else(|| "connection".into())
+            .replace('“', "‘")
+            .replace('”', "’");
+        let (action, words) = if rule.rule.action == "*" {
+            ("any action".into(), None)
+        } else {
+            let name = &rule.rule.action;
+            let catalog_action = store.catalog_action(RULE_OWNER, &rule.connection_id, name)?;
+            let label = catalog_action.as_ref().map_or(name.as_str(), |action| {
+                crate::governance::action_label(action, name)
+            });
+            let words = manifest
+                .as_ref()
+                .and_then(|manifest| {
+                    manifest
+                        .actions_baseline
+                        .iter()
+                        .find(|action| &action.name == name)?
+                        .words
+                        .as_ref()
+                })
+                .and_then(|words| bounded_label(&words.to, 70));
+            (
+                bounded_label(label, 36).unwrap_or_else(|| "the action".into()),
+                words,
+            )
+        };
+        rows.push(RuleRow {
+            rule,
+            connection,
+            action,
+            words,
+            answer_date: format_rule_date(date),
+        });
+    }
+    Ok(rows)
+}
+
+fn format_rule_date(date: RuleDisplayDate) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let date_text = date.date?;
+    let (year, month_day) = date_text.split_once('-')?;
+    let (month, day) = month_day.split_once('-')?;
+    let month = MONTHS.get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let day = day.parse::<u8>().ok()?;
+    Some(if date.current_year.as_deref() == Some(year) {
+        format!("{day} {month}")
+    } else {
+        format!("{day} {month} {year}")
+    })
+}
+
+impl RuleRow {
+    pub fn agent_id(&self) -> Option<&str> {
+        match &self.rule.rule.holder {
+            RuleHolder::Agent(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn pairing_key(&self) -> Option<(&str, &str)> {
+        match &self.rule.rule.holder {
+            RuleHolder::Paired { caller, .. } => {
+                Some((&caller.peer_fingerprint, &caller.pairing_id))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn to_wire(&self, fleet_label: Option<&str>, peer_name: Option<&str>) -> Value {
+        let rule = &self.rule.rule;
+        let name = rule.holder.local_label(fleet_label).unwrap_or_else(|| {
+            peer_name
+                .and_then(|name| bounded_label(name, 200))
+                .unwrap_or_else(|| "a paired computer".into())
+        });
+        let holder = match &rule.holder {
+            RuleHolder::Agent(id) => json!({"kind":"agent", "agent_id":id, "label":name}),
+            RuleHolder::Module => json!({"kind":"module", "label":name}),
+            RuleHolder::AnyLocal => json!({"kind":"any", "label":name}),
+            RuleHolder::Paired { caller, selector } => json!({
+                "kind":"federated", "label":name, "peer_fingerprint":caller.peer_fingerprint,
+                "pairing_id":caller.pairing_id, "peer_class":caller.peer_class, "selector":selector,
+            }),
+        };
+        let (origin, card_ref) = match &rule.made_by {
+            RuleOrigin::App => ("app", None),
+            RuleOrigin::Card(card_ref) => ("card", Some(card_ref)),
+            RuleOrigin::Migration => ("migration", None),
+        };
+        let scope = match &rule.target {
+            RuleTarget::Action => "action_rule",
+            RuleTarget::Target { .. } => "target_rule",
+        };
+        let mut row = json!({
+            "id": self.rule.rule_id,
+            "module": MODULE,
+            "holder": holder,
+            "effect": if rule.effect == RuleEffect::Allow { "allow" } else { "deny" },
+            "origin": origin,
+            "subject_label": format!("“{}”: {}", self.connection, self.words.as_deref().unwrap_or(&self.action)),
+            "scope": scope,
+            "scope_label": self.scope_label(&name),
+            "granted_at_ms": self.rule.created_at_ms,
+        });
+        if let Some(id) = self.agent_id() {
+            row["agent_id"] = json!(id);
+        }
+        if let Some(card_ref) = card_ref {
+            row["card_ref"] = json!(card_ref);
+        }
+        row
+    }
+
+    fn scope_label(&self, holder: &str) -> String {
+        let rule = &self.rule.rule;
+        let suffix = self
+            .answer_date
+            .as_deref()
+            .map(|date| format!(", from your answer on {date}"))
+            .unwrap_or_default();
+        let mut chars = holder.chars();
+        let sentence_holder = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars)
+            .collect::<String>();
+        let subject = match (&rule.holder, rule.effect) {
+            (RuleHolder::AnyLocal, RuleEffect::Deny) => "No Alfonso may".into(),
+            (_, effect) => {
+                let name =
+                    bounded_label(&sentence_holder, 48).unwrap_or_else(|| "This caller".into());
+                let modal = if effect == RuleEffect::Allow {
+                    "may"
+                } else {
+                    "may not"
+                };
+                format!("{name} {modal}")
+            }
+        };
+        let action = self
+            .words
+            .clone()
+            .unwrap_or_else(|| format!("use “{}” for {}", self.connection, self.action));
+        let mut phrase = format!("{subject} {action}");
+        if let RuleTarget::Target { kind, scope, value } = &rule.target {
+            let separator = if self.words.is_some() { " " } else { " — " };
+            // Shorten the destination, not the words that distinguish a
+            // wider rule from an exact rule.
+            let fixed = kind.format_rule_value(*scope, "").chars().count();
+            let room = 200usize.saturating_sub(
+                phrase.chars().count() + separator.chars().count() + suffix.chars().count() + fixed,
+            );
+            if let Some(target) = bounded_label(value, room) {
+                phrase.push_str(separator);
+                phrase.push_str(&kind.format_rule_value(*scope, &target));
+            }
+        }
+        crate::text::shorten_label(&format!("{phrase}{suffix}"), 200)
+    }
+}
+
 /// What `permissions.revoke` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevokeOutcome {
@@ -618,7 +848,9 @@ pub enum RevokeOutcome {
     /// The federated row was deleted and outstanding consent requests for
     /// its caller identity, subject and scope were retired.
     FederatedRevoked,
-    /// No stored federated row or live local grants remain for this id.
+    /// The standing rule is revoked, including when a previous call revoked it.
+    RuleRevoked,
+    /// No matching row exists in this id namespace.
     NotFound,
 }
 
@@ -657,6 +889,24 @@ pub fn revoke_with_plugin_changes(
     now: i64,
     mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
+    if id.starts_with("plxr_") {
+        let actor = AuditActor {
+            kind: if caller == "direct" {
+                "direct"
+            } else {
+                "cingulate"
+            },
+            principal: caller,
+        };
+        return Ok(
+            match store.revoke_target_rule_audited(RULE_OWNER, id, actor)? {
+                RevokeRuleOutcome::Applied | RevokeRuleOutcome::Unchanged => {
+                    RevokeOutcome::RuleRevoked
+                }
+                RevokeRuleOutcome::NotFound => RevokeOutcome::NotFound,
+            },
+        );
+    }
     if id.starts_with("plxf_") {
         return Ok(if store.delete_federated_row(id)? {
             RevokeOutcome::FederatedRevoked

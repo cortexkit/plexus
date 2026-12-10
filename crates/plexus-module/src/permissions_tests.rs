@@ -8,6 +8,8 @@ use super::*;
 
 #[path = "permissions_federated_revoke_tests.rs"]
 mod federated_revoke_tests;
+#[path = "permissions_rule_tests.rs"]
+mod rule_tests;
 use plexus_core::permissions::{row_id, Capability};
 use plexus_core::storage::github_store::{
     GithubHandle, GithubImportRow, GithubImportedGrant, GithubImportedPolicy,
@@ -278,10 +280,44 @@ async fn route_call(
     )
     .unwrap();
     let (writer, mut responses) = mpsc::channel(1);
-    handle_tool_request(frame, &writer, state, &routes)
-        .await
-        .unwrap();
-    let reply = recv_within(responses.recv(), Duration::from_secs(5), "route reply").await;
+    let receive = async {
+        loop {
+            let reply: Frame =
+                recv_within(responses.recv(), Duration::from_secs(5), "route reply").await;
+            if reply.header.channel != 0 {
+                break reply;
+            }
+            let request: subc_protocol::session::ModuleControlRequestFromModule =
+                serde_json::from_slice(&reply.body).unwrap();
+            let subc_protocol::session::ModuleControlRequestFromModule::ScopeDescribe {
+                scope_ref,
+                ..
+            } = request
+            else {
+                panic!("a permissions read must not ask for operator confirmation");
+            };
+            assert_eq!(scope_ref, "fed-base:test-peer:test-pairing");
+            assert!(routes.control_replies.complete(
+                Frame::build_with_version(
+                    reply.header.ver,
+                    FrameType::Error,
+                    wire::control_flags(),
+                    0,
+                    0,
+                    reply.header.corr,
+                    serde_json::to_vec(&subc_protocol::ErrorBody::new(
+                        "unavailable",
+                        "test pairing unavailable"
+                    ))
+                    .unwrap(),
+                )
+                .unwrap()
+            ));
+        }
+    };
+    let (handled, reply) =
+        tokio::join!(handle_tool_request(frame, &writer, state, &routes), receive);
+    handled.unwrap();
     serde_json::from_slice(&reply.body).unwrap()
 }
 

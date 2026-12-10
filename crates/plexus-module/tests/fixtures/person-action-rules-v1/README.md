@@ -25,3 +25,15 @@ Regenerate on Linux with:
 ```sh
 PLEXUS_REGENERATE_APP_OPS_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::app_operation_samples
 ```
+
+`permissions-list.json` captures five rows from the permissions list handler:
+an exact address, a domain, an action rule, a deny, and an allow that covers any
+local agent (shown as “any Alfonso”). The test fleet names the individual agent
+ALF. The test uses fixed UTC dates and replaces the random rule IDs with named
+placeholders; labels and other fields come from the handler unchanged.
+
+Regenerate on Linux with:
+
+```sh
+PLEXUS_REGENERATE_PERMISSIONS_RULE_FIXTURE=1 cargo test --locked -p plexus-module --lib permissions_list_rule_samples
+```

@@ -549,7 +549,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         .filter(|method| permissions::is_method(method))
     {
         let reply = match route_bindings.binding(channel, epoch)? {
-            Some(binding) => blocking_section(|| {
+            Some(binding) => {
                 permissions::run(
                     state,
                     &principal::principal_key(&binding.principal),
@@ -557,8 +557,14 @@ pub(super) async fn handle_tool_request_with_reply_guard(
                     binding.scope.as_ref(),
                     method,
                     object,
+                    DaemonScopeReader::new(
+                        writer.clone(),
+                        frame.header.ver,
+                        Arc::clone(&route_bindings.control_replies),
+                    ),
                 )
-            }),
+                .await
+            }
             None => tool_error(
                 "route_not_bound",
                 "permissions operations require an accepted route.bind",

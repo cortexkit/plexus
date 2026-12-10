@@ -10,11 +10,12 @@
 //! blocking section, just before a stored approval would be claimed for
 //! sending, and that decision needs the answer first.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc as std_mpsc, Mutex};
+use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::{stream, StreamExt};
 use plexus_core::scope::{
     parse_scope_owner, CallScope, ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus,
 };
@@ -124,9 +125,34 @@ impl DaemonScopeReader {
         describe_reply(&reply)
     }
 
+    /// Resolve display names without delaying the reply for unavailable peers.
+    pub(super) async fn pairing_names(
+        self,
+        keys: impl Iterator<Item = (String, String)>,
+    ) -> BTreeMap<(String, String), String> {
+        let reader = Arc::new(self);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let mut pending = stream::iter(keys)
+            .map(|key| {
+                let reader = Arc::clone(&reader);
+                tokio::task::spawn_blocking(move || {
+                    let name = reader.pairing_name(&key.0, &key.1, deadline.into_std());
+                    name.map(|name| (key, name))
+                })
+            })
+            .buffer_unordered(8);
+        let mut names = BTreeMap::new();
+        while let Ok(Some(outcome)) = tokio::time::timeout_at(deadline, pending.next()).await {
+            if let Ok(Some((key, name))) = outcome {
+                names.insert(key, name);
+            }
+        }
+        names
+    }
+
     /// Use the live daemon stamp rather than a historical name from a rule or
     /// card. Match both components so a replaced pairing cannot name old rows.
-    pub(super) fn audit_pairing_name(
+    fn pairing_name(
         &self,
         fingerprint: &str,
         pairing: &str,

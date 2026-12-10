@@ -1,0 +1,83 @@
+{
+  "result": {
+    "grants": [
+      {
+        "agent_id": "agent-a",
+        "card_ref": "card-42",
+        "effect": "allow",
+        "granted_at_ms": 1765324800000,
+        "holder": {
+          "agent_id": "agent-a",
+          "kind": "agent",
+          "label": "ALF"
+        },
+        "id": "plxr_fixture_exact",
+        "module": "plexus",
+        "origin": "card",
+        "scope": "target_rule",
+        "scope_label": "ALF may send mail to abc@aab.com, from your answer on 10 Dec",
+        "subject_label": "“Test Mail”: send mail to"
+      },
+      {
+        "agent_id": "agent-a",
+        "effect": "allow",
+        "granted_at_ms": 1765324800000,
+        "holder": {
+          "agent_id": "agent-a",
+          "kind": "agent",
+          "label": "ALF"
+        },
+        "id": "plxr_fixture_domain",
+        "module": "plexus",
+        "origin": "app",
+        "scope": "target_rule",
+        "scope_label": "ALF may send mail to anyone at aab.com",
+        "subject_label": "“Test Mail”: send mail to"
+      },
+      {
+        "agent_id": "agent-a",
+        "effect": "allow",
+        "granted_at_ms": 1765324800000,
+        "holder": {
+          "agent_id": "agent-a",
+          "kind": "agent",
+          "label": "ALF"
+        },
+        "id": "plxr_fixture_action",
+        "module": "plexus",
+        "origin": "app",
+        "scope": "action_rule",
+        "scope_label": "ALF may use “Test Mail” for draft",
+        "subject_label": "“Test Mail”: draft"
+      },
+      {
+        "effect": "deny",
+        "granted_at_ms": 1765324800000,
+        "holder": {
+          "kind": "any",
+          "label": "any Alfonso"
+        },
+        "id": "plxr_fixture_deny",
+        "module": "plexus",
+        "origin": "app",
+        "scope": "target_rule",
+        "scope_label": "No Alfonso may send mail to x@y.com",
+        "subject_label": "“Test Mail”: send mail to"
+      },
+      {
+        "effect": "allow",
+        "granted_at_ms": 1765324800000,
+        "holder": {
+          "kind": "any",
+          "label": "any Alfonso"
+        },
+        "id": "plxr_fixture_any_alfonso",
+        "module": "plexus",
+        "origin": "app",
+        "scope": "target_rule",
+        "scope_label": "Any Alfonso may send mail to anyone at aab.com",
+        "subject_label": "“Test Mail”: send mail to"
+      }
+    ]
+  }
+}

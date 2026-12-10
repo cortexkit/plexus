@@ -348,8 +348,8 @@ fn boot_catalog_refusal_names_the_input_file() {
     );
 }
 
-#[test]
-fn permissions_refuse_unknown_top_level_fields() {
+#[tokio::test]
+async fn permissions_refuse_unknown_top_level_fields() {
     let state = state();
     let reply = permissions::run(
         &state,
@@ -360,7 +360,9 @@ fn permissions_refuse_unknown_top_level_fields() {
         json!({"method":"permissions.list","params":{},"typo":true})
             .as_object()
             .unwrap(),
-    );
+        DaemonScopeReader::new(mpsc::channel(1).0, PROTOCOL_VERSION, Arc::default()),
+    )
+    .await;
     assert_eq!(
         reply["error"]["code"], "invalid_request",
         "unknown top-level permissions fields must be refused"
