@@ -696,9 +696,19 @@ async fn local_card_email_sample_matches_the_requester() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|option| option["id"].as_str().unwrap())
+            .map(|option| {
+                (
+                    option["id"].as_str().unwrap(),
+                    option["effect"].as_str().unwrap(),
+                )
+            })
             .collect::<Vec<_>>(),
-        ["approve", "always_exact", "always_scope", "deny"]
+        [
+            ("approve", "grant"),
+            ("always_exact", "grant"),
+            ("always_scope", "grant"),
+            ("deny", "decline"),
+        ]
     );
     body["requester_ref"] = json!("req_fixture");
     body["expires_in_ms"] = json!(60000);

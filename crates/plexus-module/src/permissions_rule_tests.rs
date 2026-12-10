@@ -36,7 +36,7 @@ fn seed_mail(store: &PlexusStore, owner: &str) {
         "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":["to"]},
         "actions_baseline":[
             {"name":SEND, "risk":"write", "words":{"to":"send mail to","does":"sends mail"},
-             "input_schema":{"type":"object","properties":{"to":{"type":"string"}}},
+             "input_schema":{"type":"object","properties":{"to":{"type":"string"}}, "required":["to"]},
              "targets":[{"kind":"email","pointer":"/to"}]},
             {"name":DRAFT, "risk":"write", "input_schema":{"type":"object"}}
         ],

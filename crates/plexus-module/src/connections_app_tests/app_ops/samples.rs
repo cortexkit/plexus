@@ -116,6 +116,31 @@ async fn app_operation_samples() {
     assert!(audit["body"]["entries"][0]["ts"].is_number());
     audit["body"]["entries"][0]["ts"] = json!(NOW_MS);
     samples.insert("audit_list".into(), audit);
+    for (name, answer) in [
+        (
+            "policies_set_check_declined",
+            Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+        ),
+        (
+            "policies_set_check_unavailable",
+            Some("OPERATOR_UNAVAILABLE"),
+        ),
+        ("policies_set_allow", None),
+    ] {
+        let (id, check, prompt) = begin_check(&mut rig, SET, policy(SEND, "allow")).await;
+        let reply = answer_check(&mut rig, id, &check, answer).await;
+        match answer {
+            Some(subc_protocol::error_codes::OPERATOR_DECLINED) => {
+                assert_eq!(body(&reply), json!({"outcome":"declined"}));
+            }
+            Some(_) => refused(&reply, "operator_confirmation_unavailable"),
+            None => assert_eq!(body(&reply), json!({"outcome":"set"})),
+        }
+        samples.insert(
+            name.into(),
+            json!({"check":prompt,"reply":sample_frame(&reply)}),
+        );
+    }
     check_sample(Value::Object(samples));
 }
 

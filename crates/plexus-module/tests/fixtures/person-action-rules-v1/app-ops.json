@@ -149,6 +149,58 @@
     },
     "type": "Response"
   },
+  "policies_set_allow": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "policies.set",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow send mail with “Test Mail” (send) on connection “shared”"
+    },
+    "reply": {
+      "body": {
+        "outcome": "set"
+      },
+      "type": "Response"
+    }
+  },
+  "policies_set_check_declined": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "policies.set",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow send mail with “Test Mail” (send) on connection “shared”"
+    },
+    "reply": {
+      "body": {
+        "outcome": "declined"
+      },
+      "type": "Response"
+    }
+  },
+  "policies_set_check_unavailable": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "policies.set",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Allow send mail with “Test Mail” (send) on connection “shared”"
+    },
+    "reply": {
+      "body": {
+        "code": "operator_confirmation_unavailable",
+        "detail": {
+          "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
+        },
+        "message": "the computer could not check this change"
+      },
+      "type": "Error"
+    }
+  },
   "rules_add": {
     "check": {
       "kind": "operation",

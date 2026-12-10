@@ -21,10 +21,10 @@ fn seed_app(store: &PlexusStore, owner: &str, connection: &str) {
         "actions_baseline":[
             {"name":"inspect", "risk":"read", "input_schema":{"type":"object"}},
             {"name":"send", "risk":"write", "words":{"to":"send mail","does":"sends mail"},
-             "input_schema":{"type":"object","properties":{"to":{"type":"string"}}},
+             "input_schema":{"type":"object","properties":{"to":{"type":"string"}}, "required":["to"]},
              "targets":[{"kind":"email","pointer":"/to"}]},
             {"name":"navigate", "risk":"write", "words":{"to":"open a site","does":"opens a site"},
-             "input_schema":{"type":"object","properties":{"url":{"type":"string"}}},
+             "input_schema":{"type":"object","properties":{"url":{"type":"string"}}, "required":["url"]},
              "targets":[{"kind":"web.host","pointer":"/url"}]}
         ],
         "defaults":{"ask_first_risk":["write"]}, "availability":"ga"
