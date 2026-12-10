@@ -3567,12 +3567,25 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
     assert_eq!(approval_status(&seed_engine, &id), "approved");
 }
 
+fn pin_test_team_target_schema(path: &Path) {
+    let schema =
+        json!({"type":"object","properties":{"team":{"type":"string"}}, "required":["team"]});
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "UPDATE catalog_actions SET schema_json=?1, schema_hash=?2 WHERE name='write_item'",
+            (schema.to_string(), jcs_sha256(&schema).unwrap()),
+        )
+        .unwrap();
+}
+
 #[test]
 fn target_declaration_web_host_is_not_covered_by_an_email_rule() {
     use plexus_core::storage::target_rules::{
         AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
     };
-    let (_path, engine) = seed("web-host-target");
+    let (path, engine) = seed("web-host-target");
+    pin_test_team_target_schema(&path);
     let store = engine.store();
     assert!(matches!(
         store
@@ -3626,7 +3639,8 @@ fn target_declaration_web_host_is_not_covered_by_an_email_rule() {
 
 #[test]
 fn target_declaration_gate_refuses_unparseable_values_before_filing() {
-    let (_path, engine) = seed("invalid-target-values");
+    let (path, engine) = seed("invalid-target-values");
+    pin_test_team_target_schema(&path);
     for (kind, invalid) in [
         ("email", "not an address"),
         ("web.host", "ftp://example.com"),
@@ -3700,7 +3714,7 @@ fn owners_sharing_a_connection_id_cannot_send_through_it() {
         "auth":{"mode":"none"},"credential_bindings":[],
         "resource_filters":{"required":[],"optional":[],"write_enabling":["to"]},
         "actions_baseline":[{"name":"send","risk":"write","targets":[{"pointer":"/to","kind":"email"}],"words":{"to":"send to","does":"sends"},"http":{"method":"POST","path":"/send","args_schema":{
-            "type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"additionalProperties":false
+            "type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"required":["to"],"additionalProperties":false
         }}}],
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},"availability":"ga"
     }))
@@ -3935,7 +3949,7 @@ fn messaging_manifest(has_targets: bool) -> plexus_core::IngestedManifest {
         "auth":{"mode":"none"},"credential_bindings":[],
         "resource_filters":{"required":[],"optional":[],"write_enabling":["to"]},
         "actions_baseline":[{"name":"send","risk":"read","http":{"method":"POST","path":"/send","args_schema":{
-            "type":"object","properties":{"to":{"type":"string"}},"additionalProperties":false
+            "type":"object","properties":{"to":{"type":"string"}},"required":["to"],"additionalProperties":false
         }}}],
         "defaults":{"ask_first_risk":[],"rate_limit":{"calls_per_min":60}},"availability":"ga"
     });

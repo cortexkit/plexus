@@ -40,7 +40,16 @@
     { "name": "get-email", "risk": "read" },
     {
       "name": "send-email",
-      "risk": "destructive"
+      "risk": "destructive",
+      // Resend's MCP schema defines required `to` and optional `cc` and `bcc`:
+      // https://github.com/resend/resend-mcp/blob/597f91719b61f4f710f284e0bca4aa0956710f8f/src/tools/emails.ts#L33-L86
+      // Discovery checks all three pointers against the live input schema before pinning it.
+      "targets": [
+        { "pointer": "/to", "kind": "email" },
+        { "pointer": "/cc", "kind": "email", "optional": true },
+        { "pointer": "/bcc", "kind": "email", "optional": true }
+      ],
+      "words": { "to": "send mail to", "does": "sends mail" }
     },
     {
       "name": "cancel-email",

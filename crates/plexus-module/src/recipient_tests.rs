@@ -75,7 +75,7 @@ fn manifest_value(declared: bool) -> Value {
         "auth":{"mode":"none"},"credential_bindings":[],
         "resource_filters":{"required":[],"optional":[],"write_enabling":["to"]},
         "actions_baseline":[{"name":"send","risk":"write","http":{"method":"POST","path":"/send","args_schema":{
-            "type":"object","properties":{"to":{"type":"string"},"cc":{"type":"array","items":{"type":"string"}},"text":{"type":"string"}},"additionalProperties":false
+            "type":"object","properties":{"to":{"type":"string"},"cc":{"type":"array","items":{"type":"string"}},"text":{"type":"string"}},"required":["to","cc"],"additionalProperties":false
         }}}],
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},"availability":"ga"
     });
@@ -482,15 +482,17 @@ fn manifest_unresolvable_recipient_pointer_refuses_ingest_by_action_and_pointer(
 }
 
 #[test]
-fn non_rest_declaration_requires_and_accepts_its_reviewed_input_schema() {
+fn mcp_declaration_accepts_a_reviewed_input_schema_or_defers_to_discovery() {
     let mut value = manifest_value(true);
     let schema = value["actions_baseline"][0]["http"]["args_schema"].clone();
     value["transport"]["kind"] = json!("mcp_remote");
+    value["reuse_path"] = json!("mcp_direct");
+    value["resource_filters"]["write_enabling"] = json!([]);
     value["actions_baseline"][0]
         .as_object_mut()
         .unwrap()
         .remove("http");
-    assert!(plexus_core::manifest::ingest_value(value.clone()).is_err());
+    plexus_core::manifest::ingest_value(value.clone()).expect("MCP targets can wait for discovery");
     value["actions_baseline"][0]["input_schema"] = schema;
     assert!(plexus_core::manifest::ingest_value(value).is_ok());
 }

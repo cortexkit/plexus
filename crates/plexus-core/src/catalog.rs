@@ -753,16 +753,13 @@ impl CatalogReconciler {
                 Some(declaration)
                     if declaration.targets.as_ref().is_some_and(|targets| {
                         targets.iter().any(|target| {
-                            !crate::targets::target_pointer_valid(
-                                &action.input_schema,
-                                &target.pointer,
-                            )
+                            !crate::targets::target_declaration_valid(&action.input_schema, target)
                         })
                     }) =>
                 {
                     (
                         "quarantined",
-                        Some("recipient_schema_requires_review".to_string()),
+                        Some(crate::targets::SCHEMA_REVIEW_REASON.to_string()),
                     )
                 }
                 Some(_) => ("active", None),
@@ -1104,6 +1101,72 @@ mod tests {
             Some("schema_changed_requires_review"),
             "schema drift without recipients must name schema review"
         );
+    }
+
+    #[test]
+    fn target_declaration_discovery_checks_required_and_optional_fields_before_pinning() {
+        let value = serde_json::to_value(test_manifest()).unwrap();
+        let mut manifest = value;
+        manifest["actions_baseline"][1]["targets"] = json!([
+            {"pointer":"/to","kind":"email"},
+            {"pointer":"/cc","kind":"email","optional":true}
+        ]);
+        manifest["actions_baseline"][1]["words"] = json!({"to":"send to","does":"sends"});
+        // Compare first discoveries independently so a previous quarantine does
+        // not decide the result of a different observed schema.
+        let manifest = ingest_value(manifest).unwrap();
+        let valid = json!({"type":"object","properties":{
+            "to":{"type":"string"}, "cc":{"type":"string"}
+        },"required":["to"]});
+        let mut no_cc = valid.clone();
+        no_cc["properties"].as_object_mut().unwrap().remove("cc");
+        let mut optional_to = valid.clone();
+        optional_to["required"] = json!([]);
+        let mut required_cc = valid.clone();
+        required_cc["required"] = json!(["to", "cc"]);
+        for (schema, expected_reason) in [
+            (no_cc, Some("recipient_schema_requires_review")),
+            (optional_to, Some("recipient_schema_requires_review")),
+            (required_cc, Some("recipient_schema_requires_review")),
+            (valid, None),
+        ] {
+            let (store, _path) = test_store();
+            store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
+            store
+                .seed_catalog_from_manifest("direct", "connection", "mock")
+                .unwrap();
+            let reconciler = CatalogReconciler::new(
+                store.clone(),
+                Arc::new(McpRemoteTransport::default()),
+                Default::default(),
+            );
+            reconciler
+                .reconcile(
+                    "direct",
+                    &McpConnection::new("connection", "http://127.0.0.1/mcp"),
+                    &manifest.manifest,
+                    &[action("write_tool", schema.clone())],
+                )
+                .unwrap();
+            let row = store
+                .catalog_action("direct", "connection", "write_tool")
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                row.quarantine_reason.as_deref(),
+                expected_reason,
+                "{schema}"
+            );
+            assert_eq!(
+                row.status,
+                if expected_reason.is_none() {
+                    "active"
+                } else {
+                    "quarantined"
+                }
+            );
+            assert_eq!(row.schema_hash, jcs_sha256(&schema).unwrap());
+        }
     }
 
     #[test]

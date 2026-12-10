@@ -6,6 +6,8 @@ use serde_json::Value;
 mod kinds;
 pub use kinds::TargetScope;
 
+pub(crate) const SCHEMA_REVIEW_REASON: &str = "recipient_schema_requires_review";
+
 /// A kind and its normalized invocation value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Target {
@@ -38,6 +40,25 @@ impl TargetPointer {
         }
         Some(Self { path, projection })
     }
+
+    fn schema_parent<'s, 'p>(&'p self, schema: &'s Value) -> Option<(&'s Value, &'p str)> {
+        if let Some(field) = &self.projection {
+            let array = self
+                .path
+                .iter()
+                .try_fold(schema, |node, key| property(node, key))?;
+            if array.get("type")?.as_str()? != "array" {
+                return None;
+            }
+            Some((array.get("items")?, field))
+        } else {
+            let (field, parents) = self.path.split_last()?;
+            let parent = parents
+                .iter()
+                .try_fold(schema, |node, key| property(node, key))?;
+            Some((parent, field))
+        }
+    }
 }
 
 fn decode_token(token: &str) -> Option<String> {
@@ -65,32 +86,46 @@ fn decode_token(token: &str) -> Option<String> {
 /// A pointer must lead through reviewed object properties to a string or an
 /// array of strings. A final `/*/field` checks that field on every array item.
 pub fn target_pointer_valid(schema: &Value, pointer: &str) -> bool {
-    fn property<'a>(node: &'a Value, field: &str) -> Option<&'a Value> {
-        if node.get("type")?.as_str()? != "object" {
-            return None;
-        }
-        node.get("properties")?.get(field)
-    }
+    TargetPointer::parse(pointer)
+        .and_then(|pointer| {
+            pointer
+                .schema_parent(schema)
+                .and_then(|(parent, field)| property(parent, field))
+        })
+        .is_some_and(string_or_string_array)
+}
 
-    let Some(pointer) = TargetPointer::parse(pointer) else {
+pub(crate) fn target_pointer_syntax_valid(pointer: &str) -> bool {
+    TargetPointer::parse(pointer).is_some()
+}
+
+/// A reviewed target must resolve, and its optionality must agree with the
+/// input schema of the action being offered or invoked.
+pub fn target_declaration_valid(schema: &Value, target: &TargetDeclaration) -> bool {
+    let Some(pointer) = TargetPointer::parse(&target.pointer) else {
         return false;
     };
-    let mut node = schema;
-    for field in &pointer.path {
-        let Some(child) = property(node, field) else {
-            return false;
-        };
-        node = child;
-    }
-    if let Some(field) = &pointer.projection {
-        if node.get("type").and_then(Value::as_str) != Some("array") {
-            return false;
+    let Some((parent, field)) = pointer.schema_parent(schema) else {
+        return false;
+    };
+    let required = match parent.get("required") {
+        None => false,
+        Some(Value::Array(fields)) if fields.iter().all(Value::is_string) => {
+            fields.iter().any(|name| name.as_str() == Some(field))
         }
-        let Some(child) = node.get("items").and_then(|item| property(item, field)) else {
-            return false;
-        };
-        node = child;
+        Some(_) => return false,
+    };
+    target.optional != required && property(parent, field).is_some_and(string_or_string_array)
+}
+
+fn property<'a>(node: &'a Value, field: &str) -> Option<&'a Value> {
+    if node.get("type")?.as_str()? != "object" {
+        return None;
     }
+    node.get("properties")?.get(field)
+}
+
+fn string_or_string_array(node: &Value) -> bool {
     match node.get("type").and_then(Value::as_str) {
         Some("string") => true,
         Some("array") => node.pointer("/items/type").and_then(Value::as_str) == Some("string"),
@@ -98,7 +133,7 @@ pub fn target_pointer_valid(schema: &Value, pointer: &str) -> bool {
     }
 }
 
-/// Resolve every declaration, refusing missing, non-string or unparseable values.
+/// Resolve every declaration, refusing missing required fields, non-string or unparseable values.
 pub(crate) fn collect_targets(
     declarations: &[TargetDeclaration],
     args: &Value,
@@ -107,18 +142,22 @@ pub(crate) fn collect_targets(
     for declaration in declarations {
         let invalid = || declaration.pointer.clone();
         let pointer = TargetPointer::parse(&declaration.pointer).ok_or_else(invalid)?;
-        let node = pointer
-            .path
-            .iter()
-            .try_fold(args, |node, field| node.get(field.as_str()))
-            .ok_or_else(invalid)?;
         if let Some(field) = pointer.projection {
+            let node = pointer
+                .path
+                .iter()
+                .try_fold(args, |node, field| node.get(field.as_str()))
+                .ok_or_else(invalid)?;
             for item in node.as_array().ok_or_else(invalid)? {
-                let value = item.get(field.as_str()).ok_or_else(invalid)?;
-                append_values(&mut targets, declaration.kind, value).ok_or_else(invalid)?;
+                append_field(&mut targets, declaration, item, &field).ok_or_else(invalid)?;
             }
         } else {
-            append_values(&mut targets, declaration.kind, node).ok_or_else(invalid)?;
+            let (field, path) = pointer.path.split_last().ok_or_else(invalid)?;
+            let node = path
+                .iter()
+                .try_fold(args, |node, field| node.get(field.as_str()))
+                .ok_or_else(invalid)?;
+            append_field(&mut targets, declaration, node, field).ok_or_else(invalid)?;
         }
     }
     // Empty optional arrays are valid alongside actual targets, but an entirely
@@ -132,6 +171,19 @@ pub(crate) fn collect_targets(
     targets.sort();
     targets.dedup();
     Ok(targets)
+}
+
+fn append_field(
+    targets: &mut Vec<Target>,
+    declaration: &TargetDeclaration,
+    parent: &Value,
+    field: &str,
+) -> Option<()> {
+    match parent.as_object()?.get(field) {
+        Some(value) => append_values(targets, declaration.kind, value),
+        None if declaration.optional => Some(()),
+        None => None,
+    }
 }
 
 fn append_values(targets: &mut Vec<Target>, kind: TargetKind, node: &Value) -> Option<()> {
@@ -156,6 +208,7 @@ mod tests {
         TargetDeclaration {
             pointer: pointer.into(),
             kind: TargetKind::Email,
+            optional: false,
         }
     }
 
@@ -229,12 +282,38 @@ mod tests {
     }
 
     #[test]
+    fn optional_targets_only_skip_absent_fields() {
+        let declarations: Vec<TargetDeclaration> = serde_json::from_value(json!([
+            {"pointer":"/to","kind":"email"},
+            {"pointer":"/cc","kind":"email","optional":true},
+            {"pointer":"/bcc","kind":"email","optional":true}
+        ]))
+        .unwrap();
+        assert_eq!(
+            email_values(&declarations, &json!({"to":["a@b.com"],"cc":["C@B.COM"]})),
+            Ok(vec!["a@b.com".into(), "c@b.com".into()])
+        );
+        assert_eq!(email_values(&declarations, &json!({})), Err("/to".into()));
+        assert_eq!(
+            email_values(&declarations, &json!({"to":[]})),
+            Err("/to".into())
+        );
+        for invalid in [json!(null), json!([42]), json!([" "])] {
+            assert_eq!(
+                email_values(&declarations, &json!({"to":["a@b.com"],"bcc":invalid})),
+                Err("/bcc".into())
+            );
+        }
+    }
+
+    #[test]
     fn collection_deduplicates_both_kinds_after_normalizing() {
         let declarations = [
             email("/to"),
             TargetDeclaration {
                 pointer: "/urls".into(),
                 kind: TargetKind::WebHost,
+                optional: false,
             },
         ];
         let args = json!({

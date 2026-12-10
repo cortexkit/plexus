@@ -27,7 +27,7 @@ fn fixture() -> (Engine, rusqlite::Connection) {
             connection_id: "connection".into(),
             name: "write_item".into(),
             title: None,
-            schema: json!({"type":"object","properties":{"repo":{"type":"string"}}}),
+            schema: json!({"type":"object","properties":{"repo":{"type":"string"}},"required":["repo"]}),
             schema_hash: "schema".into(),
             risk: "read".into(),
             severity: "S1".into(),

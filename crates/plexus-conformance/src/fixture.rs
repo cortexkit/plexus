@@ -84,12 +84,38 @@ fixture_registry! {
     "supabase" => supabase, default_stub_tool;
     "neon" => neon, default_stub_tool;
     "posthog_rest" => posthog_rest, default_stub_tool;
-    "resend" => resend, default_stub_tool;
-    "browserbase" => browserbase, default_stub_tool;
+    "resend" => resend, resend_stub_tool;
+    "browserbase" => browserbase, browserbase_stub_tool;
 }
 
 fn default_stub_tool(name: &str) -> StubTool {
     StubTool::simple(name)
+}
+
+fn resend_stub_tool(name: &str) -> StubTool {
+    if name != "send-email" {
+        return default_stub_tool(name);
+    }
+    let addresses = json!({"type":"array","items":{"type":"string"}});
+    StubTool::new(
+        name,
+        json!({ "type":"object", "properties":{
+        "to": addresses, "cc": addresses, "bcc": addresses,
+        "from":{"type":"string"}, "subject":{"type":"string"}, "text":{"type":"string"}
+    }, "required":["to", "from"] }),
+    )
+}
+
+fn browserbase_stub_tool(name: &str) -> StubTool {
+    if name != "navigate" {
+        return default_stub_tool(name);
+    }
+    StubTool::new(
+        name,
+        json!({ "type":"object", "properties":{
+            "url":{"type":"string"}
+        }, "required":["url"] }),
+    )
 }
 
 impl ConnectorFixture {
@@ -845,9 +871,8 @@ impl ConnectorFixture {
             }),
             denied_resource_args: json!({
                 "domain_allowlist": "forbidden.example",
-                "url": "https://forbidden.example"
+                "action": "click #conformance"
             }),
-            resource_filter_action: Some("navigate".to_string()),
             ..Self::defaults()
         }
     }

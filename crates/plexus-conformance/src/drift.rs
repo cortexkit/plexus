@@ -471,10 +471,7 @@ fn compare_reviewed_schemas(
                 .is_some_and(|expected| expected != &served.input_schema);
             let targets_changed = declared.targets.as_ref().is_some_and(|targets| {
                 targets.iter().any(|target| {
-                    !plexus_core::targets::target_pointer_valid(
-                        &served.input_schema,
-                        &target.pointer,
-                    )
+                    !plexus_core::targets::target_declaration_valid(&served.input_schema, target)
                 })
             });
             (schema_changed || targets_changed).then(|| declared.name.clone())
@@ -965,6 +962,7 @@ mod tests {
             Some(vec![plexus_core::manifest::TargetDeclaration {
                 pointer: "/recipient".into(),
                 kind: plexus_core::manifest::TargetKind::Email,
+                optional: false,
             }]);
         assert!(
             matches!(

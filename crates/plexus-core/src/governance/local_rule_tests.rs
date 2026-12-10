@@ -21,11 +21,12 @@ fn manifest_with(
     name: &str,
     customize: impl FnOnce(&mut Value),
 ) {
+    let schema = json!({"type":"object", "properties":{
+        "repo":{"type":"array","items":{"type":"string"}}, "agent_id":{"type":"string"}
+    },"required":["repo", "agent_id"]});
     let mut baseline = json!({
         "name":"write_item", "risk":"write",
-        "input_schema":{"type":"object", "properties":{
-            "repo":{"type":"array","items":{"type":"string"}}, "agent_id":{"type":"string"}
-        }}
+        "input_schema":schema,
     });
     if targeted {
         baseline["targets"] = json!([{"pointer":"/repo","kind":"email"}]);
@@ -47,6 +48,17 @@ fn manifest_with(
     store
         .upsert_manifest(crate::storage::CATALOG_PRINCIPAL, &manifest)
         .unwrap();
+    let schema = manifest.manifest.actions_baseline[0]
+        .input_schema
+        .as_ref()
+        .unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE catalog_actions SET schema_json=?1, schema_hash=?2 WHERE name='write_item' AND connection_id='connection'",
+            (schema.to_string(), jcs::jcs_sha256(schema).unwrap()),
+        )?;
+        Ok(())
+    });
 }
 
 fn fixture(targeted: bool, policy: &str) -> Engine {

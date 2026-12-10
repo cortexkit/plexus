@@ -30,8 +30,57 @@ use plexus_conformance::drift::catalog_manifests;
 use plexus_core::ingest_value;
 use plexus_core::manifest::TargetKind;
 
+#[path = "shipped_target_cards.rs"]
+mod shipped_target_cards;
+
 fn catalog_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog")
+}
+
+#[test]
+fn shipped_mcp_actions_declare_reviewed_targets_and_words() {
+    for (vendor, name, expected, phrases) in [
+        (
+            "resend",
+            "send-email",
+            &[
+                ("/to", TargetKind::Email, false),
+                ("/cc", TargetKind::Email, true),
+                ("/bcc", TargetKind::Email, true),
+            ][..],
+            ("send mail to", "sends mail"),
+        ),
+        (
+            "browserbase",
+            "navigate",
+            &[("/url", TargetKind::WebHost, false)][..],
+            ("navigate to", "navigates"),
+        ),
+    ] {
+        let manifest = shipped_target_cards::load(vendor);
+        let action = manifest
+            .manifest
+            .actions_baseline
+            .iter()
+            .find(|action| action.name == name)
+            .unwrap();
+        assert!(
+            action.input_schema.is_none(),
+            "{vendor} pins the observed schema"
+        );
+        assert_eq!(
+            action
+                .targets
+                .as_ref()
+                .expect(name)
+                .iter()
+                .map(|target| (target.pointer.as_str(), target.kind, target.optional))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let words = action.words.as_ref().expect(name);
+        assert_eq!((words.to.as_str(), words.does.as_str()), phrases, "{name}");
+    }
 }
 
 #[test]

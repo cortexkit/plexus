@@ -1,8 +1,7 @@
-// Browserbase. S2 fits a cloud browser surface whose
-// navigation/extraction are reads, while `act` is a write: it drives a real
-// browser against third-party sites and can submit forms or change state that
-// Browserbase itself cannot predict. Session start/end are writes because they
-// create and close vendor-side browser state. The current documented MCP server
+// Browserbase. Observe and extract read from a browser session. `navigate`
+// opens an external URL, and `act` can submit forms or change state on a
+// third-party site. Those actions ask first. Starting or ending a session also
+// changes vendor-side browser state. The current documented MCP server
 // has no dedicated screenshot tool; this manifest does not invent one.
 {
   "schema_version": 1,
@@ -46,7 +45,12 @@
       "name": "end",
       "risk": "write"
     },
-    { "name": "navigate", "risk": "write" },
+    {
+      "name": "navigate",
+      "risk": "write",
+      "targets": [{ "pointer": "/url", "kind": "web.host" }],
+      "words": { "to": "navigate to", "does": "navigates" }
+    },
     {
       "name": "act",
       "risk": "write"

@@ -250,6 +250,9 @@ pub struct ActionBaseline {
 pub struct TargetDeclaration {
     pub pointer: String,
     pub kind: TargetKind,
+    /// Omit this destination only when its reviewed argument field is absent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -1045,11 +1048,19 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                 )));
             }
             for target in targets {
-                if !schema.is_some_and(|schema| {
-                    crate::targets::target_pointer_valid(schema, &target.pointer)
-                }) {
+                let valid = match schema {
+                    Some(schema) if is_rest => {
+                        crate::targets::target_declaration_valid(schema, target)
+                    }
+                    Some(schema) => crate::targets::target_pointer_valid(schema, &target.pointer),
+                    None if manifest.transport.kind == TransportKind::McpRemote => {
+                        crate::targets::target_pointer_syntax_valid(&target.pointer)
+                    }
+                    None => false,
+                };
+                if !valid {
                     return Err(ManifestError::InvalidField(format!(
-                        "action '{}' target pointer '{}' cannot resolve to a string or string array in the reviewed input schema", action.name, target.pointer
+                        "action '{}' target pointer '{}' is invalid or does not match the reviewed input schema", action.name, target.pointer
                     )));
                 }
             }
@@ -1872,6 +1883,45 @@ mod tests {
             .remove("words");
         let error = ingest_value(gmail).expect_err("targets require reviewed words");
         assert!(error.to_string().contains("words"), "{error}");
+    }
+
+    #[test]
+    fn target_declaration_without_input_schema_is_reviewed_at_mcp_discovery() {
+        let mut browserbase = load_catalog("browserbase.jsonc");
+        let navigate = &mut browserbase["actions_baseline"][2];
+        navigate["targets"] = serde_json::json!([{"pointer":"/url","kind":"web.host"}]);
+        navigate["words"] = serde_json::json!({"to":"navigate to","does":"navigates"});
+        assert!(ingest_value(browserbase.clone()).is_ok());
+
+        for targets in [
+            serde_json::json!([]),
+            serde_json::json!([{"pointer":"/url/0","kind":"web.host"}]),
+        ] {
+            let mut invalid = browserbase.clone();
+            invalid["actions_baseline"][2]["targets"] = targets;
+            assert!(ingest_value(invalid).is_err());
+        }
+        browserbase["actions_baseline"][2]
+            .as_object_mut()
+            .unwrap()
+            .remove("words");
+        assert!(ingest_value(browserbase).is_err());
+    }
+
+    #[test]
+    fn target_declaration_must_match_http_schema_required_fields() {
+        let gmail = load_catalog("gmail.jsonc");
+        let mut invalid = gmail.clone();
+        invalid["actions_baseline"][0]["http"]["args_schema"]["required"] =
+            serde_json::json!(["to", "bcc", "subject", "body"]);
+        assert!(ingest_value(invalid.clone()).is_err());
+
+        invalid["actions_baseline"][0]["targets"][1]["optional"] = serde_json::json!(true);
+        assert!(ingest_value(invalid).is_ok());
+
+        let mut invalid = gmail;
+        invalid["actions_baseline"][0]["targets"][1]["optional"] = serde_json::json!(true);
+        assert!(ingest_value(invalid).is_err());
     }
 
     #[test]

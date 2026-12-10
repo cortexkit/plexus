@@ -504,7 +504,7 @@ impl Fixture {
             )
             .unwrap();
         let schema = if targeted {
-            json!({"type":"object", "properties":{"text":{"type":"string"}, "to":{"type":"string"}}})
+            json!({"type":"object", "properties":{"text":{"type":"string"}, "to":{"type":"string"}}, "required":["to"]})
         } else {
             json!({"type":"object"})
         };

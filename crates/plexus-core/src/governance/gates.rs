@@ -361,6 +361,31 @@ where
             );
             return Err(denial);
         }
+        // An active row can still have a placeholder schema before discovery,
+        // or a pin that predates the current manifest's target declaration.
+        let declaration = self
+            .store
+            .reviewed_target_declaration(&connection.app_key, &action.name)
+            .map_err(|_| Denial::StoreFailure)?;
+        if declaration.targets.as_ref().is_some_and(|targets| {
+            targets
+                .iter()
+                .any(|target| !crate::targets::target_declaration_valid(&action.schema, target))
+        }) {
+            let denial = Denial::Catalog(CatalogDenial::Quarantined);
+            self.audit_authorization_decision(
+                &request,
+                &args_hash,
+                Some(&connection),
+                Some(&action),
+                None,
+                gate_for_denial(&denial),
+                "deny",
+                crate::targets::SCHEMA_REVIEW_REASON,
+                None,
+            );
+            return Err(denial);
+        }
         // Every argument must be one the reviewed schema declares. The REST
         // transport sends every non-path argument to the vendor, so an argument
         // no reviewer saw would otherwise reach it. Checked for every origin
@@ -378,12 +403,8 @@ where
             return Err(denial);
         }
         let now = self.now_ms();
-        // Every declaration must resolve, even when policy would allow or an
-        // approval is presented. Missing arguments never disable this gate.
-        let declaration = self
-            .store
-            .reviewed_target_declaration(&connection.app_key, &action.name)
-            .map_err(|_| Denial::StoreFailure)?;
+        // Every required target must resolve, even when policy would allow or
+        // an approval is presented.
         let targets = match declaration
             .targets
             .as_ref()

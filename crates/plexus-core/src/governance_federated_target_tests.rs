@@ -15,7 +15,7 @@ fn manifest(store: &PlexusStore, words: &str, pointer: &str) {
         "auth":{"mode":"none"}, "credential_bindings":[],
         "resource_filters":{"required":[],"optional":[],"write_enabling":["repo"]},
         "actions_baseline":[{"name":"write_item", "risk":"write",
-            "input_schema":{"type":"object","properties":{"repo":{"type":"array","items":{"type":"string"}}, "other":{"type":"string"}}},
+            "input_schema":{"type":"object","properties":{"repo":{"type":"array","items":{"type":"string"}}, "other":{"type":"string"}},"required":["repo","other"]},
             "targets":[{"pointer":pointer,"kind":"email"}],
             "words":{"to":words,"does":"sends"}}],
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},
@@ -29,7 +29,7 @@ fn manifest(store: &PlexusStore, words: &str, pointer: &str) {
 fn targeted(policy: &str) -> (Engine, rusqlite::Connection, Arc<Requester>, Arc<Reader>) {
     let (engine, db, requester, reader) = setup();
     manifest(engine.store(), "send to", "/repo");
-    db.execute_batch(r#"UPDATE catalog_actions SET risk='write',schema_json='{"type":"object","properties":{"repo":{"type":"array","items":{"type":"string"}}}}'; UPDATE connections SET resource_filters='{"write_enabling":["repo"]}';"#).unwrap();
+    db.execute_batch(r#"UPDATE catalog_actions SET risk='write',schema_json='{"type":"object","properties":{"repo":{"type":"array","items":{"type":"string"}},"other":{"type":"string"}},"required":["repo","other"]}'; UPDATE connections SET resource_filters='{"write_enabling":["repo"]}';"#).unwrap();
     engine
         .store()
         .set_policy("direct", "connection", "*", policy, None)

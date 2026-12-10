@@ -108,6 +108,63 @@ fn rules(engine: &Engine) -> Vec<crate::storage::target_rules::TargetRule> {
 }
 
 #[test]
+fn target_schema_authorization_refuses_unreviewed_active_rows() {
+    let (engine, cards) = setup(true);
+    let store = engine.store();
+    let call = agent_call(&["bob@aab.com"]);
+    let schemas = [
+        (json!({"type":"object","additionalProperties":true}), false),
+        (
+            json!({"type":"object","properties":{"agent_id":{"type":"string"}}}),
+            false,
+        ),
+        (
+            json!({"type":"object","properties":{
+            "repo":{"type":"array","items":{"type":"string"}}, "agent_id":{"type":"string"}
+        },"required":["repo"]}),
+            true,
+        ),
+    ];
+    for (schema, valid) in schemas {
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE catalog_actions SET schema_json=?1, schema_hash=?2 WHERE name='write_item'",
+                (schema.to_string(), jcs::jcs_sha256(&schema).unwrap()),
+            )?;
+            Ok(())
+        });
+        if valid {
+            held(&engine, call.clone());
+        } else {
+            assert_eq!(
+                engine.authorize(call.clone()),
+                Err(Denial::Catalog(CatalogDenial::Quarantined)),
+                "must reject unverified target schema {schema}"
+            );
+            assert!(cards.0.lock().unwrap().is_empty());
+            assert_eq!(
+                store
+                    .catalog_action("direct", "connection", "write_item")
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                "active"
+            );
+        }
+    }
+    assert_eq!(cards.0.lock().unwrap().len(), 1);
+    assert!(engine.transport().requests().is_empty());
+    let refused: i64 = store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM audit_journal WHERE reason_code='recipient_schema_requires_review'",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(refused, 2);
+}
+
+#[test]
 fn card_option_ids_effects_labels_and_complete_preview() {
     let (engine, cards) = setup(true);
     let address = format!(
