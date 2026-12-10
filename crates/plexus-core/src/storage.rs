@@ -210,6 +210,9 @@ mod repository_ownership_store;
 #[path = "store/recipients.rs"]
 mod recipients_store;
 
+#[path = "store/target_rules.rs"]
+pub mod target_rules;
+
 #[path = "store/sent_text.rs"]
 pub mod sent_text_store;
 

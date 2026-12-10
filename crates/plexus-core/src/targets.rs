@@ -6,8 +6,9 @@ use serde_json::Value;
 mod kinds;
 pub use kinds::TargetScope;
 
+/// A kind and its normalized invocation value.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Target {
+pub struct Target {
     pub kind: TargetKind,
     pub value: String,
 }

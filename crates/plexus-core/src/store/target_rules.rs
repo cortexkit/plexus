@@ -1,0 +1,523 @@
+//! Standing target and action rules owned by a connection principal.
+
+use super::*;
+use crate::federated::card::CallerIdentity;
+use crate::governance::Denial;
+use crate::manifest::TargetKind;
+use crate::targets::{Target, TargetScope};
+use rusqlite::{params, Row, Transaction};
+
+/// A standing rule's holder. `AnyLocal` covers calls from agents on this
+/// computer, not module-only calls or calls from a paired computer.
+/// For an invocation, use the identity stamped by the daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuleHolder {
+    Agent(String),
+    Module,
+    AnyLocal,
+    Paired {
+        caller: CallerIdentity,
+        selector: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuleTarget {
+    Action,
+    Target {
+        kind: TargetKind,
+        scope: TargetScope,
+        value: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleEffect {
+    Allow,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuleOrigin {
+    App,
+    Card(String),
+    Migration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTargetRule {
+    pub holder: RuleHolder,
+    pub action: String,
+    pub target: RuleTarget,
+    pub effect: RuleEffect,
+    pub made_by: RuleOrigin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetRule {
+    pub rule_id: String,
+    pub connection_id: String,
+    pub rule: NewTargetRule,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AddRuleOutcome {
+    Applied(String),
+    Unchanged(String),
+    ConnectionNotFound,
+    InvalidRule,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RevokeRuleOutcome {
+    Applied,
+    Unchanged,
+    NotFound,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RuleMatch {
+    pub rule_id: String,
+    pub effect: RuleEffect,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TargetRuleMatches {
+    Action(Option<RuleMatch>),
+    Targets(Vec<Option<RuleMatch>>),
+}
+
+impl PlexusStore {
+    /// Add a rule to the owner's connection after the caller has authorized
+    /// the change. Equivalent live rules return their existing id.
+    pub fn add_target_rule(
+        &self,
+        owner: &str,
+        connection: &str,
+        rule: &NewTargetRule,
+    ) -> Result<AddRuleOutcome, StoreError> {
+        self.inner
+            .with_conn_fenced(|tx| add_target_rule_on_conn(tx, owner, connection, rule, now_ms()))
+    }
+
+    pub fn revoke_target_rule(
+        &self,
+        owner: &str,
+        rule_id: &str,
+    ) -> Result<RevokeRuleOutcome, StoreError> {
+        self.inner
+            .with_conn_fenced(|tx| revoke_target_rule_on_conn(tx, owner, rule_id, now_ms()))
+    }
+
+    pub fn list_target_rules(
+        &self,
+        owner: &str,
+        connection: Option<&str>,
+    ) -> Result<Vec<TargetRule>, StoreError> {
+        self.inner
+            .with_read(|conn| live_rules_on_conn(conn, owner, connection, None))
+    }
+
+    /// Read live rules once for the call. Target winners follow the input
+    /// order, and a targetless action considers only action rules.
+    pub fn match_target_rules(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        holder: &RuleHolder,
+        targets: &[Target],
+    ) -> Result<TargetRuleMatches, Denial> {
+        self.inner
+            .with_read(|conn| {
+                match_target_rules_on_conn(conn, owner, connection, action, holder, targets)
+            })
+            .map_err(|_| Denial::StoreFailure)
+    }
+}
+
+/// An approval can add its rules in the same transaction that settles the card.
+pub(crate) fn add_target_rule_on_conn(
+    tx: &Transaction<'_>,
+    owner: &str,
+    connection: &str,
+    rule: &NewTargetRule,
+    now: i64,
+) -> rusqlite::Result<AddRuleOutcome> {
+    let (holder_kind, holder_id) = rule.holder.storage_key();
+    let made_by = match &rule.made_by {
+        RuleOrigin::App => "app".into(),
+        RuleOrigin::Migration => "migration".into(),
+        RuleOrigin::Card(card_ref) if !card_ref.is_empty() => format!("card:{card_ref}"),
+        RuleOrigin::Card(_) => return Ok(AddRuleOutcome::InvalidRule),
+    };
+    if rule.action.is_empty() || holder_id.as_deref() == Some("") {
+        return Ok(AddRuleOutcome::InvalidRule);
+    }
+    let (kind, scope, value) = match &rule.target {
+        RuleTarget::Action if matches!(&rule.holder, RuleHolder::Paired { .. }) => {
+            return Ok(AddRuleOutcome::InvalidRule);
+        }
+        RuleTarget::Action => (None, None, None),
+        RuleTarget::Target { kind, scope, value } => {
+            let Some(value) = kind.normalize_rule_value(*scope, value) else {
+                return Ok(AddRuleOutcome::InvalidRule);
+            };
+            let kind = match kind {
+                TargetKind::Email => "email",
+                TargetKind::WebHost => "web.host",
+            };
+            let scope = match scope {
+                TargetScope::Exact => "exact",
+                TargetScope::Domain => "domain",
+            };
+            (Some(kind), Some(scope), Some(value))
+        }
+    };
+    let connection_exists = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2)",
+        (owner, connection),
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !connection_exists {
+        return Ok(AddRuleOutcome::ConnectionNotFound);
+    }
+    let effect = match rule.effect {
+        RuleEffect::Allow => "allow",
+        RuleEffect::Deny => "deny",
+    };
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT rule_id FROM target_rules WHERE owner=?1 AND connection_id=?2 AND action=?3
+           AND holder_kind=?4 AND holder_id IS ?5 AND kind IS ?6 AND scope IS ?7 AND value IS ?8
+           AND effect=?9 AND revoked_at_ms IS NULL",
+            params![
+                owner,
+                connection,
+                rule.action,
+                holder_kind,
+                holder_id,
+                kind,
+                scope,
+                value,
+                effect
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let (id, applied) = if let Some(id) = existing {
+        (id, false)
+    } else {
+        let id = new_id("plxr");
+        tx.execute(
+            "INSERT INTO target_rules (rule_id,owner,connection_id,action,holder_kind,holder_id,kind,scope,value,effect,made_by,created_at_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![id, owner, connection, rule.action, holder_kind, holder_id, kind, scope, value, effect, made_by, now],
+        )?;
+        (id, true)
+    };
+    let agent_id = match &rule.holder {
+        RuleHolder::Agent(id) => Some(id.as_str()),
+        _ => None,
+    };
+    record_rule_change(
+        tx,
+        RuleChange {
+            owner,
+            connection,
+            agent_id,
+            rule_id: &id,
+            operation: "rule_add",
+            applied,
+            now,
+        },
+    )?;
+    Ok(if applied {
+        AddRuleOutcome::Applied(id)
+    } else {
+        AddRuleOutcome::Unchanged(id)
+    })
+}
+
+pub(crate) fn revoke_target_rule_on_conn(
+    tx: &Transaction<'_>,
+    owner: &str,
+    rule_id: &str,
+    now: i64,
+) -> rusqlite::Result<RevokeRuleOutcome> {
+    let row: Option<(String, Option<String>)> = tx
+        .query_row(
+            "SELECT connection_id, CASE WHEN holder_kind='agent' THEN holder_id END
+         FROM target_rules WHERE owner=?1 AND rule_id=?2",
+            (owner, rule_id),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((connection, agent_id)) = row else {
+        return Ok(RevokeRuleOutcome::NotFound);
+    };
+    let applied = tx.execute(
+        "UPDATE target_rules SET revoked_at_ms=?3 WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL",
+        (owner, rule_id, now),
+    )? != 0;
+    record_rule_change(
+        tx,
+        RuleChange {
+            owner,
+            connection: &connection,
+            agent_id: agent_id.as_deref(),
+            rule_id,
+            operation: "rule_revoke",
+            applied,
+            now,
+        },
+    )?;
+    Ok(if applied {
+        RevokeRuleOutcome::Applied
+    } else {
+        RevokeRuleOutcome::Unchanged
+    })
+}
+
+struct RuleChange<'a> {
+    owner: &'a str,
+    connection: &'a str,
+    agent_id: Option<&'a str>,
+    rule_id: &'a str,
+    operation: &'static str,
+    applied: bool,
+    now: i64,
+}
+
+fn record_rule_change(tx: &Transaction<'_>, change: RuleChange<'_>) -> rusqlite::Result<()> {
+    let RuleChange {
+        owner,
+        connection,
+        agent_id,
+        rule_id,
+        operation,
+        applied,
+        now,
+    } = change;
+    if applied {
+        // A reservation made under the old rules must be authorized again.
+        if tx.execute(
+            "UPDATE connections SET generation=generation+1 WHERE principal=?1 AND connection_id=?2",
+            (owner, connection),
+        )? != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        tx.execute(
+            "UPDATE reservations SET status='invalidated' WHERE principal=?1 AND connection_id=?2 AND status='reserved'",
+            (owner, connection),
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,agent_id,action,risk,severity,decision,reason_code,gate,rule_id)
+         VALUES (?1,?2,'direct',?2,?3,?4,?5,'write','S1','allow',?6,'ceremony',?7)",
+        params![now, owner, connection, agent_id, operation, if applied { "applied" } else { "unchanged" }, rule_id],
+    )?;
+    Ok(())
+}
+
+impl RuleHolder {
+    fn storage_key(&self) -> (&'static str, Option<String>) {
+        match self {
+            Self::Agent(id) => ("agent", Some(id.clone())),
+            Self::Module => ("module", None),
+            Self::AnyLocal => ("any_local", None),
+            Self::Paired { caller, selector } => {
+                // A fixed-order JSON tuple uses all six federated identity keys.
+                let id = serde_json::to_string(&(
+                    &caller.peer_fingerprint,
+                    &caller.pairing_id,
+                    &caller.peer_class,
+                    selector,
+                    &caller.claim_kind,
+                    &caller.canonical_claim_identity,
+                ))
+                .expect("strings serialize to JSON");
+                ("paired", Some(id))
+            }
+        }
+    }
+
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let kind: String = row.get(2)?;
+        let id: Option<String> = row.get(3)?;
+        Ok(match (kind.as_str(), id) {
+            ("agent", Some(id)) => Self::Agent(id),
+            ("module", None) => Self::Module,
+            ("any_local", None) => Self::AnyLocal,
+            ("paired", Some(id)) => {
+                let (
+                    peer_fingerprint,
+                    pairing_id,
+                    peer_class,
+                    selector,
+                    claim_kind,
+                    canonical_claim_identity,
+                ) = parse_json_column(&id)?;
+                Self::Paired {
+                    caller: CallerIdentity {
+                        peer_fingerprint,
+                        pairing_id,
+                        peer_class,
+                        claim_kind,
+                        canonical_claim_identity,
+                    },
+                    selector,
+                }
+            }
+            _ => return Err(invalid_rule_column(2)),
+        })
+    }
+}
+
+fn invalid_rule_column(index: usize) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        index,
+        rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid target rule field",
+        )),
+    )
+}
+
+fn read_rule(row: &Row<'_>) -> rusqlite::Result<TargetRule> {
+    let kind: Option<String> = row.get(5)?;
+    let scope: Option<String> = row.get(6)?;
+    let value: Option<String> = row.get(7)?;
+    let target = match (kind.as_deref(), scope.as_deref(), value) {
+        (None, None, None) => RuleTarget::Action,
+        (Some(kind), Some(scope), Some(value)) => RuleTarget::Target {
+            kind: match kind {
+                "email" => TargetKind::Email,
+                "web.host" => TargetKind::WebHost,
+                _ => return Err(invalid_rule_column(5)),
+            },
+            scope: match scope {
+                "exact" => TargetScope::Exact,
+                "domain" => TargetScope::Domain,
+                _ => return Err(invalid_rule_column(6)),
+            },
+            value,
+        },
+        _ => return Err(invalid_rule_column(7)),
+    };
+    let effect = match row.get::<_, String>(8)?.as_str() {
+        "allow" => RuleEffect::Allow,
+        "deny" => RuleEffect::Deny,
+        _ => return Err(invalid_rule_column(8)),
+    };
+    let made_by = match row.get::<_, String>(9)?.as_str() {
+        "app" => RuleOrigin::App,
+        "migration" => RuleOrigin::Migration,
+        card => RuleOrigin::Card(
+            card.strip_prefix("card:")
+                .ok_or_else(|| invalid_rule_column(9))?
+                .into(),
+        ),
+    };
+    Ok(TargetRule {
+        rule_id: row.get(0)?,
+        connection_id: row.get(1)?,
+        rule: NewTargetRule {
+            holder: RuleHolder::from_row(row)?,
+            action: row.get(4)?,
+            target,
+            effect,
+            made_by,
+        },
+        created_at_ms: row.get(10)?,
+    })
+}
+
+fn live_rules_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection: Option<&str>,
+    action: Option<&str>,
+) -> rusqlite::Result<Vec<TargetRule>> {
+    conn.prepare(
+        "SELECT rule_id,connection_id,holder_kind,holder_id,action,kind,scope,value,effect,made_by,created_at_ms
+         FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL
+           AND (?2 IS NULL OR connection_id=?2) AND (?3 IS NULL OR action IN (?3,'*'))
+         ORDER BY rule_id",
+    )?.query_map(params![owner, connection, action], read_rule)?.collect()
+}
+
+pub(crate) fn match_target_rules_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+    holder: &RuleHolder,
+    targets: &[Target],
+) -> rusqlite::Result<TargetRuleMatches> {
+    let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
+    let winner = |target| {
+        rules
+            .iter()
+            .filter_map(|row| rule_rank(&row.rule, holder, target).map(|rank| (rank, row)))
+            .max_by(|(rank_a, a), (rank_b, b)| {
+                rank_a.cmp(rank_b).then_with(|| b.rule_id.cmp(&a.rule_id))
+            })
+            .map(|(_, row)| RuleMatch {
+                rule_id: row.rule_id.clone(),
+                effect: row.rule.effect,
+            })
+    };
+    Ok(if targets.is_empty() {
+        TargetRuleMatches::Action(winner(None))
+    } else {
+        TargetRuleMatches::Targets(targets.iter().map(|target| winner(Some(target))).collect())
+    })
+}
+
+fn rule_rank(
+    rule: &NewTargetRule,
+    holder: &RuleHolder,
+    target: Option<&Target>,
+) -> Option<(u8, bool, bool, bool)> {
+    let specific_holder = match (&rule.holder, holder) {
+        (RuleHolder::AnyLocal, RuleHolder::Agent(_)) => false,
+        (RuleHolder::Agent(_), RuleHolder::Agent(_)) | (RuleHolder::Module, RuleHolder::Module)
+            if &rule.holder == holder =>
+        {
+            true
+        }
+        (RuleHolder::Paired { .. }, RuleHolder::Paired { .. })
+            if &rule.holder == holder && !matches!(&rule.target, RuleTarget::Action) =>
+        {
+            true
+        }
+        _ => return None,
+    };
+    let scope_rank = match (&rule.target, target) {
+        (RuleTarget::Action, _) => 0,
+        (RuleTarget::Target { kind, scope, value }, Some(target))
+            if *kind == target.kind && kind.matches_rule_value(*scope, value, &target.value) =>
+        {
+            match scope {
+                TargetScope::Exact => 2,
+                TargetScope::Domain => 1,
+            }
+        }
+        _ => return None,
+    };
+    // Comparing specificity before the effect keeps a broader deny from
+    // overriding a narrower allow.
+    Some((
+        scope_rank,
+        rule.action != "*",
+        specific_holder,
+        rule.effect == RuleEffect::Deny,
+    ))
+}
+
+#[cfg(test)]
+#[path = "target_rules/tests.rs"]
+mod tests;

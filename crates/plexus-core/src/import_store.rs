@@ -31,6 +31,7 @@ const TABLES: &[&str] = &[
     "catalog_plugin_retired_tool_names",
     "connection_labels",
     "recipient_allowlist",
+    "target_rules",
     "grants",
     "plugin_grant_sources",
     "label_grants",
@@ -65,6 +66,7 @@ const TABLES: &[&str] = &[
     "github_manifest_binding",
     "github_bot_receipt",
     "action_requests",
+    "upgrade_card_withdrawals",
     "consent_call_keys",
     // Writes whose outcome is still being reconciled (with the arguments the
     // read-back needs), and the settled results callers can still read, which
@@ -495,9 +497,11 @@ fn identity(table: &str, row: &Record) -> String {
             vec!["principal", "provider", "credential_id", "incarnation"]
         }
         "recipient_allowlist" => vec!["connection_id", "recipient"],
+        "target_rules" => vec!["owner", "rule_id"],
         "grants" => vec!["principal", "grant_id"],
         "policies" => vec!["principal", "policy_id"],
         "action_requests" => vec!["principal", "request_id"],
+        "upgrade_card_withdrawals" => vec!["request_id"],
         "consent_call_keys" => vec!["requester", "call_key"],
         "trigger_events" => vec!["event_id"],
         "event_outbox" => vec!["event_key"],
@@ -657,10 +661,15 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
             return Err("missing plugin manifest".into());
         }
     } else if row.contains_key("connection_id") {
+        let principal_column = if table == "target_rules" {
+            "owner"
+        } else {
+            "principal"
+        };
         let exists: bool = new
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2)",
-                params![text(row, "principal")?, text(row, "connection_id")?],
+                params![text(row, principal_column)?, text(row, "connection_id")?],
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;

@@ -97,6 +97,7 @@ pub(crate) const CONNECTION_KEYED_TABLES: &[(&str, &str)] = &[
     ("action_requests", "principal = ?1 AND connection_id = ?2"),
     ("reservations", "principal = ?1 AND connection_id = ?2"),
     ("binding_tickets", "principal = ?1 AND connection_id = ?2"),
+    ("target_rules", "owner = ?1 AND connection_id = ?2"),
     (
         "recipient_allowlist",
         "principal = ?1 AND connection_id = ?2",
@@ -831,7 +832,11 @@ impl PlexusStore {
                     |row| row.get(0),
                 )?
             };
-            rows.push((*table, count));
+            // Report rules when present without changing the deletion report
+            // for connections that have never had any.
+            if *table != "target_rules" || count != 0 {
+                rows.push((*table, count));
+            }
         }
         if !apply {
             return Ok(DeleteConnectionOutcome::WouldDelete {

@@ -5,6 +5,30 @@ const LEGACY_HASH: &str = "sha256:0c7b15c538e300d7538923c11a6c3bf905197b3d664986
 const CREDENTIAL: &[u8] = b"plexus:vault-reference:v1\0apikey:fixture";
 
 #[test]
+fn target_rules_and_pending_card_withdrawals_survive_store_cutover() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    drop(source);
+    f.mutate_source(
+        "INSERT INTO target_rules VALUES
+          ('plxr_fixture','direct','module',NULL,'c','*',NULL,NULL,NULL,'allow','app',1,2);
+         INSERT INTO upgrade_card_withdrawals (request_id) VALUES ('unknown');",
+    );
+    let report = f.import();
+    for table in ["target_rules", "upgrade_card_withdrawals"] {
+        let carried = report.iter().find(|row| row.table == table).unwrap();
+        assert_eq!((carried.read, carried.carried, carried.scrubbed), (1, 1, 0));
+    }
+    let dest = f.destination();
+    assert_eq!(scalar::<i64>(&dest, "SELECT revoked_at_ms FROM target_rules WHERE owner='direct' AND rule_id='plxr_fixture'"), 2);
+    assert_eq!(
+        scalar::<String>(&dest, "SELECT request_id FROM upgrade_card_withdrawals"),
+        "unknown"
+    );
+}
+
+#[test]
 fn route_fact_reports_survive_store_cutover() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
@@ -885,6 +909,8 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "federated_card_records"
             | "federated_processed_cards"
             | "connector_home_generation"
+            | "target_rules"
+            | "upgrade_card_withdrawals"
             | "route_fact_outbox" => (0, 0, 0),
             _ => (1, 1, 0),
         };

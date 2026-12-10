@@ -1373,6 +1373,46 @@ CREATE TABLE github_bot_package_decision (
 );
 "#,
     },
+    Migration {
+        version: 73,
+        statements: r#"
+CREATE TABLE target_rules (
+    rule_id       TEXT NOT NULL PRIMARY KEY,
+    owner         TEXT NOT NULL,
+    holder_kind   TEXT NOT NULL CHECK (holder_kind IN ('agent','module','any_local','paired')),
+    holder_id     TEXT,
+    connection_id TEXT NOT NULL,
+    action        TEXT NOT NULL CHECK (action <> ''),
+    kind          TEXT,
+    scope         TEXT,
+    value         TEXT,
+    effect        TEXT NOT NULL CHECK (effect IN ('allow','deny')),
+    made_by       TEXT NOT NULL CHECK (made_by IN ('app','migration') OR made_by GLOB 'card:?*'),
+    created_at_ms INTEGER NOT NULL,
+    revoked_at_ms INTEGER,
+    CHECK ((holder_kind IN ('agent','paired') AND holder_id IS NOT NULL AND holder_id <> '')
+        OR (holder_kind IN ('module','any_local') AND holder_id IS NULL)),
+    CHECK ((kind IS NULL AND scope IS NULL AND value IS NULL AND holder_kind <> 'paired')
+        OR (kind IS NOT NULL AND kind IN ('email','web.host')
+            AND scope IS NOT NULL AND scope IN ('exact','domain')
+            AND value IS NOT NULL AND value <> '')),
+    FOREIGN KEY (owner, connection_id) REFERENCES connections (principal, connection_id)
+);
+CREATE INDEX target_rules_connection ON target_rules(owner, connection_id, action);
+-- SQLite treats NULLs as distinct in unique indices. Empty strings are
+-- disallowed in these fields, so they can stand for absent key components.
+CREATE UNIQUE INDEX target_rules_live_key ON target_rules(
+    owner, connection_id, action, holder_kind, coalesce(holder_id, ''),
+    coalesce(kind, ''), coalesce(scope, ''), coalesce(value, ''), effect
+) WHERE revoked_at_ms IS NULL;
+
+CREATE TABLE upgrade_card_withdrawals (request_id TEXT NOT NULL PRIMARY KEY);
+ALTER TABLE action_requests ADD COLUMN offered_rules_json TEXT;
+ALTER TABLE federated_card_records ADD COLUMN offered_rules_json TEXT;
+ALTER TABLE audit_journal ADD COLUMN rule_id TEXT;
+ALTER TABLE audit_journal ADD COLUMN held_request_id TEXT;
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before
