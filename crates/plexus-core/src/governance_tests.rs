@@ -1723,9 +1723,23 @@ fn facade_request_for(action: &str) -> AuthorizationRequest {
 }
 
 fn add_write_action(engine: &GovernanceEngine<StubCredentialSource, MockTransport>, name: &str) {
+    let store = engine.store();
+    let mut manifest = store
+        .manifest_json(crate::storage::CATALOG_PRINCIPAL, "mock")
+        .unwrap()
+        .unwrap();
+    manifest["actions_baseline"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"name":name,"risk":"write"}));
+    store
+        .upsert_manifest(
+            crate::storage::CATALOG_PRINCIPAL,
+            &crate::ingest_value(manifest).unwrap(),
+        )
+        .unwrap();
     let schema = serde_json::json!({"type":"object"});
-    engine
-        .store()
+    store
         .upsert_catalog_action(&CatalogActionInput {
             connection_id: "connection".into(),
             principal: "direct".into(),

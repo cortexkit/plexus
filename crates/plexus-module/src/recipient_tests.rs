@@ -75,7 +75,10 @@ fn manifest_value(declared: bool) -> Value {
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},"availability":"ga"
     });
     if declared {
-        manifest["actions_baseline"][0]["recipients"] = json!(["/to", "/cc"]);
+        manifest["actions_baseline"][0]["targets"] = json!([
+            {"pointer":"/to","kind":"email"}, {"pointer":"/cc","kind":"email"}
+        ]);
+        manifest["actions_baseline"][0]["words"] = json!({"to":"send mail to","does":"sends mail"});
     }
     manifest
 }
@@ -498,7 +501,7 @@ async fn recipients_management_preview_apply_remove_and_direct_boundary() {
 fn manifest_unresolvable_recipient_pointer_refuses_ingest_by_action_and_pointer() {
     for pointer in ["/missing", "/text/invalid", "/cc/01", "/to~3", "to"] {
         let mut value = manifest_value(true);
-        value["actions_baseline"][0]["recipients"] = json!([pointer]);
+        value["actions_baseline"][0]["targets"] = json!([{"pointer":pointer,"kind":"email"}]);
         let error = plexus_core::manifest::ingest_value(value)
             .unwrap_err()
             .to_string();

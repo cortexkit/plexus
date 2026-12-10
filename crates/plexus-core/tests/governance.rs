@@ -197,6 +197,7 @@ fn add_action_with_policy(
     policy: &str,
     ceiling: &str,
 ) {
+    declare_mock_action(engine, action, risk);
     let schema = json!({"type": "object"});
     engine
         .store()
@@ -1539,6 +1540,7 @@ fn add_action_with_ask_first(
     risk: &str,
     ask_first: bool,
 ) {
+    declare_mock_action(engine, action, risk);
     let schema = json!({"type": "object"});
     engine
         .store()
@@ -1769,12 +1771,39 @@ fn install_mock_manifest_tier(
     engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
     tier: &str,
 ) {
-    let value = mock_manifest_value(tier);
+    let mut value = engine
+        .store()
+        .manifest_json(plexus_core::CATALOG_PRINCIPAL, "mock")
+        .unwrap()
+        .unwrap_or_else(|| mock_manifest_value(tier));
+    value["tier"] = json!(tier);
     let ingested = ingest_value(value).expect("mock manifest ingests");
     engine
         .store()
         .upsert_manifest("system", &ingested)
         .expect("store mock manifest");
+}
+
+fn declare_mock_action(
+    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+    action: &str,
+    risk: &str,
+) {
+    let store = engine.store();
+    let mut value = store
+        .manifest_json(plexus_core::CATALOG_PRINCIPAL, "mock")
+        .unwrap()
+        .unwrap();
+    let baselines = value["actions_baseline"].as_array_mut().unwrap();
+    if !baselines.iter().any(|baseline| baseline["name"] == action) {
+        baselines.push(json!({"name":action,"risk":risk}));
+        store
+            .upsert_manifest(
+                plexus_core::CATALOG_PRINCIPAL,
+                &ingest_value(value).unwrap(),
+            )
+            .unwrap();
+    }
 }
 
 fn mock_manifest_value(tier: &str) -> Value {
@@ -3538,13 +3567,50 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
     assert_eq!(approval_status(&seed_engine, &id), "approved");
 }
 
-/// An app whose reviewed tier cannot be established (no system manifest) is
-/// gated at the strongest tier, never the weakest. A write on it needs the
-/// decision plane, so with none configured it is refused and nothing is sent.
-/// A read is still capped at S2 and goes through.
 #[test]
-fn a_write_on_an_app_without_a_system_manifest_is_refused_not_dispatched() {
+fn target_declaration_web_host_is_not_covered_by_the_email_allowlist() {
+    let (_path, engine) = seed("web-host-target");
+    let store = engine.store();
+    let value = "https://example.com";
+    store
+        .change_recipient("direct", "conn-1", None, value, true, true)
+        .unwrap();
+    let mut manifest = mock_manifest_value("S1");
+    manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
+    let request =
+        || AuthorizationRequest::new("direct", "conn-1", "write_item", json!({"team":value}));
+
+    manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/team","kind":"email"}]);
+    store
+        .upsert_manifest(
+            plexus_core::CATALOG_PRINCIPAL,
+            &ingest_value(manifest.clone()).unwrap(),
+        )
+        .unwrap();
+    engine
+        .authorize(request())
+        .expect("the legacy email allowlist covers a listed email target");
+
+    manifest["actions_baseline"][0]["targets"][0]["kind"] = json!("web.host");
+    store
+        .upsert_manifest(
+            plexus_core::CATALOG_PRINCIPAL,
+            &ingest_value(manifest).unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(
+        engine.authorize(request()),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    assert!(engine.transport().requests().is_empty());
+}
+
+/// A missing reviewed manifest cannot establish that an action is targetless,
+/// even for a read with an active catalog row and an allow policy.
+#[test]
+fn target_declaration_gate_refuses_reads_and_writes_without_a_manifest() {
     let (path, engine) = seed("severity-no-manifest");
+    add_action_with_policy(&engine, "search", "read", "allow", "read");
     rusqlite::Connection::open(&path as &Path)
         .expect("open store file")
         .execute(
@@ -3552,25 +3618,17 @@ fn a_write_on_an_app_without_a_system_manifest_is_refused_not_dispatched() {
             [],
         )
         .expect("remove the app's reviewed manifest");
-    let denial = engine
-        .authorize(write_request())
-        .expect_err("a write whose app tier is unknown must not reserve as a low-severity write");
-    assert!(
-        matches!(denial, Denial::Severity(_) | Denial::NeedsDecisionPlane(_)),
-        "an unknown tier routes the write to the decision plane: {denial:?}"
-    );
-    assert!(engine.transport().requests().is_empty());
-
-    add_action_with_policy(&engine, "search", "read", "allow", "read");
-    let read = engine
-        .authorize(AuthorizationRequest::new(
+    assert_eq!(engine.authorize(write_request()), Err(Denial::StoreFailure));
+    assert_eq!(
+        engine.authorize(AuthorizationRequest::new(
             "direct",
             "conn-1",
             "search",
             json!({}),
-        ))
-        .expect("a read is capped at S2 whatever the tier");
-    assert_eq!(read.severity, Severity::S2);
+        )),
+        Err(Denial::StoreFailure)
+    );
+    assert!(engine.transport().requests().is_empty());
 }
 
 /// Connection ids are unique only per owner, but transports are registered by
@@ -3589,7 +3647,7 @@ fn owners_sharing_a_connection_id_cannot_send_through_it() {
         "tier":"S1","transport":{"kind":"rest_api","url":"http://127.0.0.1:0"},
         "auth":{"mode":"none"},"credential_bindings":[],
         "resource_filters":{"required":[],"optional":[],"write_enabling":["to"]},
-        "actions_baseline":[{"name":"send","risk":"write","recipients":["/to"],"http":{"method":"POST","path":"/send","args_schema":{
+        "actions_baseline":[{"name":"send","risk":"write","targets":[{"pointer":"/to","kind":"email"}],"words":{"to":"send to","does":"sends"},"http":{"method":"POST","path":"/send","args_schema":{
             "type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"additionalProperties":false
         }}}],
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},"availability":"ga"
@@ -3795,9 +3853,9 @@ fn retiring_an_app_refuses_calls_and_suspends_watches_until_it_returns() {
 }
 
 /// The fixture's `send` is a read action on purpose. Every write action
-/// requires approval before it runs (`ask_first`) regardless of recipients,
-/// so only a read shows whether a recipient declaration turns that on.
-fn messaging_manifest(recipients: bool) -> plexus_core::IngestedManifest {
+/// requires approval before it runs (`ask_first`) regardless of targets,
+/// so only a read shows whether a target declaration turns that on.
+fn messaging_manifest(has_targets: bool) -> plexus_core::IngestedManifest {
     let mut manifest = json!({
         "schema_version":1,"key":"messaging_fixture","name":"Messaging fixture",
         "description":"send fixture","reuse_path":"openapi_shim","reuse_rationale":"fixture",
@@ -3809,18 +3867,19 @@ fn messaging_manifest(recipients: bool) -> plexus_core::IngestedManifest {
         }}}],
         "defaults":{"ask_first_risk":[],"rate_limit":{"calls_per_min":60}},"availability":"ga"
     });
-    if recipients {
-        manifest["actions_baseline"][0]["recipients"] = json!(["/to"]);
+    if has_targets {
+        manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/to","kind":"email"}]);
+        manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
     }
     ingest_value(manifest).expect("fixture manifest")
 }
 
-/// A recipient declaration added to the reviewed manifest reaches connections
+/// A target declaration added to the reviewed manifest reaches connections
 /// that already existed: their `send` row asks first, like a new
 /// connection's, and only reservations on that app's connections are
 /// invalidated, matched by owner as well as id.
 #[test]
-fn a_new_recipient_declaration_reaches_existing_connections_of_that_app_only() {
+fn a_new_target_declaration_reaches_existing_connections_of_that_app_only() {
     let (path, store) = test_store("recipient-declaration");
     store
         .upsert_manifest(plexus_core::CATALOG_PRINCIPAL, &messaging_manifest(false))

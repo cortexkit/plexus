@@ -213,10 +213,12 @@ pub struct ActionBaseline {
     pub ask_first: bool,
     #[serde(default)]
     pub facade_only: bool,
-    /// JSON pointers naming every recipient argument. Declaring recipients
-    /// enables the per-connection, per-agent allowlist gate before dispatch.
+    /// Reviewed argument positions that name destinations of the action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipients: Option<Vec<String>>,
+    pub targets: Option<Vec<TargetDeclaration>>,
+    /// Reviewed phrases for describing the action in approval and permission UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<ActionWords>,
     /// Reviewed input schema for non-REST actions. REST
     /// actions use http.args_schema instead, so there is one authoritative schema.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +243,28 @@ pub struct ActionBaseline {
     /// because their custom response paths do not evaluate these predicates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_signals: Option<Vec<ErrorSignalRule>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDeclaration {
+    pub pointer: String,
+    pub kind: TargetKind,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TargetKind {
+    #[serde(rename = "email")]
+    Email,
+    #[serde(rename = "web.host")]
+    WebHost,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionWords {
+    pub to: String,
+    pub does: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -618,9 +642,9 @@ pub(crate) fn action_asks_first(
     risk: Risk,
     declared: &[Risk],
     explicit: bool,
-    recipients: bool,
+    has_targets: bool,
 ) -> bool {
-    explicit || recipients || asks_first(risk, declared)
+    explicit || has_targets || asks_first(risk, declared)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1002,24 +1026,30 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                 action.name
             )));
         }
-        if let Some(pointers) = &action.recipients {
+        if let Some(targets) = &action.targets {
             let schema = action
                 .http
                 .as_ref()
                 .map(|http| &http.args_schema)
                 .or(action.input_schema.as_ref());
-            if pointers.is_empty() {
+            if targets.is_empty() {
                 return Err(ManifestError::InvalidField(format!(
-                    "action '{}' recipients must not be empty",
+                    "action '{}' targets must not be empty",
                     action.name
                 )));
             }
-            for pointer in pointers {
+            if action.words.is_none() {
+                return Err(ManifestError::InvalidField(format!(
+                    "action '{}' targets require reviewed words",
+                    action.name
+                )));
+            }
+            for target in targets {
                 if !schema.is_some_and(|schema| {
-                    crate::recipients::recipient_pointer_valid(schema, pointer)
+                    crate::targets::target_pointer_valid(schema, &target.pointer)
                 }) {
                     return Err(ManifestError::InvalidField(format!(
-                        "action '{}' recipients pointer '{}' cannot resolve to a string or string array in the reviewed input schema", action.name, pointer
+                        "action '{}' target pointer '{}' cannot resolve to a string or string array in the reviewed input schema", action.name, target.pointer
                     )));
                 }
             }
@@ -1794,6 +1824,54 @@ mod tests {
                 serde_json::json!({"allowed_hosts":[host]});
             assert!(ingest_value(value).is_err(), "{host}");
         }
+    }
+
+    #[test]
+    fn target_declaration_review_rejects_legacy_fields_kinds_and_bad_pointers() {
+        let mut gmail = load_catalog("gmail.jsonc");
+        let send = gmail["actions_baseline"][0].as_object_mut().unwrap();
+        send.remove("targets");
+        send.remove("words");
+        send.insert(
+            "recipients".into(),
+            serde_json::json!(["/to", "/cc", "/bcc"]),
+        );
+        let error = ingest_value(gmail.clone()).expect_err("legacy declaration must refuse");
+        assert!(
+            error.to_string().contains("unknown field `recipients`"),
+            "{error}"
+        );
+
+        let send = gmail["actions_baseline"][0].as_object_mut().unwrap();
+        send.remove("recipients");
+        send.insert(
+            "words".into(),
+            serde_json::json!({"to":"send mail to","does":"sends mail"}),
+        );
+        send.insert(
+            "targets".into(),
+            serde_json::json!([{"pointer":"/to","kind":"email"}]),
+        );
+        assert!(ingest_value(gmail.clone()).is_ok());
+
+        for (field, invalid, expected) in [
+            ("kind", "workspace.object", "unknown variant"),
+            ("pointer", "/missing", "reviewed input schema"),
+            ("pointer", "/to/0", "reviewed input schema"),
+        ] {
+            let mut invalid_gmail = gmail.clone();
+            invalid_gmail["actions_baseline"][0]["targets"][0][field] = serde_json::json!(invalid);
+            let error = ingest_value(invalid_gmail).expect_err(invalid);
+            assert!(error.to_string().contains(expected), "{invalid}: {error}");
+        }
+        gmail["actions_baseline"][0]["targets"][0]["kind"] = serde_json::json!("web.host");
+        assert!(ingest_value(gmail.clone()).is_ok());
+        gmail["actions_baseline"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("words");
+        let error = ingest_value(gmail).expect_err("targets require reviewed words");
+        assert!(error.to_string().contains("words"), "{error}");
     }
 
     #[test]

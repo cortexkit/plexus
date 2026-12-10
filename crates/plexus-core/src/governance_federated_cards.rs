@@ -56,7 +56,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             action,
             &request.args,
             self.store
-                .recipient_pointers(&connection.app_key, &action.name)
+                .target_declarations(&connection.app_key, &action.name)
                 .map_err(|_| Denial::StoreFailure)?
                 .is_some(),
         )

@@ -455,6 +455,21 @@ fn another_peer_pairing_claim_arguments_or_action_never_collects_first_answer() 
             }
             "args" => other.args = json!({"repo":"other"}),
             _ => {
+                let store = engine.store();
+                let mut manifest = store
+                    .manifest_json(crate::storage::CATALOG_PRINCIPAL, "mock")
+                    .unwrap()
+                    .unwrap();
+                manifest["actions_baseline"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name":"other_action","risk":"read"}));
+                store
+                    .upsert_manifest(
+                        crate::storage::CATALOG_PRINCIPAL,
+                        &crate::ingest_value(manifest).unwrap(),
+                    )
+                    .unwrap();
                 engine
                     .store()
                     .upsert_catalog_action(&CatalogActionInput {

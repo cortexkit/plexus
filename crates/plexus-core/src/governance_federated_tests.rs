@@ -238,7 +238,8 @@ fn local_agent_identity_never_selects_federated_authority_or_recipients() {
         .unwrap()
         .unwrap();
     let mut manifest = serde_json::to_value(manifest.as_ref()).unwrap();
-    manifest["actions_baseline"][0]["recipients"] = json!(["/repo"]);
+    manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/repo","kind":"email"}]);
+    manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
     engine
         .store()
         .upsert_manifest(

@@ -131,6 +131,7 @@ fn fixture(label: &str) -> Fixture {
         },
     })
     .expect("open store");
+    crate::system_manifest::install_system_manifest(&store, "mock", "S4", &[(ACTION, "read")]);
     store
         .insert_connection(
             "direct",

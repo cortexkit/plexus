@@ -28,9 +28,37 @@ use std::path::{Path, PathBuf};
 
 use plexus_conformance::drift::catalog_manifests;
 use plexus_core::ingest_value;
+use plexus_core::manifest::TargetKind;
 
 fn catalog_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog")
+}
+
+#[test]
+fn gmail_send_declares_all_email_targets_and_reviewed_words() {
+    let manifest =
+        plexus_conformance::drift::ingest_manifest(include_str!("../../../../catalog/gmail.jsonc"))
+            .expect("shipped Gmail manifest ingests");
+    let send = manifest
+        .manifest
+        .actions_baseline
+        .iter()
+        .find(|action| action.name == "gmail.send")
+        .unwrap();
+    let targets = send.targets.as_deref().expect("reviewed targets");
+    assert_eq!(
+        targets
+            .iter()
+            .map(|target| (target.pointer.as_str(), target.kind))
+            .collect::<Vec<_>>(),
+        [
+            ("/to", TargetKind::Email),
+            ("/cc", TargetKind::Email),
+            ("/bcc", TargetKind::Email)
+        ]
+    );
+    let words = send.words.as_ref().expect("reviewed words");
+    assert_eq!((&*words.to, &*words.does), ("send mail to", "sends mail"));
 }
 
 /// Every `*.jsonc` manifest `catalog_manifests` finds under `catalog/` parses

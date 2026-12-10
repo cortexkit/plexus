@@ -185,6 +185,12 @@ fn engine(
     GovernanceEngine<StubCredentialSource, MockTransport>,
 ) {
     let (scratch, store) = crate::scratch_store::open("governance-seams");
+    crate::system_manifest::install_system_manifest(
+        &store,
+        "mock",
+        "S4",
+        &[("write_item", "write")],
+    );
     let store = Arc::new(store);
     store
         .insert_connection(

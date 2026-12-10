@@ -66,7 +66,12 @@ fn fixture(class: bool) -> Fixture {
             .unwrap();
     }
     store.insert_grant(&grant("owner", "direct")).unwrap();
-    crate::system_manifest::install_system_manifest(&store, "mock", "S1");
+    crate::system_manifest::install_system_manifest(
+        &store,
+        "mock",
+        "S1",
+        &[("create", "write"), ("search", "read")],
+    );
     let credentials = StubCredentialSource::default();
     credentials.set_success(b"test:binding", b"vendor-key".to_vec(), None, 1);
     Fixture {

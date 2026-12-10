@@ -1,9 +1,8 @@
 //! A reviewed system manifest for a test fixture's app.
 //!
-//! Governance reads an app's tier from its system manifest to decide how
-//! severe a write is, and an app with no manifest is gated at the strongest
-//! tier. A fixture whose writes should run at the ordinary severity installs
-//! one with this.
+//! Governance reads severity and target declarations from the reviewed system
+//! manifest. Fixtures that seed catalog rows directly must also declare their
+//! actions here.
 
 use plexus_core::PlexusStore;
 use serde_json::json;
@@ -11,7 +10,16 @@ use serde_json::json;
 /// Install a minimal reviewed manifest for `app_key` at `tier`. It needs a
 /// credential (`api_key`), like the fixtures that bind one, so installing it
 /// changes nothing about how a call is authenticated.
-pub fn install_system_manifest(store: &PlexusStore, app_key: &str, tier: &str) {
+pub fn install_system_manifest(
+    store: &PlexusStore,
+    app_key: &str,
+    tier: &str,
+    actions: &[(&str, &str)],
+) {
+    let actions: Vec<_> = actions
+        .iter()
+        .map(|(name, risk)| json!({"name":name,"risk":risk}))
+        .collect();
     let manifest = plexus_core::manifest::ingest_value(json!({
         "schema_version": 1,
         "key": app_key,
@@ -27,7 +35,7 @@ pub fn install_system_manifest(store: &PlexusStore, app_key: &str, tier: &str) {
             "prefix": "Bearer ", "required": true
         }],
         "resource_filters": {"required": [], "optional": [], "write_enabling": []},
-        "actions_baseline": [{"name": "fixture_read", "risk": "read"}],
+        "actions_baseline": actions,
         "defaults": {"ask_first_risk": ["write", "destructive"], "rate_limit": {"calls_per_min": 30}},
         "availability": "ga"
     }))

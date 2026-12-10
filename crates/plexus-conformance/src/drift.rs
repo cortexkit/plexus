@@ -469,12 +469,15 @@ fn compare_reviewed_schemas(
                 .input_schema
                 .as_ref()
                 .is_some_and(|expected| expected != &served.input_schema);
-            let recipients_changed = declared.recipients.as_ref().is_some_and(|pointers| {
-                pointers.iter().any(|pointer| {
-                    !plexus_core::recipients::recipient_pointer_valid(&served.input_schema, pointer)
+            let targets_changed = declared.targets.as_ref().is_some_and(|targets| {
+                targets.iter().any(|target| {
+                    !plexus_core::targets::target_pointer_valid(
+                        &served.input_schema,
+                        &target.pointer,
+                    )
                 })
             });
-            (schema_changed || recipients_changed).then(|| declared.name.clone())
+            (schema_changed || targets_changed).then(|| declared.name.clone())
         })
         .collect::<Vec<_>>();
     (!actions.is_empty()).then_some(DriftVerdict::SchemaUnreviewed { actions })
@@ -958,13 +961,17 @@ mod tests {
             "a reviewed schema change must require review"
         );
         manifest.actions_baseline[0].input_schema = None;
-        manifest.actions_baseline[0].recipients = Some(vec!["/recipient".into()]);
+        manifest.actions_baseline[0].targets =
+            Some(vec![plexus_core::manifest::TargetDeclaration {
+                pointer: "/recipient".into(),
+                kind: plexus_core::manifest::TargetKind::Email,
+            }]);
         assert!(
             matches!(
                 compare_discovery(&manifest, &served, false),
                 DriftVerdict::SchemaUnreviewed { .. }
             ),
-            "a recipient pointer missing from discovery must require review"
+            "a target pointer missing from discovery must require review"
         );
     }
 

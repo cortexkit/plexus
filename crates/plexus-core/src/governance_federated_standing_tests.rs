@@ -292,7 +292,8 @@ fn write_scope_requires_stored_allow_and_recipients_still_ask_per_call() {
         .unwrap()
         .unwrap();
     let mut manifest = serde_json::to_value(manifest.as_ref()).unwrap();
-    manifest["actions_baseline"][0]["recipients"] = json!(["/repo"]);
+    manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/repo","kind":"email"}]);
+    manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
     engine
         .store()
         .upsert_manifest(

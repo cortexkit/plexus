@@ -153,7 +153,8 @@ fn recipient_gate_asks_per_call_despite_local_allowlist_and_standing_allow() {
         .unwrap()
         .unwrap();
     let mut manifest = serde_json::to_value(manifest.as_ref()).unwrap();
-    manifest["actions_baseline"][0]["recipients"] = json!(["/repo"]);
+    manifest["actions_baseline"][0]["targets"] = json!([{"pointer":"/repo","kind":"email"}]);
+    manifest["actions_baseline"][0]["words"] = json!({"to":"send to","does":"sends"});
     engine
         .store()
         .upsert_manifest(

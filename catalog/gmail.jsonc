@@ -18,7 +18,12 @@
     {
       "name": "gmail.send",
       "risk": "write",
-      "recipients": ["/to", "/cc", "/bcc"],
+      "targets": [
+        { "pointer": "/to", "kind": "email" },
+        { "pointer": "/cc", "kind": "email" },
+        { "pointer": "/bcc", "kind": "email" }
+      ],
+      "words": { "to": "send mail to", "does": "sends mail" },
       "http": {
         "method": "POST",
         "path": "/gmail/v1/users/me/messages/send",

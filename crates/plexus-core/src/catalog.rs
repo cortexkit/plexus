@@ -736,7 +736,7 @@ impl CatalogReconciler {
                 risk,
                 &manifest.defaults.ask_first_risk,
                 declared.is_some_and(|action| action.ask_first),
-                declared.is_some_and(|action| action.recipients.is_some()),
+                declared.is_some_and(|action| action.targets.is_some()),
             );
             let (status, quarantine_reason) = match declared {
                 Some(declaration)
@@ -751,11 +751,11 @@ impl CatalogReconciler {
                     )
                 }
                 Some(declaration)
-                    if declaration.recipients.as_ref().is_some_and(|pointers| {
-                        pointers.iter().any(|pointer| {
-                            !crate::recipients::recipient_pointer_valid(
+                    if declaration.targets.as_ref().is_some_and(|targets| {
+                        targets.iter().any(|target| {
+                            !crate::targets::target_pointer_valid(
                                 &action.input_schema,
-                                pointer,
+                                &target.pointer,
                             )
                         })
                     }) =>
@@ -2149,9 +2149,12 @@ mod tests {
     /// credential needs to be wired.
     fn authorize_engine(
         store: &Arc<PlexusStore>,
+        manifest: &AppManifest,
         action: &str,
         ceiling: &str,
     ) -> GovernanceEngine<StubCredentialSource, MockTransport> {
+        let reviewed = ingest_value(serde_json::to_value(manifest).unwrap()).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &reviewed).unwrap();
         store
             .insert_grant(&GrantInput {
                 grant_id: format!("grant-{action}"),
@@ -2208,7 +2211,7 @@ mod tests {
 
         // STATE + behaviour: with no policy the read asks first and the request
         // row actually exists, not merely a denial returned.
-        let engine = authorize_engine(&store, "read_tool", "read");
+        let engine = authorize_engine(&store, &manifest, "read_tool", "read");
         let Err(crate::Denial::ActionRequestCreated { request_id }) = engine.authorize(
             AuthorizationRequest::new("direct", "connection", "read_tool", json!({})),
         ) else {
@@ -2280,7 +2283,7 @@ mod tests {
 
             // Ask-first remains pinned even when severity refuses execution
             // before consent: unavailable execution must not file a useless card.
-            let engine = authorize_engine(&store, "write_tool", "write");
+            let engine = authorize_engine(&store, &manifest, "write_tool", "write");
             match engine.authorize(
                 AuthorizationRequest::new("direct", "connection", "write_tool", json!({})),
             ) {

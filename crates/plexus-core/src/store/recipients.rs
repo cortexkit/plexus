@@ -8,23 +8,22 @@ pub enum RecipientChange {
 }
 
 impl PlexusStore {
-    /// Read the action's recipient declaration from the reviewed manifest rather
-    /// than the vendor's live tool list, so only reviewed argument positions
-    /// identify recipients.
-    pub fn recipient_pointers(
+    /// Only a reviewed action can be targetless. Never infer a declaration
+    /// from a missing manifest, missing action, or the vendor's live tool list.
+    pub fn target_declarations(
         &self,
         app_key: &str,
         action: &str,
-    ) -> Result<Option<Vec<String>>, StoreError> {
-        let Some(document) = self.parsed_manifest(CATALOG_PRINCIPAL, app_key)? else {
-            return Ok(None);
-        };
-        let manifest = document.map_err(StoreError::Backend)?;
-        Ok(manifest
+    ) -> Result<Option<Vec<crate::manifest::TargetDeclaration>>, StoreError> {
+        let manifest = self.cached_manifest(app_key)?;
+        let baseline = manifest
             .actions_baseline
             .iter()
             .find(|baseline| baseline.name == action)
-            .and_then(|baseline| baseline.recipients.clone()))
+            .ok_or_else(|| {
+                StoreError::Backend(format!("manifest action missing: {app_key}/{action}"))
+            })?;
+        Ok(baseline.targets.clone())
     }
 
     /// A NULL agent id selects the module-only list for a connection, separate
@@ -91,6 +90,45 @@ impl PlexusStore {
 mod tests {
     use super::*;
     use crate::test_scratch::Scratch;
+
+    #[test]
+    fn target_declaration_requires_a_reviewed_manifest_and_action() {
+        let scratch = Scratch::database("target-declaration");
+        let store = PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+            module_id: "plexus".into(),
+            storage_namespace: "target-declaration".into(),
+            isolation: cortexkit_store_types::Isolation::Module,
+            backend: cortexkit_store_types::StorageBackend::Sqlite {
+                path: scratch.to_string_lossy().into_owned(),
+            },
+        })
+        .unwrap();
+        assert!(matches!(
+            store.target_declarations("gmail", "gmail.send"),
+            Err(StoreError::Backend(_))
+        ));
+
+        let source = include_str!("../../../../catalog/gmail.jsonc");
+        let clean = subc_jsonc::jsonc_to_json(source).unwrap();
+        let mut value: Value = serde_json::from_str(&clean).unwrap();
+        let action = value["actions_baseline"][0].as_object_mut().unwrap();
+        action.remove("targets");
+        action.remove("words");
+        store
+            .upsert_manifest(
+                CATALOG_PRINCIPAL,
+                &crate::manifest::ingest_value(value).unwrap(),
+            )
+            .unwrap();
+        assert!(matches!(
+            store.target_declarations("gmail", "unknown"),
+            Err(StoreError::Backend(_))
+        ));
+        assert_eq!(
+            store.target_declarations("gmail", "gmail.send").unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn migration_43_is_additive_version_guarded_and_null_keys_are_unique() {

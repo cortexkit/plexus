@@ -427,6 +427,64 @@ fn ordinary_invokes_of_each_facade_action_refuse_before_contact_or_reservation()
 }
 
 #[test]
+fn target_declaration_upgrade_refuses_old_gmail_before_reingest() {
+    let (path, store) = super::scratch_store::open("gmail-target-upgrade");
+    let store = Arc::new(store);
+    let source = include_str!("../../../../catalog/gmail.jsonc");
+    let clean = subc_jsonc::jsonc_to_json(source).unwrap();
+    let current: Value = serde_json::from_str(&clean).unwrap();
+    let mut legacy = current.clone();
+    let send = legacy["actions_baseline"][0].as_object_mut().unwrap();
+    send.remove("targets");
+    send.remove("words");
+    send.insert("recipients".into(), json!(["/to", "/cc", "/bcc"]));
+    let db = rusqlite::Connection::open(path.path()).unwrap();
+    db.execute(
+        "INSERT INTO app_manifests (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms)
+         VALUES (?1, 'gmail', 1, ?2, ?3, 1)",
+        rusqlite::params![CATALOG_PRINCIPAL, plexus_core::jcs_sha256(&legacy).unwrap(), legacy.to_string()],
+    ).unwrap();
+    store
+        .insert_connection("direct", "gmail-upgrade", "gmail", "active", &json!({}))
+        .unwrap();
+    store
+        .seed_catalog_from_manifest("direct", "gmail-upgrade", "gmail")
+        .unwrap();
+    let transport = Arc::new(MockTransport::default());
+    let engine = GovernanceEngine::new(
+        store.clone(),
+        Arc::new(StubCredentialSource::default()),
+        transport.clone(),
+    )
+    .with_governance_seams(Arc::new(ReviewedSeams(store.clone())));
+    let request = AuthorizationRequest::new(
+        "direct",
+        "gmail-upgrade",
+        "gmail.send",
+        json!({
+            "to":["a@b.com"],"cc":[],"bcc":[],"subject":"Hello","body":"Private"
+        }),
+    );
+    assert_eq!(
+        engine.authorize(request),
+        Err(Denial::BotActionRequiresFacade)
+    );
+    assert!(transport.requests().is_empty());
+    assert!(store.list_action_requests("direct").unwrap().is_empty());
+
+    store
+        .upsert_manifest(CATALOG_PRINCIPAL, &ingest_value(current).unwrap())
+        .unwrap();
+    let action = store
+        .catalog_action("direct", "gmail-upgrade", "gmail.send")
+        .unwrap()
+        .unwrap();
+    assert!(!facade_only_from_stored_manifest(&store, &action));
+    assert!(store.cached_manifest("gmail").is_ok());
+    assert!(transport.requests().is_empty());
+}
+
+#[test]
 fn missing_manifest_or_action_is_classified_facade_only() {
     let (store, _) = installed_catalog();
     let mut action = store

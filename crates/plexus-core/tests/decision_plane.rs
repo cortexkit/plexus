@@ -120,6 +120,24 @@ fn seed_s3(
             expires_at: None,
         })
         .expect("read policy");
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version": 1, "key": "mock", "name": "Mock", "description": "Decision plane fixture",
+        "reuse_path": "mcp_direct", "reuse_rationale": "Mock transport", "tier": "S3",
+        "transport": {"kind": "mcp_remote", "url": "https://example.invalid/mcp"},
+        "auth": {"mode": "api_key"}, "credential_bindings": [{
+            "ref_role":"primary", "placement":"header", "key":"Authorization", "prefix":"Bearer ", "required":true
+        }],
+        "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+        "actions_baseline": [
+            {"name": "destroy_item", "risk": "destructive"},
+            {"name": "search_items", "risk": "read"}
+        ],
+        "defaults": {"ask_first_risk": []},
+        "availability": "ga"
+    })).expect("decision plane manifest");
+    store
+        .upsert_manifest(plexus_core::CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
 
     let credentials = StubCredentialSource::default();
     credentials.set_success(handle, b"vendor-token".to_vec(), None, 1);

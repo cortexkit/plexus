@@ -121,6 +121,7 @@ struct Fixture {
 fn fixture(label: &str) -> Fixture {
     let path = Scratch::database(&format!("call-withdrawal-{label}"));
     let store = open_store(&path, label);
+    crate::system_manifest::install_system_manifest(&store, "mock", "S4", &[(ACTION, "read")]);
     store
         .insert_connection(
             "direct",

@@ -140,7 +140,9 @@ fn manifest_value() -> Value {
                     "cursor_kind": "sync_token",
                     "item_kind": "issue"
                 }
-            }
+            },
+            {"name": ISSUE_READ, "risk": "read"},
+            {"name": PULL_REQUEST_READ, "risk": "read"}
         ],
         "defaults": {"ask_first_risk": ["write"], "rate_limit": {"calls_per_min": 30}},
         "availability": "ga"

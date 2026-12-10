@@ -714,10 +714,20 @@ where
             summary.push_str(&format!(" grant_id:{id}"));
         }
         if let Some(app_key) = app_key {
-            if let Ok(Some(pointers)) = self.store.recipient_pointers(app_key, action) {
-                match crate::recipients::collect_recipients(&pointers, args) {
-                    Ok(recipients) => {
-                        summary.push_str(&format!(" recipients:{}", serde_json::json!(recipients)))
+            if let Ok(Some(declarations)) = self.store.target_declarations(app_key, action) {
+                match crate::targets::collect_targets(&declarations, args) {
+                    Ok(targets) => {
+                        let recipients: Vec<_> = targets
+                            .into_iter()
+                            .filter(|target| target.kind == crate::manifest::TargetKind::Email)
+                            .map(|target| target.value)
+                            .collect();
+                        if !recipients.is_empty() {
+                            summary.push_str(&format!(
+                                " recipients:{}",
+                                serde_json::json!(recipients)
+                            ));
+                        }
                     }
                     Err(_) => summary.push_str(" recipients:invalid"),
                 }

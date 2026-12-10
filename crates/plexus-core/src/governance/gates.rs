@@ -360,16 +360,16 @@ where
         let now = self.now_ms();
         // Every declaration must resolve, even when policy would allow or an
         // approval is presented. Missing arguments never disable this gate.
-        let recipient_pointers = self
+        let target_declarations = self
             .store
-            .recipient_pointers(&connection.app_key, &action.name)
+            .target_declarations(&connection.app_key, &action.name)
             .map_err(|_| Denial::StoreFailure)?;
-        let recipients = match recipient_pointers
+        let targets = match target_declarations
             .as_ref()
-            .map(|pointers| crate::recipients::collect_recipients(pointers, &request.args))
+            .map(|targets| crate::targets::collect_targets(targets, &request.args))
             .transpose()
         {
-            Ok(recipients) => recipients,
+            Ok(targets) => targets,
             Err(pointer) => {
                 let denial = Denial::RecipientArgumentInvalid { pointer };
                 self.audit_denial(
@@ -406,24 +406,29 @@ where
         // The allowlist only narrows policy and cannot override a block. A NULL
         // agent key selects the module-only list, separate from each agent's own
         // list, so module-only calls cannot use an agent's recipient authority.
-        let unlisted = if request.federated_caller.is_some() {
-            recipients.is_some()
-        } else if let Some(recipients) = recipients.as_ref() {
-            let listed = self
-                .store
-                .list_recipients(
-                    &connection.principal,
-                    &request.connection_id,
-                    if request.origin == RequestOrigin::Facade {
-                        request.attributed_agent_id.as_deref()
-                    } else {
-                        request.acting_agent()
-                    },
-                )
-                .map_err(|_| Denial::StoreFailure)?;
-            recipients
-                .iter()
-                .any(|recipient| !listed.contains(recipient))
+        let unlisted = if let Some(targets) = targets.as_ref() {
+            // The local email allowlist covers neither federated calls nor web hosts.
+            if request.federated_caller.is_some()
+                || targets
+                    .iter()
+                    .any(|target| target.kind != crate::manifest::TargetKind::Email)
+            {
+                true
+            } else {
+                let listed = self
+                    .store
+                    .list_recipients(
+                        &connection.principal,
+                        &request.connection_id,
+                        if request.origin == RequestOrigin::Facade {
+                            request.attributed_agent_id.as_deref()
+                        } else {
+                            request.acting_agent()
+                        },
+                    )
+                    .map_err(|_| Denial::StoreFailure)?;
+                targets.iter().any(|target| !listed.contains(&target.value))
+            }
         } else {
             false
         };
@@ -745,7 +750,7 @@ where
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
-            if recipient_pointers.is_some() {
+            if target_declarations.is_some() {
                 let service_label = self.service_label(&connection.app_key);
                 let action_label = action_label(&action, &request.action);
                 let preview_id = crate::storage::new_id("req");
@@ -869,7 +874,7 @@ where
                 &action,
                 request.scope.as_ref(),
                 &request_id,
-                recipient_pointers.is_some(),
+                target_declarations.is_some(),
             );
             let denial = Denial::ActionRequestCreated { request_id };
             self.audit_denial(

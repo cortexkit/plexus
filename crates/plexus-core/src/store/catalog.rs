@@ -321,7 +321,7 @@ fn seed_catalog_actions(
                 .get("ask_first")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            action.get("recipients").is_some(),
+            action["targets"].is_array(),
         );
         let mut existing = false;
         if mode == SeedMode::AddMissing {
@@ -1287,15 +1287,15 @@ pub(super) fn upsert_manifest_on_conn(
         )));
     }
     let previous = previous_row.as_ref().map(|row| row.0.clone());
-    let recipient_declarations = |value: &Value| -> Value {
+    let target_declarations = |value: &Value| -> Value {
         serde_json::json!(value["actions_baseline"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|action| action.get("recipients").is_some())
+            .filter(|action| action["targets"].is_array())
             .map(|action| serde_json::json!([
                 action["name"],
-                action["recipients"],
+                action["targets"],
                 action["input_schema"],
                 action.pointer("/http/args_schema")
             ]))
@@ -1312,9 +1312,9 @@ pub(super) fn upsert_manifest_on_conn(
     let corrupt_old = old.is_err();
     let old = old.ok().flatten().unwrap_or(Value::Null);
     if principal == CATALOG_PRINCIPAL
-        && (corrupt_old || recipient_declarations(&old) != recipient_declarations(&ingested.json))
+        && (corrupt_old || target_declarations(&old) != target_declarations(&ingested.json))
     {
-        // If the reviewed manifest changes an action's recipient
+        // If the reviewed manifest changes an action's target
         // declaration, invalidate outstanding reservations so they
         // cannot send under the old declaration. The catalog manifest
         // is shared by every owner's connections to the app, so every
@@ -1328,23 +1328,19 @@ pub(super) fn upsert_manifest_on_conn(
         conn.execute("UPDATE reservations SET status='invalidated' WHERE status='reserved' AND (principal, connection_id) IN (SELECT principal, connection_id FROM connections WHERE app_key=?1)", [key])?;
     }
     if principal == CATALOG_PRINCIPAL {
-        // An action that declares recipients always asks first (the
-        // seed sets it), and that must hold for connections that
-        // existed before the declaration too, or old and new
-        // connections to one app would disagree.
-        let recipient_actions: Vec<String> = ingested.json["actions_baseline"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|action| action.get("recipients").is_some())
-            .filter_map(|action| action["name"].as_str().map(str::to_string))
-            .collect();
-        for action in &recipient_actions {
+        // Default to per-call approval for actions with targets, including on
+        // connections that existed before the declaration was added.
+        for action in ingested
+            .manifest
+            .actions_baseline
+            .iter()
+            .filter(|action| action.targets.is_some())
+        {
             conn.execute(
                 "UPDATE catalog_actions SET ask_first = 1, generation = generation + 1
                          WHERE name = ?2 AND ask_first = 0 AND (principal, connection_id) IN
                             (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
-                (key, action),
+                (key, &action.name),
             )?;
         }
         // A manifest coming back un-retires its app (below), so the

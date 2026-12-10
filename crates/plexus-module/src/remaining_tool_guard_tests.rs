@@ -95,6 +95,20 @@ impl Fixture {
 
     fn invoke(&self, large: bool) {
         self.action(false);
+        let manifest = plexus_core::ingest_value(json!({
+            "schema_version":1, "key":"sample", "name":"Sample", "description":"Reply guard fixture",
+            "reuse_path":"mcp_direct", "reuse_rationale":"Mock transport", "tier":"S2",
+            "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},
+            "auth":{"mode":"api_key"}, "credential_bindings":[{
+                "ref_role":"primary", "placement":"header", "key":"Authorization", "prefix":"Bearer ", "required":true
+            }],
+            "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
+            "actions_baseline":[{"name":"sample","risk":"read"}],
+            "defaults":{"ask_first_risk":[]}, "availability":"ga"
+        })).unwrap();
+        self.store
+            .upsert_manifest(plexus_core::CATALOG_PRINCIPAL, &manifest)
+            .unwrap();
         self.sql()
             .execute(
                 "UPDATE connections SET status='pending' WHERE connection_id='conn-sample'",
