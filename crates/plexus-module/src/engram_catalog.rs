@@ -49,6 +49,14 @@ const CATALOG_BYTES: &[u8] = br#"{
       "capture": "after_databases"
     },
     {
+      "entry_id": "plexus/rule-revocations",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "rule-revocations.jsonl",
+      "writer_interaction": "none",
+      "capture": "after_databases"
+    },
+    {
       "entry_id": "plexus/logs",
       "class": "excluded",
       "reason": "Diagnostics can name repositories and queries.",
@@ -211,6 +219,7 @@ mod tests {
                 "plexus/grant-revocations",
                 "plexus/label-narrowings",
                 "plexus/federated-deletions",
+                "plexus/rule-revocations",
                 "plexus/logs",
                 "plexus/store-leases",
             ]
@@ -268,6 +277,22 @@ mod tests {
                 "class": "portable",
                 "mechanism": "filetree",
                 "path": "federated-deletions.jsonl",
+                "writer_interaction": "none",
+                "capture": "after_databases"
+            })
+        );
+
+        let rule_revocations = entries
+            .iter()
+            .find(|entry| entry["entry_id"] == "plexus/rule-revocations")
+            .unwrap();
+        assert_eq!(
+            rule_revocations,
+            &serde_json::json!({
+                "entry_id": "plexus/rule-revocations",
+                "class": "portable",
+                "mechanism": "filetree",
+                "path": "rule-revocations.jsonl",
                 "writer_interaction": "none",
                 "capture": "after_databases"
             })

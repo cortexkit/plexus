@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn quota_deferral_invalidates_the_unused_authorization_reservation() {
-        use crate::{CatalogActionInput, GrantInput};
+        use crate::{CatalogActionInput, GrantInput, CATALOG_PRINCIPAL};
         use std::sync::Arc;
         let scratch = crate::test_scratch::Scratch::database("ci-quota-reservation");
         let store = Arc::new(
@@ -102,8 +102,25 @@ mod tests {
             .unwrap(),
         );
         let connection = crate::poller::GITHUB_ACTIONS_CONNECTION;
+        let manifest =
+            crate::ingest_value(crate::manifest::catalog_fixture("github_actions.jsonc")).unwrap();
+        let action = "get_job";
+        let baseline = manifest
+            .manifest
+            .actions_baseline
+            .iter()
+            .find(|baseline| baseline.name == action)
+            .unwrap();
+        let schema = &baseline.http.as_ref().unwrap().args_schema;
+        store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
         store
-            .insert_connection("direct", connection, "fixture", "pending", &json!({}))
+            .insert_connection(
+                "direct",
+                connection,
+                &manifest.manifest.key,
+                "pending",
+                &json!({}),
+            )
             .unwrap();
         let ticket = store
             .create_binding_ticket_bounded(
@@ -122,12 +139,12 @@ mod tests {
             .upsert_catalog_action(&CatalogActionInput {
                 connection_id: connection.into(),
                 principal: "direct".into(),
-                name: "read".into(),
+                name: action.into(),
                 title: None,
-                schema: json!({}),
-                schema_hash: "schema".into(),
+                schema: schema.clone(),
+                schema_hash: crate::jcs_sha256(schema).unwrap(),
                 risk: "read".into(),
-                severity: "S1".into(),
+                severity: "S2".into(),
                 ask_first: false,
                 status: "active".into(),
                 quarantine_reason: None,
@@ -141,7 +158,7 @@ mod tests {
                 connection_id: connection.into(),
                 grantee_principal: "direct".into(),
                 risk_ceiling: "read".into(),
-                action_selectors: vec!["read".into()],
+                action_selectors: vec![action.into()],
                 authority_kind: crate::AUTHORITY_INVOKE.into(),
                 expires_at: None,
             })
@@ -157,10 +174,19 @@ mod tests {
         for _ in 0..600 {
             reserve(&store, crate::storage::now_ms()).unwrap();
         }
-        assert!(matches!(
-            invoke(&engine, "direct", "org/repo", "read", json!({}), None, None),
-            Err(ReadError::QuotaExhausted { .. })
-        ));
+        let result = invoke(
+            &engine,
+            "direct",
+            "org/repo",
+            action,
+            json!({"owner": "org", "repo": "repo", "job_id": 1}),
+            None,
+            None,
+        );
+        assert!(
+            matches!(result, Err(ReadError::QuotaExhausted { .. })),
+            "expected quota exhaustion, got {result:?}"
+        );
         let db = rusqlite::Connection::open(scratch.path()).unwrap();
         let mut query = db.prepare("SELECT status FROM reservations").unwrap();
         let statuses: Vec<String> = query

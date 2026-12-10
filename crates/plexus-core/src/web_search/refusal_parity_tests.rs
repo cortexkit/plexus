@@ -94,7 +94,22 @@ fn add_connection(store: &PlexusStore, id: &str, app_key: &str, action: &str) {
         .connect_with_ticket("direct", &ticket.ticket_id)
         .unwrap()
         .unwrap();
-    let schema = json!({"type": "object"});
+    let manifest = store
+        .parsed_manifest(CATALOG_PRINCIPAL, app_key)
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let baseline = manifest
+        .actions_baseline
+        .iter()
+        .find(|baseline| baseline.name == action)
+        .unwrap();
+    let schema = baseline
+        .http
+        .as_ref()
+        .map(|http| http.args_schema.clone())
+        .or_else(|| baseline.input_schema.clone())
+        .unwrap_or_else(|| json!({"type": "object"}));
     store
         .upsert_catalog_action(&CatalogActionInput {
             principal: "direct".into(),
@@ -139,12 +154,10 @@ impl Fixture {
             })
             .unwrap(),
         );
-        let source = include_str!("../../../../catalog/grep_app.jsonc");
-        let manifest = crate::ingest_value(
-            serde_json::from_str(&subc_jsonc::jsonc_to_json(source).unwrap()).unwrap(),
-        )
-        .unwrap();
-        store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
+        for name in ["exa_rest.jsonc", "grep_app.jsonc"] {
+            let manifest = crate::ingest_value(crate::manifest::catalog_fixture(name)).unwrap();
+            store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
+        }
         add_connection(
             &store,
             Tool::Web.connection(),

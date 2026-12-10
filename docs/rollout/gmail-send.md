@@ -28,31 +28,26 @@ ck-plexus-admin add-write-connection \
 Omit `--apply` to preview. The composite performs the existing ticket, connect,
 connection-admin grant, configure and invoke-grant steps. Its ticket step also
 records the verified Gmail mailbox. There is no automatic Gmail filter default
-at connection creation, and the generic write guard is unchanged. The three
-selectors require explicit address lists, including empty lists; they do not
-replace the recipient allowlist. No `values` map is needed. Messages to only cc
-or bcc recipients remain valid with the other lists empty.
+at connection creation. The three write-enabling selectors require explicit
+address lists, including empty lists. No `values`
+map is needed. Messages to only cc or bcc recipients remain valid with the other
+lists empty. Plexus evaluates target rules against every address in all three
+lists.
 
 The command deliberately omits `--allow`, so default policy remains ask-first.
 `catalog/gmail.jsonc` declares tier `S3`, and Plexus refuses every S3 action
 while no decision plane is configured, which is the case in production today.
 So no message is sent until the operator lowers the tier or a decision plane
-exists; deciding that is part of going live. Standing
-recipient authority, if desired, is a separate operator operation:
+exists; deciding that is part of going live. Target rules do not bypass that
+requirement. An operator can manage standing rules for a particular Alfonso in
+the app's Permissions view. When Plexus offers a target-rule choice on a
+consent card, the operator can save a rule for future sends; approving once
+does not save a rule.
 
-```sh
-ck-plexus-admin recipients-add --subc "$SUBC_CONNECTION_FILE" \
-  --connection conn-gmail --agent "$AGENT_ID" \
-  --recipient alice@example.com --apply
-```
-
-Omitting `--agent` selects the module-only list, not every agent. Every actual
-address in to, cc and bcc goes through the existing recipient gate. Approval
-authorizes one message and never expands that list. No message is automatically
-resent after a 401: Plexus reports the served credential version and re-reads
-once. A 403 is a permission refusal, never a credential-failure report. Transport
-failures and 5xx responses can leave a write's outcome unknown; reconcile before
-retrying a send whose outcome is unknown.
+No message is automatically resent after a 401: Plexus reports the served
+credential version and re-reads once. A 403 is a permission refusal, never a
+credential-failure report. Transport failures and 5xx responses can leave a
+write's outcome unknown; reconcile before retrying such a send.
 
 ## Sent-text custody
 
@@ -84,4 +79,4 @@ fields with SHA-256 hashes and preserves recipients and all other arguments.
 Expiry terminalization runs in housekeeping. SQLite free pages, WAL files and
 backups made while approval was pending still need disk and backup protection;
 logical scrubbing does not erase those earlier copies. See the
-[recipient-gate design](../design/messaging-recipient-gate.md).
+[target rules design](../design/target-rules.md).
