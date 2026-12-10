@@ -241,7 +241,8 @@ impl SubcPrefrontalRoutePeer {
     }
 
     /// The daemon's module catalog (`catalog.list`'s `modules`), read within
-    /// `timeout`.
+    /// `timeout`. Entries whose `state` is present and not `"running"` are
+    /// dropped, so every reader sees only modules that can be called.
     pub fn catalog_modules(&self, timeout: std::time::Duration) -> Result<Value, ModuleCallError> {
         let consumer = Arc::clone(&self.consumer);
         let Some(runtime) = self.runtime.as_ref() else {
@@ -253,7 +254,12 @@ impl SubcPrefrontalRoutePeer {
                     .await
                     .map_err(|_| PrefrontalRouteError::OutcomeUnknown)?
                     .map_err(|_| PrefrontalRouteError::NotSent)?;
-                serde_json::to_value(&list.modules).map_err(|_| PrefrontalRouteError::Transport)
+                let mut modules = serde_json::to_value(&list.modules)
+                    .map_err(|_| PrefrontalRouteError::Transport)?;
+                if let Some(entries) = modules.as_array_mut() {
+                    entries.retain(catalog_entry_running);
+                }
+                Ok(modules)
             })
         })
         .map_err(|_| ModuleCallError::NoAnswer)
@@ -324,6 +330,16 @@ impl SubcPrefrontalRoutePeer {
     }
 }
 
+/// Whether a `catalog.list` entry counts as present: `state` is absent or
+/// `"running"`. Every other value (`stopped`, `failed`, `disabled`,
+/// `starting`, `restarting`, and any future or unknown value) counts as not
+/// running, so readers skip the module instead of picking it.
+pub fn catalog_entry_running(entry: &Value) -> bool {
+    entry
+        .get("state")
+        .is_none_or(|state| state.as_str() == Some("running"))
+}
+
 fn service_error(failure: RouteCallFailure) -> subc_protocol::ErrorBody {
     match failure {
         RouteCallFailure::OpenRefused(body) | RouteCallFailure::Module(body) => body,
@@ -390,7 +406,8 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
 
 fn cingulate_supports_card_presence(modules: &Value) -> bool {
     modules.as_array().into_iter().flatten().any(|entry| {
-        entry["module_id"] == "cingulate"
+        catalog_entry_running(entry)
+            && entry["module_id"] == "cingulate"
             && entry["nonce_verified"] == true
             && entry
                 .pointer("/capabilities/provides")
@@ -526,6 +543,57 @@ mod tests {
             "Refused",
             "a definite module refusal must not be reported as outcome unknown"
         );
+    }
+
+    #[test]
+    fn catalog_entries_without_a_running_state_do_not_count() {
+        assert!(catalog_entry_running(&serde_json::json!({})));
+        assert!(catalog_entry_running(
+            &serde_json::json!({"state": "running"})
+        ));
+        for state in [
+            "stopped",
+            "failed",
+            "disabled",
+            "starting",
+            "restarting",
+            "hibernating",
+        ] {
+            assert!(
+                !catalog_entry_running(&serde_json::json!({"state": state})),
+                "{state}"
+            );
+        }
+        assert!(!catalog_entry_running(&serde_json::json!({"state": null})));
+        assert!(!catalog_entry_running(&serde_json::json!({"state": 1})));
+    }
+
+    #[test]
+    fn a_stopped_cingulate_does_not_count_for_card_presence() {
+        let entry = |state: Option<&str>| {
+            let mut entry = serde_json::json!({
+                "module_id": "cingulate",
+                "nonce_verified": true,
+                "capabilities": {"provides": ["consent-card-picks/v1"]},
+            });
+            if let Some(state) = state {
+                entry["state"] = serde_json::json!(state);
+            }
+            entry
+        };
+        assert!(cingulate_supports_card_presence(&serde_json::json!([
+            entry(None)
+        ])));
+        assert!(cingulate_supports_card_presence(&serde_json::json!([
+            entry(Some("running"))
+        ])));
+        assert!(!cingulate_supports_card_presence(&serde_json::json!([
+            entry(Some("stopped"))
+        ])));
+        assert!(!cingulate_supports_card_presence(&serde_json::json!([
+            entry(Some("hibernating"))
+        ])));
+        assert!(!cingulate_supports_card_presence(&serde_json::json!([])));
     }
 
     /// A route wait may be reached from a plain thread, a multi-thread Tokio

@@ -430,13 +430,15 @@ pub enum DiscoveryFailure {
 }
 
 /// The one routing provider in a daemon `catalog.list` module array: a
-/// nonce-verified entry whose capabilities provide `routing/v1` (§1). None or
-/// several is a failure; plexus never picks one of several.
+/// running, nonce-verified entry whose capabilities provide `routing/v1`.
+/// Entries whose `state` is present and not `"running"` count as absent.
+/// None or several is a failure; plexus never picks one of several.
 pub fn routing_provider(modules: &Value) -> Result<String, DiscoveryFailure> {
     let mut found = modules
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|entry| crate::github_identity::catalog_entry_running(entry))
         .filter(|entry| entry.get("nonce_verified").and_then(Value::as_bool) == Some(true))
         .filter(|entry| {
             entry

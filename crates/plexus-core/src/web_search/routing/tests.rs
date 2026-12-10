@@ -187,6 +187,44 @@ fn the_catalog_must_list_exactly_one_verified_routing_provider() {
 }
 
 #[test]
+fn stopped_routing_entries_count_as_absent() {
+    let entry = |module: &str, state: Option<&str>| {
+        let mut entry = json!({"module_id": module, "nonce_verified": true,
+            "capabilities": {"provides": ["routing/v1"]}});
+        if let Some(state) = state {
+            entry["state"] = json!(state);
+        }
+        entry
+    };
+    assert_eq!(
+        routing_provider(&json!([
+            entry("striatum", Some("running")),
+            entry("other", Some("stopped")),
+        ])),
+        Ok("striatum".into())
+    );
+    assert_eq!(
+        routing_provider(&json!([entry("striatum", Some("stopped"))])),
+        Err(DiscoveryFailure::None)
+    );
+    assert_eq!(
+        routing_provider(&json!([entry("striatum", None)])),
+        Ok("striatum".into())
+    );
+    assert_eq!(
+        routing_provider(&json!([entry("striatum", Some("hibernating"))])),
+        Err(DiscoveryFailure::None)
+    );
+    for state in ["stopped", "failed", "disabled", "starting", "restarting"] {
+        assert_eq!(
+            routing_provider(&json!([entry("striatum", Some(state))])),
+            Err(DiscoveryFailure::None),
+            "{state}"
+        );
+    }
+}
+
+#[test]
 fn select_replies_name_a_route_or_say_why_not() {
     assert!(matches!(
         read_select_reply(Ok(json!({"result": {"decision_id": "d"}}))),
