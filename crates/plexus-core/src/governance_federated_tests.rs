@@ -251,7 +251,7 @@ fn local_agent_identity_never_selects_federated_authority_or_recipients() {
         .store()
         .set_policy("direct", "connection", "*", "allow", None)
         .unwrap();
-    db.execute_batch("INSERT INTO recipient_allowlist(principal,connection_id,agent_id,recipient) VALUES ('direct','connection','agent-a','x@example.com'); ALTER TABLE recipient_allowlist RENAME TO local_lists_not_for_federation;").unwrap();
+    db.execute_batch("INSERT INTO target_rules (rule_id,owner,connection_id,action,holder_kind,holder_id,kind,scope,value,effect,made_by,created_at_ms) VALUES ('plxr_local','direct','connection','*','agent','agent-a','email','exact','x@example.com','allow','migration',1);").unwrap();
     let mut req = request(Some(json!({"kind":"agent","agent_id":"agent-a"})));
     req.args = json!({"repo":"x@example.com"});
     req.attributed_agent_id = Some("agent-a".into());

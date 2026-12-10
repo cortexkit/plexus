@@ -305,8 +305,6 @@ fn write_scope_requires_stored_allow_and_recipients_still_ask_per_call() {
         .store()
         .set_policy("direct", "connection", "*", "allow", None)
         .unwrap();
-    db.execute_batch("ALTER TABLE recipient_allowlist RENAME TO local_lists_not_for_federation")
-        .unwrap();
     let engine = engine.with_scope_reader(reader(ScopeStatus::Live, true, true));
     let mut req = request(None);
     req.args = json!({"repo":"x@example.com"});

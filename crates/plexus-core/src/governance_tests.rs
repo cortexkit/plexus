@@ -2092,7 +2092,13 @@ fn hash_test_engine_at(path: &str) -> GovernanceEngine<StubCredentialSource, Moc
             path: path.to_string(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).expect("open hash test store"));
+    hash_test_engine_for_descriptor(&descriptor)
+}
+
+fn hash_test_engine_for_descriptor(
+    descriptor: &StorageDescriptor,
+) -> GovernanceEngine<StubCredentialSource, MockTransport> {
+    let store = Arc::new(PlexusStore::open(descriptor).expect("open hash test store"));
     store
         .insert_connection(
             "direct",

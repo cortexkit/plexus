@@ -906,6 +906,35 @@ impl PlexusStore {
         })
     }
 
+    pub(crate) fn take_upgrade_card_withdrawals(
+        &self,
+    ) -> Result<Vec<ActionRequestRecord>, StoreError> {
+        if !self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM upgrade_card_withdrawals)",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+        })? {
+            return Ok(Vec::new());
+        }
+        self.inner.with_conn_fenced(|tx| {
+            let requests = tx
+                .prepare(&format!(
+                    "SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
+                 WHERE request_id IN (SELECT request_id FROM upgrade_card_withdrawals)
+                 AND status='expired' AND elicitation_id IS NOT NULL ORDER BY request_id",
+                ))?
+                .query_map([], map_action_request_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            // Claim the best-effort withdrawals before an external call. The
+            // requests are already expired, so even an interrupted attempt
+            // cannot authorize dispatch or require a repeat withdrawal.
+            tx.execute("DELETE FROM upgrade_card_withdrawals", [])?;
+            Ok(requests)
+        })
+    }
+
     pub(crate) fn settle_consent_request(
         &self,
         principal: &str,

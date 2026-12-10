@@ -595,13 +595,11 @@ fn regression_past_and_seconds_unit_expiries_are_refused() {
 fn regression_malformed_preview_flags_are_named_refusals() {
     let (state, _) = grant_test_state("malformed-preview");
     for flag in [json!("false"), json!(0), Value::Null, json!({})] {
-        let params = json!({"connection_id":TEST_CONNECTION,"connection":TEST_CONNECTION,
-                "recipient":"person@example.com","backend":state.runtime.web_search.backend_name(),
+        let params = json!({"connection_id":TEST_CONNECTION,"backend":state.runtime.web_search.backend_name(),
                 "per_caller_per_minute":10,"per_backend_per_minute":100,"dry_run":flag});
         for reply in [
             delete_connection(&state, "direct", &params),
             set_web_search_limit(&state, "direct", &params),
-            recipients(&state, &params, crate::manifest::ADMIN_RECIPIENTS_ADD_OP),
         ] {
             assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
             assert_eq!(

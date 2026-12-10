@@ -114,6 +114,184 @@ fn held(engine: &Engine, request: AuthorizationRequest) -> String {
     request_id
 }
 
+fn reopen_for_cutover(engine: Engine, path: &str) -> Engine {
+    let credentials = engine.credential_source().clone();
+    let transport = engine.transport().clone();
+    drop(engine);
+    let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(path)).unwrap();
+    GovernanceEngine::new(Arc::new(store), credentials, transport)
+}
+
+#[test]
+fn allowlist_upgrade_rules_apply_by_holder_and_owner_under_both_policies() {
+    let scratch = crate::test_scratch::Scratch::database("cutover-rules");
+    let path = scratch.to_str().unwrap();
+    let engine = hash_test_engine_for_descriptor(&crate::storage::plexus_store_descriptor(path));
+    manifest(engine.store(), true);
+    set_policy(&engine, "allow");
+    engine
+        .transport()
+        .set_response(crate::MockResponse::Success(json!({"id":"sent"})));
+    engine
+        .store()
+        .insert_agent_grant_for_test(
+            &GrantInput {
+                grant_id: "agent-grant".into(),
+                principal: "direct".into(),
+                connection_id: "connection".into(),
+                grantee_principal: "direct".into(),
+                risk_ceiling: "write".into(),
+                action_selectors: vec!["write_item".into()],
+                authority_kind: AUTHORITY_INVOKE.into(),
+                expires_at: None,
+            },
+            "agent-a",
+        )
+        .unwrap();
+    engine.store().sql_for_test(|conn| {
+        conn.execute_batch(crate::storage::allowlist_upgrade::LEGACY_TABLE_FOR_TEST)?;
+        // Keep the other owner's transport disabled so transport registration
+        // does not prevent the rule isolation check on the shared id.
+        conn.execute_batch("INSERT INTO connections (connection_id,principal,app_key,status,resource_filters,created_at_ms,updated_at_ms)
+              VALUES ('connection','other-owner','mock','disabled','{}',1,1);
+            INSERT INTO recipient_allowlist (principal,connection_id,agent_id,recipient) VALUES
+              ('direct','connection',NULL,'Alice <ALICE@bücher.example>'),
+              ('direct','connection','agent-a','agent@example.com'),
+              ('other-owner','connection',NULL,'foreign@example.com'),
+              ('other-owner','connection','agent-a','foreign@example.com');")
+    });
+    let engine = reopen_for_cutover(engine, path);
+    let module_call = call(&["alice@xn--bcher-kva.example"]);
+    for request in [
+        module_call.clone(),
+        call(&["agent@example.com"]).with_scope(agent_scope("agent-a", true)),
+    ] {
+        let intent = engine.authorize(request).unwrap();
+        assert_eq!(
+            engine.revalidate_and_dispatch(&intent).transmission,
+            TransmissionState::Sent
+        );
+    }
+    assert!(engine
+        .store()
+        .list_action_requests("direct")
+        .unwrap()
+        .is_empty());
+    held(&engine, call(&["foreign@example.com"]));
+    set_policy(&engine, "ask_first");
+    let intent = engine.authorize(module_call.clone()).unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&intent).transmission,
+        TransmissionState::Sent
+    );
+    held(
+        &engine,
+        module_call.with_scope_attribution_only(agent_scope("agent-a", true)),
+    );
+    assert_eq!(engine.transport().requests().len(), 3);
+}
+
+#[test]
+fn allowlist_upgrade_withdraws_cards_once_and_old_keys_cannot_be_reused() {
+    use crate::consent_card::{
+        ElicitationCallError, ElicitationRoute, CONSENT_REPORT_EXECUTION, CONSENT_REQUEST,
+        CONSENT_WITHDRAW,
+    };
+    use std::{sync::Mutex, time::Duration};
+    #[derive(Default)]
+    struct Cards(Mutex<Vec<(String, Value)>>);
+    impl ElicitationRoute for Cards {
+        fn call_scoped(
+            &self,
+            _: &CallScope,
+            method: &str,
+            body: Value,
+            _: Duration,
+        ) -> Result<Value, ElicitationCallError> {
+            let mut calls = self.0.lock().unwrap();
+            calls.push((method.into(), body));
+            match method {
+                CONSENT_REQUEST => Ok(json!({"elicitation_id":format!("card-{}", calls.len())})),
+                CONSENT_WITHDRAW | CONSENT_REPORT_EXECUTION => Ok(json!({})),
+                other => panic!("unexpected method: {other}"),
+            }
+        }
+    }
+    let scratch = crate::test_scratch::Scratch::database("cutover-cards");
+    let path = scratch.to_str().unwrap();
+    let route = Arc::new(Cards::default());
+    let cards = Arc::new(ConsentCards::new(route.clone()));
+    let engine = hash_test_engine_for_descriptor(&crate::storage::plexus_store_descriptor(path))
+        .with_consent_cards(cards.clone());
+    manifest(engine.store(), true);
+    let scope = agent_scope("agent-a", true);
+    let request = call(&["unknown@example.com"]).with_scope_attribution_only(scope.clone());
+    let pending = held(&engine, request.clone().with_call_key("old-key"));
+    let approved = held(&engine, request.clone().with_call_key("approved-key"));
+    approve(&engine, &approved);
+    engine.store().sql_for_test(|conn| {
+        conn.execute_batch(crate::storage::allowlist_upgrade::LEGACY_TABLE_FOR_TEST)
+    });
+    let engine = reopen_for_cutover(engine, path).with_consent_cards(cards.clone());
+    {
+        let calls = route.0.lock().unwrap();
+        let mut withdrawn = calls
+            .iter()
+            .filter(|(method, _)| method == CONSENT_WITHDRAW)
+            .map(|(_, body)| body["elicitation_id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        withdrawn.sort_unstable();
+        assert_eq!(withdrawn, ["card-1", "card-2"]);
+    }
+    let engine = engine.with_consent_cards(cards);
+    assert_eq!(route.0.lock().unwrap().len(), 4);
+    engine.store().sql_for_test(|conn| {
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM upgrade_card_withdrawals", [], |r| r
+                .get::<_, i64>(
+                0
+            ))?,
+            0
+        );
+        Ok(())
+    });
+    for id in [&pending, &approved] {
+        let record = engine.store().action_request_by_id(id).unwrap().unwrap();
+        let answer = json!({"elicitation_id":record.elicitation_id,"kind":"consent","args_digest":record.args_hash,
+            "state":"answered","answered_choice_id":"approve"});
+        assert!(matches!(
+            engine.finish_consent(record, &scope, answer),
+            Err(Denial::Policy(PolicyDenial::ApprovalExpired))
+        ));
+    }
+    assert!(matches!(
+        engine.authorize(request.clone().with_call_key("old-key")),
+        Err(Denial::Policy(PolicyDenial::CallKeyReused))
+    ));
+    let new_id = held(&engine, request.with_call_key("new-key"));
+    assert_ne!(new_id, pending);
+    assert_ne!(new_id, approved);
+    assert_eq!(
+        route
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == CONSENT_REQUEST)
+            .count(),
+        3
+    );
+    assert!(engine.transport().requests().is_empty());
+    engine.store().sql_for_test(|conn| {
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM target_rules", [], |r| r
+                .get::<_, i64>(0))?,
+            0
+        );
+        Ok(())
+    });
+}
+
 #[test]
 fn exact_deny_beats_domain_allow_and_block_beats_both() {
     for policy in ["allow", "ask_first"] {
@@ -502,12 +680,8 @@ fn claim_refuses_a_late_deny_without_queueing_the_approval() {
 }
 
 #[test]
-fn revoked_allow_stops_reserved_dispatch_and_legacy_rows_do_not_cover_it() {
+fn revoked_allow_stops_reserved_dispatch_and_the_next_call_asks() {
     let engine = fixture(true, "allow");
-    engine
-        .store()
-        .change_recipient("direct", "connection", None, "bob@aab.com", true, true)
-        .unwrap();
     let rule = add(
         &engine,
         RuleHolder::Module,

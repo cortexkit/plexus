@@ -98,38 +98,6 @@ fn seed_connection(
     audit_ts: i64,
 ) -> rusqlite::Result<()> {
     let c = connection_id;
-    // Fixtures for migration 40 lack the recipient table, which was added in
-    // migration 43. When the table exists, seed an entry so the connection
-    // deletion test proves that deleting a connection also removes its
-    // recipient authority rather than leaving permission for a reused id.
-    if conn
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE name='recipient_allowlist'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()?
-        .is_some()
-    {
-        // From migration 48 on, each list belongs to the connection's owner.
-        let owned: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('recipient_allowlist') WHERE name='principal')",
-            [],
-            |r| r.get(0),
-        )?;
-        if owned {
-            conn.execute(
-                "INSERT INTO recipient_allowlist (principal, connection_id, agent_id, recipient)
-                 VALUES (?1, ?2, NULL, 'alice@example.com')",
-                params![principal, c],
-            )?;
-        } else {
-            conn.execute(
-                "INSERT INTO recipient_allowlist VALUES (?1,NULL,'alice@example.com')",
-                [c],
-            )?;
-        }
-    }
     conn.execute(
         "INSERT INTO connections (connection_id, principal, app_key, status, created_at_ms,
              updated_at_ms) VALUES (?1, ?2, 'mock', ?3, 1, 1)",
@@ -342,8 +310,10 @@ fn insert_handle(conn: &Connection, principal: &str, connection_id: &str) -> rus
 /// count too, even when they do not repeat the parent's `connection_id` column.
 #[test]
 fn every_connection_keyed_table_is_deleted_or_deliberately_kept() {
-    let conn = Connection::open_in_memory().unwrap();
-    PlexusStore::apply_migrations(&conn).unwrap();
+    let scratch = Scratch::database("connection-delete-schema");
+    let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+    drop(PlexusStore::open(&descriptor).unwrap());
+    let conn = Connection::open(scratch.path()).unwrap();
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
         .unwrap()

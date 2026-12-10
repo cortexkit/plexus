@@ -66,7 +66,6 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         manifest::ADMIN_SET_POLICY_OP => params["effect"] == "allow",
         manifest::ADMIN_REBIND_CREDENTIAL_OP => params["apply"] == true,
         manifest::ADMIN_WIDEN_CEILING_OP
-        | manifest::ADMIN_RECIPIENTS_ADD_OP
         | manifest::GITHUB_BIND_OP
         | manifest::GITHUB_GRANT_OP
         | manifest::GITHUB_IMPORT_OP
@@ -125,10 +124,6 @@ pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
         manifest::ADMIN_REBIND_CREDENTIAL_OP => {
             format!("replace credential authority on {connection}")
         }
-        manifest::ADMIN_RECIPIENTS_ADD_OP => format!(
-            "authorize a messaging recipient on {}",
-            label("connection", "the connection")
-        ),
         manifest::GITHUB_IMPORT_OP => "import GitHub App handle authority".to_string(),
         manifest::GITHUB_BIND_OP => format!(
             "bind repository authority to GitHub handle {}",

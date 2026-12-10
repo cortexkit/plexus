@@ -143,8 +143,11 @@ fn row_verdict(
             true,
         ),
         None if before == after => ("same".to_string(), false),
-        // The migration ledger grows with every migration applied.
-        None if table == "cortexkit_schema_version" => ("CHANGED".to_string(), false),
+        // The migration ledger and SQLite's AUTOINCREMENT bookkeeping are not
+        // application rows. The first audit insert can add a sequence row.
+        None if matches!(table, "cortexkit_schema_version" | "sqlite_sequence") => {
+            ("CHANGED".to_string(), false)
+        }
         None => ("CHANGED".to_string(), true),
     }
 }
@@ -267,6 +270,16 @@ fn run_with(path: &str, seed: bool) {
     let before = counts(path);
     let version_before = version(path);
     let declared = declared_expectations(path, version_before, &before);
+    let audit_before = before.get("recipient_allowlist").map(|_| {
+        open_existing(path)
+            .unwrap()
+            .query_row(
+                "SELECT coalesce(max(journal_id),0) FROM audit_journal",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    });
     let preexisting_events: i64 = before.get("trigger_events").copied().unwrap_or(0);
     let snapshots: Vec<_> = ["trigger_subscriptions", "trigger_events"]
         .into_iter()
@@ -290,21 +303,42 @@ fn run_with(path: &str, seed: bool) {
         );
     }
 
+    let conn = open_existing(path).expect("reopen the copy");
+    let conversion_audits = audit_before.map(|last| {
+        conn.query_row(
+            "SELECT count(*), coalesce(sum(reason_code='applied'),0) FROM audit_journal
+             WHERE journal_id>?1 AND gate='ceremony' AND action='rule_add'
+               AND reason_code IN ('applied','unchanged','legacy_recipient_unparseable')",
+            [last],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap()
+    });
     println!("  schema version: {version_before} -> {version_after}");
     let mut drift = 0;
     for (table, &a) in &after {
-        let (verdict, drifted) = row_verdict(
-            table,
-            before.get(table).copied(),
-            a,
-            declared.get(table.as_str()),
-        );
-        drift += usize::from(drifted);
         let b = before.get(table).copied().unwrap_or(0);
+        let (verdict, drifted) = match (table.as_str(), conversion_audits) {
+            ("audit_journal", Some((rows, _))) if a == b + rows => {
+                ("allowlist conversion audit".into(), false)
+            }
+            ("target_rules", Some((_, added))) if a == b + added => {
+                ("converted recipient rules".into(), false)
+            }
+            ("target_rules" | "audit_journal", Some(_)) => {
+                ("CHANGED: inconsistent conversion counts".into(), true)
+            }
+            _ => row_verdict(
+                table,
+                before.get(table).copied(),
+                a,
+                declared.get(table.as_str()),
+            ),
+        };
+        drift += usize::from(drifted);
         println!("  {table:<22} {b:>7} -> {a:<7} {verdict}");
     }
 
-    let conn = open_existing(path).expect("reopen the copy");
     let null_keys: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM trigger_events WHERE event_key IS NULL",
@@ -325,11 +359,10 @@ fn run_with(path: &str, seed: bool) {
         assert_eq!(outbox_depth, 0, "migration must not create notices");
     }
     assert!(
-        conn.prepare("SELECT connection_id, agent_id, recipient FROM recipient_allowlist")
-            .is_ok(),
-        "migration 43 must create the recipient allowlist"
+        !after.contains_key("recipient_allowlist"),
+        "the converted store must not contain the legacy allowlist"
     );
-    println!("  recipient_allowlist present: true");
+    println!("  recipient_allowlist present: false");
     let grants_ddl: String = conn
         .query_row(
             "SELECT sql FROM sqlite_master WHERE name='grants'",
@@ -868,7 +901,7 @@ mod declared_change_tests {
             String::from_utf8_lossy(&output.stderr)
         );
         for expected in [
-            "changed as declared by migration 48",
+            "converted recipient rules",
             "changed as declared by migration 49",
             "tables with row drift: 0",
             "second migration run: unchanged",
@@ -877,7 +910,10 @@ mod declared_change_tests {
         }
         let conn = rusqlite::Connection::open(scratch.path()).unwrap();
         let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
-        assert_eq!(count("SELECT COUNT(*) FROM recipient_allowlist"), 5);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM target_rules WHERE made_by='migration'"),
+            5
+        );
         assert_eq!(count("SELECT COUNT(*) FROM policies"), 2);
     }
 }
@@ -885,6 +921,102 @@ mod declared_change_tests {
 #[cfg(test)]
 mod seeded_rehearsal_tests {
     use super::*;
+
+    #[test]
+    fn seeded_allowlist_upgrade_rehearses_open_and_import_on_copies() {
+        use plexus_core::test_scratch::Scratch;
+        let source = Scratch::database("rehearsal-allowlist-source");
+        let legacy =
+            cortexkit_store::open_sqlite(&plexus_store_descriptor(source.to_str().unwrap()))
+                .unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().position(|m| m.version == 73).unwrap();
+        legacy.migrate("plexus", &migrations[..boundary]).unwrap();
+        legacy.with_conn_fenced(|conn| conn.execute_batch(r#"
+            INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms,status)
+              VALUES ('system','mail-fixture',1,'rehearsal','{}',1,'retired');
+            INSERT INTO connections (connection_id,principal,app_key,status,resource_filters,created_at_ms,updated_at_ms)
+              VALUES ('shared','direct','mail-fixture','active','{}',1,1), ('shared','other','mail-fixture','active','{}',1,1);
+            INSERT INTO recipient_allowlist (principal,connection_id,agent_id,recipient) VALUES
+              ('direct','shared',NULL,'Alice <ALICE@bücher.example>'),
+              ('direct','shared',NULL,'alice@xn--bcher-kva.example'),
+              ('other','shared','agent','bob@example.com'),
+              ('other','shared','agent','not an address');
+            INSERT INTO action_requests (principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,elicitation_id) VALUES
+              ('direct','legacy-pending','shared','send','{}','schema','agent','pending',9999999999999,1,'local-pending'),
+              ('other','legacy-approved','shared','send','{}','schema','agent','approved',9999999999999,1,'local-approved');
+            INSERT INTO consent_call_keys (requester,call_key,principal,request_id)
+              VALUES ('agent','legacy-key','direct','legacy-pending');
+            INSERT INTO federated_card_records (id,peer_fingerprint,pairing_id,peer_class,claim_kind,canonical_claim_identity,owner_principal,subject,action,args_digest,selector,scope,filed_scope_json,state,card_ref,standing_choices_offered)
+              VALUES ('legacy-paired','fp','pair','computer','agent','{}','direct','invoke:shared','send','digest','agent','write','{}','pending','paired-card',1);
+        "#)).unwrap();
+        drop(legacy);
+        let source_path = source.to_str().unwrap();
+        let source_bytes = std::fs::read(source.path()).unwrap();
+        let before = open_existing(source_path).unwrap();
+        let count = |conn: &rusqlite::Connection, sql: &str| {
+            conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap()
+        };
+        let legacy_recipients = count(&before, "SELECT count(*) FROM recipient_allowlist");
+        let legacy_local = count(
+            &before,
+            "SELECT count(*) FROM action_requests WHERE status IN ('pending','approved')",
+        );
+        let legacy_paired = count(
+            &before,
+            "SELECT count(*) FROM federated_card_records WHERE state='pending'",
+        );
+
+        let copy = private_source_copy(source_path);
+        let copy_descriptor = plexus_store_descriptor(copy.to_str().unwrap());
+        drop(plexus_core::PlexusStore::open(&copy_descriptor).unwrap());
+        let imported = Scratch::database("rehearsal-allowlist-import");
+        plexus_core::import_store::import_store(source.path(), imported.path()).unwrap();
+
+        for (path, expired, withdrawals) in [(copy.path(), 2, 2), (imported.path(), 0, 0)] {
+            let conn = open_existing(path.to_str().unwrap()).unwrap();
+            assert_eq!(
+                count(
+                    &conn,
+                    "SELECT count(*) FROM sqlite_master WHERE name='recipient_allowlist'"
+                ),
+                0
+            );
+            let rules = count(
+                &conn,
+                "SELECT count(*) FROM target_rules WHERE made_by='migration'",
+            );
+            let retired = count(
+                &conn,
+                "SELECT count(*) FROM federated_card_records WHERE state='retired'",
+            );
+            let expired_found = count(
+                &conn,
+                "SELECT count(*) FROM action_requests WHERE status='expired'",
+            );
+            let withdrawals_found = count(&conn, "SELECT count(*) FROM upgrade_card_withdrawals");
+            assert_eq!(
+                (rules, retired, expired_found, withdrawals_found),
+                (2, 1, expired, withdrawals)
+            );
+            assert_eq!(
+                count(&conn, "SELECT count(*) FROM action_requests"),
+                expired
+            );
+            assert_eq!(count(&conn, "SELECT count(*) FROM audit_journal WHERE reason_code='legacy_recipient_unparseable'"), 1);
+            let integrity: String = conn
+                .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(integrity, "ok");
+            let route = if expired > 0 {
+                "in-place upgrade of copy"
+            } else {
+                "offline import from original"
+            };
+            println!("{route}: {legacy_recipients} recipients -> {rules} rules; {legacy_local} open local -> {expired_found} expired, {withdrawals_found} withdrawals; {legacy_paired} open paired -> {retired} retired; integrity: {integrity}");
+        }
+        assert_eq!(std::fs::read(source.path()).unwrap(), source_bytes);
+    }
 
     #[test]
     fn seeded_schema_49_backup_rehearses_migration_50_without_row_drift() {

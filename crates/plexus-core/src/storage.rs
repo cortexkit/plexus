@@ -116,7 +116,6 @@ mod migrations_store;
 pub use migrations_store::MIGRATIONS;
 pub(crate) use migrations_store::PREFRONTAL_GRANT_BACKFILL;
 use migrations_store::PREFRONTAL_GRANT_COPY_ID;
-pub(crate) use migrations_store::RECIPIENT_ALLOWLIST_PRINCIPAL_BACKFILL;
 
 #[path = "store/types.rs"]
 mod types_store;
@@ -208,6 +207,11 @@ pub use event_outbox::{
 #[path = "store/repository_ownership.rs"]
 mod repository_ownership_store;
 
+#[path = "store/allowlist_upgrade.rs"]
+pub(crate) mod allowlist_upgrade;
+#[cfg(test)]
+#[path = "store/allowlist_upgrade_tests.rs"]
+mod allowlist_upgrade_tests;
 #[path = "store/recipients.rs"]
 mod recipients_store;
 
@@ -219,7 +223,6 @@ pub mod sent_text_store;
 
 #[path = "store/ceiling.rs"]
 mod ceiling_store;
-pub use recipients_store::RecipientChange;
 
 #[path = "store/web_search.rs"]
 pub mod web_search_store;
@@ -393,6 +396,9 @@ impl PlexusStore {
             }
         }
         let outcome = store.migrate("plexus", MIGRATIONS)?;
+        if store.with_read(allowlist_upgrade::has_allowlist)? {
+            store.with_conn_fenced(allowlist_upgrade::finish_open_upgrade)?;
+        }
         if outcome.store_ahead() {
             // A store written by a longer migration chain than this binary
             // carries is the rollback shape, and rolling the binary back is a

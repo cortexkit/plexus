@@ -130,11 +130,6 @@ pub const ADMIN_ONBOARD_GITHUB_BOT_OP: &str = "plexus.admin.onboard_github_bot";
 pub const ADMIN_AGENT_POLICY_PREVIEW_OP: &str = "plexus.admin.agent_policy.preview";
 pub const ADMIN_AGENT_POLICY_ENABLE_OP: &str = "plexus.admin.agent_policy.enable";
 pub const ADMIN_AGENT_POLICY_DISABLE_OP: &str = "plexus.admin.agent_policy.disable";
-/// Adding a recipient entry lets the agent send to that recipient without
-/// asking for approval, widening its authority under an allow policy.
-pub const ADMIN_RECIPIENTS_ADD_OP: &str = "plexus.admin.recipients_add";
-pub const ADMIN_RECIPIENTS_REMOVE_OP: &str = "plexus.admin.recipients_remove";
-pub const ADMIN_RECIPIENTS_LIST_OP: &str = "plexus.admin.recipients_list";
 pub const ADMIN_SENT_TEXT_READ_OP: &str = "plexus.admin.sent_text_read";
 pub const ADMIN_SENT_TEXT_RETENTION_OP: &str = "plexus.admin.sent_text_retention";
 pub const GITHUB_IMPORT_OP: &str = "github.handle.import";
@@ -365,9 +360,6 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::WATCH.into(), kind: ManagementOperationKind::Query, description: Some("Watch for connection overview changes for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::LIMIT.into(), kind: ManagementOperationKind::Mutate, description: Some("Set or clear a search provider's monthly limit for the operator app".into()) },
-                ManagementOperation { name: ADMIN_RECIPIENTS_ADD_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Widen send authority by adding a recipient; preview by default, Direct only".into()) },
-                ManagementOperation { name: ADMIN_RECIPIENTS_REMOVE_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Narrow send authority by removing a recipient; preview by default, Direct only".into()) },
-                ManagementOperation { name: ADMIN_RECIPIENTS_LIST_OP.into(), kind: ManagementOperationKind::Query, description: Some("Read one connection and agent's recipient allowlist; Direct only".into()) },
                 ManagementOperation { name: ADMIN_SENT_TEXT_READ_OP.into(), kind: ManagementOperationKind::Query, description: Some("Open an archived sent message through the vault and audit the read; Direct only".into()) },
                 ManagementOperation { name: ADMIN_SENT_TEXT_RETENTION_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Set sent-text retention independently of audit retention; Direct only".into()) },
                 ManagementOperation {

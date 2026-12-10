@@ -1720,6 +1720,16 @@ where
     /// on is also filed as a card the user can answer from their phone.
     pub fn with_consent_cards(mut self, cards: Arc<ConsentCards>) -> Self {
         self.consent_cards = Some(cards);
+        match self.store.take_upgrade_card_withdrawals() {
+            Ok(requests) => {
+                for request in &requests {
+                    self.withdraw_consent_card(request);
+                }
+            }
+            Err(error) => {
+                diag!(warn consent: "could not read upgrade card withdrawals: {error}")
+            }
+        }
         self
     }
 

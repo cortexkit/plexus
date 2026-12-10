@@ -99,10 +99,6 @@ pub(crate) const CONNECTION_KEYED_TABLES: &[(&str, &str)] = &[
     ("binding_tickets", "principal = ?1 AND connection_id = ?2"),
     ("target_rules", "owner = ?1 AND connection_id = ?2"),
     (
-        "recipient_allowlist",
-        "principal = ?1 AND connection_id = ?2",
-    ),
-    (
         "write_reconciliation_results",
         "principal = ?1 AND connection_id = ?2",
     ),

@@ -360,7 +360,7 @@ async fn one_unlisted_recipient_overrides_allow_and_files_complete_preview() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn approving_unlisted_send_is_once_and_does_not_grow_allowlist() {
+async fn approving_unlisted_send_is_once_and_does_not_create_rules() {
     let f = Fixture::new(true);
     let held = f.send(args()).await;
     let id = f.request_id(&held);
@@ -369,7 +369,7 @@ async fn approving_unlisted_send_is_once_and_does_not_grow_allowlist() {
         .await;
     assert!(approved.get("error").is_none(), "{approved}");
     assert_eq!(f.transport.requests().len(), 1);
-    assert_eq!(f.count("recipient_allowlist"), 0);
+    assert_eq!(f.count("target_rules"), 0);
     let retry = f
         .call(json!({"name":"requests","arguments":{"op":"approve","request_id":id}}))
         .await;
@@ -449,84 +449,26 @@ async fn undeclared_action_keeps_allow_behavior() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn recipients_management_preview_apply_remove_and_direct_boundary() {
+async fn legacy_recipient_management_operations_are_unknown() {
     let f = Fixture::new(true);
-    let params = json!({"connection":"mail","recipient":" ALICE@EXAMPLE.COM "});
-    let preview = f
-        .manage(manifest::ADMIN_RECIPIENTS_ADD_OP, params.clone())
-        .await;
-    assert_eq!(preview["result"]["outcome"], "would_add");
-    assert_eq!(preview["result"]["widening"], true);
-    assert_eq!(f.count("recipient_allowlist"), 0);
-    for recipient in ["alice@example.com", "bob@example.com"] {
-        let applied = f
+    for method in [
+        "plexus.admin.recipients_add",
+        "plexus.admin.recipients_remove",
+        "plexus.admin.recipients_list",
+    ] {
+        let reply = f
             .manage(
-                manifest::ADMIN_RECIPIENTS_ADD_OP,
-                json!({"connection":"mail","recipient":recipient,"dry_run":false}),
+                method,
+                json!({"connection":"mail", "recipient":"bob@example.com"}),
             )
             .await;
-        assert_eq!(applied["result"]["outcome"], "added", "{applied}");
-    }
-    // The legacy operation can still edit its table, but the invoke gate
-    // no longer uses those rows to decide if a call needs approval.
-    let held = f.send(args()).await;
-    assert!(!f.request_id(&held).is_empty());
-    assert!(f.transport.requests().is_empty());
-    let listed = f
-        .manage(
-            manifest::ADMIN_RECIPIENTS_LIST_OP,
-            json!({"connection":"mail"}),
-        )
-        .await;
-    assert_eq!(
-        listed["result"]["recipients"],
-        json!(["alice@example.com", "bob@example.com"])
-    );
-    let before = f.count("audit_journal");
-    f.manage(
-        manifest::ADMIN_RECIPIENTS_LIST_OP,
-        json!({"connection":"mail"}),
-    )
-    .await;
-    assert_eq!(f.count("audit_journal"), before);
-    let removed = f
-        .manage(manifest::ADMIN_RECIPIENTS_REMOVE_OP, params.clone())
-        .await;
-    assert_eq!(removed["result"]["outcome"], "would_remove");
-    assert_eq!(f.count("recipient_allowlist"), 2);
-    f.manage(
-        manifest::ADMIN_RECIPIENTS_REMOVE_OP,
-        json!({"connection":"mail","recipient":"alice@example.com","dry_run":false}),
-    )
-    .await;
-    let held = f.send(args()).await;
-    assert!(!f.request_id(&held).is_empty());
-    assert!(f.transport.requests().is_empty());
-    f.routes
-        .insert(
-            3,
-            1,
-            Principal::Reserved {
-                module_id: "aft".into(),
-            },
-        )
-        .unwrap();
-    for method in [
-        manifest::ADMIN_RECIPIENTS_ADD_OP,
-        manifest::ADMIN_RECIPIENTS_REMOVE_OP,
-        manifest::ADMIN_RECIPIENTS_LIST_OP,
-    ] {
-        let reply = f.manage(method, params.clone()).await;
         assert_eq!(
-            reply["error"]["code"], "operator_authority_required",
-            "{reply}"
+            reply["error"]["code"], "unknown_method",
+            "{method}: {reply}"
         );
     }
-    let conn = rusqlite::Connection::open(f.scratch.path()).unwrap();
-    let audits:i64 = conn.query_row("SELECT COUNT(*) FROM audit_journal WHERE action IN ('recipients_add','recipients_remove')",[],|r|r.get(0)).unwrap();
-    assert_eq!(audits, 5);
+    assert_eq!(f.count("target_rules"), 0);
 }
-
 #[test]
 fn manifest_unresolvable_recipient_pointer_refuses_ingest_by_action_and_pointer() {
     for pointer in ["/missing", "/text/invalid", "/cc/01", "/to~3", "to"] {

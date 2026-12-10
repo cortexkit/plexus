@@ -100,9 +100,6 @@ impl Case {
             manifest::ADMIN_REBIND_CREDENTIAL_OP => {
                 json!({"connection_id":CONNECTION,"credential_id":"apikey:exa","apply":true})
             }
-            manifest::ADMIN_RECIPIENTS_ADD_OP => {
-                json!({"connection":CONNECTION,"recipient":"person@example.com","dry_run":false})
-            }
             manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP => {
                 let source = include_str!("../../../catalog/tavily_rest.jsonc");
                 let manifest = plexus_core::ingest_value(
@@ -252,7 +249,6 @@ const WIDENING: &[&str] = &[
     manifest::ADMIN_SET_POLICY_OP,
     manifest::ADMIN_REPIN_ACTION_OP,
     manifest::ADMIN_REBIND_CREDENTIAL_OP,
-    manifest::ADMIN_RECIPIENTS_ADD_OP,
     manifest::GITHUB_IMPORT_OP,
     manifest::GITHUB_BIND_OP,
     manifest::GITHUB_GRANT_OP,
@@ -816,7 +812,6 @@ async fn previews_never_request_confirmation() {
     for method in [
         manifest::ADMIN_WIDEN_CEILING_OP,
         manifest::ADMIN_REBIND_CREDENTIAL_OP,
-        manifest::ADMIN_RECIPIENTS_ADD_OP,
         manifest::GITHUB_IMPORT_OP,
         manifest::GITHUB_BIND_OP,
         manifest::GITHUB_GRANT_OP,
@@ -868,11 +863,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
         "direct",
         &json!({"connection_id":CONNECTION,"action_selector":"search","effect":"allow"}),
     );
-    ceremony::recipients(
-        &case.state,
-        &json!({"connection":CONNECTION,"recipient":"person@example.com","dry_run":false}),
-        manifest::ADMIN_RECIPIENTS_ADD_OP,
-    );
     for (method, params) in [
         (
             manifest::ADMIN_LIST_GRANTS_OP,
@@ -887,20 +877,12 @@ async fn ungated_ceremonies_never_request_confirmation() {
             json!({"connection_id":CONNECTION,"action":"search"}),
         ),
         (
-            manifest::ADMIN_RECIPIENTS_LIST_OP,
-            json!({"connection":CONNECTION}),
-        ),
-        (
             manifest::ADMIN_REVOKE_GRANT_OP,
             json!({"grant_id":minted["result"]["grant"]["grant_id"]}),
         ),
         (
             manifest::ADMIN_REMOVE_POLICY_OP,
             json!({"policy_id":policy["result"]["policy"]["policy_id"]}),
-        ),
-        (
-            manifest::ADMIN_RECIPIENTS_REMOVE_OP,
-            json!({"connection":CONNECTION,"recipient":"person@example.com","dry_run":false}),
         ),
         (
             manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP,

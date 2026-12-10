@@ -944,3 +944,29 @@ fn revoked_two_choice_card_cannot_mint_after_store_reopens() {
     assert_eq!(count(&db, "federated_rows"), 0);
     assert_eq!(count(&db, "reservations"), 0);
 }
+
+#[test]
+fn allowlist_upgrade_paired_answer_cannot_dispatch_or_create_authority() {
+    let (engine, db, requester, reader) = setup();
+    engine
+        .store()
+        .set_policy("direct", "connection", "*", "ask_first", None)
+        .unwrap();
+    pending(&engine, req(None));
+    requester.answer(0, "answered", Some("allow_always"));
+    db.execute_batch(crate::storage::allowlist_upgrade::LEGACY_TABLE_FOR_TEST)
+        .unwrap();
+    let credentials = engine.credential_source().clone();
+    let transport = engine.transport().clone();
+    drop(engine);
+    let store = Arc::new(PlexusStore::open(&plexus_store_descriptor(db.path().unwrap())).unwrap());
+    let engine = GovernanceEngine::new(store, credentials, transport)
+        .with_consent_cards(Arc::new(ConsentCards::new(requester.clone())))
+        .with_scope_reader(reader);
+    pending(&engine, req(None));
+    assert_eq!(requester.cards.lock().unwrap().len(), 2);
+    assert_eq!(count(&db, "federated_rows"), 0);
+    assert_eq!(count(&db, "target_rules"), 0);
+    assert_eq!(count(&db, "reservations"), 0);
+    assert!(engine.transport().requests().is_empty());
+}

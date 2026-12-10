@@ -1470,8 +1470,7 @@ WHERE NOT EXISTS (
 );
 "#;
 
-/// The backfill half of migration 48, shared with the store import so a store
-/// copied from before the migration gets the same per-owner rows.
+/// The backfill half of migration 48.
 macro_rules! recipient_allowlist_principal_backfill {
     () => {
         r#"
@@ -1483,9 +1482,6 @@ DELETE FROM recipient_allowlist WHERE principal IS NULL;
 "#
     };
 }
-
-pub(crate) const RECIPIENT_ALLOWLIST_PRINCIPAL_BACKFILL: &str =
-    recipient_allowlist_principal_backfill!();
 
 const RECIPIENT_ALLOWLIST_PRINCIPAL_MIGRATION: &str = concat!(
     r#"

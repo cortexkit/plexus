@@ -127,9 +127,6 @@ commands:
   label-add          confirm adding a label to a connection (or --dry-run)
   label-remove       remove a connection label without confirmation
   grant-label        confirm a named-action module grant for a label (or --dry-run)
-  recipients-add     widen send authority (preview by default, --apply to write)
-  recipients-remove narrow send authority (preview by default, --apply to write)
-  recipients-list   read a connection and agent's allowlist
   sent-text-read    open an archived sent message through the vault (audited)
   sent-text-retention set the sent-text retention period independently of audit
   connector-home status
@@ -196,8 +193,6 @@ preview or --apply. Inspect list-grants/list-policies before changing authority.
 Transport exit 2 means no daemon connection was made; exit 3 means the outcome
 is unknown after submission. Inspect state before retrying an exit-3 operation.
 
-recipients-add|recipients-remove --connection <id> [--agent <id>] --recipient <id> [--apply]
-recipients-list --connection <id> [--agent <id>]
     Omit --agent for the module-only (SQL NULL) key, not all agents.
     Email addresses are trimmed and lowercased. Phone identifiers are only trimmed.
     Add/remove previews and applied changes are audited. Approval never adds an entry.
@@ -635,9 +630,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         "add-poll-connection" => add_poll_connection_request(&flags)?,
         "widen-and-grant" => widen_and_grant_request(&flags)?,
         "onboard-github-bot" => onboard_github_bot_request(&flags)?,
-        "recipients-add" | "recipients-remove" | "recipients-list" => {
-            recipients_request(command, &flags)?
-        }
         "sent-text-read" => (
             plexus_module::manifest::ADMIN_SENT_TEXT_READ_OP,
             json!({"row_id":flags.required("--row")?}),
@@ -742,22 +734,6 @@ fn label_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), 
         json!({"grantee_principal":format!("reserved:{module}"), "label":label,
           "kind": flags.required("--kind")?, "actions":actions, "label_connections":connections,"widen":widen}),
     ))
-}
-
-fn recipients_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), Failure> {
-    let mut params =
-        json!({"connection":flags.required("--connection")?,"agent":flags.value("--agent")});
-    let method = match command {
-        "recipients-add" => plexus_module::manifest::ADMIN_RECIPIENTS_ADD_OP,
-        "recipients-remove" => plexus_module::manifest::ADMIN_RECIPIENTS_REMOVE_OP,
-        "recipients-list" => {
-            return Ok((plexus_module::manifest::ADMIN_RECIPIENTS_LIST_OP, params))
-        }
-        _ => unreachable!(),
-    };
-    params["recipient"] = json!(flags.required("--recipient")?);
-    params["dry_run"] = json!(!flags.has("--apply"));
-    Ok((method, params))
 }
 
 fn connector_home_request(command: &str, _flags: &Flags) -> Result<(&'static str, Value), Failure> {
@@ -1013,21 +989,6 @@ const COMMANDS: &[CommandSpec] = &[
             "--apply"
         ]
     ),
-    command!(
-        "recipients-add",
-        "Add a recipient to an allowlist",
-        ["--connection", "--agent", "--recipient", "--apply"]
-    ),
-    command!(
-        "recipients-remove",
-        "Remove a recipient from an allowlist",
-        ["--connection", "--agent", "--recipient", "--apply"]
-    ),
-    command!(
-        "recipients-list",
-        "Read a recipient allowlist",
-        ["--connection", "--agent"]
-    ),
     command!("sent-text-read", "Read an archived sent message", ["--row"]),
     command!(
         "sent-text-retention",
@@ -1091,7 +1052,6 @@ fn option_description(flag: &str) -> &'static str {
         "--poll-actions" => "Comma-separated poll actions",
         "--shim-manifest-maps-repo" => "Assert that the shim manifest maps repositories",
         "--agent" => "Agent id (omit for the module-only key)",
-        "--recipient" => "Recipient id",
         "--row" => "Archived message row id",
         "--days" => "Retention period in days",
         _ => "",
@@ -2264,17 +2224,12 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             Failure::unknown("malformed management response: expected result object or error")
         })?;
     match command {
-        "recipients-add"
-        | "recipients-remove"
-        | "recipients-list"
-        | "label-add"
-        | "label-remove"
-        | "grant-label"
-        | "sent-text-read"
-        | "sent-text-retention" => println!(
-            "{}",
-            serde_json::to_string_pretty(result).expect("recipient response JSON")
-        ),
+        "label-add" | "label-remove" | "grant-label" | "sent-text-read" | "sent-text-retention" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(result).expect("management response JSON")
+            )
+        }
         "issue-ticket" => {
             println!("ticket_id:     {}", text(&result["ticket_id"]));
             println!("connection_id: {}", text(&result["connection_id"]));
@@ -4132,33 +4087,11 @@ mod recipient_cli_tests {
     use super::*;
 
     #[test]
-    fn recipients_commands_preview_by_default_and_select_explicit_agent_or_null() {
-        let flags = |args: &[&str]| {
-            Flags::parse(&args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).unwrap()
-        };
-        for command in ["recipients-add", "recipients-remove"] {
-            let base = flags(&["--connection", "mail", "--recipient", "Alice@Example.COM"]);
-            let (_, params) = recipients_request(command, &base).unwrap();
-            assert_eq!(params["dry_run"], true);
-            assert_eq!(params["agent"], Value::Null);
-            let applied = flags(&[
-                "--connection",
-                "mail",
-                "--recipient",
-                "Alice@Example.COM",
-                "--agent",
-                "agent-one",
-                "--apply",
-            ]);
-            let (_, params) = recipients_request(command, &applied).unwrap();
-            assert_eq!(params["dry_run"], false);
-            assert_eq!(params["agent"], "agent-one");
+    fn legacy_recipient_commands_are_no_longer_advertised() {
+        for command in ["recipients-add", "recipients-remove", "recipients-list"] {
+            assert!(!USAGE.contains(command), "obsolete command: {command}");
+            assert!(!COMMANDS.iter().any(|spec| spec.name == command));
         }
-        let (method, params) =
-            recipients_request("recipients-list", &flags(&["--connection", "mail"])).unwrap();
-        assert_eq!(method, plexus_module::manifest::ADMIN_RECIPIENTS_LIST_OP);
-        assert!(params.get("dry_run").is_none());
-        assert!(USAGE.contains("recipients-add|recipients-remove"));
     }
 }
 

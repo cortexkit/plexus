@@ -142,7 +142,7 @@ fn ask_first_without_a_row_uses_one_claim_appropriate_card() {
 }
 
 #[test]
-fn recipient_gate_asks_per_call_despite_local_allowlist_and_standing_allow() {
+fn recipient_gate_asks_per_call_despite_local_rule_and_standing_allow() {
     let (engine, db, requester, _) = setup();
     let claim = Some(json!({"kind":"agent","agent_id":"local-agent"}));
     let row_id = seed(&db, claim.clone(), "read", "allow");
@@ -162,24 +162,7 @@ fn recipient_gate_asks_per_call_despite_local_allowlist_and_standing_allow() {
             &crate::ingest_value(manifest).unwrap(),
         )
         .unwrap();
-    engine
-        .store()
-        .change_recipient(
-            "direct",
-            "connection",
-            Some("local-agent"),
-            "x@example.com",
-            true,
-            true,
-        )
-        .unwrap();
-    assert_eq!(
-        engine
-            .store()
-            .list_recipients("direct", "connection", Some("local-agent"))
-            .unwrap(),
-        vec!["x@example.com"]
-    );
+    db.execute_batch("INSERT INTO target_rules (rule_id,owner,connection_id,action,holder_kind,holder_id,kind,scope,value,effect,made_by,created_at_ms) VALUES ('plxr_local','direct','connection','*','agent','local-agent','email','exact','x@example.com','allow','migration',1);").unwrap();
     engine
         .store()
         .set_policy("direct", "connection", "*", "allow", None)

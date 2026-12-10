@@ -5,7 +5,7 @@ const LEGACY_HASH: &str = "sha256:0c7b15c538e300d7538923c11a6c3bf905197b3d664986
 const CREDENTIAL: &[u8] = b"plexus:vault-reference:v1\0apikey:fixture";
 
 #[test]
-fn target_rules_and_pending_card_withdrawals_survive_store_cutover() {
+fn target_rules_survive_store_cutover_but_local_card_withdrawals_do_not() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
     source.migrate("plexus", MIGRATIONS).unwrap();
@@ -16,15 +16,19 @@ fn target_rules_and_pending_card_withdrawals_survive_store_cutover() {
          INSERT INTO upgrade_card_withdrawals (request_id) VALUES ('unknown');",
     );
     let report = f.import();
-    for table in ["target_rules", "upgrade_card_withdrawals"] {
-        let carried = report.iter().find(|row| row.table == table).unwrap();
-        assert_eq!((carried.read, carried.carried, carried.scrubbed), (1, 1, 0));
-    }
+    let carried = report
+        .iter()
+        .find(|row| row.table == "target_rules")
+        .unwrap();
+    assert_eq!((carried.read, carried.carried, carried.scrubbed), (1, 1, 0));
+    assert!(!report
+        .iter()
+        .any(|row| row.table == "upgrade_card_withdrawals"));
     let dest = f.destination();
     assert_eq!(scalar::<i64>(&dest, "SELECT revoked_at_ms FROM target_rules WHERE owner='direct' AND rule_id='plxr_fixture'"), 2);
     assert_eq!(
-        scalar::<String>(&dest, "SELECT request_id FROM upgrade_card_withdrawals"),
-        "unknown"
+        scalar::<i64>(&dest, "SELECT count(*) FROM upgrade_card_withdrawals"),
+        0
     );
 }
 
@@ -257,24 +261,53 @@ fn connection_labels_and_grants_survive_cutover_without_revived_authority() {
 }
 
 #[test]
-fn recipient_allowlist_is_carried_on_current_store_cutover() {
+fn allowlist_upgrade_import_converts_rules_retires_paired_and_scrubs_local_cards() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
-    source.migrate("plexus", MIGRATIONS).unwrap();
-    source.with_conn(|conn|conn.execute_batch("INSERT INTO recipient_allowlist (principal,connection_id,agent_id,recipient) VALUES ('direct','c',NULL,'alice@example.com'),('direct','c','agent','bob@example.com')")).unwrap();
+    let boundary = MIGRATIONS.iter().position(|m| m.version == 73).unwrap();
+    source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
+    source.with_conn(|conn| conn.execute_batch(r#"
+        INSERT INTO recipient_allowlist (principal,connection_id,agent_id,recipient) VALUES
+          ('direct','c',NULL,'Alice <ALICE@bücher.example>'),('direct','c','agent','bob@example.com');
+        UPDATE action_requests SET elicitation_id='card-local' WHERE request_id='approval';
+        INSERT INTO consent_call_keys (requester,call_key,principal,request_id)
+          VALUES ('operator','legacy-key','direct','approval');
+        INSERT INTO federated_card_records (id,peer_fingerprint,pairing_id,peer_class,claim_kind,canonical_claim_identity,owner_principal,subject,action,args_digest,selector,scope,filed_scope_json,state,card_ref,standing_choices_offered)
+          VALUES ('paired','fp','pair','computer','agent','{}','direct','invoke:c','a','digest','agent','write','{}','pending','card-paired',1);
+    "#)).unwrap();
     drop(source);
+    let before = std::fs::read(&f.from).unwrap();
     let report = f.import();
-    let recipients = report
-        .iter()
-        .find(|r| r.table == "recipient_allowlist")
-        .unwrap();
-    assert_eq!(
-        (recipients.read, recipients.carried, recipients.scrubbed),
-        (2, 2, 0)
-    );
+    assert!(!report.iter().any(|r| r.table == "recipient_allowlist"));
     let new = f.destination();
-    assert_eq!(scalar::<i64>(&new,"SELECT COUNT(*) FROM recipient_allowlist WHERE principal='direct' AND connection_id='c' AND agent_id IS NULL AND recipient='alice@example.com'"),1);
-    assert_eq!(scalar::<i64>(&new,"SELECT COUNT(*) FROM recipient_allowlist WHERE principal='direct' AND connection_id='c' AND agent_id='agent' AND recipient='bob@example.com'"),1);
+    assert_eq!(scalar::<i64>(&new,"SELECT COUNT(*) FROM target_rules WHERE owner='direct' AND connection_id='c' AND holder_kind='module' AND holder_id IS NULL AND value='alice@xn--bcher-kva.example' AND made_by='migration'"),1);
+    assert_eq!(scalar::<i64>(&new,"SELECT COUNT(*) FROM target_rules WHERE owner='direct' AND connection_id='c' AND holder_kind='agent' AND holder_id='agent' AND value='bob@example.com' AND made_by='migration'"),1);
+    assert_eq!(
+        scalar::<i64>(
+            &new,
+            "SELECT count(*) FROM action_requests WHERE request_id='approval'"
+        ),
+        0
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &new,
+            "SELECT count(*) FROM consent_call_keys WHERE call_key='legacy-key'"
+        ),
+        0
+    );
+    assert_eq!(
+        scalar::<i64>(&new, "SELECT count(*) FROM upgrade_card_withdrawals"),
+        0
+    );
+    assert_eq!(
+        scalar::<String>(
+            &new,
+            "SELECT state FROM federated_card_records WHERE id='paired'"
+        ),
+        "retired"
+    );
+    assert_eq!(std::fs::read(&f.from).unwrap(), before);
 }
 
 #[test]
@@ -425,15 +458,14 @@ VALUES ('@ck/plugin-active','2.1.0','manifest-digest','archive-digest','ck__acti
 #[test]
 fn federated_permissions_and_processed_cards_survive_store_cutover() {
     let f = Fixture::new();
-    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
-    source.migrate("plexus", MIGRATIONS).unwrap();
-    source.with_conn_fenced(|conn| conn.execute_batch(r#"
+    let source = crate::storage::PlexusStore::open(&descriptor(&f.from).unwrap()).unwrap();
+    source.sql_for_test(|conn| conn.execute_batch(r#"
 INSERT INTO federated_rows (id, peer_fingerprint, pairing_id, peer_class, selector, claim_kind, canonical_claim_identity, owner_principal, subject, scope, claim_json, peer_name, effect, granted_at_ms, card_ref, card_refs_json)
 VALUES ('plxf_1','fp','pair','computer','agent','agent','{"agent_id":"a"}','direct','invoke:conn-x','read',NULL,'Laptop','allow',1000,'el_1','["el_1","el_2"]');
 INSERT INTO federated_card_records (id, peer_fingerprint, pairing_id, peer_class, claim_kind, canonical_claim_identity, owner_principal, subject, action, args_digest, selector, scope, filed_scope_json, schema_hash, state, card_ref, standing_choices_offered)
 VALUES ('rec_1','fp','pair','computer','agent','{"agent_id":"a"}','direct','invoke:conn-x','read_thing','digest','agent','read','{}',NULL,'pending','el_3',0);
 INSERT INTO federated_processed_cards (card_ref) VALUES ('el_1'), ('el_2'), ('el_9');
-"#)).unwrap();
+"#));
     drop(source);
     let report = f.import();
     for (table, count) in [
@@ -844,13 +876,13 @@ fn recipient_allowlist_without_an_owner_is_given_to_the_connection_owner_on_impo
     drop(source);
     f.import();
     let new = f.destination();
+    assert_eq!(scalar::<i64>(&new, "SELECT COUNT(*) FROM target_rules"), 1);
     assert_eq!(
-        scalar::<i64>(&new, "SELECT COUNT(*) FROM recipient_allowlist"),
-        1
-    );
-    assert_eq!(
-        scalar::<Option<String>>(&new, "SELECT principal FROM recipient_allowlist WHERE connection_id='c' AND recipient='alice@example.com'"),
-        Some("direct".to_string()),
+        scalar::<String>(
+            &new,
+            "SELECT owner FROM target_rules WHERE connection_id='c' AND value='alice@example.com'"
+        ),
+        "direct",
         "an owner-less row must be given to the connection's owner"
     );
 }
@@ -868,9 +900,6 @@ fn production_v23_round_trip_dispositions_and_routing() {
             "action_requests" => (2, 1, 1),
             "catalog_actions" => (1, 1, 1),
             "reservations" | "binding_tickets" | "audit_journal" => (1, 0, 0),
-            // Schema generation 43 added the recipient table. This generation-23
-            // fixture therefore has no recipient table or entries to import.
-            "recipient_allowlist" => (0, 0, 0),
             // Tables added after generation 23 are absent from this fixture.
             "event_outbox"
             | "connection_labels"
@@ -910,7 +939,6 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "federated_processed_cards"
             | "connector_home_generation"
             | "target_rules"
-            | "upgrade_card_withdrawals"
             | "route_fact_outbox" => (0, 0, 0),
             _ => (1, 1, 0),
         };
@@ -1313,7 +1341,11 @@ fn journal_malformed_canonical_restore_leaves_database_unchanged() {
 fn journal_absent_or_empty_open_takes_no_write_fence() {
     for empty_file in [false, true] {
         let f = Fixture::new();
-        f.mutate_source("CREATE TABLE cortexkit_fence (id INTEGER PRIMARY KEY CHECK (id = 0), epoch INTEGER NOT NULL); INSERT INTO cortexkit_fence VALUES (0, 98);");
+        // The copy already completed its migration. Only journal replay is
+        // allowed to write the fence when it is opened again.
+        drop(crate::storage::PlexusStore::open(&descriptor(&f.from).unwrap()).unwrap());
+        std::fs::remove_file(journal_path(&f)).unwrap();
+        f.mutate_source("UPDATE cortexkit_fence SET epoch=98 WHERE id=0");
         Connection::open_with_flags(&f.from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap()
             .execute("VACUUM INTO ?1", [f.to.to_str().unwrap()])

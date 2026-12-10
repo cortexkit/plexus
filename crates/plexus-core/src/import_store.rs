@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cortexkit_store::{open_sqlite, StorageDescriptor};
 use rusqlite::{params, types::Value, Connection, OptionalExtension};
 
-use crate::storage::{plexus_store_descriptor, CATALOG_PRINCIPAL, MIGRATIONS};
+use crate::storage::{allowlist_upgrade, plexus_store_descriptor, CATALOG_PRINCIPAL, MIGRATIONS};
 
 type Result<T> = std::result::Result<T, String>;
 type Record = BTreeMap<String, Value>;
@@ -30,7 +30,6 @@ const TABLES: &[&str] = &[
     "catalog_plugin_pick_offers",
     "catalog_plugin_retired_tool_names",
     "connection_labels",
-    "recipient_allowlist",
     "target_rules",
     "grants",
     "plugin_grant_sources",
@@ -66,7 +65,6 @@ const TABLES: &[&str] = &[
     "github_manifest_binding",
     "github_bot_receipt",
     "action_requests",
-    "upgrade_card_withdrawals",
     "consent_call_keys",
     // Writes whose outcome is still being reconciled (with the arguments the
     // read-back needs), and the settled results callers can still read, which
@@ -125,6 +123,10 @@ const TABLES: &[&str] = &[
 /// by that test: the import has nothing to do for these tables.
 #[cfg(test)]
 pub(crate) const EXCLUDED_TABLES: &[(&str, &str)] = &[
+    (
+        "upgrade_card_withdrawals",
+        "ordinary consent requests are scrubbed, so their cards expire on the consent peer without a withdrawal",
+    ),
     (
         "cortexkit_schema_version",
         "the migration ledger belongs to the destination, which records its own migrations",
@@ -468,11 +470,15 @@ fn copy_store(
             summary.scrubbed += removed as u64;
         }
     }
-    // A source from before recipient lists had an owner carries rows with no
-    // principal; give each owner of the connection id its own copy, exactly as
-    // the schema migration does for a store upgraded in place.
-    tx.execute_batch(crate::storage::RECIPIENT_ALLOWLIST_PRINCIPAL_BACKFILL)
-        .map_err(|e| format!("recipient_allowlist owner backfill: {e}"))?;
+    if allowlist_upgrade::has_allowlist(old).map_err(|e| e.to_string())? {
+        allowlist_upgrade::convert_rules(old, &tx)
+            .map_err(|e| format!("convert recipient allowlist: {e}"))?;
+        // Ordinary local approvals were scrubbed above. Explicitly close the
+        // copied consent cards for calls from paired computers.
+        allowlist_upgrade::retire_paired_cards(&tx).map_err(|e| e.to_string())?;
+    }
+    tx.execute_batch("DROP TABLE recipient_allowlist")
+        .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(summaries)
 }
@@ -496,12 +502,10 @@ fn identity(table: &str, row: &Record) -> String {
         "web_search_auto_connections" => {
             vec!["principal", "provider", "credential_id", "incarnation"]
         }
-        "recipient_allowlist" => vec!["connection_id", "recipient"],
         "target_rules" => vec!["owner", "rule_id"],
         "grants" => vec!["principal", "grant_id"],
         "policies" => vec!["principal", "policy_id"],
         "action_requests" => vec!["principal", "request_id"],
-        "upgrade_card_withdrawals" => vec!["request_id"],
         "consent_call_keys" => vec!["requester", "call_key"],
         "trigger_events" => vec!["event_id"],
         "event_outbox" => vec!["event_key"],
@@ -610,17 +614,6 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
                 }
                 row.insert("credential_binding".into(), Value::Null);
             }
-        }
-    } else if table == "recipient_allowlist" {
-        let exists: bool = new
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM connections WHERE connection_id=?1)",
-                [text(row, "connection_id")?],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if !exists {
-            return Err("missing connection".into());
         }
     } else if table == "github_app_handle" {
         let exists: bool = new

@@ -48,9 +48,6 @@ pub(super) async fn handle_management_request(
             | manifest::ADMIN_AGENT_POLICY_PREVIEW_OP
             | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
             | manifest::ADMIN_AGENT_POLICY_DISABLE_OP
-            | manifest::ADMIN_RECIPIENTS_ADD_OP
-            | manifest::ADMIN_RECIPIENTS_REMOVE_OP
-            | manifest::ADMIN_RECIPIENTS_LIST_OP
             | manifest::ADMIN_SENT_TEXT_READ_OP
             | manifest::ADMIN_SENT_TEXT_RETENTION_OP
             | manifest::GITHUB_IMPORT_OP
@@ -303,9 +300,6 @@ pub(super) async fn handle_management_request(
             }
         }
         relay::STATUS_OP => json!({"result": state.health.relay.status()}),
-        manifest::ADMIN_RECIPIENTS_ADD_OP
-        | manifest::ADMIN_RECIPIENTS_REMOVE_OP
-        | manifest::ADMIN_RECIPIENTS_LIST_OP => ceremony::recipients(state, params, method),
         connector_home::STATUS_OP => {
             blocking_section(|| state.runtime.connector_home.live_status())
         }
