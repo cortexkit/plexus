@@ -761,10 +761,9 @@ impl RuleRow {
                 "pairing_id":caller.pairing_id, "peer_class":caller.peer_class, "selector":selector,
             }),
         };
-        let (origin, card_ref) = match &rule.made_by {
-            RuleOrigin::App => ("app", None),
-            RuleOrigin::Card(card_ref) => ("card", Some(card_ref)),
-            RuleOrigin::Migration => ("migration", None),
+        let card_ref = match &rule.made_by {
+            RuleOrigin::Card(card_ref) => Some(card_ref),
+            RuleOrigin::App | RuleOrigin::Migration => None,
         };
         let scope = match &rule.target {
             RuleTarget::Action => "action_rule",
@@ -775,7 +774,6 @@ impl RuleRow {
             "module": MODULE,
             "holder": holder,
             "effect": if rule.effect == RuleEffect::Allow { "allow" } else { "deny" },
-            "origin": origin,
             "subject_label": format!("“{}”: {}", self.connection, self.words.as_deref().unwrap_or(&self.action)),
             "scope": scope,
             "scope_label": self.scope_label(&name),

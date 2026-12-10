@@ -186,11 +186,11 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
             .rule_id,
         foreign
     );
-    for (id, kind, effect, origin, card) in [
-        (&agent, "agent", "allow", "card", Some("card-42")),
-        (&module, "module", "allow", "migration", None),
-        (&any, "any", "deny", "app", None),
-        (&paired, "federated", "allow", "card", Some("card-paired")),
+    for (id, kind, effect, card) in [
+        (&agent, "agent", "allow", Some("card-42")),
+        (&module, "module", "allow", None),
+        (&any, "any", "deny", None),
+        (&paired, "federated", "allow", Some("card-paired")),
     ] {
         let row = rows
             .as_array()
@@ -201,7 +201,10 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
         assert_eq!(row["module"], "plexus");
         assert_eq!(row["holder"]["kind"], kind);
         assert_eq!(row["effect"], effect);
-        assert_eq!(row["origin"], origin);
+        assert!(
+            row.get("origin").is_none(),
+            "origin is not a permissions/v1 field"
+        );
         assert_eq!(row.get("card_ref").and_then(Value::as_str), card);
         assert!(row["granted_at_ms"].is_i64());
         assert_eq!(row["scope"], "target_rule");
