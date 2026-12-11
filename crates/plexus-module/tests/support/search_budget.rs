@@ -117,12 +117,12 @@ impl Peer {
                                 ty = FrameType::Error;
                                 error
                             } else if let Some(reply) = scripted.lock().unwrap().clone() {
-                                reply
+                                json!({"result":reply})
                             } else {
                                 continue;
                             }
                         }
-                        "budget.release" => sample("release-released"),
+                        "budget.release" => json!({"result":sample("release-released")}),
                         "spend.event.ingest" => {
                             let report = &request["params"];
                             let id = report["producer_ref"].as_str().unwrap().to_owned();

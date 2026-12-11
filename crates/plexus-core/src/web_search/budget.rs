@@ -15,6 +15,8 @@ use crate::transport::TransmissionState;
 const TIMEOUT: Duration = Duration::from_millis(300);
 
 mod route;
+#[cfg(test)]
+mod tests;
 use route::{VerdictFailure, WarmRoute};
 
 pub use crate::usage::Attribution;
@@ -79,7 +81,7 @@ impl CatalogBudgetPeer {
         request: &contract::VerdictRequest,
     ) -> Result<(String, Decision), VerdictFailure> {
         let (owner, body) = self.warm.verdict(request)?;
-        let decision = read_verdict(body, |field, value| {
+        let decision = read_verdict_reply(body, |field, value| {
             let first = self
                 .unknown_limits
                 .lock()
@@ -98,6 +100,14 @@ impl CatalogBudgetPeer {
 enum Decision {
     Allow(Option<String>),
     Refuse(Option<contract::SpendLimitReached>),
+}
+
+fn reply_result(mut body: Value) -> Option<Value> {
+    body.as_object_mut()?.remove("result")
+}
+
+fn read_verdict_reply(body: Value, unknown: impl FnMut(&'static str, &str)) -> Option<Decision> {
+    read_verdict(reply_result(body)?, unknown)
 }
 
 fn read_verdict(body: Value, mut unknown: impl FnMut(&'static str, &str)) -> Option<Decision> {
@@ -156,10 +166,12 @@ impl Hold<'_> {
         if transmission == TransmissionState::NotSent {
             let params = serde_json::to_value(contract::ReleaseRequest::new(self.hold_id))
                 .expect("a hold id is a JSON string");
-            let _ =
-                self.peer
-                    .route
-                    .call_module(&self.owner, contract::RELEASE, params, None, TIMEOUT);
+            let _ = self
+                .peer
+                .route
+                .call_module(&self.owner, contract::RELEASE, params, None, TIMEOUT)
+                .ok()
+                .and_then(reply_result);
         }
     }
 }
