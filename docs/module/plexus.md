@@ -21,7 +21,7 @@ Most of it works without any steps once it is installed.
 - **Add a web search provider:** store the provider's API key in the Credential Vault. Service Connections connects it on its own and adds it to the providers agents can search with.
 - **Give an agent a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections imports it on its own, with no repositories or permissions. The bot gets its repositories and permissions from the bot policy you approve, which Service Connections applies once it is active on every computer.
 - **Connect another service:** use `ck-plexus-admin add-write-connection` (actions that change things) or `add-poll-connection` (watching for events). Each previews what it would do by default and asks for one confirmation at this computer before it changes anything.
-- **See and remove permissions:** the Permissions page in the Alfonso apps lists what each agent and module may do, and removes a permission with one tap.
+- **See and remove permissions:** the Permissions page in the Alfonso apps lists what each agent and module may do. The built-in search permission is one `web-search` row per module, covering current and future eligible providers. If you remove that permission, it stays removed across restarts and store restores. A separate permission you explicitly granted can still allow search.
 
 ## Features
 
@@ -37,7 +37,8 @@ Service Connections works the same way on macOS, Linux and Windows. The differen
 - **Credentials stay in the vault.** Service Connections stores only references to vault entries. It fetches a credential for one outgoing request and never returns it, logs it or shows it to an agent. A tool call that contains something that looks like a credential is refused.
 - **Who is asking comes from the daemon.** The calling agent and module are taken only from the CortexKit daemon's record of the connection, never from the request itself.
 - **Everything needs an explicit grant.** Each call needs a grant for the calling module, and actions taken as an agent also need a grant for that agent. An empty grant allows nothing.
-- **Widening needs you at the computer.** Adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks for a confirmation at this computer. Removing or narrowing never asks.
+- **Built-in search permissions need no confirmation.** Prefrontal, Broca, Thalamus, Basal, and Striatum can use `search` and `searchGitHub` on eligible operator-owned providers. No other module or action is covered. Provider credentials and the usual call checks still apply.
+- **Operator widening needs you at the computer.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks for a confirmation at this computer. Removing or narrowing never asks.
 - **Reviewed actions only.** Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again.
 - **GitHub bots are fenced.** A bot posts only on its own agent's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions come from a policy you approved, and each request uses a key narrowed to that request.
 - **One computer talks to outside services.** If you have several computers, only the one holding the connector role sends requests to outside services, so nothing is posted twice.

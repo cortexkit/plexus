@@ -281,10 +281,16 @@ fn run_with(path: &str, seed: bool) {
             .unwrap()
     });
     let preexisting_events: i64 = before.get("trigger_events").copied().unwrap_or(0);
-    let snapshots: Vec<_> = ["trigger_subscriptions", "trigger_events"]
-        .into_iter()
-        .map(|table| (table, row_snapshot(path, table, None)))
-        .collect();
+    let snapshots: Vec<_> = [
+        "trigger_subscriptions",
+        "trigger_events",
+        "connection_labels",
+        "label_grants",
+    ]
+    .into_iter()
+    .filter(|table| before.contains_key(*table))
+    .map(|table| (table, row_snapshot(path, table, None)))
+    .collect();
 
     // Opened through PlexusStore rather than by replaying the SQL by hand, so the
     // rehearsal exercises the real migration path. A hand-replayed copy proves
@@ -304,6 +310,20 @@ fn run_with(path: &str, seed: bool) {
     }
 
     let conn = open_existing(path).expect("reopen the copy");
+    conn.prepare("SELECT principal,grant_id,revoked_at_ms FROM label_grant_revocations")
+        .expect("label grant revocation snapshots are required for restore-safe defaults");
+    let call_grants_ddl: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name='call_grants'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read call_grants projection");
+    assert!(
+        call_grants_ddl.contains("a.value=l.default_search_action"),
+        "defaults must project only onto the reviewed search action"
+    );
+    println!("  default search membership scope and revocation snapshots present");
     let conversion_audits = audit_before.map(|last| {
         conn.query_row(
             "SELECT count(*), coalesce(sum(reason_code='applied'),0) FROM audit_journal

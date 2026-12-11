@@ -248,7 +248,7 @@ impl Reconciler {
                         .and_then(Value::as_array)
                         .is_some_and(Vec::is_empty);
                     if empty {
-                        diag!(info web_search: "connected search provider {}; no caller holds search yet", key.provider);
+                        diag!(info web_search: "connected search provider {} without minting per-connection grants", key.provider);
                     }
                 }
                 self.retries.remove(key);

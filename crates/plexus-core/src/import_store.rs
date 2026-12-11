@@ -35,6 +35,7 @@ const TABLES: &[&str] = &[
     "grants",
     "plugin_grant_sources",
     "label_grants",
+    "label_grant_revocations",
     "policies",
     "catalog_actions",
     "probe_subscriptions",

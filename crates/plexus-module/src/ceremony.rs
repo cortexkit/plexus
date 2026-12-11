@@ -624,15 +624,15 @@ pub(crate) fn list_grants(state: &Arc<ModuleState>, principal_key: &str, params:
             if let Some(connection_id) = connection_id {
                 grants.retain(|grant| grant.connection_id == connection_id);
             }
-            let labels = connection_id
-                .map(|id| state.store().connection_labels(principal_key, id))
-                .transpose();
-            let (labels, label_grants) = match (
-                labels,
-                state.store().list_label_grants(Some(principal_key), None),
-            ) {
-                (Ok(labels), Ok(label_grants)) => (labels, label_grants),
-                (Err(error), _) | (_, Err(error)) => {
+            let label_grants = match connection_id {
+                Some(id) => state
+                    .store()
+                    .list_label_grants_for_connection(principal_key, id),
+                None => state.store().list_label_grants(Some(principal_key), None),
+            };
+            let label_grants = match label_grants {
+                Ok(grants) => grants,
+                Err(error) => {
                     return crate::wire::store_failure(
                         "grants listed",
                         "label grants could not be read",
@@ -643,24 +643,15 @@ pub(crate) fn list_grants(state: &Arc<ModuleState>, principal_key: &str, params:
             let mut rows = serde_json::to_value(grants).expect("connection grants serialize");
             let rows = rows.as_array_mut().expect("grants are an array");
             let now = plexus_core::storage::now_ms();
-            rows.extend(
-                label_grants
-                    .into_iter()
-                    .filter(|grant| {
-                        labels
-                            .as_ref()
-                            .is_none_or(|labels| labels.contains(&grant.label))
-                    })
-                    .map(|grant| {
-                        let mut row = json!(grant);
-                        row["state"] = json!(match grant.expires_at {
-                            Some(at) if at <= now => "expired",
-                            Some(_) => "live",
-                            None => "until_revoked",
-                        });
-                        row
-                    }),
-            );
+            rows.extend(label_grants.into_iter().map(|grant| {
+                let mut row = json!(grant);
+                row["state"] = json!(match grant.expires_at {
+                    Some(at) if at <= now => "expired",
+                    Some(_) => "live",
+                    None => "until_revoked",
+                });
+                row
+            }));
             json!({"result": {"grants": rows}})
         }
         Err(error) => {

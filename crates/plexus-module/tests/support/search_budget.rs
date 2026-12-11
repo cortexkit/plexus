@@ -314,13 +314,13 @@ async fn budget_peer(
     Peer::spawn(stream, sample("verdict-refuse"), caller)
 }
 
-async fn enroll_exa(client: &mut TcpStream) -> String {
+async fn connect_search_action(client: &mut TcpStream, app: &str) -> String {
     wait_for_module_catalog(client).await;
     let tools = open_live_route(client).await;
     wait_for_connector_home_held(client, tools).await;
     let admin = open_management_route(client).await;
     let issued = federated_body(send_management_request(client, admin, 40, "plexus.admin.issue_ticket",
-        json!({"app_key":"exa_rest","credential_id":EXA_CREDENTIAL,"risk_ceiling":"read","action_selectors":["search"]})).await);
+        json!({"app_key":app,"credential_id":EXA_CREDENTIAL,"risk_ceiling":"read","action_selectors":["search"]})).await);
     assert!(issued.get("result").is_some(), "{issued}");
     let connected = federated_body(
         send_tool_request(
@@ -333,11 +333,118 @@ async fn enroll_exa(client: &mut TcpStream) -> String {
         .await,
     );
     assert!(connected.get("result").is_some(), "{connected}");
-    let grant = federated_body(send_management_request(client, admin, 42, "plexus.admin.grant",
-        json!({"connection_id":issued["result"]["connection_id"],"grantee_principal":"reserved:prefrontal",
-            "authority_kind":"invoke","risk_ceiling":"read","action_selectors":["search"]})).await);
-    assert!(grant.get("result").is_some(), "{grant}");
     issued["result"]["connection_id"].as_str().unwrap().into()
+}
+
+async fn enroll_exa(client: &mut TcpStream) -> String {
+    let connection_id = connect_search_action(client, "exa_rest").await;
+    let admin = open_management_route(client).await;
+    let grant = federated_body(
+        send_management_request(
+            client,
+            admin,
+            42,
+            "plexus.admin.grant",
+            json!({"connection_id":connection_id,"grantee_principal":"reserved:prefrontal",
+            "authority_kind":"invoke","risk_ceiling":"read","action_selectors":["search"]}),
+        )
+        .await,
+    );
+    assert!(grant.get("result").is_some(), "{grant}");
+    connection_id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_daemon_thalamus_can_search_without_grant_command() {
+    let vendor = StubRestServer::start(
+        vec![StubRestRoute::new(
+            "POST",
+            "/search",
+            200,
+            json!({"results":[{"url":"https://example.com","title":"Local fixture result"}]}),
+        )],
+        None,
+    )
+    .unwrap();
+    let catalog = Scratch::directory("default-search-catalog");
+    let exa = fs::read_to_string(shipped_catalog_dir().join("exa_rest.jsonc")).unwrap();
+    let exa = exa.replace("https://api.exa.ai", vendor.endpoint());
+    fs::write(catalog.join("exa_rest.jsonc"), &exa).unwrap();
+    fs::write(
+        catalog.join("not_search.jsonc"),
+        exa.replace("\"exa_rest\"", "\"not_search\""),
+    )
+    .unwrap();
+    let (daemon, connection) = start_live_daemon_with_fixtures(
+        catalog.path().to_path_buf(),
+        NonceHandoff::Legacy,
+        &["thalamus", "striatum", "aft"],
+    )
+    .await;
+    let _router = routing_peer(
+        &connection,
+        &daemon,
+        Principal::Reserved {
+            module_id: MODULE_ID.into(),
+        },
+    )
+    .await;
+    let (thalamus, nonce) = peer_registration(&connection, &daemon, "thalamus", &[], &[]).await;
+    let (aft, aft_nonce) = peer_registration(&connection, &daemon, "aft", &[], &[]).await;
+    let mut operator = connect_client(&connection).await;
+    wait_for_peer(&mut operator, "striatum").await;
+    connect_search_action(&mut operator, "exa_rest").await;
+    let non_search = connect_search_action(&mut operator, "not_search").await;
+
+    let mut thalamus_route = open_search_as(&connection, Some(("thalamus", &nonce))).await;
+    let result = federated_body(search(&mut thalamus_route, "default granted search").await);
+    assert!(
+        result["result"]
+            .to_string()
+            .contains("Local fixture result"),
+        "{result}"
+    );
+    let refused = federated_body(send_tool_request(&mut thalamus_route.0, thalamus_route.1, 4,
+        manifest::INVOKE_TOOL, json!({"op":"call","connection":non_search,"action":"search","args":{"query":"outside grant"}})).await);
+    assert_eq!(
+        refused["error"]["code"], "connection_not_found",
+        "{refused}"
+    );
+    for identity in [Some(("aft", aft_nonce.as_str())), None] {
+        let mut route = open_search_as(&connection, identity).await;
+        let result = federated_body(search(&mut route, "spoofed thalamus search").await);
+        assert_eq!(
+            result["error"]["code"], "web_search_not_granted",
+            "{result}"
+        );
+    }
+    drop((thalamus, aft));
+}
+
+async fn open_search_as(
+    connection: &subc_transport::ConnectionInfo,
+    admitted: Option<(&str, &str)>,
+) -> (TcpStream, (u16, u32)) {
+    let mut stream = connect_client(connection).await;
+    // The free-form identity claims Thalamus even when the daemon authenticates
+    // the `aft` module or does not authenticate any module at all.
+    let mut request = json!({
+        "op":"route.open","target":{"kind":"tool_provider","module_id":MODULE_ID},
+        "identity":{"harness":"thalamus","session":"test"},
+    });
+    if let Some((id, nonce)) = admitted {
+        request["consumer_identity"] = json!({"module_id":id,"launch_nonce":nonce});
+    }
+    let response = federated_control(&mut stream, 1, request).await;
+    let ClientControlResponse::RouteOpen {
+        route_channel,
+        route_epoch,
+        ..
+    } = serde_json::from_value(response).unwrap()
+    else {
+        panic!("expected a search route")
+    };
+    (stream, (route_channel, route_epoch))
 }
 
 async fn wait_for_peer(client: &mut TcpStream, id: &str) {

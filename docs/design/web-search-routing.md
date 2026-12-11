@@ -3,11 +3,25 @@
 Status: implemented. Routing (the one `routing/v1` provider in the daemon
 catalog, today STRIATUM) chooses which provider serves each web search.
 Plexus keeps dispatch, credentials, audit, capability checks, rate limits and
-allowance metering. `code_search` is unchanged and is not routed.
+allowance metering. `code_search` is not routed.
 
 The wire is `cortexkit-role-routing` 0.7.32's CONTRACT.md: §16.4 and §16.4.2
 (`select_search`), §16.6 (`report_attempt_outcomes`) and the
 `search-provider/v1` declaration slot.
+
+## Search permissions
+
+On startup Plexus gives each of the daemon-stamped Prefrontal, Broca, Thalamus,
+Basal, and Striatum modules a `web-search` permission without prompting. It
+covers `search` on reviewed operator-owned web providers and `searchGitHub` on
+operator-owned grep.app. Providers connected later, including from stored
+search keys, are covered without a new grant. The permission does not cover
+Z.AI's differently named action or other apps with an action named `search`.
+
+Operators can remove each module's built-in row in Permissions. Restarting
+or restoring the store does not recreate a removed row; the journal beside
+the database preserves revocations when only the database is restored.
+Additional callers still need an operator grant.
 
 ## Declaration
 

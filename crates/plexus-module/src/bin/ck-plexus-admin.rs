@@ -352,11 +352,11 @@ add-web-search-provider <name> [--grantee <principal>]... [--instance-url <url>]
     Does what issue-ticket, connections op=connect and one grant per caller do,
     with one operator confirmation instead of one per step. The app, action,
     vault credential name and connection id come from the provider name table;
-    the connection gets a read ceiling on the search action only, and each
-    grantee an invoke grant at read risk on that action. Repeat --grantee per
-    caller; without it, the grantees are the callers that already hold a live
-    search grant on your web search provider connections. Wildcards are
-    refused. SearXNG requires --instance-url and is anonymous unless
+    the connection gets a read ceiling on the search action only. Built-in
+    module search permissions cover eligible providers without a separate
+    grant. Repeat --grantee for additional callers; without it, existing
+    per-connection search access for other callers is carried over. Wildcards
+    are refused. SearXNG requires --instance-url and is anonymous unless
     --with-key binds apikey:searxng; other providers refuse --with-key.
     Without --apply this previews and writes nothing. With --apply, grants
     are minted together only after the connection is active and discovery

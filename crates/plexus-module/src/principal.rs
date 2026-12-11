@@ -78,6 +78,7 @@ fn is_first_party_module_id(module_id: &str) -> bool {
             | "striatum"
             | "aft"
             | "broca"
+            | "thalamus"
             | "basal"
             | "cingulate"
     )
@@ -113,6 +114,7 @@ mod tests {
             "striatum",
             "aft",
             "broca",
+            "thalamus",
             "basal",
             "cingulate",
         ] {

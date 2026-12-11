@@ -569,7 +569,7 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
                      risk_ceiling, authority_kind, expires_at, created_at_ms)
                   VALUES ('grant-live', 'direct', 'conn-target', 'direct', 'read', 'invoke',
                       NULL, 1);
-                  INSERT INTO connection_labels VALUES
+                   INSERT INTO connection_labels(principal,connection_id,label,membership_id) VALUES
                       ('direct', 'conn-target', 'github', 'target-membership'),
                       ('direct', 'conn-sibling', 'github', 'sibling-membership');
                   INSERT INTO target_rules (rule_id, owner, holder_kind, connection_id, action, effect, made_by, created_at_ms)

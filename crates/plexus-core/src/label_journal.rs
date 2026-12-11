@@ -81,11 +81,20 @@ impl Narrowing {
             Self::RevokeGrant {
                 principal,
                 grant_id,
-                ..
-            } => conn.execute(
-                "DELETE FROM label_grants WHERE principal=?1 AND grant_id=?2",
-                (principal, grant_id),
-            ),
+                at_ms,
+            } => {
+                // A restored snapshot may predate creation of the default
+                // grant. Record its revoke even if there is no row to delete.
+                conn.execute(
+                    "INSERT INTO label_grant_revocations(principal,grant_id,revoked_at_ms)
+                     VALUES (?1,?2,?3) ON CONFLICT(principal,grant_id) DO NOTHING",
+                    (principal, grant_id, at_ms),
+                )?;
+                conn.execute(
+                    "DELETE FROM label_grants WHERE principal=?1 AND grant_id=?2",
+                    (principal, grant_id),
+                )
+            }
             Self::RemoveLabel {
                 principal,
                 connection_id,

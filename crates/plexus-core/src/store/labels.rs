@@ -97,7 +97,8 @@ const LABEL_GRANT_SELECT: &str = "SELECT g.grant_id,g.principal,g.grantee_princi
     g.authority_kind,g.action_selectors,g.expires_at,g.generation,g.created_at_ms,
     (SELECT count(*) FROM connection_labels l JOIN connections c
        ON c.principal=l.principal AND c.connection_id=l.connection_id
-       WHERE l.principal=g.principal AND l.label=g.label AND c.status='active'
+        WHERE l.principal=g.principal AND l.label=g.label AND c.status='active'
+        AND (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
        AND c.connection_id NOT GLOB 'github-handle-*'
        AND NOT EXISTS (SELECT 1 FROM github_app_handle h
                        WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id))
@@ -122,13 +123,15 @@ fn read_grants(
     conn: &Connection,
     principal: Option<&str>,
     live_at: Option<i64>,
+    include_defaults: bool,
 ) -> rusqlite::Result<Vec<LabelGrant>> {
     let mut query = conn.prepare(&format!(
         "{LABEL_GRANT_SELECT} WHERE (?1 IS NULL OR g.principal=?1)
          AND (?2 IS NULL OR g.expires_at IS NULL OR g.expires_at>?2)
+         AND (?3 OR g.is_default_search=0)
          ORDER BY g.principal,g.label,g.grant_id"
     ))?;
-    let rows = query.query_map((principal, live_at), map_label_grant)?;
+    let rows = query.query_map((principal, live_at, include_defaults), map_label_grant)?;
     rows.collect()
 }
 
@@ -144,7 +147,7 @@ fn encode(value: &impl Serialize) -> rusqlite::Result<String> {
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
 }
 
-fn add_label_on_conn(
+pub(super) fn add_label_on_conn(
     conn: &Connection,
     owner: &str,
     id: &str,
@@ -279,7 +282,7 @@ fn plan_on_conn(
             Err(error) => return Ok(Err(LabelRefusal::Ceremony(error))),
         }
     }
-    let existing_grants = read_grants(conn, Some(owner), Some(now_ms()))?
+    let existing_grants = read_grants(conn, Some(owner), Some(now_ms()), true)?
         .into_iter()
         .filter(|grant| relevant_labels.contains(&grant.label))
         .collect();
@@ -311,7 +314,7 @@ pub(super) fn binding_labels_on_conn(
             "SELECT manifest_json FROM app_manifests WHERE principal=?1 AND key=?2 AND status='active'",
             (CATALOG_PRINCIPAL, app), |row| row.get(0),
         ).optional()?;
-        let labels: BTreeSet<String> = raw
+        let mut labels: BTreeSet<String> = raw
             .map(|raw| -> rusqlite::Result<_> {
                 let value: Value = parse_json_column(&raw)?;
                 let manifest = crate::manifest::validated_manifest(&value)
@@ -320,6 +323,9 @@ pub(super) fn binding_labels_on_conn(
             })
             .transpose()?
             .unwrap_or_default();
+        if default_search::reviewed_search_action(conn, owner, app)?.is_some() {
+            labels.insert(default_search::LABEL.into());
+        }
         if !labels.is_empty() && connections_store::bot_connection_on_conn(conn, owner, id)? {
             return Err(rusqlite::Error::ToSqlConversionFailure(
                 "bot connections cannot carry labels".into(),
@@ -330,7 +336,10 @@ pub(super) fn binding_labels_on_conn(
     let grants = if labels.is_empty() {
         Vec::new()
     } else {
-        read_grants(conn, Some(owner), Some(now_ms()))?
+        // Built-in grants need no operator approval. Save ordinary label
+        // grants in the binding ticket so redemption cannot widen access
+        // beyond what the operator approved at enrollment.
+        read_grants(conn, Some(owner), Some(now_ms()), false)?
             .into_iter()
             .filter(|grant| labels.contains(&grant.label))
             .collect()
@@ -342,10 +351,14 @@ pub(super) fn seed_binding_labels(
     conn: &Connection,
     owner: &str,
     id: &str,
+    app: &str,
     labels: &BindingLabels,
 ) -> rusqlite::Result<()> {
     for label in &labels.labels {
         add_label_on_conn(conn, owner, id, label)?;
+    }
+    if let Some(action) = default_search::reviewed_search_action(conn, owner, app)? {
+        default_search::ensure_membership(conn, id, action)?;
     }
     Ok(())
 }
@@ -498,6 +511,23 @@ impl PlexusStore {
         live_at: Option<i64>,
     ) -> Result<Vec<LabelGrant>, StoreError> {
         self.inner
-            .with_read(|conn| read_grants(conn, owner, live_at))
+            .with_read(|conn| read_grants(conn, owner, live_at, true))
+    }
+
+    pub fn list_label_grants_for_connection(
+        &self,
+        owner: &str,
+        id: &str,
+    ) -> Result<Vec<LabelGrant>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(&format!(
+                "{LABEL_GRANT_SELECT} JOIN connection_labels l ON l.principal=g.principal AND l.label=g.label
+                 WHERE g.principal=?1 AND l.connection_id=?2
+                   AND (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
+                 ORDER BY g.label,g.grant_id"
+            ))?;
+            let rows = query.query_map((owner, id), map_label_grant)?;
+            rows.collect()
+        })
     }
 }

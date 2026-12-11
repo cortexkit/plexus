@@ -127,6 +127,8 @@ pub(super) fn spawn(
                     engram_catalog::write_best_effort(&data_directory);
                 }
                 ingest_catalog_from(&store, &catalog_dir)?;
+                store.ensure_default_search_grants()
+                    .map_err(|error| ModuleError::Message(format!("default search grants: {error}")))?;
                 let store_elapsed = store_started.elapsed();
                 check_cancelled()?;
 

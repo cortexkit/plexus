@@ -377,7 +377,8 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         .await,
     );
     assert!(connected["error"].is_null(), "{connected}");
-    // No local invoke grant is created, including for Callosum itself.
+    // Connecting a service must not create any grants beyond the built-in
+    // search permissions, including for Callosum itself.
     let grants = federated_body(
         send_management_request(
             &mut direct,
@@ -388,7 +389,14 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         )
         .await,
     );
-    assert_eq!(grants["result"]["grants"], json!([]), "{grants}");
+    let local = grants["result"]["grants"].as_array().unwrap();
+    assert_eq!(local.len(), 5, "{grants}");
+    assert!(
+        local
+            .iter()
+            .all(|grant| grant["label"] == "web-search" && grant["connection_count"] == 0),
+        "{grants}"
+    );
 
     let base = format!("fed-base:{}:conformance-pair", "a".repeat(32));
     let claims = [
@@ -503,10 +511,22 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         send_management_request(&mut direct, admin, 43, "permissions.list", json!({})).await,
     );
     let rows = rows["result"]["grants"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|row| row["holder"]["kind"] == "federated"));
-    assert_eq!(rows.iter().filter(|row| row["effect"] == "deny").count(), 1);
-    let row_ids: Vec<_> = rows
+    let (federated_rows, search_defaults): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .partition(|row| row["holder"]["kind"] == "federated");
+    assert_eq!(federated_rows.len(), 2);
+    assert_eq!(search_defaults.len(), 5);
+    assert!(search_defaults
+        .iter()
+        .all(|row| row["subject_label"] == "web-search connections"));
+    assert_eq!(
+        federated_rows
+            .iter()
+            .filter(|row| row["effect"] == "deny")
+            .count(),
+        1
+    );
+    let row_ids: Vec<_> = federated_rows
         .iter()
         .map(|row| row["id"].as_str().unwrap().to_string())
         .collect();
@@ -603,7 +623,11 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
     let unpaired = federated_body(
         send_management_request(&mut direct, admin, 45, "permissions.list", json!({})).await,
     );
-    assert_eq!(unpaired["result"]["grants"], json!([]), "{unpaired}");
+    assert_eq!(
+        unpaired["result"]["grants"],
+        json!(search_defaults),
+        "{unpaired}"
+    );
     let mut pending = vec![daemon.directory.path().to_path_buf()];
     let mut journal = None;
     while let Some(directory) = pending.pop() {
