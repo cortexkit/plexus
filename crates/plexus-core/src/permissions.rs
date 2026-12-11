@@ -638,13 +638,33 @@ pub fn list_rules(
     now: i64,
     zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
+    display_rules(store, agent_id, None, now, zone)
+}
+
+/// Read the operator's live rules for a single connection, using Permissions wording.
+pub fn list_connection_rules(
+    store: &PlexusStore,
+    connection: &str,
+    now: i64,
+    zone: RuleDateZone,
+) -> Result<Vec<RuleRow>, StoreError> {
+    display_rules(store, None, Some(connection), now, zone)
+}
+
+fn display_rules(
+    store: &PlexusStore,
+    agent_id: Option<&str>,
+    connection: Option<&str>,
+    now: i64,
+    zone: RuleDateZone,
+) -> Result<Vec<RuleRow>, StoreError> {
     let mut connections = BTreeMap::new();
     let mut rows = Vec::new();
     let zone = match zone {
         RuleDateZone::Local => "localtime",
         RuleDateZone::Utc => "+00:00",
     };
-    for (rule, date) in store.list_target_rules_for_display(RULE_OWNER, now, zone)? {
+    for (rule, date) in store.list_target_rules_for_display(RULE_OWNER, connection, now, zone)? {
         if let Some(agent_id) = agent_id {
             let matches = match &rule.rule.holder {
                 RuleHolder::Agent(id) => id == agent_id,
@@ -729,6 +749,10 @@ fn format_rule_date(date: RuleDisplayDate) -> Option<String> {
 }
 
 impl RuleRow {
+    pub fn rule(&self) -> &TargetRule {
+        &self.rule
+    }
+
     pub fn agent_id(&self) -> Option<&str> {
         match &self.rule.rule.holder {
             RuleHolder::Agent(id) => Some(id),
@@ -747,11 +771,7 @@ impl RuleRow {
 
     pub fn to_wire(&self, fleet_label: Option<&str>, peer_name: Option<&str>) -> Value {
         let rule = &self.rule.rule;
-        let name = rule.holder.local_label(fleet_label).unwrap_or_else(|| {
-            peer_name
-                .and_then(|name| bounded_label(name, 200))
-                .unwrap_or_else(|| "a paired computer".into())
-        });
+        let name = self.holder_label(fleet_label, peer_name);
         let holder = match &rule.holder {
             RuleHolder::Agent(id) => json!({"kind":"agent", "agent_id":id, "label":name}),
             RuleHolder::Module => json!({"kind":"module", "label":name}),
@@ -773,12 +793,15 @@ impl RuleRow {
             "id": self.rule.rule_id,
             "module": MODULE,
             "holder": holder,
-            "effect": if rule.effect == RuleEffect::Allow { "allow" } else { "deny" },
             "subject_label": format!("“{}”: {}", self.connection, self.words.as_deref().unwrap_or(&self.action)),
             "scope": scope,
             "scope_label": self.scope_label(&name),
             "granted_at_ms": self.rule.created_at_ms,
         });
+        // Permissions v1 treats an omitted effect as a grant.
+        if rule.effect == RuleEffect::Deny {
+            row["effect"] = json!("deny");
+        }
         if let Some(id) = self.agent_id() {
             row["agent_id"] = json!(id);
         }
@@ -788,7 +811,19 @@ impl RuleRow {
         row
     }
 
-    fn scope_label(&self, holder: &str) -> String {
+    pub fn holder_label(&self, fleet_label: Option<&str>, peer_name: Option<&str>) -> String {
+        self.rule
+            .rule
+            .holder
+            .local_label(fleet_label)
+            .unwrap_or_else(|| {
+                peer_name
+                    .and_then(|name| bounded_label(name, 200))
+                    .unwrap_or_else(|| "a paired computer".into())
+            })
+    }
+
+    pub fn scope_label(&self, holder: &str) -> String {
         let rule = &self.rule.rule;
         let suffix = self
             .answer_date

@@ -3,6 +3,7 @@ use subc_protocol::session::{OperatorConfirmKind, OperatorConfirmReply, Operator
 
 mod audit_pairing;
 mod paired_owner;
+mod policy_rules;
 mod samples;
 
 const ADD: &str = "rules.add";
@@ -48,16 +49,6 @@ fn add_params(action: &str, kind: &str, scope: &str, value: &str, effect: &str) 
 
 fn policy(action: &str, effect: &str) -> Value {
     json!({"connection_id":SHARED,"action":action,"effect":effect})
-}
-
-fn phone_bind(proof: Option<&str>) -> Value {
-    let mut bind = paired_bind("fed-phone", "phone");
-    if let Some(proof) = proof {
-        bind["peer_build"] = json!(proof);
-    } else {
-        bind.as_object_mut().unwrap().remove("peer_build");
-    }
-    bind
 }
 
 async fn bind_owner(rig: &mut Rig, bind: Value) -> String {
@@ -171,13 +162,40 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
 }
 
 #[tokio::test]
-async fn every_add_checks_the_canonical_rule_before_writing() {
+async fn every_paired_phone_can_read_overview_but_cannot_watch_or_set_search_limits() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    let desktop = rig.call(OVERVIEW, json!({})).await;
+    assert_eq!(desktop.header.ty, FrameType::Response);
+    for proof in [Some("production"), None, Some("development")] {
+        bind_owner(&mut rig, phone_bind(proof)).await;
+        let overview = rig.call(OVERVIEW, json!({})).await;
+        assert_eq!(
+            overview.header.ty,
+            FrameType::Response,
+            "{proof:?}: {}",
+            body(&overview)
+        );
+        assert_eq!(body(&overview), body(&desktop), "{proof:?}");
+        refused(
+            &rig.call(WATCH, json!({"digest":"stale"})).await,
+            "caller_not_allowed",
+        );
+        refused(
+            &rig.call(LIMIT, json!({"provider":"brave","limit":5})).await,
+            "caller_not_allowed",
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_allow_checks_the_canonical_rule_before_writing() {
     use plexus_core::storage::target_rules::{RuleEffect, RuleTarget};
     let mut rig = Rig::new();
     bind_owner(&mut rig, phone_bind(Some("production"))).await;
     let owner = "direct";
     seed_app(rig.state.store(), owner, SHARED);
-    let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "deny");
+    let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "allow");
     for code in [
         subc_protocol::error_codes::OPERATOR_DECLINED,
         "OPERATOR_UNAVAILABLE",
@@ -204,7 +222,7 @@ async fn every_add_checks_the_canonical_rule_before_writing() {
     assert!(added["rule_id"].as_str().unwrap().starts_with("plxr_"));
     let rules = rig.state.store().list_target_rules(owner, None).unwrap();
     assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].rule.effect, RuleEffect::Deny);
+    assert_eq!(rules[0].rule.effect, RuleEffect::Allow);
     assert!(
         matches!(&rules[0].rule.target, RuleTarget::Target { value, .. } if value == "bob@aab.com")
     );
@@ -236,17 +254,94 @@ async fn every_add_checks_the_canonical_rule_before_writing() {
 }
 
 #[tokio::test]
+async fn deny_rule_saves_without_sending_operator_confirmation() {
+    let mut rig = Rig::new();
+    bind_owner(&mut rig, phone_bind(Some("production"))).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "deny");
+    let id = rig
+        .request(17, 3, json!({"method":ADD,"params":params}))
+        .await;
+    let first = bounded::recv_within(
+        rig.replies.recv(),
+        std::time::Duration::from_secs(5),
+        "deny rule reply",
+    )
+    .await;
+    assert_eq!(
+        (first.header.ty, first.header.channel, first.header.corr),
+        (FrameType::Response, 17, id)
+    );
+    assert_eq!(body(&first)["outcome"], "added");
+    let rules = rig
+        .state
+        .store()
+        .list_target_rules("direct", Some(SHARED))
+        .unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        rules[0].rule.effect,
+        plexus_core::storage::target_rules::RuleEffect::Deny
+    );
+}
+
+#[tokio::test]
 async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking() {
     let mut rig = Rig::new();
     rig.bind(Some("alfonso-desktop")).await;
     seed_app(rig.state.store(), "direct", SHARED);
     seed_app(rig.state.store(), "reserved:callosum", "foreign");
+    for (action, kind, scope, value, code, field) in [
+        (
+            SEND,
+            "unknown",
+            "exact",
+            "bob@aab.com",
+            "invalid_request",
+            None,
+        ),
+        (
+            SEND,
+            "email",
+            "unknown",
+            "bob@aab.com",
+            "invalid_request",
+            None,
+        ),
+        (
+            SEND,
+            "email",
+            "exact",
+            "not an address",
+            "invalid_target_value",
+            Some("target.value"),
+        ),
+        (
+            SEND,
+            "web.host",
+            "exact",
+            "aab.com",
+            "target_kind_not_declared",
+            Some("target.kind"),
+        ),
+        (
+            SEND,
+            "email",
+            "domain",
+            "mail.yahoo.com",
+            "public_mail_domain",
+            Some("target.value"),
+        ),
+    ] {
+        let response = rig
+            .call(ADD, add_params(action, kind, scope, value, "allow"))
+            .await;
+        refused(&response, code);
+        if let Some(field) = field {
+            assert_eq!(body(&response)["detail"], json!({"field":field}));
+        }
+    }
     for (action, kind, scope, value) in [
-        (SEND, "unknown", "exact", "bob@aab.com"),
-        (SEND, "email", "unknown", "bob@aab.com"),
-        (SEND, "email", "exact", "not an address"),
-        (SEND, "web.host", "exact", "aab.com"),
-        (SEND, "email", "domain", "mail.yahoo.com"),
         (SEND, "email", "domain", "co.uk"),
         (SEND, "email", "domain", "intranet"),
         ("navigate", "web.host", "domain", "github.io"),
@@ -258,7 +353,8 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         let response = rig
             .call(ADD, add_params(action, kind, scope, value, "allow"))
             .await;
-        refused(&response, "invalid_request");
+        refused(&response, "invalid_target_value");
+        assert_eq!(body(&response)["detail"], json!({"field":"target.value"}));
     }
     let valid = add_params(SEND, "email", "exact", "bob@aab.com", "allow");
     for (key, value, code) in [
@@ -344,18 +440,25 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     let wildcard = pick(&list, "*");
     assert_eq!(
         wildcard,
-        json!({"action":"*","effect":"block","default":null,"baseline":null,
+        json!({"action":"*","action_label":"*","targets":[],"setting":"block","default":null,"in_force":null,
         "label":"the setting for actions without their own"})
     );
     let send = pick(&list, SEND);
     assert_eq!(
         (
-            send["effect"].clone(),
+            send.get("setting").cloned(),
             send["default"].clone(),
-            send["baseline"].clone()
+            send["in_force"].clone()
         ),
-        (Value::Null, json!("ask_first"), json!("block"))
+        (Some(Value::Null), json!("ask_first"), json!("block"))
     );
+    assert!(send.get("effect").is_none());
+    assert!(send.get("baseline").is_none());
+    assert_eq!(send["action_label"], "send");
+    assert_eq!(send["words"], json!({"to":"send mail","does":"sends mail"}));
+    assert_eq!(send["targets"], json!(["email"]));
+    assert_eq!(pick(&list, "inspect")["targets"], json!([]));
+    assert!(pick(&list, "inspect").get("words").is_none());
     assert!(send["label"].as_str().unwrap().contains("Test Mail"));
     assert_eq!(pick(&list, "inspect")["default"], "allow");
 
@@ -375,7 +478,7 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
         }
         let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
         assert_eq!(
-            pick(&list, SEND)["baseline"],
+            pick(&list, SEND)["in_force"],
             if answer.is_none() { "allow" } else { "block" }
         );
     }
@@ -396,8 +499,8 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
         .set_policy("direct", SHARED, SEND, "allow", Some(1))
         .unwrap();
     let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
-    assert_eq!(pick(&list, SEND)["effect"], "allow");
-    assert_eq!(pick(&list, SEND)["baseline"], "block");
+    assert_eq!(pick(&list, SEND)["setting"], "allow");
+    assert_eq!(pick(&list, SEND)["in_force"], "block");
     let (id, check, _) = begin_check(&mut rig, SET, policy(SEND, "allow")).await;
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await),
@@ -457,7 +560,7 @@ async fn apps_ignore_non_operator_data_even_when_connection_ids_collide() {
                 .unwrap()
                 .iter()
                 .find(|row| row["action"] == SEND)
-                .unwrap()["baseline"],
+                .unwrap()["in_force"],
             "ask_first"
         );
         let params = json!({"connection_id":SHARED,"agent_id":"agent-a","limit":1});

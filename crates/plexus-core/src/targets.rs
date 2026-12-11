@@ -4,7 +4,7 @@ use crate::manifest::{TargetDeclaration, TargetKind};
 use serde_json::Value;
 
 mod kinds;
-pub use kinds::TargetScope;
+pub use kinds::{RuleValueError, TargetScope};
 
 pub(crate) const SCHEMA_REVIEW_REASON: &str = "recipient_schema_requires_review";
 

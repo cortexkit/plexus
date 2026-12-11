@@ -22,9 +22,11 @@
   ],
   "connections": [
     {
+      "account": "work",
       "app_key": "brave_rest",
       "connection_id": "brave",
       "credential": "apikey:brave:work",
+      "name": "brave_rest",
       "owner": "direct",
       "state": "active"
     },
@@ -32,6 +34,7 @@
       "app_key": "example",
       "connection_id": "disabled-connection",
       "credential": null,
+      "name": "example",
       "owner": "direct",
       "state": "disabled"
     },
@@ -39,6 +42,7 @@
       "app_key": "example",
       "connection_id": "needs-key",
       "credential": null,
+      "name": "example",
       "owner": "direct",
       "state": "auth_required"
     },
@@ -46,6 +50,7 @@
       "app_key": "example",
       "connection_id": "old-connection",
       "credential": null,
+      "name": "example",
       "owner": "direct",
       "state": "revoked"
     },
@@ -53,6 +58,7 @@
       "app_key": "example",
       "connection_id": "pending-connection",
       "credential": null,
+      "name": "example",
       "owner": "direct",
       "state": "pending"
     },
@@ -60,6 +66,7 @@
       "app_key": "ck__linear",
       "connection_id": "plugin-ck__linear",
       "credential": null,
+      "name": "Linear",
       "owner": "direct",
       "plugin": "@cortexkit/plugin-linear",
       "state": "active"
@@ -68,11 +75,12 @@
       "app_key": "exa_rest",
       "connection_id": "exa",
       "credential": null,
+      "name": "exa_rest",
       "owner": "reserved:prefrontal",
       "state": "degraded"
     }
   ],
-  "digest": "sha256:be4bfa8600a22c403e3747b33d4e8a41d934f7cc348ce854304c2f0f19ffaeb2",
+  "digest": "sha256:86ab7b7493af2bfd5a0687150d7a9b92bf3810c2a86e16dac502099b895726e6",
   "search": [
     {
       "connected": true,

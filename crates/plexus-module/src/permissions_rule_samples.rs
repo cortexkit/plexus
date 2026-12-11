@@ -118,6 +118,11 @@ async fn permissions_list_rule_samples() {
         .map(|(name, id)| {
             assert!(id.starts_with("plxr_"));
             let mut row = listed.iter().find(|row| row["id"] == id).unwrap().clone();
+            if name == "deny" {
+                assert_eq!(row["effect"], "deny");
+            } else {
+                assert!(row.get("effect").is_none());
+            }
             row["id"] = json!(format!("plxr_fixture_{name}"));
             row
         })

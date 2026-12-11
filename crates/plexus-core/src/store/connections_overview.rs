@@ -2,8 +2,10 @@
 
 use super::{
     connections_store::decode_connection_binding, web_search_store as web_search, PlexusStore,
+    CATALOG_PRINCIPAL,
 };
 use crate::credentials::ConnectionCredentialBinding;
+use crate::text::bounded_label;
 use crate::web_search::{connection_status_can_search, providers};
 use cortexkit_store::StoreError;
 use rusqlite::Connection;
@@ -28,10 +30,13 @@ pub struct ConnectionsOverview {
 struct ConnectionRow {
     connection_id: String,
     app_key: String,
+    name: String,
     owner: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     plugin: Option<String>,
     credential: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
     state: String,
 }
 
@@ -97,15 +102,19 @@ impl PlexusStore {
 
 fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
     let mut statement = conn.prepare(
-        "SELECT c.connection_id, c.app_key, c.principal, p.package, c.credential_binding, c.status
+        "SELECT c.connection_id, c.app_key, c.principal, p.package, c.credential_binding, c.status,
+            CASE WHEN json_valid(m.manifest_json) THEN
+                CASE WHEN json_type(m.manifest_json,'$.name')='text' THEN json_extract(m.manifest_json,'$.name') END
+            END
          FROM connections c
          LEFT JOIN catalog_plugin_installs p ON c.principal = 'direct'
              AND p.connection_id = c.connection_id AND p.key = c.app_key
+         LEFT JOIN app_manifests m ON m.principal = ?1 AND m.key = c.app_key
          WHERE NOT EXISTS (SELECT 1 FROM github_app_handle h
              WHERE h.connection_principal = c.principal AND h.connection_id = c.connection_id)
          ORDER BY c.principal, c.connection_id",
     )?;
-    let rows = statement.query_map([], |row| {
+    let rows = statement.query_map([CATALOG_PRINCIPAL], |row| {
         let binding: Option<Vec<u8>> = row.get(4)?;
         let credential = binding.and_then(|binding| match decode_connection_binding(&binding) {
             Ok(ConnectionCredentialBinding::Reference(id)) => Some(id),
@@ -113,16 +122,34 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             // not be exposed, including for a revoked connection.
             Err(_) => None,
         });
+        // Decoding has already checked the vault reference grammar, including
+        // that only OAuth and API key references can have a third segment.
+        let account = credential
+            .as_deref()
+            .and_then(|id| id.split(':').nth(2))
+            .map(str::to_owned);
+        let app_key: String = row.get(1)?;
+        let name: Option<String> = row.get(6)?;
+        let name = connection_display_name(&app_key, name.as_deref());
         Ok(ConnectionRow {
             connection_id: row.get(0)?,
-            app_key: row.get(1)?,
+            app_key,
+            name,
             owner: row.get(2)?,
             plugin: row.get(3)?,
             credential,
+            account,
             state: row.get(5)?,
         })
     })?;
     rows.collect()
+}
+
+pub(super) fn connection_display_name(app_key: &str, manifest_name: Option<&str>) -> String {
+    manifest_name
+        .and_then(|name| bounded_label(name, 200))
+        .or_else(|| bounded_label(app_key, 200))
+        .unwrap_or_else(|| "Unknown connection".into())
 }
 
 fn read_bots(conn: &Connection) -> rusqlite::Result<Vec<BotRow>> {

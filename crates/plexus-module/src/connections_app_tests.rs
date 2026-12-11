@@ -161,6 +161,16 @@ fn paired_bind(prefix: &str, class: &str) -> Value {
     bind
 }
 
+fn phone_bind(proof: Option<&str>) -> Value {
+    let mut bind = paired_bind("fed-phone", "phone");
+    if let Some(proof) = proof {
+        bind["peer_build"] = json!(proof);
+    } else {
+        bind.as_object_mut().unwrap().remove("peer_build");
+    }
+    bind
+}
+
 fn body(frame: &Frame) -> Value {
     serde_json::from_slice(&frame.body).unwrap()
 }
@@ -196,6 +206,71 @@ async fn app_stamp_is_required_and_only_the_daemon_bind_counts() {
             .await,
         "invalid_request",
     );
+}
+
+#[tokio::test]
+async fn overview_shows_reviewed_names_and_only_the_account_label() {
+    let mut rig = Rig::new();
+    seed(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    let reply = body(&rig.call(OVERVIEW, json!({})).await);
+    let connection = |id: &str| {
+        reply["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["connection_id"] == id)
+            .unwrap()
+    };
+    assert_eq!(connection("brave")["account"], "work");
+    assert_eq!(connection("brave")["credential"], "apikey:brave:work");
+    assert_eq!(connection("plugin-ck__linear")["name"], "Linear");
+    assert_eq!(connection("needs-key")["name"], "example");
+    assert!(connection("needs-key").get("account").is_none());
+}
+
+#[tokio::test]
+async fn watch_notices_reviewed_name_changes_but_not_identical_ingest() {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    store
+        .insert_connection("direct", "example", "example", "active", &json!({}))
+        .unwrap();
+    rig.bind(Some("alfonso-desktop")).await;
+    let watch = rig
+        .request(17, 3, json!({"method":WATCH,"params":{"digest":"stale"}}))
+        .await;
+    let mut previous = body(&rig.frame(watch).await);
+    let mut changes = store.subscribe_connections_overview();
+    for name in ["Example Mail", "Renamed Mail"] {
+        let manifest = plexus_core::ingest_value(json!({
+            "schema_version":1, "key":"example", "name":name, "description":"Test connector",
+            "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+            "transport":{"kind":"mcp_remote", "url":"https://example.test/mcp"}, "auth":{"mode":"none"},
+            "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+            "actions_baseline":[{"name":"inspect", "risk":"read", "input_schema":{"type":"object"}}],
+            "defaults":{"ask_first_risk":["write"]}, "availability":"ga"
+        })).unwrap();
+        store.upsert_manifest("system", &manifest).unwrap();
+        assert!(
+            changes.has_changed().unwrap(),
+            "changed display name must wake the watch"
+        );
+        changes.borrow_and_update();
+        let update = body(&rig.frame(watch).await);
+        let overview = body(&rig.call(OVERVIEW, json!({})).await);
+        assert_eq!(overview["connections"][0]["name"], name);
+        assert_eq!(update, json!({"digest":overview["digest"]}));
+        assert_ne!(update, previous);
+        previous = update;
+
+        store.upsert_manifest("system", &manifest).unwrap();
+        assert!(
+            !changes.has_changed().unwrap(),
+            "identical ingest must not wake the watch"
+        );
+    }
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 }
 
 #[tokio::test]
@@ -548,11 +623,26 @@ async fn capture_admission() -> Value {
 #[tokio::test]
 async fn connections_app_samples() {
     let (overview, watch) = capture_overview_and_watch().await;
+    let mut rig = Rig::new();
+    seed(rig.state.store());
+    let bind = phone_bind(Some("production"));
+    assert_eq!(
+        rig.bind_wire(bind.clone()).await.header.ty,
+        FrameType::Response
+    );
+    let params = json!({});
+    let reply = rig.call(OVERVIEW, params.clone()).await;
+    assert_eq!(reply.header.ty, FrameType::Response);
+    assert_eq!(body(&reply), overview);
     crate::test_fixtures::check_captured_samples(
         "connections-app-v1",
         "PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES",
         vec![
             ("overview.json", overview),
+            (
+                "phone-overview.json",
+                json!({"bind":bind,"request":{"method":OVERVIEW,"params":params},"reply":sample_frame(&reply)}),
+            ),
             ("watch.json", watch),
             ("monthly-limit.json", capture_limits().await),
             ("admission.json", capture_admission().await),

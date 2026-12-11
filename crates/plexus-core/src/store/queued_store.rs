@@ -46,11 +46,19 @@ impl SqliteStore {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        let (value, changed) = self.with_conn_fenced(|conn| {
+        self.with_overview_write_if(|conn| {
             let before = conn.total_changes();
             let value = work(conn)?;
             Ok((value, conn.total_changes() != before))
-        })?;
+        })
+    }
+
+    /// Let the write report a projection change when row counts cannot distinguish one.
+    pub(super) fn with_overview_write_if<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<(T, bool)>,
+    ) -> Result<T, StoreError> {
+        let (value, changed) = self.with_conn_fenced(work)?;
         if changed {
             self.overview_changes.send_modify(|signal| {
                 signal.structure = signal.structure.wrapping_add(1);

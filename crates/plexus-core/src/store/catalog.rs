@@ -1258,7 +1258,7 @@ impl PlexusStore {
         ingested: &crate::manifest::IngestedManifest,
     ) -> Result<ManifestWriteOutcome, StoreError> {
         self.inner
-            .with_conn_fenced(|conn| upsert_manifest_on_conn(conn, principal, ingested, None))
+            .with_overview_write_if(|conn| upsert_manifest_on_conn(conn, principal, ingested, None))
     }
 }
 
@@ -1267,7 +1267,7 @@ pub(super) fn upsert_manifest_on_conn(
     principal: &str,
     ingested: &crate::manifest::IngestedManifest,
     plugin_package: Option<&str>,
-) -> rusqlite::Result<ManifestWriteOutcome> {
+) -> rusqlite::Result<(ManifestWriteOutcome, bool)> {
     let json = serde_json::to_string(&ingested.json)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
     let key = &ingested.manifest.key;
@@ -1311,6 +1311,17 @@ pub(super) fn upsert_manifest_on_conn(
     };
     let corrupt_old = old.is_err();
     let old = old.ok().flatten().unwrap_or(Value::Null);
+    // Ingest can update timestamps and repair catalog rows even when the name
+    // a connection shows is identical. Wake an overview watch only for a name change.
+    let display_name = super::connections_overview::connection_display_name;
+    let overview_changed = principal == CATALOG_PRINCIPAL
+        && display_name(key, old["name"].as_str())
+            != display_name(key, Some(&ingested.manifest.name))
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connections WHERE app_key=?1)",
+            [key],
+            |row| row.get::<_, bool>(0),
+        )?;
     if principal == CATALOG_PRINCIPAL
         && (corrupt_old || target_declarations(&old) != target_declarations(&ingested.json))
     {
@@ -1439,7 +1450,7 @@ pub(super) fn upsert_manifest_on_conn(
             None,
         )?;
     }
-    Ok(ManifestWriteOutcome { changed })
+    Ok((ManifestWriteOutcome { changed }, overview_changed))
 }
 
 impl PlexusStore {

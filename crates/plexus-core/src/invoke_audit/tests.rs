@@ -2,7 +2,7 @@ use super::*;
 use crate::test_scratch::Scratch;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use rusqlite::{params, Connection};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn fixture() -> (Scratch, PlexusStore, Connection) {
     let scratch = Scratch::database("invoke-audit");
@@ -33,7 +33,7 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
         "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
             VALUES ('owner','mail','mail-app','active',1,1), ('other','deleted','wrong-app','active',1,1);
          INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms)
-            VALUES ('system','mail-app',1,'hash','{\"name\":\"Work Mail\"}',1);
+            VALUES ('system','mail-app',1,'hash','{\"name\":\"Work Mail\",\"actions_baseline\":[{\"name\":\"send\",\"words\":{\"to\":\"send mail\",\"does\":\"sends mail\"}}]}',1);
          INSERT INTO catalog_actions (principal,connection_id,name,title,schema_json,schema_hash,risk,severity,status,first_seen_at_ms,last_seen_at_ms)
             VALUES ('owner','mail','send','Send mail','{}','hash','write','S2','active',1,1);
          INSERT INTO audit_journal (ts,principal,actor,acting_principal,agent_id,peer_fingerprint,pairing_id,connection_id,action,decision,reason_code,gate,request_id,args_redaction_summary,rule_id)
@@ -101,6 +101,26 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
     assert_eq!(agent.outcome, "no outcome recorded");
     assert!(agent.request_id.is_none());
 
+    let [module, former_peer, peer, agent] =
+        [module, former_peer, peer, agent].map(|entry| serde_json::to_value(entry).unwrap());
+    assert_eq!(module["holder"], json!({"kind":"module"}));
+    assert_eq!(former_peer["holder"], json!({"kind":"paired"}));
+    assert_eq!(peer["holder"], json!({"kind":"paired"}));
+    assert_eq!(
+        agent["holder"],
+        json!({"kind":"agent","agent_id":"agent-1"})
+    );
+    assert_eq!(module["verdict_code"], "allowed");
+    assert_eq!(peer["verdict_code"], "refused");
+    assert_eq!(peer["reason_code"], "policy_blocked");
+    assert_eq!(agent["reason_code"], "new_code");
+    assert_eq!(agent.get("outcome_code"), Some(&Value::Null));
+    assert_eq!(
+        agent["words"],
+        json!({"to":"send mail","does":"sends mail"})
+    );
+    assert!(former_peer.get("words").is_none());
+
     let result = page(
         &store,
         InvokeAuditFilter {
@@ -164,6 +184,49 @@ fn joins_held_and_direct_outcomes_by_their_distinct_attempt_ids() {
             (None, "no outcome recorded"),
         ]
     );
+    let held = serde_json::to_value(&entries[5]).unwrap();
+    assert_eq!(held["verdict"], "Held for approval");
+    assert_eq!(held["verdict_code"], "held");
+    assert_eq!(held["reason_code"], "action_request_created");
+    assert_eq!(held["outcome_code"], "not_sent");
+    let allowed = serde_json::to_value(&entries[1]).unwrap();
+    assert_eq!(allowed["outcome_code"], "failed");
+}
+
+#[test]
+fn bounded_fields_fit_an_entry_without_targets() {
+    // Control bytes take six JSON bytes per character; display labels use
+    // printable characters and can take up to four UTF-8 bytes per character.
+    let id = "\u{1}".repeat(LABEL_CHARS);
+    let label = "🪶".repeat(LABEL_CHARS);
+    let mut entry = InvokeAuditEntry {
+        journal_id: i64::MIN,
+        ts: i64::MIN,
+        holder: AuditHolder::Agent {
+            agent_id: id.clone(),
+        },
+        holder_name: label.clone(),
+        connection_label: label.clone(),
+        action_label: label.clone(),
+        words: Some(ActionWords {
+            to: label.clone(),
+            does: label,
+        }),
+        verdict_code: "refused",
+        verdict: "Held for approval",
+        reason_code: id.clone(),
+        reason: reason(&id),
+        targets: Vec::new(),
+        targets_omitted: usize::MAX,
+        rule_id: Some(id.clone()),
+        card_ref: Some(id.clone()),
+        request_id: Some(id.clone()),
+        outcome_code: Some(id.clone()),
+        outcome: id,
+    };
+    let bytes = json_bytes(&entry);
+    assert!(bytes <= ENTRY_BYTES, "{bytes} bytes with no targets");
+    assert_eq!(entry.fit(), bytes);
 }
 
 #[test]

@@ -7,7 +7,13 @@ recorded frames, not additional fields on the wire.
 
 - `overview.json`: the body of `connections.overview {}`. The digest covers
   canonical JSON without `digest` or `used_this_month`. A count is per connection
-  owner, not per caller. Credential IDs are vault references, never secrets.
+  owner, not per caller. Connection rows have a reviewed manifest `name` (or
+  `app_key` when no name is available) and an `account` only for references
+  with an account label. The `account` contains only that label. Credential IDs
+  in `credential` are vault references, never secrets.
+- `phone-overview.json`: the bind, request and response for the same overview
+  on a paired phone with production build proof. Phone reads do not depend on
+  build proof. A phone cannot set a monthly limit or start an overview watch.
 - `watch.json`: `connections.watch {digest}` with a stale digest, followed by a
   committed connection health change, a search count change, and cancellation.
   The third `StreamData` has the same digest as the second; clients re-read the

@@ -1,31 +1,50 @@
 {
   "audit_list": {
-    "body": {
-      "entries": [
-        {
-          "action_label": "send",
-          "card_ref": null,
-          "connection_label": "Test Mail",
-          "holder_name": "an Alfonso (agent-a)",
-          "journal_id": 4,
-          "outcome": "no outcome recorded",
-          "reason": "The call passed the safety checks",
-          "request_id": null,
-          "rule_id": null,
-          "targets": [
-            {
-              "kind": "email",
-              "rule_id": null,
-              "value": "bob@aab.com"
+    "reply": {
+      "body": {
+        "entries": [
+          {
+            "action_label": "send",
+            "card_ref": null,
+            "connection_label": "Test Mail",
+            "holder": {
+              "agent_id": "agent-a",
+              "kind": "agent"
+            },
+            "holder_name": "an Alfonso (agent-a)",
+            "journal_id": 5,
+            "outcome": "no outcome recorded",
+            "outcome_code": null,
+            "reason": "The call passed the safety checks",
+            "reason_code": "credential_resolved",
+            "request_id": null,
+            "rule_id": null,
+            "targets": [
+              {
+                "kind": "email",
+                "rule_id": null,
+                "value": "bob@aab.com"
+              }
+            ],
+            "ts": 1767484800000,
+            "verdict": "Allowed",
+            "verdict_code": "allowed",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail"
             }
-          ],
-          "ts": 1767484800000,
-          "verdict": "Allowed"
-        }
-      ],
-      "next_cursor": null
+          }
+        ],
+        "next_cursor": null
+      },
+      "type": "Response"
     },
-    "type": "Response"
+    "request": {
+      "method": "audit.list",
+      "params": {
+        "connection_id": "shared"
+      }
+    }
   },
   "check_declined": {
     "check": {
@@ -41,6 +60,22 @@
         "outcome": "declined"
       },
       "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "Bob <BOB@aab.com>"
+        }
+      }
     }
   },
   "check_summary_too_long": {
@@ -71,6 +106,22 @@
         "message": "the computer could not check this change"
       },
       "type": "Error"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "Bob <BOB@aab.com>"
+        }
+      }
     }
   },
   "foreign_connection": {
@@ -81,25 +132,82 @@
     "type": "Error"
   },
   "invalid_kind": {
-    "body": {
-      "code": "invalid_request",
-      "message": "invalid operator app parameters"
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "invalid operator app parameters"
+      },
+      "type": "Error"
     },
-    "type": "Error"
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "unknown",
+          "scope": "exact",
+          "value": "bob@aab.com"
+        }
+      }
+    }
   },
   "invalid_scope": {
-    "body": {
-      "code": "invalid_request",
-      "message": "invalid operator app parameters"
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "invalid operator app parameters"
+      },
+      "type": "Error"
     },
-    "type": "Error"
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "unknown",
+          "value": "bob@aab.com"
+        }
+      }
+    }
   },
   "invalid_value": {
-    "body": {
-      "code": "invalid_request",
-      "message": "that target value cannot be used with this scope"
+    "reply": {
+      "body": {
+        "code": "invalid_target_value",
+        "detail": {
+          "field": "target.value"
+        },
+        "message": "that target value cannot be used with this scope"
+      },
+      "type": "Error"
     },
-    "type": "Error"
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "invalid"
+        }
+      }
+    }
   },
   "not_admitted": {
     "body": {
@@ -109,45 +217,123 @@
     "type": "Error"
   },
   "policies_list": {
-    "body": {
-      "policies": [
-        {
-          "action": "inspect",
-          "baseline": "block",
-          "default": "allow",
-          "effect": null,
-          "label": "The connection setting blocks calls to use “Test Mail” for inspect"
-        },
-        {
-          "action": "navigate",
-          "baseline": "block",
-          "default": "ask_first",
-          "effect": null,
-          "label": "The connection setting blocks calls to open a site with “Test Mail”"
-        },
-        {
-          "action": "send",
-          "baseline": "block",
-          "default": "ask_first",
-          "effect": null,
-          "label": "The connection setting blocks calls to send mail with “Test Mail”"
-        },
-        {
-          "action": "*",
-          "baseline": null,
-          "default": null,
-          "effect": "block",
-          "label": "the setting for actions without their own"
-        }
-      ]
+    "reply": {
+      "body": {
+        "policies": [
+          {
+            "action": "inspect",
+            "action_label": "inspect",
+            "default": "allow",
+            "in_force": "block",
+            "label": "The connection setting blocks calls to use “Test Mail” for inspect",
+            "setting": null,
+            "targets": []
+          },
+          {
+            "action": "navigate",
+            "action_label": "navigate",
+            "default": "ask_first",
+            "in_force": "block",
+            "label": "The connection setting blocks calls to open a site with “Test Mail”",
+            "setting": null,
+            "targets": [
+              "web.host"
+            ],
+            "words": {
+              "does": "opens a site",
+              "to": "open a site"
+            }
+          },
+          {
+            "action": "send",
+            "action_label": "send",
+            "default": "ask_first",
+            "in_force": "block",
+            "label": "The connection setting blocks calls to send mail with “Test Mail”",
+            "setting": null,
+            "targets": [
+              "email"
+            ],
+            "words": {
+              "does": "sends mail",
+              "to": "send mail"
+            }
+          },
+          {
+            "action": "*",
+            "action_label": "*",
+            "default": null,
+            "in_force": null,
+            "label": "the setting for actions without their own",
+            "setting": "block",
+            "targets": []
+          }
+        ],
+        "rules": [
+          {
+            "action": "send",
+            "action_label": "send",
+            "effect": "allow",
+            "holder": {
+              "kind": "any_local"
+            },
+            "id": "plxr_fixture",
+            "scope_label": "Any Alfonso may send mail bob@aab.com",
+            "target": {
+              "kind": "email",
+              "scope": "exact",
+              "value": "bob@aab.com"
+            },
+            "words": {
+              "does": "sends mail",
+              "to": "send mail"
+            }
+          },
+          {
+            "action": "send",
+            "action_label": "send",
+            "effect": "deny",
+            "holder": {
+              "kind": "any_local"
+            },
+            "id": "plxr_fixture_deny",
+            "scope_label": "No Alfonso may send mail denied@aab.com",
+            "target": {
+              "kind": "email",
+              "scope": "exact",
+              "value": "denied@aab.com"
+            },
+            "words": {
+              "does": "sends mail",
+              "to": "send mail"
+            }
+          }
+        ]
+      },
+      "type": "Response"
     },
-    "type": "Response"
+    "request": {
+      "method": "policies.list",
+      "params": {
+        "connection_id": "shared"
+      }
+    }
   },
   "policies_set": {
-    "body": {
-      "outcome": "set"
+    "reply": {
+      "body": {
+        "outcome": "set"
+      },
+      "type": "Response"
     },
-    "type": "Response"
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "*",
+        "connection_id": "shared",
+        "effect": "block"
+      }
+    }
   },
   "policies_set_allow": {
     "check": {
@@ -163,6 +349,14 @@
         "outcome": "set"
       },
       "type": "Response"
+    },
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow"
+      }
     }
   },
   "policies_set_check_declined": {
@@ -179,6 +373,14 @@
         "outcome": "declined"
       },
       "type": "Response"
+    },
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow"
+      }
     }
   },
   "policies_set_check_unavailable": {
@@ -199,6 +401,42 @@
         "message": "the computer could not check this change"
       },
       "type": "Error"
+    },
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow"
+      }
+    }
+  },
+  "public_mail_domain": {
+    "reply": {
+      "body": {
+        "code": "public_mail_domain",
+        "detail": {
+          "field": "target.value"
+        },
+        "message": "a domain rule cannot cover a public mail domain"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "domain",
+          "value": "yahoo.com"
+        }
+      }
     }
   },
   "rules_add": {
@@ -216,6 +454,47 @@
         "rule_id": "plxr_fixture"
       },
       "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "Bob <BOB@aab.com>"
+        }
+      }
+    }
+  },
+  "rules_add_deny": {
+    "reply": {
+      "body": {
+        "outcome": "added",
+        "rule_id": "plxr_fixture_deny"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "deny",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "denied@aab.com"
+        }
+      }
     }
   },
   "rules_add_unchanged": {
@@ -233,6 +512,22 @@
         "rule_id": "plxr_fixture"
       },
       "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "Bob <BOB@aab.com>"
+        }
+      }
     }
   },
   "store_failure": {
@@ -244,6 +539,34 @@
       "message": "the operator app operation could not access the store"
     },
     "type": "Error"
+  },
+  "target_kind_not_declared": {
+    "reply": {
+      "body": {
+        "code": "target_kind_not_declared",
+        "detail": {
+          "field": "target.kind"
+        },
+        "message": "the action does not declare this target kind"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "web.host",
+          "scope": "exact",
+          "value": "aab.com"
+        }
+      }
+    }
   },
   "unknown_action": {
     "body": {

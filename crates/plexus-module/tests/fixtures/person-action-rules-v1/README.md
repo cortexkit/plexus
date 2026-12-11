@@ -22,24 +22,48 @@ PLEXUS_REGENERATE_LOCAL_CARD_FIXTURE=1 cargo test --locked -p plexus-module --te
 
 `app-ops.json` captures the operator-app handlers through the Plexus provider
 frame loop and a test peer answering `operator.confirm`. Keys use underscores
-in place of dots in operation names. The successful cases are `rules_add`,
-`rules_add_unchanged`, `policies_list`, `policies_set` (narrowing without a
-check), `policies_set_allow` (widening with a check), and `audit_list`.
+in place of dots in operation names. The successful cases pair a request with
+its actual reply. `rules_add` and `rules_add_unchanged` show allow checks;
+`rules_add_deny` narrows access without a check. `policies_set` narrows without
+a check and `policies_set_allow` widens with a check.
 
 - `not_admitted` shows the admission refusal.
 - `check_declined` and `check_unavailable` show the two results for a rule
   check; `policies_set_check_declined` and `policies_set_check_unavailable`
   show the same results for a policy check. A declined check uses a `Response`
   frame with `outcome: "declined"`; an unavailable check uses an `Error` frame.
-- `invalid_kind`, `invalid_scope`, and `invalid_value` show input refusals.
+- `invalid_kind` and `invalid_scope` show `invalid_request` for unknown kind
+  or scope tokens. `invalid_value`, `public_mail_domain`, and
+  `target_kind_not_declared` show the distinct target refusals and field paths.
 - `unknown_connection`, `unknown_action`, and `foreign_connection` show lookup
   refusals. The foreign connection is reported as unknown, not as somebody
   else's connection.
 - `check_summary_too_long` and `store_failure` show two other error paths.
 
-The captures normalize generated rule IDs to `plxr_fixture` and the audit
-entry's timestamp to a fixed millisecond value. All other fields come from the
-handlers unchanged.
+`policies_list` rows include the action's own `setting` (formerly `effect`,
+null when unset), the catalog `default`, and the `in_force` effect (formerly
+`baseline`). The effect in force comes from the first non-expired setting for
+the action or `*`, falling back to the catalog default. The `*` row itself has
+no `default` or `in_force` effect. Each row includes the catalog `action_label`
+(falling back to the action name), optional reviewed `words` (`to` and `does`),
+and the sorted, distinct `targets` kinds declared for the action.
+
+`rules` contains the connection's live rules, sorted by action, target (kind,
+scope, value), then ID. Each rule has an `id`, `action`, `action_label`,
+`effect` (`allow` or `deny`), Permissions `scope_label`, and optional reviewed
+`words` and `card_ref`. A target rule also carries its `target` (`kind`, `scope`,
+`value`). The holder is `agent` with `agent_id`, `any_local`, `module`, or
+`paired` with a display `label` but no pairing identifiers. `rules_omitted`
+counts rules that do not fit in the reply and is absent when all rules fit.
+Revoke a rule with `permissions.revoke` and its `id`.
+
+`audit_list` entries retain their display text and add `verdict_code` (`allowed`,
+`held`, `refused`), `reason_code`, and `outcome_code` (null when not recorded).
+The holder is `agent` with `agent_id`, `module`, or `paired` without identifiers.
+The existing `action_label` is joined by optional reviewed `words`.
+
+The captures normalize generated rule IDs and the audit entry's timestamp.
+All other fields come from the handlers unchanged.
 
 Regenerate on Linux with:
 
@@ -57,6 +81,7 @@ as `subject_label` and the scope label (`scope.label`) as `scope_label`.
 `scope` is the `target_rule` or `action_rule` token, not a nested object. There
 is no `origin` field; a rule made by a card includes `card_ref` and wording that
 names the answer date.
+An allow rule omits `effect`, as a grant does; a deny rule carries `effect: "deny"`.
 
 Regenerate on Linux with:
 
@@ -66,6 +91,5 @@ PLEXUS_REGENERATE_PERMISSIONS_RULE_FIXTURE=1 cargo test --locked -p plexus-modul
 
 ## Changes to earlier samples
 
-No fixture folder outside this corpus changed. The new local card sample above
-shows the labels `Allow once` and `Don't allow`. The paired cards' existing
-four choices and the `federated_rows` samples are unchanged.
+The local card sample shows the labels `Allow once` and `Don't allow`. The
+paired cards' existing four choices and the `federated_rows` samples are unchanged.

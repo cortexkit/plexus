@@ -103,7 +103,7 @@ pub(super) async fn handle_frame(
                 connections_app::reply(writer, &frame, Err(app_ops::unadmitted())).await?;
                 return Ok(true);
             }
-            if app_method.is_some() && !binding.connections_app {
+            if app_method.is_some_and(|method| !connections_app::admitted(method, &binding)) {
                 connections_app::reply(writer, &frame, Err(connections_app::unadmitted())).await?;
                 return Ok(true);
             }

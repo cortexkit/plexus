@@ -13,6 +13,12 @@ pub enum TargetScope {
     Domain,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleValueError {
+    InvalidValue,
+    PublicMailDomain,
+}
+
 impl TargetKind {
     /// Normalize an invocation argument to the value used for matching.
     pub fn normalize(self, value: &str) -> Option<String> {
@@ -25,7 +31,7 @@ impl TargetKind {
     /// Derive the wider scope, if offered, for a normalized invocation target.
     pub fn domain_scope(self, normalized: &str) -> Option<&str> {
         match self {
-            Self::Email => email_domain_scope(email_domain(normalized)?),
+            Self::Email => email_domain_scope(email_domain(normalized)?).ok(),
             Self::WebHost => registered_domain(normalized),
         }
     }
@@ -33,17 +39,30 @@ impl TargetKind {
     /// Normalize and validate a proposed rule. An exact web rule takes a bare
     /// host, not a URL; a web domain rule must already name the registered domain.
     pub fn normalize_rule_value(self, scope: TargetScope, value: &str) -> Option<String> {
+        self.validate_rule_value(scope, value).ok()
+    }
+
+    /// Normalize a proposed rule, distinguishing public mail domains from invalid values.
+    pub fn validate_rule_value(
+        self,
+        scope: TargetScope,
+        value: &str,
+    ) -> Result<String, RuleValueError> {
+        use RuleValueError::InvalidValue;
         match (self, scope) {
-            (Self::Email, TargetScope::Exact) => normalize_email(value),
+            (Self::Email, TargetScope::Exact) => normalize_email(value).ok_or(InvalidValue),
             (Self::Email, TargetScope::Domain) => {
-                let domain = idna::domain_to_ascii_strict(value.trim()).ok()?;
+                let domain =
+                    idna::domain_to_ascii_strict(value.trim()).map_err(|_| InvalidValue)?;
                 email_domain_scope(&domain)?;
-                Some(domain)
+                Ok(domain)
             }
-            (Self::WebHost, TargetScope::Exact) => normalize_bare_host(value),
+            (Self::WebHost, TargetScope::Exact) => normalize_bare_host(value).ok_or(InvalidValue),
             (Self::WebHost, TargetScope::Domain) => {
-                let host = normalize_bare_host(value)?;
-                (registered_domain(&host)? == host).then_some(host)
+                let host = normalize_bare_host(value).ok_or(InvalidValue)?;
+                (registered_domain(&host) == Some(host.as_str()))
+                    .then_some(host)
+                    .ok_or(InvalidValue)
             }
         }
     }
@@ -136,9 +155,12 @@ fn email_domain(value: &str) -> Option<&str> {
     value.rsplit_once('@').map(|(_, domain)| domain)
 }
 
-fn email_domain_scope(domain: &str) -> Option<&str> {
-    let registered = registered_domain(domain)?;
-    (!public_mail_domains().any(|entry| entry == domain || entry == registered)).then_some(domain)
+fn email_domain_scope(domain: &str) -> Result<&str, RuleValueError> {
+    let registered = registered_domain(domain).ok_or(RuleValueError::InvalidValue)?;
+    if public_mail_domains().any(|entry| entry == domain || entry == registered) {
+        return Err(RuleValueError::PublicMailDomain);
+    }
+    Ok(domain)
 }
 
 fn public_mail_domains() -> impl Iterator<Item = &'static str> {

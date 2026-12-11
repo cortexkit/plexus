@@ -56,16 +56,50 @@ async fn app_operation_samples() {
         refused(&reply, code);
         samples.insert(name.into(), sample_frame(&reply));
     }
-    for (name, kind, scope, value) in [
-        ("invalid_kind", "unknown", "exact", "bob@aab.com"),
-        ("invalid_scope", "email", "unknown", "bob@aab.com"),
-        ("invalid_value", "email", "exact", "invalid"),
+    for (name, kind, scope, value, code) in [
+        (
+            "invalid_kind",
+            "unknown",
+            "exact",
+            "bob@aab.com",
+            "invalid_request",
+        ),
+        (
+            "invalid_scope",
+            "email",
+            "unknown",
+            "bob@aab.com",
+            "invalid_request",
+        ),
+        (
+            "invalid_value",
+            "email",
+            "exact",
+            "invalid",
+            "invalid_target_value",
+        ),
+        (
+            "public_mail_domain",
+            "email",
+            "domain",
+            "yahoo.com",
+            "public_mail_domain",
+        ),
+        (
+            "target_kind_not_declared",
+            "web.host",
+            "exact",
+            "aab.com",
+            "target_kind_not_declared",
+        ),
     ] {
-        let reply = rig
-            .call(ADD, add_params(SEND, kind, scope, value, "allow"))
-            .await;
-        refused(&reply, "invalid_request");
-        samples.insert(name.into(), sample_frame(&reply));
+        let params = add_params(SEND, kind, scope, value, "allow");
+        let reply = rig.call(ADD, params.clone()).await;
+        refused(&reply, code);
+        samples.insert(
+            name.into(),
+            json!({"request":{"method":ADD,"params":params},"reply":sample_frame(&reply)}),
+        );
     }
     let long = format!(
         "{}@{}.{}.{}.com",
@@ -95,15 +129,39 @@ async fn app_operation_samples() {
             assert!(id.starts_with("plxr_"));
             captured["body"]["rule_id"] = json!("plxr_fixture");
         }
-        samples.insert(name.into(), json!({"check":prompt,"reply":captured}));
+        samples.insert(
+            name.into(),
+            json!({"request":{"method":ADD,"params":valid},"check":prompt,"reply":captured}),
+        );
     }
+    let params = add_params(SEND, "email", "exact", "denied@aab.com", "deny");
+    let mut deny = sample_frame(&rig.call(ADD, params.clone()).await);
+    assert_eq!(deny["body"]["outcome"], "added");
+    assert!(deny["body"]["rule_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("plxr_"));
+    deny["body"]["rule_id"] = json!("plxr_fixture_deny");
+    samples.insert(
+        "rules_add_deny".into(),
+        json!({"request":{"method":ADD,"params":params},"reply":deny}),
+    );
+    let params = policy("*", "block");
     samples.insert(
         "policies_set".into(),
-        sample_frame(&rig.call(SET, policy("*", "block")).await),
+        json!({"request":{"method":SET,"params":params},"reply":sample_frame(&rig.call(SET, params.clone()).await)}),
     );
+    let params = json!({"connection_id":SHARED});
+    let mut list = sample_frame(&rig.call(LIST, params.clone()).await);
+    let rules = list["body"]["rules"].as_array_mut().unwrap();
+    assert_eq!(rules.len(), 2);
+    for (rule, stable) in rules.iter_mut().zip(["plxr_fixture", "plxr_fixture_deny"]) {
+        assert!(rule["id"].as_str().unwrap().starts_with("plxr_"));
+        rule["id"] = json!(stable);
+    }
     samples.insert(
         "policies_list".into(),
-        sample_frame(&rig.call(LIST, json!({"connection_id":SHARED})).await),
+        json!({"request":{"method":LIST,"params":params},"reply":list}),
     );
     decision(
         rig.state.store(),
@@ -112,10 +170,13 @@ async fn app_operation_samples() {
         "agent-a",
         "bob@aab.com",
     );
-    let mut audit = sample_frame(&rig.call(AUDIT, json!({"connection_id":SHARED})).await);
+    let mut audit = sample_frame(&rig.call(AUDIT, params.clone()).await);
     assert!(audit["body"]["entries"][0]["ts"].is_number());
     audit["body"]["entries"][0]["ts"] = json!(NOW_MS);
-    samples.insert("audit_list".into(), audit);
+    samples.insert(
+        "audit_list".into(),
+        json!({"request":{"method":AUDIT,"params":params},"reply":audit}),
+    );
     for (name, answer) in [
         (
             "policies_set_check_declined",
@@ -127,7 +188,8 @@ async fn app_operation_samples() {
         ),
         ("policies_set_allow", None),
     ] {
-        let (id, check, prompt) = begin_check(&mut rig, SET, policy(SEND, "allow")).await;
+        let params = policy(SEND, "allow");
+        let (id, check, prompt) = begin_check(&mut rig, SET, params.clone()).await;
         let reply = answer_check(&mut rig, id, &check, answer).await;
         match answer {
             Some(subc_protocol::error_codes::OPERATOR_DECLINED) => {
@@ -138,7 +200,7 @@ async fn app_operation_samples() {
         }
         samples.insert(
             name.into(),
-            json!({"check":prompt,"reply":sample_frame(&reply)}),
+            json!({"request":{"method":SET,"params":params},"check":prompt,"reply":sample_frame(&reply)}),
         );
     }
     check_sample(Value::Object(samples));

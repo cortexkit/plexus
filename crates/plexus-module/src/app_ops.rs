@@ -3,21 +3,23 @@
 use super::*;
 use plexus_core::governance::catalog_policy_effect;
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
-use plexus_core::manifest::{AppManifest, TargetKind};
+use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
+use plexus_core::permissions::{self as core_permissions, RuleDateZone, RuleRow};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
 use plexus_core::storage::{
     AuditActor, AuditRecord, CatalogAction, ConnectionRecord, PolicySummary,
 };
-use plexus_core::targets::TargetScope;
+use plexus_core::targets::{RuleValueError, TargetScope};
 use plexus_core::text::bounded_label;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Paired apps act for the same operator as the local app. Their transport
 // principal identifies the actor, not a second owner of the operator's data.
 const OPERATOR_OWNER: &str = "direct";
+const POLICY_LIST_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) enum Method {
@@ -268,36 +270,21 @@ impl Request {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
                 let rule = params.rule(&manifest)?;
-                let phrase = action_phrase(&manifest, &rule.action, &rule.action);
-                let holder = match &rule.holder {
-                    RuleHolder::Agent(id) => format!("Alfonso {id}"),
-                    _ => "any Alfonso".to_owned(),
-                };
-                let effect = match rule.effect {
-                    RuleEffect::Allow => "Allow",
-                    RuleEffect::Deny => "Deny",
-                };
-                let destination = match &rule.target {
-                    RuleTarget::Action => String::new(),
-                    RuleTarget::Target { kind, scope, value } => {
-                        format!(" — {}", kind.format_rule_value(*scope, value))
-                    }
-                };
-                let summary = format!(
-                    "{effect} {holder}: {phrase} ({}) on connection “{}”{destination}",
-                    rule.action, params.connection_id
-                );
+                let summary = (rule.effect == RuleEffect::Allow)
+                    .then(|| add_rule_summary(&manifest, &params.connection_id, &rule));
                 Ok((params.connection_id, rule, summary, manifest))
             })
             .await?;
-        if !self.confirm(Method::AddRule, &summary).await? {
-            return Ok(json!({"outcome":"declined"}));
+        if let Some(summary) = summary {
+            if !self.confirm(Method::AddRule, &summary).await? {
+                return Ok(json!({"outcome":"declined"}));
+            }
         }
         self.write(state.store(), Method::AddRule, move |store, actor| {
             let connection = operator_connection(store, &connection)?;
             if reviewed_manifest(store, &connection)? != manifest {
                 return Err(check_unavailable(
-                    "the connection's reviewed actions changed while awaiting confirmation",
+                    "the connection's reviewed actions changed before the rule could be saved",
                 ));
             }
             let (outcome, id) = match store
@@ -324,38 +311,82 @@ impl Request {
         state: &ModuleState,
         params: ListPolicies,
     ) -> Result<Value, ErrorBody> {
-        self.store_work(state.store(), move |store| {
-            let connection = operator_connection(store, &params.connection_id)?;
-            let manifest = reviewed_manifest(store, &connection)?;
-            let owner = &connection.principal;
-            let connection = &connection.connection_id;
-            let actions = store
-                .list_catalog_actions_all(owner, connection)
+        let now = state.runtime.web_search.now_ms();
+        let (manifest, actions, stored, mut rules) = self
+            .store_work(state.store(), move |store| {
+                let connection = operator_connection(store, &params.connection_id)?;
+                let manifest = reviewed_manifest(store, &connection)?;
+                let owner = &connection.principal;
+                let connection = &connection.connection_id;
+                let actions = store
+                    .list_catalog_actions_all(owner, connection)
+                    .map_err(|error| store_failure(&error))?;
+                let stored: BTreeMap<_, _> = store
+                    .list_policies(owner, Some(connection))
+                    .map_err(|error| store_failure(&error))?
+                    .into_iter()
+                    .map(|row| (row.action_selector.clone(), row))
+                    .collect();
+                let rules = core_permissions::list_connection_rules(
+                    store,
+                    connection,
+                    now,
+                    RuleDateZone::Local,
+                )
                 .map_err(|error| store_failure(&error))?;
-            let stored: BTreeMap<_, _> = store
-                .list_policies(owner, Some(connection))
-                .map_err(|error| store_failure(&error))?
-                .into_iter()
-                .map(|row| (row.action_selector.clone(), row))
-                .collect();
-            let any = stored.get("*");
-            let mut rows: Vec<_> = actions
-                .iter()
-                .map(|action| policy_row(&manifest, action, stored.get(&action.name), any))
-                .collect();
-            if let Some(any) = any {
-                rows.push(PolicyRow {
-                    action: "*",
-                    effect: Some(&any.effect),
-                    default: None,
-                    baseline: None,
-                    label: "the setting for actions without their own".into(),
-                });
-            }
-            serde_json::to_value(PolicyList { policies: rows })
-                .map_err(|error| store_failure(&error))
-        })
-        .await
+                Ok((manifest, actions, stored, rules))
+            })
+            .await?;
+        let any = stored.get("*");
+        let mut policies: Vec<_> = actions
+            .iter()
+            .map(|action| policy_row(&manifest, action, stored.get(&action.name), any))
+            .collect();
+        if let Some(any) = any {
+            policies.push(PolicyRow {
+                action: "*",
+                action_label: "*",
+                words: None,
+                targets: BTreeSet::new(),
+                setting: Some(&any.effect),
+                default: None,
+                in_force: None,
+                label: "the setting for actions without their own".into(),
+            });
+        }
+        rules.sort_unstable_by(|a, b| rule_sort_key(a).cmp(&rule_sort_key(b)));
+        let agents: Vec<_> = rules
+            .iter()
+            .filter_map(RuleRow::agent_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let pairings: BTreeSet<_> = rules
+            .iter()
+            .filter_map(RuleRow::pairing_key)
+            .map(|(fingerprint, pairing)| (fingerprint.to_owned(), pairing.to_owned()))
+            .collect();
+        let fleet = catalog_consumer::EntorhinalFleet(
+            state.runtime.catalog_consumer_connection_file.as_deref(),
+        );
+        let (agents, pairings) = tokio::join!(
+            catalog_consumer::card_fleet_labels(&fleet, &agents),
+            self.pairing_names(pairings.into_iter()),
+        );
+        let rule_rows = rules.iter().map(|row| {
+            let agent = row.agent_id().and_then(|id| agents.get(id));
+            let peer = row.pairing_key().and_then(|(fingerprint, pairing)| {
+                pairings.get(&(fingerprint.into(), pairing.into()))
+            });
+            policy_rule_row(
+                row,
+                &manifest,
+                &actions,
+                agent.map(String::as_str),
+                peer.map(String::as_str),
+            )
+        });
+        bounded_policy_list(&policies, rule_rows)
     }
 
     async fn set_policy(&self, state: &ModuleState, params: SetPolicy) -> Result<Value, ErrorBody> {
@@ -537,9 +568,19 @@ impl AddRule {
             Some(Target { kind, scope, value }) => RuleTarget::Target {
                 kind: *kind,
                 scope: *scope,
-                value: kind
-                    .normalize_rule_value(*scope, value)
-                    .ok_or_else(|| invalid("that target value cannot be used with this scope"))?,
+                value: kind.validate_rule_value(*scope, value).map_err(|error| {
+                    match error {
+                        RuleValueError::InvalidValue => ErrorBody::new(
+                            "invalid_target_value",
+                            "that target value cannot be used with this scope",
+                        ),
+                        RuleValueError::PublicMailDomain => ErrorBody::new(
+                            "public_mail_domain",
+                            "a domain rule cannot cover a public mail domain",
+                        ),
+                    }
+                    .with_detail(json!({"field":"target.value"}))
+                })?,
             },
         };
         let holder = match &self.holder {
@@ -584,10 +625,32 @@ fn validate_rule_action(
             .flat_map(|baseline| baseline.targets.iter().flatten())
             .any(|target| target.kind == kind)
         {
-            return Err(invalid("the action does not declare this target kind"));
+            return Err(ErrorBody::new(
+                "target_kind_not_declared",
+                "the action does not declare this target kind",
+            )
+            .with_detail(json!({"field":"target.kind"})));
         }
     }
     Ok(())
+}
+
+fn add_rule_summary(manifest: &AppManifest, connection: &str, rule: &NewTargetRule) -> String {
+    let phrase = action_phrase(manifest, &rule.action, &rule.action);
+    let holder = match &rule.holder {
+        RuleHolder::Agent(id) => format!("Alfonso {id}"),
+        _ => "any Alfonso".to_owned(),
+    };
+    let destination = match &rule.target {
+        RuleTarget::Action => String::new(),
+        RuleTarget::Target { kind, scope, value } => {
+            format!(" — {}", kind.format_rule_value(*scope, value))
+        }
+    };
+    format!(
+        "Allow {holder}: {phrase} ({}) on connection “{connection}”{destination}",
+        rule.action
+    )
 }
 
 fn route_kind(principal: &Principal, phone: bool) -> &'static str {
@@ -652,21 +715,24 @@ impl PolicyEffect {
 }
 
 #[derive(Serialize)]
-struct PolicyList<'a> {
-    policies: Vec<PolicyRow<'a>>,
-}
-
-#[derive(Serialize)]
 struct PolicyRow<'a> {
     action: &'a str,
-    effect: Option<&'a str>,
+    action_label: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words: Option<&'a ActionWords>,
+    targets: BTreeSet<TargetKind>,
+    /// The stored setting for this selector, or none if it has no setting.
+    setting: Option<&'a str>,
+    /// The catalog default based on the action's risk; absent for the `*` selector.
     default: Option<&'static str>,
-    baseline: Option<&'static str>,
+    /// The effect that applies now: active action setting, active `*` setting, then catalog default.
+    /// The `*` selector itself has no effective action policy.
+    in_force: Option<&'static str>,
     label: String,
 }
 
 fn policy_row<'a>(
-    manifest: &AppManifest,
+    manifest: &'a AppManifest,
     action: &'a CatalogAction,
     exact: Option<&'a PolicySummary>,
     wildcard: Option<&PolicySummary>,
@@ -674,21 +740,147 @@ fn policy_row<'a>(
     let effective = exact
         .filter(|row| row.state != "expired")
         .or_else(|| wildcard.filter(|row| row.state != "expired"));
-    let baseline = catalog_policy_effect(action, effective.map(|row| row.effect.as_str()), None);
-    let action_label = action.title.as_deref().unwrap_or(&action.name);
+    let in_force = catalog_policy_effect(action, effective.map(|row| row.effect.as_str()), None);
+    let action_label = action_title(action);
+    let baseline = manifest
+        .actions_baseline
+        .iter()
+        .find(|row| row.name == action.name);
     let phrase = action_phrase(manifest, &action.name, action_label);
-    let label = match baseline {
+    let label = match in_force {
         "ask_first" => format!("Ask first before letting an Alfonso {phrase}"),
         "block" => format!("The connection setting blocks calls to {phrase}"),
         _ => format!("The connection setting allows calls to {phrase}"),
     };
     PolicyRow {
         action: &action.name,
-        effect: exact.map(|row| row.effect.as_str()),
+        action_label,
+        words: baseline.and_then(|row| row.words.as_ref()),
+        targets: baseline
+            .into_iter()
+            .flat_map(|row| row.targets.iter().flatten())
+            .map(|target| target.kind)
+            .collect(),
+        setting: exact.map(|row| row.effect.as_str()),
         default: Some(catalog_policy_effect(action, None, None)),
-        baseline: Some(baseline),
+        in_force: Some(in_force),
         label: bounded_label(&label, 200).unwrap_or(label),
     }
+}
+
+fn action_title(action: &CatalogAction) -> &str {
+    action
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or(&action.name)
+}
+
+fn rule_sort_key(row: &RuleRow) -> (&str, Option<(TargetKind, u8, &str)>, &str) {
+    let rule = row.rule();
+    let target = match &rule.rule.target {
+        RuleTarget::Action => None,
+        RuleTarget::Target { kind, scope, value } => {
+            let scope_order = match scope {
+                TargetScope::Domain => 0,
+                TargetScope::Exact => 1,
+            };
+            Some((*kind, scope_order, value.as_str()))
+        }
+    };
+    (&rule.rule.action, target, &rule.rule_id)
+}
+
+fn policy_rule_row(
+    row: &RuleRow,
+    manifest: &AppManifest,
+    actions: &[CatalogAction],
+    fleet_label: Option<&str>,
+    peer_name: Option<&str>,
+) -> Value {
+    let label = row.holder_label(fleet_label, peer_name);
+    let scope_label = row.scope_label(&label);
+    let rule = row.rule();
+    let detail = &rule.rule;
+    let holder = match &detail.holder {
+        RuleHolder::Agent(agent_id) => json!({"kind":"agent","agent_id":agent_id}),
+        RuleHolder::AnyLocal => json!({"kind":"any_local"}),
+        RuleHolder::Module => json!({"kind":"module"}),
+        RuleHolder::Paired { .. } => json!({"kind":"paired","label":label}),
+    };
+    let action_label = actions
+        .iter()
+        .find(|action| action.name == detail.action)
+        .map_or(detail.action.as_str(), action_title);
+    let mut value = json!({
+        "id":rule.rule_id, "holder":holder, "action":detail.action, "action_label":action_label,
+        "effect":if detail.effect == RuleEffect::Allow { "allow" } else { "deny" },
+        "scope_label":scope_label,
+    });
+    if let Some(words) = manifest
+        .actions_baseline
+        .iter()
+        .find(|row| row.name == detail.action)
+        .and_then(|row| row.words.as_ref())
+    {
+        value["words"] = json!(words);
+    }
+    if let RuleTarget::Target {
+        kind,
+        scope,
+        value: target,
+    } = &detail.target
+    {
+        value["target"] = json!({"kind":kind,"scope":scope,"value":target});
+    }
+    if let RuleOrigin::Card(card_ref) = &detail.made_by {
+        value["card_ref"] = json!(card_ref);
+    }
+    value
+}
+
+fn bounded_policy_list(
+    policies: &[PolicyRow<'_>],
+    rules: impl ExactSizeIterator<Item = Value>,
+) -> Result<Value, ErrorBody> {
+    let mut remaining = rules.len();
+    let mut body = json!({"policies":policies,"rules":[]});
+    // Reserve room for the omission count before filling the rules array. The
+    // count can only shrink, and policy rows aren't silently dropped.
+    if remaining != 0 {
+        body["rules_omitted"] = json!(remaining);
+    }
+    let mut bytes = serde_json::to_vec(&body)
+        .map_err(|error| store_failure(&error))?
+        .len();
+    if bytes >= POLICY_LIST_BYTES {
+        return Err(ErrorBody::new(
+            "resource_exhausted",
+            "the connection's policies exceed the reply size limit",
+        ));
+    }
+    let included = body["rules"].as_array_mut().expect("rules array");
+    for row in rules {
+        let size = serde_json::to_vec(&row)
+            .map_err(|error| store_failure(&error))?
+            .len()
+            + usize::from(!included.is_empty());
+        if bytes + size >= POLICY_LIST_BYTES {
+            break;
+        }
+        bytes += size;
+        included.push(row);
+        remaining -= 1;
+    }
+    if remaining == 0 {
+        body.as_object_mut()
+            .expect("policies reply")
+            .remove("rules_omitted");
+    } else {
+        body["rules_omitted"] = json!(remaining);
+    }
+    Ok(body)
 }
 
 fn action_phrase(manifest: &AppManifest, action: &str, label: &str) -> String {

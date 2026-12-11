@@ -4,7 +4,6 @@
       {
         "agent_id": "agent-a",
         "card_ref": "card-42",
-        "effect": "allow",
         "granted_at_ms": 1765324800000,
         "holder": {
           "agent_id": "agent-a",
@@ -19,7 +18,6 @@
       },
       {
         "agent_id": "agent-a",
-        "effect": "allow",
         "granted_at_ms": 1765324800000,
         "holder": {
           "agent_id": "agent-a",
@@ -34,7 +32,6 @@
       },
       {
         "agent_id": "agent-a",
-        "effect": "allow",
         "granted_at_ms": 1765324800000,
         "holder": {
           "agent_id": "agent-a",
@@ -61,7 +58,6 @@
         "subject_label": "“Test Mail”: send mail to"
       },
       {
-        "effect": "allow",
         "granted_at_ms": 1765324800000,
         "holder": {
           "kind": "any",

@@ -15,6 +15,10 @@ pub(super) fn is_method(method: &str) -> bool {
     matches!(method, OVERVIEW | WATCH | LIMIT)
 }
 
+pub(super) fn admitted(method: &str, binding: &RouteBinding) -> bool {
+    binding.connections_app || (method == OVERVIEW && binding.phone_route)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {

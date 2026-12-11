@@ -305,6 +305,7 @@ impl PlexusStore {
     pub(crate) fn list_target_rules_for_display(
         &self,
         owner: &str,
+        connection: Option<&str>,
         now: i64,
         zone: &str,
     ) -> Result<Vec<(TargetRule, RuleDisplayDate)>, StoreError> {
@@ -313,8 +314,9 @@ impl PlexusStore {
                 "SELECT {RULE_COLUMNS},
                     CASE WHEN substr(made_by,1,5)='card:' THEN date(created_at_ms / 1000.0,'unixepoch',?3) END,
                     strftime('%Y',?2 / 1000.0,'unixepoch',?3)
-                 FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL ORDER BY rule_id"
-            ))?.query_map((owner, now, zone), |row| {
+                  FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL
+                    AND (?4 IS NULL OR connection_id=?4) ORDER BY rule_id"
+             ))?.query_map((owner, now, zone, connection), |row| {
                 Ok((read_rule(row)?, RuleDisplayDate { date: row.get(11)?, current_year: row.get(12)? }))
             })?.collect()
         })

@@ -1,6 +1,7 @@
 //! Principal-scoped, bounded view of governed connector decisions.
 
 use super::{PlexusStore, CATALOG_PRINCIPAL};
+use crate::manifest::ActionWords;
 use crate::text::{bounded_label, prefix_within_chars};
 use cortexkit_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -55,10 +56,15 @@ pub struct InvokeAuditPage {
 pub struct InvokeAuditEntry {
     pub journal_id: i64,
     pub ts: i64,
+    pub holder: AuditHolder,
     pub holder_name: String,
     pub connection_label: String,
     pub action_label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<ActionWords>,
+    pub verdict_code: &'static str,
     pub verdict: &'static str,
+    pub reason_code: String,
     pub reason: String,
     pub targets: Vec<AuditTarget>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -66,7 +72,16 @@ pub struct InvokeAuditEntry {
     pub rule_id: Option<String>,
     pub card_ref: Option<String>,
     pub request_id: Option<String>,
+    pub outcome_code: Option<String>,
     pub outcome: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AuditHolder {
+    Agent { agent_id: String },
+    Module,
+    Paired,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -121,7 +136,7 @@ impl PlexusStore {
                                 WHEN d.held_request_id IS NOT NULL THEN held.claimed_request_id
                                 WHEN d.decision='allow' AND d.card_ref IS NULL THEN d.request_id END
                             ORDER BY sent.journal_id LIMIT 1
-                        ))
+                         )), m.manifest_json
                  FROM audit_journal d
                  LEFT JOIN action_requests held ON held.principal=d.principal AND held.request_id=d.held_request_id
                  LEFT JOIN federated_card_records card ON card.owner_principal=d.principal AND card.id=d.held_request_id
@@ -162,42 +177,82 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditCandidat
     } else {
         agent.map_or(Holder::Module, Holder::Agent)
     };
+    let public_holder = match &holder {
+        Holder::Agent(id) => AuditHolder::Agent {
+            agent_id: cut(id, LABEL_CHARS),
+        },
+        Holder::Module => AuditHolder::Module,
+        Holder::Paired(_) => AuditHolder::Paired,
+    };
     let connection: Option<String> = row.get(5)?;
     let app: Option<String> = row.get(6)?;
     let manifest_name: Option<String> = row.get(7)?;
     let action: Option<String> = row.get(8)?;
     let title: Option<String> = row.get(9)?;
+    let manifest: Option<String> = row.get(17)?;
+    let words = action_words(manifest.as_deref(), action.as_deref());
     let decision: String = row.get(10)?;
     let code: String = row.get(11)?;
     let summary: Option<String> = row.get(12)?;
     let request_id: Option<String> = row.get(15)?;
+    let outcome_code = bound_id(row.get(16)?);
+    let (verdict_code, verdict) = match (decision.as_str(), request_id.is_some(), code.as_str()) {
+        ("allow", _, _) => ("allowed", "Allowed"),
+        (_, true, "action_request_created" | "access_pending") => ("held", "Held for approval"),
+        _ => ("refused", "Refused"),
+    };
     let (targets, targets_omitted) = read_targets(summary.as_deref().unwrap_or_default());
     Ok(AuditCandidate {
         holder,
         entry: InvokeAuditEntry {
             journal_id: row.get(0)?,
             ts: row.get(1)?,
+            holder: public_holder,
             holder_name: String::new(),
             connection_label: bounded(manifest_name.as_deref()).unwrap_or_else(|| {
                 label(app.as_deref(), connection.as_deref(), "Unknown connection")
             }),
             action_label: label(title.as_deref(), action.as_deref(), "Unknown action"),
-            verdict: match (decision.as_str(), request_id.is_some(), code.as_str()) {
-                ("allow", _, _) => "Allowed",
-                (_, true, "action_request_created" | "access_pending") => "Held for approval",
-                _ => "Refused",
-            },
+            words,
+            verdict_code,
+            verdict,
+            reason_code: cut(&code, LABEL_CHARS),
             reason: reason(&code),
             targets,
             targets_omitted,
             rule_id: bound_id(row.get(13)?),
             card_ref: bound_id(row.get(14)?),
             request_id: bound_id(request_id),
-            outcome: row
-                .get::<_, Option<String>>(16)?
-                .map(|s| cut(&s, LABEL_CHARS))
+            outcome: outcome_code
+                .clone()
                 .unwrap_or_else(|| "no outcome recorded".into()),
+            outcome_code,
         },
+    })
+}
+
+fn action_words(manifest: Option<&str>, action: Option<&str>) -> Option<ActionWords> {
+    #[derive(Deserialize)]
+    struct Action {
+        name: String,
+        words: Option<ActionWords>,
+    }
+
+    #[derive(Deserialize)]
+    struct Manifest {
+        actions_baseline: Vec<Action>,
+    }
+
+    let action = action?;
+    let words = serde_json::from_str::<Manifest>(manifest?)
+        .ok()?
+        .actions_baseline
+        .into_iter()
+        .find(|row| row.name == action)?
+        .words?;
+    Some(ActionWords {
+        to: bounded_label(&words.to, LABEL_CHARS)?,
+        does: bounded_label(&words.does, LABEL_CHARS)?,
     })
 }
 

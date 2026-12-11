@@ -32,7 +32,7 @@ async fn check_paired_route(bind: Value, actor: &str) {
         .iter()
         .find(|row| row["action"] == SEND)
         .unwrap();
-    assert_eq!(row["effect"], "ask_first");
+    assert_eq!(row["setting"], "ask_first");
     let audit = body(
         &rig.call(AUDIT, json!({"connection_id":SHARED,"agent_id":"agent-a"}))
             .await,
