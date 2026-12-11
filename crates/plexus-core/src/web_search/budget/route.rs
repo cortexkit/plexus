@@ -1,0 +1,347 @@
+use std::fmt;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use cortexkit_role_budget as contract;
+use serde_json::{json, Value};
+use subc_client_rs::{CallError, CallOptions, OutcomeUnknownCause, RouteHandle, SubcConsumer};
+use subc_protocol::{BindIdentity, RouteTarget};
+use tokio::{runtime::Handle, sync::Notify, task::JoinHandle, time};
+
+use crate::github_identity::SubcPrefrontalRoutePeer;
+use crate::web_search::routing::{catalog_owner, DiscoveryFailure};
+
+use super::TIMEOUT;
+
+const REFRESH_BOUND: Duration = Duration::from_secs(2);
+const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug)]
+pub(super) enum VerdictFailure {
+    OwnerAbsent,
+    OwnerAmbiguous,
+    CatalogUnavailable,
+    RouteNotReady,
+    RouteOpen(Option<String>),
+    Timeout,
+    Refusal { code: String, field: Option<String> },
+    Decode,
+    Transport,
+}
+
+impl fmt::Display for VerdictFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OwnerAbsent => f.write_str("owner absent from the daemon catalog"),
+            Self::OwnerAmbiguous => f.write_str("multiple owners in the daemon catalog"),
+            Self::CatalogUnavailable => f.write_str("daemon catalog unavailable"),
+            Self::RouteNotReady => f.write_str("budget route not ready"),
+            Self::RouteOpen(code) => {
+                f.write_str("route-open failure")?;
+                if let Some(code) = code {
+                    write!(f, " code={code:?}")?;
+                }
+                Ok(())
+            }
+            Self::Timeout => f.write_str("budget.verdict timeout"),
+            Self::Refusal { code, field } => {
+                write!(f, "budget.verdict refusal code={code:?}")?;
+                if let Some(field) = field {
+                    write!(f, " field={field:?}")?;
+                }
+                Ok(())
+            }
+            Self::Decode => f.write_str("budget.verdict reply decode failure"),
+            Self::Transport => f.write_str("budget.verdict transport failure"),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Owner {
+    module: String,
+    handle: RouteHandle,
+}
+
+struct CatalogRoute {
+    consumer: Arc<SubcConsumer>,
+    cache: Mutex<RouteCache>,
+    rewarm: Notify,
+}
+
+struct RouteCache {
+    ready: Result<Owner, VerdictFailure>,
+    retire: Option<RouteHandle>,
+}
+
+pub(super) struct WarmRoute {
+    catalog: Arc<CatalogRoute>,
+    runtime: Option<Handle>,
+    watcher: Option<JoinHandle<()>>,
+}
+
+impl WarmRoute {
+    pub(super) fn start(peer: &SubcPrefrontalRoutePeer) -> Self {
+        let (consumer, identity, runtime) = peer.budget_connection();
+        let catalog = Arc::new(CatalogRoute {
+            consumer: consumer.clone(),
+            cache: Mutex::new(RouteCache {
+                ready: Err(VerdictFailure::CatalogUnavailable),
+                retire: None,
+            }),
+            rewarm: Notify::new(),
+        });
+        let watcher = runtime.map(|runtime| {
+            let (ready, initial) = mpsc::sync_channel(1);
+            let task = runtime.spawn(catalog.clone().watch(identity.clone(), ready));
+            // Give a running owner a chance to warm before the service starts
+            // serving. A slow or absent daemon must not hold up module startup.
+            let _ = wait_for_reply(|| initial.recv_timeout(REFRESH_BOUND));
+            task
+        });
+        Self {
+            catalog,
+            runtime: runtime.cloned(),
+            watcher,
+        }
+    }
+
+    pub(super) fn verdict(
+        &self,
+        request: &contract::VerdictRequest,
+    ) -> Result<(String, Value), VerdictFailure> {
+        let owner = self.catalog.cache().ready.clone()?;
+        let runtime = self.runtime.as_ref().ok_or(VerdictFailure::Transport)?;
+        let handle = owner.handle;
+        let body = serde_json::to_vec(&json!({"method": contract::VERDICT, "params": request}))
+            .expect("a verdict request is a JSON object");
+        let catalog = self.catalog.clone();
+        let (send, receive) = mpsc::sync_channel(1);
+        runtime.spawn(async move {
+            let started = time::Instant::now();
+            // Let the client enforce the deadline so it can also send Cancel
+            // for a timed-out request on routes that support it.
+            let answer = catalog
+                .consumer
+                .request(
+                    &handle,
+                    body,
+                    CallOptions {
+                        timeout: TIMEOUT,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let result = match answer {
+                Ok(reply) => serde_json::from_slice(&reply).map_err(|_| VerdictFailure::Decode),
+                Err(error) => {
+                    Err(catalog.request_failure(handle, error, started.elapsed() >= TIMEOUT))
+                }
+            };
+            let _ = send.send(result);
+        });
+        let body = wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
+        Ok((owner.module, body))
+    }
+}
+
+impl Drop for WarmRoute {
+    fn drop(&mut self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.abort();
+        }
+    }
+}
+
+impl CatalogRoute {
+    fn cache(&self) -> std::sync::MutexGuard<'_, RouteCache> {
+        self.cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    async fn watch(self: Arc<Self>, identity: BindIdentity, ready: mpsc::SyncSender<()>) {
+        let mut ready = Some(ready);
+        loop {
+            let established = self.follow(&identity, &mut ready).await;
+            // The watch ends on disconnect. Its next subscription takes a new
+            // snapshot and opens a route on the reconnected transport.
+            self.cache().ready = Err(VerdictFailure::CatalogUnavailable);
+            signal_ready(&mut ready);
+            if !established {
+                time::sleep(RETRY_DELAY).await;
+            }
+        }
+    }
+
+    async fn follow(
+        &self,
+        identity: &BindIdentity,
+        ready: &mut Option<mpsc::SyncSender<()>>,
+    ) -> bool {
+        let Ok(Ok(mut feed)) = time::timeout(REFRESH_BOUND, self.consumer.catalog_watch()).await
+        else {
+            return false;
+        };
+        // A queued subscription is not established until the daemon sends
+        // the first generation. Read it before taking a snapshot so no change
+        // between the snapshot and the subscription can be missed.
+        if !matches!(
+            time::timeout(REFRESH_BOUND, feed.next()).await,
+            Ok(Ok(Some(_)))
+        ) {
+            return false;
+        }
+        let mut snapshot = None;
+        loop {
+            let retired = self.cache().retire.take();
+            if let Some(handle) = retired {
+                let _ = time::timeout(
+                    REFRESH_BOUND,
+                    self.consumer.close_handle(&handle, Default::default()),
+                )
+                .await;
+            }
+            if snapshot.is_none() {
+                snapshot = self.read_catalog().await;
+            }
+            let owner = match &snapshot {
+                Some((_, Ok(module))) => self.warm(identity, module).await,
+                Some((_, Err(failure))) => Err(failure.clone()),
+                None => Err(VerdictFailure::CatalogUnavailable),
+            };
+            let retry = matches!(
+                owner,
+                Err(VerdictFailure::CatalogUnavailable | VerdictFailure::RouteOpen(_))
+            );
+            {
+                let mut cache = self.cache();
+                // A verdict might time out while the watcher refreshes. Do not
+                // publish a handle before closing the route that timed out.
+                if cache.retire.is_none() {
+                    cache.ready = owner;
+                }
+            }
+            signal_ready(ready);
+            let retry_at = time::Instant::now() + RETRY_DELAY;
+            loop {
+                tokio::select! {
+                    biased;
+                    next = feed.next() => match next {
+                        Ok(Some(change)) if snapshot.as_ref().is_some_and(|(seen, _)| change.generation <= *seen) => continue,
+                        Ok(Some(_)) => {
+                            snapshot = None;
+                            break;
+                        }
+                        _ => return true,
+                    },
+                    () = self.rewarm.notified() => break,
+                    () = time::sleep_until(retry_at), if retry => break,
+                }
+            }
+        }
+    }
+
+    async fn read_catalog(&self) -> Option<(u64, Result<String, VerdictFailure>)> {
+        let list = time::timeout(REFRESH_BOUND, self.consumer.catalog_list())
+            .await
+            .ok()?
+            .ok()?;
+        let modules = serde_json::to_value(list.modules).expect("catalog modules are JSON objects");
+        let owner = catalog_owner(&modules, contract::CONTRACT).map_err(|failure| match failure {
+            DiscoveryFailure::None => VerdictFailure::OwnerAbsent,
+            DiscoveryFailure::Ambiguous => VerdictFailure::OwnerAmbiguous,
+        });
+        Some((list.generation, owner))
+    }
+
+    async fn warm(&self, identity: &BindIdentity, module: &str) -> Result<Owner, VerdictFailure> {
+        let target = RouteTarget::ManagementSurface {
+            module_id: module.to_owned(),
+        };
+        self.consumer
+            .open_route(
+                target,
+                identity.clone(),
+                CallOptions {
+                    timeout: REFRESH_BOUND,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map(|handle| Owner {
+                module: module.to_owned(),
+                handle,
+            })
+            .map_err(|error| {
+                VerdictFailure::RouteOpen(
+                    error
+                        .route_open_refusal()
+                        .map(|body| body.code.as_str())
+                        .or_else(|| error.code())
+                        .map(str::to_owned),
+                )
+            })
+    }
+
+    fn invalidate(&self, handle: RouteHandle, failure: VerdictFailure, retire: bool) {
+        let mut cache = self.cache();
+        if cache
+            .ready
+            .as_ref()
+            .is_ok_and(|owner| owner.handle == handle)
+        {
+            cache.ready = Err(failure);
+            cache.retire = retire.then_some(handle);
+            self.rewarm.notify_one();
+        }
+    }
+
+    fn request_failure(
+        &self,
+        handle: RouteHandle,
+        error: CallError,
+        deadline_elapsed: bool,
+    ) -> VerdictFailure {
+        match error {
+            CallError::Module(body) => VerdictFailure::Refusal {
+                code: body.code,
+                field: body
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.get("field")?.as_str())
+                    .map(str::to_owned),
+            },
+            error
+                if error.is_route_dead()
+                    || error.close_reason().is_some()
+                    || matches!(error, CallError::StaleRouteHandle(_)) =>
+            {
+                let failure = VerdictFailure::RouteOpen(error.code().map(str::to_owned));
+                self.invalidate(handle, failure.clone(), false);
+                failure
+            }
+            error if error.outcome_cause() == Some(OutcomeUnknownCause::Deadline) => {
+                self.invalidate(handle, VerdictFailure::RouteNotReady, true);
+                VerdictFailure::Timeout
+            }
+            _ if deadline_elapsed => VerdictFailure::Timeout,
+            _ => VerdictFailure::Transport,
+        }
+    }
+}
+
+fn signal_ready(ready: &mut Option<mpsc::SyncSender<()>>) {
+    if let Some(ready) = ready.take() {
+        let _ = ready.send(());
+    }
+}
+
+fn wait_for_reply<T>(wait: impl FnOnce() -> T) -> T {
+    match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(wait)
+        }
+        _ => wait(),
+    }
+}

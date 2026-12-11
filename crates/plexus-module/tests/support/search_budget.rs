@@ -17,6 +17,9 @@ use subc_protocol::manifest::{
     CapabilityDeclarations, ManagementOperation, ManagementOperationKind,
 };
 
+#[path = "search_budget/wire.rs"]
+mod wire;
+
 const FIXTURES: &str = "tests/fixtures/web-search-spend-limit-v1";
 const EXA_CREDENTIAL: &str = "test:search-budget";
 
@@ -65,6 +68,7 @@ struct Peer {
     task: JoinHandle<()>,
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     answer: Arc<Mutex<Option<Value>>>,
+    refusal: Arc<Mutex<Option<Value>>>,
 }
 
 struct RecordedCall {
@@ -78,6 +82,8 @@ impl Peer {
         let records = calls.clone();
         let answer = Arc::new(Mutex::new(Some(answer)));
         let scripted = answer.clone();
+        let refusal = Arc::new(Mutex::new(None::<Value>));
+        let refused = refusal.clone();
         let caller = serde_json::to_value(caller).unwrap();
         let task = tokio::spawn(async move {
             let mut ingested = HashMap::new();
@@ -86,6 +92,7 @@ impl Peer {
                     continue;
                 }
                 let request: Value = serde_json::from_slice(&frame.body).unwrap();
+                let mut ty = FrameType::Response;
                 let body = if frame.header.channel == 0 {
                     assert_eq!(request["op"], "route.bind");
                     assert_eq!(request["principal"], caller);
@@ -106,10 +113,14 @@ impl Peer {
                         }
                         "route.report" => json!({"result":{}}),
                         "budget.verdict" => {
-                            let Some(reply) = scripted.lock().unwrap().clone() else {
+                            if let Some(error) = refused.lock().unwrap().clone() {
+                                ty = FrameType::Error;
+                                error
+                            } else if let Some(reply) = scripted.lock().unwrap().clone() {
+                                reply
+                            } else {
                                 continue;
-                            };
-                            reply
+                            }
                         }
                         "budget.release" => sample("release-released"),
                         "spend.event.ingest" => {
@@ -129,7 +140,7 @@ impl Peer {
                     }
                 };
                 let response = Frame::build(
-                    FrameType::Response,
+                    ty,
                     frame.header.flags,
                     frame.header.channel,
                     frame.header.epoch,
@@ -144,11 +155,16 @@ impl Peer {
             task,
             calls,
             answer,
+            refusal,
         }
     }
 
     fn set_answer(&self, answer: Option<Value>) {
         *self.answer.lock().unwrap() = answer;
+    }
+
+    fn set_refusal(&self, refusal: Option<Value>) {
+        *self.refusal.lock().unwrap() = refusal;
     }
 
     fn calls(&self, method: &str) -> Vec<Value> {
@@ -341,21 +357,26 @@ async fn enroll_exa(client: &mut TcpStream) -> String {
 }
 
 async fn wait_for_peer(client: &mut TcpStream, id: &str) {
+    wait_for_peer_state(client, id, true).await;
+}
+
+async fn wait_for_peer_state(client: &mut TcpStream, id: &str, running: bool) {
     timeout(Duration::from_secs(5), async {
         loop {
             let reply = federated_control(client, 50, json!({"op":"catalog.list"})).await;
-            if reply["modules"].as_array().unwrap().iter().any(|entry| {
+            let present = reply["modules"].as_array().unwrap().iter().any(|entry| {
                 entry["module_id"] == id
                     && entry["nonce_verified"] == true
                     && entry.get("state").is_none_or(|state| state == "running")
-            }) {
+            });
+            if present == running {
                 break;
             }
             sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("waiting for running {id}"));
+    .unwrap_or_else(|_| panic!("waiting for {id} (running: {running})"));
 }
 
 #[derive(Default)]
@@ -462,9 +483,19 @@ async fn search_budget_verdict_controls_provider_key_reads() {
         )
         .unwrap(),
     );
-    let service = WebSearchService::exa()
-        .with_router(Arc::new(CatalogRoutingPeer::new(route.clone())))
-        .with_budget_peer(CatalogBudgetPeer::new(route));
+    let wire = wire::BudgetWire::start(&daemon.directory, &connection).await;
+    let service = || {
+        let budget_route = SubcPrefrontalRoutePeer::connect_unbound(
+            &wire.path,
+            BindIdentity::new("plexus", "search-budget-probe"),
+        )
+        .unwrap();
+        WebSearchService::exa()
+            .with_router(Arc::new(CatalogRoutingPeer::new(route.clone())))
+            .with_budget_peer(CatalogBudgetPeer::new(Arc::new(budget_route)))
+    };
+    let ready_service = service();
+    let startup_controls = wire.counts();
     let db = Scratch::database("web-search-budget-reads");
     let credentials = Arc::new(CountingCredentials::default());
     let vendor = Arc::new(MockTransport::default());
@@ -477,7 +508,7 @@ async fn search_budget_verdict_controls_provider_key_reads() {
         vendor.clone(),
     );
     let args = json!({"query":"spending limit test"});
-    let search = || service.search(&engine, "direct", args.as_object().unwrap());
+    let search = || ready_service.search(&engine, "direct", args.as_object().unwrap());
 
     let mut unknown = sample("verdict-pending");
     unknown["limit"]["scope"] = json!("workspace");
@@ -505,6 +536,104 @@ async fn search_budget_verdict_controls_provider_key_reads() {
     assert_eq!(credentials.0.load(Ordering::SeqCst), 1);
     assert_eq!(vendor.requests().len(), 1);
     assert_eq!(budget.calls("budget.verdict").len(), 4);
+    assert_eq!(
+        wire.counts(),
+        startup_controls,
+        "searches do not list the catalog or open the route"
+    );
+    assert_eq!(
+        startup_controls,
+        (1, 1, 1),
+        "open the watch, snapshot and route at startup"
+    );
+
+    budget.set_answer(Some(sample("verdict-refuse")));
+    wire.disconnect();
+    timeout(Duration::from_secs(8), async {
+        while wire.counts().2 < 2 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the refreshed watch should warm a route after reconnect without another search");
+    wait_for_verdict(&ready_service, &engine, "after reconnect").await;
+    assert_eq!(wire.counts(), (2, 2, 2));
+
+    budget.set_answer(None);
+    let before = budget.calls("budget.verdict").len();
+    let slow = json!({"query":"a verdict that never settles"});
+    assert!(ready_service
+        .search(&engine, "direct", slow.as_object().unwrap())
+        .is_ok());
+    assert_eq!(budget.calls("budget.verdict").len(), before + 1);
+    budget.set_answer(Some(sample("verdict-refuse")));
+    wait_for_verdict(&ready_service, &engine, "after a timed-out verdict").await;
+    assert_eq!(
+        wire.counts(),
+        (2, 2, 3),
+        "rewarm using the cached owner without a catalog read"
+    );
+
+    drop(ready_service);
+    wire.refuse_opens();
+    let blocked_route = service();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let log_for_writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || CapturedLog(log_for_writer.clone()))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        for query in ["open refused first", "open refused second"] {
+            let args = json!({"query": query});
+            assert!(blocked_route
+                .search(&engine, "direct", args.as_object().unwrap())
+                .is_ok());
+        }
+    });
+    let log = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    assert_eq!(
+        log.matches("Spending Tracker unavailable").count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        log.lines().any(|line| line.contains("WARN")
+            && line.contains("route-open failure code=\"route_denied\"")),
+        "{log}"
+    );
+}
+
+async fn wait_for_verdict(
+    service: &WebSearchService,
+    engine: &GovernanceEngine<CountingCredentials, MockTransport>,
+    context: &str,
+) {
+    timeout(Duration::from_secs(3), async {
+        for n in 0.. {
+            let args = json!({"query": format!("verdict {context} {n}")});
+            if let Err(refusal) = service.search(engine, "direct", args.as_object().unwrap()) {
+                assert_eq!(refusal.code(), "spend_limit_reached", "{context}");
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the warmed route should deliver verdicts {context}"));
+}
+
+struct CapturedLog(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -560,14 +689,6 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let mut v1 = search_route(&connection, &nonce, "budget-worker", true).await;
 
     let read_log = daemon.directory.join("vault-reads");
-    let vault_reads = || {
-        let credential = json!(EXA_CREDENTIAL).to_string();
-        match fs::read_to_string(&read_log) {
-            Ok(log) => log.lines().filter(|line| *line == credential).count(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(error) => panic!("read fixture vault log: {error}"),
-        }
-    };
     let warning_count = |marker: &str| {
         fleet_log_files(&daemon.directory.join("home"))
             .iter()
@@ -581,12 +702,13 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
             .sum::<usize>()
     };
     const OUTAGE: &str = "Spending Tracker unavailable; paid web searches";
+    const RECOVERY: &str = "Spending Tracker recovered; paid web searches";
 
     for query in ["no owner first", "no owner second"] {
         let body = federated_body(search(&mut head, query).await);
         assert!(body.get("result").is_some(), "{body}");
     }
-    let budget = budget_peer(&connection, &daemon, plexus).await;
+    let budget = budget_peer(&connection, &daemon, plexus.clone()).await;
     wait_for_peer(&mut operator, "astrocyte").await;
     budget.wait_usage(2).await;
     for (index, call) in budget.calls("spend.event.ingest").iter().enumerate() {
@@ -663,15 +785,8 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         assert!(body["error"].get("detail").is_none());
     }
     budget.set_answer(Some(sample("verdict-allow")));
-    let before = vault_reads();
     let allowed = federated_body(search(&mut head, "spending limit test").await);
     assert!(allowed.get("result").is_some(), "{allowed}");
-    // Health probes read the same credential on their own schedule. The
-    // in-process search test checks the exact read count for each verdict.
-    assert!(
-        vault_reads() > before,
-        "the allowed attempt reads the vault"
-    );
     let calls = budget.calls("budget.verdict");
     assert_eq!(calls.last().unwrap()["params"]["agent_id"], "example-head");
     assert!(calls.last().unwrap()["params"].get("project_id").is_none());
@@ -737,23 +852,32 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         1,
         "absent and repeated calls are one outage"
     );
+    assert_eq!(warning_count("owner absent from the daemon catalog"), 1);
+    assert_eq!(warning_count(RECOVERY), 1);
     budget.set_answer(None);
-    for query in ["slow owner first", "slow owner second"] {
+    for (index, query) in ["slow owner first", "slow owner second"]
+        .into_iter()
+        .enumerate()
+    {
         let now = Instant::now();
         let body = federated_body(search(&mut head, query).await);
         assert!(body.get("result").is_some(), "{body}");
-        assert!(
-            (Duration::from_millis(270)..Duration::from_secs(2)).contains(&now.elapsed()),
-            "a slow owner should add only the verdict deadline, elapsed {:?}",
-            now.elapsed()
-        );
+        if index == 0 {
+            assert!(
+                (Duration::from_millis(270)..Duration::from_secs(2)).contains(&now.elapsed()),
+                "a slow owner should add only the verdict deadline, elapsed {:?}",
+                now.elapsed()
+            );
+        }
     }
-    assert_eq!(budget.calls("budget.verdict").len(), count + 2);
+    // The second search may already have the new route or find it still warming.
+    assert!((count + 1..=count + 2).contains(&budget.calls("budget.verdict").len()));
     assert_eq!(
         warning_count(OUTAGE),
         2,
         "the next outage warns once after recovery"
     );
+    assert_eq!(warning_count("budget.verdict timeout"), 1);
     assert_eq!(warning_count("unrecognized limit scope \"workspace\""), 1);
     assert_eq!(warning_count("unrecognized limit scope \"fleet\""), 1);
     assert_eq!(warning_count("unrecognized limit period \"week\""), 1);
@@ -781,6 +905,59 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         "connector-invoke.request.json",
     );
 
+    budget.set_answer(Some(sample("verdict-refuse")));
+    let body =
+        federated_body(search(&mut head, "the owner can enforce limits after a timeout").await);
+    assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+    assert_eq!(warning_count(RECOVERY), 2);
+    for (reason, error, answer, expected_outages) in [
+        (
+            "budget.verdict refusal code=\"malformed\" field=\"est_cost_nanos\"",
+            Some(
+                json!({"code":"malformed","message":"fixture refused verdict","detail":{"field":"est_cost_nanos"}}),
+            ),
+            None,
+            3,
+        ),
+        (
+            "budget.verdict reply decode failure",
+            None,
+            Some(json!({"wrong":"verdict response"})),
+            4,
+        ),
+    ] {
+        budget.set_refusal(error);
+        budget.set_answer(answer);
+        for n in 0..2 {
+            let body = federated_body(
+                search(&mut head, &format!("budget failure {expected_outages} {n}")).await,
+            );
+            assert!(body.get("result").is_some(), "{body}");
+        }
+        assert_eq!(warning_count(reason), 1, "{reason}");
+        assert_eq!(warning_count(OUTAGE), expected_outages);
+        budget.set_refusal(None);
+        budget.set_answer(Some(sample("verdict-refuse")));
+        let body = federated_body(search(&mut head, "the owner can enforce limits again").await);
+        assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+        assert_eq!(warning_count(RECOVERY), expected_outages);
+    }
+
+    // Let the four unchecked searches report before replacing the stand-in,
+    // so the replacement only receives usage from the search made while absent.
+    budget.wait_usage(12).await;
+    let mut verdicts = budget.calls("budget.verdict");
+    drop(budget);
+    wait_for_peer_state(&mut operator, "astrocyte", false).await;
+    let body = federated_body(search(&mut head, "running owner went away").await);
+    assert!(body.get("result").is_some(), "{body}");
+    assert_eq!(warning_count(OUTAGE), 5);
+    let budget = budget_peer(&connection, &daemon, plexus).await;
+    budget.wait_usage(1).await;
+    let body = federated_body(search(&mut head, "the owner returned").await);
+    assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+    assert_eq!(warning_count(RECOVERY), 5);
+
     fs::write(read_log.with_extension("unavailable"), "").unwrap();
     budget.set_answer(Some(sample("verdict-allow-with-hold")));
     let body = federated_body(search(&mut worker, "paid but not sent").await);
@@ -788,12 +965,13 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let release = budget.calls("budget.release");
     assert_eq!(release.len(), 1);
     assert_eq!(release[0]["params"], sample("release-request"));
-    assert_eq!(budget.calls("spend.event.ingest").len(), 8);
+    assert_eq!(budget.calls("spend.event.ingest").len(), 1);
     budget.capture_last("budget.verdict", "budget.verdict.request.json");
     budget.capture_last("budget.release", "budget.release.request.json");
 
+    verdicts.extend(budget.calls("budget.verdict"));
     let mut ids = HashSet::new();
-    for call in budget.calls("budget.verdict") {
+    for call in verdicts {
         let params = &call["params"];
         let id = params["request_id"].as_str().unwrap();
         assert!(
