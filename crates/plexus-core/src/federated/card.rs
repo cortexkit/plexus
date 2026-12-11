@@ -210,18 +210,19 @@ impl PreparedCard {
             _ => return Err(BuildError::UnsupportedRisk),
         };
         let service = service_label(store, &connection.app_key);
+        let action_label = crate::governance::action_label(action, &action.name);
         let verb = match scope {
             Scope::Read => "read from",
             Scope::Write => "make changes in",
         };
-        let prompt = format!("{verb} {service} ({})", action.name);
+        let prompt = format!("{verb} {service} ({action_label})");
         Self::build(
             context,
             Inputs {
                 owner_principal: &connection.principal,
                 subject: &connection.connection_id,
                 action: &action.name,
-                action_label: crate::governance::action_label(action, &action.name),
+                action_label: action_label.as_ref(),
                 service_label: &service,
                 scope,
                 schema_hash: Some(&action.schema_hash),
@@ -245,7 +246,7 @@ impl PreparedCard {
                 owner_principal: "",
                 subject: tool,
                 action: tool,
-                action_label: tool,
+                action_label: label,
                 service_label: label,
                 scope: Scope::Read,
                 schema_hash: None,

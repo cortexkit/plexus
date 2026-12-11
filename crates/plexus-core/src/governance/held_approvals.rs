@@ -278,8 +278,9 @@ where
         let service_label = self.service_label(&connection.app_key);
         let service_label =
             crate::text::bounded_label(&service_label, 200).unwrap_or_else(|| "connection".into());
-        let action_label = crate::text::bounded_label(action_label(action, &request.action), 200)
-            .unwrap_or_else(|| "action".into());
+        let action_label =
+            crate::text::bounded_label(action_label(action, &request.action).as_ref(), 200)
+                .unwrap_or_else(|| "action".into());
         let offer = request.rule_offer.as_ref().ok_or(Denial::StoreFailure)?;
         let parked = ParkedApproval {
             request_id,

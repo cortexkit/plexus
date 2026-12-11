@@ -9,8 +9,8 @@
       "value": "Post a message"
     },
     {
-      "label": "Risk",
-      "value": "write"
+      "label": "Effect",
+      "value": "Changes data"
     }
   ],
   "kind": "consent",

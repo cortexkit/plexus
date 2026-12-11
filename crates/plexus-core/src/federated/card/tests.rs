@@ -133,8 +133,8 @@ fn invoke_bodies_pin_every_requester_member_for_each_claim_and_scope() {
     for (claim, standing) in claims() {
         let caller = caller(claim);
         for (risk, phrase) in [
-            ("read", "read from mock (list_items)"),
-            ("write", "make changes in mock (list_items)"),
+            ("read", "read from mock (List items)"),
+            ("write", "make changes in mock (List items)"),
         ] {
             for per_call_only in [false, true] {
                 let context = Context {
@@ -160,7 +160,7 @@ fn invoke_bodies_pin_every_requester_member_for_each_claim_and_scope() {
                         "expires_in_ms":42_000,"requester_ref":card.record.id,
                         "dedup_key":card.record.binding.dedup_key(card.record.scope).unwrap(),
                         "args_digest":ARGS_DIGEST,"preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
-                        "facts":[{"label":"Action","value":"List items"},{"label":"Risk","value":risk}]
+                        "facts":[{"label":"Action","value":"List items"},{"label":"Effect","value":if risk == "read" { "Reads only" } else { "Changes data" }}]
                     })
                 );
                 assert_eq!(card.record.binding.action, "list_items");
@@ -214,14 +214,14 @@ fn search_bodies_pin_tool_inputs_and_the_same_requester_members_for_every_claim(
                 assert_eq!(
                     card.body,
                     json!({
-                        "kind":"consent","title":format!("{tool} on {label}"),"prompt":phrase,
+                        "kind":"consent","title":format!("{label} on {label}"),"prompt":phrase,
                         "options":options(standing && !per_call_only),"default":"deny_once",
                         "urgency":"normal","on_expiry":"deny","material_damage":false,
                         "late_execution":"notify_only","target":{"kind":"service","label":label},
                         "expires_in_ms":42_000,"requester_ref":card.record.id,
                         "dedup_key":card.record.binding.dedup_key(Scope::Read).unwrap(),
                         "args_digest":ARGS_DIGEST,"preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
-                        "facts":[{"label":"Action","value":tool},{"label":"Risk","value":"read"}]
+                        "facts":[{"label":"Action","value":label},{"label":"Effect","value":"Reads only"}]
                     })
                 );
                 assert_eq!(card.record.scope, Scope::Read);
@@ -459,8 +459,35 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
             "late_execution":"notify_only","target":{"kind":"service","label":"Mock app"},
             "expires_in_ms":42_000,"requester_ref":"request","dedup_key":"requester:call",
             "args_digest":ARGS_DIGEST,"preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
-            "facts":[{"label":"Action","value":"List items"},{"label":"Risk","value":"read"}]
+            "facts":[{"label":"Action","value":"List items"},{"label":"Effect","value":"Reads only"}]
         })
+    );
+}
+
+#[test]
+fn untitled_action_uses_plain_words_and_safe_effect() {
+    let store = store();
+    let caller = caller(None);
+    let route = filed_scope();
+    let mut action = action("write");
+    action.title = None;
+    let card = PreparedCard::invoke(
+        &store,
+        &context(&caller, &route),
+        &connection(),
+        &action,
+        &json!({}),
+        false,
+    )
+    .unwrap();
+    assert_eq!(card.body["title"], "List items on mock");
+    assert_eq!(card.body["prompt"], "make changes in mock (List items)");
+    assert_eq!(
+        card.body["facts"],
+        json!([
+            {"label":"Action","value":"List items"},
+            {"label":"Effect","value":"Changes data"}
+        ])
     );
 }
 
@@ -481,10 +508,38 @@ fn missing_or_blank_action_title_falls_back_to_the_action_name() {
             false,
         )
         .unwrap();
-        assert_eq!(card.body["title"], "list_items on mock");
-        assert_eq!(card.body["facts"][0]["value"], "list_items");
-        assert_eq!(card.body["prompt"], "read from mock (list_items)");
+        assert_eq!(card.body["title"], "List items on mock");
+        assert_eq!(card.body["facts"][0]["value"], "List items");
+        assert_eq!(
+            card.body["facts"][1],
+            json!({"label":"Effect","value":"Reads only"})
+        );
+        assert_eq!(card.body["prompt"], "read from mock (List items)");
     }
+}
+
+#[test]
+fn reviewed_action_title_is_not_reworded() {
+    let store = store();
+    let caller = caller(None);
+    let route = filed_scope();
+    let mut action = action("write");
+    action.title = Some(" reviewed_title.v2 ".into());
+    let card = PreparedCard::invoke(
+        &store,
+        &context(&caller, &route),
+        &connection(),
+        &action,
+        &json!({}),
+        false,
+    )
+    .unwrap();
+    assert_eq!(card.body["title"], "reviewed_title.v2 on mock");
+    assert_eq!(
+        card.body["prompt"],
+        "make changes in mock (reviewed_title.v2)"
+    );
+    assert_eq!(card.body["facts"][0]["value"], "reviewed_title.v2");
 }
 
 #[test]
@@ -522,7 +577,7 @@ fn app_display_name_uses_the_local_manifest_name_and_blank_name_fallback() {
         .unwrap();
         assert_eq!(
             card.body["prompt"],
-            format!("read from {expected} (list_items)")
+            format!("read from {expected} (List items)")
         );
         assert_eq!(card.body["title"], format!("List items on {expected}"));
         assert_eq!(card.body["target"]["label"], expected);

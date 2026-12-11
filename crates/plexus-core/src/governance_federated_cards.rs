@@ -48,11 +48,12 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         )
         .map_err(|_| unavailable())?
         .with_invoke_offer(declaration, uncovered);
+        let action_label = action_label(action, &action.name);
         self.collect_federated_card(
             request,
             prepared,
             &self.service_label(&connection.app_key),
-            action_label(action, &action.name),
+            action_label.as_ref(),
             Some(held_request_id),
         )
     }

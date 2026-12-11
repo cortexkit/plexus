@@ -13,7 +13,7 @@ mod reservation;
 
 use reservation::{approval_scope_of, reservation_record};
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -3018,13 +3018,27 @@ struct PreparedCredential {
     vault_credential: Option<ResolvedCredential>,
 }
 
-pub(crate) fn action_label<'a>(action: &'a CatalogAction, fallback: &'a str) -> &'a str {
-    action
+/// Keep the catalog's reviewed title, or turn an untitled action key into a
+/// readable label without changing the action name used for authorization.
+pub(crate) fn action_label<'a>(action: &'a CatalogAction, fallback: &'a str) -> Cow<'a, str> {
+    if let Some(title) = action
         .title
         .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .unwrap_or(fallback)
+    {
+        return Cow::Borrowed(title);
+    }
+    let fallback = fallback.replace(['_', '.'], " ");
+    let mut chars = fallback.chars();
+    Cow::Owned(
+        chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars)
+            .collect(),
+    )
 }
 
 fn connection_fingerprint(connection_id: &str) -> String {

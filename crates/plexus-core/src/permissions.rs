@@ -29,7 +29,10 @@
 //! be split, and leaving it live would keep authority the operator asked to
 //! end.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use cortexkit_store::StoreError;
 use serde_json::{json, Value};
@@ -835,9 +838,10 @@ fn display_rules(
         } else {
             let name = &rule.rule.action;
             let catalog_action = store.catalog_action(RULE_OWNER, &rule.connection_id, name)?;
-            let label = catalog_action.as_ref().map_or(name.as_str(), |action| {
-                crate::governance::action_label(action, name)
-            });
+            let label = catalog_action.as_ref().map_or_else(
+                || Cow::Borrowed(name.as_str()),
+                |action| crate::governance::action_label(action, name),
+            );
             let words = manifest.as_ref().and_then(|manifest| {
                 manifest
                     .actions_baseline
@@ -846,11 +850,11 @@ fn display_rules(
                     .words
                     .as_ref()
             });
-            let title = bounded_label(label, 200).unwrap_or_else(|| "the action".into());
+            let title = bounded_label(label.as_ref(), 200).unwrap_or_else(|| "the action".into());
             let words_to = words.and_then(|words| bounded_label(&words.to, 200));
             let subject_action = action_short_title(&rule.rule.action, &title, words_to.as_deref());
             (
-                bounded_label(label, 36).unwrap_or_else(|| "the action".into()),
+                bounded_label(label.as_ref(), 36).unwrap_or_else(|| "the action".into()),
                 words.and_then(|words| bounded_label(&words.to, 70)),
                 subject_action,
             )

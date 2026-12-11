@@ -105,3 +105,6 @@ PLEXUS_REGENERATE_PERMISSIONS_RULE_FIXTURE=1 cargo test --locked -p plexus-modul
 
 The local card sample shows the labels `Allow once` and `Don't allow`. The
 paired cards' existing four choices and the `federated_rows` samples are unchanged.
+
+The local card's second fact is now `Effect: Changes data`, replacing the
+internal `Risk: write` code. Its reviewed action title and choices are unchanged.

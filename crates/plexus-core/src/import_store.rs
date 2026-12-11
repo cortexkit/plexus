@@ -63,9 +63,10 @@ const TABLES: &[&str] = &[
     // Keep the switch and each agent's recorded policy version across cutover.
     "policy_apply_switch",
     "policy_applied",
-    // One-tap repository proposals and their phone cards. Without them the new
-    // store would propose again and file a second card from a session that
-    // cannot claim the first, so the owner's answer would be lost.
+    // One-tap repository proposals and cards for the approving device (phone or
+    // desktop). Without them the new store would propose again and file a second
+    // card from a session that cannot claim the first, so the owner's answer would
+    // be lost.
     "github_manifest_binding",
     "github_bot_receipt",
     "action_requests",

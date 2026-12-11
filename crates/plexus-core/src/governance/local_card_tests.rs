@@ -431,7 +431,7 @@ fn targetless_fallback_quotes_and_cleans_the_vendor_name() {
     assert_eq!(card["target"]["label"], "Mail Fixture");
     assert_eq!(
         card["facts"][0]["value"],
-        "use “Mail Fixture” for write_item"
+        "use “Mail Fixture” for Write item"
     );
     for label in [
         card["title"].as_str().unwrap(),
