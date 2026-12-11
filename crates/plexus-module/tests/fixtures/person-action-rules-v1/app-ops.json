@@ -26,6 +26,7 @@
                 "value": "bob@aab.com"
               }
             ],
+            "title": "Send mail",
             "ts": 1767484800000,
             "verdict": "Allowed",
             "verdict_code": "allowed",
@@ -227,7 +228,8 @@
             "in_force": "block",
             "label": "The connection setting blocks calls to use “Test Mail” for inspect",
             "setting": null,
-            "targets": []
+            "targets": [],
+            "title": "Inspect"
           },
           {
             "action": "navigate",
@@ -239,6 +241,7 @@
             "targets": [
               "web.host"
             ],
+            "title": "Navigate",
             "words": {
               "does": "navigates",
               "to": "navigate to"
@@ -254,6 +257,7 @@
             "targets": [
               "email"
             ],
+            "title": "Send mail",
             "words": {
               "does": "sends mail",
               "to": "send mail to"
@@ -266,7 +270,8 @@
             "in_force": null,
             "label": "the setting for actions without their own",
             "setting": "block",
-            "targets": []
+            "targets": [],
+            "title": "Actions without their own setting"
           }
         ],
         "rules": [
@@ -284,6 +289,7 @@
               "scope": "exact",
               "value": "bob@aab.com"
             },
+            "title": "Send mail",
             "words": {
               "does": "sends mail",
               "to": "send mail to"
@@ -303,6 +309,7 @@
               "scope": "exact",
               "value": "denied@aab.com"
             },
+            "title": "Send mail",
             "words": {
               "does": "sends mail",
               "to": "send mail to"

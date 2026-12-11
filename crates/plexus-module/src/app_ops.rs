@@ -5,7 +5,7 @@ use plexus_core::governance::catalog_policy_effect;
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
 use plexus_core::permissions::{
-    self as core_permissions, action_verb_phrase, RuleDateZone, RuleRow,
+    self as core_permissions, action_short_title, action_verb_phrase, RuleDateZone, RuleRow,
 };
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
@@ -371,6 +371,7 @@ impl Request {
             policies.push(PolicyRow {
                 action: "*",
                 action_label: "*",
+                title: action_short_title("*", "*", None),
                 words: None,
                 targets: BTreeSet::new(),
                 setting: Some(&any.effect),
@@ -773,6 +774,7 @@ impl PolicyEffect {
 struct PolicyRow<'a> {
     action: &'a str,
     action_label: &'a str,
+    title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     words: Option<&'a ActionWords>,
     targets: BTreeSet<TargetKind>,
@@ -815,9 +817,15 @@ fn policy_row<'a>(
         "block" => format!("The connection setting blocks calls to {phrase}"),
         _ => format!("The connection setting allows calls to {phrase}"),
     };
+    let title = action_short_title(
+        &action.name,
+        action_label,
+        words.map(|words| words.to.as_str()),
+    );
     PolicyRow {
         action: &action.name,
         action_label,
+        title,
         words,
         targets: baseline
             .into_iter()
@@ -876,17 +884,23 @@ fn policy_rule_row(
         .iter()
         .find(|action| action.name == detail.action)
         .map_or(detail.action.as_str(), action_title);
-    let mut value = json!({
-        "id":rule.rule_id, "holder":holder, "action":detail.action, "action_label":action_label,
-        "effect":if detail.effect == RuleEffect::Allow { "allow" } else { "deny" },
-        "scope_label":scope_label,
-    });
-    if let Some(words) = manifest
+    let words = manifest
         .actions_baseline
         .iter()
         .find(|row| row.name == detail.action)
-        .and_then(|row| row.words.as_ref())
-    {
+        .and_then(|row| row.words.as_ref());
+    let title = action_short_title(
+        &detail.action,
+        action_label,
+        words.map(|words| words.to.as_str()),
+    );
+    let mut value = json!({
+        "id":rule.rule_id, "holder":holder, "action":detail.action, "action_label":action_label,
+        "title":title,
+        "effect":if detail.effect == RuleEffect::Allow { "allow" } else { "deny" },
+        "scope_label":scope_label,
+    });
+    if let Some(words) = words {
         value["words"] = json!(words);
     }
     if let RuleTarget::Target {

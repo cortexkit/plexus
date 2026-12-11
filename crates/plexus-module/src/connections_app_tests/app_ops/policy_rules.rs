@@ -55,6 +55,7 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
         email("bob@example.test"),
     );
     let ada = add(SEND, RuleHolder::AnyLocal, email("ada@example.test"));
+    let inspect = add("inspect", RuleHolder::AnyLocal, RuleTarget::Action);
     let wildcard = add("*", RuleHolder::Module, RuleTarget::Action);
     let revoked = add(SEND, RuleHolder::AnyLocal, email("revoked@example.test"));
     store.revoke_target_rule("direct", &revoked).unwrap();
@@ -79,28 +80,37 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
     let rules = reply["rules"]
         .as_array()
         .expect("policies.list rules array");
-    assert_eq!(rules.len(), 3);
+    assert_eq!(rules.len(), 4);
     assert_eq!(rules[0]["id"], wildcard);
     assert_eq!(rules[0]["holder"], json!({"kind":"module"}));
     assert_eq!(rules[0]["action"], "*");
+    assert_eq!(rules[0]["title"], "Actions without their own setting");
     assert!(rules[0].get("target").is_none());
     assert!(rules[0].get("card_ref").is_none());
-    assert_eq!(rules[1]["id"], ada);
-    assert_eq!(rules[1]["holder"], json!({"kind":"any_local"}));
-    assert_eq!(rules[1]["action_label"], "send");
+    assert_eq!(rules[1]["id"], inspect);
+    assert_eq!(rules[1]["action"], "inspect");
+    assert_eq!(rules[1]["action_label"], "inspect");
+    assert_eq!(rules[1]["title"], "Inspect");
+    assert!(rules[1].get("words").is_none());
+    assert!(rules[1].get("target").is_none());
+    assert_eq!(rules[2]["id"], ada);
+    assert_eq!(rules[2]["holder"], json!({"kind":"any_local"}));
+    assert_eq!(rules[2]["title"], "Send mail");
+    assert_eq!(rules[2]["action_label"], "send");
     assert_eq!(
-        rules[1]["words"],
+        rules[2]["words"],
         json!({"to":"send mail to","does":"sends mail"})
     );
     assert_eq!(
-        rules[1]["target"],
+        rules[2]["target"],
         json!({"kind":"email","scope":"exact","value":"ada@example.test"})
     );
-    assert_eq!(rules[2]["id"], bob);
+    assert_eq!(rules[3]["id"], bob);
     assert_eq!(
-        rules[2]["holder"],
+        rules[3]["holder"],
         json!({"kind":"agent","agent_id":"cedar"})
     );
+    assert_eq!(rules[3]["title"], "Send mail");
     assert!(reply.get("rules_omitted").is_none());
     let permission_rows = plexus_core::permissions::list_rules(
         &store,

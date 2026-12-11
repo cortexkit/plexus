@@ -502,7 +502,7 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     let wildcard = pick(&list, "*");
     assert_eq!(
         wildcard,
-        json!({"action":"*","action_label":"*","targets":[],"setting":"block","default":null,"in_force":null,
+        json!({"action":"*","action_label":"*","title":"Actions without their own setting","targets":[],"setting":"block","default":null,"in_force":null,
         "label":"the setting for actions without their own"})
     );
     let send = pick(&list, SEND);
@@ -522,6 +522,9 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
         json!({"to":"send mail to","does":"sends mail"})
     );
     assert_eq!(send["targets"], json!(["email"]));
+    assert_eq!(send["title"], "Send mail");
+    assert_eq!(pick(&list, "navigate")["title"], "Navigate");
+    assert_eq!(pick(&list, "inspect")["title"], "Inspect");
     assert_eq!(pick(&list, "inspect")["targets"], json!([]));
     assert!(pick(&list, "inspect").get("words").is_none());
     assert!(send["label"].as_str().unwrap().contains("Test Mail"));

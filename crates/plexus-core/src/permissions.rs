@@ -633,6 +633,20 @@ pub enum RuleDateZone {
 
 const ACTIONS_WITHOUT_SETTING: &str = "actions without their own setting";
 
+/// The short per-action title the operator apps show beside `action_label`.
+/// It's the capitalised verb phrase from the Permissions `subject_label`,
+/// without the connection prefix: the manifest wording without its trailing
+/// " to", or the catalog title or name, or the wildcard label.
+pub fn action_short_title(action: &str, title: &str, words_to: Option<&str>) -> String {
+    if action == "*" {
+        uppercase_first(ACTIONS_WITHOUT_SETTING)
+    } else if let Some(words) = words_to {
+        uppercase_first(without_destination(words))
+    } else {
+        uppercase_first(title)
+    }
+}
+
 /// A verb phrase from the manifest's wording without its destination, or a
 /// connection and title when the manifest supplies no wording for the action.
 pub fn action_verb_phrase(
@@ -646,7 +660,10 @@ pub fn action_verb_phrase(
     } else if let Some(words) = words_to {
         without_destination(words).to_owned()
     } else {
-        format!("use {connection} for {}", uppercase_first(title))
+        format!(
+            "use {connection} for {}",
+            action_short_title(action, title, None)
+        )
     }
 }
 
@@ -742,7 +759,7 @@ fn display_rules(
             (
                 "any action".into(),
                 None,
-                uppercase_first(ACTIONS_WITHOUT_SETTING),
+                action_short_title(&rule.rule.action, "", None),
             )
         } else {
             let name = &rule.rule.action;
@@ -760,8 +777,7 @@ fn display_rules(
             });
             let title = bounded_label(label, 200).unwrap_or_else(|| "the action".into());
             let words_to = words.and_then(|words| bounded_label(&words.to, 200));
-            let subject_action =
-                uppercase_first(words_to.as_deref().map_or(&title, without_destination));
+            let subject_action = action_short_title(&rule.rule.action, &title, words_to.as_deref());
             (
                 bounded_label(label, 36).unwrap_or_else(|| "the action".into()),
                 words.and_then(|words| bounded_label(&words.to, 70)),
@@ -1140,6 +1156,24 @@ mod tests {
         assert_eq!(
             action_verb_phrase("Browser", "*", "*", None),
             "use Browser for actions without their own setting"
+        );
+    }
+
+    #[test]
+    fn action_short_title_capitalises_the_verb_phrase_without_a_connection() {
+        assert_eq!(
+            action_short_title("send", "send", Some("send mail to")),
+            "Send mail"
+        );
+        assert_eq!(
+            action_short_title("navigate", "navigate", Some("navigate to")),
+            "Navigate"
+        );
+        assert_eq!(action_short_title("draft", "draft", None), "Draft");
+        assert_eq!(action_short_title("inspect", "inspect", None), "Inspect");
+        assert_eq!(
+            action_short_title("*", "*", None),
+            "Actions without their own setting"
         );
     }
 

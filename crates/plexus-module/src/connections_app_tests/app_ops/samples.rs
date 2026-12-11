@@ -154,8 +154,22 @@ async fn app_operation_samples() {
     );
     let params = json!({"connection_id":SHARED});
     let mut list = sample_frame(&rig.call(LIST, params.clone()).await);
+    let policies = list["body"]["policies"].as_array().unwrap();
+    let title_of = |action: &str| {
+        policies.iter().find(|row| row["action"] == action).unwrap()["title"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(title_of("send"), "Send mail");
+    assert_eq!(title_of("navigate"), "Navigate");
+    assert_eq!(title_of("inspect"), "Inspect");
+    assert_eq!(title_of("*"), "Actions without their own setting");
     let rules = list["body"]["rules"].as_array_mut().unwrap();
     assert_eq!(rules.len(), 2);
+    for rule in rules.iter() {
+        assert_eq!(rule["title"], "Send mail");
+    }
     for (rule, stable) in rules.iter_mut().zip(["plxr_fixture", "plxr_fixture_deny"]) {
         assert!(rule["id"].as_str().unwrap().starts_with("plxr_"));
         rule["id"] = json!(stable);
@@ -173,6 +187,7 @@ async fn app_operation_samples() {
     );
     let mut audit = sample_frame(&rig.call(AUDIT, params.clone()).await);
     assert!(audit["body"]["entries"][0]["ts"].is_number());
+    assert_eq!(audit["body"]["entries"][0]["title"], "Send mail");
     audit["body"]["entries"][0]["ts"] = json!(NOW_MS);
     samples.insert(
         "audit_list".into(),

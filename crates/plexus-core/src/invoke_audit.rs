@@ -2,6 +2,7 @@
 
 use super::{PlexusStore, CATALOG_PRINCIPAL};
 use crate::manifest::ActionWords;
+use crate::permissions::action_short_title;
 use crate::text::{bounded_label, prefix_within_chars};
 use cortexkit_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,7 @@ pub struct InvokeAuditEntry {
     pub holder_name: String,
     pub connection_label: String,
     pub action_label: String,
+    pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<ActionWords>,
     pub verdict_code: &'static str,
@@ -191,6 +193,14 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditCandidat
     let title: Option<String> = row.get(9)?;
     let manifest: Option<String> = row.get(17)?;
     let words = action_words(manifest.as_deref(), action.as_deref());
+    let action_label = label(title.as_deref(), action.as_deref(), "Unknown action");
+    // The short per-action title shares the Permissions verb phrase: the
+    // manifest wording without its destination, or the catalog title.
+    let short_title = action_short_title(
+        action.as_deref().unwrap_or(""),
+        &action_label,
+        words.as_ref().map(|words| words.to.as_str()),
+    );
     let decision: String = row.get(10)?;
     let code: String = row.get(11)?;
     let summary: Option<String> = row.get(12)?;
@@ -212,7 +222,8 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditCandidat
             connection_label: bounded(manifest_name.as_deref()).unwrap_or_else(|| {
                 label(app.as_deref(), connection.as_deref(), "Unknown connection")
             }),
-            action_label: label(title.as_deref(), action.as_deref(), "Unknown action"),
+            action_label,
+            title: short_title,
             words,
             verdict_code,
             verdict,

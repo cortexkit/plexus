@@ -96,6 +96,10 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
         (&agent.connection_label[..], &agent.action_label[..]),
         ("Work Mail", "Send mail")
     );
+    assert_eq!(agent.title, "Send mail");
+    assert_eq!(peer.title, "Send mail");
+    assert_eq!(former_peer.title, "Read");
+    assert_eq!(module.title, "Send");
     assert_eq!(agent.reason, "Stopped by a safety check (new_code)");
     assert_eq!(agent.rule_id.as_deref(), Some("plxr_deleted"));
     assert_eq!(agent.outcome, "no outcome recorded");
@@ -119,6 +123,10 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
         agent["words"],
         json!({"to":"send mail","does":"sends mail"})
     );
+    assert_eq!(agent["title"], "Send mail");
+    assert_eq!(peer["title"], "Send mail");
+    assert_eq!(former_peer["title"], "Read");
+    assert_eq!(module["title"], "Send");
     assert!(former_peer.get("words").is_none());
 
     let result = page(
@@ -208,6 +216,7 @@ fn bounded_fields_fit_an_entry_without_targets() {
         holder_name: label.clone(),
         connection_label: label.clone(),
         action_label: label.clone(),
+        title: label.clone(),
         words: Some(ActionWords {
             to: label.clone(),
             does: label,
