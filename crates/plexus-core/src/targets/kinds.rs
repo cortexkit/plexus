@@ -68,7 +68,7 @@ impl TargetKind {
     }
 
     /// Compare a normalized invocation target to a stored rule of this kind.
-    /// The PSL and public-mail list govern new rules only: consulting them here
+    /// The public suffix list and public-mail list govern new rules only: consulting them here
     /// could change the reach of a rule the person already approved.
     pub fn matches_rule_value(self, scope: TargetScope, stored: &str, normalized: &str) -> bool {
         match (self, scope) {

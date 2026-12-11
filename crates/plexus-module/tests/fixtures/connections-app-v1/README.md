@@ -12,8 +12,10 @@ recorded frames, not additional fields on the wire.
   with an account label. The `account` contains only that label. Credential IDs
   in `credential` are vault references, never secrets.
 - `phone-overview.json`: the bind, request and response for the same overview
-  on a paired phone with production build proof. Phone reads do not depend on
-  build proof. A phone cannot set a monthly limit or start an overview watch.
+  on a paired phone whose pairing carries `peer_build: production` (Connected
+  Devices' proof that the phone runs a release build). Phone reads do not
+  depend on that proof. A phone cannot set a monthly limit or start an
+  overview watch.
 - `watch.json`: `connections.watch {digest}` with a stale digest, followed by a
   committed connection health change, a search count change, and cancellation.
   The third `StreamData` has the same digest as the second; clients re-read the
