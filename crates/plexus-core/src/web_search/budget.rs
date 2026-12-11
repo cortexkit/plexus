@@ -118,8 +118,8 @@ fn read_verdict(body: Value, mut unknown: impl FnMut(&'static str, &str)) -> Opt
         body.get("decision").and_then(Value::as_str),
         Some("refuse" | "pending")
     ) {
-        // The published wire types have closed enums. A new limit kind is
-        // still a delivered refusal, not a reason to run the search unchecked.
+        // A limit scope or period this build doesn't know is still a
+        // delivered refusal, never a reason to run the search unchecked.
         let mut unreadable_limit = false;
         for (field, known) in [
             ("scope", &["alfonso", "project", "overall", "sign_in"][..]),
