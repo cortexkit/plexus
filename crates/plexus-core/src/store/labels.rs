@@ -128,7 +128,7 @@ fn read_grants(
     let mut query = conn.prepare(&format!(
         "{LABEL_GRANT_SELECT} WHERE (?1 IS NULL OR g.principal=?1)
          AND (?2 IS NULL OR g.expires_at IS NULL OR g.expires_at>?2)
-         AND (?3 OR g.is_default_search=0)
+          AND (?3 OR (g.is_default_search=0 AND g.is_default_github=0))
          ORDER BY g.principal,g.label,g.grant_id"
     ))?;
     let rows = query.query_map((principal, live_at, include_defaults), map_label_grant)?;
@@ -468,22 +468,31 @@ impl PlexusStore {
         id: &str,
         audit: &AuditRecord,
     ) -> Result<bool, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
-            let exists: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM label_grants WHERE principal=?1 AND grant_id=?2)",
-                (owner, id),
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Ok(false);
-            }
-            let entry = Narrowing::RevokeGrant {
-                principal: owner.into(),
-                grant_id: id.into(),
-                at_ms: now_ms(),
-            };
-            self.narrow_label_authority(conn, entry, audit)
-        })
+        self.inner
+            .with_conn_fenced(|conn| self.revoke_label_grant_on_conn(conn, owner, id, audit))
+    }
+
+    pub(super) fn revoke_label_grant_on_conn(
+        &self,
+        conn: &Connection,
+        owner: &str,
+        id: &str,
+        audit: &AuditRecord,
+    ) -> rusqlite::Result<bool> {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM label_grants WHERE principal=?1 AND grant_id=?2)",
+            (owner, id),
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(false);
+        }
+        let entry = Narrowing::RevokeGrant {
+            principal: owner.into(),
+            grant_id: id.into(),
+            at_ms: now_ms(),
+        };
+        self.narrow_label_authority(conn, entry, audit)
     }
 
     fn narrow_label_authority(

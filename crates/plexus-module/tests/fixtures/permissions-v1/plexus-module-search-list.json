@@ -78,6 +78,30 @@
         "scope": "code_search",
         "scope_label": "Can search public code on GitHub.",
         "subject_label": "Code search"
+      },
+      {
+        "granted_at_ms": 1000,
+        "holder": {
+          "kind": "module",
+          "module_id": "basal"
+        },
+        "id": "plx_0f6e791dda6048f8ee5aeca1",
+        "module": "plexus",
+        "scope": "github_bot_default",
+        "scope_label": "Read issues and comments, and add reactions, as all-bot[bot]",
+        "subject_label": "all-bot[bot]"
+      },
+      {
+        "granted_at_ms": 1000,
+        "holder": {
+          "kind": "module",
+          "module_id": "basal"
+        },
+        "id": "plx_e819c50b4c3be862fd4e330a",
+        "module": "plexus",
+        "scope": "github_bot_default",
+        "scope_label": "Read issues and comments, and add reactions, as speak-bot[bot]",
+        "subject_label": "speak-bot[bot]"
       }
     ]
   },

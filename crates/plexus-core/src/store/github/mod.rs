@@ -1884,15 +1884,17 @@ impl PlexusStore {
                     &[]
                 };
                 let prefrontal = crate::github::control::prefrontal_selectors();
-                let ceiling = if attested.is_some() {
-                    row.module_actions.iter().map(String::as_str)
-                        .chain(prefrontal.iter().map(String::as_str))
-                        .chain(additional.iter().flat_map(|carrier| carrier.selectors.iter().copied()))
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .into_iter().collect::<Vec<_>>()
+                let vault_selectors = if attested.is_some() {
+                    prefrontal.as_slice()
                 } else {
-                    row.module_actions.iter().map(String::as_str).collect()
+                    &[]
                 };
+                let ceiling = row.module_actions.iter().map(String::as_str)
+                    .chain(vault_selectors.iter().map(String::as_str))
+                    .chain(additional.iter().flat_map(|carrier| carrier.selectors.iter().copied()))
+                    .chain(super::DEFAULT_GITHUB_BOT_ACTIONS.iter().copied())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter().collect::<Vec<_>>();
                 // Filled in by rewrite_filters once the bindings exist, so an
                 // imported handle gets the same owner-plus-names allowlist and
                 // single-owner check as one bound by bind_github_repo.
@@ -1923,6 +1925,7 @@ impl PlexusStore {
                         params![crate::github::canonical_repository(repository),handle.app_handle_id])?;
                 }
                 rewrite_filters(tx, &handle.app_handle_id)?;
+                super::default_github::seed_imported_bot(tx, handle)?;
                 let carriers = [
                     ("aft", crate::github::AFT_PRINCIPAL, "invoke", "write", row.module_actions.iter().map(String::as_str).collect::<Vec<_>>()),
                     // Use the same grant ID as grants already issued to reserved:prefrontal.

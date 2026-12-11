@@ -142,6 +142,16 @@ pub struct HeldGrant {
     pub connection_id: String,
 }
 
+const GITHUB_BOT_DEFAULT_SCOPE: &str = "github_bot_default";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubBotDefaultRow {
+    id: String,
+    login: String,
+    created_at_ms: i64,
+    grant: HeldGrant,
+}
+
 /// One row on the permissions page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionRow {
@@ -378,6 +388,7 @@ pub enum ListedRow {
     PluginAccess(PluginAccessRow),
     Module(ModuleSearchRow),
     Label(String, crate::storage::labels::LabelGrant),
+    GithubBotDefault(GithubBotDefaultRow),
 }
 
 impl ListedRow {
@@ -387,6 +398,7 @@ impl ListedRow {
             Self::PluginAccess(row) => &row.id,
             Self::Module(row) => &row.id,
             Self::Label(id, _) => id,
+            Self::GithubBotDefault(row) => &row.id,
         }
     }
 
@@ -394,6 +406,7 @@ impl ListedRow {
         match self {
             Self::Agent(row) => &row.grants,
             Self::Module(row) => &row.grants,
+            Self::GithubBotDefault(row) => std::slice::from_ref(&row.grant),
             Self::PluginAccess(_) | Self::Label(..) => &[],
         }
     }
@@ -402,7 +415,7 @@ impl ListedRow {
         match self {
             Self::Agent(row) => Some((&row.agent_id, &row.connection_id)),
             Self::PluginAccess(row) => Some((&row.agent_id, &row.connection_id)),
-            Self::Module(_) | Self::Label(..) => None,
+            Self::Module(_) | Self::Label(..) | Self::GithubBotDefault(_) => None,
         }
     }
 
@@ -411,6 +424,17 @@ impl ListedRow {
             Self::Agent(row) => return row.to_wire(),
             Self::PluginAccess(row) => return row.to_wire(),
             Self::Module(row) => row,
+            Self::GithubBotDefault(row) => {
+                return json!({
+                    "id": row.id,
+                    "holder": {"kind": "module", "module_id": "basal"},
+                    "module": MODULE,
+                    "subject_label": row.login,
+                    "scope": GITHUB_BOT_DEFAULT_SCOPE,
+                    "scope_label": format!("Read issues and comments, and add reactions, as {}", row.login),
+                    "granted_at_ms": row.created_at_ms,
+                })
+            }
             Self::Label(id, grant) => {
                 let kind = match grant.authority_kind.as_str() {
                     "invoke" => "invoke",
@@ -578,6 +602,26 @@ pub fn list(
                     ListedRow::Label(id, grant)
                 }),
         );
+        listed.extend(store.github_bot_defaults()?.into_iter().map(|grant| {
+            let id = hashed_row_id(&[
+                CAPABILITY,
+                GITHUB_BOT_DEFAULT_SCOPE,
+                &grant.principal,
+                &grant.grant_id,
+            ]);
+            let login = crate::github::credential::bot_login(&grant.credential_reference)
+                .unwrap_or_else(|| grant.connection_id.clone());
+            ListedRow::GithubBotDefault(GithubBotDefaultRow {
+                id,
+                login,
+                created_at_ms: grant.created_at_ms,
+                grant: HeldGrant {
+                    principal: grant.principal,
+                    grant_id: grant.grant_id,
+                    connection_id: grant.connection_id,
+                },
+            })
+        }));
     }
     Ok(listed)
 }

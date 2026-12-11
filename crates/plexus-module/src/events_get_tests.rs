@@ -1076,6 +1076,33 @@ async fn events_get_tool_matches_legacy_for_consumer() {
 }
 
 #[tokio::test]
+async fn events_get_authorizes_an_agentless_basal_flow_with_the_default_label_grant() {
+    let (_scratch, store, path) = test_store("get_tool_default_label");
+    let (issue_key, _) = seed_test_events(&path, &store);
+    rusqlite::Connection::open(&path).unwrap().execute_batch(
+        "DELETE FROM grants;
+         UPDATE connections SET ceiling_risk='read',ceiling_selectors='[\"list_issues\"]' WHERE connection_id='conn-github';
+         INSERT INTO connection_labels(principal,connection_id,label,membership_id)
+             VALUES ('direct','conn-github','github','membership-fixture');
+         INSERT INTO catalog_actions(principal,connection_id,name,schema_json,schema_hash,risk,severity,status,first_seen_at_ms,last_seen_at_ms)
+             VALUES ('direct','conn-github','list_issues','{}','hash','read','S1','active',1,1);",
+    ).unwrap();
+    store.ensure_default_grants().unwrap();
+    let reply = execute_tool_call(
+        store,
+        Principal::Reserved {
+            module_id: "basal".into(),
+        },
+        Some(basal_flow_scope(None)),
+        manifest::EVENTS_GET_TOOL,
+        json!({"event_key":issue_key,"event_name":"github_issue_changed"}),
+    )
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_issue_reply(&reply, &issue_key);
+}
+
+#[tokio::test]
 async fn events_get_tool_fetches_for_basal_agent_flow() {
     let (_scratch, store, path) = test_store("get_tool_agent");
     let (issue_key, _) = seed_test_events(&path, &store);

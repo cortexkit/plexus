@@ -576,52 +576,50 @@ fn run_with(path: &str, seed: bool) {
     }
     assert_eq!(version(path), version_after);
     println!("  second migration run: unchanged");
-    if version_after >= 75 {
-        rehearse_default_search(&descriptor, path);
+    if version_after >= 76 {
+        rehearse_default_grants(&descriptor, path);
     }
 }
 
-/// Run the startup step that seeds the built-in search grants and retires the
+/// Run the startup step that seeds the built-in grants and retires the
 /// hand-made grants they replace. It is a one-time write the daemon makes after
 /// migrating, so a rehearsal shows exactly which grants the first start removes.
-fn rehearse_default_search(descriptor: &cortexkit_store::StorageDescriptor, path: &str) {
-    let grants = |path: &str| -> Vec<String> {
+fn rehearse_default_grants(descriptor: &cortexkit_store::StorageDescriptor, path: &str) {
+    let grants = |path: &str| -> std::collections::BTreeSet<String> {
         let conn = open_existing(path).expect("reopen the copy");
         let mut statement = conn
             .prepare(
-                "SELECT grant_id || ' ' || grantee_principal || ' ' || connection_id || ' ' || action_selectors
-                 FROM grants ORDER BY grant_id",
+                "SELECT grant_id || ' ' || principal || ' ' || grantee_principal || ' connection=' || connection_id || ' ' || authority_kind || ' ' || action_selectors
+                 FROM grants
+                 UNION ALL
+                 SELECT grant_id || ' ' || principal || ' ' || grantee_principal || ' label=' || label || ' ' || authority_kind || ' ' || action_selectors
+                 FROM label_grants",
             )
             .expect("list grants");
         let rows = statement
             .query_map([], |row| row.get(0))
             .expect("query grants")
-            .collect::<Result<Vec<String>, _>>()
+            .collect::<Result<std::collections::BTreeSet<String>, _>>()
             .expect("read grants");
         rows
     };
     let before = grants(path);
     let store = plexus_core::PlexusStore::open(descriptor).expect("open for the startup seed");
     store
-        .ensure_default_search_grants()
-        .expect("seed the default search grants");
+        .ensure_default_grants()
+        .expect("seed the built-in grants");
     drop(store);
     let after = grants(path);
-    let removed: Vec<_> = before.iter().filter(|row| !after.contains(row)).collect();
-    println!("  startup seed retired {} hand-made grants:", removed.len());
-    for row in removed {
-        println!("    {row}");
+    for (verb, rows) in [
+        ("retired", before.difference(&after)),
+        ("created", after.difference(&before)),
+    ] {
+        let rows: Vec<_> = rows.collect();
+        println!("  startup seed {verb} {} grants:", rows.len());
+        for row in rows {
+            println!("    {row}");
+        }
     }
-    let conn = open_existing(path).expect("reopen the copy");
-    let mut statement = conn
-        .prepare("SELECT grant_id || ' ' || grantee_principal FROM label_grants WHERE is_default_search=1 ORDER BY 1")
-        .expect("list default grants");
-    let defaults = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .expect("query default grants")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("read default grants");
-    println!("  default search grants: {}", defaults.join(", "));
 }
 
 fn row_snapshot(

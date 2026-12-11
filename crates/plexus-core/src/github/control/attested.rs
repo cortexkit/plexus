@@ -20,39 +20,13 @@ pub(crate) struct Carrier {
 /// can dispatch. Together they match the carrier grants of onboarded bots.
 /// None grants authority to an agent or binds a repository; the bot still needs
 /// a repository binding to read and both a binding and an agent grant to write.
-pub(crate) const VAULT_APP_IMPORT_ADDITIONAL_CARRIERS: &[Carrier] = &[
-    Carrier {
-        suffix: "reserved-basal",
-        principal: "reserved:basal",
-        kind: "invoke",
-        risk: "write",
-        selectors: &[
-            "add_issue_assignees",
-            "add_issue_comment",
-            "add_issue_labels",
-            "add_pr_review",
-            "add_reaction",
-            "close_issue",
-            "create_issue",
-            "create_pull_request",
-            "edit_issue",
-            "github.issue.get",
-            "github.issue_comment.get",
-            "github.issue_comments.list",
-            "remove_issue_assignees",
-            "remove_issue_label",
-            "reopen_issue",
-            "update_issue_comment",
-        ],
-    },
-    Carrier {
-        suffix: "poll",
-        principal: "direct",
-        kind: "poll",
-        risk: "read",
-        selectors: &["github.issue_timeline.list"],
-    },
-];
+pub(crate) const VAULT_APP_IMPORT_ADDITIONAL_CARRIERS: &[Carrier] = &[Carrier {
+    suffix: "poll",
+    principal: "direct",
+    kind: "poll",
+    risk: "read",
+    selectors: &["github.issue_timeline.list"],
+}];
 
 /// An App identity from the vault's scoped listing, after the watcher validates
 /// the metadata and checks that the named agent is live.

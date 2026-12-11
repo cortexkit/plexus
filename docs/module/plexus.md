@@ -19,9 +19,9 @@ Most of it works without any steps once it is installed.
 
 - **Install:** `ck setup` installs Service Connections, its operator tool `ck-plexus-admin`, and the reviewed service catalog.
 - **Add a web search provider:** store the provider's API key in the Credential Vault. Service Connections connects it on its own and adds it to the providers agents can search with.
-- **Give an agent a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections imports it on its own, with no repositories or permissions. The bot gets its repositories and permissions from the bot policy you approve, which Service Connections applies once it is active on every computer.
+- **Give an agent a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections imports it on its own. The bot starts with no repository bindings or agent permissions; it gets those from the bot policy you approve. Service Connections applies the policy on every computer once the bot is active.
 - **Connect another service:** use `ck-plexus-admin add-write-connection` (actions that change things) or `add-poll-connection` (watching for events). Each previews what it would do by default and asks for one confirmation at this computer before it changes anything.
-- **See and remove permissions:** the Permissions page in the Alfonso apps lists what each agent and module may do. The built-in search permission is one `web-search` row per module, covering current and future eligible providers. If you remove that permission, it stays removed across restarts and store restores. A separate permission you explicitly granted can still allow search.
+- **See and remove permissions:** the Permissions page in the Alfonso apps lists what each agent and module may do. Built-in search is one `web-search` row per module, covering current and future eligible providers. Automations gets three `github` rows for polling, reading CI details and consuming events on labeled connections, plus one row per bot for issue and comment reads and reactions. The bot permission doesn't bind a repository or grant an agent permission to react. Removed defaults stay removed across restarts and store restores. Separate permissions you explicitly grant can still apply.
 
 ## Features
 

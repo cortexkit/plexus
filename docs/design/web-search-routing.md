@@ -24,6 +24,15 @@ or restoring the store does not recreate a removed row; the journal beside
 the database preserves revocations when only the database is restored.
 Additional callers still need an operator grant.
 
+GitHub defaults for Automations use the same one-time seeding and journaled
+revocation as search. Polls, CI reads and event consumption each have one
+`github` label grant, bounded by the current connection ceiling and catalog.
+Each bot handle has its own grant for issue and comment reads, issue search
+and reactions. The grant does not bind a repository or replace the agent's
+authorization to react. Startup never widens the ceiling of an existing bot;
+it logs any built-in actions left out. Removing either type of GitHub grant
+from Permissions leaves it removed, just as for search.
+
 ## Declaration
 
 Plexus's manifest carries two role declarations, built in one place

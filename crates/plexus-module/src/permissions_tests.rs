@@ -144,6 +144,19 @@ fn state_for(store: Arc<PlexusStore>) -> (Arc<ModuleState>, Arc<MockTransport>) 
 }
 
 fn fixture() -> Fixture {
+    let f = fixture_with_bot_defaults();
+    // The existing agent and search samples use handles from before the
+    // GitHub defaults were seeded. Give those cases the same starting rows.
+    sql(&f.scratch)
+        .execute(
+            "DELETE FROM grants WHERE grantee_principal='reserved:basal'",
+            [],
+        )
+        .unwrap();
+    f
+}
+
+fn fixture_with_bot_defaults() -> Fixture {
     let scratch = Scratch::database("permissions");
     let store = Arc::new(PlexusStore::open(&descriptor(&scratch)).unwrap());
     store
@@ -456,6 +469,59 @@ async fn github_carrier_grants_and_policies_are_not_listed() {
         (agents, rows.as_array().unwrap().len()),
         (BTreeSet::from([ALL_AGENT, SPEAK_AGENT]), 4),
         "GitHub carrier grants and policies must stay off the permissions page: {rows}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn permissions_lists_and_revokes_one_github_default_per_bot() {
+    let f = fixture_with_bot_defaults();
+    sql(&f.scratch)
+        .execute(
+            "UPDATE grants SET created_at_ms=5000 WHERE grantee_principal='reserved:basal'",
+            [],
+        )
+        .unwrap();
+    let rows = list(&f.state, json!({})).await;
+    let bots: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["scope"] == "github_bot_default")
+        .collect();
+    assert_eq!(bots.len(), 2, "{rows}");
+    let id = bots[0]["id"].as_str().unwrap();
+    assert_eq!(
+        bots[0],
+        &json!({
+            "id": id, "holder": {"kind":"module","module_id":"basal"},
+            "module":"plexus", "subject_label":"all-bot[bot]", "scope":"github_bot_default",
+            "scope_label":"Read issues and comments, and add reactions, as all-bot[bot]", "granted_at_ms":5000,
+        })
+    );
+    assert_eq!(bots[1]["subject_label"], "speak-bot[bot]");
+    assert!(list(&f.state, json!({"agent_id": ALL_AGENT}))
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["scope"] != "github_bot_default"));
+    assert_eq!(
+        revoke(&f.state, id).await,
+        json!({"result":{"outcome":"revoked"}})
+    );
+    assert_eq!(
+        revoke(&f.state, id).await,
+        json!({"result":{"outcome":"not_found"}})
+    );
+    let after = list(&f.state, json!({})).await;
+    assert_eq!(
+        after
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["scope"] == "github_bot_default")
+            .collect::<Vec<_>>(),
+        [bots[1]]
     );
 }
 
@@ -1241,7 +1307,7 @@ async fn module_search_rows_are_unfiltered_and_revocable_through_the_handler() {
 async fn plexus_module_search_list_vector_matches_handler() {
     use sha2::{Digest, Sha256};
 
-    let f = fixture();
+    let f = fixture_with_bot_defaults();
     sql(&f.scratch)
         .execute("UPDATE grants SET created_at_ms = 1000", [])
         .unwrap();

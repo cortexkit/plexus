@@ -156,8 +156,13 @@ use subscriptions_store::{validate_fixed_args, DUE_SUBSCRIPTIONS_SELECT};
 mod events_store;
 use events_store::{insert_gap_row, insert_keyed_event_row, merge_intervals};
 
+#[path = "store/default_github.rs"]
+mod default_github;
+#[path = "store/default_grants.rs"]
+mod default_grants;
 #[path = "store/default_search.rs"]
 mod default_search;
+pub(crate) use default_github::{BASAL, BOT_ACTIONS as DEFAULT_GITHUB_BOT_ACTIONS};
 #[path = "store/grants.rs"]
 mod grants_store;
 #[path = "store/labels.rs"]
@@ -449,7 +454,7 @@ impl PlexusStore {
                     grant_journal.as_deref().expect("journal was scanned"),
                     |entry| {
                         crate::grant_journal::apply(conn, &entry)
-                            .map(|_| ())
+                            .and_then(|_| default_github::remember_handle_revocation(conn, &entry))
                             .map_err(|e| e.to_string())
                     },
                 )

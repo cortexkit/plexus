@@ -66,6 +66,16 @@ pub(super) fn runtime_with_actions_and_provider(
     actions: &[&str],
     provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
+    runtime_with_carrier(label, carrier, actions, provider, false)
+}
+
+fn runtime_with_carrier(
+    label: &str,
+    carrier: &str,
+    actions: &[&str],
+    provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
+    built_in_carrier: bool,
+) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
     let path = Scratch::database(&format!("github-react-{label}"));
     let store = Arc::new(
         PlexusStore::open(&StorageDescriptor {
@@ -92,18 +102,17 @@ pub(super) fn runtime_with_actions_and_provider(
     store
         .upsert_manifest(plexus_core::storage::CATALOG_PRINCIPAL, &ingested)
         .unwrap();
+    let (owner, connection) = if built_in_carrier {
+        ("direct", "github-handle-app-fixture")
+    } else {
+        ("operator", "conn-react")
+    };
     store
-        .insert_connection(
-            "operator",
-            "conn-react",
-            "github_rest",
-            "active",
-            &json!({}),
-        )
+        .insert_connection(owner, connection, "github_rest", "active", &json!({}))
         .unwrap();
     assert!(
         store
-            .seed_catalog_from_manifest("operator", "conn-react", "github_rest")
+            .seed_catalog_from_manifest(owner, connection, "github_rest")
             .unwrap()
             > 0,
         "the reviewed manifest seeded no catalog actions"
@@ -118,22 +127,30 @@ pub(super) fn runtime_with_actions_and_provider(
             credential_generation: 1,
             status: "enabled".into(),
             proven_at: Some(1),
-            connection_principal: "operator".into(),
-            connection_id: "conn-react".into(),
+            connection_principal: owner.into(),
+            connection_id: connection.into(),
         })
         .unwrap();
     store.bind_github_repo("org/repo", "app-fixture").unwrap();
     let grant = |grant_id: &str| GrantInput {
         grant_id: grant_id.into(),
-        principal: "operator".into(),
-        connection_id: "conn-react".into(),
+        principal: owner.into(),
+        connection_id: connection.into(),
         grantee_principal: format!("reserved:{carrier}"),
         risk_ceiling: "write".into(),
         action_selectors: actions.iter().map(|action| (*action).into()).collect(),
         authority_kind: "invoke".into(),
         expires_at: None,
     };
-    store.insert_grant(&grant("module")).unwrap();
+    if built_in_carrier {
+        Connection::open(path.path()).unwrap().execute(
+            "UPDATE connections SET ceiling_risk='write',ceiling_selectors='[\"add_reaction\"]' WHERE connection_id=?1",
+            [connection],
+        ).unwrap();
+        store.ensure_default_grants().unwrap();
+    } else {
+        store.insert_grant(&grant("module")).unwrap();
+    }
     store
         .insert_agent_grant_for_test(&grant("agent"), AGENT)
         .unwrap();
@@ -144,8 +161,8 @@ pub(super) fn runtime_with_actions_and_provider(
         store
             .insert_policy(&plexus_core::PolicyInput {
                 policy_id: format!("allow-{action}"),
-                principal: "operator".into(),
-                connection_id: "conn-react".into(),
+                principal: owner.into(),
+                connection_id: connection.into(),
                 action_selector: action.into(),
                 effect: "allow".into(),
                 expires_at: None,
@@ -381,6 +398,36 @@ async fn github_react_serves_basal_flows_acting_for_their_agent() {
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(transport.requests().len(), 1);
     assert_eq!(transport.requests()[0].action, "add_reaction");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_react_authorizes_the_agent_stamped_basal_flow_with_the_default_carrier() {
+    // Basal gets its module grant at startup; the fixture still provides the
+    // agent's own grant and policy to react in this repository.
+    let (state, transport, _scratch) = runtime_with_carrier(
+        "default-flow",
+        "basal",
+        &["add_reaction"],
+        crate::consent_test_support::anonymous_handle_credentials(),
+        true,
+    );
+    let reply: Value = serde_json::from_slice(
+        &send(
+            &state,
+            "basal",
+            Some(stamp(true, true)),
+            "github_react",
+            react("default-flow-nonce", "eyes"),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].connection_id, "github-handle-app-fixture");
+    assert_eq!(requests[0].action, "add_reaction");
+    assert_eq!(requests[0].args["content"], "eyes");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

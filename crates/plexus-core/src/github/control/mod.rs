@@ -577,6 +577,7 @@ fn import_with(
         let connection_id = handle_connection_id(&item.app_handle_id);
         module_grants.push(json!({"connection_id":connection_id,"grantee_principal":crate::github::AFT_PRINCIPAL,"action_selectors":aft}));
         module_grants.push(json!({"connection_id":connection_id,"grantee_principal":crate::github::PREFRONTAL_PRINCIPAL,"action_selectors":prefrontal_selectors()}));
+        module_grants.push(json!({"connection_id":connection_id,"grantee_principal":crate::storage::BASAL,"action_selectors":crate::storage::DEFAULT_GITHUB_BOT_ACTIONS}));
         matrix.insert(item.agent_id.clone(), agent_matrix);
         rows.push(GithubImportRow {
             handle: import_handle(item),

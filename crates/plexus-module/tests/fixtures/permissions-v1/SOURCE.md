@@ -34,8 +34,9 @@ by Plexus, not copied from cingulate and not included in its `SHA256SUMS`.
 They illustrate the module-holder rules in cingulate's
 `docs/contracts/permissions-v1.md` at commit `5f9a598`: a bare `module_id`, no
 agent fields, and no display label without an authoritative module name.
-The list includes agent bot rows and the `web_search` and `code_search`
-capabilities held by `broca`. Three web provider grants fold into one row.
+The list includes agent bot rows, the `web_search` and `code_search`
+capabilities held by `broca`, and one revocable `github_bot_default` row
+per bot held by `basal`. Three web provider grants fold into one row.
 
 The generator binds a cingulate route and calls the real permissions handler
 against a file-backed fixture store with fixed grant mint times. `.json` is

@@ -1,7 +1,7 @@
 //! Built-in search grants, bounded by the same label and connection gates as operator grants.
 
 use super::*;
-use rusqlite::params;
+use default_grants::{DefaultGrant, Target};
 
 pub(super) const LABEL: &str = "web-search";
 const OWNER: &str = "direct";
@@ -90,21 +90,13 @@ fn ensure_memberships(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn seed_grant(conn: &Connection, grantee: &str, grant_id: &str) -> rusqlite::Result<bool> {
-    let exists_or_revoked: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM label_grants WHERE principal=?1 AND grant_id=?2 AND is_default_search=1)
-             OR EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)",
-        (OWNER, grant_id), |row| row.get(0),
-    )?;
-    if exists_or_revoked {
-        return Ok(false);
+fn search_default<'a>(grantee: &'a str, id: &'a str) -> DefaultGrant<'a> {
+    DefaultGrant {
+        owner: OWNER,
+        id,
+        grantee,
+        target: Target::SearchLabel,
     }
-    conn.execute(
-        "INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,
-             action_selectors,created_at_ms,is_default_search) VALUES (?1,?2,?3,?4,'invoke',?5,?6,1)",
-        params![grant_id, OWNER, grantee, LABEL, ACTIONS, now_ms()],
-    )?;
-    Ok(true)
 }
 
 impl PlexusStore {
@@ -113,7 +105,7 @@ impl PlexusStore {
         self.inner.with_conn_fenced(|conn| {
             ensure_memberships(conn)?;
             for &(grantee, id) in DEFAULT_SEARCH_GRANTS {
-                if seed_grant(conn, grantee, id)? {
+                if search_default(grantee, id).seed(conn, ACTIONS)? {
                     // Perform the cutover once, atomically with the creation or
                     // adoption of the default. Later operator grants stay put.
                     self.retire_redundant_search_grants(conn, grantee, id)?;
@@ -161,13 +153,8 @@ impl PlexusStore {
         if owner != OWNER {
             return Ok(false);
         }
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM label_grants WHERE principal=?1 AND grant_id=?2 AND is_default_search=1)
-                     OR EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)",
-                (owner, *id), |row| row.get(0),
-            )
-        })
+        self.inner
+            .with_read(|conn| search_default(grantee, id).has_history(conn))
     }
 
     fn retire_redundant_search_grants(
@@ -201,24 +188,7 @@ impl PlexusStore {
         let mut kept = Vec::new();
         for (grant_id, redundant) in grants {
             if redundant {
-                self.revoke_grant_on_conn(
-                    conn,
-                    OWNER,
-                    &grant_id,
-                    "system",
-                    Some(&|row| {
-                        let mut audit = AuditRecord::ceremony(
-                            OWNER,
-                            None,
-                            Some(&row.connection_id),
-                            "revoke_grant",
-                            &row.risk_ceiling,
-                            None,
-                        );
-                        audit.acting_principal = "system".into();
-                        audit
-                    }),
-                )?;
+                self.retire_module_grant(conn, OWNER, &grant_id)?;
             } else {
                 kept.push(grant_id);
             }
