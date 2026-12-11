@@ -163,6 +163,7 @@ fn searxng_migration_57_is_additive_across_forward_rollback_and_forward_again() 
         grant_journal: None,
         plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
+        usage_outbox: Default::default(),
         github_bot_binding_changed: Default::default(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -468,6 +469,7 @@ fn migration_25_preserves_live_grants_and_records_only_future_revocations() {
         grant_journal: None,
         plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
+        usage_outbox: Default::default(),
         github_bot_binding_changed: Default::default(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -746,6 +748,7 @@ fn migration_31_adds_the_actor_reason_and_old_rows_stay_readable() {
         grant_journal: None,
         plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
+        usage_outbox: Default::default(),
         github_bot_binding_changed: Default::default(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -821,6 +824,7 @@ fn migration_32_adds_web_search_columns_and_limits_additively() {
         grant_journal: None,
         plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
+        usage_outbox: Default::default(),
         github_bot_binding_changed: Default::default(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -929,6 +933,7 @@ fn migration_35_adds_scope_columns_additively() {
         grant_journal: None,
         plugin_recovery: Default::default(),
         outbox_ready: tokio::sync::Notify::new(),
+        usage_outbox: Default::default(),
         github_bot_binding_changed: Default::default(),
         orphan_sweep_after: Default::default(),
         ci_runs: Default::default(),
@@ -2430,6 +2435,7 @@ fn action_request_hash_failures_abort_create_and_reuse_writes() {
                 target_rules::LocalRuleHolder::Module,
                 &Default::default(),
             ),
+            None,
         )
     });
     assert!(reused.is_err(), "reuse lookup must return the hash failure");
@@ -2649,6 +2655,7 @@ fn a_concurrent_identical_write_raises_one_action_request() {
                     target_rules::LocalRuleHolder::Module,
                     &Default::default(),
                 ),
+                None,
             )
             .expect("ensure request")
     };

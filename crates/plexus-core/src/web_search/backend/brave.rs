@@ -128,6 +128,10 @@ impl WebSearchBackend for BraveRestBackend {
         args
     }
 
+    fn raw_result_count(&self, reply: &Value) -> Option<usize> {
+        web_results(reply).ok().map(<[_]>::len)
+    }
+
     fn map_reply(
         &self,
         reply: &Value,

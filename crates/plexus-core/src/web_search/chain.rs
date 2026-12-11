@@ -857,16 +857,20 @@ impl WebSearchService {
                 audit.search.request_id = Some(reservation.request_id.clone());
                 // Authorization has not read the provider key. The spend check
                 // runs before dispatch and must stop the walk on a refusal.
-                let budget_hold = match self.budget_peer.as_ref().map_or(Ok(None), |budget| {
-                    match selection.estimate_nanos(allowance_left, prepared.query.max_results)? {
-                        Some(nanos) => budget.check(
-                            &reservation.request_id,
-                            nanos,
-                            audit.budget_attribution.as_ref(),
-                        ),
-                        None => Ok(None),
-                    }
-                }) {
+                let mut paid = false;
+                let budget_hold = match selection
+                    .estimate_nanos(allowance_left, prepared.query.max_results)
+                    .and_then(|estimate| {
+                        paid = estimate.is_some();
+                        match (estimate, &self.budget_peer) {
+                            (Some(nanos), Some(budget)) => budget.check(
+                                &reservation.request_id,
+                                nanos,
+                                audit.budget_attribution.as_ref(),
+                            ),
+                            _ => Ok(None),
+                        }
+                    }) {
                     Ok(hold) => hold,
                     Err(refusal) => {
                         let dispatched = engine.refuse_before_transmit(
@@ -879,7 +883,37 @@ impl WebSearchService {
                         return Err(SkipReason::Unavailable);
                     }
                 };
-                let dispatched = engine.revalidate_and_dispatch(&reservation);
+                let dispatched = if paid {
+                    let occurred_at_ms = (self.clock)();
+                    engine.dispatch_metered_search(&reservation, &|response| {
+                        // Count what the vendor returned, before Plexus filters
+                        // or caps the results it shows to the caller.
+                        let results = if response.transmission == TransmissionState::Sent
+                            && response.error_code.is_none()
+                        {
+                            response
+                                .response
+                                .as_ref()
+                                .filter(|body| {
+                                    body.get("isError").and_then(Value::as_bool) != Some(true)
+                                })
+                                .and_then(|body| backend.raw_result_count(body))
+                        } else {
+                            None
+                        };
+                        crate::usage::Report::request(
+                            &reservation.request_id,
+                            &selection.route.provider,
+                            &selection.route.model,
+                            occurred_at_ms,
+                            audit.budget_attribution.as_ref(),
+                        )
+                        .with_budget_request(budget_hold.as_ref().map(|hold| hold.request_id()))
+                        .with_result_count(results, selection.prices_results())
+                    })
+                } else {
+                    engine.revalidate_and_dispatch(&reservation)
+                };
                 if let Some(hold) = budget_hold {
                     hold.finish(dispatched.transmission);
                 }

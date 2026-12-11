@@ -23,6 +23,138 @@ fn ordinary_request() -> AuthorizationRequest {
 }
 
 #[test]
+fn approved_agent_invoke_reports_original_owner_after_restart() {
+    use crate::consent_card::{ElicitationCallError, ElicitationRoute, CONSENT_REQUEST};
+    use crate::scope::{ScopeDescription, ScopeReadError, ScopeStatus};
+
+    struct FilingOnly;
+    impl ElicitationRoute for FilingOnly {
+        fn call_scoped(
+            &self,
+            _: &CallScope,
+            operation: &str,
+            _: Value,
+            _: std::time::Duration,
+        ) -> Result<Value, ElicitationCallError> {
+            if operation == CONSENT_REQUEST {
+                Ok(serde_json::json!({"elicitation_id":"pending-card"}))
+            } else {
+                Err(ElicitationCallError::OutcomeUnknown)
+            }
+        }
+    }
+
+    struct LiveScope(CallScope);
+    impl ScopeReader for LiveScope {
+        fn describe(&self, _: &str, _: &str) -> Result<ScopeDescription, ScopeReadError> {
+            Ok(ScopeDescription {
+                status: ScopeStatus::Live,
+                owner_synced: true,
+                owner_configured: true,
+                expires_at_ms: None,
+                parent: None,
+                live: Some(self.0.clone()),
+            })
+        }
+    }
+
+    let scope = CallScope {
+        owner: "reserved:prefrontal".into(),
+        scope_ref: "original-session".into(),
+        scope_epoch: 1,
+        kind: Some("head".into()),
+        parent: None,
+        parent_state: None,
+        agent_id: Some("original-alfonso".into()),
+        flow_id: None,
+        delegates: true,
+        owner_authorized: true,
+    };
+    let path = crate::test_scratch::Scratch::database("held-invoke-usage");
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
+    let credentials = Arc::new(StubCredentialSource::with_default_success(
+        b"fixture".to_vec(),
+    ));
+    let approval_id = {
+        let fixture = hash_test_engine_for_descriptor(&descriptor);
+        let store = fixture.store().clone();
+        let generation = store
+            .connection("direct", "connection")
+            .unwrap()
+            .unwrap()
+            .generation;
+        assert!(store
+            .rebind_credential_reference("direct", "connection", generation, "fixture:usage")
+            .unwrap());
+        store
+            .set_policy("direct", "connection", "*", "ask_first", None)
+            .unwrap();
+        store
+            .insert_grant(&GrantInput {
+                grant_id: "approval-admin".into(),
+                principal: "direct".into(),
+                connection_id: "connection".into(),
+                grantee_principal: "operator".into(),
+                risk_ceiling: "write".into(),
+                action_selectors: vec!["write_item".into()],
+                authority_kind: "connection_admin".into(),
+                expires_at: None,
+            })
+            .unwrap();
+        let transport = Arc::new(MockTransport::default());
+        let engine = GovernanceEngine::new(store.clone(), credentials.clone(), transport.clone())
+            .with_consent_cards(Arc::new(ConsentCards::new(Arc::new(FilingOnly))));
+        let result = engine.invoke_held_with_usage(
+            ordinary_request()
+                .with_call_key("held-invoke-usage")
+                .with_scope_attribution_only(scope.clone()),
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+            Some(crate::usage::Attribution {
+                agent_id: Some("original-alfonso".into()),
+                project_id: Some("original-project".into()),
+            }),
+        );
+        assert!(
+            matches!(result, Err(Denial::ConsentUnavailable { .. })),
+            "{result:?}"
+        );
+        assert!(transport.requests().is_empty());
+        assert!(store.pending_usage(1).unwrap().is_empty());
+        let mut pending = store.list_action_requests("direct").unwrap();
+        assert_eq!(pending.len(), 1);
+        let pending = pending.pop().unwrap();
+        assert_eq!(pending.elicitation_id.as_deref(), Some("pending-card"));
+        pending.request_id
+    };
+
+    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let transport = Arc::new(MockTransport::default());
+    transport.set_response(crate::transport::MockResponse::Success(
+        serde_json::json!({"ok":true}),
+    ));
+    let engine = GovernanceEngine::new(store.clone(), credentials, transport.clone())
+        .with_scope_reader(Arc::new(LiveScope(scope)));
+    let outcome = engine
+        .approve_request("direct", &approval_id, "operator")
+        .unwrap();
+    assert_eq!(outcome.transmission, TransmissionState::Sent);
+    let reports = store.pending_usage(5).unwrap();
+    assert_eq!(
+        reports.len(),
+        1,
+        "the approved vendor dispatch must report usage"
+    );
+    assert_eq!(reports[0].producer_ref, transport.requests()[0].request_id);
+    let params: Value = serde_json::from_str(&reports[0].params_json).unwrap();
+    assert_eq!(
+        params["owner"],
+        serde_json::json!({"agent_id":"original-alfonso","project_id":"original-project"})
+    );
+    assert_eq!(params["provider"], "mock");
+    assert_eq!(params["model"], "write_item");
+}
+
+#[test]
 fn safety_ask_first_writes_skips_only_local_ask_and_audits_skip() {
     let engine = ordinary_test_engine();
     let store = engine.store();
@@ -396,6 +528,7 @@ fn shape_reuse_never_crosses_requesters() {
                         crate::storage::target_rules::LocalRuleHolder::Module,
                         &Default::default(),
                     ),
+                    None,
                 )
                 .unwrap(),
         );

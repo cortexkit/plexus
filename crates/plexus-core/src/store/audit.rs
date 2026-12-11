@@ -223,8 +223,9 @@ impl PlexusStore {
         relay_origin: Option<&RelayOrigin>,
         on_behalf_of_agent: Option<&str>,
         rules: RuleAudit<'_>,
+        usage: Option<&crate::usage::Report<'_>>,
     ) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let append = |conn: &Connection| {
             append_audit_on_conn_with(
                 conn,
                 record,
@@ -236,7 +237,11 @@ impl PlexusStore {
                     ..AuditContext::default()
                 },
             )
-        })
+        };
+        match usage {
+            Some(report) => self.write_usage_and_audit(report, append),
+            None => self.inner.with_conn_fenced(|conn| append(conn)),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -249,8 +254,9 @@ impl PlexusStore {
         row_id: Option<&str>,
         card_ref: Option<&str>,
         rules: RuleAudit<'_>,
+        usage: Option<&crate::usage::Report<'_>>,
     ) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let append = |conn: &Connection| {
             append_audit_on_conn_with(
                 conn,
                 record,
@@ -264,7 +270,11 @@ impl PlexusStore {
                     ..AuditContext::default()
                 },
             )
-        })
+        };
+        match usage {
+            Some(report) => self.write_usage_and_audit(report, append),
+            None => self.inner.with_conn_fenced(|conn| append(conn)),
+        }
     }
 
     /// The one audit INSERT. `query_text` and `result_count` are `Some` only for

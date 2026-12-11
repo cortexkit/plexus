@@ -290,6 +290,9 @@ pub(super) fn spawn_trigger_scheduler_every(
         let mut last_sweep: Option<std::time::Instant> = None;
         let mut last_health_probe: Option<std::time::Instant> = None;
         let mut poll_diagnostics = PollPassDiagnostics::default();
+        let mut usage = state.runtime.usage_peer.as_ref().map(|peer| {
+            plexus_core::usage::UsageDrain::new(Arc::clone(&state.runtime.store), Arc::clone(peer))
+        });
         loop {
             tokio::select! {
                 biased;
@@ -398,6 +401,16 @@ pub(super) fn spawn_trigger_scheduler_every(
                             state.runtime.rest_transport.sweep_idle();
                         }
                     });
+                }
+                _ = async {
+                    match &usage {
+                        Some(drain) => drain.ready().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(drain) = &mut usage {
+                        blocking_section(|| drain.drain(plexus_core::storage::now_ms));
+                    }
                 }
             }
         }

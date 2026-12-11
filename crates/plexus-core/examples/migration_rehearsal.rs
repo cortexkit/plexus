@@ -1019,6 +1019,58 @@ mod seeded_rehearsal_tests {
     }
 
     #[test]
+    fn seeded_schema_73_backup_rehearses_usage_outbox_migration() {
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_73_backup_rehearses_usage_outbox_migration";
+        const ENV: &str = "PLEXUS_SEEDED_73_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            backup_live(&path);
+            return;
+        }
+        let scratch = plexus_core::test_scratch::Scratch::database("seeded-schema-73");
+        let inner = cortexkit_store::open_sqlite(&plexus_core::storage::plexus_store_descriptor(
+            scratch.to_string_lossy(),
+        ))
+        .unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().position(|m| m.version == 74).unwrap();
+        inner.migrate("plexus", &migrations[..boundary]).unwrap();
+        inner.with_conn_fenced(|conn| conn.execute_batch("INSERT INTO connections(principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+            VALUES('direct','example','exa_rest','active',1,2);
+            INSERT INTO audit_journal(ts,principal,actor,acting_principal,decision,reason_code,connection_id)
+            VALUES(2,'direct','direct','direct','allow','dispatched','example');")).unwrap();
+        drop(inner);
+        let path = scratch.path().to_str().unwrap();
+        let before = counts(path);
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let head = format!(
+            "schema version: 73 -> {}",
+            migrations.last().unwrap().version
+        );
+        for expected in [
+            head.as_str(),
+            "usage_outbox",
+            "tables with row drift: 0",
+            "second migration run: unchanged",
+        ] {
+            assert!(stdout.contains(expected), "{expected}: {stdout}");
+        }
+        println!("{stdout}");
+        assert_eq!(version(path), 73);
+        assert_eq!(counts(path), before);
+    }
+
+    #[test]
     fn seeded_schema_49_backup_rehearses_migration_50_without_row_drift() {
         const NAME: &str = "seeded_rehearsal_tests::seeded_schema_49_backup_rehearses_migration_50_without_row_drift";
         const ENV: &str = "PLEXUS_SEEDED_49_BACKUP";

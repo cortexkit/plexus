@@ -91,6 +91,45 @@ fn service() -> WebSearchService {
         .with_chain_backend(Arc::new(SearxngRestBackend))
 }
 
+#[test]
+fn invoke_records_credentialed_but_not_anonymous_dispatches() {
+    use crate::governance::AuthorizationRequest;
+    use crate::transport::MockResponse;
+
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("invoke-usage");
+    connect(
+        engine.store(),
+        CONNECTION,
+        "direct",
+        "https://example.test/",
+        false,
+    );
+    for (connection, arguments) in [
+        ("exa", json!({"query":"fixture"})),
+        (CONNECTION, json!({"q":"fixture"})),
+    ] {
+        transport.set_response(MockResponse::Success(json!({"results":[]})));
+        let outcome = engine
+            .invoke_held_with_usage(
+                AuthorizationRequest::new("direct", connection, "search", arguments),
+                Instant::now() + Duration::from_secs(3),
+                None,
+            )
+            .unwrap();
+        assert_eq!(outcome.transmission, TransmissionState::Sent);
+    }
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    let rows = engine.store().pending_usage(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].producer_ref, requests[0].request_id);
+    let params: Value = serde_json::from_str(&rows[0].params_json).unwrap();
+    assert_eq!(params["model"], "search");
+    assert_eq!(params["measurements"].as_array().unwrap().len(), 1);
+    assert!(params.get("budget_request_id").is_none());
+    assert!(params.get("owner").is_none());
+}
+
 struct Recorded {
     result: Result<WebSearchResponse, WebSearchRefusal>,
     service: WebSearchService,

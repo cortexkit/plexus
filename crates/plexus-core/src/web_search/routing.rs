@@ -210,10 +210,16 @@ pub struct Selection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SearchPrice {
     per_request: serde_json::Number,
-    per_result: serde_json::Number,
+    per_result: Option<serde_json::Number>,
 }
 
 impl Selection {
+    pub(super) fn prices_results(&self) -> bool {
+        self.price
+            .as_ref()
+            .is_some_and(|price| price.per_result.is_some())
+    }
+
     pub(super) fn estimate_nanos(
         &self,
         allowance_left: bool,
@@ -226,7 +232,11 @@ impl Selection {
             return Ok(None);
         };
         let per_request = price.per_request.as_f64().unwrap_or_default();
-        let per_result = price.per_result.as_f64().unwrap_or_default();
+        let per_result = price
+            .per_result
+            .as_ref()
+            .and_then(serde_json::Number::as_f64)
+            .unwrap_or_default();
         let nanos = ((per_request + per_result * f64::from(max_results)) * 1_000_000_000.0).ceil();
         if nanos > cortexkit_role_budget::MAX_NANOS as f64 {
             return Err(super::WebSearchRefusal::RoutingUnavailable);
@@ -251,7 +261,7 @@ fn search_price(answer: &Value) -> Option<SearchPrice> {
     };
     Some(SearchPrice {
         per_request: rate("request.per_request").unwrap_or_else(|| 0.into()),
-        per_result: rate("output.per_result").unwrap_or_else(|| 0.into()),
+        per_result: rate("output.per_result"),
     })
 }
 
@@ -487,7 +497,7 @@ pub fn routing_provider(modules: &Value) -> Result<String, DiscoveryFailure> {
     catalog_owner(modules, ROUTING_CAPABILITY)
 }
 
-pub(super) fn catalog_owner(modules: &Value, capability: &str) -> Result<String, DiscoveryFailure> {
+pub(crate) fn catalog_owner(modules: &Value, capability: &str) -> Result<String, DiscoveryFailure> {
     let mut found = modules
         .as_array()
         .into_iter()

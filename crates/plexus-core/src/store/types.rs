@@ -1243,6 +1243,10 @@ pub struct ActionRequestRecord {
     pub elicitation_id: Option<String>,
     #[serde(skip)]
     pub(crate) rule_offer: Option<super::target_rules::RuleOffer>,
+    /// Spending attribution for an agent invoke, including when a later
+    /// approval sends it after the original call has ended.
+    #[serde(skip)]
+    pub(crate) usage_owner: Option<crate::usage::Attribution>,
 }
 
 /// How one consent answer settles a still-pending approval request, stored by

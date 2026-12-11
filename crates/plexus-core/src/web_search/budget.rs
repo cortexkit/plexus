@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use cortexkit_role_budget as contract;
 use serde_json::Value;
-use subc_protocol::scope::{ScopeKind, ScopeStamp};
 
 use super::{routing, WebSearchRefusal};
 use crate::github_identity::SubcPrefrontalRoutePeer;
@@ -15,25 +14,7 @@ use crate::transport::TransmissionState;
 
 const TIMEOUT: Duration = Duration::from_millis(300);
 
-/// Attribution only. Budget checks do not borrow the caller's authority.
-#[derive(Clone)]
-pub struct Attribution {
-    agent_id: Option<String>,
-    project_id: Option<String>,
-}
-
-impl Attribution {
-    pub fn from_stamp(stamp: &ScopeStamp) -> Self {
-        Self {
-            agent_id: if stamp.kind == ScopeKind::Worker {
-                stamp.attributes.on_behalf_of_agent.clone()
-            } else {
-                stamp.attributes.agent_id.clone()
-            },
-            project_id: stamp.project_id.clone(),
-        }
-    }
-}
+pub use crate::usage::Attribution;
 
 pub struct CatalogBudgetPeer {
     route: Arc<SubcPrefrontalRoutePeer>,
@@ -160,7 +141,12 @@ pub(super) struct Hold<'a> {
 }
 
 impl Hold<'_> {
+    pub(super) fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
     pub(super) fn finish(self, transmission: TransmissionState) {
+        // An unknown outcome might have spent the hold, just like a sent call.
         if transmission == TransmissionState::NotSent {
             let params = serde_json::to_value(contract::ReleaseRequest::new(self.hold_id))
                 .expect("a hold id is a JSON string");
@@ -168,11 +154,6 @@ impl Hold<'_> {
                 self.peer
                     .route
                     .call_module(&self.owner, contract::RELEASE, params, None, TIMEOUT);
-        } else {
-            // Usage reporting belongs here. The owner matches spend by the
-            // verdict's request id, not by the hold id. OutcomeUnknown may
-            // have spent, so it must not release the hold.
-            let _usage_match = (self.request_id, self.hold_id);
         }
     }
 }

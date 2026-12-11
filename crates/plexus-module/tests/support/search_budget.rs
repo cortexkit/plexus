@@ -9,7 +9,7 @@ use plexus_core::web_search::{
     WebSearchService,
 };
 use plexus_core::{GovernanceEngine, MockResponse, MockTransport, SubcPrefrontalRoutePeer};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -80,6 +80,7 @@ impl Peer {
         let scripted = answer.clone();
         let caller = serde_json::to_value(caller).unwrap();
         let task = tokio::spawn(async move {
+            let mut ingested = HashMap::new();
             while let Some(frame) = read_frame(&mut stream).await.unwrap() {
                 if frame.header.ty != FrameType::Request {
                     continue;
@@ -111,6 +112,19 @@ impl Peer {
                             reply
                         }
                         "budget.release" => sample("release-released"),
+                        "spend.event.ingest" => {
+                            let report = &request["params"];
+                            let id = report["producer_ref"].as_str().unwrap().to_owned();
+                            let disposition = match ingested.insert(id, report.clone()) {
+                                Some(prior) => {
+                                    assert_eq!(&prior, report);
+                                    "exact_redelivery"
+                                }
+                                None => "recorded",
+                            };
+                            json!({"result":{"disposition":disposition,"event_id":"fixture-event",
+                                "transitions_written":0,"quarantine_evidence_written":0,"waiting_for_target":false}})
+                        }
                         method => panic!("unexpected stand-in operation: {method}"),
                     }
                 };
@@ -156,6 +170,35 @@ impl Peer {
             .find(|call| call.envelope["method"] == method)
             .unwrap();
         capture(filename, &call.wire);
+    }
+
+    async fn wait_usage(&self, count: usize) {
+        timeout(Duration::from_secs(8), async {
+            while self.calls("spend.event.ingest").len() < count {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("usage should drain to the running owner");
+    }
+
+    fn assert_usage_frame(&self, reference: &str, mut expected: Value, capture_name: &str) {
+        let calls = self.calls.lock().unwrap();
+        let call = calls
+            .iter()
+            .find(|call| {
+                call.envelope["method"] == "spend.event.ingest"
+                    && call.envelope["params"]["producer_ref"] == reference
+            })
+            .expect("usage for this vendor attempt");
+        assert!(call.envelope["params"]["occurred_at_ms"]
+            .as_i64()
+            .is_some_and(|at| at > 0));
+        expected["params"]["occurred_at_ms"] = call.envelope["params"]["occurred_at_ms"].clone();
+        assert_eq!(call.wire, serde_json::to_vec(&expected).unwrap());
+        if let Some(dir) = std::env::var_os("PLEXUS_CAPTURE_USAGE_REPORTS") {
+            fs::write(Path::new(&dir).join(capture_name), &call.wire).unwrap();
+        }
     }
 }
 
@@ -236,7 +279,8 @@ fn assert_reply_sample(frame: Frame, name: &str, v1: bool, detail: Value) {
     );
 }
 
-const PRICE: &str = r#"{"basis":"metered","rates":{"request.per_request":{"rate":0.01},"output.per_result":{"rate":0.001}}}"#;
+const PRICE: &str = r#"{"basis":"metered","rates":{"request.per_request":{"rate":0.01}}}"#;
+const PRICE_PER_RESULT: &str = r#"{"basis":"metered","rates":{"request.per_request":{"rate":0.01},"output.per_result":{"rate":0.001}}}"#;
 
 async fn routing_peer(
     connection: &subc_transport::ConnectionInfo,
@@ -264,13 +308,13 @@ async fn budget_peer(
         daemon,
         "astrocyte",
         &["budget/v1"],
-        &["budget.verdict", "budget.release"],
+        &["budget.verdict", "budget.release", "spend.event.ingest"],
     )
     .await;
     Peer::spawn(stream, sample("verdict-refuse"), caller)
 }
 
-async fn enroll_exa(client: &mut TcpStream) {
+async fn enroll_exa(client: &mut TcpStream) -> String {
     wait_for_module_catalog(client).await;
     let tools = open_live_route(client).await;
     wait_for_connector_home_held(client, tools).await;
@@ -293,6 +337,7 @@ async fn enroll_exa(client: &mut TcpStream) {
         json!({"connection_id":issued["result"]["connection_id"],"grantee_principal":"reserved:prefrontal",
             "authority_kind":"invoke","risk_ceiling":"read","action_selectors":["search"]})).await);
     assert!(grant.get("result").is_some(), "{grant}");
+    issued["result"]["connection_id"].as_str().unwrap().into()
 }
 
 async fn wait_for_peer(client: &mut TcpStream, id: &str) {
@@ -469,7 +514,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
             "POST",
             "/search",
             200,
-            json!({"results":[{"url":"https://example.com","title":"Local fixture result"}]}),
+            json!({"results":[{"url":"https://example.com","title":"Local fixture result"},{"title":"Unusable result still returned by the vendor"}]}),
         )],
         None,
     )
@@ -494,7 +539,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let router = routing_peer(&connection, &daemon, plexus.clone()).await;
     let mut operator = connect_client(&connection).await;
     wait_for_peer(&mut operator, "striatum").await;
-    enroll_exa(&mut operator).await;
+    let exa = enroll_exa(&mut operator).await;
 
     let carriers =
         json!([{"principal":{"kind":"reserved","module_id":"plexus"},"targets":["striatum"]}]);
@@ -543,6 +588,22 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     }
     let budget = budget_peer(&connection, &daemon, plexus).await;
     wait_for_peer(&mut operator, "astrocyte").await;
+    budget.wait_usage(2).await;
+    for (index, call) in budget.calls("spend.event.ingest").iter().enumerate() {
+        let reference = call["params"]["producer_ref"].as_str().unwrap();
+        budget.assert_usage_frame(
+            reference,
+            expected_usage(
+                reference,
+                "exa",
+                "search",
+                json!({"agent_id":"example-head"}),
+                None,
+                Some("observed"),
+            ),
+            &format!("search-no-owner-{}.request.json", index + 1),
+        );
+    }
 
     let spoof = federated_body(send_tool_request(&mut worker.0, worker.1, 4, manifest::WEB_SEARCH_TOOL,
         json!({"query":"identity from arguments", "agent_id":"not-stamped", "project_id":"not-stamped"})).await);
@@ -584,7 +645,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let calls = budget.calls("budget.verdict");
     assert_eq!(calls[0]["params"]["agent_id"], "example-alfonso");
     assert_eq!(calls[0]["params"]["project_id"], "example-project");
-    assert_eq!(calls[0]["params"]["est_cost_nanos"], 15_000_000);
+    assert_eq!(calls[0]["params"]["est_cost_nanos"], 10_000_000);
 
     for (field, value) in [
         ("scope", "workspace"),
@@ -616,8 +677,46 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert!(calls.last().unwrap()["params"].get("project_id").is_none());
 
     budget.set_answer(Some(sample("verdict-allow-with-hold")));
-    let body = federated_body(search(&mut worker, "paid and allowed").await);
-    assert_eq!(body["result"]["cached"], false, "{body}");
+    for (price, query, kind, estimate, reports, capture_name) in [
+        (
+            PRICE,
+            "paid and allowed",
+            "observed",
+            10_000_000,
+            4,
+            "search-held.request.json",
+        ),
+        (
+            PRICE_PER_RESULT,
+            "paid per result",
+            "billed",
+            15_000_000,
+            5,
+            "search-held-per-result.request.json",
+        ),
+    ] {
+        router.set_answer(Some(serde_json::from_str(price).unwrap()));
+        let body = federated_body(search(&mut worker, query).await);
+        assert_eq!(body["result"]["cached"], false, "{body}");
+        assert_eq!(body["result"]["results"].as_array().unwrap().len(), 1);
+        budget.wait_usage(reports).await;
+        let verdict = budget.calls("budget.verdict").pop().unwrap();
+        assert_eq!(verdict["params"]["est_cost_nanos"], estimate);
+        let request_id = verdict["params"]["request_id"].as_str().unwrap();
+        let reference = request_id.strip_prefix("plexus:ws:").unwrap();
+        budget.assert_usage_frame(
+            reference,
+            expected_usage(
+                reference,
+                "exa",
+                "search",
+                json!({"agent_id":"example-alfonso","project_id":"example-project"}),
+                Some(request_id),
+                Some(kind),
+            ),
+            capture_name,
+        );
+    }
     let count = budget.calls("budget.verdict").len();
     let body = federated_body(search(&mut worker, "paid and allowed").await);
     assert_eq!(body["result"]["cached"], true, "{body}");
@@ -659,6 +758,29 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(warning_count("unrecognized limit scope \"fleet\""), 1);
     assert_eq!(warning_count("unrecognized limit period \"week\""), 1);
 
+    let invoked = federated_body(send_tool_request(&mut worker.0, worker.1, 200,
+        manifest::INVOKE_TOOL, json!({"op":"call","connection":exa,"action":"search","args":{"query":"invoke usage fixture"}})).await);
+    assert!(invoked.get("result").is_some(), "{invoked}");
+    budget.wait_usage(8).await;
+    let invokes = budget.calls("spend.event.ingest");
+    let invoke = invokes
+        .iter()
+        .find(|call| call["params"]["provider"] == "exa_rest")
+        .unwrap();
+    let reference = invoke["params"]["producer_ref"].as_str().unwrap();
+    budget.assert_usage_frame(
+        reference,
+        expected_usage(
+            reference,
+            "exa_rest",
+            "search",
+            json!({"agent_id":"example-alfonso","project_id":"example-project"}),
+            None,
+            None,
+        ),
+        "connector-invoke.request.json",
+    );
+
     fs::write(read_log.with_extension("unavailable"), "").unwrap();
     budget.set_answer(Some(sample("verdict-allow-with-hold")));
     let body = federated_body(search(&mut worker, "paid but not sent").await);
@@ -666,6 +788,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let release = budget.calls("budget.release");
     assert_eq!(release.len(), 1);
     assert_eq!(release[0]["params"], sample("release-request"));
+    assert_eq!(budget.calls("spend.event.ingest").len(), 8);
     budget.capture_last("budget.verdict", "budget.verdict.request.json");
     budget.capture_last("budget.release", "budget.release.request.json");
 
@@ -682,4 +805,41 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         assert_eq!(params["kind"], "search");
         assert!(params.get("hold_id").is_none());
     }
+}
+
+fn expected_usage(
+    reference: &str,
+    provider: &str,
+    model: &str,
+    owner: Value,
+    hold: Option<&str>,
+    results_kind: Option<&str>,
+) -> Value {
+    // The pinned Spending Tracker fixture defines the ingest request layout.
+    // Keep that layout and substitute the values specific to the Plexus call.
+    let mut request: Value = serde_json::from_str(include_str!(
+        "../fixtures/usage-reports/pushed-report.request.json"
+    ))
+    .unwrap();
+    let params = request["params"].as_object_mut().unwrap();
+    if let Some(hold) = hold {
+        params.insert("budget_request_id".into(), json!(hold));
+    } else {
+        params.remove("budget_request_id");
+    }
+    params.insert("producer".into(), json!("plexus"));
+    params.insert("producer_ref".into(), json!(reference));
+    params.insert("provider".into(), json!(provider));
+    params.insert("model".into(), json!(model));
+    params.insert("owner".into(), owner);
+    let measurement = |kind, role, unit, count| {
+        json!({"kind":kind, "quantity_exponent":0,
+        "quantity_units":count,"role":role,"source":"plexus","unit":unit})
+    };
+    let mut measurements = vec![measurement("billed", "request", "request", 1)];
+    if let Some(kind) = results_kind {
+        measurements.push(measurement(kind, "output", "result", 2));
+    }
+    params.insert("measurements".into(), json!(measurements));
+    request
 }

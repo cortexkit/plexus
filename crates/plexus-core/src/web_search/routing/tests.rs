@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn result_rate_presence_distinguishes_unpriced_from_explicit_zero() {
+    for (result_rate, priced, estimate) in [
+        (None, false, 10_000_000),
+        (Some(json!(0)), true, 10_000_000),
+        (Some(json!(0.001)), true, 15_000_000),
+        (Some(json!(-1)), false, 10_000_000),
+    ] {
+        let mut rates = json!({"request.per_request":{"rate":0.01}});
+        if let Some(rate) = result_rate {
+            rates["output.per_result"] = json!({"rate":rate});
+        }
+        let reply = json!({"result":{
+            "decision_id":"dec_1", "engine":{"provider":"exa", "model":"search"},
+            "price":{"basis":"metered", "rates":rates}
+        }});
+        let SelectOutcome::Selected(selection) = read_select_reply(Ok(reply)) else {
+            panic!("expected a selection");
+        };
+        assert_eq!(selection.prices_results(), priced);
+        assert_eq!(selection.estimate_nanos(false, 5), Ok(Some(estimate)));
+    }
+}
+
+#[test]
 fn budget_estimate_uses_routings_metered_price_unless_allowance_covers_it() {
     let estimate = |price: Option<Value>, covered, max_results| {
         let mut answer =

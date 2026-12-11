@@ -240,6 +240,7 @@ pub fn log_ownership_test_info() {
 pub mod text;
 pub mod thread_protection;
 pub mod transport;
+pub mod usage;
 pub mod web_search;
 pub mod withdraw;
 

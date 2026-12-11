@@ -93,15 +93,17 @@ impl WebSearchBackend for ZaiMcpBackend {
         Ok(prepared)
     }
 
+    fn raw_result_count(&self, reply: &Value) -> Option<usize> {
+        raw_results(reply).map(Vec::len)
+    }
+
     fn map_reply(
         &self,
         reply: &Value,
         max_results: usize,
         fetched_at_ms: i64,
     ) -> Result<Vec<WebSearchResult>, ReplyShapeError> {
-        let items = reply
-            .as_array()
-            .or_else(|| reply.get("results").and_then(Value::as_array))
+        let items = raw_results(reply)
             .ok_or_else(|| ReplyShapeError("reply has no search results array".into()))?;
         let fetched_at = iso8601::format_millis(fetched_at_ms);
         Ok(items
@@ -129,6 +131,12 @@ impl WebSearchBackend for ZaiMcpBackend {
             .take(max_results.min(MAX_RESULTS_LIMIT as usize))
             .collect())
     }
+}
+
+fn raw_results(reply: &Value) -> Option<&Vec<Value>> {
+    reply
+        .as_array()
+        .or_else(|| reply.get("results").and_then(Value::as_array))
 }
 
 #[cfg(test)]

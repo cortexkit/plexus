@@ -99,7 +99,13 @@ where
         };
         // The target may have changed while the request waited for approval,
         // so it is checked again here, after re-authorization.
-        let outcome = self.dispatch_checked(&reservation);
+        let outcome = if let Some(owner) = request.usage_owner {
+            let mut engine = self.clone();
+            engine.connector_usage_owner = Some(owner);
+            engine.dispatch_checked(&reservation)
+        } else {
+            self.dispatch_checked(&reservation)
+        };
         // Retry pre-claim failures from full authorization, unless the claim
         // found a deny and retired the approval permanently.
         if matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. }

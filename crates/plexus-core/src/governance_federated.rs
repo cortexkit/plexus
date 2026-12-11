@@ -602,6 +602,7 @@ where
         &self,
         reservation: &Reservation,
         record: &AuditRecord,
+        usage: Option<&crate::usage::Report<'_>>,
     ) -> Result<(), cortexkit_store::StoreError> {
         if let Some(caller) = &reservation.federated_caller {
             self.store.append_audit_federated(
@@ -612,6 +613,7 @@ where
                 reservation.federated_row_id.as_deref(),
                 reservation.federated_card_ref.as_deref(),
                 Default::default(),
+                usage,
             )
         } else {
             self.store.append_audit_relayed(
@@ -620,6 +622,7 @@ where
                 reservation.relay_origin.as_ref(),
                 reservation.on_behalf_of_agent.as_deref(),
                 Default::default(),
+                usage,
             )
         }
     }

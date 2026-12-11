@@ -77,6 +77,10 @@ impl WebSearchBackend for JinaRestBackend {
         args
     }
 
+    fn raw_result_count(&self, reply: &Value) -> Option<usize> {
+        reply.get("data")?.as_array().map(Vec::len)
+    }
+
     fn map_reply(
         &self,
         reply: &Value,

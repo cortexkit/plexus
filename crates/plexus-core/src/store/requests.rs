@@ -124,6 +124,11 @@ fn map_action_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionReq
             .as_deref()
             .map(parse_json_column)
             .transpose()?,
+        usage_owner: row
+            .get::<_, Option<String>>(27)?
+            .as_deref()
+            .map(parse_json_column)
+            .transpose()?,
     })
 }
 
@@ -152,6 +157,7 @@ struct NewActionRequest<'a> {
     scope: Option<&'a CallScope>,
     relay_origin: Option<&'a RelayOrigin>,
     offer_json: String,
+    usage_owner_json: Option<String>,
 }
 
 impl<'a> NewActionRequest<'a> {
@@ -168,6 +174,7 @@ impl<'a> NewActionRequest<'a> {
         scope: Option<&'a CallScope>,
         relay_origin: Option<&'a RelayOrigin>,
         offer: &RuleOffer,
+        usage_owner: Option<&crate::usage::Attribution>,
     ) -> Result<Self, StoreError> {
         Ok(Self {
             request_id: new_id("req"),
@@ -185,6 +192,12 @@ impl<'a> NewActionRequest<'a> {
             relay_origin,
             offer_json: serde_json::to_string(offer)
                 .map_err(|error| StoreError::Backend(error.to_string()))?,
+            // NULL is not an invoke; an empty object is an invoke whose route
+            // had no attribution. Do not lose that distinction across restart.
+            usage_owner_json: usage_owner
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|error| StoreError::Backend(error.to_string()))?,
         })
     }
 }
@@ -199,9 +212,9 @@ fn insert_action_request_on_conn(
             (request_id, principal, connection_id, action, args_snapshot, args_hash,
              schema_hash, requester, status, expires_at, created_at_ms, agent_id,
               scope_owner, scope_ref, scope_epoch, scope_delegates, scope_owner_authorized,
-              call_key, origin_carrier, origin_call_key, scope_flow_id, offered_rules_json)
+              call_key, origin_carrier, origin_call_key, scope_flow_id, offered_rules_json, usage_owner_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         rusqlite::params![
             row.request_id,
             row.principal,
@@ -224,6 +237,7 @@ fn insert_action_request_on_conn(
             row.relay_origin.map(|origin| origin.call_key.as_str()),
             scope.and_then(|scope| scope.flow_id.as_deref()),
             row.offer_json,
+            row.usage_owner_json,
         ],
     )?;
     // Approval dispatch and exact-argument re-calls need plaintext while the
@@ -275,7 +289,7 @@ const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, acti
     args_hash, schema_hash, requester, status, decision, decider, expires_at, decision_id,
     reconciliation_status, agent_id, scope_owner, scope_ref, scope_epoch, scope_delegates,
     scope_owner_authorized, scope_outcome, call_key, origin_carrier, origin_call_key,
-    elicitation_id, scope_flow_id, offered_rules_json";
+    elicitation_id, scope_flow_id, offered_rules_json, usage_owner_json";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReservationClaim {
@@ -401,6 +415,7 @@ impl PlexusStore {
                 ),
                 &Declaration::default(),
             ),
+            None,
         )?;
         self.inner
             .with_conn_fenced(|conn| insert_action_request_on_conn(conn, &row))?;
@@ -453,6 +468,7 @@ impl PlexusStore {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
         offer: &RuleOffer,
+        usage_owner: Option<&crate::usage::Attribution>,
     ) -> Result<String, StoreError> {
         let row = NewActionRequest::new(
             principal,
@@ -466,6 +482,7 @@ impl PlexusStore {
             scope,
             relay_origin,
             offer,
+            usage_owner,
         )?;
         race_point("action_request_insert");
         self.inner.with_conn_fenced(|conn| {
@@ -516,6 +533,7 @@ impl PlexusStore {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
         offer: &RuleOffer,
+        usage_owner: Option<&crate::usage::Attribution>,
     ) -> Result<EnsuredRequest, StoreError> {
         let row = NewActionRequest::new(
             principal,
@@ -529,6 +547,7 @@ impl PlexusStore {
             scope,
             relay_origin,
             offer,
+            usage_owner,
         )?;
         self.inner.with_conn_fenced(|conn| {
             let existing = conn

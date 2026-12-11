@@ -68,6 +68,10 @@ impl WebSearchBackend for KimiRestBackend {
         })
     }
 
+    fn raw_result_count(&self, reply: &Value) -> Option<usize> {
+        reply.get("search_results")?.as_array().map(Vec::len)
+    }
+
     fn map_reply(
         &self,
         reply: &Value,

@@ -345,6 +345,74 @@ fn hit() -> MockResponse {
 }
 
 #[test]
+fn paid_search_reports_each_possible_dispatch_without_a_verdict_owner() {
+    struct Metered(FakeRouter);
+    impl routing::RoutingPeer for Metered {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+            scope: Option<&CallScope>,
+            timeout: Duration,
+        ) -> Result<Value, routing::RoutingCallError> {
+            let mut answer = self.0.call(method, params, scope, timeout)?;
+            if method == "route.select" {
+                answer["result"]["price"] = json!({"basis":"metered","rates":{
+                    "request.per_request":{"rate":0.01},"output.per_result":{"rate":0.001}
+                }});
+            }
+            Ok(answer)
+        }
+    }
+
+    for (response, outcome, measured_results) in [
+        (hit(), "completed", Some(1)),
+        (MockResponse::OutcomeUnknown, "unknown", None),
+        (
+            MockResponse::TransientNotSent {
+                message: "fixture".into(),
+            },
+            "not_sent",
+            None,
+        ),
+    ] {
+        let (engine, transport) = super::super::super::tests::granted_exa_engine("paid-usage");
+        order(&engine, &["exa"]);
+        transport.set_response(response);
+        let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_router(Arc::new(Metered(FakeRouter::ranked(vec![RouteRef::new(
+                "exa", "search",
+            )]))));
+        let _ = search(&service, &engine, "direct");
+        let request = transport.requests().pop().unwrap();
+        let rows = engine.store().pending_usage(10).unwrap();
+        assert_eq!(rows.len(), usize::from(outcome != "not_sent"));
+        let audit = engine.store().list_audit("direct").unwrap();
+        assert!(audit
+            .iter()
+            .any(|row| row.gate.as_deref() == Some("dispatch")
+                && row.request_id.as_deref() == Some(request.request_id.as_str())
+                && row.outcome.as_deref() == Some(outcome)));
+        if let Some(row) = rows.first() {
+            let params: Value = serde_json::from_str(&row.params_json).unwrap();
+            assert_eq!(row.producer_ref, request.request_id);
+            assert_eq!(params["provider"], "exa");
+            assert_eq!(params["model"], "search");
+            assert_eq!(params["measurements"][0]["quantity_units"], 1);
+            assert_eq!(params["measurements"][0]["role"], "request");
+            assert_eq!(
+                params["measurements"].as_array().unwrap().len(),
+                if measured_results.is_some() { 2 } else { 1 }
+            );
+            if let Some(count) = measured_results {
+                assert_eq!(params["measurements"][1]["quantity_units"], count);
+            }
+            assert!(params.get("budget_request_id").is_none());
+        }
+    }
+}
+
+#[test]
 fn local_search_carries_session_scope_on_select_and_report() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-scope");
     transport.set_response(hit());

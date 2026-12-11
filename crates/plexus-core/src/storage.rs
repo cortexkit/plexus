@@ -202,6 +202,8 @@ pub mod relay;
 pub mod event_outbox;
 #[path = "store/route_fact_outbox.rs"]
 pub mod route_fact_outbox;
+#[path = "store/usage_outbox.rs"]
+pub(crate) mod usage_outbox;
 pub use event_outbox::{
     EventHeaders, KeyedEventIdentity, KeyedPollEventInput, OutboxVersion, PollGapInput,
 };
@@ -304,6 +306,7 @@ pub struct PlexusStore {
     grant_journal: Option<PathBuf>,
     plugin_recovery: catalog_plugins::RecoveryFence,
     outbox_ready: tokio::sync::Notify,
+    pub(crate) usage_outbox: usage_outbox::Wake,
     github_bot_binding_changed: tokio::sync::Notify,
     /// Resume removal of outbox markers whose trigger event is gone; restart on open.
     orphan_sweep_after: std::sync::Mutex<Option<String>>,
@@ -516,6 +519,7 @@ impl PlexusStore {
             grant_journal,
             plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
+            usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),

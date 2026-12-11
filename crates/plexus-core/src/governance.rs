@@ -1565,6 +1565,7 @@ where
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
     connector_home_guard: Option<Arc<dyn Fn() -> Option<Value> + Send + Sync>>,
+    connector_usage_owner: Option<crate::usage::Attribution>,
     /// Confirms an authorized write's target is still current before it is
     /// sent; see [`Self::with_freshness_check`].
     freshness_check: Option<FreshnessCheck>,
@@ -1582,6 +1583,8 @@ struct GithubBotLeg<'a> {
     handle: &'a str,
     repository: &'a str,
 }
+
+type SearchUsage<'a> = &'a dyn Fn(&TransportResponse) -> crate::usage::Report<'a>;
 
 /// The pre-dispatch check that an authorized call's target is still current.
 /// `Err((code, message))` refuses the call as not sent with that code.
@@ -1614,6 +1617,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             connector_home_guard: self.connector_home_guard.clone(),
+            connector_usage_owner: self.connector_usage_owner.clone(),
             freshness_check: self.freshness_check.clone(),
             now_ms: Arc::clone(&self.now_ms),
         }
@@ -1640,6 +1644,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             connector_home_guard: None,
+            connector_usage_owner: None,
             freshness_check: None,
             now_ms: Arc::new(crate::storage::now_ms),
         }
@@ -1986,7 +1991,15 @@ where
     }
 
     pub fn revalidate_and_dispatch(&self, reservation: &Reservation) -> DispatchOutcome {
-        self.dispatch_reserved(reservation, None, None)
+        self.dispatch_reserved(reservation, None, None, None)
+    }
+
+    pub(crate) fn dispatch_metered_search(
+        &self,
+        reservation: &Reservation,
+        usage: SearchUsage<'_>,
+    ) -> DispatchOutcome {
+        self.dispatch_reserved(reservation, None, None, Some(usage))
     }
 
     pub(crate) fn revalidate_and_dispatch_github_leg(
@@ -2005,6 +2018,7 @@ where
                 handle,
                 repository,
             }),
+            None,
         )
     }
 
@@ -2030,6 +2044,7 @@ where
         reservation: &Reservation,
         run_deadline_ms: Option<u64>,
         github_leg: Option<GithubBotLeg<'_>>,
+        search_usage: Option<SearchUsage<'_>>,
     ) -> DispatchOutcome {
         if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
             return outcome;
@@ -2452,6 +2467,8 @@ where
                 tokens.record_leg(narrowed, broad_suffix);
             }
         }
+        let occurred_at_ms = self.now_ms();
+        let credential_used = handle.is_some() || app_credential || gmail.is_some();
         let response = if connection.app_key == "gmail" && reservation.action == "gmail.send" {
             match (&self.gmail, gmail) {
                 (Some(backend), Some(prepared)) => backend.send_prepared(
@@ -2475,13 +2492,31 @@ where
             self.abandon_marked_transmit(reservation);
             self.abandon_unsent_reservation(reservation);
         }
+        let usage = if response.transmission == TransmissionState::NotSent {
+            None
+        } else if let Some(build) = search_usage {
+            Some(build(&response))
+        } else {
+            self.connector_usage_owner
+                .as_ref()
+                .filter(|_| credential_used)
+                .map(|owner| {
+                    crate::usage::Report::request(
+                        &reservation.request_id,
+                        &connection.app_key,
+                        &reservation.action,
+                        occurred_at_ms,
+                        Some(owner),
+                    )
+                })
+        };
         if response.provider_auth_status() == Some(401) {
             if let Some(authority) = handle_authority.as_ref() {
                 self.seams
                     .as_ref()
                     .expect("handle came from seams")
                     .handle_auth_failure(&connection, authority);
-                self.audit_dispatch_result(reservation, &response);
+                self.audit_dispatch_result(reservation, &response, usage.as_ref());
                 // The request reached the vendor, which refused the token: for
                 // the decision plane that is an executed call that failed, the
                 // same as any other vendor failure below.
@@ -2510,7 +2545,7 @@ where
             }
         }
         let outcome = outcome_from_transport(&response);
-        self.audit_dispatch_result(reservation, &response);
+        self.audit_dispatch_result(reservation, &response, usage.as_ref());
 
         let reconciliation = if matches!(outcome, TransportOutcome::OutcomeUnknown)
             && reservation.risk != Risk::Read
@@ -2773,6 +2808,19 @@ where
             }
         }
         Ok(answer)
+    }
+
+    /// Run an agent's invoke and record credential-backed vendor dispatches.
+    /// The attribution applies only to this call, including any held approval.
+    pub fn invoke_held_with_usage(
+        &self,
+        request: AuthorizationRequest,
+        deadline: std::time::Instant,
+        owner: Option<crate::usage::Attribution>,
+    ) -> Result<DispatchOutcome, Denial> {
+        let mut engine = self.clone();
+        engine.connector_usage_owner = Some(owner.unwrap_or_default());
+        engine.invoke_held(request, deadline)
     }
 
     /// Keep the tool call open while waiting for the user's answer to its

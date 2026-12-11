@@ -47,6 +47,8 @@ const TABLES: &[&str] = &[
     "event_outbox_failures",
     // Router reports have no connection authority or foreign keys to scrub.
     "route_fact_outbox",
+    // Undelivered spending reports (including each report's retry deadline).
+    "usage_outbox",
     // Where the webhook relay stream was committed, so delivery resumes
     // instead of replaying or skipping.
     "relay_cursor",

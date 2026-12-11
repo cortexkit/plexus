@@ -163,6 +163,10 @@ pub trait WebSearchBackend: Send + Sync {
     /// recency window. In chain mode `prepare` already composed query operators:
     /// forward `query.query` unchanged and map native filter fields here.
     fn vendor_args(&self, query: &WebSearchQuery, now_ms: i64) -> Value;
+    /// Number of items returned by the vendor before filtering or capping.
+    fn raw_result_count(&self, reply: &Value) -> Option<usize> {
+        reply.get("results")?.as_array().map(Vec::len)
+    }
     /// Map a vendor reply onto neutral results, at most `max_results` of them.
     fn map_reply(
         &self,

@@ -991,7 +991,16 @@ fn facade_tool_reply_inner(
                     Ok(false) => {}
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
                 }
-                match engine.invoke_held(request, held_deadline) {
+                let result = if name == manifest::INVOKE_TOOL {
+                    engine.invoke_held_with_usage(
+                        request,
+                        held_deadline,
+                        budget_attribution.clone(),
+                    )
+                } else {
+                    engine.invoke_held(request, held_deadline)
+                };
+                match result {
                     Ok(outcome) => dispatch_response(outcome),
                     Err(denial) => denial_response(&denial),
                 }

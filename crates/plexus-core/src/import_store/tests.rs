@@ -198,6 +198,34 @@ fn scalar<T: rusqlite::types::FromSql>(c: &Connection, sql: &str) -> T {
 }
 
 #[test]
+fn import_carries_usage_payload_and_retry_state() {
+    let fixture = Fixture::new();
+    let source = open_sqlite(&descriptor(&fixture.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source.with_conn_fenced(|conn| conn.execute(
+        "INSERT INTO usage_outbox VALUES (21, 'usage-ref', '{\"producer_ref\":\"usage-ref\"}', 345, 3)", [],
+    )).unwrap();
+    drop(source);
+    let rows = fixture.import();
+    let summary = rows.iter().find(|row| row.table == "usage_outbox").unwrap();
+    assert_eq!((summary.read, summary.carried, summary.scrubbed), (1, 1, 0));
+    let imported: (i64, String, String, i64, i64) = fixture.destination().query_row(
+        "SELECT sequence, producer_ref, params_json, next_attempt_at_ms, failures FROM usage_outbox",
+        [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    ).unwrap();
+    assert_eq!(
+        imported,
+        (
+            21,
+            "usage-ref".into(),
+            "{\"producer_ref\":\"usage-ref\"}".into(),
+            345,
+            3
+        )
+    );
+}
+
+#[test]
 fn connection_labels_and_grants_survive_cutover_without_revived_authority() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
@@ -939,6 +967,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "federated_processed_cards"
             | "connector_home_generation"
             | "target_rules"
+            | "usage_outbox"
             | "route_fact_outbox" => (0, 0, 0),
             _ => (1, 1, 0),
         };

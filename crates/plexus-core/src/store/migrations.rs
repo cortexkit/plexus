@@ -1413,6 +1413,20 @@ ALTER TABLE audit_journal ADD COLUMN rule_id TEXT;
 ALTER TABLE audit_journal ADD COLUMN held_request_id TEXT;
 "#,
     },
+    Migration {
+        version: 74,
+        statements: r#"
+ALTER TABLE action_requests ADD COLUMN usage_owner_json TEXT;
+CREATE TABLE usage_outbox (
+    sequence           INTEGER PRIMARY KEY,
+    producer_ref       TEXT NOT NULL UNIQUE,
+    params_json        TEXT NOT NULL,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    failures           INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX usage_outbox_due ON usage_outbox(next_attempt_at_ms, sequence);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

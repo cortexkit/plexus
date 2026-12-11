@@ -120,6 +120,7 @@ pub struct ModuleRuntime {
     /// Keeps routing's view of plexus's search routes current. Set once the
     /// daemon connection is known, after composition.
     pub(crate) search_declarations: Option<Arc<crate::search_declarations::SearchDeclarations>>,
+    pub(crate) usage_peer: Option<Arc<plexus_core::SubcPrefrontalRoutePeer>>,
 }
 
 impl ModuleRuntime {
@@ -192,6 +193,7 @@ impl ModuleRuntime {
         let (plugin_tools, mut catalog_plugin_wakes) = compose_plugin_tools(&store);
         catalog_plugin_wakes.access_sink =
             OnceLock::from(crate::plugin_access::bus_sink(route_facts.clone()));
+        let (web_search, usage_peer) = production_web_search(connection_file);
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: Some(connection_file.to_owned()),
@@ -220,10 +222,8 @@ impl ModuleRuntime {
             github_handle_credentials,
             github_control_reader: None,
             endpoint_override: None,
-            web_search: Arc::new(
-                production_web_search(connection_file)
-                    .with_route_fact_publisher(route_facts.clone()),
-            ),
+            web_search: Arc::new(web_search.with_route_fact_publisher(route_facts.clone())),
+            usage_peer,
             route_facts,
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
@@ -287,6 +287,7 @@ impl ModuleRuntime {
             ),
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
+            usage_peer: None,
         }
     }
 
@@ -348,6 +349,7 @@ impl ModuleRuntime {
             ),
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
+            usage_peer: None,
         }
     }
 
@@ -381,24 +383,30 @@ fn compose_plugin_tools(
 /// found in the daemon catalog. When no consumer connection can be opened the
 /// service has no router, and every search that needs a vendor is refused as
 /// retryable; cache hits still answer.
-fn production_web_search(connection_file: &Path) -> WebSearchService {
+fn production_web_search(
+    connection_file: &Path,
+) -> (
+    WebSearchService,
+    Option<Arc<plexus_core::SubcPrefrontalRoutePeer>>,
+) {
     match plexus_core::SubcPrefrontalRoutePeer::connect_unbound(
         connection_file,
         plexus_bind_identity(),
     ) {
         Ok(route) => {
             let route = Arc::new(route);
-            WebSearchService::production()
+            let search = WebSearchService::production()
                 .with_router(Arc::new(
                     plexus_core::web_search::routing::CatalogRoutingPeer::new(route.clone()),
                 ))
                 .with_budget_peer(plexus_core::web_search::budget::CatalogBudgetPeer::new(
-                    route,
-                ))
+                    route.clone(),
+                ));
+            (search, Some(route))
         }
         Err(_) => {
             eprintln!(warn wire: "{}", peer_failure_warning("web search routing", "routing/v1"));
-            WebSearchService::production()
+            (WebSearchService::production(), None)
         }
     }
 }

@@ -79,6 +79,13 @@ impl WebSearchBackend for KagiRestBackend {
         args
     }
 
+    fn raw_result_count(&self, reply: &Value) -> Option<usize> {
+        match reply.get("data")?.as_object()?.get("search") {
+            None => Some(0),
+            Some(search) => search.as_array().map(Vec::len),
+        }
+    }
+
     fn map_reply(
         &self,
         reply: &Value,

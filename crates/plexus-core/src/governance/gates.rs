@@ -864,6 +864,7 @@ where
                     held_scope.as_ref(),
                     request.relay_origin.as_ref(),
                     &offer,
+                    self.connector_usage_owner.as_ref(),
                 ),
                 None => self
                     .store
@@ -878,6 +879,7 @@ where
                         held_scope.as_ref(),
                         request.relay_origin.as_ref(),
                         &offer,
+                        self.connector_usage_owner.as_ref(),
                     )
                     .map(EnsuredRequest::Held),
             };
@@ -1175,6 +1177,7 @@ where
                     held_scope.as_ref(),
                     request.relay_origin.as_ref(),
                     &offer,
+                    self.connector_usage_owner.as_ref(),
                 )
             } else {
                 self.store
@@ -1189,6 +1192,7 @@ where
                         held_scope.as_ref(),
                         request.relay_origin.as_ref(),
                         &offer,
+                        self.connector_usage_owner.as_ref(),
                     )
                     .map(EnsuredRequest::Held)
             };

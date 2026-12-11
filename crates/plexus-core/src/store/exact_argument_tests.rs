@@ -22,12 +22,12 @@ fn action_request_reuse_distinguishes_large_integers() {
         target_rules::RuleOffer::once(target_rules::LocalRuleHolder::Module, &Default::default());
     let first = store
         .ensure_action_request(
-            "direct", "conn", "write", &a, "schema", "actor", expires, None, None, &offer,
+            "direct", "conn", "write", &a, "schema", "actor", expires, None, None, &offer, None,
         )
         .unwrap();
     let second = store
         .ensure_action_request(
-            "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer,
+            "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer, None,
         )
         .unwrap();
     assert_ne!(first, second);
@@ -36,6 +36,7 @@ fn action_request_reuse_distinguishes_large_integers() {
         store
             .ensure_action_request(
                 "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer,
+                None,
             )
             .unwrap()
     );
@@ -43,7 +44,7 @@ fn action_request_reuse_distinguishes_large_integers() {
         store
             .ensure_keyed_action_request(
                 "direct", "conn", "write", &a, "schema", "actor", "key", expires, None, None,
-                &offer,
+                &offer, None,
             )
             .unwrap(),
         EnsuredRequest::Held(_)
@@ -52,7 +53,7 @@ fn action_request_reuse_distinguishes_large_integers() {
         store
             .ensure_keyed_action_request(
                 "direct", "conn", "write", &b, "schema", "actor", "key", expires, None, None,
-                &offer,
+                &offer, None,
             )
             .unwrap(),
         EnsuredRequest::KeyTaken(_)

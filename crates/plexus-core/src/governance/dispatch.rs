@@ -620,6 +620,7 @@ where
                     .as_deref()
                     .or_else(|| answered_card.and_then(|(card, _)| card.card_ref.as_deref())),
                 pins,
+                None,
             )
         } else {
             self.store.append_audit_relayed(
@@ -628,6 +629,7 @@ where
                 request.relay_origin.as_ref(),
                 request.on_behalf_of_agent.as_deref(),
                 pins,
+                None,
             )
         };
         if let Err(error) = result {
@@ -682,6 +684,7 @@ where
                 attempt_no: Some(1),
                 ..AuditRecord::for_reservation(reservation, "deny", reason, "dispatch")
             },
+            None,
         ) {
             eprintln!(error governance: "audit append failed: dispatch denial reason={reason:?} principal={:?} actor={:?} request_id={:?}: {error}", reservation.principal, reservation.actor, reservation.request_id);
         }
@@ -728,6 +731,7 @@ where
         &self,
         reservation: &Reservation,
         response: &TransportResponse,
+        usage: Option<&crate::usage::Report<'_>>,
     ) {
         let outcome = match response.transmission {
             TransmissionState::NotSent => "not_sent",
@@ -754,6 +758,7 @@ where
                 response_class: response.error_code.clone(),
                 ..AuditRecord::for_reservation(reservation, "allow", "dispatched", "dispatch")
             },
+            usage,
         ) {
             eprintln!(error governance: "audit append failed: dispatch result outcome={outcome:?} principal={:?} actor={:?} request_id={:?}: {error}", reservation.principal, reservation.actor, reservation.request_id);
         }

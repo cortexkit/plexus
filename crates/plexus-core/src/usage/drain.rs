@@ -1,0 +1,171 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use cortexkit_store::StoreError;
+use serde_json::Value;
+use tokio::time::Instant;
+
+use super::INGEST;
+use crate::github_identity::{ModuleCallError, SubcPrefrontalRoutePeer};
+use crate::storage::PlexusStore;
+
+const TIMEOUT: Duration = Duration::from_millis(300);
+const BATCH: u32 = 8;
+
+fn retry_ms(failures: u32) -> u64 {
+    crate::backoff::doubling_ms(1_000, failures, 6, 60_000)
+}
+
+trait Peer: Send + Sync {
+    fn owner(&self) -> Option<String>;
+    fn ingest(&self, owner: &str, params: Value) -> Result<Value, ModuleCallError>;
+}
+
+impl Peer for SubcPrefrontalRoutePeer {
+    fn owner(&self) -> Option<String> {
+        let modules = self.catalog_modules(TIMEOUT).ok()?;
+        crate::web_search::routing::catalog_owner(&modules, cortexkit_role_budget::CONTRACT).ok()
+    }
+
+    fn ingest(&self, owner: &str, params: Value) -> Result<Value, ModuleCallError> {
+        self.call_module(owner, INGEST, params, None, TIMEOUT)
+    }
+}
+
+/// Single scheduler consumer of the durable usage reports.
+pub struct UsageDrain {
+    store: Arc<PlexusStore>,
+    peer: Arc<dyn Peer>,
+    next: Option<Instant>,
+    owner_absent_failures: u32,
+    outage_warned: bool,
+}
+
+impl UsageDrain {
+    pub fn new(store: Arc<PlexusStore>, peer: Arc<SubcPrefrontalRoutePeer>) -> Self {
+        Self::with_peer(store, peer)
+    }
+
+    fn with_peer(store: Arc<PlexusStore>, peer: Arc<dyn Peer>) -> Self {
+        Self {
+            store,
+            peer,
+            next: Some(Instant::now()),
+            owner_absent_failures: 0,
+            outage_warned: false,
+        }
+    }
+
+    /// Once the initial scan has found no work, only a committed insert wakes
+    /// this branch. Scheduler ticks do not read the outbox or the catalog.
+    pub async fn ready(&self) {
+        tokio::select! {
+            _ = self.store.usage_outbox.ready.notified(), if self.owner_absent_failures == 0 => {},
+            _ = async {
+                match self.next {
+                    Some(next) => tokio::time::sleep_until(next).await,
+                    None => std::future::pending().await,
+                }
+            } => {},
+        }
+    }
+
+    /// Run one bounded pass in the scheduler's blocking section.
+    pub fn drain(&mut self, now_ms: impl Fn() -> i64) {
+        self.next = match self.pass(&now_ms) {
+            Ok(delay) => delay.map(|delay| Instant::now() + delay),
+            Err(error) => {
+                diag!(error scheduler: "Spending Tracker usage outbox could not be drained: {error}");
+                Some(Instant::now() + Duration::from_secs(1))
+            }
+        };
+    }
+
+    fn note_outage(&mut self) {
+        if !self.outage_warned {
+            diag!(warn scheduler: "Spending Tracker unavailable; holding pending usage reports for retry");
+            self.outage_warned = true;
+        }
+    }
+
+    fn pass(&mut self, now_ms: &impl Fn() -> i64) -> Result<Option<Duration>, StoreError> {
+        let rows = self.store.pending_usage(BATCH)?;
+        let Some(first) = rows.first() else {
+            self.owner_absent_failures = 0;
+            return Ok(None);
+        };
+        if first.next_attempt_at_ms > now_ms() {
+            return Ok(Some(delay_until(first.next_attempt_at_ms, now_ms())));
+        }
+
+        // Do not wait on the owner while holding a store transaction. When no
+        // owner is running, back off discovery for the whole queue.
+        let Some(owner) = self.peer.owner() else {
+            self.note_outage();
+            let delay = Duration::from_millis(retry_ms(self.owner_absent_failures));
+            self.owner_absent_failures = self.owner_absent_failures.saturating_add(1);
+            return Ok(Some(delay));
+        };
+        self.owner_absent_failures = 0;
+
+        let mut more_possible = rows.len() == BATCH as usize;
+        let mut next = None;
+        for row in rows {
+            if row.next_attempt_at_ms > now_ms() {
+                next = earlier(next, row.next_attempt_at_ms);
+                more_possible = false;
+                break;
+            }
+            let Ok(params) = serde_json::from_str(&row.params_json) else {
+                diag!(error scheduler: "Spending Tracker usage payload is unreadable for producer_ref {:?}", row.producer_ref);
+                self.store.remove_usage(&row.producer_ref)?;
+                continue;
+            };
+            let reply = self.peer.ingest(&owner, params);
+            match &reply {
+                Err(ModuleCallError::NoAnswer) => self.note_outage(),
+                _ => self.outage_warned = false,
+            }
+            // An acknowledged first delivery and an exact redelivery are both
+            // durable. Quarantine means Plexus reused an ID with different
+            // content, which retrying cannot repair.
+            match reply
+                .as_ref()
+                .ok()
+                .and_then(|body| body.pointer("/result/disposition"))
+                .and_then(Value::as_str)
+            {
+                Some("recorded" | "exact_redelivery") => {
+                    self.store.remove_usage(&row.producer_ref)?
+                }
+                Some("quarantined_redelivery") => {
+                    diag!(error scheduler: "Spending Tracker quarantined conflicting usage for producer_ref {:?}", row.producer_ref);
+                    self.store.remove_usage(&row.producer_ref)?;
+                }
+                _ => {
+                    // Retry other refusals independently so an individual row
+                    // cannot prevent later reports reaching the owner.
+                    let retry_at = now_ms().saturating_add(retry_ms(row.failures) as i64);
+                    self.store.reschedule_usage(&row, retry_at)?;
+                    next = earlier(next, retry_at);
+                }
+            }
+        }
+        Ok(if more_possible {
+            Some(Duration::ZERO)
+        } else {
+            next.map(|at| delay_until(at, now_ms()))
+        })
+    }
+}
+
+fn delay_until(at: i64, now: i64) -> Duration {
+    Duration::from_millis(at.saturating_sub(now).max(0) as u64)
+}
+
+fn earlier(current: Option<i64>, at: i64) -> Option<i64> {
+    Some(current.map_or(at, |current| current.min(at)))
+}
+
+#[cfg(test)]
+mod tests;

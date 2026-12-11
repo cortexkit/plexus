@@ -3263,6 +3263,7 @@ mod tests {
             grant_journal: None,
             plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
+            usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),
