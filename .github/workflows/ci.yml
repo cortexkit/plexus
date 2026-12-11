@@ -153,9 +153,11 @@ jobs:
     needs: plan
     if: needs.plan.outputs.skip-test != 'true'
     runs-on: ${{ matrix.runner }}
-    # Both architectures reached the module suite in 45 minutes; leave room
-    # for the remaining integration tests and a slower hosted machine.
-    timeout-minutes: 70
+    # A full run takes 53 to 65 minutes on GitHub's hosted Windows machines.
+    # On 11 Dec 2026 a slow x64 machine ran the module suite in 1,176 s
+    # (864 s on the run before) and was cut off at 70 minutes with every
+    # test passing. 100 minutes matches the release workflow's Windows limit.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
