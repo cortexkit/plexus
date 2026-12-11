@@ -357,6 +357,7 @@ fn capability_skip_before_dispatch_has_no_allowance_or_cooldown() {
     // invariant even if the tool's envelope is widened later.
     let mut audit = CallAudit {
         federated: None,
+        budget_attribution: None,
         search: facade::SearchAudit::new(facade::SearchTool::Web, "direct", None, None, None),
         chain: None,
     };

@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn budget_estimate_uses_routings_metered_price_unless_allowance_covers_it() {
+    let estimate = |price: Option<Value>, covered, max_results| {
+        let mut answer =
+            json!({"decision_id":"dec_1", "engine":{"provider":"exa", "model":"search"}});
+        if let Some(price) = price {
+            answer["price"] = price;
+        }
+        let SelectOutcome::Selected(selection) = read_select_reply(Ok(json!({"result":answer})))
+        else {
+            panic!("expected a selection");
+        };
+        selection.estimate_nanos(covered, max_results)
+    };
+    let metered = json!({"basis":"metered", "rates":{
+        "request.per_request":{"rate":0.01},
+        "output.per_result":{"rate":0.001}
+    }});
+    assert_eq!(
+        estimate(Some(metered.clone()), false, 5),
+        Ok(Some(15_000_000))
+    );
+    assert_eq!(estimate(Some(metered), true, 5), Ok(None));
+    assert_eq!(estimate(None, false, 5), Ok(None));
+    assert_eq!(
+        estimate(Some(json!({"basis":"subscription_equivalent"})), false, 5),
+        Ok(None)
+    );
+    assert_eq!(
+        estimate(
+            Some(json!({"basis":"metered", "rates":{
+                "request.per_request":{"rate":0.0000000001}
+            }})),
+            false,
+            5
+        ),
+        Ok(Some(1))
+    );
+}
+
+#[test]
 fn declarations_are_the_shape_routing_reads() {
     let declarations = role_declarations(&[
         RouteRef::new("tavily", "search"),

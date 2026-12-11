@@ -386,9 +386,16 @@ fn production_web_search(connection_file: &Path) -> WebSearchService {
         connection_file,
         plexus_bind_identity(),
     ) {
-        Ok(route) => WebSearchService::production().with_router(Arc::new(
-            plexus_core::web_search::routing::CatalogRoutingPeer::new(route),
-        )),
+        Ok(route) => {
+            let route = Arc::new(route);
+            WebSearchService::production()
+                .with_router(Arc::new(
+                    plexus_core::web_search::routing::CatalogRoutingPeer::new(route.clone()),
+                ))
+                .with_budget_peer(plexus_core::web_search::budget::CatalogBudgetPeer::new(
+                    route,
+                ))
+        }
         Err(_) => {
             eprintln!(warn wire: "{}", peer_failure_warning("web search routing", "routing/v1"));
             WebSearchService::production()

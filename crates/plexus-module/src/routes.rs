@@ -19,6 +19,7 @@ pub(super) struct RouteBinding {
     /// one. It chooses a bot, charges its read budget and limits reads to its
     /// repositories; it grants no write and no authority to act as the agent.
     pub(super) on_behalf_of_agent: Option<String>,
+    pub(super) budget_attribution: Option<plexus_core::web_search::budget::Attribution>,
     pub(super) federated_caller: Option<plexus_core::federated::FederatedCaller>,
     pub(super) phone_route: bool,
     pub(super) peer_build: Option<String>,
@@ -80,6 +81,7 @@ impl RouteBindings {
             scope,
             mode,
             None,
+            None,
             false,
             false,
             None,
@@ -97,6 +99,7 @@ impl RouteBindings {
         scope: Option<CallScope>,
         mode: CallMode,
         on_behalf_of_agent: Option<String>,
+        budget_attribution: Option<plexus_core::web_search::budget::Attribution>,
         reads_tool_result_v1: bool,
         held_reply_v1: bool,
         federated_caller: Option<plexus_core::federated::FederatedCaller>,
@@ -140,6 +143,7 @@ impl RouteBindings {
                 scope,
                 mode,
                 on_behalf_of_agent,
+                budget_attribution,
                 reads_tool_result_v1,
                 held_reply_v1,
                 federated_caller,
@@ -360,6 +364,9 @@ pub(super) async fn handle_control_request(
                     .map_err(|error| ModuleError::Message(error.to_string()))?;
                 (caller, None)
             };
+            let budget_attribution = scope
+                .as_ref()
+                .map(plexus_core::web_search::budget::Attribution::from_stamp);
             let scope = scope.as_ref().map(CallScope::from_stamp);
             // One line per scoped bind is per-call routing detail, like the
             // unscoped ACCEPTED line above, so it logs at debug: core now opens
@@ -382,6 +389,7 @@ pub(super) async fn handle_control_request(
                 scope,
                 mode,
                 on_behalf_of_agent,
+                budget_attribution,
                 cortexkit_role_tool_provider::consumer_reads_tool_result_v1(
                     consumer_capabilities.as_deref(),
                 ),

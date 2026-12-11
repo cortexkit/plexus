@@ -250,7 +250,7 @@ where
     /// Refuse an authorized reservation before anything is transmitted, with
     /// `code` and `message`, audited like every other pre-dispatch refusal.
     /// For checks the caller runs between authorization and dispatch.
-    pub(super) fn refuse_before_transmit(
+    pub(crate) fn refuse_before_transmit(
         &self,
         reservation: &Reservation,
         code: &str,

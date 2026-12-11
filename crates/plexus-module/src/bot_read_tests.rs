@@ -91,6 +91,7 @@ pub(super) async fn send_bound(
             scope
                 .as_ref()
                 .and_then(|stamp| stamp.attributes.on_behalf_of_agent.clone()),
+            None,
             false,
             false,
             None,

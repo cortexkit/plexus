@@ -199,18 +199,20 @@ impl Fixture {
     ) -> (String, String) {
         let arguments: &Map<String, Value> = arguments.as_object().unwrap();
         let reply = match tool {
-            Tool::Web => match self
-                .web
-                .search_scoped(&self.engine, caller, arguments, scope, None)
-            {
-                Ok(response) => format!(
-                    "ok backend={} cached={} results={}",
-                    response.backend,
-                    response.cached,
-                    response.results.len()
-                ),
-                Err(refusal) => refusal.to_wire().to_string(),
-            },
+            Tool::Web => {
+                match self
+                    .web
+                    .search_scoped(&self.engine, caller, arguments, scope, None, None)
+                {
+                    Ok(response) => format!(
+                        "ok backend={} cached={} results={}",
+                        response.backend,
+                        response.cached,
+                        response.results.len()
+                    ),
+                    Err(refusal) => refusal.to_wire().to_string(),
+                }
+            }
             Tool::Code => {
                 match self
                     .code

@@ -370,6 +370,7 @@ fn local_search_carries_session_scope_on_select_and_report() {
             args.as_object().unwrap(),
             Some(&scope),
             None,
+            None,
         )
         .unwrap();
     assert_eq!(response.backend, "exa");

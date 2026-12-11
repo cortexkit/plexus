@@ -137,20 +137,15 @@ fn plexus_never_sends_the_refused_requirement() {
 #[test]
 fn plexus_reads_each_recorded_answer() {
     let outcome = |name| routing::read_select_reply(as_peer_reply(&raw_pair(name).1));
-    assert_eq!(
-        outcome(PAIRS[0]),
-        SelectOutcome::Selected(routing::Selection {
-            decision_id: "dec_000000000000".into(),
-            route: RouteRef::new("search-fixture", "allowance"),
-        })
-    );
-    assert_eq!(
-        outcome(PAIRS[1]),
-        SelectOutcome::Selected(routing::Selection {
-            decision_id: "dec_000000000001".into(),
-            route: RouteRef::new("search-fixture", "paid"),
-        })
-    );
+    let assert_selected = |sample, decision_id, model| {
+        let SelectOutcome::Selected(selection) = outcome(sample) else {
+            panic!("expected a selection in {sample}");
+        };
+        assert_eq!(selection.decision_id, decision_id);
+        assert_eq!(selection.route, RouteRef::new("search-fixture", model));
+    };
+    assert_selected(PAIRS[0], "dec_000000000000", "allowance");
+    assert_selected(PAIRS[1], "dec_000000000001", "paid");
     assert_eq!(
         outcome(PAIRS[2]),
         SelectOutcome::NoRoute {
