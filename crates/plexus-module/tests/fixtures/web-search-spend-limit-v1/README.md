@@ -1,7 +1,7 @@
 # Web search spending-limit replies
 
 These are full `web_search` response bodies from the production Plexus handler
-under a real SUBC supervisor. The stand-in Spending Tracker answers over its
+under a real CortexKit module supervisor (the `subc` daemon). The stand-in Spending Tracker answers over its
 management route. It returns the published `refuse` and `pending` verdicts;
 Plexus refuses the search without reading a provider credential. Each refusal
 is shown on a legacy route and on a route that negotiated `tool-result/v1`.
