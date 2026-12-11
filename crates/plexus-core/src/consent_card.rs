@@ -110,7 +110,7 @@ pub struct ParkedApproval<'a> {
     /// The approval row id, echoed as the card's `requester_ref`.
     pub request_id: &'a str,
     pub dedup_key: &'a str,
-    /// The action's catalog title, or its name when it has none.
+    /// The action's reviewed catalog title, or plain words made from its name.
     pub action_label: &'a str,
     /// The service's catalog name (the app manifest's `name`).
     pub service_label: &'a str,
@@ -203,7 +203,11 @@ pub(crate) fn request_body(
         "preview": {"label": "Will send", "text": if parked.complete_preview { complete_preview_text(parked.args) } else { preview_text(parked.args) }},
         "facts": [
             {"label": "Action", "value": parked.action_label},
-            {"label": "Risk", "value": parked.risk},
+            {"label": "Effect", "value": match parked.risk {
+                "read" => "Reads only",
+                "destructive" => "Can delete data",
+                _ => "Changes data",
+            }},
         ],
     })
 }
@@ -1010,6 +1014,24 @@ mod tests {
         for (risk, damage) in [("read", false), ("write", true), ("destructive", true)] {
             let body = consent_request_body(&parked(&args, risk));
             assert_eq!(body["material_damage"], damage, "{risk}");
+        }
+    }
+
+    #[test]
+    fn effect_fact_uses_plain_words_and_defaults_to_changes_data() {
+        let args = json!({});
+        for (risk, effect) in [
+            ("read", "Reads only"),
+            ("write", "Changes data"),
+            ("destructive", "Can delete data"),
+            ("unrecognized", "Changes data"),
+        ] {
+            let body = consent_request_body(&parked(&args, risk));
+            assert_eq!(
+                body["facts"][1],
+                json!({"label":"Effect","value":effect}),
+                "{risk}"
+            );
         }
     }
 

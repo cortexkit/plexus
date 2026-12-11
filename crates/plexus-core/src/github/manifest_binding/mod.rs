@@ -1,6 +1,6 @@
 //! Repository discovery and the durable propose → card → activation → bind
-//! sequence. Phone answers never authorize a bind here: only the vault's stored
-//! version and its fleet activation verdict do.
+//! sequence. The approving device (phone or desktop) never authorizes a bind
+//! here: only the vault's stored version and its fleet activation verdict do.
 
 pub mod wire;
 

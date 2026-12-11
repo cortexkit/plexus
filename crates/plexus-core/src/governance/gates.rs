@@ -855,7 +855,7 @@ where
                 let preview = ParkedApproval {
                     request_id: &preview_id,
                     dedup_key: &dedup_key,
-                    action_label,
+                    action_label: action_label.as_ref(),
                     service_label: &service_label,
                     risk: &action.risk,
                     args: &request.args,

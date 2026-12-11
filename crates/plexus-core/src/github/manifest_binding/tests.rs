@@ -143,8 +143,9 @@ fn producer_samples_pin_every_decoder_and_refusal_remedy() {
                     json!({"method":"manifest.propose_binding","params":{"agent_id":AGENT,"app_id":4617236,"app_slug":SLUG,"repo":REPO}})
                 );
             }
-            // These operations belong to the agent runtime or the phone, not Plexus. Decode
-            // their producer shapes only in tests; never add a sender here.
+            // These operations belong to the agent runtime or the approving device
+            // (phone or desktop), not Plexus. Decode their producer shapes only in
+            // tests; never add a sender here.
             "approve.reply" | "approve.resend" => {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
