@@ -423,7 +423,7 @@ async fn denial_and_module_grants_work_before_first_drain() {
     let state = runtime(store);
     let (stop, rx) = mpsc::channel(1);
     let task = spawn_outbox_drain(state.clone(), rx, session_factory(Some(rig.path.clone())));
-    until(|| rig.issues.load(Ordering::SeqCst) != 0).await;
+    until(|| rig.provider.issued_count() != 0).await;
     tokio::task::spawn_blocking(move || {
         let engine = &state.runtime.engine;
         let result = engine.authorize(
@@ -519,7 +519,7 @@ async fn claim_handover_keeps_a_card_authorized_reservation_unsent_until_drain()
     stream(&rig).await.delete_consumer(DURABLE).await.unwrap();
     home.0.store(true, Ordering::SeqCst);
     state.runtime.connector_home.refresh().unwrap();
-    until(|| rig.issues.load(Ordering::SeqCst) == 2).await;
+    until(|| rig.provider.issued_count() == 2).await;
     let engine = state.runtime.engine.clone();
     let outcome = tokio::task::spawn_blocking(move || engine.revalidate_and_dispatch(&reservation))
         .await

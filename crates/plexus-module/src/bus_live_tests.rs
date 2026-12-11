@@ -2,24 +2,19 @@
 //! credentials to any principal; these tests do not cover vault authorization.
 
 use super::*;
-use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-    Engine,
-};
-use cortexkit_bus_testkit::{
-    trust::{box_root_id, signer_root_id, system_root_id, unix_now, TrustChain},
-    BusOptions, BusServer, PreloadedAccount,
-};
+use bus_fixture::{BusFixture, CredentialProvider, ACCOUNT};
 use plexus_core::{
     test_scratch::Scratch,
     web_search::{routing::RouteFactPublisher, WebSearchService},
 };
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const LIMIT: Duration = Duration::from_secs(20);
 
+#[path = "../tests/support/bus.rs"]
+mod bus_fixture;
 #[path = "bus_live_revoke_tests.rs"]
 mod revoke_tests;
 
@@ -45,50 +40,16 @@ fn cingulate_card_vectors_match_upstream_checksums() {
     }
 }
 
-struct FixtureCredential {
-    user: Arc<nkeys::KeyPair>,
-    jwt: String,
-    url: String,
-    ready: Arc<tokio::sync::Notify>,
-    issues: Arc<AtomicUsize>,
-}
-#[async_trait]
-impl subc_client_rs::ModuleHandler for FixtureCredential {
-    async fn on_hello_ack(&self, _: &subc_protocol::ModuleHelloAckBody) {
-        self.ready.notify_one();
-    }
-    async fn handle(
-        &self,
-        _: subc_client_rs::RequestCtx,
-        body: Vec<u8>,
-    ) -> subc_client_rs::HandlerOutcome {
-        let body: Value = serde_json::from_slice(&body).unwrap();
-        let result = match body["method"].as_str().unwrap() {
-            "ckbus.credential" => {
-                self.issues.fetch_add(1, Ordering::SeqCst);
-                json!({"jwt":self.jwt,"exp":unix_now()+900,"credential_public":self.user.public_key(),"acct":"box_example","server_url":self.url,"inbox_prefix":format!("_INBOX.{}",self.user.public_key())})
-            }
-            "ckbus.nonce_sign" => {
-                json!({"signature_b64":STANDARD.encode(self.user.sign(&STANDARD.decode(body["params"]["nonce_b64"].as_str().unwrap()).unwrap()).unwrap())})
-            }
-            other => panic!("unexpected credential operation: {other}"),
-        };
-        subc_client_rs::HandlerOutcome::Response(json!({"result":result}).to_string().into_bytes())
-    }
-}
-
 struct LiveRig {
-    _bus: BusServer,
+    provider: CredentialProvider,
+    _bus: BusFixture,
     _scratch: Scratch,
     daemon: tokio::task::JoinHandle<()>,
-    provider: tokio::task::JoinHandle<()>,
     path: PathBuf,
     admin: async_nats::jetstream::Context,
-    issues: Arc<AtomicUsize>,
 }
 impl Drop for LiveRig {
     fn drop(&mut self) {
-        self.provider.abort();
         self.daemon.abort();
     }
 }
@@ -96,43 +57,10 @@ impl Drop for LiveRig {
 impl LiveRig {
     async fn start(durable: bool) -> Self {
         let scratch = Scratch::directory("shared-bus-live");
-        let trust = TrustChain::generate();
-        let account = trust.box_root_public();
-        let bus = BusServer::start(BusOptions {
-            directory: Some(scratch.join("nats")),
-            preload: vec![PreloadedAccount {
-                public_key: account.clone(),
-                signing_keys: vec![account.clone()],
-            }],
-            trust: Some(trust),
-            ..Default::default()
-        })
-        .await
-        .expect("real testkit NATS is required");
-        enable_jetstream(&bus, &account).await;
-        let user = Arc::new(nkeys::KeyPair::new_user());
-        let jwt = bus
-            .trust
-            .user_jwt(&box_root_id(), &account, &user, unix_now());
-        let key = user.clone();
-        let client = async_nats::ConnectOptions::with_jwt(jwt.clone(), move |nonce| {
-            let key = key.clone();
-            async move { key.sign(&nonce).map_err(async_nats::AuthError::new) }
-        })
-        .connect(&bus.url)
-        .await
-        .unwrap();
-        let admin = async_nats::jetstream::new(client);
-        let names = AccountNames::derive("box_example").unwrap();
-        let stream = admin
-            .create_stream(async_nats::jetstream::stream::Config {
-                name: names.streams().event.clone(),
-                subjects: vec![names.event_binding()],
-                ..Default::default()
-            })
-            .await
-            .unwrap();
+        let bus = BusFixture::start(scratch.join("nats")).await;
+        let stream = bus.create_event_stream().await;
         if durable {
+            let names = AccountNames::derive(ACCOUNT).unwrap();
             stream
                 .create_consumer(async_nats::jetstream::consumer::pull::Config {
                     durable_name: Some(AccountNames::module_consumer_name("plexus").unwrap()),
@@ -164,50 +92,16 @@ impl LiveRig {
         })
         .await
         .unwrap();
-        let ready = Arc::new(tokio::sync::Notify::new());
-        let issues = Arc::new(AtomicUsize::new(0));
-        let credential = FixtureCredential {
-            user,
-            jwt,
-            url: bus.url.clone(),
-            ready: ready.clone(),
-            issues: issues.clone(),
-        };
-        let mut manifest = crate::manifest::build("ckbus");
-        manifest.provides.retain(|role| {
-            matches!(
-                role,
-                subc_protocol::manifest::ProviderRole::ManagementSurface { .. }
-            )
-        });
-        if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } =
-            &mut manifest.provides[0]
-        {
-            *operations = ["ckbus.credential", "ckbus.nonce_sign"]
-                .into_iter()
-                .map(|name| subc_protocol::manifest::ManagementOperation {
-                    name: name.into(),
-                    kind: subc_protocol::manifest::ManagementOperationKind::Query,
-                    description: None,
-                })
-                .collect();
-        }
-        let serve_path = path.clone();
-        let provider = tokio::spawn(async move {
-            subc_client_rs::ServeOptions::default()
-                .serve_with(&serve_path, manifest, credential)
-                .await
-                .unwrap();
-        });
-        tokio::time::timeout(LIMIT, ready.notified()).await.unwrap();
+        let provider = bus
+            .start_credential_provider(&path, crate::manifest::build("ckbus"))
+            .await;
         Self {
-            _scratch: scratch,
-            _bus: bus,
-            daemon,
             provider,
+            admin: bus.admin.clone(),
+            _bus: bus,
+            _scratch: scratch,
+            daemon,
             path,
-            admin,
-            issues,
         }
     }
     async fn session(&self) -> BusSession {
@@ -226,39 +120,6 @@ impl LiveRig {
             .await
             .unwrap();
     }
-}
-
-async fn enable_jetstream(bus: &BusServer, account: &str) {
-    let signer = bus.trust.signer.root(&signer_root_id());
-    let claims = json!({"jti":"fixture","iat":unix_now(),"iss":signer.pair.public_key(),"sub":account,"name":"fixture-account","nats":{"type":"account","version":2,"limits":{"subs":-1,"data":-1,"payload":-1,"imports":-1,"exports":-1,"wildcards":true,"conn":-1,"leaf":-1,"mem_storage":-1,"disk_storage":-1,"streams":-1,"consumer":-1},"signing_keys":[account],"default_permissions":{"pub":{},"sub":{}}}});
-    let input = format!(
-        "{}.{}",
-        URL_SAFE_NO_PAD.encode(br#"{"alg":"ed25519-nkey","typ":"JWT"}"#),
-        URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes())
-    );
-    let jwt = format!(
-        "{input}.{}",
-        URL_SAFE_NO_PAD.encode(signer.pair.sign(input.as_bytes()).unwrap())
-    );
-    let user = Arc::new(nkeys::KeyPair::new_user());
-    let sys_jwt = bus
-        .trust
-        .user_jwt(&system_root_id(), &bus.system_account, &user, unix_now());
-    let sys = async_nats::ConnectOptions::with_jwt(sys_jwt, move |nonce| {
-        let user = user.clone();
-        async move { user.sign(&nonce).map_err(async_nats::AuthError::new) }
-    })
-    .connect(&bus.url)
-    .await
-    .unwrap();
-    let reply = sys
-        .request("$SYS.REQ.CLAIMS.UPDATE", jwt.into())
-        .await
-        .unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&reply.payload).unwrap()["data"]["code"],
-        200
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -310,7 +171,7 @@ async fn github_notice_matches_captured_030_publisher_bytes() {
         captured
     );
     assert_eq!(
-        rig.issues.load(Ordering::SeqCst),
+        rig.provider.issued_count(),
         1,
         "one shared credential for all session paths"
     );
@@ -612,7 +473,7 @@ async fn missing_durable_keeps_publisher_and_outbox_wake_running() {
     });
     let (stop, rx) = mpsc::channel(1);
     let task = spawn_outbox_drain(state.clone(), rx, session_factory(Some(rig.path.clone())));
-    until(|| rig.issues.load(Ordering::SeqCst) == 1).await;
+    until(|| rig.provider.issued_count() == 1).await;
     // Retries to attach the durable must leave the outbox task running and
     // able to drain newly enqueued facts.
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -761,7 +622,7 @@ async fn claim_loss_destroys_shared_session_and_stops_all_paths() {
         .unwrap()
         .published_at_ms
         .is_none());
-    assert_eq!(rig.issues.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.provider.issued_count(), 1);
     assert!(!task.is_finished());
     stop.send(()).await.unwrap();
     task.await.unwrap();

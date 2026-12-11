@@ -6,6 +6,8 @@
 
 #[path = "support/bounded.rs"]
 mod bounded;
+#[path = "support/bus.rs"]
+mod bus_fixture;
 #[path = "support/daemon_client.rs"]
 mod daemon_client;
 #[path = "support/fixture_launcher.rs"]
@@ -335,9 +337,28 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         }}],
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":30}},"availability":"ga"
     })).unwrap()).unwrap();
+    let bus_directory = Scratch::directory("federated-conformance-bus");
+    let bus = bus_fixture::BusFixture::start(bus_directory.join("nats")).await;
+    let names = cortexkit_bus_naming::AccountNames::derive(bus_fixture::ACCOUNT).unwrap();
+    let mut revokes = bus
+        .create_event_stream()
+        .await
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            durable_name: Some("m_plexus_revokes".into()),
+            filter_subject: names
+                .event_subject_with_reader("cingulate", "grant_revoke", 1, MODULE_ID)
+                .unwrap(),
+            ack_policy: async_nats::jetstream::consumer::AckPolicy::Explicit,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let (mut daemon, connection) =
         start_live_daemon_with_federation(catalog.path().to_path_buf(), NonceHandoff::Legacy, true)
             .await;
+    let ckbus = bus
+        .start_credential_provider(&daemon.connection_file_path, manifest::build("ckbus"))
+        .await;
     let (mut owner, nonce) =
         register_federated_fixture(&connection, &daemon.directory, "callosum").await;
     let (cingulate, _) =
@@ -360,6 +381,17 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         .any(|cap| cap == "scope-federated/v1"));
     let local = open_live_route(&mut direct).await;
     wait_for_connector_home_held(&mut direct, local).await;
+    // The revoke reader checks the empty durable before it starts pulling.
+    // No other client pulls from this durable, so a waiting pull shows that
+    // Plexus finished its initial drain after taking the connector-home claim.
+    timeout(Duration::from_secs(20), async {
+        while revokes.info().await.unwrap().num_waiting == 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Plexus started pulling after the initial grant revoke drain");
+    assert!(ckbus.issued_count() > 0);
     let admin = open_management_route(&mut direct).await;
     let issued = federated_body(send_management_request(&mut direct, admin, 40,
         "plexus.admin.issue_ticket", json!({"app_key":"federated_rest",
