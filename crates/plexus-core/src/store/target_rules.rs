@@ -253,7 +253,8 @@ impl PlexusStore {
             .with_conn_fenced(|tx| add_target_rule_on_conn(tx, owner, connection, rule, now_ms()))
     }
 
-    /// Record the app caller without using its route principal as the rule owner.
+    /// Store the rule under the connection's owner and record the app that
+    /// asked for it as the audit actor, not as the owner.
     pub fn add_target_rule_audited(
         &self,
         owner: &str,

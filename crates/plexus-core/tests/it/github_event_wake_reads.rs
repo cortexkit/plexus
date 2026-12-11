@@ -182,7 +182,7 @@ fn resolver_refusals_do_not_load_a_connection_or_contact_vault() {
         );
         let rows = store.list_audit(PRINCIPAL).unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].gate.as_deref(), Some("resolver"));
+        assert_eq!(rows[0].gate.as_deref(), Some("github_resolver"));
         assert_eq!(rows[0].agent_id, None);
         assert_eq!(rows[0].agent_handle, None);
         assert_eq!(rows[0].connection_id, None);

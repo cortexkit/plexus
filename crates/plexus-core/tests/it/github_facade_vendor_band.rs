@@ -2936,13 +2936,33 @@ fn validation_422_ordinary_invoke_keeps_operator_only_diagnostic() {
     let (_scratch, store, _, _, _) = setup("validation-ordinary", &[("get_issue", "read")]);
     // Generic invokes resolve a vault credential id on a normal connection.
     // Bot handles require a separate scoped App-token reader, not used here.
-    let original = store
-        .connection("operator", "conn-fixture")
-        .unwrap()
-        .unwrap();
     let input = store
         .catalog_action("operator", "conn-fixture", "get_issue")
         .unwrap()
+        .unwrap();
+    // Governance refuses an action its reviewed manifest doesn't declare, and
+    // the shipped GitHub manifest has no plain `get_issue`. This ordinary
+    // connection gets its own reviewed manifest that declares it, with no
+    // targets.
+    let mut reviewed = serde_json::to_value(github_manifest()).unwrap();
+    reviewed["key"] = json!("ordinary_validation");
+    reviewed["actions_baseline"].as_array_mut().unwrap().push(
+        json!({"name": "get_issue", "risk": "read", "http": {
+            "method": "GET",
+            "path": "/repos/{owner}/{repo}/issues/{issue_number}",
+            "args_schema": {"type": "object", "properties": {
+                "repository": {"type": "string"}, "owner": {"type": "string"},
+                "repo": {"type": "string"}, "issue_number": {"type": "integer"}
+            }}
+        }}),
+    );
+    Connection::open(_scratch.path())
+        .unwrap()
+        .execute(
+            "INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms)
+             VALUES ('system','ordinary_validation',1,'ordinary-fixture',?1,1)",
+            [reviewed.to_string()],
+        )
         .unwrap();
     let ceiling = plexus_core::Ceiling {
         risk: plexus_core::Risk::Read,
@@ -2952,7 +2972,7 @@ fn validation_422_ordinary_invoke_keeps_operator_only_diagnostic() {
         .issue_binding_ticket(
             "operator",
             "conn-ordinary-validation",
-            &original.app_key,
+            "ordinary_validation",
             "credential_reference",
             b"test:binding",
             &ceiling,

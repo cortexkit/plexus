@@ -361,8 +361,10 @@ where
             );
             return Err(denial);
         }
-        // An active row can still have a placeholder schema before discovery,
-        // or a pin that predates the current manifest's target declaration.
+        // An active catalog row can carry a placeholder schema until the
+        // vendor's tool list is first read, or a schema pinned before the
+        // reviewed manifest declared these targets. Either way the stored
+        // schema must resolve every declared target before the call proceeds.
         let declaration = self
             .store
             .reviewed_target_declaration(&connection.app_key, &action.name)
@@ -412,9 +414,11 @@ where
             .transpose()
         {
             Ok(targets) => targets,
-            // A replacement declaration can name arguments absent from the
-            // filed call. The answer transaction must report the stale offer
-            // for a grant or record the decline without requiring those arguments.
+            // The connector's declaration may have changed while the card
+            // waited, and can name arguments the original call never had. When
+            // a paired caller's card is answered, the answer must still report
+            // the stale offer for a grant, or record the decline, without
+            // requiring those arguments.
             Err(_)
                 if request
                     .federated_answer
