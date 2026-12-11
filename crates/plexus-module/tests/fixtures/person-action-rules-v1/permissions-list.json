@@ -42,7 +42,7 @@
         "module": "plexus",
         "scope": "action_rule",
         "scope_label": "ALF may use “Test Mail” for draft",
-        "subject_label": "Test Mail (work): Use Test Mail (work) for Draft"
+        "subject_label": "Test Mail (work): Draft"
       },
       {
         "effect": "deny",

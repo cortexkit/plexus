@@ -81,9 +81,11 @@ ALF. The test uses fixed UTC dates and replaces the random rule IDs with named
 placeholders; labels and other fields come from the handler unchanged.
 The flat `permissions/v1` wire row serializes the subject label (`subject.label`)
 as `subject_label` and the scope label (`scope.label`) as `scope_label`.
-The subject combines the connection display name and the capitalized verb phrase
-(`Test Mail (work): Send mail`). The scope still gives the holder and target
-details.
+The subject combines the connection display name with a capitalized verb phrase
+from the manifest (`Test Mail (work): Send mail`) or, if the manifest has no
+phrase for the action, its title (`Test Mail (work): Draft`). For `*`, it uses
+`Actions without their own setting` in place of the title. The scope still gives
+the holder and target details.
 `scope` is the `target_rule` or `action_rule` token, not a nested object. There
 is no `origin` field; a rule made by a card includes `card_ref` and wording that
 names the answer date.

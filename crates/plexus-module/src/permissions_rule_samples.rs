@@ -128,7 +128,7 @@ async fn permissions_list_rule_samples() {
                 assert!(row.get("effect").is_none());
             }
             let subject = if name == "action" {
-                "Test Mail (work): Use Test Mail (work) for Draft"
+                "Test Mail (work): Draft"
             } else {
                 "Test Mail (work): Send mail"
             };

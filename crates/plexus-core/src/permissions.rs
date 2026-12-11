@@ -631,6 +631,8 @@ pub enum RuleDateZone {
     Utc,
 }
 
+const ACTIONS_WITHOUT_SETTING: &str = "actions without their own setting";
+
 /// A verb phrase from the manifest's wording without its destination, or a
 /// connection and title when the manifest supplies no wording for the action.
 pub fn action_verb_phrase(
@@ -640,13 +642,17 @@ pub fn action_verb_phrase(
     words_to: Option<&str>,
 ) -> String {
     if action == "*" {
-        format!("use {connection} for actions without their own setting")
+        format!("use {connection} for {ACTIONS_WITHOUT_SETTING}")
     } else if let Some(words) = words_to {
-        let words = words.trim();
-        words.strip_suffix(" to").unwrap_or(words).to_owned()
+        without_destination(words).to_owned()
     } else {
         format!("use {connection} for {}", uppercase_first(title))
     }
+}
+
+fn without_destination(words: &str) -> &str {
+    let words = words.trim();
+    words.strip_suffix(" to").unwrap_or(words)
 }
 
 fn uppercase_first(text: &str) -> String {
@@ -732,9 +738,12 @@ fn display_rules(
             .unwrap_or_else(|| "connection".into())
             .replace('“', "‘")
             .replace('”', "’");
-        let (action, words, verb) = if rule.rule.action == "*" {
-            let verb = action_verb_phrase(display_name, "*", "", None);
-            ("any action".into(), None, verb)
+        let (action, words, subject_action) = if rule.rule.action == "*" {
+            (
+                "any action".into(),
+                None,
+                uppercase_first(ACTIONS_WITHOUT_SETTING),
+            )
         } else {
             let name = &rule.rule.action;
             let catalog_action = store.catalog_action(RULE_OWNER, &rule.connection_id, name)?;
@@ -751,16 +760,17 @@ fn display_rules(
             });
             let title = bounded_label(label, 200).unwrap_or_else(|| "the action".into());
             let words_to = words.and_then(|words| bounded_label(&words.to, 200));
-            let verb = action_verb_phrase(display_name, name, &title, words_to.as_deref());
+            let subject_action =
+                uppercase_first(words_to.as_deref().map_or(&title, without_destination));
             (
                 bounded_label(label, 36).unwrap_or_else(|| "the action".into()),
                 words.and_then(|words| bounded_label(&words.to, 70)),
-                verb,
+                subject_action,
             )
         };
         rows.push(RuleRow {
             rule,
-            subject_label: format!("{display_name}: {}", uppercase_first(&verb)),
+            subject_label: format!("{display_name}: {subject_action}"),
             connection,
             action,
             words,

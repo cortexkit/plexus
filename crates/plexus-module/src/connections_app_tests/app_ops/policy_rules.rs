@@ -117,6 +117,12 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
             .find(|row| row["id"] == rule["id"])
             .unwrap();
         assert_eq!(rule["scope_label"], permission["scope_label"]);
+        if rule["id"] == wildcard {
+            assert_eq!(
+                permission["subject_label"],
+                "Test Mail: Actions without their own setting"
+            );
+        }
     }
 }
 
