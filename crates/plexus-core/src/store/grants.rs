@@ -869,25 +869,36 @@ impl PlexusStore {
         audit: AuditFor<'_, GrantSummary>,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let Some(revoked) = grant_summary_on_conn(conn, principal, grant_id, now_ms())? else {
-                return Ok(false);
-            };
-            let entry = crate::grant_journal::Revocation {
-                principal: principal.into(),
-                grant_id: grant_id.into(),
-                revoked_at_ms: now_ms(),
-            };
-            let applied = crate::grant_journal::revoke_on_conn(
-                conn,
-                self.grant_journal.as_deref(),
-                &entry,
-                actor,
-            )?;
-            if applied {
-                append_audit_for(conn, audit, &revoked)?;
-            }
-            Ok(applied)
+            self.revoke_grant_on_conn(conn, principal, grant_id, actor, audit)
         })
+    }
+
+    pub(super) fn revoke_grant_on_conn(
+        &self,
+        conn: &Connection,
+        principal: &str,
+        grant_id: &str,
+        actor: &str,
+        audit: AuditFor<'_, GrantSummary>,
+    ) -> rusqlite::Result<bool> {
+        let Some(revoked) = grant_summary_on_conn(conn, principal, grant_id, now_ms())? else {
+            return Ok(false);
+        };
+        let entry = crate::grant_journal::Revocation {
+            principal: principal.into(),
+            grant_id: grant_id.into(),
+            revoked_at_ms: now_ms(),
+        };
+        let applied = crate::grant_journal::revoke_on_conn(
+            conn,
+            self.grant_journal.as_deref(),
+            &entry,
+            actor,
+        )?;
+        if applied {
+            append_audit_for(conn, audit, &revoked)?;
+        }
+        Ok(applied)
     }
 
     /// Every distinct agent id that holds at least one grant row, across all

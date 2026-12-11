@@ -395,7 +395,7 @@ impl PlexusStore {
                  WHERE connection.app_key = ?2
                    AND connection.status NOT IN ('pending', 'disabled', 'revoked')
                    AND (connection.principal = ?1 OR EXISTS (
-                       SELECT 1 FROM grants AS grant
+                        SELECT 1 FROM call_grants AS grant
                        WHERE grant.principal = connection.principal
                          AND grant.connection_id = connection.connection_id
                          AND grant.authority_kind = 'invoke'

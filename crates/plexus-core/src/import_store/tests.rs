@@ -233,9 +233,10 @@ fn connection_labels_and_grants_survive_cutover_without_revived_authority() {
     source
         .with_conn(|conn| {
             conn.execute_batch(
-                "INSERT INTO connection_labels VALUES
+                "INSERT INTO connection_labels(principal,connection_id,label,membership_id) VALUES
         ('direct','c','github','keep'), ('direct','c','removed','discard');
-        INSERT INTO label_grants VALUES
+         INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,
+                                 action_selectors,expires_at,generation,created_at_ms) VALUES
         ('lg_keep','direct','reserved:basal','github','poll','[\"a\"]',NULL,4,123),
         ('lg_revoked','direct','reserved:basal','github','invoke','[\"a\"]',NULL,0,124);",
             )
@@ -932,6 +933,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             "event_outbox"
             | "connection_labels"
             | "label_grants"
+            | "label_grant_revocations"
             | "event_outbox_failures"
             | "consent_call_keys"
             | "relay_cursor"

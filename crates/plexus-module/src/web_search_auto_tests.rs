@@ -152,6 +152,33 @@ fn grant_count(store: &PlexusStore, id: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn later_auto_connection_inherits_default_search_without_confirmation() {
+    let state = fixture(false);
+    let store = state.store();
+    store.ensure_default_search_grants().unwrap();
+    let before = crate::operator_confirmation::test_confirmation_calls();
+    Reconciler::default()
+        .reconcile(&state, &only("exa"), 0, true)
+        .unwrap();
+    assert_eq!(
+        crate::operator_confirmation::test_confirmation_calls(),
+        before
+    );
+    assert_eq!(connections(store, "exa_rest")[0].status, "active");
+    assert_eq!(
+        store
+            .web_search_candidate_connection_ids(
+                "reserved:thalamus",
+                "exa_rest",
+                plexus_core::storage::now_ms()
+            )
+            .unwrap(),
+        ["conn-exa-rest"]
+    );
+    assert_eq!(grant_count(store, "conn-exa-rest"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn active_exa_connects_once_with_grants_order_and_no_confirmation() {
     let state = fixture(true);
     let mut reconciler = Reconciler::default();

@@ -360,7 +360,7 @@ impl PlexusStore {
                          VALUES (?1, ?2, ?3, 'pending', '{}', ?4, ?4)",
                         rusqlite::params![connection_id, principal, app_key, now],
                     )?;
-                    labels::seed_binding_labels(conn, principal, connection_id, &binding_labels)?;
+                    labels::seed_binding_labels(conn, principal, connection_id, app_key, &binding_labels)?;
                 }
                 (Some((app_key, status, ceiling_risk, ceiling_selectors)), requested_app) => {
                     if let Some(requested_app) = requested_app.filter(|app| *app != app_key) {

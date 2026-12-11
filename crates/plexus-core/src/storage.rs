@@ -156,6 +156,8 @@ use subscriptions_store::{validate_fixed_args, DUE_SUBSCRIPTIONS_SELECT};
 mod events_store;
 use events_store::{insert_gap_row, insert_keyed_event_row, merge_intervals};
 
+#[path = "store/default_search.rs"]
+mod default_search;
 #[path = "store/grants.rs"]
 mod grants_store;
 #[path = "store/labels.rs"]

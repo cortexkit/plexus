@@ -827,6 +827,73 @@ async fn default_grantees_are_the_live_search_callers_and_never_a_wildcard() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn built_in_grants_let_an_operator_add_a_provider_without_naming_grantees() {
+    let fixture = fixture("add-provider-built-in");
+    seed_exa_callers(&fixture);
+    let expires = mint(&fixture.store, "conn-exa-rest", "reserved:basal", "invoke");
+    sql(
+        &fixture.path,
+        &format!("UPDATE grants SET expires_at = 9223372036854775807 WHERE grant_id = '{expires}'"),
+    );
+    fixture.store.ensure_default_search_grants().unwrap();
+    let basal = fixture
+        .store
+        .list_label_grants(Some("direct"), None)
+        .unwrap()
+        .into_iter()
+        .find(|grant| grant.grantee_principal == "reserved:basal")
+        .unwrap();
+    let audit = plexus_core::storage::AuditRecord::ceremony(
+        "direct",
+        None,
+        None,
+        "revoke_label_grant",
+        "read",
+        None,
+    );
+    assert!(fixture
+        .store
+        .revoke_label_grant("direct", &basal.grant_id, &audit)
+        .unwrap());
+
+    let applied = add(
+        &fixture.state,
+        &fixture.path,
+        json!({"provider":"tavily","dry_run":false}),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(
+        applied.reply["result"]["applied"], true,
+        "{}",
+        applied.reply
+    );
+    assert_eq!(
+        applied.prompts.len(),
+        1,
+        "manual connection enrollment still needs confirmation"
+    );
+    assert_eq!(applied.reply["result"]["grants"], json!([]));
+    assert_eq!(
+        count(
+            &fixture.path,
+            "SELECT COUNT(*) FROM grants WHERE connection_id = 'conn-web-search-tavily'"
+        ),
+        0
+    );
+    let grantees = fixture
+        .store
+        .default_search_grantees("direct", "tavily_rest", Some("conn-web-search-tavily"))
+        .unwrap();
+    assert_eq!(grantees.len(), 4);
+    assert!(grantees.contains("reserved:thalamus"));
+    assert!(
+        !grantees.contains("reserved:basal"),
+        "an expiring grant on Exa must not restore Basal's access on a different provider"
+    );
+}
+
 /// Run the SearXNG flow and return every reply and prompt it produced, so the
 /// caller can check that none repeats the instance address.
 async fn searxng_flow(fixture: &Fixture) -> Vec<String> {

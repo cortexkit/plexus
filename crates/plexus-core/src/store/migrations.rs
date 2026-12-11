@@ -1427,6 +1427,51 @@ CREATE TABLE usage_outbox (
 CREATE INDEX usage_outbox_due ON usage_outbox(next_attempt_at_ms, sequence);
 "#,
     },
+    Migration {
+        version: 75,
+        statements: r#"
+ALTER TABLE connection_labels ADD COLUMN default_search_action TEXT
+    CHECK(default_search_action IS NULL OR (principal='direct' AND label='web-search'
+                                          AND default_search_action IN ('search','searchGitHub')));
+ALTER TABLE label_grants ADD COLUMN is_default_search INTEGER NOT NULL DEFAULT 0
+    CHECK(is_default_search=0 OR (is_default_search=1 AND principal='direct' AND label='web-search'
+                                AND authority_kind='invoke' AND expires_at IS NULL));
+
+CREATE TABLE label_grant_revocations (
+    principal TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    revoked_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (principal, grant_id)
+);
+
+DROP VIEW call_grants;
+CREATE VIEW call_grants AS
+SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
+       action_selectors, authority_kind, expires_at, generation, agent_id, 0 AS label_priority
+FROM grants
+UNION ALL
+SELECT g.grant_id, c.principal, c.connection_id, g.grantee_principal, c.ceiling_risk,
+       (SELECT json_group_array(a.value) FROM json_each(g.action_selectors) a
+        JOIN catalog_actions ca ON ca.principal=c.principal AND ca.connection_id=c.connection_id
+                                AND ca.name=a.value
+        WHERE a.type='text' AND a.value<>'' AND instr(a.value, '*')=0
+          AND (g.is_default_search=0 OR a.value=l.default_search_action)
+          AND EXISTS (SELECT 1 FROM json_each(c.ceiling_selectors) s WHERE s.value IN (a.value, '*'))
+          AND (ca.risk='read' OR (g.is_default_search=0
+                  AND ((ca.risk='write' AND c.ceiling_risk IN ('write','destructive'))
+                       OR (ca.risk='destructive' AND c.ceiling_risk='destructive'))))),
+       g.authority_kind, g.expires_at, g.generation, NULL, 1
+FROM label_grants g
+JOIN connection_labels l ON l.principal=g.principal AND l.label=g.label
+JOIN connections c ON c.principal=l.principal AND c.connection_id=l.connection_id
+WHERE (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
+  AND c.status <> 'revoked'
+  AND c.ceiling_risk IN ('read','write','destructive')
+  AND c.connection_id NOT GLOB 'github-handle-*'
+  AND NOT EXISTS (SELECT 1 FROM github_app_handle h
+                  WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

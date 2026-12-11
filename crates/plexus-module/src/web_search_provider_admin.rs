@@ -197,6 +197,12 @@ fn plan_with_credential(
         instance.as_ref(),
         auto_credential.is_some(),
     )?;
+    let built_in = built_in_grantees(
+        state,
+        principal,
+        provider,
+        (step == ConnectionStep::Reuse).then_some(connection_id.as_str()),
+    )?;
     let (grantees, grantees_source) = match request.grantees {
         Some(named) => (named_principals(named)?, "explicit"),
         None => (
@@ -204,18 +210,19 @@ fn plan_with_credential(
             "existing_search_grants",
         ),
     };
-    if grantees.is_empty() && auto_credential.is_none() {
+    if grantees.is_empty() && built_in.is_empty() && auto_credential.is_none() {
         return Err(refusal(
             "grantees_required",
             "no caller holds a search grant on an existing web search provider; name each caller with --grantee",
         ));
     }
-    let present = match step {
+    let mut present = match step {
         ConnectionStep::Create => BTreeSet::new(),
         ConnectionStep::Reenroll | ConnectionStep::Reuse => {
             present_grantees(state, principal, provider, &connection_id)?
         }
     };
+    present.extend(built_in);
     Ok(Plan {
         provider,
         credential: credential.map(str::to_owned),
@@ -440,11 +447,33 @@ fn default_grantees(state: &Arc<ModuleState>, principal: &str) -> Result<Vec<Str
         if connection.status != "revoked"
             && live_search_grant(grant, provider.action)
             && !grant.grantee_principal.contains('*')
+            && !state
+                .store()
+                .has_default_search_history(principal, &grant.grantee_principal)
+                .map_err(|error| failure(&error))?
         {
             grantees.insert(grant.grantee_principal.clone());
         }
     }
     Ok(grantees.into_iter().collect())
+}
+
+fn built_in_grantees(
+    state: &Arc<ModuleState>,
+    principal: &str,
+    provider: &ProviderName,
+    id: Option<&str>,
+) -> Result<BTreeSet<String>, Value> {
+    state
+        .store()
+        .default_search_grantees(principal, provider.app_key, id)
+        .map_err(|error| {
+            crate::wire::store_failure(
+                "search default grant read",
+                "default search grants could not be read",
+                &error,
+            )
+        })
 }
 
 /// Grantees already holding the grant this ceremony would mint on the
@@ -626,10 +655,14 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
     }
     // Read again after connecting: a grant minted since the plan was made
     // must not be minted a second time.
-    let present = match present_grantees(state, principal, provider, connection_id) {
+    let mut present = match present_grantees(state, principal, provider, connection_id) {
         Ok(present) => present,
         Err(response) => return response,
     };
+    match built_in_grantees(state, principal, provider, Some(connection_id)) {
+        Ok(built_in) => present.extend(built_in),
+        Err(response) => return response,
+    }
     let selectors = vec![provider.action.to_string()];
     let requests = plan
         .grantees

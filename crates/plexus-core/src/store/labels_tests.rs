@@ -127,7 +127,8 @@ fn bot_labels_are_refused_and_corrupt_membership_never_matches() {
     apply(&store, OWNER, &orphan_grant);
     store.sql_for_test(|conn| {
         conn.execute(
-            "INSERT INTO connection_labels VALUES ('direct','github-handle-bot','github','bad')",
+            "INSERT INTO connection_labels(principal,connection_id,label,membership_id)
+             VALUES ('direct','github-handle-bot','github','bad')",
             [],
         )
     });

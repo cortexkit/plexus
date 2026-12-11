@@ -1293,7 +1293,7 @@ async fn plexus_label_grant_vectors_match_handler() {
         .unwrap();
     db.execute_batch("INSERT INTO connections(principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
         VALUES ('direct','watch-a','github','active',1,1), ('direct','watch-b','github','active',1,1);
-        INSERT INTO connection_labels VALUES ('direct','watch-a','github','membership-a'),
+        INSERT INTO connection_labels(principal,connection_id,label,membership_id) VALUES ('direct','watch-a','github','membership-a'),
                                           ('direct','watch-b','github','membership-b');
         INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,action_selectors,created_at_ms)
         VALUES ('lg_permissions_sample','direct','reserved:basal','github','poll','[\"list_issues\",\"issue_read\"]',5000);").unwrap();

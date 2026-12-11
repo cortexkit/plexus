@@ -4,8 +4,10 @@
 > daemon catalog) now chooses each web search's provider; see
 > `web-search-routing.md`. The stored order and `set-web-search-order` are
 > retired (the command is refused as `web_search_order_retired`), and there is
-> no compatibility mode. Connections, grants, allowances and limits below still
-> apply. Health's `webSearch` section no longer reports an order or
+> no compatibility mode. Connections, allowances and limits below still
+> apply. The per-caller grant steps are only for callers not covered by the
+> built-in search permissions documented in `web-search-routing.md`.
+> Health's `webSearch` section no longer reports an order or
 > `order_position`; see the new document for what it reports.
 
 ## Status and safety boundary
