@@ -42,16 +42,16 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         Some("Service Connections")
     );
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
-    let added = ",\"scope-workdir/v1\"";
+    let added = ",\"grant-revoke/v1\"";
     assert_eq!(comparable.matches(added).count(), 1);
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.replacen(added, "", 1).as_bytes()),
-        "e7f58f775160cc063c7db25819185ff8408badda83777d98491dacc04fd78efc",
-        "scope-workdir/v1 must be the only HELLO change outside build provenance"
+        "81e8f391015912eaefb408ac52741bd59a9b2c8c39bf88b5bdc1ad7f92f4b0ad",
+        "grant-revoke/v1 must be the only HELLO change outside build provenance"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "81e8f391015912eaefb408ac52741bd59a9b2c8c39bf88b5bdc1ad7f92f4b0ad",
+        "fa115efc14f4c865706689ff09df9c3cdf0b7c79ada7a0fe4cde5b27c80aeb87",
         "registration HELLO bytes outside build provenance changed"
     );
 }

@@ -71,6 +71,8 @@ pub struct GrantDetail {
     pub connection: Option<String>,
     pub action: String,
     pub cause: Cause,
+    #[serde(skip)]
+    waiting_for_drain: bool,
 }
 
 /// A layer code cannot be constructed separately from its mandatory detail.
@@ -102,6 +104,7 @@ impl GrantRefusal {
                 connection: target.connection,
                 action: target.action,
                 cause,
+                waiting_for_drain: false,
             },
         }
     }
@@ -113,6 +116,13 @@ impl GrantRefusal {
     }
     pub fn detail(&self) -> &GrantDetail {
         &self.detail
+    }
+    pub(crate) fn while_waiting_for_drain(mut self) -> Self {
+        self.detail.waiting_for_drain = true;
+        self
+    }
+    pub fn waiting_for_drain(&self) -> bool {
+        self.detail.waiting_for_drain
     }
     pub fn wire(&self) -> Value {
         serde_json::json!({"code":self.code(), "detail":self.detail})

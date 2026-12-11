@@ -61,6 +61,7 @@ use tool_dispatch::*;
 #[path = "../../plexus-core/tests/support/bounded.rs"]
 mod bounded;
 pub mod bus;
+mod bus_revokes;
 pub mod bus_wakes;
 pub mod ceremony;
 mod composite_admin;

@@ -9,7 +9,7 @@ use super::*;
 #[path = "permissions_federated_revoke_tests.rs"]
 mod federated_revoke_tests;
 #[path = "permissions_rule_tests.rs"]
-mod rule_tests;
+pub(super) mod rule_tests;
 use plexus_core::permissions::{row_id, Capability};
 use plexus_core::storage::github_store::{
     GithubHandle, GithubImportRow, GithubImportedGrant, GithubImportedPolicy,

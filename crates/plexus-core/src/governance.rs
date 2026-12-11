@@ -1036,6 +1036,7 @@ pub struct Reservation {
     pub(crate) federated_search_use: bool,
     pub(crate) federated_read_setting: Option<(String, String)>,
     pub(crate) target_rule_check: Option<crate::storage::target_rules::TargetRuleCheck>,
+    pub(crate) relies_on_gated_grant: bool,
 }
 
 impl AuditRecord {
@@ -1565,6 +1566,7 @@ where
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
     connector_home_guard: Option<Arc<dyn Fn() -> Option<Value> + Send + Sync>>,
+    grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
     /// Confirms an authorized write's target is still current before it is
     /// sent; see [`Self::with_freshness_check`].
@@ -1617,6 +1619,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             connector_home_guard: self.connector_home_guard.clone(),
+            grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
             freshness_check: self.freshness_check.clone(),
             now_ms: Arc::clone(&self.now_ms),
@@ -1644,6 +1647,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             connector_home_guard: None,
+            grant_revoke_gate: None,
             connector_usage_owner: None,
             freshness_check: None,
             now_ms: Arc::new(crate::storage::now_ms),
@@ -1653,6 +1657,26 @@ where
     pub fn with_gmail_backend(mut self, backend: Arc<crate::gmail::GmailBackend>) -> Self {
         self.gmail = Some(backend);
         self
+    }
+
+    pub fn with_grant_revoke_gate(
+        mut self,
+        gate: Arc<crate::permissions::GrantRevokeGate>,
+    ) -> Self {
+        self.grant_revoke_gate = Some(gate);
+        self
+    }
+
+    pub fn grant_revoke_gate(&self) -> Option<&Arc<crate::permissions::GrantRevokeGate>> {
+        self.grant_revoke_gate.as_ref()
+    }
+
+    fn standing_allows_ready(&self) -> bool {
+        self.grant_revoke_gate().is_none_or(|gate| gate.ready())
+    }
+
+    fn wait_for_standing_allows(&self) -> bool {
+        self.grant_revoke_gate().is_none_or(|gate| gate.wait())
     }
 
     pub fn set_github_policy_tokens(

@@ -354,6 +354,7 @@ fn copy_store(
     rule_revocations: &[rule_journal::Revocation],
 ) -> Result<Vec<TableSummary>> {
     let tx = new.unchecked_transaction().map_err(|e| e.to_string())?;
+    let imported_at = crate::storage::now_ms();
     let mut summaries = Vec::new();
     for &table in TABLES {
         // An older store may lack this table. Skip it without creating missing
@@ -408,6 +409,13 @@ fn copy_store(
             tx.execute("DELETE FROM sent_text_settings", [])
                 .map_err(|e| e.to_string())?;
         }
+        // A revoke compares times from this computer. An old computer's fast
+        // clock must not make a moved grant look newer than a revoke here.
+        let grant_time = match table {
+            "grants" | "label_grants" | "target_rules" => Some("created_at_ms"),
+            "federated_rows" => Some("granted_at_ms"),
+            _ => None,
+        };
         let mut statement = old
             .prepare(&format!("SELECT * FROM {table}{predicate}"))
             .map_err(|e| format!("{table}: {e}"))?;
@@ -445,6 +453,10 @@ fn copy_store(
             let id = identity(table, &record);
             let recomputed =
                 transform(old, &tx, table, &mut record).map_err(|e| format!("{id}: {e}"))?;
+            if let Some(Value::Integer(time)) = grant_time.and_then(|column| record.get_mut(column))
+            {
+                *time = (*time).min(imported_at);
+            }
             // Legacy imports have project labels but no provenance column.
             // Mark those labels as operator-written to preserve their meaning.
             if legacy_project_source {

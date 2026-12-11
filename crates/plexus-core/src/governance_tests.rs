@@ -2410,6 +2410,7 @@ fn reservation_argument_mismatch_aborts_before_dispatch() {
         federated_search_use: false,
         federated_read_setting: None,
         target_rule_check: None,
+        relies_on_gated_grant: false,
     };
 
     let outcome = engine.revalidate_and_dispatch(&reservation);
@@ -2804,6 +2805,7 @@ fn reservation_audit_rows_record_the_app_handle_only_for_facade_calls() {
         federated_search_use: false,
         federated_read_setting: None,
         target_rule_check: None,
+        relies_on_gated_grant: false,
     };
     let expected = |app_handle_id: Option<&str>| AuditRecord {
         principal: "owner".to_string(),

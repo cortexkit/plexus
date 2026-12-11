@@ -687,11 +687,13 @@ pub(crate) struct BusSession {
     publisher: Box<dyn EventPublisher>,
     _transport: Option<SessionRuntime>,
     wakes: Option<crate::bus_wakes::WakeTask>,
+    revokes: Option<crate::bus_revokes::RevokeTask>,
 }
 
 impl Drop for BusSession {
     fn drop(&mut self) {
         drop(self.wakes.take());
+        drop(self.revokes.take());
         // Stop the transport before dropping the last client sender: sender
         // closure must not give the library a chance to flush queued commands.
         drop(self._transport.take());
@@ -778,6 +780,7 @@ async fn build_session(path: PathBuf) -> Result<BusSession, BusConnectError> {
         publisher: Box::new(ClientEventPublisher(client)),
         _transport: Some(transport),
         wakes: None,
+        revokes: None,
     })
 }
 
@@ -974,6 +977,17 @@ pub(crate) fn spawn_outbox_drain(
                             .runtime
                             .route_facts
                             .bind(client, &state.runtime.connector_home);
+                        if let Some(gate) = state.runtime.engine.grant_revoke_gate() {
+                            // Outside effects already require connector home. While it
+                            // is absent the durable retains revokes, and the next
+                            // claim-bound session drains them before using standing allows.
+                            active.revokes = Some(crate::bus_revokes::spawn(
+                                state.clone(),
+                                client.clone(),
+                                &active.account,
+                                gate.begin(),
+                            ));
+                        }
                         active.wakes = Some(crate::bus_wakes::spawn_session_watches(
                             state.clone(),
                             client.clone(),
