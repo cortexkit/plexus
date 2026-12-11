@@ -5,7 +5,7 @@ const CALLERS: [&str; 5] = [
     "reserved:broca",
     "reserved:prefrontal",
     "reserved:striatum",
-    "reserved:thalamus",
+    "reserved:thalamus-harness",
 ];
 
 fn test_store() -> PlexusStore {
@@ -101,8 +101,9 @@ fn fresh_defaults_apply_only_to_the_five_stamped_modules_and_reviewed_search_act
     for outsider in [
         "direct",
         "reserved:aft",
-        "thalamus",
-        "reserved:thalamus-spoof",
+        "thalamus-harness",
+        "reserved:thalamus",
+        "reserved:thalamus-harness-spoof",
     ] {
         assert!(!authorized(
             &store, OWNER, "web", outsider, "search", "invoke"
@@ -130,7 +131,7 @@ fn permissions_revoke_survives_restart_and_restore_even_before_first_seed() {
     backup(&store, &before_seed);
     store.ensure_default_search_grants().unwrap();
     backup(&store, &after_seed);
-    let holder = "reserved:thalamus";
+    let holder = "reserved:thalamus-harness";
     let row = permissions::list(&store, None, now_ms())
         .unwrap()
         .into_iter()
@@ -174,15 +175,13 @@ fn permissions_revoke_survives_restart_and_restore_even_before_first_seed() {
 }
 
 #[test]
-fn cutover_adopts_thalamus_and_revokes_only_redundant_grants_once() {
+fn cutover_revokes_only_redundant_grants_once() {
     let store = test_store();
     reviewed_connection(&store, OWNER, "exa_rest", "web", "search");
     reviewed_connection(&store, OWNER, "exa_rest", "filtered", "search");
     reviewed_connection(&store, OWNER, "grep_app", "code", "searchGitHub");
     store.sql_for_test(|conn| conn.execute_batch(
-        "UPDATE connections SET resource_filters='{\"host\":[\"example.com\"]}' WHERE connection_id='filtered';
-         INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,action_selectors,created_at_ms)
-         VALUES ('lg_e205e510e4e54e63edbe0ae6','direct','reserved:thalamus','web-search','invoke','[\"searchGitHub\",\"search\"]',42);"
+        "UPDATE connections SET resource_filters='{\"host\":[\"example.com\"]}' WHERE connection_id='filtered';"
     ));
     let add = |id: &str, connection: &str, caller: &str, kind: &str, actions: &[&str], expires| {
         store
@@ -198,7 +197,7 @@ fn cutover_adopts_thalamus_and_revokes_only_redundant_grants_once() {
             })
             .unwrap();
     };
-    let holder = "reserved:thalamus";
+    let holder = "reserved:thalamus-harness";
     add("web-only", "web", holder, "invoke", &["search"], None);
     add(
         "code-only",
@@ -229,15 +228,14 @@ fn cutover_adopts_thalamus_and_revokes_only_redundant_grants_once() {
     );
 
     store.ensure_default_search_grants().unwrap();
-    let thalamus: Vec<_> = store
+    let defaults: Vec<_> = store
         .list_label_grants(Some(OWNER), None)
         .unwrap()
         .into_iter()
         .filter(|grant| grant.grantee_principal == holder)
         .collect();
-    assert_eq!(thalamus.len(), 1);
-    assert_eq!(thalamus[0].grant_id, "lg_e205e510e4e54e63edbe0ae6");
-    assert_eq!(thalamus[0].created_at_ms, 42);
+    assert_eq!(defaults.len(), 1);
+    assert_eq!(defaults[0].grant_id, "lg_default-search:thalamus-harness");
     let check = |id: &str, revoker: Option<&str>| {
         let row = store
             .list_all_grants(OWNER)

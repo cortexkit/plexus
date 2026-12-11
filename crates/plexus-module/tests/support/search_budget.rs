@@ -394,7 +394,7 @@ async fn live_daemon_thalamus_can_search_without_grant_command() {
     let (daemon, connection) = start_live_daemon_with_fixtures(
         catalog.path().to_path_buf(),
         NonceHandoff::Legacy,
-        &["thalamus", "striatum", "aft"],
+        &["thalamus-harness", "striatum", "aft"],
     )
     .await;
     let _router = routing_peer(
@@ -405,14 +405,15 @@ async fn live_daemon_thalamus_can_search_without_grant_command() {
         },
     )
     .await;
-    let (thalamus, nonce) = peer_registration(&connection, &daemon, "thalamus", &[], &[]).await;
+    let (thalamus, nonce) =
+        peer_registration(&connection, &daemon, "thalamus-harness", &[], &[]).await;
     let (aft, aft_nonce) = peer_registration(&connection, &daemon, "aft", &[], &[]).await;
     let mut operator = connect_client(&connection).await;
     wait_for_peer(&mut operator, "striatum").await;
     connect_search_action(&mut operator, "exa_rest").await;
     let non_search = connect_search_action(&mut operator, "not_search").await;
 
-    let mut thalamus_route = open_search_as(&connection, Some(("thalamus", &nonce))).await;
+    let mut thalamus_route = open_search_as(&connection, Some(("thalamus-harness", &nonce))).await;
     let result = federated_body(search(&mut thalamus_route, "default granted search").await);
     assert!(
         result["result"]
@@ -442,11 +443,11 @@ async fn open_search_as(
     admitted: Option<(&str, &str)>,
 ) -> (TcpStream, (u16, u32)) {
     let mut stream = connect_client(connection).await;
-    // The free-form identity claims Thalamus even when the daemon authenticates
-    // the `aft` module or does not authenticate any module at all.
+    // The free-form identity claims Third-Party Harnesses even when the daemon
+    // authenticates the `aft` module or does not authenticate any module at all.
     let mut request = json!({
         "op":"route.open","target":{"kind":"tool_provider","module_id":MODULE_ID},
-        "identity":{"harness":"thalamus","session":"test"},
+        "identity":{"harness":"thalamus-harness","session":"test"},
     });
     if let Some((id, nonce)) = admitted {
         request["consumer_identity"] = json!({"module_id":id,"launch_nonce":nonce});

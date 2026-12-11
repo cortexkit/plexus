@@ -71,6 +71,10 @@ pub fn trust_for_principal(principal: &Option<Principal>) -> PrincipalTrust {
 ///
 /// `striatum` is the routing module. It was `prefrontal-routing` until the
 /// rename settled on 2026-11-11; the old id is retired below.
+///
+/// `thalamus-harness` runs third-party agent harnesses and calls web and code
+/// search for their agents under the built-in search grant. The retired
+/// gateway module `thalamus` has no standing.
 fn is_first_party_module_id(module_id: &str) -> bool {
     matches!(
         module_id,
@@ -78,7 +82,7 @@ fn is_first_party_module_id(module_id: &str) -> bool {
             | "striatum"
             | "aft"
             | "broca"
-            | "thalamus"
+            | "thalamus-harness"
             | "basal"
             | "cingulate"
     )
@@ -114,7 +118,7 @@ mod tests {
             "striatum",
             "aft",
             "broca",
-            "thalamus",
+            "thalamus-harness",
             "basal",
             "cingulate",
         ] {

@@ -887,7 +887,7 @@ async fn built_in_grants_let_an_operator_add_a_provider_without_naming_grantees(
         .default_search_grantees("direct", "tavily_rest", Some("conn-web-search-tavily"))
         .unwrap();
     assert_eq!(grantees.len(), 4);
-    assert!(grantees.contains("reserved:thalamus"));
+    assert!(grantees.contains("reserved:thalamus-harness"));
     assert!(
         !grantees.contains("reserved:basal"),
         "an expiring grant on Exa must not restore Basal's access on a different provider"

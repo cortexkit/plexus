@@ -49,14 +49,14 @@ null when unset), the catalog `default`, and the `in_force` effect (formerly
 the action or `*`, falling back to the catalog default. The `*` row itself has
 no `default` or `in_force` effect. Each row includes the catalog `action_label`
 (falling back to the action name), the short per-action `title` (`Send mail`
-from reviewed `words`, `Inspect` from the catalog title or name, or
-`Actions without their own setting` for `*`), optional reviewed `words`
+from `words`, `Inspect` from the catalog title or name, or
+`Actions without their own setting` for `*`), optional `words`
 (`to` and `does`), and the sorted, distinct `targets` kinds declared for the action.
 
 `rules` contains the connection's live rules, sorted by action, target (kind,
 scope, value), then ID. Each rule has an `id`, `action`, `action_label`,
 `title` (the same short per-action title as the policy row), `effect`
-(`allow` or `deny`), Permissions `scope_label`, and optional reviewed
+(`allow` or `deny`), Permissions `scope_label`, and optional
 `words` and `card_ref`. A target rule also carries its `target` (`kind`, `scope`,
 `value`). The holder is `agent` with `agent_id`, `any_local`, `module`, or
 `paired` with a display `label` but no pairing identifiers. `rules_omitted`
@@ -66,7 +66,7 @@ Revoke a rule with `permissions.revoke` and its `id`.
 `audit_list` entries retain their display text and add `verdict_code` (`allowed`,
 `held`, `refused`), `reason_code`, and `outcome_code` (null when not recorded).
 The holder is `agent` with `agent_id`, `module`, or `paired` without identifiers.
-The existing `action_label` is joined by optional reviewed `words` and the same
+The existing `action_label` is joined by optional `words` and the same
 short per-action `title` as the policy rows.
 
 The captures normalize generated rule IDs and the audit entry's timestamp.

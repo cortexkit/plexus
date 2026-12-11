@@ -14,8 +14,12 @@ const ACTIONS: &str = r#"["search","searchGitHub"]"#;
 const DEFAULT_SEARCH_GRANTS: &[(&str, &str)] = &[
     ("reserved:prefrontal", "lg_default-search:prefrontal"),
     ("reserved:broca", "lg_default-search:broca"),
-    // Keep the deployed ID so past revocations also apply to the default.
-    ("reserved:thalamus", "lg_e205e510e4e54e63edbe0ae6"),
+    // Third-Party Harnesses registers as `thalamus-harness`; `thalamus` was
+    // its retired gateway module and gets nothing.
+    (
+        "reserved:thalamus-harness",
+        "lg_default-search:thalamus-harness",
+    ),
     ("reserved:basal", "lg_default-search:basal"),
     ("reserved:striatum", "lg_default-search:striatum"),
 ];
@@ -95,23 +99,11 @@ fn seed_grant(conn: &Connection, grantee: &str, grant_id: &str) -> rusqlite::Res
     if exists_or_revoked {
         return Ok(false);
     }
-
-    let adopted = conn.execute(
-        "UPDATE label_grants SET is_default_search=1,generation=generation+1
-         WHERE principal=?1 AND grant_id=?2 AND grantee_principal=?3 AND label=?4
-           AND authority_kind='invoke' AND expires_at IS NULL
-           AND json_array_length(action_selectors)=2
-           AND EXISTS(SELECT 1 FROM json_each(action_selectors) WHERE value='search')
-           AND EXISTS(SELECT 1 FROM json_each(action_selectors) WHERE value='searchGitHub')",
-        (OWNER, grant_id, grantee, LABEL),
-    )? != 0;
-    if !adopted {
-        conn.execute(
-            "INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,
-                 action_selectors,created_at_ms,is_default_search) VALUES (?1,?2,?3,?4,'invoke',?5,?6,1)",
-            params![grant_id, OWNER, grantee, LABEL, ACTIONS, now_ms()],
-        )?;
-    }
+    conn.execute(
+        "INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,
+             action_selectors,created_at_ms,is_default_search) VALUES (?1,?2,?3,?4,'invoke',?5,?6,1)",
+        params![grant_id, OWNER, grantee, LABEL, ACTIONS, now_ms()],
+    )?;
     Ok(true)
 }
 

@@ -11,8 +11,9 @@ The wire is `cortexkit-role-routing` 0.7.32's CONTRACT.md: §16.4 and §16.4.2
 
 ## Search permissions
 
-On startup Plexus gives each of the daemon-stamped Prefrontal, Broca, Thalamus,
-Basal, and Striatum modules a `web-search` permission without prompting. It
+On startup Plexus gives a `web-search` permission, without prompting, to each
+of the modules the daemon identifies at route bind: Prefrontal, Broca,
+Third-Party Harnesses (`thalamus-harness`), Basal and Striatum. It
 covers `search` on reviewed operator-owned web providers and `searchGitHub` on
 operator-owned grep.app. Providers connected later, including from stored
 search keys, are covered without a new grant. The permission does not cover

@@ -168,7 +168,7 @@ async fn later_auto_connection_inherits_default_search_without_confirmation() {
     assert_eq!(
         store
             .web_search_candidate_connection_ids(
-                "reserved:thalamus",
+                "reserved:thalamus-harness",
                 "exa_rest",
                 plexus_core::storage::now_ms()
             )
