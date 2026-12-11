@@ -238,6 +238,7 @@ fn all_ungranted_flow_names_the_module_capability_with_the_first_providers_cause
         json!({"query":"x".repeat(200)}).as_object().unwrap(),
         Some(&scope),
         None,
+        None,
     );
     let Err(WebSearchRefusal::Grant(refusal)) = result else {
         panic!("expected first provider grant refusal: {result:?}")

@@ -679,10 +679,11 @@ impl WebSearchService {
                 connection,
                 action,
                 prepared,
-                allowance_left: _,
+                allowance_left,
             } = eligible.remove(index);
             let name = &name;
             let mut report = None::<routing::AttemptStatus>;
+            let mut budget_refusal = None;
             let attempt = (|| {
                 let federated_request = audit.federated.as_ref().map(|authority| {
                     let mut request = authority.bind(
@@ -854,7 +855,34 @@ impl WebSearchService {
                     SkipReason::for_refusal(&self.refusal_for_denial(caller, &denial))
                 })?;
                 audit.search.request_id = Some(reservation.request_id.clone());
+                // Authorization has not read the provider key. The spend check
+                // runs before dispatch and must stop the walk on a refusal.
+                let budget_hold = match self.budget_peer.as_ref().map_or(Ok(None), |budget| {
+                    match selection.estimate_nanos(allowance_left, prepared.query.max_results)? {
+                        Some(nanos) => budget.check(
+                            &reservation.request_id,
+                            nanos,
+                            audit.budget_attribution.as_ref(),
+                        ),
+                        None => Ok(None),
+                    }
+                }) {
+                    Ok(hold) => hold,
+                    Err(refusal) => {
+                        let dispatched = engine.refuse_before_transmit(
+                            &reservation,
+                            refusal.code(),
+                            refusal.message(),
+                        );
+                        audit.search.transmission = Some(dispatched.transmission);
+                        budget_refusal = Some(refusal);
+                        return Err(SkipReason::Unavailable);
+                    }
+                };
                 let dispatched = engine.revalidate_and_dispatch(&reservation);
+                if let Some(hold) = budget_hold {
+                    hold.finish(dispatched.transmission);
+                }
                 // Revalidation refusals also report NotSent. Sent and
                 // OutcomeUnknown may have reached the vendor, so they keep it.
                 let reached_vendor = dispatched.transmission != TransmissionState::NotSent;
@@ -906,6 +934,9 @@ impl WebSearchService {
                     instance_digest(name, backend.as_ref(), &connection),
                 ))
             })();
+            if let Some(refusal) = budget_refusal {
+                return Err(refusal);
+            }
             if let Some(status) = report {
                 self.report_attempt(
                     engine.store(),

@@ -333,6 +333,7 @@ fn facade_tool_reply_inner(
         scope: route_scope,
         mode,
         on_behalf_of_agent,
+        budget_attribution,
         federated_caller,
         ..
     }) = binding
@@ -1020,6 +1021,7 @@ fn facade_tool_reply_inner(
                         route_scope.as_ref(),
                         relay_origin.as_ref(),
                         Some((federated_held_reply, held_deadline)),
+                        budget_attribution.as_ref(),
                     )
                 } else {
                     state.runtime.web_search.search_scoped(
@@ -1028,6 +1030,7 @@ fn facade_tool_reply_inner(
                         arguments,
                         route_scope.as_ref(),
                         relay_origin.as_ref(),
+                        budget_attribution.as_ref(),
                     )
                 };
                 match outcome {
@@ -1288,6 +1291,7 @@ pub(crate) mod plugin_tests {
                 },
                 Some(scope),
                 mode,
+                None,
                 None,
                 false,
                 false,

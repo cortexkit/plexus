@@ -109,6 +109,7 @@ fn search_until(
                 Some(&scope()),
                 None,
                 wait,
+                None,
             )
             .map(|r| r.cached)
             .map_err(|e| e.to_wire()),

@@ -26,6 +26,7 @@
 //! the cache-first ordering above remains local-only.
 
 pub mod backend;
+pub mod budget;
 pub mod cache;
 pub mod capability;
 mod chain;
@@ -84,6 +85,9 @@ pub enum WebSearchRefusal {
     /// vendor, cannot be reached or cannot serve search right now. Sent as
     /// the retryable `backend_unavailable` code, with backend `routing`.
     RoutingUnavailable,
+    SpendLimitReached {
+        detail: Option<cortexkit_role_budget::SpendLimitReached>,
+    },
     /// The provider rejected this request; trying another account cannot repair it.
     RequestRejected {
         backend: String,
@@ -120,6 +124,7 @@ impl WebSearchRefusal {
             Self::PolicyBlocked => "policy_blocked",
             Self::RateLimited { .. } => "rate_limited",
             Self::BackendUnavailable { .. } | Self::RoutingUnavailable => "backend_unavailable",
+            Self::SpendLimitReached { .. } => cortexkit_role_budget::SPEND_LIMIT_REACHED,
             Self::RequestRejected { .. } => "web_search_request_rejected",
             Self::BackendQuarantined { .. } => "backend_quarantined",
             Self::BackendAmbiguous => "backend_ambiguous",
@@ -143,6 +148,7 @@ impl WebSearchRefusal {
             Self::RoutingUnavailable => {
                 "web search provider selection is unavailable right now; retry shortly"
             }
+            Self::SpendLimitReached { .. } => "the spending limit for web search was reached",
             Self::RequestRejected { .. } => "the web search provider rejected the request",
             Self::WebSearchUnavailable { .. } => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
             Self::BackendQuarantined { .. } => {
@@ -175,6 +181,15 @@ impl WebSearchRefusal {
             | Self::BackendQuarantined { backend }
             | Self::RequestRejected { backend } => error["backend"] = json!(backend),
             Self::RoutingUnavailable => error["backend"] = json!("routing"),
+            Self::SpendLimitReached { detail } => {
+                error["transmission"] = json!("not_sent");
+                if let Some(detail) = detail {
+                    error["detail"] = json!(detail);
+                    if detail.card_id.is_some() {
+                        error["retryable"] = json!(true);
+                    }
+                }
+            }
             Self::InvalidQuery { field } => error["field"] = json!(field),
             Self::WebSearchUnavailable { providers } => error["detail"] = json!(providers),
             Self::Governance(_)
@@ -246,6 +261,7 @@ pub struct WebSearchService {
     /// The route to the routing provider that chooses each search's provider.
     /// Without one, a search that needs a vendor is refused as retryable.
     router: Option<Arc<dyn routing::RoutingPeer>>,
+    budget_peer: Option<budget::CatalogBudgetPeer>,
     /// The last `role.describe` answer that served search, with the clock
     /// time until which it is trusted.
     routing_describe: chain::RoutingDescribe,
@@ -263,6 +279,7 @@ pub struct WebSearchService {
 /// search row has, plus the provider walk of an ordered search.
 struct CallAudit {
     federated: Option<federated::SearchAuthorization>,
+    budget_attribution: Option<budget::Attribution>,
     search: facade::SearchAudit,
     chain: Option<chain::ChainAudit>,
 }
@@ -282,6 +299,7 @@ impl WebSearchService {
             chain_backends: [(backend.name(), backend.clone())].into(),
             chain_cooldowns: Default::default(),
             router: None,
+            budget_peer: None,
             routing_describe: Default::default(),
             route_fact_publisher: None,
             routes_added_at_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
@@ -303,6 +321,11 @@ impl WebSearchService {
     /// Choose every search's provider through `router`.
     pub fn with_router(mut self, router: Arc<dyn routing::RoutingPeer>) -> Self {
         self.router = Some(router);
+        self
+    }
+
+    pub fn with_budget_peer(mut self, peer: budget::CatalogBudgetPeer) -> Self {
+        self.budget_peer = Some(peer);
         self
     }
 
@@ -413,7 +436,7 @@ impl WebSearchService {
         caller: &str,
         arguments: &Map<String, Value>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
-        self.search_scoped(engine, caller, arguments, None, None)
+        self.search_scoped(engine, caller, arguments, None, None, None)
     }
 
     /// [`Self::search`] for a caller whose route was bound under a daemon
@@ -430,8 +453,17 @@ impl WebSearchService {
         arguments: &Map<String, Value>,
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
+        budget_attribution: Option<&budget::Attribution>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
-        self.search_with_authority(engine, caller, arguments, scope, relay_origin, None)
+        self.search_with_authority(
+            engine,
+            caller,
+            arguments,
+            scope,
+            relay_origin,
+            None,
+            budget_attribution,
+        )
     }
 
     pub fn search_federated<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
@@ -442,7 +474,7 @@ impl WebSearchService {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
-        self.search_federated_held(engine, caller, arguments, scope, relay_origin, None)
+        self.search_federated_held(engine, caller, arguments, scope, relay_origin, None, None)
     }
 
     /// Search with the admitted route's `held-reply/v1` declaration and reply
@@ -456,6 +488,7 @@ impl WebSearchService {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
         wait: Option<(bool, std::time::Instant)>,
+        budget_attribution: Option<&budget::Attribution>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
         let mut authority =
             federated::SearchAuthorization::new(caller, facade::SearchTool::Web, arguments)
@@ -468,6 +501,7 @@ impl WebSearchService {
             scope,
             relay_origin,
             Some(authority),
+            budget_attribution,
         )
     }
 
@@ -480,10 +514,12 @@ impl WebSearchService {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
         federated: Option<federated::SearchAuthorization>,
+        budget_attribution: Option<&budget::Attribution>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
         let now_ms = (self.clock)();
         let mut audit = CallAudit {
             federated,
+            budget_attribution: budget_attribution.cloned(),
             search: facade::SearchAudit::new(
                 facade::SearchTool::Web,
                 caller,

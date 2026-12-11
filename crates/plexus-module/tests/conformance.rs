@@ -12,6 +12,8 @@ mod daemon_client;
 mod fixture_launcher;
 #[path = "support/operator_confirmation.rs"]
 mod operator_confirmation_peer;
+#[path = "support/search_budget.rs"]
+mod search_budget;
 
 use bounded::recv_within;
 use std::fs;
@@ -75,7 +77,34 @@ async fn register_federated_fixture(
     directory: &Path,
     id: &str,
 ) -> (TcpStream, String) {
-    use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
+    register_management_fixture(connection, directory, id, |module| {
+        use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
+        for role in &mut module.provides {
+            if let ProviderRole::ManagementSurface { operations, .. } = role {
+                *operations = ["consent.request", "consent.get", "consent.await"]
+                    .into_iter()
+                    .map(|name| ManagementOperation {
+                        name: name.into(),
+                        kind: if name == "consent.request" {
+                            ManagementOperationKind::Mutate
+                        } else {
+                            ManagementOperationKind::Query
+                        },
+                        description: None,
+                    })
+                    .collect();
+            }
+        }
+    })
+    .await
+}
+
+async fn register_management_fixture(
+    connection: &subc_transport::ConnectionInfo,
+    directory: &Path,
+    id: &str,
+    edit_manifest: impl FnOnce(&mut subc_protocol::manifest::ModuleManifest),
+) -> (TcpStream, String) {
     let nonce = timeout(Duration::from_secs(10), async {
         loop {
             if let Ok(nonce) = fs::read_to_string(directory.join(format!("{id}.nonce"))) {
@@ -92,22 +121,7 @@ async fn register_federated_fixture(
     module
         .provides
         .retain(|role| matches!(role, ProviderRole::ManagementSurface { .. }));
-    for role in &mut module.provides {
-        if let ProviderRole::ManagementSurface { operations, .. } = role {
-            *operations = ["consent.request", "consent.get", "consent.await"]
-                .into_iter()
-                .map(|name| ManagementOperation {
-                    name: name.into(),
-                    kind: if name == "consent.request" {
-                        ManagementOperationKind::Mutate
-                    } else {
-                        ManagementOperationKind::Query
-                    },
-                    description: None,
-                })
-                .collect();
-        }
-    }
+    edit_manifest(&mut module);
     let mut stream = connect_client(connection).await;
     let frame = Frame::build(
         FrameType::Hello,
@@ -1712,6 +1726,19 @@ async fn start_live_daemon_with_federation(
     nonce_handoff: NonceHandoff,
     federation: bool,
 ) -> (LiveDaemonGuard, subc_transport::ConnectionInfo) {
+    let fixtures: &[&str] = if federation {
+        &["callosum", "cingulate"]
+    } else {
+        &[]
+    };
+    start_live_daemon_with_fixtures(catalog, nonce_handoff, fixtures).await
+}
+
+async fn start_live_daemon_with_fixtures(
+    catalog: PathBuf,
+    nonce_handoff: NonceHandoff,
+    fixtures: &[&str],
+) -> (LiveDaemonGuard, subc_transport::ConnectionInfo) {
     let serialized = LIVE_DAEMON.lock().await;
     // A wall-clock nonce alone is not unique enough. These tests run in
     // parallel, and two that start within the same clock tick derive the SAME
@@ -1793,16 +1820,17 @@ async fn start_live_daemon_with_federation(
     if nonce_handoff == NonceHandoff::RegistrationChannel {
         config["modules"][MODULE_ID]["registration_channel"] = json!(true);
     }
-    if federation {
-        for id in ["callosum", "cingulate"] {
-            // The test registers these stand-ins with the supervisor's nonce,
-            // so their reserved principals are attested by the real daemon.
-            config["modules"][id] = json!({
-                "program":launcher,
-                "args":["nonce", directory.join(format!("{id}.nonce"))],
-                "reserved":true
-            });
-        }
+    for &id in fixtures {
+        // The test registers the stand-ins with a nonce issued by the daemon.
+        config["modules"][id] = json!({
+            "program":launcher,
+            "args":["nonce", directory.join(format!("{id}.nonce"))],
+            "reserved":true
+        });
+    }
+    if fixtures.contains(&"astrocyte") {
+        config["modules"]["claustrum"]["env"]["TEST_VAULT_READ_LOG"] =
+            json!(directory.join("vault-reads"));
     }
     fs::write(
         &daemon_config_path,
@@ -3168,6 +3196,7 @@ async fn vault_route_fixture() {
     // arrives as `direct`) as `not_found`. Doing the same here is what makes a
     // vault read in these tests prove that plexus presented its nonce.
     let mut bound = std::collections::HashMap::new();
+    let read_log = std::env::var_os("TEST_VAULT_READ_LOG").map(PathBuf::from);
     while let Some(frame) = read_frame(&mut stream).await.unwrap() {
         if frame.header.ty != FrameType::Request {
             continue;
@@ -3225,11 +3254,27 @@ async fn vault_route_fixture() {
                         assert_eq!(request["params"], json!({"role":"connector_home"}));
                         json!({"result":{"role":"connector_home","epoch":1,"known":true,"stale":false,"holder":"test-member","holder_name":"Test machine","held_here":true,"source":"cloud"}})
                     } else {
-                        let mut result = json!({"credential_id": request["params"]["credential_id"], "payload": b"test-vendor-token".to_vec(), "record_version": 1});
-                        if request["params"]["credential_id"] == "oauth:gmail" {
-                            result["account_id"] = json!("owner@example.com");
+                        if let Some(log) = &read_log {
+                            use std::io::Write;
+                            let mut file = fs::OpenOptions::new()
+                                .append(true)
+                                .create(true)
+                                .open(log)
+                                .unwrap();
+                            writeln!(file, "read").unwrap();
                         }
-                        json!({"result":result})
+                        if read_log
+                            .as_ref()
+                            .is_some_and(|log| log.with_extension("unavailable").exists())
+                        {
+                            json!({"error":{"code":"not_found","message":"test key unavailable"}})
+                        } else {
+                            let mut result = json!({"credential_id": request["params"]["credential_id"], "payload": b"test-vendor-token".to_vec(), "record_version": 1});
+                            if request["params"]["credential_id"] == "oauth:gmail" {
+                                result["account_id"] = json!("owner@example.com");
+                            }
+                            json!({"result":result})
+                        }
                     }
                 }
                 _ => {

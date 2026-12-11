@@ -204,6 +204,55 @@ pub fn select_params(eligible: &[RouteRef], allowance_left: &[RouteRef]) -> Valu
 pub struct Selection {
     pub decision_id: String,
     pub route: RouteRef,
+    price: Option<SearchPrice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SearchPrice {
+    per_request: serde_json::Number,
+    per_result: serde_json::Number,
+}
+
+impl Selection {
+    pub(super) fn estimate_nanos(
+        &self,
+        allowance_left: bool,
+        max_results: u8,
+    ) -> Result<Option<u64>, super::WebSearchRefusal> {
+        // Plexus offers a route in allowance_left when its operator-set monthly
+        // allowance still covers this search. Routing compares it at zero cost
+        // but returns its catalog list price. A pick without a price is unpriced.
+        let Some(price) = self.price.as_ref().filter(|_| !allowance_left) else {
+            return Ok(None);
+        };
+        let per_request = price.per_request.as_f64().unwrap_or_default();
+        let per_result = price.per_result.as_f64().unwrap_or_default();
+        let nanos = ((per_request + per_result * f64::from(max_results)) * 1_000_000_000.0).ceil();
+        if nanos > cortexkit_role_budget::MAX_NANOS as f64 {
+            return Err(super::WebSearchRefusal::RoutingUnavailable);
+        }
+        Ok((nanos > 0.0).then_some(nanos as u64))
+    }
+}
+
+fn search_price(answer: &Value) -> Option<SearchPrice> {
+    let price = answer.get("price")?;
+    if price.get("basis").and_then(Value::as_str) != Some("metered") {
+        return None;
+    }
+    let rate = |key| {
+        price
+            .get("rates")?
+            .get(key)?
+            .get("rate")?
+            .as_number()
+            .filter(|number| number.as_f64().is_some_and(|rate| rate >= 0.0))
+            .cloned()
+    };
+    Some(SearchPrice {
+        per_request: rate("request.per_request").unwrap_or_else(|| 0.into()),
+        per_result: rate("output.per_result").unwrap_or_else(|| 0.into()),
+    })
 }
 
 /// How one select ended.
@@ -250,6 +299,7 @@ pub fn read_select_reply(reply: Result<Value, RoutingCallError>) -> SelectOutcom
             SelectOutcome::Selected(Selection {
                 decision_id,
                 route: RouteRef { provider, model },
+                price: search_price(answer),
             })
         }
         _ => SelectOutcome::Unavailable("route.select answer is malformed".into()),
@@ -434,6 +484,10 @@ pub enum DiscoveryFailure {
 /// Entries whose `state` is present and not `"running"` count as absent.
 /// None or several is a failure; plexus never picks one of several.
 pub fn routing_provider(modules: &Value) -> Result<String, DiscoveryFailure> {
+    catalog_owner(modules, ROUTING_CAPABILITY)
+}
+
+pub(super) fn catalog_owner(modules: &Value, capability: &str) -> Result<String, DiscoveryFailure> {
     let mut found = modules
         .as_array()
         .into_iter()
@@ -447,7 +501,7 @@ pub fn routing_provider(modules: &Value) -> Result<String, DiscoveryFailure> {
                 .is_some_and(|provides| {
                     provides
                         .iter()
-                        .any(|value| value.as_str() == Some(ROUTING_CAPABILITY))
+                        .any(|value| value.as_str() == Some(capability))
                 })
         })
         .filter_map(|entry| entry.get("module_id").and_then(Value::as_str))
@@ -532,7 +586,7 @@ pub fn live_routes(
 /// kept; a route that no longer opens (the module went away or was replaced)
 /// forgets it, so the next call looks again.
 pub struct CatalogRoutingPeer {
-    route: crate::github_identity::SubcPrefrontalRoutePeer,
+    route: std::sync::Arc<crate::github_identity::SubcPrefrontalRoutePeer>,
     provider: std::sync::Mutex<Option<String>>,
     /// The last look's result, kept apart from `provider` so a health report
     /// never waits behind a catalog read in progress.
@@ -540,9 +594,11 @@ pub struct CatalogRoutingPeer {
 }
 
 impl CatalogRoutingPeer {
-    pub fn new(route: crate::github_identity::SubcPrefrontalRoutePeer) -> Self {
+    pub fn new(
+        route: impl Into<std::sync::Arc<crate::github_identity::SubcPrefrontalRoutePeer>>,
+    ) -> Self {
         Self {
-            route,
+            route: route.into(),
             provider: std::sync::Mutex::new(None),
             discovery: std::sync::Mutex::new(None),
         }
