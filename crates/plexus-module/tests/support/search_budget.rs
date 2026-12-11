@@ -1,8 +1,16 @@
 //! Paid web search over the real supervisor, with supervised budget and routing peers.
 
 use super::*;
-use plexus_core::web_search::routing::fake::FakeRouter;
+use plexus_core::credentials::{CredentialError, CredentialSource, ResolvedCredential};
+use plexus_core::storage::{plexus_store_descriptor, CatalogActionInput};
+use plexus_core::web_search::{
+    budget::CatalogBudgetPeer,
+    routing::{fake::FakeRouter, CatalogRoutingPeer},
+    WebSearchService,
+};
+use plexus_core::{GovernanceEngine, MockResponse, MockTransport, SubcPrefrontalRoutePeer};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 use subc_protocol::manifest::{
@@ -10,6 +18,7 @@ use subc_protocol::manifest::{
 };
 
 const FIXTURES: &str = "tests/fixtures/web-search-spend-limit-v1";
+const EXA_CREDENTIAL: &str = "test:search-budget";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -64,11 +73,12 @@ struct RecordedCall {
 }
 
 impl Peer {
-    fn spawn(mut stream: TcpStream, answer: Value) -> Self {
+    fn spawn(mut stream: TcpStream, answer: Value, caller: Principal) -> Self {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let records = calls.clone();
         let answer = Arc::new(Mutex::new(Some(answer)));
         let scripted = answer.clone();
+        let caller = serde_json::to_value(caller).unwrap();
         let task = tokio::spawn(async move {
             while let Some(frame) = read_frame(&mut stream).await.unwrap() {
                 if frame.header.ty != FrameType::Request {
@@ -77,10 +87,7 @@ impl Peer {
                 let request: Value = serde_json::from_slice(&frame.body).unwrap();
                 let body = if frame.header.channel == 0 {
                     assert_eq!(request["op"], "route.bind");
-                    assert_eq!(
-                        request["principal"],
-                        json!({"kind":"reserved","module_id":"plexus"})
-                    );
+                    assert_eq!(request["principal"], caller);
                     json!({"op":"route.bind"})
                 } else {
                     records.lock().unwrap().push(RecordedCall {
@@ -231,13 +238,45 @@ fn assert_reply_sample(frame: Frame, name: &str, v1: bool, detail: Value) {
 
 const PRICE: &str = r#"{"basis":"metered","rates":{"request.per_request":{"rate":0.01},"output.per_result":{"rate":0.001}}}"#;
 
+async fn routing_peer(
+    connection: &subc_transport::ConnectionInfo,
+    daemon: &LiveDaemonGuard,
+    caller: Principal,
+) -> Peer {
+    let (stream, _) = peer_registration(
+        connection,
+        daemon,
+        "striatum",
+        &["routing/v1", "call-modes/v1", "scope-on-behalf-of/v1"],
+        &["role.describe", "route.select", "route.report"],
+    )
+    .await;
+    Peer::spawn(stream, serde_json::from_str(PRICE).unwrap(), caller)
+}
+
+async fn budget_peer(
+    connection: &subc_transport::ConnectionInfo,
+    daemon: &LiveDaemonGuard,
+    caller: Principal,
+) -> Peer {
+    let (stream, _) = peer_registration(
+        connection,
+        daemon,
+        "astrocyte",
+        &["budget/v1"],
+        &["budget.verdict", "budget.release"],
+    )
+    .await;
+    Peer::spawn(stream, sample("verdict-refuse"), caller)
+}
+
 async fn enroll_exa(client: &mut TcpStream) {
     wait_for_module_catalog(client).await;
     let tools = open_live_route(client).await;
     wait_for_connector_home_held(client, tools).await;
     let admin = open_management_route(client).await;
     let issued = federated_body(send_management_request(client, admin, 40, "plexus.admin.issue_ticket",
-        json!({"app_key":"exa_rest","credential_id":"test:search-budget","risk_ceiling":"read","action_selectors":["search"]})).await);
+        json!({"app_key":"exa_rest","credential_id":EXA_CREDENTIAL,"risk_ceiling":"read","action_selectors":["search"]})).await);
     assert!(issued.get("result").is_some(), "{issued}");
     let connected = federated_body(
         send_tool_request(
@@ -274,6 +313,155 @@ async fn wait_for_peer(client: &mut TcpStream, id: &str) {
     .unwrap_or_else(|_| panic!("waiting for running {id}"));
 }
 
+#[derive(Default)]
+struct CountingCredentials(AtomicUsize);
+
+impl CredentialSource for CountingCredentials {
+    fn get_by_id(&self, id: &str) -> Result<ResolvedCredential, CredentialError> {
+        assert_eq!(id, EXA_CREDENTIAL);
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(ResolvedCredential::new(
+            b"test-search-key".to_vec(),
+            None,
+            1,
+        ))
+    }
+}
+
+fn search_store(path: &Path) -> PlexusStore {
+    let store = PlexusStore::open(&plexus_store_descriptor(path.to_string_lossy())).unwrap();
+    let exa = fs::read_to_string(shipped_catalog_dir().join("exa_rest.jsonc")).unwrap();
+    let exa =
+        ingest_value(serde_json::from_str(&subc_jsonc::jsonc_to_json(&exa).unwrap()).unwrap())
+            .unwrap();
+    store.upsert_manifest(CATALOG_PRINCIPAL, &exa).unwrap();
+    store
+        .insert_connection(
+            "direct",
+            "exa",
+            "exa_rest",
+            "pending",
+            &json!({"required":[],"optional":[],"write_enabling":[]}),
+        )
+        .unwrap();
+    let ticket = store
+        .create_binding_ticket("direct", "exa", EXA_CREDENTIAL.as_bytes())
+        .unwrap();
+    store
+        .connect_with_ticket("direct", &ticket.ticket_id)
+        .unwrap()
+        .unwrap();
+    let schema = exa
+        .manifest
+        .actions_baseline
+        .iter()
+        .find(|action| action.name == "search")
+        .unwrap()
+        .http
+        .as_ref()
+        .unwrap()
+        .args_schema
+        .clone();
+    store
+        .upsert_catalog_action(&CatalogActionInput {
+            principal: "direct".into(),
+            connection_id: "exa".into(),
+            name: "search".into(),
+            title: None,
+            schema_hash: plexus_core::jcs_sha256(&schema).unwrap(),
+            schema,
+            risk: "read".into(),
+            severity: "S1".into(),
+            ask_first: false,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+        })
+        .unwrap();
+    store
+        .insert_grant(&GrantInput {
+            principal: "direct".into(),
+            connection_id: "exa".into(),
+            grant_id: "search-budget-grant".into(),
+            grantee_principal: "direct".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["search".into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    store
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn search_budget_verdict_controls_provider_key_reads() {
+    let catalog = Scratch::directory("web-search-budget-peer-catalog");
+    let (daemon, connection) = start_live_daemon_with_fixtures(
+        catalog.path().to_path_buf(),
+        NonceHandoff::Legacy,
+        &["striatum", "astrocyte"],
+    )
+    .await;
+    let _router = routing_peer(&connection, &daemon, Principal::Direct).await;
+    let budget = budget_peer(&connection, &daemon, Principal::Direct).await;
+    let mut operator = connect_client(&connection).await;
+    wait_for_peer(&mut operator, "striatum").await;
+    wait_for_peer(&mut operator, "astrocyte").await;
+
+    // The supervisor routes to the stand-ins, but only this in-process
+    // search engine uses the counting source; no health probe can read it.
+    let route = Arc::new(
+        SubcPrefrontalRoutePeer::connect_unbound(
+            &daemon.connection_file_path,
+            BindIdentity::new("plexus", "search-budget-test"),
+        )
+        .unwrap(),
+    );
+    let service = WebSearchService::exa()
+        .with_router(Arc::new(CatalogRoutingPeer::new(route.clone())))
+        .with_budget_peer(CatalogBudgetPeer::new(route));
+    let db = Scratch::database("web-search-budget-reads");
+    let credentials = Arc::new(CountingCredentials::default());
+    let vendor = Arc::new(MockTransport::default());
+    vendor.set_response(MockResponse::Success(json!({
+        "results":[{"url":"https://example.com","title":"Local fixture result"}]
+    })));
+    let engine = GovernanceEngine::new(
+        Arc::new(search_store(db.path())),
+        credentials.clone(),
+        vendor.clone(),
+    );
+    let args = json!({"query":"spending limit test"});
+    let search = || service.search(&engine, "direct", args.as_object().unwrap());
+
+    let mut unknown = sample("verdict-pending");
+    unknown["limit"]["scope"] = json!("workspace");
+    for (verdict, answer) in [
+        ("refuse", sample("verdict-refuse")),
+        ("pending", sample("verdict-pending")),
+        ("unknown limit", unknown),
+    ] {
+        budget.set_answer(Some(answer));
+        assert_eq!(
+            search().unwrap_err().code(),
+            "spend_limit_reached",
+            "{verdict}"
+        );
+        assert_eq!(
+            credentials.0.load(Ordering::SeqCst),
+            0,
+            "{verdict} must not read the provider key"
+        );
+    }
+    assert!(vendor.requests().is_empty());
+
+    budget.set_answer(Some(sample("verdict-allow")));
+    assert!(!search().unwrap().cached);
+    assert_eq!(credentials.0.load(Ordering::SeqCst), 1);
+    assert_eq!(vendor.requests().len(), 1);
+    assert_eq!(budget.calls("budget.verdict").len(), 4);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let vendor = StubRestServer::start(
@@ -300,15 +488,10 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     )
     .await;
     let (mut owner, nonce) = peer_registration(&connection, &daemon, "prefrontal", &[], &[]).await;
-    let (router, _) = peer_registration(
-        &connection,
-        &daemon,
-        "striatum",
-        &["routing/v1", "call-modes/v1", "scope-on-behalf-of/v1"],
-        &["role.describe", "route.select", "route.report"],
-    )
-    .await;
-    let router = Peer::spawn(router, serde_json::from_str(PRICE).unwrap());
+    let plexus = Principal::Reserved {
+        module_id: MODULE_ID.into(),
+    };
+    let router = routing_peer(&connection, &daemon, plexus.clone()).await;
     let mut operator = connect_client(&connection).await;
     wait_for_peer(&mut operator, "striatum").await;
     enroll_exa(&mut operator).await;
@@ -333,10 +516,12 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
 
     let read_log = daemon.directory.join("vault-reads");
     let vault_reads = || {
-        fs::read_to_string(&read_log)
-            .unwrap_or_default()
-            .lines()
-            .count()
+        let credential = json!(EXA_CREDENTIAL).to_string();
+        match fs::read_to_string(&read_log) {
+            Ok(log) => log.lines().filter(|line| *line == credential).count(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(error) => panic!("read fixture vault log: {error}"),
+        }
     };
     let warning_count = |marker: &str| {
         fleet_log_files(&daemon.directory.join("home"))
@@ -356,22 +541,9 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         let body = federated_body(search(&mut head, query).await);
         assert!(body.get("result").is_some(), "{body}");
     }
-    let (budget, _) = peer_registration(
-        &connection,
-        &daemon,
-        "astrocyte",
-        &["budget/v1"],
-        &["budget.verdict", "budget.release"],
-    )
-    .await;
-    let budget = Peer::spawn(budget, sample("verdict-refuse"));
+    let budget = budget_peer(&connection, &daemon, plexus).await;
     wait_for_peer(&mut operator, "astrocyte").await;
 
-    let before = vault_reads();
-    assert!(
-        before > 0,
-        "allowed searches must exercise the vault fixture"
-    );
     let spoof = federated_body(send_tool_request(&mut worker.0, worker.1, 4, manifest::WEB_SEARCH_TOOL,
         json!({"query":"identity from arguments", "agent_id":"not-stamped", "project_id":"not-stamped"})).await);
     assert_eq!(spoof["error"]["code"], "invalid_query", "{spoof}");
@@ -405,11 +577,6 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         );
     }
     assert_eq!(
-        vault_reads(),
-        before,
-        "budget refusals must not read the key"
-    );
-    assert_eq!(
         budget.calls("budget.verdict").len(),
         4,
         "neither refusal is cached"
@@ -434,18 +601,14 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         assert_eq!(body["error"]["transmission"], "not_sent");
         assert!(body["error"].get("detail").is_none());
     }
-    assert_eq!(
-        vault_reads(),
-        before,
-        "unknown limit refusals must not read the key"
-    );
-
     budget.set_answer(Some(sample("verdict-allow")));
+    let before = vault_reads();
     let allowed = federated_body(search(&mut head, "spending limit test").await);
     assert!(allowed.get("result").is_some(), "{allowed}");
-    assert_eq!(
-        vault_reads(),
-        before + 1,
+    // Health probes read the same credential on their own schedule. The
+    // in-process search test checks the exact read count for each verdict.
+    assert!(
+        vault_reads() > before,
         "the allowed attempt reads the vault"
     );
     let calls = budget.calls("budget.verdict");

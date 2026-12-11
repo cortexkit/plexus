@@ -3261,7 +3261,7 @@ async fn vault_route_fixture() {
                                 .create(true)
                                 .open(log)
                                 .unwrap();
-                            writeln!(file, "read").unwrap();
+                            writeln!(file, "{}", request["params"]["credential_id"]).unwrap();
                         }
                         if read_log
                             .as_ref()
