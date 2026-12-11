@@ -1024,9 +1024,12 @@ pub enum DurableRevokeOutcome {
     NotFound,
 }
 
-/// A claim-bound bus session opens standing allows only after draining its
-/// durable. Governance runs synchronously on blocking workers, so requests
-/// can wait without holding a store transaction or an async executor thread.
+/// Holds back standing allows that came from a person's card answer until the
+/// current bus session has applied every revoke waiting in Plexus's durable
+/// revoke queue (`m_plexus_revokes`), so a revoke sent while Plexus was down
+/// takes effect before the grant is used again. Governance runs synchronously
+/// on blocking workers, so requests can wait here without holding a store
+/// transaction or an async executor thread.
 #[derive(Default)]
 pub struct GrantRevokeGate {
     state: std::sync::Mutex<(u64, bool)>,

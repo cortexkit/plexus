@@ -164,8 +164,10 @@ impl PlexusStore {
         &self,
         work: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        // A grouped row can be plugin access. Use the same writer and recovery
-        // fence that install changes and direct plugin revokes use.
+        // One Permissions row can stand for several grants, and such a row can
+        // be a plugin-access pick. Take the same exclusive store write that
+        // plugin installs and direct plugin revokes take, so neither can
+        // change the row between the time check and the revoke.
         self.plugin_write(false, work)
     }
 
