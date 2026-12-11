@@ -576,6 +576,52 @@ fn run_with(path: &str, seed: bool) {
     }
     assert_eq!(version(path), version_after);
     println!("  second migration run: unchanged");
+    if version_after >= 75 {
+        rehearse_default_search(&descriptor, path);
+    }
+}
+
+/// Run the startup step that seeds the built-in search grants and retires the
+/// hand-made grants they replace. It is a one-time write the daemon makes after
+/// migrating, so a rehearsal shows exactly which grants the first start removes.
+fn rehearse_default_search(descriptor: &cortexkit_store::StorageDescriptor, path: &str) {
+    let grants = |path: &str| -> Vec<String> {
+        let conn = open_existing(path).expect("reopen the copy");
+        let mut statement = conn
+            .prepare(
+                "SELECT grant_id || ' ' || grantee_principal || ' ' || connection_id || ' ' || action_selectors
+                 FROM grants ORDER BY grant_id",
+            )
+            .expect("list grants");
+        let rows = statement
+            .query_map([], |row| row.get(0))
+            .expect("query grants")
+            .collect::<Result<Vec<String>, _>>()
+            .expect("read grants");
+        rows
+    };
+    let before = grants(path);
+    let store = plexus_core::PlexusStore::open(descriptor).expect("open for the startup seed");
+    store
+        .ensure_default_search_grants()
+        .expect("seed the default search grants");
+    drop(store);
+    let after = grants(path);
+    let removed: Vec<_> = before.iter().filter(|row| !after.contains(row)).collect();
+    println!("  startup seed retired {} hand-made grants:", removed.len());
+    for row in removed {
+        println!("    {row}");
+    }
+    let conn = open_existing(path).expect("reopen the copy");
+    let mut statement = conn
+        .prepare("SELECT grant_id || ' ' || grantee_principal FROM label_grants WHERE is_default_search=1 ORDER BY 1")
+        .expect("list default grants");
+    let defaults = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query default grants")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read default grants");
+    println!("  default search grants: {}", defaults.join(", "));
 }
 
 fn row_snapshot(
