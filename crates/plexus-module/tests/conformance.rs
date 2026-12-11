@@ -515,14 +515,17 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         send_management_request(&mut direct, admin, 43, "permissions.list", json!({})).await,
     );
     let rows = rows["result"]["grants"].as_array().unwrap();
-    let (federated_rows, search_defaults): (Vec<_>, Vec<_>) = rows
+    let (federated_rows, defaults): (Vec<_>, Vec<_>) = rows
         .iter()
         .partition(|row| row["holder"]["kind"] == "federated");
     assert_eq!(federated_rows.len(), 2);
-    assert_eq!(search_defaults.len(), 5);
-    assert!(search_defaults
+    // The other rows are the built-in defaults: five search grants and
+    // Automations' three GitHub label grants.
+    let search_defaults = defaults
         .iter()
-        .all(|row| row["subject_label"] == "web-search connections"));
+        .filter(|row| row["subject_label"] == "web-search connections")
+        .count();
+    assert_eq!((defaults.len(), search_defaults), (8, 5), "{rows:?}");
     assert_eq!(
         federated_rows
             .iter()
@@ -627,11 +630,7 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
     let unpaired = federated_body(
         send_management_request(&mut direct, admin, 45, "permissions.list", json!({})).await,
     );
-    assert_eq!(
-        unpaired["result"]["grants"],
-        json!(search_defaults),
-        "{unpaired}"
-    );
+    assert_eq!(unpaired["result"]["grants"], json!(defaults), "{unpaired}");
     let mut pending = vec![daemon.directory.path().to_path_buf()];
     let mut journal = None;
     while let Some(directory) = pending.pop() {
