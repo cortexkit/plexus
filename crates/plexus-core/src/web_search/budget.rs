@@ -3,20 +3,24 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cortexkit_role_budget as contract;
 use serde_json::Value;
 
-use super::{routing, WebSearchRefusal};
+use super::WebSearchRefusal;
 use crate::github_identity::SubcPrefrontalRoutePeer;
 use crate::transport::TransmissionState;
 
 const TIMEOUT: Duration = Duration::from_millis(300);
 
+mod route;
+use route::{VerdictFailure, WarmRoute};
+
 pub use crate::usage::Attribution;
 
 pub struct CatalogBudgetPeer {
+    warm: WarmRoute,
     route: Arc<SubcPrefrontalRoutePeer>,
     outage: AtomicBool,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
@@ -25,6 +29,7 @@ pub struct CatalogBudgetPeer {
 impl CatalogBudgetPeer {
     pub fn new(route: Arc<SubcPrefrontalRoutePeer>) -> Self {
         Self {
+            warm: WarmRoute::start(&route),
             route,
             outage: AtomicBool::new(false),
             unknown_limits: Mutex::default(),
@@ -46,13 +51,18 @@ impl CatalogBudgetPeer {
             request.agent_id.clone_from(&attribution.agent_id);
             request.project_id.clone_from(&attribution.project_id);
         }
-        let Some((owner, decision)) = self.call_verdict(&request) else {
-            if !self.outage.swap(true, Ordering::Relaxed) {
-                diag!(warn web_search: "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict");
+        let (owner, decision) = match self.call_verdict(&request) {
+            Ok(verdict) => verdict,
+            Err(why) => {
+                if !self.outage.swap(true, Ordering::Relaxed) {
+                    diag!(warn web_search: "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict ({why})");
+                }
+                return Ok(None);
             }
-            return Ok(None);
         };
-        self.outage.store(false, Ordering::Relaxed);
+        if self.outage.swap(false, Ordering::Relaxed) {
+            diag!(info web_search: "Spending Tracker recovered; paid web searches are receiving spend verdicts again");
+        }
         match decision {
             Decision::Allow(hold_id) => Ok(hold_id.map(|hold_id| Hold {
                 peer: self,
@@ -64,16 +74,11 @@ impl CatalogBudgetPeer {
         }
     }
 
-    fn call_verdict(&self, request: &contract::VerdictRequest) -> Option<(String, Decision)> {
-        let params = serde_json::to_value(request).ok()?;
-        let started = Instant::now();
-        let modules = self.route.catalog_modules(TIMEOUT).ok()?;
-        let owner = routing::catalog_owner(&modules, contract::CONTRACT).ok()?;
-        let remaining = TIMEOUT.checked_sub(started.elapsed())?;
-        let body = self
-            .route
-            .call_module(&owner, contract::VERDICT, params, None, remaining)
-            .ok()?;
+    fn call_verdict(
+        &self,
+        request: &contract::VerdictRequest,
+    ) -> Result<(String, Decision), VerdictFailure> {
+        let (owner, body) = self.warm.verdict(request)?;
         let decision = read_verdict(body, |field, value| {
             let first = self
                 .unknown_limits
@@ -83,8 +88,9 @@ impl CatalogBudgetPeer {
             if first {
                 diag!(warn web_search: "Spending Tracker returned unrecognized limit {field} {value:?}; paid web search refused");
             }
-        })?;
-        Some((owner, decision))
+        })
+        .ok_or(VerdictFailure::Decode)?;
+        Ok((owner, decision))
     }
 }
 

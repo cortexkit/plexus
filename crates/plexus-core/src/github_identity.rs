@@ -201,6 +201,22 @@ impl SubcPrefrontalRoutePeer {
         )
     }
 
+    /// Let the budget watcher discover and warm routes on this peer's existing
+    /// connection so verdicts use the same bind identity without opening a second socket.
+    pub(crate) fn budget_connection(
+        &self,
+    ) -> (
+        &Arc<subc_client_rs::SubcConsumer>,
+        &subc_protocol::BindIdentity,
+        Option<&tokio::runtime::Handle>,
+    ) {
+        (
+            &self.consumer,
+            &self.identity,
+            self.runtime.as_ref().map(|runtime| runtime.handle()),
+        )
+    }
+
     /// Call `operation` on `module_id`'s management surface over this
     /// connection, under `scope`'s stamp when one is given, within `timeout`.
     pub fn call_module(
