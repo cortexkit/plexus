@@ -142,7 +142,8 @@ fn manifest_value() -> Value {
                 }
             },
             {"name": ISSUE_READ, "risk": "read"},
-            {"name": PULL_REQUEST_READ, "risk": "read"}
+            {"name": PULL_REQUEST_READ, "risk": "read"},
+            {"name": ACTOR_TIMELINE_ACTION, "risk": "read"}
         ],
         "defaults": {"ask_first_risk": ["write"], "rate_limit": {"calls_per_min": 30}},
         "availability": "ga"
@@ -6843,7 +6844,7 @@ fn a_poll_sending_an_undeclared_argument_suspends_by_name() {
             .iter()
             .any(|row| row.reason_code == "argument_undeclared"
                 && row.decision == "deny"
-                && row.gate.as_deref() == Some("catalog")),
+                && row.gate.as_deref() == Some("diagnostic")),
         "{audit:?}"
     );
 }

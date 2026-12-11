@@ -187,6 +187,17 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
     fixture.cards = Arc::new(ConsentCards::new(cards.clone()));
     // Keep the parked connector separate from the web-search backend so search
     // selects the immediate, granted Exa connection rather than asking again.
+    // Install the reviewed manifest before moving the held connection, so the
+    // catalog refresh preserves the ask-first setting from Fixture::new.
+    let source =
+        subc_jsonc::jsonc_to_json(include_str!("../../../catalog/exa_rest.jsonc")).unwrap();
+    let mut value: Value = serde_json::from_str(&source).unwrap();
+    value["key"] = json!("held_service");
+    let manifest = plexus_core::ingest_value(value).unwrap();
+    fixture
+        .store
+        .upsert_manifest(plexus_core::storage::CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
     let db = rusqlite::Connection::open(fixture.path.path()).unwrap();
     assert_eq!(
         db.execute(
@@ -196,15 +207,6 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
         .unwrap(),
         1
     );
-    for key in ["exa_rest", "held_service"] {
-        let source =
-            subc_jsonc::jsonc_to_json(include_str!("../../../catalog/exa_rest.jsonc")).unwrap();
-        let mut value: Value = serde_json::from_str(&source).unwrap();
-        value["key"] = json!(key);
-        let manifest = plexus_core::ingest_value(value).unwrap();
-        db.execute("INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms) VALUES ('system',?1,1,'fixture',?2,1)",
-            rusqlite::params![key, serde_json::to_string(&manifest.manifest).unwrap()]).unwrap();
-    }
     seed_bot(&fixture);
     let held_stamp = crate::consent_test_support::worker_stamp("worker-7", 4);
     let bot_stamp = ScopeStamp::new(
@@ -433,11 +435,6 @@ async fn recalled_consent_waits_yield_slots_for_search_and_bot_write() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expired_consent_request_keeps_approval_without_dispatching() {
     let mut fixture = crate::withdraw_tests::Fixture::new("expired-capacity");
-    let source =
-        subc_jsonc::jsonc_to_json(include_str!("../../../catalog/exa_rest.jsonc")).unwrap();
-    let manifest = plexus_core::ingest_value(serde_json::from_str(&source).unwrap()).unwrap();
-    let db = rusqlite::Connection::open(fixture.path.path()).unwrap();
-    db.execute("INSERT INTO app_manifests (principal,key,schema_version,content_hash,manifest_json,ingested_at_ms) VALUES ('system','exa_rest',1,'fixture',?1,1)", [serde_json::to_string(&manifest.manifest).unwrap()]).unwrap();
     let cards = Arc::new(Cards::default());
     cards.parking.store(true, Ordering::SeqCst);
     let _release = ReleaseOnDrop(cards.clone());
