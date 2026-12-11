@@ -90,7 +90,7 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
     assert_eq!(rules[1]["action_label"], "send");
     assert_eq!(
         rules[1]["words"],
-        json!({"to":"send mail","does":"sends mail"})
+        json!({"to":"send mail to","does":"sends mail"})
     );
     assert_eq!(
         rules[1]["target"],

@@ -618,6 +618,7 @@ pub fn list_with_scope_reader(
 /// A live rule and the reviewed words the permissions page can show for it.
 pub struct RuleRow {
     rule: TargetRule,
+    subject_label: String,
     connection: String,
     action: String,
     words: Option<String>,
@@ -628,6 +629,34 @@ pub struct RuleRow {
 pub enum RuleDateZone {
     Local,
     Utc,
+}
+
+/// A verb phrase from the manifest's wording without its destination, or a
+/// connection and title when the manifest supplies no wording for the action.
+pub fn action_verb_phrase(
+    connection: &str,
+    action: &str,
+    title: &str,
+    words_to: Option<&str>,
+) -> String {
+    if action == "*" {
+        format!("use {connection} for actions without their own setting")
+    } else if let Some(words) = words_to {
+        let words = words.trim();
+        words.strip_suffix(" to").unwrap_or(words).to_owned()
+    } else {
+        format!("use {connection} for {}", uppercase_first(title))
+    }
+}
+
+fn uppercase_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(chars)
+        .collect()
 }
 
 /// Read the operator's rules separately from the grant inventory: a rule is
@@ -676,16 +705,22 @@ fn display_rules(
             }
         }
         use std::collections::btree_map::Entry;
-        let manifest = match connections.entry(rule.connection_id.clone()) {
+        let (manifest, display_name) = match connections.entry(rule.connection_id.clone()) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let manifest = match store.connection(RULE_OWNER, &rule.connection_id)? {
-                    Some(connection) => store
-                        .parsed_manifest(CATALOG_PRINCIPAL, &connection.app_key)?
-                        .and_then(Result::ok),
-                    None => None,
-                };
-                entry.insert(manifest)
+                entry.insert(match store.connection(RULE_OWNER, &rule.connection_id)? {
+                    Some(connection) => {
+                        let manifest = store
+                            .parsed_manifest(CATALOG_PRINCIPAL, &connection.app_key)?
+                            .and_then(Result::ok);
+                        let display_name = store.connection_name_with_account(
+                            &connection,
+                            manifest.as_ref().map(|manifest| manifest.name.as_str()),
+                        )?;
+                        (manifest, display_name)
+                    }
+                    None => (None, "Unknown connection".into()),
+                })
             }
         };
         // Keep stale rules visible and revocable even if their catalog entry
@@ -697,32 +732,35 @@ fn display_rules(
             .unwrap_or_else(|| "connection".into())
             .replace('“', "‘")
             .replace('”', "’");
-        let (action, words) = if rule.rule.action == "*" {
-            ("any action".into(), None)
+        let (action, words, verb) = if rule.rule.action == "*" {
+            let verb = action_verb_phrase(display_name, "*", "", None);
+            ("any action".into(), None, verb)
         } else {
             let name = &rule.rule.action;
             let catalog_action = store.catalog_action(RULE_OWNER, &rule.connection_id, name)?;
             let label = catalog_action.as_ref().map_or(name.as_str(), |action| {
                 crate::governance::action_label(action, name)
             });
-            let words = manifest
-                .as_ref()
-                .and_then(|manifest| {
-                    manifest
-                        .actions_baseline
-                        .iter()
-                        .find(|action| &action.name == name)?
-                        .words
-                        .as_ref()
-                })
-                .and_then(|words| bounded_label(&words.to, 70));
+            let words = manifest.as_ref().and_then(|manifest| {
+                manifest
+                    .actions_baseline
+                    .iter()
+                    .find(|action| &action.name == name)?
+                    .words
+                    .as_ref()
+            });
+            let title = bounded_label(label, 200).unwrap_or_else(|| "the action".into());
+            let words_to = words.and_then(|words| bounded_label(&words.to, 200));
+            let verb = action_verb_phrase(display_name, name, &title, words_to.as_deref());
             (
                 bounded_label(label, 36).unwrap_or_else(|| "the action".into()),
-                words,
+                words.and_then(|words| bounded_label(&words.to, 70)),
+                verb,
             )
         };
         rows.push(RuleRow {
             rule,
+            subject_label: format!("{display_name}: {}", uppercase_first(&verb)),
             connection,
             action,
             words,
@@ -793,7 +831,7 @@ impl RuleRow {
             "id": self.rule.rule_id,
             "module": MODULE,
             "holder": holder,
-            "subject_label": format!("“{}”: {}", self.connection, self.words.as_deref().unwrap_or(&self.action)),
+            "subject_label": self.subject_label,
             "scope": scope,
             "scope_label": self.scope_label(&name),
             "granted_at_ms": self.rule.created_at_ms,
@@ -830,13 +868,7 @@ impl RuleRow {
             .as_deref()
             .map(|date| format!(", from your answer on {date}"))
             .unwrap_or_default();
-        let mut chars = holder.chars();
-        let sentence_holder = chars
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .chain(chars)
-            .collect::<String>();
+        let sentence_holder = uppercase_first(holder);
         let subject = match (&rule.holder, rule.effect) {
             (RuleHolder::AnyLocal, RuleEffect::Deny) => "No Alfonso may".into(),
             (_, effect) => {
@@ -1080,6 +1112,26 @@ mod tests {
     use super::*;
     use crate::storage::GrantInput;
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+
+    #[test]
+    fn action_verb_phrase_uses_reviewed_words_or_a_display_title() {
+        assert_eq!(
+            action_verb_phrase("Browser", "go_to", "Open URL", Some("navigate to")),
+            "navigate"
+        );
+        assert_eq!(
+            action_verb_phrase("Browser", "read", "Read page", Some("read the page")),
+            "read the page"
+        );
+        assert_eq!(
+            action_verb_phrase("Browser", "list_tabs", "énumérer les onglets", None),
+            "use Browser for Énumérer les onglets"
+        );
+        assert_eq!(
+            action_verb_phrase("Browser", "*", "*", None),
+            "use Browser for actions without their own setting"
+        );
+    }
 
     #[test]
     #[ignore = "explicit audit timing measurement"]

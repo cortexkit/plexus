@@ -21,6 +21,10 @@ async fn permissions_list_rule_samples() {
     let (state, _) = state_for(store.clone());
     seed_mail(&store, "direct");
     let owner = "direct";
+    let connection = store.connection(owner, MAIL).unwrap().unwrap();
+    assert!(store
+        .rebind_credential_reference(owner, MAIL, connection.generation, "oauth:gmail:work")
+        .unwrap());
     let alf = || RuleHolder::Agent("agent-a".into());
     let rows = [
         ("exact", exact_allow(&store, owner)),
@@ -123,6 +127,12 @@ async fn permissions_list_rule_samples() {
             } else {
                 assert!(row.get("effect").is_none());
             }
+            let subject = if name == "action" {
+                "Test Mail (work): Use Test Mail (work) for Draft"
+            } else {
+                "Test Mail (work): Send mail"
+            };
+            assert_eq!(row["subject_label"], subject);
             row["id"] = json!(format!("plxr_fixture_{name}"));
             row
         })

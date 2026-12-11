@@ -1,14 +1,14 @@
 //! A single read transaction for the app's non-secret connection facts.
 
 use super::{
-    connections_store::decode_connection_binding, web_search_store as web_search, PlexusStore,
-    CATALOG_PRINCIPAL,
+    connections_store::decode_connection_binding, web_search_store as web_search, ConnectionRecord,
+    PlexusStore, CATALOG_PRINCIPAL,
 };
 use crate::credentials::ConnectionCredentialBinding;
 use crate::text::bounded_label;
 use crate::web_search::{connection_status_can_search, providers};
 use cortexkit_store::StoreError;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -98,6 +98,31 @@ impl PlexusStore {
             })
         })
     }
+
+    /// The Overview name and account, joined for display in a single label.
+    pub fn connection_name_with_account(
+        &self,
+        connection: &ConnectionRecord,
+        manifest_name: Option<&str>,
+    ) -> Result<String, StoreError> {
+        let name = connection_display_name(&connection.app_key, manifest_name);
+        let credential = self.inner.with_read(|conn| {
+            let binding = conn
+                .query_row(
+                    "SELECT credential_binding FROM connections
+                     WHERE principal = ?1 AND connection_id = ?2",
+                    [&connection.principal, &connection.connection_id],
+                    |row| row.get::<_, Option<Vec<u8>>>(0),
+                )
+                .optional()?
+                .flatten();
+            Ok(display_credential(binding))
+        })?;
+        Ok(match credential.as_deref().and_then(credential_account) {
+            Some(account) => format!("{name} ({account})"),
+            None => name,
+        })
+    }
 }
 
 fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
@@ -115,18 +140,10 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
          ORDER BY c.principal, c.connection_id",
     )?;
     let rows = statement.query_map([CATALOG_PRINCIPAL], |row| {
-        let binding: Option<Vec<u8>> = row.get(4)?;
-        let credential = binding.and_then(|binding| match decode_connection_binding(&binding) {
-            Ok(ConnectionCredentialBinding::Reference(id)) => Some(id),
-            // Legacy/invalid binding bytes are not a vault reference and must
-            // not be exposed, including for a revoked connection.
-            Err(_) => None,
-        });
-        // Decoding has already checked the vault reference grammar, including
-        // that only OAuth and API key references can have a third segment.
+        let credential = display_credential(row.get(4)?);
         let account = credential
             .as_deref()
-            .and_then(|id| id.split(':').nth(2))
+            .and_then(credential_account)
             .map(str::to_owned);
         let app_key: String = row.get(1)?;
         let name: Option<String> = row.get(6)?;
@@ -143,6 +160,21 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         })
     })?;
     rows.collect()
+}
+
+fn display_credential(binding: Option<Vec<u8>>) -> Option<String> {
+    binding.and_then(|binding| match decode_connection_binding(&binding) {
+        Ok(ConnectionCredentialBinding::Reference(id)) => Some(id),
+        // Legacy/invalid binding bytes are not a vault reference and must
+        // not be exposed, including for a revoked connection.
+        Err(_) => None,
+    })
+}
+
+fn credential_account(reference: &str) -> Option<&str> {
+    // Decoding has already checked the vault reference grammar, including
+    // that only OAuth and API key references can have a third segment.
+    reference.split(':').nth(2)
 }
 
 pub(super) fn connection_display_name(app_key: &str, manifest_name: Option<&str>) -> String {

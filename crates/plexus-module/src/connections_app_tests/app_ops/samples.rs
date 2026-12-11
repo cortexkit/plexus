@@ -13,6 +13,7 @@ async fn app_operation_samples() {
     rig.bind(Some("alfonso-desktop")).await;
     seed_app(rig.state.store(), "direct", SHARED);
     seed_app(rig.state.store(), "reserved:callosum", "foreign");
+    attach_work_account(rig.state.store());
     rig.state
         .store()
         .insert_connection(

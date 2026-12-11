@@ -14,7 +14,7 @@
         "module": "plexus",
         "scope": "target_rule",
         "scope_label": "ALF may send mail to abc@aab.com, from your answer on 10 Dec",
-        "subject_label": "“Test Mail”: send mail to"
+        "subject_label": "Test Mail (work): Send mail"
       },
       {
         "agent_id": "agent-a",
@@ -28,7 +28,7 @@
         "module": "plexus",
         "scope": "target_rule",
         "scope_label": "ALF may send mail to anyone at aab.com",
-        "subject_label": "“Test Mail”: send mail to"
+        "subject_label": "Test Mail (work): Send mail"
       },
       {
         "agent_id": "agent-a",
@@ -42,7 +42,7 @@
         "module": "plexus",
         "scope": "action_rule",
         "scope_label": "ALF may use “Test Mail” for draft",
-        "subject_label": "“Test Mail”: draft"
+        "subject_label": "Test Mail (work): Use Test Mail (work) for Draft"
       },
       {
         "effect": "deny",
@@ -55,7 +55,7 @@
         "module": "plexus",
         "scope": "target_rule",
         "scope_label": "No Alfonso may send mail to x@y.com",
-        "subject_label": "“Test Mail”: send mail to"
+        "subject_label": "Test Mail (work): Send mail"
       },
       {
         "granted_at_ms": 1765324800000,
@@ -67,7 +67,7 @@
         "module": "plexus",
         "scope": "target_rule",
         "scope_label": "Any Alfonso may send mail to anyone at aab.com",
-        "subject_label": "“Test Mail”: send mail to"
+        "subject_label": "Test Mail (work): Send mail"
       }
     ]
   }

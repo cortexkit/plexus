@@ -21,10 +21,10 @@ fn seed_app(store: &PlexusStore, owner: &str, connection: &str) {
         "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
         "actions_baseline":[
             {"name":"inspect", "risk":"read", "input_schema":{"type":"object"}},
-            {"name":"send", "risk":"write", "words":{"to":"send mail","does":"sends mail"},
+            {"name":"send", "risk":"write", "words":{"to":"send mail to","does":"sends mail"},
              "input_schema":{"type":"object","properties":{"to":{"type":"string"}}, "required":["to"]},
              "targets":[{"kind":"email","pointer":"/to"}]},
-            {"name":"navigate", "risk":"write", "words":{"to":"open a site","does":"opens a site"},
+            {"name":"navigate", "risk":"write", "words":{"to":"navigate to","does":"navigates"},
              "input_schema":{"type":"object","properties":{"url":{"type":"string"}}, "required":["url"]},
              "targets":[{"kind":"web.host","pointer":"/url"}]}
         ],
@@ -40,6 +40,13 @@ fn seed_app(store: &PlexusStore, owner: &str, connection: &str) {
             .unwrap(),
         3
     );
+}
+
+fn attach_work_account(store: &PlexusStore) {
+    let connection = store.connection("direct", SHARED).unwrap().unwrap();
+    assert!(store
+        .rebind_credential_reference("direct", SHARED, connection.generation, "oauth:gmail:work")
+        .unwrap());
 }
 
 fn add_params(action: &str, kind: &str, scope: &str, value: &str, effect: &str) -> Value {
@@ -201,8 +208,10 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
         "OPERATOR_UNAVAILABLE",
     ] {
         let (id, check, request) = begin_check(&mut rig, ADD, params.clone()).await;
-        let summary = request["summary"].as_str().unwrap();
-        assert!(summary.contains("bob@aab.com") && !summary.contains("BOB@aab.com"));
+        assert_eq!(
+            request["summary"],
+            "Let any Alfonso send mail to bob@aab.com with Test Mail without asking"
+        );
         let reply = answer_check(&mut rig, id, &check, Some(code)).await;
         if code == subc_protocol::error_codes::OPERATOR_DECLINED {
             assert_eq!(body(&reply), json!({"outcome":"declined"}));
@@ -232,12 +241,16 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
         json!({"outcome":"unchanged","rule_id":added["rule_id"]})
     );
 
-    let (id, check, _) = begin_check(
+    let (id, check, request) = begin_check(
         &mut rig,
         ADD,
         add_params(SEND, "email", "domain", "aab.com", "allow"),
     )
     .await;
+    assert_eq!(
+        request["summary"],
+        "Let any Alfonso send mail to anyone at aab.com with Test Mail without asking"
+    );
     let goodbye =
         Frame::build(FrameType::Goodbye, wire::control_flags(), 17, 3, 0, vec![]).unwrap();
     assert!(handle_frame(goodbye, &rig.writer, &rig.state, &rig.routes)
@@ -403,13 +416,62 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         add_params("*", "web.host", "domain", "AAB.COM", "allow"),
     )
     .await;
-    assert!(request["summary"]
-        .as_str()
-        .unwrap()
-        .contains("aab.com and its subdomains"));
+    assert_eq!(
+        request["summary"],
+        "Let any Alfonso use Test Mail with aab.com and its subdomains without asking"
+    );
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
         "added"
+    );
+}
+
+#[tokio::test]
+async fn allow_check_summaries_use_the_reviewed_connection_label() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    attach_work_account(rig.state.store());
+
+    for (action, summary) in [
+        (SEND, "Let Alfonsos send mail with Test Mail (work) without asking"),
+        ("inspect", "Let Alfonsos use Test Mail (work) for Inspect without asking"),
+        ("*", "Let Alfonsos use Test Mail (work) for actions without their own setting without asking"),
+    ] {
+        let (id, check, request) = begin_check(&mut rig, SET, policy(action, "allow")).await;
+        assert_eq!(request["summary"], summary);
+        assert_eq!(body(&answer_check(&mut rig, id, &check, None).await)["outcome"], "set");
+    }
+
+    let whole_action = json!({
+        "connection_id": SHARED, "action": SEND, "effect": "allow",
+        "holder": {"kind": "agent", "agent_id": "agent-a"},
+    });
+    for (params, summary) in [
+        (whole_action, "Let the Alfonso agent-a use Test Mail (work) for Send without asking"),
+        (add_params("navigate", "web.host", "domain", "AAB.COM", "allow"),
+         "Let any Alfonso navigate to aab.com and its subdomains with Test Mail (work) without asking"),
+    ] {
+        let (id, check, request) = begin_check(&mut rig, ADD, params).await;
+        assert_eq!(request["summary"], summary);
+        assert_eq!(body(&answer_check(&mut rig, id, &check, None).await)["outcome"], "added");
+    }
+}
+
+#[tokio::test]
+async fn rule_check_uses_a_known_alfonsos_name() {
+    use plexus_core::storage::target_rules::RuleHolder;
+
+    struct NamedFleet;
+    impl catalog_consumer::Fleet for NamedFleet {
+        async fn identity(&self) -> Result<Value, catalog_consumer::Refusal> {
+            Ok(json!({"agents":[{"agentId":"agent-a","displayName":"ALF"}]}))
+        }
+    }
+
+    assert_eq!(
+        crate::app_ops::rule_check_holder(&RuleHolder::Agent("agent-a".into()), &NamedFleet).await,
+        "ALF"
     );
 }
 
@@ -455,7 +517,10 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     assert!(send.get("effect").is_none());
     assert!(send.get("baseline").is_none());
     assert_eq!(send["action_label"], "send");
-    assert_eq!(send["words"], json!({"to":"send mail","does":"sends mail"}));
+    assert_eq!(
+        send["words"],
+        json!({"to":"send mail to","does":"sends mail"})
+    );
     assert_eq!(send["targets"], json!(["email"]));
     assert_eq!(pick(&list, "inspect")["targets"], json!([]));
     assert!(pick(&list, "inspect").get("words").is_none());

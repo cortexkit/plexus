@@ -4,7 +4,9 @@ use super::*;
 use plexus_core::governance::catalog_policy_effect;
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
-use plexus_core::permissions::{self as core_permissions, RuleDateZone, RuleRow};
+use plexus_core::permissions::{
+    self as core_permissions, action_verb_phrase, RuleDateZone, RuleRow,
+};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
@@ -265,17 +267,40 @@ impl Request {
     }
 
     async fn add_rule(&self, state: &ModuleState, params: AddRule) -> Result<Value, ErrorBody> {
-        let (connection, rule, summary, manifest) = self
+        let (connection, rule, phrase, manifest) = self
             .store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
                 let rule = params.rule(&manifest)?;
-                let summary = (rule.effect == RuleEffect::Allow)
-                    .then(|| add_rule_summary(&manifest, &params.connection_id, &rule));
-                Ok((params.connection_id, rule, summary, manifest))
+                let phrase = if rule.effect == RuleEffect::Allow {
+                    let display_name = store
+                        .connection_name_with_account(&connection, Some(&manifest.name))
+                        .map_err(|error| store_failure(&error))?;
+                    let title = if rule.target == RuleTarget::Action && rule.action != "*" {
+                        store
+                            .catalog_action(
+                                &connection.principal,
+                                &connection.connection_id,
+                                &rule.action,
+                            )
+                            .map_err(|error| store_failure(&error))?
+                    } else {
+                        None
+                    };
+                    let title = title.as_ref().map_or(rule.action.as_str(), action_title);
+                    Some(add_rule_phrase(&manifest, &display_name, &rule, title))
+                } else {
+                    None
+                };
+                Ok((params.connection_id, rule, phrase, manifest))
             })
             .await?;
-        if let Some(summary) = summary {
+        if let Some(phrase) = phrase {
+            let fleet = catalog_consumer::EntorhinalFleet(
+                state.runtime.catalog_consumer_connection_file.as_deref(),
+            );
+            let holder = rule_check_holder(&rule.holder, &fleet).await;
+            let summary = format!("Let {holder} {phrase} without asking");
             if !self.confirm(Method::AddRule, &summary).await? {
                 return Ok(json!({"outcome":"declined"}));
             }
@@ -405,7 +430,7 @@ impl Request {
                             .catalog_action(owner, &params.connection_id, &params.action)
                             .map_err(|error| store_failure(&error))?
                             .ok_or_else(unknown_action)?;
-                        action.title.unwrap_or(action.name)
+                        action_title(&action).to_owned()
                     };
                     let unchanged = store
                         .list_policies(owner, Some(&params.connection_id))
@@ -419,11 +444,18 @@ impl Request {
                     Ok(if unchanged {
                         (params, None)
                     } else {
-                        let phrase = action_phrase(&manifest, &params.action, &label);
-                        let summary = format!(
-                            "Allow {phrase} ({}) on connection “{}”",
-                            params.action, params.connection_id
-                        );
+                        let display_name = store
+                            .connection_name_with_account(&connection, Some(&manifest.name))
+                            .map_err(|error| store_failure(&error))?;
+                        let words = action_words_to(&manifest, &params.action);
+                        let phrase =
+                            action_verb_phrase(&display_name, &params.action, &label, words);
+                        let with = if words.is_some() {
+                            format!(" with {display_name}")
+                        } else {
+                            String::new()
+                        };
+                        let summary = format!("Let Alfonsos {phrase}{with} without asking");
                         (params, Some((manifest, summary)))
                     })
                 })
@@ -635,22 +667,45 @@ fn validate_rule_action(
     Ok(())
 }
 
-fn add_rule_summary(manifest: &AppManifest, connection: &str, rule: &NewTargetRule) -> String {
-    let phrase = action_phrase(manifest, &rule.action, &rule.action);
-    let holder = match &rule.holder {
-        RuleHolder::Agent(id) => format!("Alfonso {id}"),
+pub(super) async fn rule_check_holder(
+    holder: &RuleHolder,
+    fleet: &impl catalog_consumer::Fleet,
+) -> String {
+    match holder {
+        RuleHolder::Agent(id) => catalog_consumer::card_fleet_labels(fleet, &[id])
+            .await
+            .get(id)
+            .and_then(|label| bounded_label(label, 200))
+            .unwrap_or_else(|| format!("the Alfonso {id}")),
         _ => "any Alfonso".to_owned(),
-    };
-    let destination = match &rule.target {
-        RuleTarget::Action => String::new(),
+    }
+}
+
+fn add_rule_phrase(
+    manifest: &AppManifest,
+    connection: &str,
+    rule: &NewTargetRule,
+    title: &str,
+) -> String {
+    match &rule.target {
+        RuleTarget::Action => action_verb_phrase(connection, &rule.action, title, None),
         RuleTarget::Target { kind, scope, value } => {
-            format!(" — {}", kind.format_rule_value(*scope, value))
+            let destination = kind.format_rule_value(*scope, value);
+            match action_words_to(manifest, &rule.action) {
+                Some(words) => {
+                    let to = if (*kind, *scope) == (TargetKind::Email, TargetScope::Domain)
+                        && !words.ends_with(" to")
+                    {
+                        " to"
+                    } else {
+                        ""
+                    };
+                    format!("{words}{to} {destination} with {connection}")
+                }
+                None => format!("use {connection} with {destination}"),
+            }
         }
-    };
-    format!(
-        "Allow {holder}: {phrase} ({}) on connection “{connection}”{destination}",
-        rule.action
-    )
+    }
 }
 
 fn route_kind(principal: &Principal, phone: bool) -> &'static str {
@@ -746,7 +801,15 @@ fn policy_row<'a>(
         .actions_baseline
         .iter()
         .find(|row| row.name == action.name);
-    let phrase = action_phrase(manifest, &action.name, action_label);
+    let words = baseline.and_then(|row| row.words.as_ref());
+    let vendor = &manifest.name;
+    let phrase = if action.name == "*" {
+        format!("use “{vendor}” for actions without their own setting")
+    } else if let Some(words) = words {
+        format!("{} with “{vendor}”", words.to)
+    } else {
+        format!("use “{vendor}” for {action_label}")
+    };
     let label = match in_force {
         "ask_first" => format!("Ask first before letting an Alfonso {phrase}"),
         "block" => format!("The connection setting blocks calls to {phrase}"),
@@ -755,7 +818,7 @@ fn policy_row<'a>(
     PolicyRow {
         action: &action.name,
         action_label,
-        words: baseline.and_then(|row| row.words.as_ref()),
+        words,
         targets: baseline
             .into_iter()
             .flat_map(|row| row.targets.iter().flatten())
@@ -883,20 +946,17 @@ fn bounded_policy_list(
     Ok(body)
 }
 
-fn action_phrase(manifest: &AppManifest, action: &str, label: &str) -> String {
-    let vendor = &manifest.name;
+fn action_words_to<'a>(manifest: &'a AppManifest, action: &str) -> Option<&'a str> {
     if action == "*" {
-        return format!("use “{vendor}” for actions without their own setting");
+        return None;
     }
-    match manifest
+    manifest
         .actions_baseline
         .iter()
-        .find(|baseline| baseline.name == action)
-        .and_then(|baseline| baseline.words.as_ref())
-    {
-        Some(words) => format!("{} with “{vendor}”", words.to),
-        None => format!("use “{vendor}” for {label}"),
-    }
+        .find(|baseline| baseline.name == action)?
+        .words
+        .as_ref()
+        .map(|words| words.to.trim())
 }
 
 #[derive(Deserialize)]

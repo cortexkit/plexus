@@ -208,7 +208,7 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
         assert_eq!(row.get("card_ref").and_then(Value::as_str), card);
         assert!(row["granted_at_ms"].is_i64());
         assert_eq!(row["scope"], "target_rule");
-        assert!(row["subject_label"].as_str().unwrap().contains("Test Mail"));
+        assert_eq!(row["subject_label"], "Test Mail: Send mail");
         if kind == "federated" {
             assert_eq!(row["holder"]["label"], "a paired computer");
             assert_eq!(row["holder"]["pairing_id"], "test-pairing");
