@@ -496,7 +496,8 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
     {
         let state = requester.state.lock().unwrap();
         let card = &state.cards[0];
-        assert_eq!(card["prompt"], "read from Federated REST (get_item)");
+        // An untitled action shows plain words made from its name.
+        assert_eq!(card["prompt"], "read from Federated REST (Get item)");
         assert_eq!(card["test_stamp"]["ref"], claims[0].0);
         assert_eq!(
             card["test_stamp"]["attributes"]["federated"]["remote_claim"],
