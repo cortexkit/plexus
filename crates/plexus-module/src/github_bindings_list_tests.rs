@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_fixtures::revoke_basal_github_bot_default;
 use plexus_core::{storage::github_store::GithubImportRow, test_scratch::Scratch, MockTransport};
 use std::time::Duration;
 
@@ -33,6 +34,10 @@ fn fixture() -> (
                 policies: vec![],
             }])
             .unwrap();
+    }
+    // Revoke the defaults so these bindings have no live module grant.
+    for login in ["app-missing[bot]", "app-expired[bot]"] {
+        revoke_basal_github_bot_default(&store, login);
     }
     for caller in ["bindings-reader", "basal"] {
         for id in ["x", "y", "disabled", "expired"] {

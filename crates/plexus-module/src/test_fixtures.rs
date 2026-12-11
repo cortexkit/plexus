@@ -71,6 +71,23 @@ pub(super) fn imported_runtime() -> (
     ])
 }
 
+#[cfg(test)]
+pub(super) fn revoke_basal_github_bot_default(store: &PlexusStore, bot_login: &str) {
+    use plexus_core::permissions::{self, ListedRow, RevokeOutcome};
+
+    let now = plexus_core::storage::now_ms();
+    let row = permissions::list(store, None, now)
+        .unwrap()
+        .into_iter()
+        .find(|row| {
+            matches!(row, ListedRow::GithubBotDefault(_))
+                && row.to_wire()["subject_label"] == bot_login
+        })
+        .unwrap_or_else(|| panic!("missing default grant for {bot_login}"));
+    let outcome = permissions::revoke(store, "reserved:cingulate", row.id(), now).unwrap();
+    assert!(matches!(outcome, RevokeOutcome::Revoked(grants) if grants.len() == 1));
+}
+
 pub(super) fn imported_runtime_with_actions(
     actions: &[&str],
 ) -> (

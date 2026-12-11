@@ -186,6 +186,8 @@ async fn global_flow_issue_reads_allow_any_bound_repository() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_flow_own_repository_still_requires_module_grant() {
     let (runtime, store, transport, _scratch) = setup();
+    // Revoke the bot default too so the agent's own repository has no module grant.
+    crate::test_fixtures::revoke_basal_github_bot_default(&store, "app-x[bot]");
     store.revoke_grant("direct", "basal-issues-x").unwrap();
     let reply = read(
         runtime,

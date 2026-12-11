@@ -1,5 +1,6 @@
 use super::core_fixture::{Core, ANSWERED_CALL_TIMEOUT};
 use super::event_fixtures::seed_test_events;
+use plexus_core::permissions::{self, ListedRow, RevokeOutcome};
 use plexus_core::{scope::CallScope, test_scratch::Scratch, MockTransport, PlexusStore};
 use plexus_module::flow_audience::{
     parse,
@@ -724,7 +725,21 @@ async fn upstream_flow_audience_vectors_decode_through_plexus() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn inside_audience_still_requires_basal_grant() {
     let mut core = Core::new(workspace()).await;
-    let (state, _, transport, scratch) = setup(core.audiences());
+    let (state, store, transport, scratch) = setup(core.audiences());
+    // Revoke the bot default too so workspace membership is tested without a module grant.
+    let now = plexus_core::storage::now_ms();
+    let row = permissions::list(&store, None, now)
+        .unwrap()
+        .into_iter()
+        .find(|row| {
+            matches!(row, ListedRow::GithubBotDefault(_))
+                && row.to_wire()["subject_label"] == "app-x[bot]"
+        })
+        .expect("default grant for app-x[bot]");
+    assert!(matches!(
+        permissions::revoke(&store, "reserved:cingulate", row.id(), now).unwrap(),
+        RevokeOutcome::Revoked(_)
+    ));
     let db = rusqlite::Connection::open(scratch.as_ref() as &Path).unwrap();
     db.execute("DELETE FROM grants WHERE grant_id='basal-read'", [])
         .unwrap();

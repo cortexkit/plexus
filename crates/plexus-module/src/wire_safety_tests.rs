@@ -512,6 +512,8 @@ fn unavailable_grant_target_is_not_reported_as_malformed() {
 #[test]
 fn agent_binding_grant_inspection_previews_the_named_connections_module_grant() {
     let (state, store, transport, _scratch) = crate::github_read_frame_tests::imported_runtime();
+    // Revoke the bot default so the first preview sees no module grant.
+    crate::test_fixtures::revoke_basal_github_bot_default(&store, "app-x[bot]");
     let request = json!({"method":"grants.would_ask","params":{"flow_id":"f1","items":[
         {"tool":"github","connection":"github-handle-app-x","action":"bindings.read_for_agent"}
     ]}});
