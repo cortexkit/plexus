@@ -378,7 +378,8 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
     );
     assert!(connected["error"].is_null(), "{connected}");
     // Connecting a service must not create any grants beyond the built-in
-    // search permissions, including for Callosum itself.
+    // defaults (five search grants and Automations' three GitHub label
+    // grants), including for Callosum itself.
     let grants = federated_body(
         send_management_request(
             &mut direct,
@@ -390,11 +391,14 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         .await,
     );
     let local = grants["result"]["grants"].as_array().unwrap();
-    assert_eq!(local.len(), 5, "{grants}");
+    assert_eq!(local.len(), 8, "{grants}");
     assert!(
-        local
-            .iter()
-            .all(|grant| grant["label"] == "web-search" && grant["connection_count"] == 0),
+        local.iter().all(|grant| {
+            let default_search = grant["label"] == "web-search";
+            let default_github =
+                grant["label"] == "github" && grant["grantee_principal"] == "reserved:basal";
+            (default_search || default_github) && grant["connection_count"] == 0
+        }),
         "{grants}"
     );
 
