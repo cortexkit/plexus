@@ -66,6 +66,31 @@ the bot-write path checks comment authors against.
 
 ## Revoke
 
+Service Connections also declares `grant-revoke/v1`. The Permissions page
+stores the revoke in Cingulate and sends it on the bus, with a direct route
+call for a quick answer when Plexus is ready. If Plexus is down, the page
+shows **Revoke pending** until Plexus confirms the durable revoke. Grants
+stay in the Plexus store.
+
+The `m_plexus_revokes` reader runs on the shared, connector-home bus session.
+The durable retains revokes while Plexus does not hold connector home, when
+it cannot act on outside services. A new session drains the pending revokes
+before it uses standing allows from cards. A call covered by one of those
+allows can wait up to two seconds, then follows the usual no-grant path:
+file a card, or return the retryable missing-access refusal for a plugin
+install pick (there is no per-call card for plugin access). Lasting denials,
+operator and built-in module grants, and one-time approvals do not wait.
+
+Plexus compares the live row's granted time with Cingulate's request time
+inside the same writer fence as the revoke. An already-absent row is
+`not_found`; a newer grant is `kept_regranted`; otherwise Plexus records the
+journaled revoke as `reserved:cingulate` and reports `revoked`. It acknowledges
+each delivery only after publishing its confirmation. `import-store` caps a
+copied grant's timestamp at the destination's import time so a source clock
+that ran ahead cannot keep the grant past a local revoke.
+
+### Direct route
+
 `permissions.revoke {id}` revokes the row's live grants and nothing else, each
 through `PlexusStore::revoke_grant`, the path `ck-plexus-admin revoke-grant`
 takes: the revocation is appended to `grant-revocations.jsonl` and fsynced,

@@ -98,7 +98,7 @@ fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
     })
 }
 
-fn installs_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Install>> {
+pub(crate) fn installs_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Install>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs ORDER BY package"
     ))?;
@@ -115,7 +115,10 @@ fn install_for_package(conn: &Connection, package: &str) -> rusqlite::Result<Opt
     .optional()
 }
 
-fn installed_manifest(conn: &Connection, install: &Install) -> rusqlite::Result<AppManifest> {
+pub(crate) fn installed_manifest(
+    conn: &Connection,
+    install: &Install,
+) -> rusqlite::Result<AppManifest> {
     let json: String = conn.query_row(
         "SELECT manifest_json FROM app_manifests WHERE principal=?1 AND key=?2 AND plugin_package=?3",
         (CATALOG_PRINCIPAL, &install.key, &install.package),

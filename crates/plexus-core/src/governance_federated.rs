@@ -2,7 +2,7 @@ use super::dispatch::DecisionRuleAudit;
 use super::*;
 use crate::federated::card::{CallBinding, Scope};
 use crate::federated::matcher::{Call, Effect};
-use crate::storage::federated_store::FederatedReservationInput;
+use crate::storage::federated_store::{FederatedReservationInput, FederatedStandingRow};
 use crate::storage::target_rules::{
     Declaration, PairedRuleHolder, TargetRuleCheck, TargetRuleMatches,
 };
@@ -38,6 +38,33 @@ where
     C: CredentialSource + ?Sized,
     T: Transport + ?Sized,
 {
+    fn federated_permission(
+        &self,
+        call: &Call<'_>,
+        may_wait: bool,
+    ) -> Result<(Option<FederatedStandingRow>, bool), Denial> {
+        let read = || {
+            self.store
+                .matching_federated_row(call, self.now_ms())
+                .map_err(|_| Denial::StoreFailure)
+        };
+        let row = read()?;
+        if self.standing_allows_ready() || row.as_ref().is_none_or(|row| row.effect == Effect::Deny)
+        {
+            return Ok((row, false));
+        }
+        if may_wait {
+            let ready = self.wait_for_standing_allows();
+            let row = read()?;
+            if ready || row.as_ref().is_none_or(|row| row.effect == Effect::Deny) {
+                return Ok((row, false));
+            }
+        }
+        // The separate remote-read setting cannot override a standing row.
+        // A held allow goes to consent, not through that fallback.
+        Ok((None, true))
+    }
+
     /// Resolve standing authority or collect a search card after the backing gates.
     /// The daemon liveness query does not hold the store's write lock. Re-read
     /// the row afterwards so a revocation committed during that query wins.
@@ -61,13 +88,9 @@ where
         if authority.used.is_some() || authority.answer.is_some() || authority.read_setting {
             return Ok(());
         }
-        if self
-            .store
-            .matching_federated_row(&call, self.now_ms())
-            .map_err(|_| Denial::StoreFailure)?
-            .is_none()
-        {
-            if self.remote_read_setting_enabled(caller) {
+        let (row, held_allow) = self.federated_permission(&call, true)?;
+        if row.is_none() {
+            if !held_allow && self.remote_read_setting_enabled(caller) {
                 self.check_remote_read_setting(caller, &call)?;
                 authority.read_setting = true;
                 return Ok(());
@@ -107,11 +130,7 @@ where
             return Ok(());
         }
         self.federated_live(caller)?;
-        match self
-            .store
-            .matching_federated_row(&call, self.now_ms())
-            .map_err(|_| Denial::StoreFailure)?
-        {
+        match self.federated_permission(&call, false)?.0 {
             Some(row) if row.effect == Effect::Allow => Ok(()),
             Some(_) => Err(Denial::FederatedConsentDenied),
             None => Err(unavailable()),
@@ -275,6 +294,7 @@ where
             }
             let mut read_setting = false;
             let mut rule_check = None;
+            let mut relies_on_gated_grant = false;
             if let Some(used) = &request.federated_search_use {
                 if request.federated_search.as_ref() != Some(&used.binding) {
                     return Err(unavailable());
@@ -283,22 +303,23 @@ where
                 request.federated_card_ref = Some(used.card_ref.clone());
             } else {
                 // Standing row denials decide before target rules or card answers.
-                let row = self
-                    .store
-                    .matching_federated_row(&call, self.now_ms())
-                    .map_err(|_| Denial::StoreFailure)?;
+                let (row, held_allow) = self.federated_permission(
+                    &call,
+                    targets.is_empty() && card_use.is_none() && policy_effect != "ask_first",
+                )?;
                 if row.is_some() {
                     self.federated_live(&caller)?;
                     let row = self
-                        .store
-                        .matching_federated_row(&call, self.now_ms())
-                        .map_err(|_| Denial::StoreFailure)?
+                        .federated_permission(&call, false)?
+                        .0
                         .ok_or_else(unavailable)?;
                     request.federated_row_id = Some(row.id);
                     if row.effect == Effect::Deny {
                         return Err(Denial::FederatedConsentDenied);
                     }
-                } else if targets.is_empty()
+                    relies_on_gated_grant = targets.is_empty() && card_use.is_none();
+                } else if !held_allow
+                    && targets.is_empty()
                     && card_use.is_none()
                     && action.risk == "read"
                     && policy_effect == "allow"
@@ -309,13 +330,31 @@ where
                 }
                 let holder = PairedRuleHolder::new((&caller).into());
                 if !targets.is_empty() {
-                    let live = self.store.match_target_rules(
-                        &connection.principal,
-                        &connection.connection_id,
-                        &action.name,
-                        &holder.as_rule_holder(),
-                        targets,
-                    )?;
+                    let match_rules = |include_card_allows| {
+                        self.store.match_target_rules_for_call(
+                            &connection.principal,
+                            &connection.connection_id,
+                            &action.name,
+                            &holder.as_rule_holder(),
+                            targets,
+                            include_card_allows,
+                        )
+                    };
+                    let mut include_card_allows = self.standing_allows_ready();
+                    let mut live = match_rules(include_card_allows)?;
+                    if card_use.is_none()
+                        && !include_card_allows
+                        && !live.covers_call()
+                        && live.first_deny().is_none()
+                        && match_rules(true)?.covers_call()
+                    {
+                        include_card_allows = self.wait_for_standing_allows();
+                        live = match_rules(include_card_allows)?;
+                    }
+                    relies_on_gated_grant = self.grant_revoke_gate().is_some()
+                        && card_use.is_none()
+                        && live.covers_call()
+                        && !match_rules(false)?.covers_call();
                     let denied = live.first_deny().is_some();
                     matches = Some(live);
                     if denied {
@@ -351,6 +390,7 @@ where
                         holder: holder.as_rule_holder(),
                         targets: targets.to_vec(),
                         requires_rule_allow: card_use.is_none(),
+                        include_card_allows,
                     });
                 }
                 let covered = matches
@@ -468,6 +508,7 @@ where
                 expires_at: expires_at_ms,
                 now,
                 ask_first: policy_effect == "ask_first",
+                include_standing_allow: self.standing_allows_ready(),
                 args: &request.args,
                 target_rules: rule_check.as_ref(),
             };
@@ -560,6 +601,7 @@ where
                 agent_grant: None,
                 approval_scope: None,
                 target_rule_check: rule_check,
+                relies_on_gated_grant,
                 federated_caller: request.federated_caller.clone(),
                 federated_row_id: request.federated_row_id.clone(),
                 federated_card_ref: request.federated_card_ref.clone(),

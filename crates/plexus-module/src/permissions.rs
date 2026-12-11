@@ -159,13 +159,7 @@ pub(super) async fn list_reply(
 }
 
 fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
-    match core_permissions::revoke_with_plugin_changes(state.store(), caller, id, now, |changes, recovery| {
-        if recovery {
-            plugin_access::publish_recovery(state, &changes);
-        } else {
-            plugin_access::publish_changes(state, &changes);
-        }
-    }) {
+    match core_permissions::revoke_with_plugin_changes(state.store(), caller, id, now, |changes, recovery| publish_changes(state, changes, recovery)) {
         Ok(RevokeOutcome::Revoked(grants)) => {
             eprintln!(info governance: "permissions.revoke by {caller}: row {id} revoked {} grant(s)", grants.len());
             json!({"result": {"outcome": "revoked"}})
@@ -188,5 +182,17 @@ fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
             "the grants could not be revoked; already revoked grants stay revoked, and a retry revokes the rest",
             &error,
         ),
+    }
+}
+
+pub(super) fn publish_changes(
+    state: &ModuleState,
+    changes: Vec<plexus_core::storage::catalog_plugins::PluginPairChange>,
+    recovery: bool,
+) {
+    if recovery {
+        plugin_access::publish_recovery(state, &changes);
+    } else {
+        plugin_access::publish_changes(state, &changes);
     }
 }

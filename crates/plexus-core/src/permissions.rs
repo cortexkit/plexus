@@ -319,10 +319,11 @@ impl PluginAccessRow {
 
 fn plugin_rows(
     store: &PlexusStore,
+    conn: &rusqlite::Connection,
     agent_grants: Vec<LiveAgentGrant>,
     module_grants: &[LiveModuleGrant],
     installs: &BTreeMap<String, Install>,
-) -> Result<Vec<PluginAccessRow>, StoreError> {
+) -> rusqlite::Result<Vec<PluginAccessRow>> {
     let carriers: BTreeSet<_> = module_grants
         .iter()
         .filter(|grant| grant.principal == PLUGIN_OWNER && grant.module_id == PREFRONTAL_MODULE_ID)
@@ -337,14 +338,17 @@ fn plugin_rows(
             continue;
         }
         // The legacy agent view does not carry the authority kind or grantee.
-        if !store
-            .grant_by_id(&grant.principal, &grant.grant_id)?
-            .is_some_and(|record| {
-                record.connection_id == grant.connection_id
-                    && record.grantee_principal == PREFRONTAL_PRINCIPAL
-                    && record.authority_kind == "invoke"
-            })
-        {
+        if !PlexusStore::grant_by_id_on(
+            conn,
+            &grant.principal,
+            &grant.grant_id,
+            crate::storage::now_ms(),
+        )?
+        .is_some_and(|record| {
+            record.connection_id == grant.connection_id
+                && record.grantee_principal == PREFRONTAL_PRINCIPAL
+                && record.authority_kind == "invoke"
+        }) {
             continue;
         }
         let install = &installs[&grant.connection_id];
@@ -353,7 +357,9 @@ fn plugin_rows(
             std::collections::btree_map::Entry::Vacant(entry) => {
                 let title = match &install.capability_title {
                     Some(title) => title.clone(),
-                    None => store.cached_manifest(&install.key)?.name.clone(),
+                    None => {
+                        crate::storage::catalog_plugins::installed_manifest(conn, install)?.name
+                    }
                 };
                 entry.insert(title)
             }
@@ -392,6 +398,16 @@ pub enum ListedRow {
 }
 
 impl ListedRow {
+    pub(crate) fn granted_at_ms(&self) -> i64 {
+        match self {
+            Self::Agent(row) => row.granted_at_ms,
+            Self::PluginAccess(row) => row.granted_at_ms,
+            Self::Module(row) => row.granted_at_ms,
+            Self::Label(_, row) => row.created_at_ms,
+            Self::GithubBotDefault(row) => row.created_at_ms,
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             Self::Agent(row) => &row.id,
@@ -552,9 +568,17 @@ pub fn list(
     agent_id: Option<&str>,
     now: i64,
 ) -> Result<Vec<ListedRow>, StoreError> {
-    let agent_grants = store.live_agent_grants(agent_id, now)?;
-    let installs: BTreeMap<_, _> = store
-        .catalog_plugin_installs()?
+    store.read_permission_rows(|conn| list_on_conn(store, conn, agent_id, now))
+}
+
+pub(crate) fn list_on_conn(
+    store: &PlexusStore,
+    conn: &rusqlite::Connection,
+    agent_id: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<Vec<ListedRow>> {
+    let agent_grants = PlexusStore::live_agent_grants_on(conn, agent_id, now)?;
+    let installs: BTreeMap<_, _> = crate::storage::catalog_plugins::installs_on_conn(conn)?
         .into_iter()
         .map(|install| (install.connection_id.clone(), install))
         .collect();
@@ -562,14 +586,14 @@ pub fn list(
         grant.principal == PLUGIN_OWNER && installs.contains_key(&grant.connection_id)
     });
     let module_grants = if agent_id.is_none() || !plugin.is_empty() {
-        store.live_module_grants(now)?
+        PlexusStore::live_module_grants_on(conn, now)?
     } else {
         Vec::new()
     };
     let mut listed: Vec<_> = rows(&legacy).into_iter().map(ListedRow::Agent).collect();
     if !plugin.is_empty() {
         listed.extend(
-            plugin_rows(store, plugin, &module_grants, &installs)?
+            plugin_rows(store, conn, plugin, &module_grants, &installs)?
                 .into_iter()
                 .map(ListedRow::PluginAccess),
         );
@@ -588,8 +612,7 @@ pub fn list(
                 .map(ListedRow::Module),
         );
         listed.extend(
-            store
-                .list_label_grants(None, Some(now))?
+            PlexusStore::label_grants_on(conn, None, Some(now))?
                 .into_iter()
                 .map(|grant| {
                     let id = hashed_row_id(&[
@@ -602,26 +625,30 @@ pub fn list(
                     ListedRow::Label(id, grant)
                 }),
         );
-        listed.extend(store.github_bot_defaults()?.into_iter().map(|grant| {
-            let id = hashed_row_id(&[
-                CAPABILITY,
-                GITHUB_BOT_DEFAULT_SCOPE,
-                &grant.principal,
-                &grant.grant_id,
-            ]);
-            let login = crate::github::credential::bot_login(&grant.credential_reference)
-                .unwrap_or_else(|| grant.connection_id.clone());
-            ListedRow::GithubBotDefault(GithubBotDefaultRow {
-                id,
-                login,
-                created_at_ms: grant.created_at_ms,
-                grant: HeldGrant {
-                    principal: grant.principal,
-                    grant_id: grant.grant_id,
-                    connection_id: grant.connection_id,
-                },
-            })
-        }));
+        listed.extend(
+            PlexusStore::github_bot_defaults_on(conn)?
+                .into_iter()
+                .map(|grant| {
+                    let id = hashed_row_id(&[
+                        CAPABILITY,
+                        GITHUB_BOT_DEFAULT_SCOPE,
+                        &grant.principal,
+                        &grant.grant_id,
+                    ]);
+                    let login = crate::github::credential::bot_login(&grant.credential_reference)
+                        .unwrap_or_else(|| grant.connection_id.clone());
+                    ListedRow::GithubBotDefault(GithubBotDefaultRow {
+                        id,
+                        login,
+                        created_at_ms: grant.created_at_ms,
+                        grant: HeldGrant {
+                            principal: grant.principal,
+                            grant_id: grant.grant_id,
+                            connection_id: grant.connection_id,
+                        },
+                    })
+                }),
+        );
     }
     Ok(listed)
 }
@@ -989,6 +1016,230 @@ pub enum RevokeOutcome {
     NotFound,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DurableRevokeOutcome {
+    Revoked,
+    KeptRegranted,
+    NotFound,
+}
+
+/// A claim-bound bus session opens standing allows only after draining its
+/// durable. Governance runs synchronously on blocking workers, so requests
+/// can wait without holding a store transaction or an async executor thread.
+#[derive(Default)]
+pub struct GrantRevokeGate {
+    state: std::sync::Mutex<(u64, bool)>,
+    changed: std::sync::Condvar,
+}
+
+impl GrantRevokeGate {
+    pub fn begin(self: &std::sync::Arc<Self>) -> GrantRevokeDrain {
+        let mut state = self.state.lock().expect("grant revoke gate");
+        state.0 += 1;
+        state.1 = false;
+        GrantRevokeDrain {
+            gate: self.clone(),
+            session: state.0,
+        }
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        self.state.lock().expect("grant revoke gate").1
+    }
+
+    pub(crate) fn wait(&self) -> bool {
+        let state = self.state.lock().expect("grant revoke gate");
+        self.changed
+            .wait_timeout_while(state, std::time::Duration::from_secs(2), |state| !state.1)
+            .expect("grant revoke gate")
+            .0
+             .1
+    }
+}
+
+pub struct GrantRevokeDrain {
+    gate: std::sync::Arc<GrantRevokeGate>,
+    session: u64,
+}
+
+impl GrantRevokeDrain {
+    pub fn completion(&self) -> impl Fn() + Send + 'static {
+        let gate = self.gate.clone();
+        let session = self.session;
+        move || {
+            let mut state = gate.state.lock().expect("grant revoke gate");
+            if state.0 == session {
+                state.1 = true;
+                gate.changed.notify_all();
+            }
+        }
+    }
+}
+
+impl Drop for GrantRevokeDrain {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().expect("grant revoke gate");
+        if state.0 == self.session {
+            state.0 += 1;
+            state.1 = false;
+        }
+    }
+}
+
+/// Apply a revoke accepted by Cingulate. The page's direct call answers at
+/// once and retains its per-grant commits on partial failure. A queued revoke
+/// must compare the live row's time and remove it under one writer fence, so
+/// a concurrent grant change cannot turn an old revoke into a new one.
+pub fn apply_durable_revoke(
+    store: &PlexusStore,
+    id: &str,
+    requested_at: i64,
+    now: i64,
+    mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
+) -> Result<DurableRevokeOutcome, StoreError> {
+    use DurableRevokeOutcome as Outcome;
+    const CALLER: &str = "reserved:cingulate";
+    if id.starts_with("plxr_") {
+        return store.apply_rule_revoke(RULE_OWNER, id, rule_revoke_actor(CALLER), requested_at);
+    }
+    if id.starts_with("plxf_") {
+        return store.apply_federated_revoke(id, CALLER, requested_at, now);
+    }
+    if !id.starts_with("plx_") {
+        return Ok(Outcome::NotFound);
+    }
+
+    if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
+        on_plugin_changes(recovered, true);
+    }
+    let result = store.write_permission_rows(|conn| {
+        let Some(row) = list_on_conn(store, conn, None, now)?
+            .into_iter()
+            .find(|row| row.id() == id)
+        else {
+            return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
+        };
+        if row.granted_at_ms() > requested_at {
+            return Ok((Outcome::KeptRegranted, Vec::new(), Vec::new()));
+        }
+        if let ListedRow::Label(_, grant) = &row {
+            let applied = store.revoke_label_grant_on_conn(
+                conn,
+                &grant.principal,
+                &grant.grant_id,
+                &label_revoke_audit(CALLER, id, grant),
+            )?;
+            return Ok((
+                if applied {
+                    Outcome::Revoked
+                } else {
+                    Outcome::NotFound
+                },
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
+        if let ListedRow::PluginAccess(row) = &row {
+            let Some(result) = store.revoke_catalog_plugin_access_on(
+                conn,
+                &row.agent_id,
+                &row.package,
+                Some(&row.connection_id),
+                CALLER,
+            )?
+            else {
+                return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
+            };
+            let revoked: Vec<_> = result
+                .revoked_grants
+                .into_iter()
+                .map(|(grant_id, agent)| {
+                    (
+                        HeldGrant {
+                            principal: PLUGIN_OWNER.into(),
+                            grant_id,
+                            connection_id: row.connection_id.clone(),
+                        },
+                        agent,
+                    )
+                })
+                .collect();
+            return Ok((
+                if revoked.is_empty() {
+                    Outcome::NotFound
+                } else {
+                    Outcome::Revoked
+                },
+                revoked,
+                result.pair_changes,
+            ));
+        }
+        let agent = match &row {
+            ListedRow::Agent(row) => Some(row.agent_id.clone()),
+            _ => None,
+        };
+        let mut revoked = Vec::new();
+        for grant in row.grants() {
+            if store.revoke_grant_on_conn(conn, &grant.principal, &grant.grant_id, CALLER, None)? {
+                revoked.push((grant.clone(), agent.clone()));
+            }
+        }
+        Ok((
+            if revoked.is_empty() {
+                Outcome::NotFound
+            } else {
+                Outcome::Revoked
+            },
+            revoked,
+            Vec::new(),
+        ))
+    });
+    let (outcome, revoked, changes) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            recover_plugin_revoke(store, &mut on_plugin_changes);
+            return Err(error);
+        }
+    };
+    if !changes.is_empty() {
+        on_plugin_changes(changes, false);
+    }
+    for (grant, agent) in revoked {
+        audit_grant_revocation(store, CALLER, &grant, agent.as_deref(), id);
+    }
+    Ok(outcome)
+}
+
+fn rule_revoke_actor(caller: &str) -> AuditActor<'_> {
+    AuditActor {
+        kind: if caller == "direct" {
+            "direct"
+        } else {
+            "cingulate"
+        },
+        principal: caller,
+    }
+}
+
+fn label_revoke_audit(
+    caller: &str,
+    id: &str,
+    grant: &crate::storage::labels::LabelGrant,
+) -> AuditRecord {
+    let mut audit =
+        AuditRecord::ceremony(&grant.principal, None, None, "revoke_label_grant", "", None);
+    audit.risk = None;
+    audit.acting_principal = caller.to_string();
+    audit.reason_code = "permissions_revoke".to_string();
+    audit.gate = Some("permissions_v1".to_string());
+    audit.args_redaction_summary = Some(format!(
+        "label grant {} revoked with permissions row {id}",
+        grant.grant_id
+    ));
+    audit
+}
+
 /// Revoke only the row `id`, without querying the daemon for pairing liveness.
 /// Operator revocation must work even when a paired computer is unavailable.
 ///
@@ -1025,16 +1276,8 @@ pub fn revoke_with_plugin_changes(
     mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
     if id.starts_with("plxr_") {
-        let actor = AuditActor {
-            kind: if caller == "direct" {
-                "direct"
-            } else {
-                "cingulate"
-            },
-            principal: caller,
-        };
         return Ok(
-            match store.revoke_target_rule_audited(RULE_OWNER, id, actor)? {
+            match store.revoke_target_rule_audited(RULE_OWNER, id, rule_revoke_actor(caller))? {
                 RevokeRuleOutcome::Applied | RevokeRuleOutcome::Unchanged => {
                     RevokeOutcome::RuleRevoked
                 }
@@ -1065,16 +1308,7 @@ pub fn revoke_with_plugin_changes(
         return revoke_plugin_row(store, caller, row, &mut on_plugin_changes);
     }
     if let ListedRow::Label(_, grant) = &row {
-        let mut audit =
-            AuditRecord::ceremony(&grant.principal, None, None, "revoke_label_grant", "", None);
-        audit.risk = None;
-        audit.acting_principal = caller.to_string();
-        audit.reason_code = "permissions_revoke".to_string();
-        audit.gate = Some("permissions_v1".to_string());
-        audit.args_redaction_summary = Some(format!(
-            "label grant {} revoked with permissions row {id}",
-            grant.grant_id
-        ));
+        let audit = label_revoke_audit(caller, id, grant);
         return Ok(
             if store.revoke_label_grant(&grant.principal, &grant.grant_id, &audit)? {
                 RevokeOutcome::LabelRevoked
@@ -1125,13 +1359,7 @@ fn revoke_plugin_row(
         Ok(Some(result)) => result,
         Ok(None) => return Ok(RevokeOutcome::NotFound),
         Err(error) => {
-            match store.recover_pending_catalog_plugin_grants() {
-                Ok(Some(changes)) => on_plugin_changes(changes, true),
-                Ok(None) => (),
-                Err(recovery) => {
-                    crate::diag!(error governance: "plugin grant recovery after permissions.revoke failed: {recovery}");
-                }
-            }
+            recover_plugin_revoke(store, on_plugin_changes);
             return Err(error);
         }
     };
@@ -1156,6 +1384,19 @@ fn revoke_plugin_row(
     } else {
         RevokeOutcome::Revoked(revoked)
     })
+}
+
+fn recover_plugin_revoke(
+    store: &PlexusStore,
+    on_plugin_changes: &mut impl FnMut(Vec<PluginPairChange>, bool),
+) {
+    match store.recover_pending_catalog_plugin_grants() {
+        Ok(Some(changes)) => on_plugin_changes(changes, true),
+        Ok(None) => (),
+        Err(recovery) => {
+            crate::diag!(error governance: "plugin grant recovery after permissions.revoke failed: {recovery}");
+        }
+    }
 }
 
 fn audit_grant_revocation(

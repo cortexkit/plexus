@@ -170,6 +170,7 @@ impl ModuleRuntime {
                 Some(guard_home.refusal_status())
             }
         }))
+        .with_grant_revoke_gate(Arc::default())
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: Arc::clone(&store),
             credential_provider: github_handle_credentials.clone(),

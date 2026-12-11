@@ -20,6 +20,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const LIMIT: Duration = Duration::from_secs(20);
 
+#[path = "bus_live_revoke_tests.rs"]
+mod revoke_tests;
+
 #[test]
 fn cingulate_card_vectors_match_upstream_checksums() {
     use sha2::{Digest, Sha256};

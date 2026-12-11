@@ -615,7 +615,7 @@ fn access_on_conn(
 }
 
 impl PlexusStore {
-    pub(super) fn plugin_write<T>(
+    pub(in crate::storage) fn plugin_write<T>(
         &self,
         changes_overview: bool,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
@@ -882,37 +882,54 @@ impl PlexusStore {
         actor: &str,
     ) -> Result<Option<CheckedRevoke>, StoreError> {
         self.plugin_write(false, |conn| {
-            let Some(install) = install_for_package(conn, package)? else {
-                return Ok(None);
-            };
-            if expected_connection.is_some_and(|id| id != install.connection_id) {
-                return Ok(None);
-            }
-            let now = now_ms();
-            let served = Served::new(&installed_manifest(conn, &install)?);
-            let grants = Grants::read(conn, &install.connection_id, false)?;
-            let before = grants.pairs(package, served.as_ref(), now);
-            let mut plan = GrantPlan::new(&install.connection_id, grants);
-            plan.revoke_agent(agent_id, now);
-            if plan.revoked.is_empty() {
-                return Ok(Some(CheckedRevoke {
-                    revoked_grants: Vec::new(),
-                    pair_changes: Vec::new(),
-                }));
-            }
-            self.plugin_recovery
-                .begin(one_package(&install), before.clone());
-            plan.journal_and_revoke(self, conn, actor, now)?;
-            let after = current_pairs(conn, [&install.package], now)?;
-            Ok(Some(CheckedRevoke {
-                revoked_grants: plan
-                    .revoked
-                    .into_iter()
-                    .map(|grant| (grant.id, grant.agent_id))
-                    .collect(),
-                pair_changes: pair_changes(&before, &after),
-            }))
+            self.revoke_catalog_plugin_access_on(
+                conn,
+                agent_id,
+                package,
+                expected_connection,
+                actor,
+            )
         })
+    }
+
+    pub(crate) fn revoke_catalog_plugin_access_on(
+        &self,
+        conn: &Connection,
+        agent_id: &str,
+        package: &str,
+        expected_connection: Option<&str>,
+        actor: &str,
+    ) -> rusqlite::Result<Option<CheckedRevoke>> {
+        let Some(install) = install_for_package(conn, package)? else {
+            return Ok(None);
+        };
+        if expected_connection.is_some_and(|id| id != install.connection_id) {
+            return Ok(None);
+        }
+        let now = now_ms();
+        let served = Served::new(&installed_manifest(conn, &install)?);
+        let grants = Grants::read(conn, &install.connection_id, false)?;
+        let before = grants.pairs(package, served.as_ref(), now);
+        let mut plan = GrantPlan::new(&install.connection_id, grants);
+        plan.revoke_agent(agent_id, now);
+        if plan.revoked.is_empty() {
+            return Ok(Some(CheckedRevoke {
+                revoked_grants: Vec::new(),
+                pair_changes: Vec::new(),
+            }));
+        }
+        self.plugin_recovery
+            .begin(one_package(&install), before.clone());
+        plan.journal_and_revoke(self, conn, actor, now)?;
+        let after = current_pairs(conn, [&install.package], now)?;
+        Ok(Some(CheckedRevoke {
+            revoked_grants: plan
+                .revoked
+                .into_iter()
+                .map(|grant| (grant.id, grant.agent_id))
+                .collect(),
+            pair_changes: pair_changes(&before, &after),
+        }))
     }
 
     /// Admin revocation of a single grant. `None` means the target is not a

@@ -27,7 +27,7 @@ where
     C: CredentialSource + ?Sized,
     T: Transport + ?Sized,
 {
-    fn check_plugin_pair(&self, request: &AuthorizationRequest) -> Result<(), Denial> {
+    fn check_plugin_pair(&self, request: &AuthorizationRequest) -> Result<bool, Denial> {
         use crate::grant_refusal::{Cause, Layer};
         use crate::storage::catalog_plugins::PluginAccessState;
 
@@ -39,19 +39,33 @@ where
             return Err(Denial::PluginToolUnavailable);
         }
         let agent_id = request.acting_agent();
-        let access = self
-            .store
-            .catalog_plugin_call_access(&request.connection_id, agent_id);
+        let access = || {
+            self.store
+                .catalog_plugin_call_access(&request.connection_id, agent_id)
+                .map_err(|_| Denial::StoreFailure)
+        };
+        let mut current = access()?;
+        if current == Some(PluginAccessState::Granted) && !self.standing_allows_ready() {
+            if !self.wait_for_standing_allows() {
+                // Plugin installation selections have no per-call card. Treat a
+                // still-gated selection as missing, but let the caller retry.
+                return Err(Denial::PluginAgentGrantAbsent(
+                    layered_grant_refusal(request, Layer::Agent, Cause::Missing)
+                        .while_waiting_for_drain(),
+                ));
+            }
+            current = access()?;
+        }
         if awaiting_recovery() {
             return Err(Denial::PluginToolUnavailable);
         }
-        match access.map_err(|_| Denial::StoreFailure)? {
-            None => Ok(()),
+        match current {
+            None => Ok(false),
             Some(_) if agent_id.is_none() => Err(Denial::AgentScopeRequired),
             Some(PluginAccessState::None) => Err(Denial::PluginAgentGrantAbsent(
                 layered_grant_refusal(request, Layer::Agent, Cause::Missing),
             )),
-            Some(PluginAccessState::Granted) => Ok(()),
+            Some(PluginAccessState::Granted) => Ok(true),
         }
     }
 
@@ -247,22 +261,27 @@ where
         .map_err(|_| Denial::StoreFailure)?;
         // Invoke lookup hides shared connections with no module grant. An
         // installed plugin must still report the missing pair in that case.
-        if connection
+        let plugin_grant = if connection
             .as_ref()
             .is_none_or(|row| row.principal == crate::storage::catalog_plugins::OWNER)
         {
-            if let Err(denial) = self.check_plugin_pair(&request) {
-                self.audit_denial(
-                    &request,
-                    &args_hash,
-                    connection.as_ref(),
-                    None,
-                    None,
-                    &denial,
-                );
-                return Err(denial);
+            match self.check_plugin_pair(&request) {
+                Ok(granted) => granted,
+                Err(denial) => {
+                    self.audit_denial(
+                        &request,
+                        &args_hash,
+                        connection.as_ref(),
+                        None,
+                        None,
+                        &denial,
+                    );
+                    return Err(denial);
+                }
             }
-        }
+        } else {
+            false
+        };
         let connection = match connection {
             Some(connection) => connection,
             None => {
@@ -674,17 +693,34 @@ where
             }
         };
         let targets = targets.unwrap_or_default();
-        let winners = self.store.evaluate_local_rules(
-            &connection.principal,
-            &request.connection_id,
-            &request.action,
-            &holder,
-            &targets,
-            ordinary_approval
-                .as_ref()
-                .filter(|_| approved)
-                .map(|row| row.request_id.as_str()),
-        )?;
+        let evaluate_rules = |include_card_allows| {
+            self.store.evaluate_local_rules(
+                &connection.principal,
+                &request.connection_id,
+                &request.action,
+                &holder,
+                &targets,
+                ordinary_approval
+                    .as_ref()
+                    .filter(|_| approved)
+                    .map(|row| row.request_id.as_str()),
+                include_card_allows,
+            )
+        };
+        let mut include_card_allows = self.standing_allows_ready();
+        let mut winners = evaluate_rules(include_card_allows)?;
+        if !approved
+            && !include_card_allows
+            && !winners.covers_call()
+            && winners.first_deny().is_none()
+            && (!targets.is_empty() || policy_effect == "ask_first")
+            && evaluate_rules(true)?.covers_call()
+        {
+            let ready = self.wait_for_standing_allows();
+            // The drain could have revoked the very rule we waited for.
+            include_card_allows = ready;
+            winners = evaluate_rules(ready)?;
+        }
         let covered = winners.covers_call();
         let uncovered_target = !targets.is_empty() && !covered;
         let rule_audit = DecisionRuleAudit {
@@ -719,6 +755,12 @@ where
             );
             return Err(denial);
         }
+        let relies_on_gated_grant = self.grant_revoke_gate().is_some()
+            && (plugin_grant
+                || (!approved
+                    && covered
+                    && (!targets.is_empty() || policy_effect == "ask_first")
+                    && !evaluate_rules(false)?.covers_call()));
         if approval_id.is_some() && !approved {
             let expires_at = facade_approval
                 .as_ref()
@@ -1111,7 +1153,9 @@ where
                 holder: holder.as_rule_holder(),
                 targets,
                 requires_rule_allow: !approved && covered,
+                include_card_allows,
             }),
+            relies_on_gated_grant,
             federated_caller: None,
             federated_row_id: None,
             federated_card_ref: None,

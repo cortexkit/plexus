@@ -213,9 +213,11 @@ pub(crate) struct TargetRuleCheck {
     pub holder: RuleHolder,
     pub targets: Vec<Target>,
     pub requires_rule_allow: bool,
+    pub include_card_allows: bool,
 }
 
 impl PlexusStore {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_local_rules(
         &self,
         owner: &str,
@@ -224,15 +226,30 @@ impl PlexusStore {
         holder: &LocalRuleHolder,
         targets: &[Target],
         approved_id: Option<&str>,
+        include_card_allows: bool,
     ) -> Result<TargetRuleMatches, Denial> {
         let holder = holder.as_rule_holder();
         let Some(id) = approved_id else {
-            return self.match_target_rules(owner, connection, action, &holder, targets);
+            return self.match_target_rules_for_call(
+                owner,
+                connection,
+                action,
+                &holder,
+                targets,
+                include_card_allows,
+            );
         };
         self.inner
             .with_conn_fenced(|conn| {
-                let matches =
-                    match_target_rules_on_conn(conn, owner, connection, action, &holder, targets)?;
+                let matches = match_target_rules_for_call_on(
+                    conn,
+                    owner,
+                    connection,
+                    action,
+                    &holder,
+                    targets,
+                    include_card_allows,
+                )?;
                 if matches.first_deny().is_some() {
                     super::requests_store::retire_target_denied_on_conn(conn, owner, id)?;
                 }
@@ -282,13 +299,22 @@ impl PlexusStore {
         rule_id: &str,
         actor: AuditActor<'_>,
     ) -> Result<RevokeRuleOutcome, StoreError> {
+        self.inner
+            .with_conn_fenced(|tx| self.revoke_target_rule_on(tx, owner, rule_id, actor))
+    }
+
+    pub(super) fn revoke_target_rule_on(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &str,
+        rule_id: &str,
+        actor: AuditActor<'_>,
+    ) -> rusqlite::Result<RevokeRuleOutcome> {
         let journal = self
             .grant_journal
             .as_ref()
             .map(|path| path.with_file_name(rule_journal::NAME));
-        self.inner.with_conn_fenced(|tx| {
-            revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref(), actor)
-        })
+        revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref(), actor)
     }
 
     pub fn list_target_rules(
@@ -332,9 +358,29 @@ impl PlexusStore {
         holder: &RuleHolder,
         targets: &[Target],
     ) -> Result<TargetRuleMatches, Denial> {
+        self.match_target_rules_for_call(owner, connection, action, holder, targets, true)
+    }
+
+    pub(crate) fn match_target_rules_for_call(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        holder: &RuleHolder,
+        targets: &[Target],
+        include_card_allows: bool,
+    ) -> Result<TargetRuleMatches, Denial> {
         self.inner
             .with_read(|conn| {
-                match_target_rules_on_conn(conn, owner, connection, action, holder, targets)
+                match_target_rules_for_call_on(
+                    conn,
+                    owner,
+                    connection,
+                    action,
+                    holder,
+                    targets,
+                    include_card_allows,
+                )
             })
             .map_err(|_| Denial::StoreFailure)
     }
@@ -346,13 +392,14 @@ impl TargetRuleCheck {
         conn: &Connection,
         reservation: &ReservationRecord,
     ) -> rusqlite::Result<TargetRuleMatches> {
-        match_target_rules_on_conn(
+        match_target_rules_for_call_on(
             conn,
             &reservation.principal,
             &reservation.connection_id,
             &reservation.action,
             &self.holder,
             &self.targets,
+            self.include_card_allows,
         )
     }
 }
@@ -741,10 +788,29 @@ pub(crate) fn match_target_rules_on_conn(
     holder: &RuleHolder,
     targets: &[Target],
 ) -> rusqlite::Result<TargetRuleMatches> {
+    match_target_rules_for_call_on(conn, owner, connection, action, holder, targets, true)
+}
+
+pub(super) fn match_target_rules_for_call_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+    holder: &RuleHolder,
+    targets: &[Target],
+    include_card_allows: bool,
+) -> rusqlite::Result<TargetRuleMatches> {
     let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
     let winner = |target| {
         rules
             .iter()
+            // Only allows from a card wait for the revoke drain. App and
+            // migration rules still work, and all rules can be revoked.
+            .filter(|row| {
+                include_card_allows
+                    || row.rule.effect != RuleEffect::Allow
+                    || !matches!(row.rule.made_by, RuleOrigin::Card(_))
+            })
             .filter_map(|row| rule_rank(&row.rule, holder, target).map(|rank| (rank, row)))
             .max_by(|(rank_a, a), (rank_b, b)| {
                 rank_a.cmp(rank_b).then_with(|| b.rule_id.cmp(&a.rule_id))

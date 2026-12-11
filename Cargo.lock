@@ -562,7 +562,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
- "cortexkit-bus-naming 0.5.5",
+ "cortexkit-bus-naming 0.5.18",
  "cortexkit-bus-nats",
  "cortexkit-bus-trait",
  "futures-util",
@@ -595,9 +595,9 @@ checksum = "be84df2874202cd171f19acd2a38f6e13db498b31813a0f0e7a6e91235ddcc54"
 
 [[package]]
 name = "cortexkit-bus-naming"
-version = "0.5.5"
+version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93b3e349aaed14c76cc85d6b4bdfc1553b2d85778b830626a7bb2777a8ed11c1"
+checksum = "aee7cd4d2519a11901c478a309a0abc1a238bc6020f51e7c4fc282b8fbbbd372"
 
 [[package]]
 name = "cortexkit-bus-nats"
@@ -608,7 +608,7 @@ dependencies = [
  "async-nats",
  "async-trait",
  "bytes",
- "cortexkit-bus-naming 0.5.5",
+ "cortexkit-bus-naming 0.5.18",
  "cortexkit-bus-trait",
  "futures-util",
  "tokio",
@@ -732,7 +732,7 @@ version = "0.15.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73b8861115f854ed4c6f6dafc9e031a21db0d4f501a51f8c6508536d4dc59bd9"
 dependencies = [
- "cortexkit-bus-naming 0.5.5",
+ "cortexkit-bus-naming 0.5.18",
  "cortexkit-role-tool-display",
  "serde",
  "serde_jcs",
@@ -2456,7 +2456,7 @@ dependencies = [
  "chrono",
  "cortexkit-bus-client",
  "cortexkit-bus-inmemory",
- "cortexkit-bus-naming 0.5.5",
+ "cortexkit-bus-naming 0.5.18",
  "cortexkit-bus-nats",
  "cortexkit-bus-testkit",
  "cortexkit-bus-trait",

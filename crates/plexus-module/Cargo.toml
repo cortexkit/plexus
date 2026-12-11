@@ -55,7 +55,7 @@ subc-client-rs = { workspace = true }
 subc-os = { workspace = true }
 zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.1"
-cortexkit-bus-naming = "=0.5.5"
+cortexkit-bus-naming = "=0.5.18"
 cortexkit-bus-nats = "=0.5.9"
 cortexkit-bus-client = "=0.5.4"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the

@@ -7,10 +7,10 @@ use plexus_core::storage::target_rules::{
 };
 use plexus_core::targets::TargetScope;
 
-const MAIL: &str = "test-mail";
-const SEND: &str = "send";
-const DRAFT: &str = "draft";
-const DESTINATION: &str = "abc@aab.com";
+pub(crate) const MAIL: &str = "test-mail";
+pub(crate) const SEND: &str = "send";
+pub(crate) const DRAFT: &str = "draft";
+pub(crate) const DESTINATION: &str = "abc@aab.com";
 
 #[path = "permissions_rule_samples.rs"]
 mod samples;
@@ -28,7 +28,7 @@ fn paired_holder() -> RuleHolder {
     }
 }
 
-fn seed_mail(store: &PlexusStore, owner: &str) {
+pub(crate) fn seed_mail(store: &PlexusStore, owner: &str) {
     let manifest = plexus_core::ingest_value(json!({
         "schema_version":1, "key":"test_mail", "name":"Test Mail", "description":"Test connector",
         "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
@@ -65,7 +65,7 @@ fn email(scope: TargetScope, value: &str) -> RuleTarget {
     }
 }
 
-fn add(
+pub(crate) fn add(
     store: &PlexusStore,
     owner: &str,
     holder: RuleHolder,
@@ -97,7 +97,7 @@ fn add(
     }
 }
 
-fn exact_allow(store: &PlexusStore, owner: &str) -> String {
+pub(crate) fn exact_allow(store: &PlexusStore, owner: &str) -> String {
     add(
         store,
         owner,

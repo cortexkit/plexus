@@ -121,6 +121,10 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
         response["error"]["detail"] = json!(refusal.detail());
     } else if let plexus_core::Denial::PluginAgentGrantAbsent(refusal) = denial {
         response["error"]["detail"] = json!(refusal.detail());
+        if refusal.waiting_for_drain() {
+            response["error"]["retryable"] = json!(true);
+            response["error"]["transmission"] = json!("not_sent");
+        }
         response["error"]["message"] = json!(
             "governance denied the connector operation. Ask for access on this Alfonso's page."
         );

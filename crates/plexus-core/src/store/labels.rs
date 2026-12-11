@@ -472,7 +472,7 @@ impl PlexusStore {
             .with_conn_fenced(|conn| self.revoke_label_grant_on_conn(conn, owner, id, audit))
     }
 
-    pub(super) fn revoke_label_grant_on_conn(
+    pub(crate) fn revoke_label_grant_on_conn(
         &self,
         conn: &Connection,
         owner: &str,
@@ -520,7 +520,15 @@ impl PlexusStore {
         live_at: Option<i64>,
     ) -> Result<Vec<LabelGrant>, StoreError> {
         self.inner
-            .with_read(|conn| read_grants(conn, owner, live_at, true))
+            .with_read(|conn| Self::label_grants_on(conn, owner, live_at))
+    }
+
+    pub(crate) fn label_grants_on(
+        conn: &Connection,
+        owner: Option<&str>,
+        live_at: Option<i64>,
+    ) -> rusqlite::Result<Vec<LabelGrant>> {
+        read_grants(conn, owner, live_at, true)
     }
 
     pub fn list_label_grants_for_connection(

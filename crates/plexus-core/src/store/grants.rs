@@ -703,7 +703,16 @@ impl PlexusStore {
         grant_id: &str,
     ) -> Result<Option<GrantSummary>, StoreError> {
         self.inner
-            .with_read(|conn| grant_summary_on_conn(conn, principal, grant_id, now_ms()))
+            .with_read(|conn| Self::grant_by_id_on(conn, principal, grant_id, now_ms()))
+    }
+
+    pub(crate) fn grant_by_id_on(
+        conn: &Connection,
+        principal: &str,
+        grant_id: &str,
+        now: i64,
+    ) -> rusqlite::Result<Option<GrantSummary>> {
+        grant_summary_on_conn(conn, principal, grant_id, now)
     }
 
     /// Read one policy without loading the owner's unrelated policy history.
@@ -873,7 +882,7 @@ impl PlexusStore {
         })
     }
 
-    pub(super) fn revoke_grant_on_conn(
+    pub(crate) fn revoke_grant_on_conn(
         &self,
         conn: &Connection,
         principal: &str,

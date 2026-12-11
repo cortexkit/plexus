@@ -290,6 +290,16 @@ where
         marked_transmit: bool,
     ) -> Option<DispatchOutcome> {
         let Some(Denial::ConnectorHomeNotHeld { state }) = self.connector_home_denial() else {
+            // A reservation can outlive a claim handover while preparing its
+            // credential. Do not send on a new session that has not drained.
+            if reservation.relies_on_gated_grant && !self.standing_allows_ready() {
+                if marked_transmit {
+                    self.abandon_marked_transmit(reservation);
+                }
+                return Some(
+                    self.deny_before_transmit(reservation, "aborted_stale_authorization".into()),
+                );
+            }
             return self.check_dispatch_plugin_recovery(reservation, marked_transmit);
         };
         if marked_transmit {

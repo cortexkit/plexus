@@ -121,9 +121,15 @@ impl PlexusStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn github_bot_defaults(&self) -> Result<Vec<GithubBotDefault>, StoreError> {
-        self.inner.with_read(|conn| {
-            let mut query = conn.prepare(
+        self.inner.with_read(Self::github_bot_defaults_on)
+    }
+
+    pub(crate) fn github_bot_defaults_on(
+        conn: &Connection,
+    ) -> rusqlite::Result<Vec<GithubBotDefault>> {
+        let mut query = conn.prepare(
                 "SELECT g.grant_id, g.principal, g.connection_id, h.credential_reference, g.created_at_ms
                  FROM grants g JOIN github_app_handle h
                    ON h.connection_principal=g.principal AND h.connection_id=g.connection_id
@@ -133,12 +139,16 @@ impl PlexusStore {
                    AND g.grant_id = ?3 || substr(g.connection_id, length('github-handle-')+1)
                  ORDER BY g.connection_id",
             )?;
-            let rows = query.query_map((OWNER, BASAL, HANDLE_GRANT_PREFIX), |row| Ok(GithubBotDefault {
-                grant_id: row.get(0)?, principal: row.get(1)?, connection_id: row.get(2)?,
-                credential_reference: row.get(3)?, created_at_ms: row.get(4)?,
-            }))?;
-            rows.collect()
-        })
+        let rows = query.query_map((OWNER, BASAL, HANDLE_GRANT_PREFIX), |row| {
+            Ok(GithubBotDefault {
+                grant_id: row.get(0)?,
+                principal: row.get(1)?,
+                connection_id: row.get(2)?,
+                credential_reference: row.get(3)?,
+                created_at_ms: row.get(4)?,
+            })
+        })?;
+        rows.collect()
     }
 
     fn seed_existing_github_bots(

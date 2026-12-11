@@ -224,17 +224,19 @@ impl PlexusStore {
             {
                 return Ok(Ok((row, None)));
             }
+            let row = row.filter(|_| input.include_standing_allow);
             let standing = row.as_ref().filter(|row| {
                 row.effect == crate::federated::matcher::Effect::Allow && !input.ask_first
             });
             if let Some(check) = input.target_rules {
-                let live = super::target_rules::match_target_rules_on_conn(
+                let live = super::target_rules::match_target_rules_for_call_on(
                     conn,
                     input.principal,
                     input.connection_id,
                     input.action,
                     &check.holder,
                     &check.targets,
+                    check.include_card_allows,
                 )?;
                 if live.first_deny().is_some() {
                     return Ok(Err(Denial::Policy(
@@ -410,6 +412,7 @@ impl PlexusStore {
 }
 
 pub(crate) struct FederatedReservationInput<'a> {
+    pub include_standing_allow: bool,
     pub principal: &'a str,
     pub connection_id: &'a str,
     pub action: &'a str,

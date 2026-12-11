@@ -198,6 +198,46 @@ fn scalar<T: rusqlite::types::FromSql>(c: &Connection, sql: &str) -> T {
 }
 
 #[test]
+fn imported_future_grant_is_revocable_on_the_destination_clock() {
+    use crate::permissions::{apply_durable_revoke, list, DurableRevokeOutcome};
+    let f = Fixture::new();
+    f.mutate_source("INSERT INTO app_manifests(principal,key,schema_version,content_hash,manifest_json,ingested_at_ms,status)
+      SELECT principal,'exa_rest',schema_version,content_hash,manifest_json,ingested_at_ms,status FROM app_manifests WHERE key='app';
+      INSERT INTO connections(principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+      VALUES ('direct','exa','exa_rest','active',1,1);
+      INSERT INTO grants(principal,grant_id,connection_id,grantee_principal,risk_ceiling,authority_kind,created_at_ms)
+      VALUES ('direct','future','exa','reserved:broca','read','invoke',4102444800000);");
+    let before_import = crate::storage::now_ms();
+    f.import();
+    let requested = crate::storage::now_ms();
+    let destination = f.destination();
+    assert_eq!(
+        scalar::<i64>(
+            &destination,
+            "SELECT created_at_ms FROM grants WHERE grant_id='g'"
+        ),
+        1
+    );
+    let source_time = scalar::<i64>(
+        &destination,
+        "SELECT created_at_ms FROM grants WHERE grant_id='future'",
+    );
+    assert!((before_import..=requested).contains(&source_time));
+    drop(destination);
+    let store = crate::PlexusStore::open(&descriptor(&f.to).unwrap()).unwrap();
+    let row = list(&store, None, requested)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.to_wire()["scope"] == "web_search")
+        .unwrap();
+    assert_eq!(
+        apply_durable_revoke(&store, row.id(), requested, requested, |_, _| {}).unwrap(),
+        DurableRevokeOutcome::Revoked
+    );
+    assert!(store.grant_by_id("direct", "future").unwrap().is_none());
+}
+
+#[test]
 fn import_carries_usage_payload_and_retry_state() {
     let fixture = Fixture::new();
     let source = open_sqlite(&descriptor(&fixture.from).unwrap()).unwrap();

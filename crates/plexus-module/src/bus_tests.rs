@@ -766,6 +766,7 @@ impl SessionFactory for FixtureSessions {
         self.opened.notify_one();
         Ok(BusSession {
             wakes: None,
+            revokes: None,
             client: None,
             account: AccountNames::derive("box_test").unwrap(),
             publisher: Box::new(FlipPublisher {
@@ -922,6 +923,7 @@ impl SessionFactory for CountingSessions {
     async fn open(&self) -> Result<BusSession, BusConnectError> {
         Ok(BusSession {
             wakes: None,
+            revokes: None,
             client: None,
             account: AccountNames::derive("box_test").unwrap(),
             publisher: Box::new(self.publisher.clone()),
@@ -1014,6 +1016,7 @@ impl SessionFactory for OutageSessions {
         }
         Ok(BusSession {
             wakes: None,
+            revokes: None,
             client: None,
             account: AccountNames::derive("box_test").unwrap(),
             publisher: Box::new(MockPublisher::default()),
@@ -1439,6 +1442,7 @@ async fn task_stop_cancels_real_ack_wait_and_leaves_marker_pending() {
                 }),
                 _transport: Some(transport),
                 wakes: None,
+                revokes: None,
             })
         }
     }

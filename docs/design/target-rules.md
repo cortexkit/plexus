@@ -97,6 +97,8 @@ changing a policy to `allow` requires the person's confirmation on the computer.
 own stable ID, holder, allow or deny effect, and a readable description of its
 action or destination scope. Card-created rows also identify the card. Use
 `permissions.revoke` with the row ID to remove the rule from active use.
+Cingulate also queues the revoke durably so it can reach Plexus while it is
+offline. See [Permissions revokes](permissions-v1.md#revoke).
 
 Rules live in `store.db`. Revoking an allow rule first appends a record to
 `rule-revocations.jsonl` beside the database. Plexus replays the journal at
