@@ -92,18 +92,22 @@ pub(crate) fn envelope(
             .map_err(EventKeyError::Canonicalization);
     }
     let event_kind = GithubEventKind::parse(event_name)?;
+    let at_creation = item["created_at"].is_string() && item["created_at"] == item["updated_at"];
+    let is_issue_or_pr = matches!(
+        event_kind,
+        GithubEventKind::Issue | GithubEventKind::PullRequest
+    );
     let action = match &context.source {
+        // GitHub can send a default status change before the opening webhook.
+        // Same-second deliveries share an event key and the first body wins, so
+        // label the new item as opened just as polling does.
+        EnvelopeSource::Webhook(_) if at_creation && is_issue_or_pr => json!("opened"),
         EnvelopeSource::Webhook(action) => json!(action),
         EnvelopeSource::Poll if matches!(event_kind, GithubEventKind::Release) => {
             json!("published")
         }
-        EnvelopeSource::Poll => json!(if item["created_at"].is_string()
-            && item["created_at"] == item["updated_at"]
-        {
-            "opened"
-        } else {
-            "updated"
-        }),
+        EnvelopeSource::Poll if at_creation => json!("opened"),
+        EnvelopeSource::Poll => json!("updated"),
     };
     let mut body = json!({"event_key":event_key,"kind":event_kind.as_str(),"repo":repo.to_ascii_lowercase(),
         "action":action,"actor_logins":null,"actor_unknown":null,
@@ -195,10 +199,7 @@ pub(crate) fn envelope(
             }
         }
     }
-    if matches!(
-        event_kind,
-        GithubEventKind::Issue | GithubEventKind::PullRequest
-    ) {
+    if is_issue_or_pr {
         body["state"] = item["state"]
             .as_str()
             .map(|state| json!(state.to_lowercase()))
@@ -1394,6 +1395,55 @@ mod tests {
         );
         assert_eq!(body["url"], "https://github.com/owner/repo/pull/3");
         assert!(!body.to_string().contains("private vendor text"));
+    }
+
+    #[test]
+    fn new_issue_status_changed_webhook_is_opened() {
+        assert_eq!(
+            webhook_item_action(
+                GITHUB_ISSUE_CHANGED,
+                "status_changed",
+                "2026-12-03T15:50:00Z"
+            ),
+            "opened"
+        );
+    }
+
+    #[test]
+    fn later_issue_status_changed_webhook_keeps_its_action() {
+        assert_eq!(
+            webhook_item_action(
+                GITHUB_ISSUE_CHANGED,
+                "status_changed",
+                "2026-12-03T15:50:01Z"
+            ),
+            "status_changed"
+        );
+    }
+
+    #[test]
+    fn new_pull_request_webhook_is_opened() {
+        assert_eq!(
+            webhook_item_action(GITHUB_PR_CHANGED, "synchronize", "2026-12-03T15:50:00Z"),
+            "opened"
+        );
+    }
+
+    fn webhook_item_action(event: &str, action: &str, updated_at: &str) -> Value {
+        let body = envelope(
+            KEY,
+            event,
+            "owner/repo",
+            &json!({"number":1,"created_at":"2026-12-03T15:50:00Z","updated_at":updated_at}),
+            &ActorAttribution::NotEnriched,
+            &EnvelopeContext {
+                source: EnvelopeSource::Webhook(Some(action.into())),
+                ..Default::default()
+            },
+            OBSERVED_AT_MS,
+        )
+        .unwrap();
+        serde_json::from_str::<Value>(&body).unwrap()["action"].clone()
     }
 
     #[test]

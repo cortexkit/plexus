@@ -1402,6 +1402,66 @@ mod tests {
     }
 
     #[test]
+    fn relay_queues_opened_envelope_when_status_changed_commits_first() {
+        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        store
+            .insert_connection("direct", "github", "github", "active", &json!({}))
+            .unwrap();
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                for action in ["list_issues", "list_pull_requests"] {
+                    conn.execute(
+                        "INSERT INTO trigger_subscriptions (subscription_id, principal, connection_id,
+                            action, cadence_s, cursor_kind, schema_hash, status, created_at_ms, fixed_args)
+                         VALUES (?1, 'direct', 'github', ?1, 300, 'ordered_timestamp', 'hash',
+                            'active', 0, '{\"owner\":\"org\",\"repo\":\"repo\"}')",
+                        [action],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .relay_hello("github", &hello("stream", 1, 1, 0))
+            .unwrap();
+
+        let mut event: Event = serde_json::from_value(json!({
+            "seq":1,"delivery_id":"issue-status","event":"issues","action":"status_changed",
+            "installation_id":42,"received_at":"2026-12-03T15:50:00.100Z",
+            "body":{"repository":{"id":101,"full_name":"org/repo"},"sender":{"login":"status-bot"},
+                "issue":{"number":7,"created_at":"2026-12-03T15:50:00Z","updated_at":"2026-12-03T15:50:00Z"}}
+        })).unwrap();
+        assert_eq!(
+            store
+                .commit_relay_event_with_outcome("github", "stream", &event)
+                .unwrap(),
+            CommitOutcome::Stored
+        );
+
+        event.seq = 2;
+        event.delivery_id = "issue-opened".into();
+        event.action = Some("opened".into());
+        event.received_at = "2026-12-03T15:50:00.200Z".into();
+        event.body["sender"]["login"] = json!("issue-author");
+        assert_eq!(
+            store
+                .commit_relay_event_with_outcome("github", "stream", &event)
+                .unwrap(),
+            CommitOutcome::Dropped(DropReason::AlreadyDelivered)
+        );
+
+        let pending = store.drain_event_outbox_version(10, 2).unwrap();
+        assert_eq!(pending.len(), 1);
+        let body: Value = serde_json::from_str(pending[0].envelope_v2.as_deref().unwrap()).unwrap();
+        assert_eq!(body["actor_logins"], json!(["status-bot"]));
+        assert_eq!(body["action"], "opened");
+    }
+
+    #[test]
     fn unwatched_relay_repositories_do_not_change_cached_identity() {
         let store = ci_relay_store();
         store

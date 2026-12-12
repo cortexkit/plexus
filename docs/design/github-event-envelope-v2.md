@@ -280,13 +280,19 @@ normalizer also accepts the release item shape if permissions change later.
 
 ## Action semantics by source
 
-Webhook actions preserve GitHub's action, including `opened`, `edited`, `closed`,
-`reopened`, `synchronize`, `created` for comments, and `completed`.
-Polling reports the coarser `opened` when non-null `created_at` equals
-`updated_at`, otherwise `updated`. Therefore action is coarser when polling saw
-the change first. Consumers must not use it as an exact reconstruction of every
-GitHub transition. Comment fields may also depend on which source saw the change
-first and which comments existing enrichment could identify.
+Issue and pull request envelopes report `opened` when the item's `created_at`
+is a string equal to `updated_at`, regardless of the webhook action. GitHub can
+send an issue's default status change before its opening webhook. Deliveries
+for the same item and update second share an event key, so both label the new
+item `opened` even when the status change commits first. This rule does not
+change event keys or previously stored bodies.
+
+Other webhooks preserve GitHub's action, such as `edited`, `closed`, `reopened`,
+`synchronize`, `created` for comments, or `completed`. Polling reports `opened`
+using the same timestamp comparison and `updated` otherwise, except that polled
+releases report `published`. Consumers must not use `action` as an exact record
+of every GitHub transition. Comment fields may also depend on which source saw
+the change first and which comments existing enrichment could identify.
 
 ## Versioning, visibility, and retention
 
