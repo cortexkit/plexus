@@ -34,6 +34,13 @@ if git check-ignore -q --no-index .cortexkit/WORKER.md; then
   echo "BLIND: .cortexkit/WORKER.md is ignored; the shared worker guide must be trackable" >&2
   exit 2
 fi
+# Skills are tracked at .agents/skills/<id>/. --no-index matters here too:
+# without it git reports an already tracked path as not ignored, so a tracked
+# skill would hide a rule that keeps new skills out of git.
+if git check-ignore -q --no-index .agents/skills/control/SKILL.md; then
+  echo "BLIND: .agents/skills/ is ignored; skills must be trackable there" >&2
+  exit 2
+fi
 
 if ! tracked="$(git ls-files -- .cortexkit)"; then
   echo "BLIND: git ls-files failed, so the tracked files under .cortexkit/ are unknown" >&2

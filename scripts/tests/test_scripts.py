@@ -532,3 +532,14 @@ class CortexkitLayoutTests(Scratch):
         result = self.check()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("WORKER.md", result.stderr)
+
+    def test_an_ignored_skills_folder_is_blind_even_with_a_skill_tracked_at_the_probe(self):
+        # Without --no-index git reports a tracked path as not ignored, so a
+        # skill already tracked at the probed path would hide the rule.
+        self.write(".gitignore", LAYOUT_BLOCK)
+        self.write(".agents/skills/control/SKILL.md")
+        self.git("add", ".gitignore", ".agents")
+        self.write(".gitignore", LAYOUT_BLOCK + "/.agents\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(".agents/skills/", result.stderr)
