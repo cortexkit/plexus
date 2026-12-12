@@ -23,7 +23,6 @@ dist/
 # added deliberately. scripts/check-cortexkit-layout.sh enforces this.
 /.cortexkit/*
 !/.cortexkit/release-notes/
-!/.cortexkit/skills/
 !/.cortexkit/rules/
 !/.cortexkit/WORKER.md
 

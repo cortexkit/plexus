@@ -419,7 +419,6 @@ LAYOUT_BLOCK = (
     '# CortexKit layout: see WORKSPACE.md "Where files go"\n'
     "/.cortexkit/*\n"
     "!/.cortexkit/release-notes/\n"
-    "!/.cortexkit/skills/\n"
     "!/.cortexkit/rules/\n"
     "!/.cortexkit/WORKER.md\n"
 )
@@ -482,6 +481,19 @@ class CortexkitLayoutTests(Scratch):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(".cortexkit/notes/ledger.md", result.stderr)
+
+    def test_a_skill_tracked_at_the_old_place_is_named(self):
+        # Skills moved to .agents/skills/<id>/; a skill left under .cortexkit/
+        # must fail the check rather than ride along as an allowed folder.
+        self.write(".gitignore", LAYOUT_BLOCK)
+        self.write(".agents/skills/example/SKILL.md")
+        self.write(".cortexkit/skills/example/SKILL.md")
+        self.git("add", ".gitignore", ".agents")
+        self.git("add", "-f", ".cortexkit/skills/example/SKILL.md")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(".cortexkit/skills/example/SKILL.md", result.stderr)
+        self.assertNotIn(".agents/skills", result.stderr)
 
     def test_a_top_level_settings_file_may_be_tracked_but_not_a_nested_one(self):
         self.write(".gitignore", LAYOUT_BLOCK)

@@ -2,9 +2,10 @@
 # Nothing under .cortexkit/ may be tracked except the allowed folders and files.
 #
 # The fleet layout keeps internal material (design notes, investigations, tool state)
-# under .cortexkit/, ignored by git. Only release-notes/, skills/, rules/, WORKER.md and
+# under .cortexkit/, ignored by git. Only release-notes/, rules/, WORKER.md and
 # top-level project settings files (.cortexkit/<module>.jsonc, which the daemon reads)
-# may be tracked there.
+# may be tracked there. Skills live in .agents/skills/<id>/, the Agent Skills
+# standard location, never under .cortexkit/.
 #
 # The check lists every tracked path under .cortexkit/ and refuses any path outside that
 # list. Listing only tracked files that are also ignored (`git ls-files -ci`) is not
@@ -39,7 +40,7 @@ if ! tracked="$(git ls-files -- .cortexkit)"; then
   exit 2
 fi
 
-allowed='^\.cortexkit/(release-notes/|skills/|rules/|WORKER\.md$|[a-z0-9-]+\.jsonc$)'
+allowed='^\.cortexkit/(release-notes/|rules/|WORKER\.md$|[a-z0-9-]+\.jsonc$)'
 disallowed="$(printf '%s\n' "$tracked" | grep -vE "$allowed" | grep -v '^$' || true)"
 
 if [ -n "$disallowed" ]; then
