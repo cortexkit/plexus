@@ -32,6 +32,83 @@ fn save_awaiting(f: &Fixture, mut record: BindingRecord) {
 }
 
 #[test]
+fn identity_mismatch_retries_once_at_the_next_discovery_interval() {
+    let mut f = Fixture::new();
+    f.repositories(&[REPO, "octo-owner/second"]);
+    f.vault.refuse_agent(&handle(), "refusal.identity_mismatch");
+    let next_discovery = NOW + 900_000;
+
+    f.discover();
+    assert_eq!(f.vault.proposals(), 1);
+    for pass in 1..180 {
+        f.pass().follow_ready(NOW + pass * 5_000).unwrap();
+    }
+    f.pass().discover(next_discovery - 1).unwrap();
+    assert_eq!(f.vault.proposals(), 1, "even an early discovery must wait");
+
+    f.pass().discover(next_discovery).unwrap();
+    assert_eq!(
+        f.vault.proposals(),
+        2,
+        "retry once, not once per repository"
+    );
+    f.pass().discover(next_discovery + 5_000).unwrap();
+    assert_eq!(f.vault.proposals(), 2);
+}
+
+#[test]
+fn identity_mismatch_retry_logs_no_second_error() {
+    let mut f = Fixture::new();
+    f.vault.refuse_agent(&handle(), "refusal.identity_mismatch");
+
+    let logs = capture_logs(|| {
+        f.discover();
+        f.pass().discover(NOW + 900_000).unwrap();
+        f.pass().discover(NOW + 1_800_000).unwrap();
+    });
+    assert_eq!(f.vault.proposals(), 3);
+    let message = format!("manifest binding stopped for {SLUG}: identity_mismatch");
+    let stops: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains(&message))
+        .collect();
+    assert_eq!(stops.len(), 1, "{logs}");
+    assert!(stops[0].contains("ERROR"), "{logs}");
+}
+
+#[test]
+fn identity_mismatch_recovery_files_the_card_and_logs_the_clear() {
+    let mut f = Fixture::new();
+    *f.vault.reply.lock().unwrap() = sample("refusal.identity_mismatch");
+
+    let logs = capture_logs(|| {
+        f.discover();
+        *f.vault.reply.lock().unwrap() = sample("propose.reply");
+        f.pass().discover(NOW + 900_000).unwrap();
+        assert_eq!(f.cards.filed.get(), 1);
+        assert!(f.record().card_id.is_some());
+
+        *f.vault.reply.lock().unwrap() = sample("refusal.identity_mismatch");
+        f.pass().discover(NOW + 905_000).unwrap();
+    });
+    let stopped = format!("manifest binding stopped for {SLUG}: identity_mismatch");
+    let cleared = format!("manifest binding stop cleared for {SLUG}");
+    let levels: Vec<_> = logs
+        .lines()
+        .filter_map(|line| {
+            if line.contains(&stopped) && line.contains("ERROR") {
+                Some("ERROR")
+            } else if line.contains(&cleared) && line.contains("INFO") {
+                Some("INFO")
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(levels, ["ERROR", "INFO", "ERROR"], "{logs}");
+}
+
+#[test]
 fn regression_approval_read_once_even_after_worker_restart() {
     let mut f = Fixture::new();
     save_awaiting(&f, f.seed_waiting(&handle(), REPO, 0));

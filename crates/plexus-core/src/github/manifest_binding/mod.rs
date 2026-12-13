@@ -75,7 +75,9 @@ pub struct Progress {
     disabled_logged_at: Option<i64>,
     logged: BTreeSet<String>,
     card_retries: BTreeMap<(CardOp, String), CardRetry>,
-    stopped_agents: BTreeSet<String>,
+    // Keep the last proposal time for each identity mismatch streak. Wakes
+    // can trigger discovery before the regular timer, but cannot rush a retry.
+    stopped_agents: BTreeMap<String, i64>,
     stopped: bool,
 }
 
@@ -191,9 +193,12 @@ impl ApprovalPass<'_> {
                 }
             }
             Remedy::StopAgent => {
-                if let Some(record) = record
-                    .filter(|record| self.progress.stopped_agents.insert(record.agent_id.clone()))
-                {
+                if let Some(record) = record.filter(|record| {
+                    self.progress
+                        .stopped_agents
+                        .insert(record.agent_id.clone(), now)
+                        .is_none()
+                }) {
                     crate::diag!(error governance: "manifest binding stopped for {}: {}",
                         record.app_handle_id, failure.code());
                 }
@@ -204,6 +209,17 @@ impl ApprovalPass<'_> {
             }
         }
         Ok(())
+    }
+
+    fn clear_agent_stop(&mut self, record: &BindingRecord) {
+        if self
+            .progress
+            .stopped_agents
+            .remove(&record.agent_id)
+            .is_some()
+        {
+            crate::diag!(info governance: "manifest binding stop cleared for {}", record.app_handle_id);
+        }
     }
 
     fn call<T: serde::de::DeserializeOwned>(
@@ -496,7 +512,14 @@ impl ApprovalPass<'_> {
                 if self.card_settlement(&mut record, now)? || record.card_approved {
                     continue;
                 }
-                if self.progress.stopped_agents.contains(&record.agent_id) {
+                if self
+                    .progress
+                    .stopped_agents
+                    .get(&record.agent_id)
+                    .is_some_and(|last| {
+                        now.saturating_sub(*last) < DISCOVERY_INTERVAL.as_millis() as i64
+                    })
+                {
                     continue;
                 }
                 // Proposals share a base manifest version, so approving one
@@ -515,7 +538,7 @@ impl ApprovalPass<'_> {
                                 "card_conflict" => true,
                                 "pending" => {
                                     r.card_id.is_some()
-                                        || !self.progress.stopped_agents.contains(&r.agent_id)
+                                        || !self.progress.stopped_agents.contains_key(&r.agent_id)
                                 }
                                 _ => false,
                             }
@@ -549,6 +572,9 @@ impl ApprovalPass<'_> {
                     "app_slug": slug,
                     "repo": record.repository,
                 });
+                if let Some(last) = self.progress.stopped_agents.get_mut(&record.agent_id) {
+                    *last = now;
+                }
                 match self.call::<Proposal>("manifest.propose_binding", params) {
                     Ok(proposal) => {
                         let statement_matches = proposal
@@ -558,6 +584,7 @@ impl ApprovalPass<'_> {
                             self.failure(Failure::InvalidReply, None, now)?;
                             break;
                         }
+                        self.clear_agent_stop(&record);
                         if record.proposal_id.as_deref() != Some(&proposal.proposal_id) {
                             if record.card_id.is_some() && !self.withdraw_card(&mut record, now)? {
                                 continue;
@@ -628,6 +655,7 @@ impl ApprovalPass<'_> {
                     Err(Failure::Domain(ref refusal))
                         if refusal.code == "already_bound" && refusal.remedy() == Remedy::Retry =>
                     {
+                        self.clear_agent_stop(&record);
                         // A card cannot attest to a different vault commitment.
                         if record.card_id.is_some()
                             && (record.manifest_version != refusal.version
