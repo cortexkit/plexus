@@ -1,0 +1,129 @@
+//! Ask Prefrontal to recompose when a server-listed plugin's offer changes.
+
+use super::*;
+use crate::{blocking_section, plugin_access, ModuleState};
+use plexus_core::storage::catalog_plugins::{PluginAccessState, PluginPairChange};
+use std::{future::Future, time::Duration};
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+pub(crate) struct OfferWatch {
+    observed: BTreeMap<String, String>,
+    pending: BTreeSet<(String, String)>,
+}
+
+impl OfferWatch {
+    fn observe(&mut self, state: &ModuleState) -> Result<(), &'static str> {
+        let snapshot = state
+            .runtime
+            .plugin_tools
+            .current_for_offer_watch(state.store());
+        if snapshot.unavailable {
+            return Err("plugin_tool_snapshot_unavailable");
+        }
+        let offers = &snapshot.server_offers;
+        if self.observed == *offers && self.pending.is_empty() {
+            return Ok(());
+        }
+        // The store's commit signal can arrive before an install clears its
+        // grant recovery fence. Do not lose that install's pending notices.
+        let recovering = || {
+            snapshot
+                .connections
+                .iter()
+                .any(|id| state.store().catalog_plugin_awaiting_recovery(id))
+        };
+        if recovering() {
+            return Err("plugin_access_recovery_pending");
+        }
+        let live = state
+            .store()
+            .granted_catalog_plugin_pairs()
+            .map_err(|_| "plugin_access_store_unavailable")?;
+        if recovering() {
+            return Err("plugin_access_recovery_pending");
+        }
+        self.pending.retain(|pair| live.contains(pair));
+        self.pending.extend(
+            live.into_iter()
+                .filter(|(package, _)| self.observed.get(package) != offers.get(package)),
+        );
+        self.observed.clone_from(offers);
+        Ok(())
+    }
+
+    pub(crate) async fn refresh<F>(
+        &mut self,
+        state: &ModuleState,
+        mut publish: impl FnMut(PluginPairChange) -> F,
+    ) -> Result<(), &'static str>
+    where
+        F: Future<Output = Result<(), &'static str>>,
+    {
+        blocking_section(|| self.observe(state))?;
+        let mut failure = None;
+        for (package, agent_id) in self.pending.clone() {
+            let change = PluginPairChange {
+                package: package.clone(),
+                agent_id: agent_id.clone(),
+                state: PluginAccessState::Granted,
+            };
+            match publish(change).await {
+                Ok(()) => {
+                    self.pending.remove(&(package, agent_id));
+                }
+                Err(code) => failure = Some(code),
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+}
+
+pub(crate) fn spawn(
+    state: Arc<ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    let mut store_changes = state.store().subscribe_connections_overview();
+    tokio::spawn(async move {
+        let mut watch = OfferWatch::default();
+        let mut last_error = None;
+        loop {
+            let structure = store_changes.borrow_and_update().structure;
+            let refresh = watch.refresh(&state, |change| {
+                let bus = Arc::clone(&state.runtime.route_facts);
+                async move {
+                    let body = plugin_access::event_body(&change).to_string().into_bytes();
+                    bus.publish_plugin_access(&change.agent_id, &change.package, body)
+                        .await
+                }
+            });
+            let result = tokio::select! {
+                _ = stop.recv() => return,
+                result = refresh => result,
+            };
+            let error = result.err();
+            if error != last_error {
+                if let Some(code) = error {
+                    plexus_core::diag!(warn bus: "plugin offer notice not published: {code}");
+                }
+                last_error = error;
+            }
+            // Startup may observe live grants before the bus session is ready.
+            // Retry failed sends without repeating notices the bus accepted.
+            let changed = async {
+                while store_changes.changed().await.is_ok() {
+                    if store_changes.borrow_and_update().structure != structure {
+                        return true;
+                    }
+                }
+                false
+            };
+            tokio::select! {
+                _ = stop.recv() => return,
+                still_open = changed => if !still_open { return; },
+                () = state.runtime.plugin_tools.status_changed.notified() => {},
+                () = tokio::time::sleep(Duration::from_secs(5)), if error.is_some() => {},
+            }
+        }
+    })
+}

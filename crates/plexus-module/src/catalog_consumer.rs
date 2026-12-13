@@ -190,7 +190,8 @@ async fn check_packages(
         }) {
             Ok(Some(connector)) => {
                 let manifest = &connector.manifest.manifest;
-                if manifest.resource_filters.write_enabling.is_empty()
+                if manifest.tools.is_none()
+                    && manifest.resource_filters.write_enabling.is_empty()
                     && manifest
                         .actions_baseline
                         .iter()
@@ -312,9 +313,8 @@ async fn review_package(
         )
     })?;
     let ingested = review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)?;
-    let (reads, writes) = action_counts(&ingested.manifest);
     // Review and activation share the card's sign-in and transport checks.
-    let card = render_card(&ingested.manifest, reads, writes)?;
+    let card = render_card(&ingested.manifest)?;
     let tool_names = claims::tool_names(&package.name, &ingested.manifest)?;
     Ok(Some(ReviewedConnector {
         manifest: ingested,
@@ -377,12 +377,20 @@ fn review_connector(
             "package and connector sign-in differ",
         ));
     }
-    let (reads, writes) = action_counts(manifest);
-    if connector.reads != reads as u64 || connector.writes != writes as u64 {
+    if matches!(connector.actions, body::Actions::FromServer) != manifest.tools.is_some() {
         return Err(Refusal::new(
-            "connector_action_counts_mismatch",
-            format!("manifest declares {reads} reads and {writes} changes"),
+            "connector_tools_mismatch",
+            "package and connector disagree on where tools are listed",
         ));
+    }
+    if let body::Actions::Listed { reads, writes } = connector.actions {
+        let (actual_reads, actual_writes) = action_counts(manifest);
+        if reads != actual_reads as u64 || writes != actual_writes as u64 {
+            return Err(Refusal::new(
+                "connector_action_counts_mismatch",
+                format!("manifest declares {actual_reads} reads and {actual_writes} changes"),
+            ));
+        }
     }
     Ok(ingested)
 }
@@ -396,7 +404,7 @@ fn action_counts(manifest: &AppManifest) -> (usize, usize) {
     (reads, manifest.actions_baseline.len() - reads)
 }
 
-fn render_card(manifest: &AppManifest, reads: usize, writes: usize) -> Result<String, Refusal> {
+fn render_card(manifest: &AppManifest) -> Result<String, Refusal> {
     let kind = match manifest.transport.kind {
         TransportKind::McpRemote => "mcp_remote",
         TransportKind::RestApi => "rest_api",
@@ -433,6 +441,10 @@ fn render_card(manifest: &AppManifest, reads: usize, writes: usize) -> Result<St
         "{}\nCalls: {kind} · {host}\nSign-in: {auth}\n",
         card_label(&manifest.name)
     );
+    if manifest.tools.is_some() {
+        card.push_str("Its tools are listed after you connect. Each one asks you first unless the service marks it read-only.");
+        return Ok(card);
+    }
     let (read_actions, change_actions): (Vec<_>, Vec<_>) = manifest
         .actions_baseline
         .iter()
@@ -449,6 +461,7 @@ fn render_card(manifest: &AppManifest, reads: usize, writes: usize) -> Result<St
         )
         .expect("write to String");
     }
+    let (reads, writes) = action_counts(manifest);
     write!(card, "Reads {reads} · Changes {writes}").expect("write to String");
     Ok(card)
 }

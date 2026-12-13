@@ -221,6 +221,134 @@ fn assert_calls(state: &Arc<ModuleState>, transport: &MockTransport, revoked: bo
     }
 }
 
+pub(super) fn observe(state: &ModuleState, signed: &Signed, tools: &[&str]) -> String {
+    observe_with(state, signed, tools, |_| json!({"type":"object"}))
+}
+
+fn observe_with(
+    state: &ModuleState,
+    signed: &Signed,
+    tools: &[&str],
+    schema: impl Fn(&str) -> Value,
+) -> String {
+    use plexus_core::mcp_remote::{DiscoveredAction, McpConnection};
+
+    let package = signed.pin["name"].as_str().unwrap();
+    let install = state
+        .store()
+        .catalog_plugin_installs()
+        .unwrap()
+        .into_iter()
+        .find(|install| install.package == package)
+        .unwrap();
+    let manifest = state.store().cached_manifest(&install.key).unwrap();
+    let discovered: Vec<_> = tools
+        .iter()
+        .map(|name| DiscoveredAction {
+            name: (*name).into(),
+            title: None,
+            description: None,
+            input_schema: schema(name),
+            annotations: None,
+        })
+        .collect();
+    state
+        .runtime
+        .reconciler
+        .reconcile(
+            OWNER,
+            &McpConnection::from_manifest(&install.connection_id, &manifest),
+            &manifest,
+            &discovered,
+        )
+        .unwrap();
+    install.connection_id
+}
+
+#[tokio::test]
+async fn server_listed_name_collision_keeps_legacy_owner_in_both_install_orders() {
+    for (legacy_scope, server_scope) in [("a", "z"), ("z", "a")] {
+        let legacy = connector(&format!("@{legacy_scope}/plugin-lookup"), "1.0.0");
+        let server = Signed::server_listed(
+            &format!("@{server_scope}/plugin-lookup"),
+            "https://example.test/mcp",
+        );
+        let (_, state, _) = installed(&[&legacy, &server]).await;
+        let server_id = observe_with(
+            &state,
+            &server,
+            &["find", "valid-name", "invalid name", "invalid_schema"],
+            |name| {
+                if name == "invalid_schema" {
+                    json!({"oneOf":[{"type":"object"},{"type":"string"}]})
+                } else {
+                    json!({"type":"object"})
+                }
+            },
+        );
+        let snapshot = state.runtime.plugin_tools.current_for_store(state.store());
+        assert_eq!(
+            snapshot.tool("lookup_find").unwrap().connection,
+            format!("plugin-{legacy_scope}__lookup")
+        );
+        assert_eq!(
+            snapshot.tool("lookup_valid-name").unwrap().connection,
+            server_id
+        );
+        assert!(snapshot.tool("lookup_invalid name").is_none());
+        assert!(snapshot.tool("lookup_invalid_schema").is_none());
+
+        state
+            .store()
+            .apply_catalog_plugins(
+                "remove-legacy",
+                &[],
+                &BTreeSet::from([server.pin["name"].as_str().unwrap()]),
+            )
+            .unwrap();
+        state.runtime.plugin_tools.replace(state.store());
+        let snapshot = state.runtime.plugin_tools.current();
+        assert!(snapshot.retired("lookup_find"));
+        assert!(snapshot.tool("lookup_find").is_none());
+        assert_eq!(
+            snapshot.tool("lookup_valid-name").unwrap().connection,
+            server_id
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_server_listed_connections_lose_only_the_colliding_name() {
+    for (a_tools, z_tools) in [
+        (["bar_baz", "first"], ["baz", "second"]),
+        (["bar_baz", "second"], ["baz", "first"]),
+    ] {
+        let a = Signed::server_listed("@a/plugin-foo", "https://example.test/mcp");
+        let z = Signed::server_listed("@z/plugin-foo-bar", "https://example.test/mcp");
+        let legacy = connector(PACKAGE, "1.0.0");
+        let (_, state, _) = installed(&[&a, &z, &legacy]).await;
+        let a_id = observe(&state, &a, &a_tools);
+        let z_id = observe(&state, &z, &z_tools);
+        let snapshot = state.runtime.plugin_tools.current_for_store(state.store());
+        assert!(snapshot.tool("foo_bar_baz").is_none());
+        assert_eq!(
+            snapshot
+                .tool(&format!("foo_{}", a_tools[1]))
+                .unwrap()
+                .connection,
+            a_id
+        );
+        assert_eq!(
+            snapshot
+                .tool(&format!("foo_bar_{}", z_tools[1]))
+                .unwrap()
+                .connection,
+            z_id
+        );
+        assert!(has_tool(&catalog(&state)));
+    }
+}
+
 #[tokio::test]
 async fn revoked_hides_tools_and_refuses_raw_and_named_calls_without_sending() {
     let pin = connector(PACKAGE, "1.0.0");

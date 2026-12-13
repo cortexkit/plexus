@@ -138,11 +138,15 @@ pub fn preserves_plugin_authority(
         && prior.auth == next.auth
         && prior_key_provider == next_key_provider
         && prior.defaults == next.defaults
+        && prior.tools == next.tools
         && next
             .actions_baseline
             .iter()
             .filter(|action| !action.facade_only)
             .all(|action| prior.actions_baseline.contains(action))
+        // Removing an override can turn a reviewed write into a server-labelled read.
+        && (next.tools.is_none()
+            || prior.actions_baseline.iter().all(|action| next.actions_baseline.contains(action)))
 }
 
 impl PlexusStore {
@@ -488,7 +492,7 @@ fn retired_names_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<String,
 }
 
 fn owned_tool_names(install: &Install, manifest: &AppManifest) -> BTreeSet<String> {
-    if install.capability_tag.is_none() {
+    if install.capability_tag.is_none() || manifest.tools.is_some() {
         return BTreeSet::new();
     }
     let unscoped = install

@@ -1,10 +1,12 @@
 //! Read-only tool-provider role metadata, derived from the advertised facade.
 
+pub(crate) mod offer_watch;
+
 use cortexkit_role_tool_provider::{
     catalog::{
-        check_direct_param, check_modes, schema_digest, select_direct, select_tools,
-        serves_call_mode, CapabilityGuide, CatalogAnswer, CatalogRequest, CatalogTool,
-        GuideSection,
+        check_direct_param, check_flat_schema, check_modes, schema_digest, select_direct,
+        select_tools, serves_call_mode, CapabilityGuide, CatalogAnswer, CatalogRequest,
+        CatalogTool, GuideSection,
     },
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
@@ -201,7 +203,10 @@ fn generation(tools: &[CatalogTool]) -> String {
 
 pub(crate) type RevokedPlugins = BTreeSet<(String, String)>;
 
-pub(super) struct PluginTools(RwLock<PluginToolState>);
+pub(super) struct PluginTools {
+    state: RwLock<PluginToolState>,
+    status_changed: tokio::sync::Notify,
+}
 
 struct PluginToolState {
     revoked: RevokedPlugins,
@@ -211,37 +216,55 @@ struct PluginToolState {
 impl PluginTools {
     pub(super) fn new(store: &PlexusStore) -> Self {
         let revoked = RevokedPlugins::new();
-        let snapshot = Arc::new(PluginSnapshot::load_or_disable(store, &revoked));
-        Self(RwLock::new(PluginToolState { revoked, snapshot }))
+        let snapshot = PluginSnapshot::load_or_disable(store, &revoked);
+        snapshot.log_new_issues(&BTreeSet::new());
+        Self {
+            state: RwLock::new(PluginToolState {
+                revoked,
+                snapshot: Arc::new(snapshot),
+            }),
+            status_changed: tokio::sync::Notify::new(),
+        }
     }
 
     pub(super) fn replace(&self, store: &PlexusStore) {
-        let mut state = self.0.write().expect("plugin snapshot lock");
-        state.snapshot = Arc::new(PluginSnapshot::load_or_disable(store, &state.revoked));
+        let mut state = self.state.write().expect("plugin snapshot lock");
+        let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);
+        state.replace(snapshot);
     }
 
     pub(super) fn set_revoked(&self, store: &PlexusStore, revoked: &RevokedPlugins) {
-        let mut state = self.0.write().expect("plugin snapshot lock");
-        state.snapshot = Arc::new(PluginSnapshot::load_or_disable(store, revoked));
+        let mut state = self.state.write().expect("plugin snapshot lock");
+        state.replace(PluginSnapshot::load_or_disable(store, revoked));
+        let changed = state.revoked != *revoked;
         state.revoked.clone_from(revoked);
+        if changed {
+            self.status_changed.notify_one();
+        }
     }
 
     pub(super) fn current(&self) -> Arc<PluginSnapshot> {
-        Arc::clone(&self.0.read().expect("plugin snapshot lock").snapshot)
+        Arc::clone(&self.state.read().expect("plugin snapshot lock").snapshot)
     }
 
     pub(super) fn current_for_store(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
         let current = self.current();
         let structure = store.subscribe_connections_overview().borrow().structure;
-        if current
-            .server_listed_at
-            .is_some_and(|seen| seen != structure)
-        {
-            self.replace(store);
-            self.current()
+        if !current.server_offers.is_empty() && current.structure != structure {
+            self.current_for_offer_watch(store)
         } else {
             current
         }
+    }
+
+    fn current_for_offer_watch(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
+        let mut state = self.state.write().expect("plugin snapshot lock");
+        let structure = store.subscribe_connections_overview().borrow().structure;
+        if state.snapshot.structure != structure || state.snapshot.unavailable {
+            let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);
+            state.replace(snapshot);
+        }
+        Arc::clone(&state.snapshot)
     }
 
     pub(super) fn connection_is_revoked(
@@ -249,7 +272,7 @@ impl PluginTools {
         store: &PlexusStore,
         connection: &str,
     ) -> Result<bool, cortexkit_store::StoreError> {
-        let state = self.0.read().expect("plugin snapshot lock");
+        let state = self.state.read().expect("plugin snapshot lock");
         if !state.snapshot.unavailable || state.revoked.is_empty() {
             return Ok(state.snapshot.revoked_connection(connection));
         }
@@ -262,17 +285,26 @@ impl PluginTools {
     }
 }
 
+impl PluginToolState {
+    fn replace(&mut self, snapshot: PluginSnapshot) {
+        snapshot.log_new_issues(&self.snapshot.issues);
+        self.snapshot = Arc::new(snapshot);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PluginSnapshot {
     tools: BTreeMap<String, PluginTool>,
     guides: BTreeMap<String, String>,
     retired: BTreeSet<String>,
     connections: BTreeSet<String>,
-    revoked_tools: BTreeSet<String>,
+    revoked_tools: BTreeMap<String, String>,
     revoked_connections: BTreeSet<String>,
     generation: Option<String>,
     unavailable: bool,
-    server_listed_at: Option<u64>,
+    structure: u64,
+    server_offers: BTreeMap<String, String>,
+    issues: BTreeSet<OfferIssue>,
 }
 
 pub(super) struct PluginTool {
@@ -282,7 +314,28 @@ pub(super) struct PluginTool {
     advertised: bool,
 }
 
+type ServerTools = BTreeMap<String, Vec<(PluginTool, bool)>>;
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum OfferIssue {
+    Invalid { name: String, connection: String },
+    Collision { name: String, connections: String },
+}
+
 impl PluginSnapshot {
+    fn log_new_issues(&self, previous: &BTreeSet<OfferIssue>) {
+        for issue in self.issues.difference(previous) {
+            match issue {
+                OfferIssue::Invalid { name, connection } => {
+                    plexus_core::diag!(warn catalog: "omitting invalid plugin tool {name:?} on {connection:?}");
+                }
+                OfferIssue::Collision { name, connections } => {
+                    plexus_core::diag!(warn catalog: "omitting server-listed plugin tool {name:?}: name collision ({connections})");
+                }
+            }
+        }
+    }
+
     fn load_or_disable(store: &PlexusStore, revoked: &RevokedPlugins) -> Self {
         Self::load(store, revoked).unwrap_or_else(|error| {
             plexus_core::diag!(warn catalog: "could not refresh the plugin tool snapshot: {error}");
@@ -300,13 +353,14 @@ impl PluginSnapshot {
         revoked: &RevokedPlugins,
     ) -> Result<Self, cortexkit_store::StoreError> {
         let structure = store.subscribe_connections_overview().borrow().structure;
+        let retired_claims = store.catalog_plugin_retired_tool_names()?;
         let mut snapshot = Self {
-            retired: store
-                .catalog_plugin_retired_tool_names()?
-                .into_keys()
-                .collect(),
+            retired: retired_claims.keys().cloned().collect(),
+            structure,
             ..Self::default()
         };
+        let mut server_tools = ServerTools::new();
+        let mut server_packages = BTreeMap::new();
         for install in store.catalog_plugin_installs()? {
             snapshot.connections.insert(install.connection_id.clone());
             let is_revoked = revoked.contains(&(install.package.clone(), install.version.clone()));
@@ -318,14 +372,16 @@ impl PluginSnapshot {
             // A legacy install is still a plugin connection, but cannot
             // advertise tools until catalog review has backfilled its guide.
             if let (Some(tag), Some(guide)) = (&install.capability_tag, &install.capability_guide) {
-                if snapshot.add_install(store, &install, tag, is_revoked)? {
-                    snapshot.server_listed_at = Some(structure);
+                if snapshot.add_install(store, &install, tag, is_revoked, &mut server_tools)? {
+                    server_packages.insert(install.connection_id.clone(), install.package.clone());
                 }
                 if !is_revoked {
                     snapshot.guides.insert(tag.clone(), guide.clone());
                 }
             }
         }
+        snapshot.add_server_tools(server_tools, &retired_claims);
+        snapshot.record_server_offers(server_packages);
         if !snapshot.connections.is_empty() {
             let mut tools = facade_catalog().0.clone();
             tools.extend(
@@ -357,6 +413,7 @@ impl PluginSnapshot {
         install: &Install,
         tag: &str,
         revoked: bool,
+        server_tools: &mut ServerTools,
     ) -> Result<bool, cortexkit_store::StoreError> {
         let invalid = || {
             cortexkit_store::StoreError::Backend(format!(
@@ -381,11 +438,15 @@ impl PluginSnapshot {
                     continue;
                 }
                 let name = format!("{prefix}_{}", action.name);
-                if revoked {
-                    self.revoked_tools.insert(name);
-                    continue;
-                }
-                let Ok(digest) = schema_digest(&action.schema) else {
+                let digest = (valid_server_tool_name(&name)
+                    && check_flat_schema(&action.schema).is_ok())
+                .then(|| schema_digest(&action.schema).ok())
+                .flatten();
+                let Some(digest) = digest else {
+                    self.issues.insert(OfferIssue::Invalid {
+                        name,
+                        connection: install.connection_id.clone(),
+                    });
                     continue;
                 };
                 let mut definition = CatalogTool::new(&name, digest, 1, action.schema)
@@ -407,9 +468,7 @@ impl PluginSnapshot {
                     action: action.name,
                     advertised: action.status == "active",
                 };
-                if self.tools.insert(name, tool).is_some() {
-                    return Err(invalid());
-                }
+                server_tools.entry(name).or_default().push((tool, revoked));
             }
             return Ok(true);
         }
@@ -420,7 +479,8 @@ impl PluginSnapshot {
         {
             let name = format!("{prefix}_{}", action.name);
             if revoked {
-                self.revoked_tools.insert(name);
+                self.revoked_tools
+                    .insert(name, install.connection_id.clone());
                 continue;
             }
             let schema = match manifest.transport.kind {
@@ -462,6 +522,63 @@ impl PluginSnapshot {
         Ok(false)
     }
 
+    fn add_server_tools(&mut self, candidates: ServerTools, retired: &BTreeMap<String, String>) {
+        let facade_names: BTreeSet<_> = facade_catalog()
+            .0
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        for (name, mut tools) in candidates {
+            let reserved = self
+                .tools
+                .get(&name)
+                .map(|tool| tool.connection.as_str())
+                .or_else(|| self.revoked_tools.get(&name).map(String::as_str))
+                .or_else(|| retired.get(&name).map(String::as_str))
+                .or_else(|| {
+                    facade_names
+                        .contains(name.as_str())
+                        .then_some("Plexus facade")
+                });
+            // Names must not depend on install order. A held or switched-off
+            // tool still occupies its name so an old call cannot target a peer.
+            if reserved.is_some() || tools.len() > 1 {
+                let connections = tools
+                    .iter()
+                    .map(|(tool, _)| tool.connection.as_str())
+                    .chain(reserved)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.issues
+                    .insert(OfferIssue::Collision { name, connections });
+                continue;
+            }
+            let (tool, revoked) = tools.pop().expect("at least one server tool per name");
+            if revoked {
+                self.revoked_tools.insert(name, tool.connection);
+            } else {
+                self.tools.insert(name, tool);
+            }
+        }
+    }
+
+    fn record_server_offers(&mut self, packages: BTreeMap<String, String>) {
+        let mut offers: BTreeMap<_, Vec<_>> =
+            packages.values().map(|name| (name, Vec::new())).collect();
+        for tool in self.tools.values().filter(|tool| tool.advertised) {
+            if let Some(package) = packages.get(&tool.connection) {
+                offers
+                    .get_mut(package)
+                    .expect("server-listed install")
+                    .push(tool.definition.clone());
+            }
+        }
+        self.server_offers = offers
+            .into_iter()
+            .map(|(package, definitions)| (package.clone(), generation(&definitions)))
+            .collect();
+    }
+
     pub(super) fn tool(&self, name: &str) -> Option<&PluginTool> {
         self.tools.get(name)
     }
@@ -475,12 +592,20 @@ impl PluginSnapshot {
     }
 
     pub(super) fn revoked_tool(&self, name: &str) -> bool {
-        self.revoked_tools.contains(name)
+        self.revoked_tools.contains_key(name)
     }
 
     pub(super) fn revoked_connection(&self, connection: &str) -> bool {
         self.revoked_connections.contains(connection)
     }
+}
+
+fn valid_server_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 /// The `emits_events` member of a tool's catalog entry, when it has one.
