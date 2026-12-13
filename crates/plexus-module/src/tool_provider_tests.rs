@@ -288,7 +288,8 @@ async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
         json!([
             "plexus:github.read.bulk/v1",
             "tool-catalog-tools/v1",
-            "tool-catalog-direct/v1"
+            "tool-catalog-direct/v1",
+            "plexus:github.action-digest/v1"
         ])
     );
     cortexkit_role_tool_provider::describe::check_describe(&body).unwrap();

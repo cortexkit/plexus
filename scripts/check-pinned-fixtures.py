@@ -10,6 +10,7 @@ CORPORA = (
     'claustrum-broker-action',
     'flow-audience-v1',
     'github-vocabulary-v1',
+    'github-vocabulary-v1.1',
     'permissions-v1',
     'entorhinal-roles/role-claims-v1',
     'cingulate-consent-requester/vectors/consent-requester-v1',
