@@ -489,9 +489,8 @@ pub enum DiscoveryFailure {
     Ambiguous,
 }
 
-/// The one routing provider in a daemon `catalog.list` module array: a
-/// running, nonce-verified entry whose capabilities provide `routing/v1`.
-/// Entries whose `state` is present and not `"running"` count as absent.
+/// The one routing provider in a catalog projected for discovery: a present,
+/// nonce-verified entry whose capabilities provide `routing/v1`.
 /// None or several is a failure; plexus never picks one of several.
 pub fn routing_provider(modules: &Value) -> Result<String, DiscoveryFailure> {
     catalog_owner(modules, ROUTING_CAPABILITY)
@@ -502,7 +501,7 @@ pub(crate) fn catalog_owner(modules: &Value, capability: &str) -> Result<String,
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| crate::github_identity::catalog_entry_running(entry))
+        .filter(|entry| crate::github_identity::catalog_entry_present(entry))
         .filter(|entry| entry.get("nonce_verified").and_then(Value::as_bool) == Some(true))
         .filter(|entry| {
             entry

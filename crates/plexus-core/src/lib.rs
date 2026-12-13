@@ -223,6 +223,7 @@ mod review_body;
 pub mod scheduler;
 pub mod scope;
 pub mod storage;
+mod subc_catalog;
 pub mod targets;
 #[cfg(test)]
 mod test_http;

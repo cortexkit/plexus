@@ -7,6 +7,7 @@ import sys
 
 CORPORA = (
     'catalog-member-v1',
+    'catalog-state-v1',
     'flow-audience-v1',
     'permissions-v1',
     'entorhinal-roles/role-claims-v1',
@@ -15,10 +16,18 @@ CORPORA = (
     'cingulate-consent-requester/vectors/consent-late-answer-v1',
 )
 
+PINNED_MANIFEST_SHA256 = {
+    'catalog-state-v1': '24127e12c2f2a1d82d6415bc4b345ec8c08cba0c6027b814667919e8a30d8b3d',
+}
+
 
 def verify_manifest(manifest):
+    manifest_bytes = manifest.read_bytes()
+    expected_manifest = PINNED_MANIFEST_SHA256.get(manifest.parent.name)
+    if expected_manifest and hashlib.sha256(manifest_bytes).hexdigest() != expected_manifest:
+        raise ValueError(f'{manifest}: upstream manifest SHA-256 mismatch')
     checked = 0
-    for line in manifest.read_text().splitlines():
+    for line in manifest_bytes.decode('utf-8').splitlines():
         match = re.fullmatch(r'([0-9a-f]{64}) [ *](.+)', line)
         if not match:
             raise ValueError(f'{manifest}: malformed checksum line')

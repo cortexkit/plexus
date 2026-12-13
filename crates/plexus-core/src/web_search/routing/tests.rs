@@ -251,7 +251,7 @@ fn the_catalog_must_list_exactly_one_verified_routing_provider() {
 }
 
 #[test]
-fn stopped_routing_entries_count_as_absent() {
+fn terminal_and_unknown_routing_entries_count_as_absent() {
     let entry = |module: &str, state: Option<&str>| {
         let mut entry = json!({"module_id": module, "nonce_verified": true,
             "capabilities": {"provides": ["routing/v1"]}});
@@ -279,7 +279,7 @@ fn stopped_routing_entries_count_as_absent() {
         routing_provider(&json!([entry("striatum", Some("hibernating"))])),
         Err(DiscoveryFailure::None)
     );
-    for state in ["stopped", "failed", "disabled", "starting", "restarting"] {
+    for state in ["failed", "disabled"] {
         assert_eq!(
             routing_provider(&json!([entry("striatum", Some(state))])),
             Err(DiscoveryFailure::None),
