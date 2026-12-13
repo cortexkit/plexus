@@ -117,6 +117,14 @@ pub(super) struct Served {
 
 impl Served {
     pub(super) fn new(manifest: &AppManifest) -> Option<Self> {
+        if manifest.tools.is_some() {
+            // Catalog status still holds new and changed tools. The grant must
+            // cover tools the person may approve after the plugin is installed.
+            return Some(Self {
+                risk: Risk::Write,
+                actions: BTreeSet::from(["*".to_owned()]),
+            });
+        }
         let actions = || {
             manifest
                 .actions_baseline

@@ -13,9 +13,14 @@ pub(super) struct Connector<'a> {
     pub(super) auth: AuthMode,
     pub(super) oauth_profile: Option<&'a str>,
     pub(super) key_provider: Option<&'a str>,
-    pub(super) reads: u64,
-    pub(super) writes: u64,
+    pub(super) actions: Actions,
     pub(super) capability: Capability<'a>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Actions {
+    Listed { reads: u64, writes: u64 },
+    FromServer,
 }
 
 #[derive(Debug)]
@@ -61,7 +66,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
     let connector = object(
         connector,
         "body.connector",
-        &["manifest", "auth", "actions"],
+        &["manifest", "auth", "actions", "tools"],
     )?;
     let file = listed_file(
         connector.get("manifest"),
@@ -113,13 +118,28 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         (_, Some(_)) => return Err(invalid(key_provider_field, "allowed only for api_key")),
         (_, None) => None,
     };
-    let actions = object(
-        connector.get("actions").unwrap_or(&Value::Null),
-        "body.connector.actions",
-        &["reads", "writes"],
-    )?;
-    let reads = count(actions.get("reads"), "body.connector.actions.reads")?;
-    let writes = count(actions.get("writes"), "body.connector.actions.writes")?;
+    let actions = if let Some(tools) = connector.get("tools") {
+        if tools.as_str() != Some("from_server") {
+            return Err(invalid("body.connector.tools", "expected from_server"));
+        }
+        if connector.contains_key("actions") {
+            return Err(invalid(
+                "body.connector.actions",
+                "must be absent when tools are listed by the server",
+            ));
+        }
+        Actions::FromServer
+    } else {
+        let actions = object(
+            connector.get("actions").unwrap_or(&Value::Null),
+            "body.connector.actions",
+            &["reads", "writes"],
+        )?;
+        Actions::Listed {
+            reads: count(actions.get("reads"), "body.connector.actions.reads")?,
+            writes: count(actions.get("writes"), "body.connector.actions.writes")?,
+        }
+    };
 
     let capability = object(
         capability,
@@ -163,8 +183,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         auth: method,
         oauth_profile,
         key_provider,
-        reads,
-        writes,
+        actions,
         capability: Capability { tag, title, guide },
     }))
 }

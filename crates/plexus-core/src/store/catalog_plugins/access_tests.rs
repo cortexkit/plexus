@@ -35,12 +35,21 @@ impl Fixture {
         picks: &[&str],
     ) -> CatalogPluginApply {
         let plugin = reviewed(PACKAGE, "ck__alpha", digest, drop_write);
+        self.apply_reviewed(generation, plugin, access(generation, drop_write, picks))
+    }
+
+    fn apply_reviewed(
+        &self,
+        generation: &str,
+        plugin: ReviewedPlugin,
+        access: PluginPackageAccess,
+    ) -> CatalogPluginApply {
         self.store
             .apply_catalog_plugins_with_access(
                 generation,
                 &[plugin],
                 &BTreeSet::new(),
-                &BTreeMap::from([(PACKAGE.into(), access(generation, drop_write, picks))]),
+                &BTreeMap::from([(PACKAGE.into(), access)]),
             )
             .unwrap()
     }
@@ -147,6 +156,142 @@ fn change(agent: &str, state: PluginAccessState) -> PluginPairChange {
         package: PACKAGE.into(),
         agent_id: agent.into(),
         state,
+    }
+}
+
+fn server_listed(digest: &str, overrides: serde_json::Value) -> ReviewedPlugin {
+    let mut plugin = reviewed(PACKAGE, "ck__alpha", digest, false);
+    let mut manifest = plugin.manifest.json;
+    manifest["tools"] = json!("from_server");
+    manifest["actions_baseline"] = overrides;
+    plugin.manifest = ingest_value(manifest).unwrap();
+    plugin
+}
+
+fn server_access(review: &str, picks: &[&str]) -> PluginPackageAccess {
+    let mut access = access(review, false, picks);
+    access.tool_names.clear();
+    access
+}
+
+#[test]
+fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
+    let f = Fixture::new();
+    let applied = f.apply_reviewed(
+        "install",
+        server_listed("v1", json!([])),
+        server_access("install", &["A", "B"]),
+    );
+    assert_eq!(
+        applied.pair_changes,
+        [
+            change("A", PluginAccessState::Granted),
+            change("B", PluginAccessState::Granted),
+        ]
+    );
+    let grants = f.invokes();
+    assert_eq!(grants.len(), 3);
+    assert!(grants
+        .iter()
+        .all(|row| row.risk == "write" && row.actions == ["*"]));
+
+    let rows = |agent| f.store.catalog_plugin_access_list(agent).unwrap();
+    let granted = |state| {
+        [PluginAccessEntry {
+            package: PACKAGE.into(),
+            state,
+            tag: Some("plugin:alpha".into()),
+        }]
+    };
+    assert_eq!(rows("A"), granted(PluginAccessState::Granted));
+    assert_eq!(rows("unpicked"), granted(PluginAccessState::None));
+    assert_eq!(
+        f.store
+            .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
+            .unwrap(),
+        [change("A", PluginAccessState::None)]
+    );
+    assert_eq!(rows("A"), granted(PluginAccessState::None));
+    assert_eq!(rows("B"), granted(PluginAccessState::Granted));
+    assert_eq!(f.journal(), [grants[1].id.as_str()]);
+    assert_eq!(
+        f.store
+            .revoke_catalog_plugin_access("B", PACKAGE, "reserved:prefrontal")
+            .unwrap(),
+        [change("B", PluginAccessState::None)]
+    );
+    assert!(f.invokes().is_empty());
+    assert_eq!(
+        f.journal(),
+        [1, 0, 2].map(|index| grants[index].id.as_str())
+    );
+}
+
+#[test]
+fn server_listed_mode_and_override_changes_revoke_existing_grants() {
+    let read = json!({"name":"search", "risk":"read"});
+    let write = json!({"name":"search", "risk":"write"});
+    let legacy = |digest| {
+        // Keep the action identical across the mode change so the mode itself
+        // is the only control that revokes the existing grants.
+        let mut plugin = reviewed(PACKAGE, "ck__alpha", digest, true);
+        let mut manifest = plugin.manifest.json;
+        manifest["actions_baseline"] = json!([read]);
+        plugin.manifest = ingest_value(manifest).unwrap();
+        plugin
+    };
+    for (case, prior, next) in [
+        (
+            "legacy to server",
+            legacy("v1"),
+            server_listed("v2", json!([read])),
+        ),
+        (
+            "server to legacy",
+            server_listed("v1", json!([read])),
+            legacy("v2"),
+        ),
+        (
+            "add override",
+            server_listed("v1", json!([])),
+            server_listed("v2", json!([read])),
+        ),
+        (
+            "remove override",
+            server_listed("v1", json!([read])),
+            server_listed("v2", json!([])),
+        ),
+        (
+            "edit override",
+            server_listed("v1", json!([write])),
+            server_listed("v2", json!([read])),
+        ),
+    ] {
+        let f = Fixture::new();
+        let info = |plugin: &ReviewedPlugin, review, picks: &[&str]| {
+            if plugin.manifest.manifest.tools.is_some() {
+                server_access(review, picks)
+            } else {
+                access(review, true, picks)
+            }
+        };
+        let access = info(&prior, "install", &["A"]);
+        f.apply_reviewed("install", prior, access);
+        let grants = f.invokes();
+        assert_eq!(grants.len(), 2, "{case}");
+        let access = info(&next, "update", &[]);
+        let applied = f.apply_reviewed("update", next, access);
+        assert_eq!(
+            applied.pair_changes,
+            [change("A", PluginAccessState::None)],
+            "{case}"
+        );
+        assert!(f.invokes().is_empty(), "{case}");
+        assert_eq!(
+            f.journal(),
+            [0, 1].map(|index| grants[index].id.as_str()),
+            "{case}"
+        );
     }
 }
 

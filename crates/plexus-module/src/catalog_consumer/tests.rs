@@ -27,55 +27,186 @@ fn json_text(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-#[test]
-fn published_plugin_body_cases() {
+#[tokio::test]
+async fn published_plugin_cases_pass_through_check() {
     let vectors = json_text(PLUGINS);
     let cases = vectors["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 37);
-    let mut skipped = Vec::new();
+    assert_eq!(cases.len(), 42);
     for case in cases {
         let name = case["name"].as_str().unwrap();
-        match name {
-            // Only the registry decides which publisher may ship a connector.
-            "plugin_third_party_connector" => {
-                skipped.push(name);
-                continue;
-            }
-            // Entorhinal and the registry have already validated the tag derivation;
-            // Plexus takes the signed tag verbatim, not a local re-derivation.
-            "plugin_capability_wrong_name" => {
-                skipped.push(name);
-                let manifest = json_text(case["manifest_text"].as_str().unwrap());
-                let connector = body::parse(&manifest).unwrap().unwrap();
-                assert_eq!(
-                    connector.capability.tag,
-                    manifest["body"]["capability"]["tag"].as_str().unwrap()
-                );
-                continue;
-            }
-            _ => {}
-        }
-        let manifest = json_text(case["manifest_text"].as_str().unwrap());
-        let result = body::parse(&manifest);
+        let text = case["manifest_text"].as_str().unwrap();
+        let mut manifest = json_text(text);
         let expect = &case["expect"];
-        if expect["ok"] == true {
-            let connector = result.unwrap_or_else(|error| panic!("{name}: {error:?}"));
-            assert_eq!(
-                connector.is_some(),
-                manifest["body"].get("connector").is_some(),
-                "{name}"
+        // Publisher and derived-tag validation belong to the registry; Plexus
+        // receives the signed package and uses its tag verbatim.
+        let accepted = expect["ok"] == true
+            || matches!(
+                name,
+                "plugin_third_party_connector" | "plugin_capability_wrong_name"
             );
-        } else {
-            let refused = result.expect_err(name);
-            assert_eq!(refused.code, expect["code"], "{name}");
-            assert_eq!(
-                refused.detail.split_once(": ").unwrap().0,
-                expect["field"],
-                "{name}"
+        let mut connector = Vec::new();
+        let mut guide = Vec::new();
+        let package = manifest["name"].as_str().unwrap().to_owned();
+        let mut bytes = text.as_bytes().to_vec();
+        if accepted && manifest["body"].get("connector").is_some() {
+            // The publish vectors have placeholder members. Supply a real
+            // connector with the declared mode, auth, and counts for install check.
+            let body = &manifest["body"]["connector"];
+            let mut file = json_text(&linear(&connector_key(&package).unwrap()));
+            file["auth"]["oauth"]["profile_id"] = body["auth"]["oauth_profile"].clone();
+            match body["auth"]["method"].as_str().unwrap() {
+                "oauth" => {}
+                "api_key" => {
+                    file["auth"] = json!({"mode":"api_key"});
+                    file["credential_bindings"][0]["ref_role"] = json!("api_key");
+                }
+                "none" => {
+                    file["auth"] = json!({"mode":"none"});
+                    file["credential_bindings"] = json!([]);
+                }
+                method => panic!("unexpected auth {method}"),
+            }
+            if body["tools"] == "from_server" {
+                file["tools"] = json!("from_server");
+                file["actions_baseline"] = json!([{"name":"edit", "risk":"write"}]);
+                file["resource_filters"]["write_enabling"] = json!([]);
+            } else {
+                let mut reads = body["actions"]["reads"].as_u64().unwrap();
+                let mut writes = body["actions"]["writes"].as_u64().unwrap();
+                if writes == 0 {
+                    file["resource_filters"]["write_enabling"] = json!([]);
+                }
+                file["actions_baseline"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|action| {
+                        let left = if action["risk"] == "read" {
+                            &mut reads
+                        } else {
+                            &mut writes
+                        };
+                        let keep = *left > 0;
+                        *left = left.saturating_sub(1);
+                        keep
+                    });
+                assert_eq!((reads, writes), (0, 0), "{name}");
+            }
+            connector = serde_json::to_vec(&file).unwrap();
+            guide.resize(
+                manifest["files"][1]["bytes"].as_u64().unwrap() as usize,
+                b'a',
             );
+            for (file, member) in manifest["files"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .zip([&connector, &guide])
+            {
+                file["bytes"] = json!(member.len());
+                file["sha256"] = json!(sha256_hex(member));
+            }
+            bytes = serde_json::to_vec(&manifest).unwrap();
+        }
+        let mut params = plan_params(&bytes);
+        params["packages"][0]["name"] = json!(package);
+        let reply = check_without_fleet(CHECK, &params, &|method: &'static str, params: Value| {
+            let member = match method {
+                "catalog.read_blob" => &bytes,
+                "catalog.read_member" if accepted => match params["path"].as_str().unwrap() {
+                    "connector.json" => &connector,
+                    "GUIDE.md" => &guide,
+                    path => panic!("{name}: unexpected member {path}"),
+                },
+                method => panic!("{name}: unexpected method {method}"),
+            };
+            Ok(chunk(member, 0, member.len()))
+        })
+        .await;
+        assert_eq!(reply["result"]["ok"], accepted, "{name}: {reply}");
+        if !accepted {
+            assert_check_refusal(
+                &reply,
+                expect["code"].as_str().unwrap(),
+                &format!("{}:", expect["field"].as_str().unwrap()),
+            );
+        } else if name == "plugin_tools_from_server" {
+            assert_eq!(reply["result"]["needs"], json!([{"provider":"mcp"}]));
+            assert_eq!(reply["result"]["card_section"],
+                "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: oauth (mcp)\n\
+                Its tools are listed after you connect. Each one asks you first unless the service marks it read-only.");
         }
     }
-    assert_eq!(skipped.len(), 2);
+}
+
+fn assert_check_refusal(reply: &Value, code: &str, detail_prefix: &str) {
+    assert_eq!(reply["result"]["ok"], false, "{reply}");
+    let refusals = reply["result"]["refusals"].as_array().unwrap();
+    assert_eq!(refusals.len(), 1, "{reply}");
+    let (actual_code, detail) = refusals[0]["reason"]
+        .as_str()
+        .unwrap()
+        .split_once(": ")
+        .unwrap();
+    assert_eq!(actual_code, code, "{reply}");
+    assert!(detail.starts_with(detail_prefix), "{reply}");
+}
+
+#[tokio::test]
+async fn server_listed_check_refuses_mode_mismatch_and_invalid_manifest() {
+    let legacy = json_text(&linear("cortexkit__linear"));
+    let mut server = legacy.clone();
+    server["tools"] = json!("from_server");
+    server["actions_baseline"] = json!([]);
+    server["resource_filters"]["write_enabling"] = json!([]);
+    let mut high_tier = server.clone();
+    high_tier["tier"] = json!("S3");
+    let mut rest = server.clone();
+    rest["transport"]["kind"] = json!("rest_api");
+    rest["reuse_path"] = json!("openapi_shim");
+    for (file, signed_from_server, code, detail) in [
+        (
+            &legacy,
+            true,
+            "connector_tools_mismatch",
+            "package and connector",
+        ),
+        (
+            &server,
+            false,
+            "connector_tools_mismatch",
+            "package and connector",
+        ),
+        (
+            &high_tier,
+            true,
+            "connector_manifest_invalid",
+            "validate catalog manifest: invalid manifest field: tools: from_server requires",
+        ),
+        (
+            &rest,
+            true,
+            "connector_manifest_invalid",
+            "validate catalog manifest: invalid manifest field: tools: from_server requires",
+        ),
+    ] {
+        let file = serde_json::to_vec(file).unwrap();
+        let mut manifest = signed_manifest(&file);
+        if signed_from_server {
+            let body = manifest["body"]["connector"].as_object_mut().unwrap();
+            body.remove("actions");
+            body.insert("tools".into(), json!("from_server"));
+        }
+        let manifest = serde_json::to_vec(&manifest).unwrap();
+        let params = plan_params(&manifest);
+        let peer = MemberPeer {
+            manifest: &manifest,
+            connector: &file,
+            expected_archive: params["packages"][0]["archive_sha256"].as_str().unwrap(),
+            requested: Mutex::default(),
+        };
+        let reply = check_without_fleet(CHECK, &params, &peer).await;
+        assert_check_refusal(&reply, code, detail);
+    }
 }
 
 #[test]
@@ -110,8 +241,11 @@ fn action_counts_require_plain_safe_integers() {
         let parsed = body::parse(&manifest);
         if valid {
             assert_eq!(
-                parsed.unwrap().unwrap().writes,
-                number.parse::<u64>().unwrap()
+                parsed.unwrap().unwrap().actions,
+                body::Actions::Listed {
+                    reads: 2,
+                    writes: number.parse::<u64>().unwrap()
+                }
             );
         } else {
             let refusal = parsed.unwrap_err();
@@ -517,7 +651,7 @@ fn card_orders_reads_before_changes_and_labels_only_declared_risks() {
     manifest.actions_baseline.rotate_right(1);
     manifest.actions_baseline[0].risk = Risk::Destructive;
     manifest.defaults.ask_first_risk = vec![Risk::Destructive];
-    let card = render_card(&manifest, 2, 3).unwrap();
+    let card = render_card(&manifest).unwrap();
     assert_eq!(
         card.lines().skip(3).collect::<Vec<_>>(),
         [

@@ -28,6 +28,10 @@ pub(super) fn tool_names(
     package: &str,
     manifest: &AppManifest,
 ) -> Result<BTreeSet<String>, Refusal> {
+    if manifest.tools.is_some() {
+        // An override labels a discovered tool; it does not reserve a name.
+        return Ok(BTreeSet::new());
+    }
     let prefix = body::package_name_parts(package)
         .and_then(|(_, name)| name.strip_prefix("plugin-"))
         .ok_or_else(|| Refusal::new("plugin_tool_name_invalid", "invalid plugin package name"))?

@@ -364,6 +364,134 @@ async fn first_governed_read_uses_the_transport_registered_after_sign_in() {
 }
 
 #[tokio::test]
+async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
+    use crate::facade::plugin_tests::{call, routes};
+    use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
+    use plexus_core::storage::ToolChoice;
+    use plexus_core::{McpRemoteTransport, StubCredentialSource};
+    use subc_protocol::call_mode::CallMode;
+
+    crate::test_support::assert_loopback_is_not_proxied();
+    let (url, vendor) = crate::test_http::FixedRequestServer::start(
+        5,
+        "server-listed plugin",
+        |index, request| {
+            assert!(request.starts_with("POST /mcp HTTP/1.1"), "{request}");
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let method = body["method"].as_str().unwrap();
+            let result = match (index, method) {
+            (0, "initialize") => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
+            (1, "notifications/initialized") => return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            (2 | 4, "tools/list") => {
+                let tool = |name, annotations| json!({"name":name,"inputSchema":{"type":"object"},"annotations":annotations});
+                let mut tools = vec![
+                    tool("find-page", json!({"readOnlyHint":true})),
+                    tool("edit", json!({"readOnlyHint":false})),
+                    tool("remove", json!({"destructiveHint":true})),
+                    tool("hidden", json!({"readOnlyHint":true})),
+                ];
+                if index == 4 {
+                    tools.push(tool("later", json!({"readOnlyHint":true})));
+                }
+                json!({"tools":tools})
+            }
+            (3, "tools/call") => {
+                assert_eq!(body["params"]["name"], "find-page");
+                json!({"content":[{"type":"text","text":"found"}]})
+            }
+            _ => panic!("unexpected MCP request {index}: {body}"),
+        };
+            let body = json!({"jsonrpc":"2.0","id":body["id"],"result":result}).to_string();
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+        },
+    );
+    let signed = Signed::server_listed(PACKAGE, &format!("{url}/mcp"));
+    let (_scratch, store) = fixture();
+    let picked = routes(CallMode::Classic, "head", Some(A), false, false);
+    let unpicked = routes(CallMode::Classic, "head", Some(B), false, false);
+    let scope = picked.binding(17, 3).unwrap().unwrap().scope.unwrap();
+    let credentials = Arc::new(StubCredentialSource::default());
+    let mut runtime = crate::ModuleRuntime::with_stub_credentials_and_mcp_transport(
+        Arc::clone(&store),
+        Arc::clone(&credentials),
+        Arc::new(McpRemoteTransport::default()),
+        None,
+    );
+    runtime.engine = runtime
+        .engine
+        .with_consent_cards(crate::consent_test_support::pending_cards())
+        .with_scope_reader(crate::consent_test_support::live_reader(scope));
+    let state = Arc::new(ModuleState {
+        health: Arc::new(crate::health::HealthState::default()),
+        runtime,
+    });
+    let pins = [&signed];
+    let reply = check(&store, &pins, &fleet()).await;
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let offer = stored_offer(&store, &reply);
+    let peer = Peer::new("install", &pins).card(Ok(approved(&offer.picks_digest, &[A])));
+    Activation::default()
+        .reconcile(
+            &store,
+            &peer,
+            |ids, refresh| refresh_tools(&state, ids, refresh),
+            state.as_ref(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(peer.calls(ACK_ACTIVATION), 1);
+
+    tokio::task::spawn_blocking(move || {
+        let service_routes = routes(CallMode::Classic, "head", None, false, false);
+        let catalog = || call(&state, &service_routes, TOOL_CATALOG,
+            json!({"preset":"head","params":{"tools":["plugin:cortexkit.linear/v1"]}}));
+        let refresh = || state.runtime.reconciler.discover_for_connection(OWNER, ID, credentials.as_ref(), None).unwrap();
+        refresh();
+        let initial_catalog = catalog();
+        let labels: Vec<_> = store.server_tools(OWNER, ID).unwrap().unwrap().into_iter()
+            .map(|row| (row.name, row.label, row.status, row.label_source)).collect();
+        assert_eq!(labels, [
+            ("edit".into(), "write".into(), "active", "server".into()),
+            ("find-page".into(), "read".into(), "active", "server".into()),
+            ("hidden".into(), "read".into(), "active", "server".into()),
+            ("remove".into(), "destructive".into(), "active", "server".into()),
+        ]);
+        let read = call(&state, &picked, "linear_find-page", json!({}));
+        assert_eq!(read["result"]["transmission"], "completed", "{read}");
+        let write = call(&state, &picked, "linear_edit", json!({}));
+        assert_eq!(write["error"]["code"], "access_pending", "{write}");
+        assert!(write["error"]["elicitation_id"].is_string(), "{write}");
+        let refused = call(&state, &unpicked, "linear_find-page", json!({}));
+        assert_eq!(refused["error"]["code"], "agent_grant_absent", "{refused}");
+        store.set_server_tool(OWNER, ID, ToolChoice {name: "hidden", off: Some(true), label: None, revision: None}, OWNER).unwrap().unwrap();
+        refresh();
+        let changed_catalog = catalog();
+        assert_ne!(initial_catalog["generation"], changed_catalog["generation"]);
+        let names: BTreeSet<_> = changed_catalog["tools"].as_array().unwrap().iter()
+            .map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["linear_edit", "linear_find-page", "linear_remove"].into());
+
+        let service = service_routes.binding(17, 3).unwrap().unwrap();
+        let list = |agent| crate::plugin_access::run(&state, &service, crate::plugin_access::LIST,
+            json!({"params":{"agent_id":agent}}).as_object().unwrap());
+        let get = |agent| crate::plugin_access::run(&state, &service, crate::plugin_access::GET,
+            json!({"params":{"agent_id":agent,"package":PACKAGE}}).as_object().unwrap());
+        let row = |access| json!({"result":{"plugins":[{"package":PACKAGE,"state":access,"tag":"plugin:cortexkit.linear/v1"}]}});
+        assert_eq!(list(A), row("granted"));
+        assert_eq!(list(B), row("none"));
+        assert_eq!(get(A), json!({"result":{"state":"granted"}}));
+        assert_eq!(get(B), json!({"result":{"state":"none"}}));
+        let revoked = crate::plugin_access::run(&state, &service, crate::plugin_access::REVOKE,
+            json!({"params":{"agent_id":A,"package":PACKAGE}}).as_object().unwrap());
+        assert_eq!(revoked, json!({"result":{"state":"none"}}));
+        assert_eq!(list(A), row("none"));
+        assert_eq!(catalog(), changed_catalog, "revoking an agent does not change global definitions");
+        vendor.join().unwrap();
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn activation_pins_card_decisions_and_ordered_pair_changes() {
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
     let mut fixture = serde_json::Map::new();

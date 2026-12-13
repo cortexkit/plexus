@@ -109,6 +109,22 @@ struct Signed {
 }
 
 impl Signed {
+    fn server_listed(name: &str, url: &str) -> Self {
+        let key = super::super::connector_key(name).unwrap();
+        let mut connector: Value = serde_json::from_str(&linear(&key)).unwrap();
+        connector["transport"]["url"] = json!(url);
+        connector["auth"] = json!({"mode":"none"});
+        connector["credential_bindings"] = json!([]);
+        connector["actions_baseline"] = json!([]);
+        connector["resource_filters"]["write_enabling"] = json!([]);
+        connector["tools"] = json!("from_server");
+        Self::with_changes(name, "1.0.0", AuthMode::None, connector, |package| {
+            let body = package["body"]["connector"].as_object_mut().unwrap();
+            body.remove("actions");
+            body.insert("tools".into(), json!("from_server"));
+        })
+    }
+
     fn new(name: &str, version: &str, mode: AuthMode) -> Self {
         let key = super::super::connector_key(name).unwrap();
         let mut connector = parse_catalog_manifest(&linear(&key)).unwrap().json;
