@@ -654,6 +654,12 @@ pub(super) fn reply_for_snapshot(
         if let Some(field) = arguments.keys().next() {
             return Err(invalid_request(field, "role.describe takes no arguments"));
         }
+        let mut capabilities = ["plexus:github.read.bulk/v1", CATALOG_TOOLS, CATALOG_DIRECT]
+            .map(str::to_owned)
+            .to_vec();
+        if plexus_core::github::vocabulary::complete_coverage() {
+            capabilities.push(plexus_core::github::vocabulary::CAPABILITY.to_owned());
+        }
         let describe = RoleDescribe::new(
             vec![Major {
                 version: PROVIDES.to_owned(),
@@ -667,11 +673,7 @@ pub(super) fn reply_for_snapshot(
             }],
             env!("CARGO_PKG_VERSION"),
         )
-        .with_capabilities(
-            ["plexus:github.read.bulk/v1", CATALOG_TOOLS, CATALOG_DIRECT]
-                .map(str::to_owned)
-                .to_vec(),
-        )
+        .with_capabilities(capabilities)
         .with_tool_capabilities(tool_capability_union());
         return Ok(serde_json::to_value(describe).expect("role description serializes"));
     }

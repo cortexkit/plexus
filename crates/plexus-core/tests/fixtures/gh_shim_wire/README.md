@@ -277,6 +277,16 @@ Regenerate after an intended reply change, then review the diff:
 PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test -p plexus-core --test it v22_reply_contract
 ```
 
+### `action-digest-replies/<name>.json`
+
+These samples run the stamped `github` bot request and `github_read` relay
+envelopes through the module's actual handler. Matching digests allow dispatch;
+nonmatching digests refuse without sending a GitHub request. Regenerate with:
+
+```sh
+PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test --locked -p plexus-module --lib action_digest_reply_contract
+```
+
 ### `bindings-contract/<name>.request.json` and `<name>.reply.json`
 
 These vectors describe binding discovery on the `github` tool, not `gh.route`.

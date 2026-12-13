@@ -605,14 +605,20 @@ pub trait CkcredRoutePeer: Send + Sync {
         kind: &str,
         resource: &str,
         policy_version: i64,
+        binding: Option<&crate::github::vocabulary::ActionBinding>,
     ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
-        self.call_with_refusal(
-            policy_token::OPERATION,
-            policy_token::params(identity, kind, resource, policy_version),
-        )
-        .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))
-        .and_then(|reply| policy_token::decode(WipingValue(reply)))
-        .map_err(CredentialFailure::after_vault_read)
+        let mut params = policy_token::params(identity, kind, resource, policy_version);
+        if binding.is_some() {
+            policy_token::include_action(&mut params, binding, self.supports_policy_token_action());
+        }
+        self.call_with_refusal(policy_token::OPERATION, params)
+            .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))
+            .and_then(|reply| policy_token::decode(WipingValue(reply)))
+            .map_err(CredentialFailure::after_vault_read)
+    }
+
+    fn supports_policy_token_action(&self) -> bool {
+        false
     }
 
     /// Manifest replies contain no credentials. Transport Error frames have
@@ -1165,13 +1171,12 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         kind: &str,
         resource: &str,
         policy_version: i64,
+        binding: Option<&crate::github::vocabulary::ActionBinding>,
     ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
-        self.call_policy_token(policy_token::params(
-            identity,
-            kind,
-            resource,
-            policy_version,
-        ))
+        self.call_policy_token(
+            policy_token::params(identity, kind, resource, policy_version),
+            binding,
+        )
         .map_err(CredentialFailure::after_vault_read)
     }
 

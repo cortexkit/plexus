@@ -1,14 +1,34 @@
 use super::{
     run_on, CredentialFailure, ResolvedCredential, SubcCkcredRoutePeer, VaultRefusal, WipingValue,
 };
+use crate::github::vocabulary::ActionBinding;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 pub(super) const OPERATION: &str = "credential.policy_token";
+pub(super) const ACTION_CAPABILITY: &str = "policy-token-action/v1";
 
 pub(super) fn params(identity: &str, kind: &str, resource: &str, policy_version: i64) -> Value {
     json!({"identity":identity, "service":"github", "kind":kind, "resource":resource,
         "policy_version":policy_version})
+}
+
+pub(super) fn include_action(params: &mut Value, binding: Option<&ActionBinding>, supported: bool) {
+    if let Some(binding) = binding.filter(|_| supported) {
+        params["action"] = json!(binding.action());
+        params["action_digest"] = json!(binding.digest());
+    }
+}
+
+fn catalog_supports_action(modules: &Value, module_id: &str) -> bool {
+    modules.as_array().into_iter().flatten().any(|entry| {
+        crate::github_identity::catalog_entry_running(entry)
+            && entry["module_id"] == module_id
+            && entry
+                .pointer("/capabilities/provides")
+                .and_then(Value::as_array)
+                .is_some_and(|provides| provides.iter().any(|cap| cap == ACTION_CAPABILITY))
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +39,7 @@ pub enum PolicyTokenFailure {
     ApprovalRequired,
     ApprovalPolicyChanged,
     ScopeUnavailable,
+    ActionDigestUnsupported,
     Unavailable,
     AuthRequired,
     NotInstalled,
@@ -49,6 +70,9 @@ pub(super) fn decode(
                 (Some("approval_required"), Some("permanent")) => ApprovalRequired,
                 (Some("approval_policy_changed"), Some("permanent")) => ApprovalPolicyChanged,
                 (Some("policy_token_scope_unavailable"), Some("permanent")) => ScopeUnavailable,
+                (Some(crate::github::vocabulary::UNSUPPORTED), Some("permanent")) => {
+                    ActionDigestUnsupported
+                }
                 (Some("github_unavailable" | "store_error"), Some("transient")) => Unavailable,
                 (Some("needs_reauth"), Some("auth_required")) => AuthRequired,
                 (Some("not_installed"), Some("permanent")) => NotInstalled,
@@ -91,19 +115,34 @@ pub(super) fn decode(
 impl SubcCkcredRoutePeer {
     pub(super) fn call_policy_token(
         &self,
-        params: Value,
+        mut params: Value,
+        binding: Option<&ActionBinding>,
     ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
         use PolicyTokenFailure::{Unavailable, Unsupported};
         let runtime = self.runtime.as_ref().ok_or(Unavailable)?;
         let consumer = self.consumer.clone();
         let target = self.target.clone();
         let identity = self.identity.clone();
-        let (route, consumer) = run_on(runtime, async move {
+        let carries_action = binding.is_some();
+        let (route, consumer, supported) = run_on(runtime, async move {
             let route = consumer
                 .open_route(target.clone(), identity.clone(), Default::default())
                 .await
                 .map_err(|_| super::CkcredRouteError::NotSent)?;
-            Ok((route, consumer))
+            let supported = if carries_action {
+                let subc_protocol::RouteTarget::ManagementSurface { module_id } = &target else {
+                    unreachable!("vault uses the management surface");
+                };
+                tokio::time::timeout(std::time::Duration::from_secs(2), consumer.catalog_list())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|list| serde_json::to_value(list.modules).ok())
+                    .is_some_and(|modules| catalog_supports_action(&modules, module_id))
+            } else {
+                false
+            };
+            Ok((route, consumer, supported))
         })
         .map_err(|_| Unavailable)?;
         if *self
@@ -114,6 +153,7 @@ impl SubcCkcredRoutePeer {
         {
             return Err(Unsupported.into());
         }
+        include_action(&mut params, binding, supported);
         let body = serde_json::to_vec(&json!({"method": OPERATION, "params": params}))
             .map_err(|_| Unavailable)?;
         let response = run_on(runtime, async move {
@@ -168,6 +208,47 @@ impl SubcCkcredRoutePeer {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn action_pair_matches_published_sample_only_for_the_advertising_vault() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../plexus-module/tests/fixtures/claustrum-broker-action/cases.json"
+        ))
+        .unwrap();
+        let sample = vectors["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == "issue_action_valid")
+            .unwrap();
+        let kind = "add_issue_comment";
+        let binding = crate::github::vocabulary::check(
+            "comment",
+            sample["params"]["action_digest"].as_str().unwrap(),
+            [kind],
+        )
+        .unwrap();
+        let legacy = params("github_app:plex-alfonso", kind, "org/r", 2);
+        let catalog = json!([
+            {"module_id":"claustrum", "state":"stopped", "capabilities":{"provides":[ACTION_CAPABILITY]}},
+            {"module_id":"other-module", "state":"running", "capabilities":{"provides":[ACTION_CAPABILITY]}}
+        ]);
+        let mut wire = legacy.clone();
+        include_action(
+            &mut wire,
+            Some(&binding),
+            catalog_supports_action(&catalog, "claustrum"),
+        );
+        assert_eq!(wire, legacy);
+        let mut catalog = catalog;
+        catalog[0]["state"] = json!("running");
+        include_action(
+            &mut wire,
+            Some(&binding),
+            catalog_supports_action(&catalog, "claustrum"),
+        );
+        assert_eq!(wire, sample["params"]);
+    }
 
     #[test]
     fn decodes_every_vendored_policy_token_case() {

@@ -502,12 +502,20 @@ fn facade_tool_reply_inner(
             return Ok(refusal);
         }
     }
-    if name == manifest::GITHUB_READ_TOOL {
+    use plexus_core::github::vocabulary;
+    let read_digest = if name == manifest::GITHUB_READ_TOOL {
+        let digest = match vocabulary::parse(arguments.get("action_digest")) {
+            Ok(digest) => digest,
+            Err(_) => return Ok(vocabulary::invalid_request()),
+        };
         let action = arguments
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or("");
         if !bulk_read && action == "github.bindings.list" {
+            if digest.is_some() {
+                return Ok(vocabulary::refusal());
+            }
             if let Some(moved) = &moved {
                 return Ok(github_bindings_list::reply_for_moved(
                     state, moved, arguments,
@@ -529,16 +537,21 @@ fn facade_tool_reply_inner(
             plexus_core::github::reads::ACTIONS
         };
         if !actions.contains(&action) {
+            if digest.is_some() {
+                return Ok(vocabulary::refusal());
+            }
             return Ok(json!({"error": {
                 "code": "read_action_unsupported",
                 "action": plexus_core::text::refusal_echo(action),
                 "message": format!("GitHub read action {:?} is not supported", plexus_core::text::refusal_echo(action)),
             }}));
         }
-        if arguments
-            .keys()
-            .any(|key| !matches!(key.as_str(), "action" | "repository" | "args"))
-            || !arguments.get("args").is_some_and(Value::is_object)
+        if arguments.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "action" | "action_digest" | "repository" | "args"
+            )
+        }) || !arguments.get("args").is_some_and(Value::is_object)
             || !arguments.get("repository").is_some_and(|repository| {
                 repository.is_string()
                     || repository
@@ -554,7 +567,10 @@ fn facade_tool_reply_inner(
             }
             return Ok(tool_error("invalid_request", "github_read requires only action, repository (string or string array), and args (object)"));
         }
-    }
+        digest
+    } else {
+        None
+    };
     // github_react's arguments are checked here, after the same mode, flow
     // and audience checks as every tool. They are turned into the same
     // `request` object a `github` tool `bot_request` reaction would carry
@@ -620,8 +636,18 @@ fn facade_tool_reply_inner(
     }
     // The agent binding read has a closed field list checked below. Name any
     // unexpected field as invalid_request before screening its value for secrets.
+    let bot_digest = name == manifest::GITHUB_TOOL && op == Some("bot_request");
     if !(name == manifest::GITHUB_TOOL && op == Some("bindings.read_for_agent"))
-        && map_contains_secret_input(arguments)
+        && if bot_digest && arguments.contains_key("action_digest") {
+            // The digest field is validated independently and never echoed or
+            // sent as a vendor argument, including when its value is malformed.
+            arguments.iter().any(|(key, value)| {
+                key != "action_digest"
+                    && plexus_core::secret_input::contains_secret_entry(key, value)
+            })
+        } else {
+            map_contains_secret_input(arguments)
+        }
     {
         return Ok(tool_error(
             "secret_input_rejected",
@@ -724,6 +750,7 @@ fn facade_tool_reply_inner(
                         &args,
                         route_scope.as_ref(),
                         bulk_read,
+                        read_digest,
                     ) {
                         Err(
                             plexus_core::github::reads::bot::BotReadError::RepositoryNotVisible,
@@ -741,6 +768,7 @@ fn facade_tool_reply_inner(
                     &args,
                     route_scope.as_ref(),
                     on_behalf_of_agent.as_deref(),
+                    read_digest,
                 )));
             }
             let bot_read = BotReadForm::of(action, &principal_key, &args);
@@ -763,6 +791,7 @@ fn facade_tool_reply_inner(
                             &args,
                             scope,
                             on_behalf_of,
+                            read_digest,
                         ),
                         BotReadForm::JobLogRange => plexus_core::github::reads::bot::job_log(
                             engine,
@@ -771,9 +800,13 @@ fn facade_tool_reply_inner(
                             &args,
                             scope,
                             on_behalf_of,
+                            read_digest,
                         ),
                     })
                 }));
+            }
+            if read_digest.is_some_and(|digest| vocabulary::check(action, digest, []).is_err()) {
+                return Ok(vocabulary::refusal());
             }
             blocking_section(|| {
                 let read = if mode == CallMode::Codemode {
@@ -849,6 +882,7 @@ fn facade_tool_reply_inner(
             let run_scope = arguments
                 .get("run_scope")
                 .filter(|_| reaction_request.is_none());
+            let action_digest = arguments.get("action_digest").filter(|_| bot_digest);
             blocking_section(|| {
                 if let Some(moved) = &moved {
                     let Some(scope) = route_scope.as_ref() else {
@@ -863,6 +897,7 @@ fn facade_tool_reply_inner(
                         nonce,
                         expect,
                         run_scope,
+                        action_digest,
                         &request_id,
                         &owner,
                         now,
@@ -878,6 +913,7 @@ fn facade_tool_reply_inner(
                     nonce,
                     expect,
                     run_scope,
+                    action_digest,
                     &request_id,
                     &owner,
                     now,
@@ -1744,6 +1780,7 @@ fn bot_read_reply(result: Result<Value, plexus_core::github::reads::bot::BotRead
     let refusal = |code: &str, message: &str, transmission: &str| json!({"error": {"code": code, "message": message, "transmission": transmission}});
     match result {
         Ok(result) => json!({"result": result}),
+        Err(BotReadError::ActionDigestUnsupported) => plexus_core::github::vocabulary::refusal(),
         Err(BotReadError::AgentIdentityRequired) => refusal(
             "agent_identity_required",
             "GitHub bot reads need a head scope's agent or a worker scope working on behalf of one",
@@ -1858,6 +1895,9 @@ pub(super) fn github_read_failure(
         TransportOutcome::VendorFailed { code, .. } => ("failed", Some(code), true),
         TransportOutcome::OutcomeUnknown => ("unknown", None, true),
         TransportOutcome::NotSent { code, .. } => {
+            if code == plexus_core::github::vocabulary::UNSUPPORTED {
+                return plexus_core::github::vocabulary::refusal();
+            }
             ("not_sent", Some(code), failure.not_sent_retryable)
         }
     };
@@ -1969,6 +2009,7 @@ mod bot_read_reply_tests {
     #[test]
     fn every_bot_read_refusal_has_top_level_transmission() {
         let mut errors = vec![
+            BotReadError::ActionDigestUnsupported,
             BotReadError::AgentIdentityRequired,
             BotReadError::RepositoryNotVisible,
             BotReadError::EndpointNotAllowed {
@@ -2016,7 +2057,8 @@ mod bot_read_reply_tests {
             // Keep this match exhaustive so adding a refusal variant also
             // requires choosing its transmission semantics in the shape test.
             let expected = match &error {
-                BotReadError::AgentIdentityRequired
+                BotReadError::ActionDigestUnsupported
+                | BotReadError::AgentIdentityRequired
                 | BotReadError::RepositoryNotVisible
                 | BotReadError::EndpointNotAllowed { .. }
                 | BotReadError::BudgetExhausted { .. }

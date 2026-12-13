@@ -73,6 +73,7 @@ fn send(f: &Fixture, request: &Value, nonce: &str, run_scope: Option<&Value>) ->
         nonce,
         None,
         run_scope,
+        None,
         nonce,
         "worker",
         f.now,

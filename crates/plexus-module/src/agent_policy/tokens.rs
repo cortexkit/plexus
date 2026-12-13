@@ -7,6 +7,7 @@ use plexus_core::github::credential::{
     BotCredentialDenial, BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetFailure,
     RepoGetToken,
 };
+use plexus_core::github::vocabulary::{self, ActionBinding};
 use plexus_core::{PlexusStore, ResolvedCredential};
 use serde::Serialize;
 use serde_json::Value;
@@ -139,6 +140,7 @@ impl Tokens {
         kind: &str,
         repository: &str,
         active: &ActivePolicy,
+        binding: Option<&ActionBinding>,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
         let version = active.policy.version;
         let matches_active = |(applied_version, sha256): (i64, String)| {
@@ -170,7 +172,10 @@ impl Tokens {
         };
         use PolicyTokenFailure::*;
         let peer = self.peer.as_ref().ok_or(BotCredentialDenial::Transient)?;
-        match peer.policy_token(identity, kind, resource, version) {
+        if binding.is_some_and(|binding| !binding.covers(kind)) {
+            return Err(BotCredentialDenial::ActionDigestUnsupported.into());
+        }
+        match peer.policy_token(identity, kind, resource, version, binding) {
             Ok(token) => {
                 require_current()?;
                 if token
@@ -193,11 +198,15 @@ impl Tokens {
                     }
                     Unavailable => BotCredentialDenial::Transient,
                     AuthRequired => BotCredentialDenial::AuthRequired,
+                    ActionDigestUnsupported if binding.is_some() => {
+                        BotCredentialDenial::ActionDigestUnsupported
+                    }
                     NotFound
                     | NotInstalled
                     | ApprovalRequired
                     | ApprovalPolicyChanged
                     | ScopeUnavailable
+                    | ActionDigestUnsupported
                     | InvalidReply => BotCredentialDenial::Permanent,
                 };
                 Err(failure.map_error(|_| denial))
@@ -213,6 +222,7 @@ impl GithubPolicyTokens for Tokens {
         identity: &str,
         kind: &str,
         repository: &str,
+        binding: Option<&ActionBinding>,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
         let checked = self.snapshot().checked.as_ref().map(|checked| {
             (
@@ -222,7 +232,7 @@ impl GithubPolicyTokens for Tokens {
         });
         match checked {
             Some((active, true)) => {
-                self.prepare_selected(agent, identity, kind, repository, &active)
+                self.prepare_selected(agent, identity, kind, repository, &active, binding)
             }
             other => {
                 self.allow_broad_without_policy(
@@ -235,16 +245,42 @@ impl GithubPolicyTokens for Tokens {
         }
     }
 
+    fn bind_repo_get_suffix(
+        &self,
+        repository: &str,
+        args: &Value,
+        digest: &str,
+    ) -> Result<ActionBinding, &'static str> {
+        let snapshot = self.snapshot();
+        let checked = snapshot.checked.as_ref().ok_or(vocabulary::UNSUPPORTED)?;
+        match checked
+            .active
+            .policy
+            .match_repo_get_suffix(repository, args)
+        {
+            SuffixMatch::Unique(kind) if checked.github.serves_kind(kind) => {
+                vocabulary::check_suffix(kind, digest, repository, args)
+            }
+            _ => Err(vocabulary::UNSUPPORTED),
+        }
+    }
+
     fn prepare_repo_get_suffix(
         &self,
         agent: &str,
         identity: &str,
         repository: &str,
         args: &Value,
+        binding: Option<&ActionBinding>,
     ) -> Result<RepoGetToken, RepoGetFailure> {
+        let unsupported =
+            || RepoGetFailure::new(BotCredentialDenial::ActionDigestUnsupported.into(), None);
         let (active, catalog, kind, unmatched) = {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {
+                if binding.is_some() {
+                    return Err(unsupported());
+                }
                 drop(snapshot);
                 self.allow_broad_without_policy(agent, "agent policy not loaded", None)?;
                 let catalog = self.store.cached_manifest(super::GITHUB_CATALOG).ok();
@@ -279,12 +315,17 @@ impl GithubPolicyTokens for Tokens {
                 unmatched,
             )
         };
+        if binding.is_some_and(|binding| {
+            !matches!(&kind, Some((kind, true)) if binding.action() == kind && binding.covers(kind))
+        }) {
+            return Err(unsupported());
+        }
         // Use the exact policy that selected the kind, not a fresh snapshot.
         // The kind names the fixed catalog entry for the narrowed attempt, so
         // report it with a vault refusal and never log path segments.
         if let Some((kind, served)) = kind {
             if served {
-                match self.prepare_selected(agent, identity, &kind, repository, &active) {
+                match self.prepare_selected(agent, identity, &kind, repository, &active, binding) {
                     Ok(Some(token)) => return Ok(RepoGetToken::Narrowed(token)),
                     Ok(None) => {}
                     Err(failure) => {
@@ -298,6 +339,9 @@ impl GithubPolicyTokens for Tokens {
                     Some(&active),
                 )?;
             }
+        }
+        if binding.is_some() {
+            return Err(unsupported());
         }
         Ok(RepoGetToken::Broad(BroadSuffix {
             template: repo_get_suffix_template(

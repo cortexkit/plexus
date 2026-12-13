@@ -2,6 +2,7 @@
 use crate::github::facade::request_map::{self, MappedRequest};
 use crate::github::receipt::{Claim, Effect, Receipt};
 use crate::github::resolver::{self, Binding, ResolvedRepositories};
+use crate::github::vocabulary::{self, ActionBinding};
 use crate::governance::compose_policy_effect;
 use serde_json::Value;
 
@@ -98,6 +99,7 @@ pub struct GateReply {
     pub scope: Option<crate::scope::CallScope>,
     /// An extra liveness constraint; the route scope still supplies authority.
     pub run_scope: Option<super::run_scope::RunScope>,
+    pub(super) action_binding: Option<ActionBinding>,
 }
 
 impl GateReply {
@@ -297,6 +299,7 @@ pub fn run_scoped_with_preconditions(
         nonce,
         expect,
         run_scope,
+        None,
         request_id,
         claim_owner,
         now,
@@ -315,6 +318,7 @@ pub(super) fn run_scoped_mode(
     nonce: &str,
     expect: Option<&Value>,
     run_scope: Option<&Value>,
+    action_digest: Option<&Value>,
     request_id: &str,
     claim_owner: &str,
     now: i64,
@@ -344,6 +348,7 @@ pub(super) fn run_scoped_mode(
         caller_principal: caller_principal.into(),
         scope: scope.cloned(),
         run_scope: None,
+        action_binding: None,
     };
     let agent = match moved {
         Some(moved) => Some(moved.agent_id()),
@@ -445,6 +450,13 @@ pub(super) fn run_scoped_mode(
     }
     let mut mapped = match request_map::map(request, &resolved, repository) {
         Ok(mapped) => mapped,
+        Err(code) if action_digest.is_some() && code == "request_kind_unmapped" => {
+            if let Err(field) = vocabulary::parse(action_digest) {
+                reply.invalid_request_field = Some(field.into());
+                return reply.refuse("G3", "invalid_request");
+            }
+            return reply.refuse("G3", vocabulary::UNSUPPORTED);
+        }
         Err(code) => return reply.refuse("G3", code),
     };
     if let Some(expect) = &expect {
@@ -526,6 +538,27 @@ pub(super) fn run_scoped_mode(
     }
     if replay_only {
         return reply.refuse("G4", "store_failure");
+    }
+    // The digest constrains dispatch, not the identity of an existing receipt.
+    // Check it after terminal replay but before the call can take a claim.
+    let planned = super::effects::plan(&mapped);
+    match vocabulary::parse(action_digest) {
+        Ok(Some(digest)) => {
+            let kinds = mapped
+                .reads
+                .iter()
+                .copied()
+                .chain(planned.iter().map(|(kind, _)| *kind));
+            match vocabulary::check(&mapped.request_kind, digest, kinds) {
+                Ok(binding) => reply.action_binding = Some(binding),
+                Err(code) => return reply.refuse("G3", code),
+            }
+        }
+        Ok(None) => {}
+        Err(field) => {
+            reply.invalid_request_field = Some(field.into());
+            return reply.refuse("G3", "invalid_request");
+        }
     }
     if handle.status != "enabled" {
         return reply.refuse("G5", "handle_disabled");
@@ -652,7 +685,6 @@ pub(super) fn run_scoped_mode(
     if let Some(moved) = moved {
         authority.baseline["residence"] = moved.residence();
     }
-    let planned = super::effects::plan(&mapped);
     if planned.is_empty() || planned.len() > 6 {
         return reply.refuse("G3", "request_field_forbidden{field: body}");
     }

@@ -15,6 +15,7 @@ pub mod reads;
 pub mod receipt;
 pub mod resolver;
 pub mod sweeper;
+pub mod vocabulary;
 
 /// The principal that bot requests from AFT's GitHub shim carry when they
 /// reach plexus. Each imported handle's write grants name it. Other modules

@@ -104,6 +104,7 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
                 crate::github::credential::UNRESOLVABLE_PERMANENT
             }
             "nonce_in_flight" => "nonce_in_flight",
+            crate::github::vocabulary::UNSUPPORTED => crate::github::vocabulary::UNSUPPORTED,
             "store_failure" | "store_error" => "store_failure",
             _ => "transport_not_sent",
         }

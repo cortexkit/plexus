@@ -12,6 +12,7 @@ use crate::credentials::CredentialSource;
 use crate::github::moved_bot::MovedBot;
 use crate::github::receipt::Claim;
 use crate::github::receipt::DEFAULT_CLAIM_LEASE_SECONDS;
+use crate::github::vocabulary;
 use crate::governance::GovernanceEngine;
 use crate::storage::PlexusStore;
 use crate::transport::Transport;
@@ -74,6 +75,7 @@ pub fn bot_request_scoped_with_expect<C: CredentialSource + ?Sized, T: Transport
         nonce,
         expect,
         None,
+        None,
         request_id,
         claim_owner,
         now,
@@ -81,7 +83,8 @@ pub fn bot_request_scoped_with_expect<C: CredentialSource + ?Sized, T: Transport
 }
 
 /// Like [`bot_request_scoped_with_expect`], with an optional run scope that
-/// must remain a live child of the authoritative route scope before each write.
+/// must remain a live child of the authoritative route scope before each write,
+/// and an optional GitHub vocabulary digest for the write and its pre-reads.
 #[allow(clippy::too_many_arguments)]
 pub fn bot_request_scoped_with_preconditions<
     C: CredentialSource + ?Sized,
@@ -95,6 +98,7 @@ pub fn bot_request_scoped_with_preconditions<
     nonce: &str,
     expect: Option<&Value>,
     run_scope: Option<&Value>,
+    action_digest: Option<&Value>,
     request_id: &str,
     claim_owner: &str,
     now: i64,
@@ -109,6 +113,7 @@ pub fn bot_request_scoped_with_preconditions<
         nonce,
         expect,
         run_scope,
+        action_digest,
         request_id,
         claim_owner,
         now,
@@ -128,6 +133,7 @@ pub fn bot_request_moved<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     nonce: &str,
     expect: Option<&Value>,
     run_scope: Option<&Value>,
+    action_digest: Option<&Value>,
     request_id: &str,
     claim_owner: &str,
     now: i64,
@@ -145,6 +151,7 @@ pub fn bot_request_moved<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         nonce,
         expect,
         run_scope,
+        action_digest,
         request_id,
         claim_owner,
         now,
@@ -162,6 +169,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     nonce: &str,
     expect: Option<&Value>,
     run_scope: Option<&Value>,
+    action_digest: Option<&Value>,
     request_id: &str,
     claim_owner: &str,
     now: i64,
@@ -179,6 +187,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 nonce,
                 expect,
                 run_scope,
+                action_digest,
                 request_id,
                 claim_owner,
                 now,
@@ -214,6 +223,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         nonce,
         expect,
         run_scope,
+        action_digest,
         request_id,
         claim_owner,
         now,
@@ -274,6 +284,13 @@ fn replay_or_refusal(reply: &gates::GateReply) -> Value {
             "message":format!("consent_unavailable for action '{}': flows cannot request consent", reply.action)});
     }
     let mut value = json!({"status":"refused","refusal_code":code});
+    if code.as_deref() == Some(vocabulary::UNSUPPORTED) {
+        value["code"] = json!(vocabulary::UNSUPPORTED);
+        value["transmission"] = json!("not_sent");
+        value["retryable"] = json!(false);
+        value["retry_same_nonce"] = json!(false);
+        return value;
+    }
     // A payload mismatch can never succeed with the same nonce: the nonce
     // already belongs to a different payload, so callers must use a new nonce.
     value["retry_same_nonce"] = json!(code.as_deref() != Some("nonce_payload_mismatch"));

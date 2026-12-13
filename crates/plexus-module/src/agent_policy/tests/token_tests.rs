@@ -3,6 +3,7 @@ use crate::github_react_tests::{runtime_with_actions_and_provider, send, stamp, 
 use plexus_core::credentials::CkcredCredentialSource;
 use plexus_core::github::credential::HandleCredentialPreparer;
 use plexus_core::{MockResponse, MockTransport};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const REPO: &str = "org/repo";
 const IDENTITY: &str = "github_app:app-fixture";
@@ -11,6 +12,11 @@ const FIXTURE: &str =
 const DRAFT: &str = include_str!(
     "../../../../plexus-core/tests/fixtures/agent_policy/github-rules-revision-2-kinds.draft.json"
 );
+const COMMENT_DIGEST: &str = "050bff41fb2c09da3e0554b5d32d0de0c3b865a568cfaea81eba4a20d079619c";
+const REPO_DIGEST: &str = "a287d5850f77faa962b925b23092270ded62651ea4d76c24c558427b5680fe9e";
+const ISSUE_DIGEST: &str = "f1b5b722c455cee2c8a00420c04c6bbe34751fb3545ba470f3a6721d8293d0fb";
+const ISSUE_EDIT_DIGEST: &str = "8a937a0a3e88ad4f638fdd2b5fb81893d94250ea045d2531f2066d6011195e33";
+const WRONG_DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 fn draft_policy() -> Value {
     let mut reply = ready_for(2, AGENT, IDENTITY, REPO);
@@ -43,6 +49,7 @@ struct TokenVault {
     reply: Mutex<Result<Value, CkcredRouteError>>,
     scoped_refusal: Mutex<Option<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
+    action_capability: AtomicBool,
 }
 
 impl TokenVault {
@@ -56,6 +63,10 @@ impl TokenVault {
 }
 
 impl CkcredRoutePeer for TokenVault {
+    fn supports_policy_token_action(&self) -> bool {
+        self.action_capability.load(Ordering::Relaxed)
+    }
+
     fn call(&self, op: &str, args: Value) -> Result<Value, CkcredRouteError> {
         if op == "policy.active" {
             return self.active.call(op, args);
@@ -102,6 +113,7 @@ impl Fixture {
             reply: Mutex::new(Ok(vector("issue_none_kind"))),
             scoped_refusal: Mutex::default(),
             calls: Mutex::default(),
+            action_capability: AtomicBool::new(false),
         });
         let provider = Arc::new(HandleCredentialPreparer::new(
             CkcredCredentialSource::new(vault.clone()),
@@ -328,6 +340,284 @@ fn broad() -> (String, Value) {
         "credential.get_scoped".into(),
         json!({"credential_id":IDENTITY}),
     )
+}
+
+fn write_arguments(nonce: &str, request: Value, digest: Option<&Value>) -> Value {
+    let mut args = json!({"op":"bot_request","request_nonce":nonce,"request":request});
+    if let Some(digest) = digest {
+        args["action_digest"] = digest.clone();
+    }
+    args
+}
+
+fn read_arguments(path: &str, digest: &str) -> Value {
+    json!({"repository":REPO,"action":"github.repo.get","action_digest":digest,"args":{"path":path}})
+}
+
+fn assert_digest_write_refusal(reply: &Value) {
+    assert_eq!(
+        reply["result"],
+        json!({
+            "status":"refused", "refusal_code":"action_digest_unsupported",
+            "code":"action_digest_unsupported", "transmission":"not_sent",
+            "retryable":false, "retry_same_nonce":false
+        })
+    );
+}
+
+async fn assert_digest_refuses_before_claim(request: Value, digest: &str) {
+    let f = Fixture::new(true);
+    let nonce = "refused";
+    let args = write_arguments(nonce, request, Some(&json!(digest)));
+    let reply = f.send("github", args).await;
+    assert_digest_write_refusal(&reply);
+    assert!(f
+        .state
+        .store()
+        .github_receipt(AGENT, nonce)
+        .unwrap()
+        .is_none());
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_mismatch_never_claims() {
+    assert_digest_refuses_before_claim(comment(), WRONG_DIGEST).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_unknown_action_never_claims() {
+    let mut unknown = comment();
+    unknown["action"] = json!("synthetic-unknown-action");
+    assert_digest_refuses_before_claim(unknown, COMMENT_DIGEST).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_uncovered_pre_read_never_claims() {
+    assert_digest_refuses_before_claim(issue_edit(), ISSUE_EDIT_DIGEST).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_is_not_part_of_the_fingerprint_or_terminal_reply() {
+    let f = Fixture::new(true);
+    let legacy = f.write("legacy", comment()).await;
+    assert_eq!(legacy["result"]["status"], "completed", "{legacy}");
+    let checked = f
+        .send(
+            "github",
+            write_arguments("checked", comment(), Some(&json!(COMMENT_DIGEST))),
+        )
+        .await;
+    assert_eq!(
+        serde_json::to_vec(&checked).unwrap(),
+        serde_json::to_vec(&legacy).unwrap()
+    );
+    let store = f.state.store();
+    let fingerprint = |nonce| {
+        store
+            .github_receipt(AGENT, nonce)
+            .unwrap()
+            .unwrap()
+            .request_fingerprint
+    };
+    assert_eq!(fingerprint("checked"), fingerprint("legacy"));
+    for digest in [json!(WRONG_DIGEST), Value::Null] {
+        let replay = f
+            .send(
+                "github",
+                write_arguments("legacy", comment(), Some(&digest)),
+            )
+            .await;
+        assert_eq!(replay, legacy);
+    }
+    assert_eq!(
+        f.vault.calls(),
+        [
+            narrowed("add_issue_comment", 1),
+            narrowed("add_issue_comment", 1)
+        ]
+    );
+    assert_eq!(f.transport.requests().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_malformed_refuses_by_field_on_writes_and_reads() {
+    let f = Fixture::new(true);
+    for digest in [
+        json!("F".repeat(64)),
+        json!({"authorization":"not a digest"}),
+        Value::Null,
+    ] {
+        let reply = f
+            .send(
+                "github",
+                write_arguments("malformed", comment(), Some(&digest)),
+            )
+            .await;
+        assert_eq!(
+            reply["result"]["refusal_code"], "invalid_request",
+            "{reply}"
+        );
+        assert_eq!(reply["result"]["field"], "action_digest");
+        assert_eq!(reply["result"]["transmission"], "not_sent");
+        let mut read = read_arguments("", REPO_DIGEST);
+        read["action_digest"] = digest;
+        let reply = f.send("github_read", read).await;
+        assert_eq!(
+            reply["error"],
+            json!({"code":"invalid_request","field":"action_digest","transmission":"not_sent"})
+        );
+    }
+    assert!(f
+        .state
+        .store()
+        .github_receipt(AGENT, "malformed")
+        .unwrap()
+        .is_none());
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_vault_capability_controls_pair_and_suffix_names_its_own_action() {
+    for supported in [false, true] {
+        let f = Fixture::new(true);
+        f.vault
+            .action_capability
+            .store(supported, Ordering::Relaxed);
+        for (path, action, digest) in [
+            ("", "github.repo.get", REPO_DIGEST),
+            ("issues/42", "github.issue.get", ISSUE_DIGEST),
+        ] {
+            let reply = f.send("github_read", read_arguments(path, digest)).await;
+            assert_eq!(reply["result"]["status"], 200, "{reply}");
+            let mut expected = narrowed(action, 1);
+            if supported {
+                expected.1["action"] = json!(action);
+                expected.1["action_digest"] = json!(digest);
+            }
+            assert_eq!(f.vault.calls().last(), Some(&expected));
+        }
+        let reply = f.read_root("").await;
+        assert!(reply.get("result").is_some(), "{reply}");
+        assert_eq!(
+            f.vault.calls().last(),
+            Some(&narrowed("github.repo.get", 1))
+        );
+        for path in ["issues/42", "not-a-vocabulary-path"] {
+            let reply = f
+                .send("github_read", read_arguments(path, REPO_DIGEST))
+                .await;
+            assert_eq!(
+                reply["error"],
+                json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false})
+            );
+        }
+        assert_eq!(f.vault.calls().len(), 3);
+        assert_eq!(f.transport.requests().len(), 3);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_vault_refusal_is_permanent_and_not_sent() {
+    let f = Fixture::new(true);
+    f.vault.action_capability.store(true, Ordering::Relaxed);
+    let transcript: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/claustrum-broker-action/cases.json"
+    ))
+    .unwrap();
+    let mismatch = transcript["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "issue_action_wrong_digest")
+        .unwrap();
+    f.vault.set_token_reply(mismatch["body"].clone());
+    let write = f
+        .send(
+            "github",
+            write_arguments("vault-refused", comment(), Some(&json!(COMMENT_DIGEST))),
+        )
+        .await;
+    assert_digest_write_refusal(&write);
+    let read = f.send("github_read", read_arguments("", REPO_DIGEST)).await;
+    assert_eq!(
+        read["error"],
+        json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false})
+    );
+    assert!(f.transport.requests().is_empty());
+    assert_eq!(f.vault.calls().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_reply_contract() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../plexus-core/tests/fixtures/gh_shim_wire/action-digest-replies");
+    let regenerate = std::env::var("PLEXUS_REGENERATE_GH_ROUTE_REPLIES").as_deref() == Ok("1");
+    if regenerate {
+        std::fs::create_dir_all(&directory).unwrap();
+    }
+    for (name, tool, args, sent) in [
+        (
+            "bot-request-matching",
+            "github",
+            write_arguments("contract-matching", comment(), Some(&json!(COMMENT_DIGEST))),
+            true,
+        ),
+        (
+            "bot-request-mismatching",
+            "github",
+            write_arguments(
+                "contract-mismatching",
+                comment(),
+                Some(&json!(WRONG_DIGEST)),
+            ),
+            false,
+        ),
+        (
+            "github-read-matching",
+            "github_read",
+            read_arguments("", REPO_DIGEST),
+            true,
+        ),
+        (
+            "github-read-mismatching",
+            "github_read",
+            read_arguments("", WRONG_DIGEST),
+            false,
+        ),
+    ] {
+        let f = Fixture::new(true);
+        let reply = f.send(tool, args.clone()).await;
+        assert_eq!(
+            f.transport.requests().len(),
+            usize::from(sent),
+            "{name}: {reply}"
+        );
+        match (tool, sent) {
+            ("github", true) => assert_eq!(reply["result"]["status"], "completed", "{reply}"),
+            ("github", false) => assert_digest_write_refusal(&reply),
+            (_, true) => assert_eq!(
+                reply["result"],
+                json!({"status":200,"body":{"ok":true},"next_page":null})
+            ),
+            (_, false) => assert_eq!(
+                reply["error"],
+                json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false})
+            ),
+        }
+        let mut sample =
+            json!({"name":name,"request":{"name":tool,"arguments":args},"reply":reply});
+        sample.sort_all_objects();
+        let rendered = serde_json::to_string_pretty(&sample).unwrap() + "\n";
+        let path = directory.join(format!("{name}.json"));
+        if regenerate {
+            std::fs::write(path, rendered).unwrap();
+        } else {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), rendered, "{name}");
+        }
+    }
 }
 
 fn assert_transient_code_read_refusal(reply: Value, retryable: bool) {

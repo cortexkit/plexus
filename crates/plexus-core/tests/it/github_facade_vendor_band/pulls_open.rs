@@ -47,6 +47,7 @@ fn pulls_open_wire_uses_fixed_query_and_bound_bot_token() {
         &json!({"head_prefix":"land/"}),
         Some(&scope),
         None,
+        None,
     )
     .unwrap();
     assert_eq!(

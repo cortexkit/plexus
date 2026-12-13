@@ -555,6 +555,45 @@ async fn bulk_closed_fields_and_refusal_echoes_are_preserved() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_digest_bulk_matches_root_but_rejects_uncovered_job_lookup() {
+    let (runtime, _store, transport, _scratch) = setup(&source_vector("job-log-range")["github"]);
+    transport.set_response_for_method(
+        "github.repo.get",
+        "",
+        MockResponse::Success(json!({"status":200,"body":{"id":42},"next_page":null})),
+    );
+    let mut params = json!({"action":"github.repo.get", "repository":"o/x", "args":{"path":""}});
+    let call = |params| async {
+        let body = send_bound(
+            &runtime,
+            "aft",
+            Some(head(Some("agent-x"))),
+            &bulk_call(params),
+        )
+        .await;
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let legacy = call(params.clone()).await;
+    assert_eq!(legacy["result"]["body"]["id"], 42);
+    params["action_digest"] =
+        json!("a287d5850f77faa962b925b23092270ded62651ea4d76c24c558427b5680fe9e");
+    assert_eq!(call(params.clone()).await, legacy);
+    let unsupported =
+        json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false});
+    params["action_digest"] = json!("0".repeat(64));
+    assert_eq!(call(params.clone()).await["error"], unsupported);
+    let invalid =
+        json!({"code":"invalid_request","field":"action_digest","transmission":"not_sent"});
+    params["action_digest"] = Value::Null;
+    assert_eq!(call(params).await["error"], invalid);
+    let mut job = source_vector("job-log-range")["request"]["params"].clone();
+    job["action_digest"] =
+        json!("fcf7c44da0f4b14d6dc33c68a2d2a8d385d15ced77cd602e7571dad2f9b8123b");
+    assert_eq!(call(job).await["error"], unsupported);
+    assert_eq!(transport.requests().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bulk_keeps_one_mib_replies_and_job_log_length_cap() {
     let (runtime, _store, transport, _scratch) = setup(&source_vector("job-log-range")["github"]);
     let text = "x".repeat(1_048_576);

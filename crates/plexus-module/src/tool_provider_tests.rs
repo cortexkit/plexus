@@ -1109,6 +1109,20 @@ fn role_describe_lists_every_catalog_tool_tag() {
     );
 }
 
+#[test]
+fn role_describe_advertises_action_digest_only_with_complete_vocabulary() {
+    use plexus_core::github::vocabulary;
+    let describe = reply(ops::ROLE_DESCRIBE, &Map::new()).unwrap();
+    assert_eq!(
+        describe["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == vocabulary::CAPABILITY),
+        vocabulary::complete_coverage(),
+    );
+}
+
 #[tokio::test]
 async fn tool_catalog_route_refuses_unknown_or_unsupported_fields() {
     for (arguments, field) in [

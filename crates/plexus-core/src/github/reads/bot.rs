@@ -43,6 +43,13 @@ pub const BULK_ACTIONS: &[&str] = &[
 pub(crate) const JOB_GET_ACTION: &str = "github.actions.job.get";
 pub(crate) const JOB_LOG_ACTION: &str = "github.actions.job_log";
 
+pub(crate) fn kinds_for_read(action: &str) -> impl Iterator<Item = &str> {
+    (action == JOB_LOG_ACTION)
+        .then_some(JOB_GET_ACTION)
+        .into_iter()
+        .chain(std::iter::once(action))
+}
+
 /// Catalog authority needed for agent-bot reads, including both job-log legs.
 /// Import and operator upgrades use this same set of exact action names.
 pub const GRANT_ACTIONS: &[&str] = &[
@@ -206,6 +213,7 @@ pub(crate) fn next_page(link: Option<&str>) -> Option<u64> {
 /// Why a bot read was refused or failed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BotReadError {
+    ActionDigestUnsupported,
     /// The route's stamp names no agent a bot read can use.
     AgentIdentityRequired,
     /// The repository is not bound to the agent's enabled bot.
@@ -364,6 +372,7 @@ struct BotCall<'a, C: CredentialSource + ?Sized, T: Transport + ?Sized> {
     scope: Option<&'a CallScope>,
     handle: GithubHandle,
     diagnostic_tool: &'static str,
+    action_binding: Option<crate::github::vocabulary::ActionBinding>,
 }
 
 impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> BotCall<'_, C, T> {
@@ -426,6 +435,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> BotCall<'_, C, T> {
             &self.handle.app_handle_id,
             &self.repository,
             None,
+            self.action_binding.as_ref(),
         );
         match dispatch.outcome {
             TransportOutcome::Completed {
@@ -543,12 +553,14 @@ fn prepare_for_identity<'a, C: CredentialSource + ?Sized, T: Transport + ?Sized>
         scope,
         handle,
         diagnostic_tool,
+        action_binding: None,
     })
 }
 
 /// A moved agent reads only its bot's repositories. Like local bot reads,
 /// the originating module (from Callosum's `origin_principal`) needs an
 /// invoke grant for the read, which counts against the bot's budget.
+#[allow(clippy::too_many_arguments)]
 pub fn read_moved<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     moved: &crate::github::moved_bot::MovedBot<'_>,
@@ -557,6 +569,7 @@ pub fn read_moved<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     scope: Option<&CallScope>,
     bulk: bool,
+    action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
     let principal = moved.principal();
     let supported = if bulk {
@@ -581,9 +594,9 @@ pub fn read_moved<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         if bulk { BULK_METHOD } else { "github" },
     )?;
     if action == JOB_LOG_ACTION {
-        job_log_prepared(call, args)
+        job_log_prepared(call, args, action_digest)
     } else {
-        read_prepared(call, action, args)
+        read_prepared(call, action, args, action_digest)
     }
 }
 
@@ -591,6 +604,7 @@ pub fn read_moved<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
 /// That agent is the head's `agent_id` in `scope`, or `on_behalf_of_agent` for
 /// a worker; the bot is the one bound to the repository in `repository`, and
 /// it must belong to that agent.
+#[allow(clippy::too_many_arguments)]
 pub fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     principal: &str,
@@ -599,6 +613,7 @@ pub fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     scope: Option<&CallScope>,
     on_behalf_of_agent: Option<&str>,
+    action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
     let call = prepare(
         engine,
@@ -608,17 +623,35 @@ pub fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         on_behalf_of_agent,
         "github",
     )?;
-    read_prepared(call, action, args)
+    read_prepared(call, action, args, action_digest)
 }
 
 fn read_prepared<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
-    call: BotCall<'_, C, T>,
+    mut call: BotCall<'_, C, T>,
     action: &str,
     args: &Value,
+    action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
     let (owner, repo) = resolver::split_repository(&call.repository)
         .map_err(|_| BotReadError::RepositoryNotVisible)?;
     let vendor = vendor_args(action, owner, repo, args)?;
+    if let Some(digest) = action_digest {
+        let binding = if action == "github.repo.get"
+            && vendor
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| !path.is_empty())
+        {
+            call.engine.bind_repo_get_suffix(
+                &call.repository,
+                &Value::Object(vendor.clone()),
+                digest,
+            )
+        } else {
+            crate::github::vocabulary::check(action, digest, kinds_for_read(action))
+        };
+        call.action_binding = Some(binding.map_err(|_| BotReadError::ActionDigestUnsupported)?);
+    }
     let response = call.dispatch(action, vendor, 1)?;
     if action == "github.pulls.open" {
         return open_pulls::project(&call.repository, args["head_prefix"].as_str(), &response);
@@ -657,6 +690,7 @@ pub fn job_log<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     scope: Option<&CallScope>,
     on_behalf_of_agent: Option<&str>,
+    action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
     let call = prepare(
         engine,
@@ -666,12 +700,13 @@ pub fn job_log<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         on_behalf_of_agent,
         "github",
     )?;
-    job_log_prepared(call, args)
+    job_log_prepared(call, args, action_digest)
 }
 
 /// Reuse the tool's bot, grants, budget and projections, but distinguish the
 /// programmatic operation in governance diagnostics.
 /// Caller admission belongs to the route handler, not to this read engine.
+#[allow(clippy::too_many_arguments)]
 pub fn read_bulk<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     principal: &str,
@@ -680,6 +715,7 @@ pub fn read_bulk<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     scope: Option<&CallScope>,
     on_behalf_of_agent: Option<&str>,
+    action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
     if !BULK_ACTIONS.contains(&action) {
         return Err(not_allowed("action"));
@@ -693,16 +729,27 @@ pub fn read_bulk<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         BULK_METHOD,
     )?;
     if action == JOB_LOG_ACTION {
-        job_log_prepared(call, args)
+        job_log_prepared(call, args, action_digest)
     } else {
-        read_prepared(call, action, args)
+        read_prepared(call, action, args, action_digest)
     }
 }
 
 fn job_log_prepared<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
-    call: BotCall<'_, C, T>,
+    mut call: BotCall<'_, C, T>,
     args: &Value,
+    action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
+    if let Some(digest) = action_digest {
+        call.action_binding = Some(
+            crate::github::vocabulary::check(
+                JOB_LOG_ACTION,
+                digest,
+                kinds_for_read(JOB_LOG_ACTION),
+            )
+            .map_err(|_| BotReadError::ActionDigestUnsupported)?,
+        );
+    }
     let fields = arguments(args, &["job_id", "offset", "length"])?;
     let job_id = fields
         .get("job_id")

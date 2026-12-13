@@ -1,0 +1,257 @@
+//! The vault's released GitHub action definitions, independent of local grants.
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+pub const CAPABILITY: &str = "plexus:github.action-digest/v1";
+pub const UNSUPPORTED: &str = "action_digest_unsupported";
+
+// Old definitions remain available to older callers. Keep the newest release last.
+const RELEASES: &[&str] = &[include_str!(
+    "../../../plexus-module/tests/fixtures/github-vocabulary-v1/github-vocabulary.json"
+)];
+
+#[derive(Deserialize)]
+struct Vocabulary {
+    actions: Vec<Definition>,
+    kinds: Vec<Kind>,
+}
+
+#[derive(Deserialize)]
+struct Definition {
+    id: String,
+    definition_digest: String,
+    definition: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct Kind {
+    kind: String,
+    class: super::agent_policy::Class,
+    requests: Vec<super::agent_policy::Request>,
+}
+
+static VERSIONS: LazyLock<Vec<Vocabulary>> = LazyLock::new(|| {
+    RELEASES
+        .iter()
+        .map(|release| serde_json::from_str(release).expect("pinned GitHub vocabulary parses"))
+        .collect()
+});
+
+/// A checked caller digest, bound to the action and the kinds covered by the
+/// same released definition. Only these pairs may reach credential.policy_token.
+#[derive(Clone, Debug)]
+pub struct ActionBinding {
+    action: String,
+    digest: String,
+    kinds: BTreeSet<String>,
+}
+
+impl ActionBinding {
+    pub fn action(&self) -> &str {
+        &self.action
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    pub fn covers(&self, kind: &str) -> bool {
+        self.kinds.contains(kind)
+    }
+}
+
+pub fn parse(value: Option<&Value>) -> Result<Option<&str>, &'static str> {
+    value
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| {
+                    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+                .ok_or("action_digest")
+        })
+        .transpose()
+}
+
+pub fn check<'a>(
+    action: &str,
+    digest: &str,
+    kinds: impl IntoIterator<Item = &'a str>,
+) -> Result<ActionBinding, &'static str> {
+    check_versions(VERSIONS.iter(), action, digest, kinds)
+}
+
+/// A suffix's active policy kind must also be the unique match under the
+/// released definition, not merely have the same name as a released kind.
+pub fn check_suffix(
+    kind: &str,
+    digest: &str,
+    repository: &str,
+    args: &Value,
+) -> Result<ActionBinding, &'static str> {
+    use super::agent_policy::{match_suffix_kinds, SuffixMatch};
+    let versions = VERSIONS.iter().filter(|release| {
+        let matched = match_suffix_kinds(
+            repository,
+            args,
+            release
+                .kinds
+                .iter()
+                .map(|kind| (kind.kind.as_str(), &kind.class, kind.requests.as_slice())),
+        );
+        matches!(matched, SuffixMatch::Unique(matched) if matched == kind)
+    });
+    check_versions(versions, kind, digest, [kind])
+}
+
+fn check_versions<'a, 'v>(
+    versions: impl IntoIterator<Item = &'v Vocabulary>,
+    action: &str,
+    digest: &str,
+    kinds: impl IntoIterator<Item = &'a str>,
+) -> Result<ActionBinding, &'static str> {
+    let kinds: Vec<_> = kinds.into_iter().collect();
+    versions
+        .into_iter()
+        .flat_map(|version| &version.actions)
+        .find(|entry| {
+            entry.id == action
+                && entry.definition_digest == digest
+                && kinds.iter().all(|kind| entry.definition.contains(*kind))
+        })
+        .map(|entry| ActionBinding {
+            action: entry.id.clone(),
+            digest: digest.into(),
+            kinds: entry.definition.clone(),
+        })
+        .ok_or(UNSUPPORTED)
+}
+
+pub fn invalid_request() -> Value {
+    json!({"error":{"code":"invalid_request","field":"action_digest","transmission":"not_sent"}})
+}
+
+pub fn refusal() -> Value {
+    json!({"error":{"code":UNSUPPORTED,"transmission":"not_sent","retryable":false}})
+}
+
+/// Only reads using an agent's policy token contribute to rollout coverage.
+/// Public read wrappers on operator connections don't mint a narrowed bot key.
+fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
+    let Some(newest) = versions.last() else {
+        return BTreeMap::from([(CAPABILITY, BTreeSet::from(["no vocabulary"]))]);
+    };
+    let mut gaps = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut check = |action, kind| {
+        if !newest
+            .actions
+            .iter()
+            .any(|entry| entry.id == action && entry.definition.contains(kind))
+        {
+            gaps.entry(action).or_default().insert(kind);
+        }
+    };
+    use super::{facade::effects, reads::bot};
+    for action in effects::REQUEST_KINDS {
+        for kind in effects::effects_for_kind(action)
+            .iter()
+            .chain(effects::reads_for_kind(action).unwrap_or_default())
+        {
+            check(*action, *kind);
+        }
+    }
+    for action in bot::ACTIONS.iter().chain(bot::BULK_ACTIONS) {
+        for kind in bot::kinds_for_read(action) {
+            check(action, kind);
+        }
+    }
+    // A repo.get suffix routes through a named, repository-relative GET kind.
+    // A new release must not silently drop one carried by an older release.
+    for kind in versions.iter().flat_map(|release| &release.kinds) {
+        if kind.requests.iter().any(super::agent_policy::is_suffix_get) {
+            check(&kind.kind, &kind.kind);
+        }
+    }
+    gaps
+}
+
+pub fn complete_coverage() -> bool {
+    static COMPLETE: LazyLock<bool> = LazyLock::new(|| coverage_gaps(&VERSIONS).is_empty());
+    *COMPLETE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const V1_COMMENT: &str = "050bff41fb2c09da3e0554b5d32d0de0c3b865a568cfaea81eba4a20d079619c";
+
+    #[test]
+    fn carried_versions_validate_their_own_kind_sets() {
+        let next_digest = "f".repeat(64);
+        let next = Vocabulary {
+            kinds: vec![],
+            actions: vec![Definition {
+                id: "comment".into(),
+                definition_digest: next_digest.clone(),
+                definition: BTreeSet::from(["add_issue_comment".into(), "github.issue.get".into()]),
+            }],
+        };
+        let versions = [serde_json::from_str(RELEASES[0]).unwrap(), next];
+        let old = check_versions(&versions, "comment", V1_COMMENT, ["add_issue_comment"]).unwrap();
+        assert_eq!(old.digest(), V1_COMMENT);
+        assert!(!old.covers("github.issue.get"));
+        let legs = ["add_issue_comment", "github.issue.get"];
+        assert!(check_versions(&versions, "comment", V1_COMMENT, legs).is_err());
+        assert!(check_versions(&versions, "comment", &next_digest, legs).is_ok());
+    }
+
+    #[test]
+    fn suffix_requires_released_match_as_well_as_the_policy_kind_name() {
+        const DIGEST: &str = "f1b5b722c455cee2c8a00420c04c6bbe34751fb3545ba470f3a6721d8293d0fb";
+        let args = |path| json!({"owner":"org","repo":"repo","path":path});
+        assert!(check_suffix("github.issue.get", DIGEST, "org/repo", &args("issues/42")).is_ok());
+        assert!(check_suffix(
+            "github.issue.get",
+            DIGEST,
+            "org/repo",
+            &args("not-issues/42")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn coverage_reports_missing_narrowed_legs_and_uses_the_newest_version() {
+        let gaps = coverage_gaps(&VERSIONS);
+        for (action, kinds) in &gaps {
+            println!(
+                "{action}: {}",
+                kinds.iter().copied().collect::<Vec<_>>().join(", ")
+            );
+        }
+        assert_eq!(complete_coverage(), gaps.is_empty());
+        let v1: Vocabulary = serde_json::from_str(RELEASES[0]).unwrap();
+        assert_eq!(
+            coverage_gaps(std::slice::from_ref(&v1))["comment_edit"],
+            BTreeSet::from(["github.issue_comment.get"]),
+        );
+        assert_eq!(
+            coverage_gaps(std::slice::from_ref(&v1))["github.actions.job_log"],
+            BTreeSet::from(["github.actions.job.get"]),
+        );
+
+        let mut complete: Vocabulary = serde_json::from_str(RELEASES[0]).unwrap();
+        for (action, kinds) in coverage_gaps(std::slice::from_ref(&v1)) {
+            complete
+                .actions
+                .iter_mut()
+                .find(|entry| entry.id == action)
+                .unwrap()
+                .definition
+                .extend(kinds.into_iter().map(str::to_owned));
+        }
+        assert!(coverage_gaps(&[v1, complete]).is_empty());
+    }
+}

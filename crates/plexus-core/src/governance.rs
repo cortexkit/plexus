@@ -1584,6 +1584,7 @@ struct GithubBotLeg<'a> {
     agent: &'a str,
     handle: &'a str,
     repository: &'a str,
+    binding: Option<&'a crate::github::vocabulary::ActionBinding>,
 }
 
 type SearchUsage<'a> = &'a dyn Fn(&TransportResponse) -> crate::usage::Report<'a>;
@@ -2033,6 +2034,7 @@ where
         handle: &str,
         repository: &str,
         run_deadline_ms: Option<u64>,
+        binding: Option<&crate::github::vocabulary::ActionBinding>,
     ) -> DispatchOutcome {
         self.dispatch_reserved(
             reservation,
@@ -2041,9 +2043,22 @@ where
                 agent,
                 handle,
                 repository,
+                binding,
             }),
             None,
         )
+    }
+
+    pub(crate) fn bind_repo_get_suffix(
+        &self,
+        repository: &str,
+        args: &Value,
+        digest: &str,
+    ) -> Result<crate::github::vocabulary::ActionBinding, &'static str> {
+        self.github_policy_tokens
+            .as_ref()
+            .ok_or(crate::github::vocabulary::UNSUPPORTED)?
+            .bind_repo_get_suffix(repository, args, digest)
     }
 
     #[cfg(feature = "test-support")]
@@ -2060,7 +2075,14 @@ where
                 .with_resolved_repository(repository)
                 .with_attributed_agent(agent),
         )?;
-        Ok(self.revalidate_and_dispatch_github_leg(&reservation, agent, handle, repository, None))
+        Ok(self.revalidate_and_dispatch_github_leg(
+            &reservation,
+            agent,
+            handle,
+            repository,
+            None,
+            None,
+        ))
     }
 
     fn dispatch_reserved(
@@ -2360,7 +2382,10 @@ where
                     if let (
                         Some(tokens),
                         Some(GithubBotLeg {
-                            agent, repository, ..
+                            agent,
+                            repository,
+                            binding,
+                            ..
                         }),
                     ) = (&self.github_policy_tokens, github_leg)
                     {
@@ -2383,6 +2408,7 @@ where
                                 identity,
                                 repository,
                                 &reservation.args,
+                                binding,
                             ) {
                                 Ok(RepoGetToken::Narrowed(token)) => Some(token),
                                 Ok(RepoGetToken::Broad(suffix)) => {
@@ -2401,6 +2427,7 @@ where
                                 identity,
                                 &reservation.action,
                                 repository,
+                                binding,
                             )? {
                                 Some(token) => Some(token),
                                 None => {

@@ -32,6 +32,7 @@ pub enum BotCredentialDenial {
     AuthRequired,
     Permanent,
     KindNotServed,
+    ActionDigestUnsupported,
     Legacy(&'static str),
 }
 
@@ -43,6 +44,7 @@ impl BotCredentialDenial {
             Self::Transient | Self::KindNotServed => UNRESOLVABLE_TRANSIENT,
             Self::AuthRequired => UNRESOLVABLE_AUTH_REQUIRED,
             Self::Permanent => UNRESOLVABLE_PERMANENT,
+            Self::ActionDigestUnsupported => super::vocabulary::UNSUPPORTED,
             Self::Legacy(code) => code,
         }
     }
@@ -118,6 +120,7 @@ pub trait GithubPolicyTokens: Send + Sync {
         identity: &str,
         kind: &str,
         repository: &str,
+        binding: Option<&super::vocabulary::ActionBinding>,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure>;
 
     fn prepare_repo_get_suffix(
@@ -126,7 +129,15 @@ pub trait GithubPolicyTokens: Send + Sync {
         identity: &str,
         repository: &str,
         args: &serde_json::Value,
+        binding: Option<&super::vocabulary::ActionBinding>,
     ) -> Result<RepoGetToken, RepoGetFailure>;
+
+    fn bind_repo_get_suffix(
+        &self,
+        repository: &str,
+        args: &serde_json::Value,
+        digest: &str,
+    ) -> Result<super::vocabulary::ActionBinding, &'static str>;
 
     fn record_leg(&self, narrowed: bool, broad_suffix: Option<BroadSuffix>);
 }

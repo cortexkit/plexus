@@ -164,6 +164,7 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         &handle.app_handle_id,
         repository,
         None,
+        reply.action_binding.as_ref(),
     );
     check_lease()?;
     taxonomy::dispatched(result)
@@ -803,6 +804,11 @@ fn refuse(
     if code == "review_thread_not_own" {
         value["transmission"] = json!("not_sent");
     }
+    if code == crate::github::vocabulary::UNSUPPORTED {
+        value["code"] = json!(code);
+        value["transmission"] = json!("not_sent");
+        value["retryable"] = json!(false);
+    }
     if code == STALE_RESIDENCE {
         value["code"] = json!("stale_authority");
         value["dimension"] = json!("residence");
@@ -935,7 +941,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         if failure.code == "outcome_unknown" {
             failure.code = "pre_dispatch_read_incomplete{reason: transport_unknown}".into();
             failure.retryable = true;
-        } else if not_sent {
+        } else if not_sent && failure.code != crate::github::vocabulary::UNSUPPORTED {
             failure.retryable = true;
         }
         let mut value = fail(reply, gate, failure);
@@ -1417,6 +1423,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             &handle.app_handle_id,
             repository,
             run_deadline_ms,
+            reply.action_binding.as_ref(),
         );
         if matches!(
             dispatch.outcome,

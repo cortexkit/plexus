@@ -20,31 +20,46 @@ impl AgentPolicy {
         let Some(rules) = self.rule_sets.github.as_ref() else {
             return SuffixMatch::None;
         };
-        let Some(path) = suffix_segments(repository, args) else {
-            return SuffixMatch::None;
-        };
-        let query = match args.get("query") {
-            None => None,
-            Some(Value::Object(query)) if query.values().all(Value::is_string) => Some(query),
-            Some(_) => return SuffixMatch::None,
-        };
-        let mut matches = rules.kinds.iter().filter(|kind| {
-            kind.requests.iter().any(|request| {
-                suffix_get(request).is_some_and(|(rest, template)| {
-                    rest.body.is_none()
-                        && template_matches(template, &path)
-                        && rest.query.as_ref().map_or_else(
-                            || kind.class == Class::Read || query.is_none_or(Map::is_empty),
-                            |constraints| query_matches(constraints, query),
-                        )
-                })
+        match_suffix_kinds(
+            repository,
+            args,
+            rules
+                .kinds
+                .iter()
+                .map(|kind| (kind.kind.as_str(), &kind.class, kind.requests.as_slice())),
+        )
+    }
+}
+
+pub(in crate::github) fn match_suffix_kinds<'a>(
+    repository: &str,
+    args: &Value,
+    kinds: impl IntoIterator<Item = (&'a str, &'a Class, &'a [Request])>,
+) -> SuffixMatch<'a> {
+    let Some(path) = suffix_segments(repository, args) else {
+        return SuffixMatch::None;
+    };
+    let query = match args.get("query") {
+        None => None,
+        Some(Value::Object(query)) if query.values().all(Value::is_string) => Some(query),
+        Some(_) => return SuffixMatch::None,
+    };
+    let mut matches = kinds.into_iter().filter(|(_, class, requests)| {
+        requests.iter().any(|request| {
+            suffix_get(request).is_some_and(|(rest, template)| {
+                rest.body.is_none()
+                    && template_matches(template, &path)
+                    && rest.query.as_ref().map_or_else(
+                        || **class == Class::Read || query.is_none_or(Map::is_empty),
+                        |constraints| query_matches(constraints, query),
+                    )
             })
-        });
-        match (matches.next(), matches.next()) {
-            (Some(_), Some(_)) => SuffixMatch::Ambiguous,
-            (Some(kind), None) => SuffixMatch::Unique(&kind.kind),
-            (None, _) => SuffixMatch::None,
-        }
+        })
+    });
+    match (matches.next(), matches.next()) {
+        (Some(_), Some(_)) => SuffixMatch::Ambiguous,
+        (Some((kind, _, _)), None) => SuffixMatch::Unique(kind),
+        (None, _) => SuffixMatch::None,
     }
 }
 
@@ -59,7 +74,7 @@ fn suffix_get(request: &Request) -> Option<(&RestRequest, &str)> {
     (!template.is_empty()).then_some((rest, template))
 }
 
-pub(super) fn is_suffix_get(request: &Request) -> bool {
+pub(in crate::github) fn is_suffix_get(request: &Request) -> bool {
     suffix_get(request).is_some_and(|(rest, template)| {
         let segments = template.split('/');
         let last = segments.clone().count() - 1;
