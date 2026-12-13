@@ -196,23 +196,35 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
         .all(|row| row.risk == "write" && row.actions == ["*"]));
 
     let rows = |agent| f.store.catalog_plugin_access_list(agent).unwrap();
-    let granted = |state| {
+    let permission_id = |agent| {
+        let rows = crate::permissions::list(&f.store, Some(agent), now_ms()).unwrap();
+        assert_eq!(rows.len(), 1);
+        Some(rows[0].id().to_owned())
+    };
+    let entry = |state, permission_id| {
         [PluginAccessEntry {
             package: PACKAGE.into(),
             state,
             tag: Some("plugin:alpha".into()),
+            permission_id,
         }]
     };
-    assert_eq!(rows("A"), granted(PluginAccessState::Granted));
-    assert_eq!(rows("unpicked"), granted(PluginAccessState::None));
+    assert_eq!(
+        rows("A"),
+        entry(PluginAccessState::Granted, permission_id("A"))
+    );
+    assert_eq!(rows("unpicked"), entry(PluginAccessState::None, None));
     assert_eq!(
         f.store
             .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
             .unwrap(),
         [change("A", PluginAccessState::None)]
     );
-    assert_eq!(rows("A"), granted(PluginAccessState::None));
-    assert_eq!(rows("B"), granted(PluginAccessState::Granted));
+    assert_eq!(rows("A"), entry(PluginAccessState::None, None));
+    assert_eq!(
+        rows("B"),
+        entry(PluginAccessState::Granted, permission_id("B"))
+    );
     assert_eq!(f.journal(), [grants[1].id.as_str()]);
     assert_eq!(
         f.store

@@ -574,6 +574,22 @@ pub fn list(
     store.read_permission_rows(|conn| list_on_conn(store, conn, agent_id, now))
 }
 
+/// The revocable plugin row ids for one agent, keyed by connection id.
+pub(crate) fn plugin_permission_ids_on_conn(
+    store: &PlexusStore,
+    conn: &rusqlite::Connection,
+    agent_id: &str,
+    now: i64,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    Ok(list_on_conn(store, conn, Some(agent_id), now)?
+        .into_iter()
+        .filter_map(|row| match row {
+            ListedRow::PluginAccess(row) => Some((row.connection_id, row.id)),
+            _ => None,
+        })
+        .collect())
+}
+
 pub(crate) fn list_on_conn(
     store: &PlexusStore,
     conn: &rusqlite::Connection,

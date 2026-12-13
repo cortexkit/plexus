@@ -19,6 +19,7 @@
         },
         {
           "package": "@cortexkit/plugin-notion",
+          "permission_id": "plx_387a6c0d4f98124cfd13d66e",
           "state": "granted",
           "tag": "plugin:notion/v1"
         }

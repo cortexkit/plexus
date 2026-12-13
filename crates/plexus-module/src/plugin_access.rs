@@ -104,14 +104,15 @@ fn state_reply(state: PluginAccessState) -> Value {
 }
 
 fn list_reply(entries: &[PluginAccessEntry]) -> Value {
-    // Members stay in package, state order with the capability tag last.
-    // A legacy install without stored capability metadata omits the tag.
     json!({"result":{"plugins":entries.iter().map(|entry| {
         let mut row = serde_json::Map::new();
         row.insert("package".into(), json!(entry.package));
         row.insert("state".into(), json!(state_name(entry.state)));
         if let Some(tag) = &entry.tag {
             row.insert("tag".into(), json!(tag));
+        }
+        if let Some(id) = &entry.permission_id {
+            row.insert("permission_id".into(), json!(id));
         }
         Value::Object(row)
     }).collect::<Vec<_>>()}})
@@ -1536,6 +1537,7 @@ pub(crate) mod tests {
         let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
         let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
         let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let cingulate = bind(&state, reserved("cingulate"), CallMode::Classic, None).await;
         let empty = list(&state, &service, A).await;
         assert_eq!(empty, json!({"result":{"plugins":[]}}));
         install(&store, "v1", true);
@@ -1545,23 +1547,42 @@ pub(crate) mod tests {
             json!({"result":{"state":"granted"}})
         );
         let granted = list(&state, &service, A).await;
+        let permissions = plugin_permission_rows(&state, &cingulate, A).await;
+        assert_eq!(permissions.len(), 1);
         assert_eq!(
             granted,
             json!({"result":{"plugins":[
                 {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1"},
-                {"package":PACKAGE,"state":"granted","tag":"plugin:notion/v1"},
+                {"package":PACKAGE,"state":"granted","tag":"plugin:notion/v1","permission_id":permissions[0]["id"]},
             ]}})
         );
         for agent in [A, B, "not-in-fleet"] {
             let listed = list(&state, &service, agent).await;
+            let mut permissions: BTreeMap<_, _> = plugin_permission_rows(&state, &cingulate, agent)
+                .await
+                .into_iter()
+                .map(|row| (row["subject_label"].as_str().unwrap().to_owned(), row))
+                .collect();
             for entry in listed["result"]["plugins"].as_array().unwrap() {
                 let package = entry["package"].as_str().unwrap();
+                let title = match package {
+                    PACKAGE => TITLE,
+                    PACKAGE_TWO => TITLE_TWO,
+                    _ => panic!("unexpected plugin package {package}"),
+                };
+                let permission = permissions.remove(title);
+                assert_eq!(
+                    entry.get("permission_id"),
+                    permission.as_ref().map(|row| &row["id"]),
+                    "{agent} {package}"
+                );
                 assert_eq!(
                     get_for(&state, &service, agent, package).await,
                     json!({"result":{"state":entry["state"]}}),
                     "{agent} {package}"
                 );
             }
+            assert!(permissions.is_empty(), "{agent}: {permissions:?}");
         }
         let direct_revoke = switch(&state, &direct, REVOKE, A).await;
         assert_eq!(direct_revoke, json!({"result":{"state":"none"}}));
@@ -1586,6 +1607,133 @@ pub(crate) mod tests {
             "list.json",
             json!({"empty":empty,"granted":granted,"direct_revoke":direct_revoke,"refusal":refusal}),
         );
+    }
+
+    async fn plugin_permission_rows(
+        state: &Arc<ModuleState>,
+        cingulate: &Arc<RouteBindings>,
+        agent: &str,
+    ) -> Vec<Value> {
+        let reply = Call::start(
+            state,
+            cingulate,
+            json!({"method":"permissions.list","params":{"agent_id":agent}}),
+        )
+        .reply()
+        .await;
+        reply["result"]["grants"]
+            .as_array()
+            .unwrap_or_else(|| panic!("expected a Permissions list: {reply}"))
+            .iter()
+            .filter(|row| row["scope"] == "plugin_access")
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn list_permission_id_revokes_both_grants_for_one_plugin() {
+        let path = Scratch::database("plugin-list-duplicate-grants");
+        let store = Arc::new(test_support::open_file_store(&path));
+        install(&store, "v1", true);
+        insert_legacy_grant(&path, "legacy-module", None, r#"["search"]"#);
+        insert_legacy_grant(&path, "legacy-agent", Some(A), r#"["search"]"#);
+        insert_legacy_grant(&path, "legacy-agent-duplicate", Some(A), r#"["search"]"#);
+        let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let cingulate = bind(&state, reserved("cingulate"), CallMode::Classic, None).await;
+
+        assert_eq!(
+            live_grant_rows(&path),
+            [
+                ("legacy-module".into(), None),
+                ("legacy-agent".into(), Some(A.into())),
+                ("legacy-agent-duplicate".into(), Some(A.into())),
+            ]
+        );
+        let list_before = list(&state, &service, A).await;
+        let plugins = list_before["result"]["plugins"].as_array().unwrap();
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0]["package"], PACKAGE);
+        assert_eq!(plugins[0]["state"], "granted");
+        let permissions_before = plugin_permission_rows(&state, &cingulate, A).await;
+        assert_eq!(permissions_before.len(), 1);
+        assert_eq!(permissions_before[0]["subject_label"], TITLE);
+        let id = plugins[0]["permission_id"].as_str().expect("permission_id");
+        assert_eq!(id, permissions_before[0]["id"]);
+
+        let revoked = Call::start(
+            &state,
+            &cingulate,
+            json!({"method":"permissions.revoke","params":{"id":id}}),
+        )
+        .reply()
+        .await;
+        assert_eq!(revoked, json!({"result":{"outcome":"revoked"}}));
+        assert!(live_grant_rows(&path).is_empty());
+
+        let list_after = list(&state, &service, A).await;
+        assert_eq!(
+            list_after,
+            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
+        );
+        let permissions_after = plugin_permission_rows(&state, &cingulate, A).await;
+        assert!(permissions_after.is_empty());
+        pin(
+            "list-two-grants.json",
+            json!({"list_before":list_before,"permission_before":permissions_before[0],
+                "permissions_revoke":revoked,"list_after":list_after,"permissions_after":permissions_after}),
+        );
+    }
+
+    #[tokio::test]
+    async fn list_carries_permission_id_for_revocable_partial_grant() {
+        use plexus_core::storage::GrantInput;
+
+        let store = Arc::new(test_support::open_memory_store("plugin-list-partial-grant"));
+        install(&store, "v1", true);
+        let carrier = GrantInput {
+            grant_id: "legacy-module".into(),
+            principal: "direct".into(),
+            connection_id: CONNECTION.into(),
+            grantee_principal: "reserved:prefrontal".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["search".into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        };
+        store.insert_grant(&carrier).unwrap();
+        // A legacy grant can name the requested action but still be too narrow
+        // to enable the plugin, because current plugin access must not expire.
+        store
+            .insert_agent_grant_for_test(
+                &GrantInput {
+                    grant_id: "legacy-partial-agent".into(),
+                    expires_at: Some(i64::MAX),
+                    ..carrier
+                },
+                A,
+            )
+            .unwrap();
+        let (state, _, transport) = module(store, FixtureFleet(Ok(fleet())));
+        let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+        let cingulate = bind(&state, reserved("cingulate"), CallMode::Classic, None).await;
+
+        let permissions = plugin_permission_rows(&state, &cingulate, A).await;
+        assert_eq!(permissions.len(), 1);
+        assert_eq!(permissions[0]["subject_label"], TITLE);
+        let listed = list(&state, &service, A).await;
+        assert_eq!(
+            listed,
+            json!({"result":{"plugins":[{
+                "package":PACKAGE,"state":"none","tag":"plugin:notion/v1","permission_id":permissions[0]["id"]
+            }]}})
+        );
+        assert_eq!(
+            invoke(&state, A).await["error"]["code"],
+            "agent_grant_absent"
+        );
+        assert!(transport.requests().is_empty());
+        pin("list-partial-grant.json", listed);
     }
 
     #[tokio::test]

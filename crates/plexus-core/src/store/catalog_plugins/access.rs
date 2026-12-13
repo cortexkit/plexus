@@ -27,6 +27,8 @@ pub struct PluginAccessEntry {
     pub package: String,
     pub state: PluginAccessState,
     pub tag: Option<String>,
+    /// The matching Permissions row, even if a partial grant leaves access off.
+    pub permission_id: Option<String>,
 }
 
 pub(crate) struct CheckedRevoke {
@@ -689,7 +691,13 @@ impl PlexusStore {
         agent_id: &str,
     ) -> Result<Vec<PluginAccessEntry>, StoreError> {
         self.inner.with_read(|conn| {
-            installs_on_conn(conn)?
+            let installs = installs_on_conn(conn)?;
+            if installs.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut permission_ids =
+                crate::permissions::plugin_permission_ids_on_conn(self, conn, agent_id, now_ms())?;
+            installs
                 .into_iter()
                 .map(|install| {
                     let pending = || {
@@ -705,10 +713,14 @@ impl PlexusStore {
                     if state == PluginAccessState::Granted && pending() {
                         state = PluginAccessState::None;
                     }
+                    let permission_id = permission_ids
+                        .remove(&install.connection_id)
+                        .filter(|_| !self.catalog_plugin_awaiting_recovery(&install.connection_id));
                     Ok(PluginAccessEntry {
                         tag: install.capability_tag.clone(),
                         package: install.package,
                         state,
+                        permission_id,
                     })
                 })
                 .collect()
