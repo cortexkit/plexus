@@ -11,6 +11,7 @@ use std::{
 };
 
 mod policy_pairing;
+mod settlement;
 
 const AGENT: &str = "agent_4444444444444444";
 const REPO: &str = "octo-owner/new-repo";
@@ -341,7 +342,8 @@ struct Cards {
     filed_ids: RefCell<BTreeSet<String>>,
     checked: RefCell<Vec<String>>,
     actions: RefCell<Vec<String>>,
-    withdraw_error: Cell<bool>,
+    read_error: Cell<Option<&'static str>>,
+    withdraw_error: Cell<Option<&'static str>>,
     lose_withdraw_reply: Cell<bool>,
 }
 impl Cards {
@@ -364,7 +366,8 @@ impl Cards {
             filed_ids: RefCell::new(BTreeSet::new()),
             checked: RefCell::new(Vec::new()),
             actions: RefCell::new(Vec::new()),
-            withdraw_error: Cell::new(false),
+            read_error: Cell::new(None),
+            withdraw_error: Cell::new(None),
             lose_withdraw_reply: Cell::new(false),
         }
     }
@@ -394,6 +397,9 @@ impl BindingCards for Cards {
             CardRequest::Get { card_id, .. } | CardRequest::Await { card_id, .. } => {
                 assert!(self.statements.borrow().values().any(|id| id == card_id));
                 self.checked.borrow_mut().push(card_id.into());
+                if let Some(code) = self.read_error.get() {
+                    return Err(code.into());
+                }
                 CardReply::State(
                     self.states
                         .borrow()
@@ -406,8 +412,8 @@ impl BindingCards for Cards {
                 self.actions
                     .borrow_mut()
                     .push(format!("withdraw:{card_id}"));
-                if self.withdraw_error.get() {
-                    return Err("withdraw_unavailable".into());
+                if let Some(code) = self.withdraw_error.get() {
+                    return Err(code.into());
                 }
                 self.states
                     .borrow_mut()
@@ -816,7 +822,7 @@ fn withdrawal_failure_preserves_the_record_and_retries_without_filing_or_binding
         let mut notice = notice_for(&old);
         notice["manifest_sha256"] = json!("a".repeat(64));
         f.proposal_for(&handle(), REPO, 29, 1);
-        f.cards.withdraw_error.set(true);
+        f.cards.withdraw_error.set(Some("consent_unavailable"));
         for _ in 0..2 {
             if from_notice {
                 f.pass().notice(notice.clone(), NOW).unwrap();
@@ -827,9 +833,8 @@ fn withdrawal_failure_preserves_the_record_and_retries_without_filing_or_binding
             assert_eq!(f.cards.attempts.get(), 0);
             assert!(!f.bound());
         }
-        assert_eq!(f.progress.logged.len(), 1);
-        f.cards.withdraw_error.set(false);
-        f.discover();
+        f.cards.withdraw_error.set(None);
+        f.pass().discover(NOW + 30_000).unwrap();
         assert_eq!(f.record().manifest_version, Some(30));
         assert_eq!(f.cards.attempts.get(), 1);
         assert_eq!(
@@ -839,7 +844,7 @@ fn withdrawal_failure_preserves_the_record_and_retries_without_filing_or_binding
                 .iter()
                 .filter(|a| a.starts_with("withdraw:"))
                 .count(),
-            3
+            2
         );
     }
 }
@@ -1122,7 +1127,7 @@ fn connector_home_fences_every_effect_and_disabled_is_dormant() {
 fn card_survives_restart_and_a_lost_file_reply_is_deduplicated() {
     let mut f = Fixture::new();
     f.cards.lose_reply.set(true);
-    assert!(f.pass().discover(NOW).is_err());
+    f.discover();
     assert_eq!(f.record().state, "pending");
     assert!(f.record().card_id.is_none());
     f.progress = Progress::default();

@@ -5,6 +5,40 @@ const LEGACY_HASH: &str = "sha256:0c7b15c538e300d7538923c11a6c3bf905197b3d664986
 const CREDENTIAL: &[u8] = b"plexus:vault-reference:v1\0apikey:fixture";
 
 #[test]
+fn manifest_card_approval_survives_import_and_defaults_false_on_old_stores() {
+    let before_approval = MIGRATIONS.iter().position(|m| m.version == 77).unwrap();
+    for approved in [false, true] {
+        let f = Fixture::new();
+        let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+        source
+            .migrate("plexus", &MIGRATIONS[..before_approval])
+            .unwrap();
+        source.with_conn(|conn| conn.execute_batch(
+            "INSERT INTO github_app_handle(app_handle_id,agent_id,app_id,credential_reference,status,connection_principal,connection_id)
+                 VALUES ('app','agent',7,'github_app:app','enabled','direct','c');
+             INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,statement_b64url,state,card_id,present)
+                 VALUES ('app','org/repo','agent','statement','awaiting_active','el_7',1);"
+        )).unwrap();
+        if approved {
+            assert_eq!(source.migrate("plexus", MIGRATIONS).unwrap().applied, 1);
+            source
+                .with_conn(|conn| {
+                    conn.execute_batch("UPDATE github_manifest_binding SET card_approved=1")
+                })
+                .unwrap();
+        }
+        drop(source);
+        f.import();
+        let dest = f.destination();
+        let (card, approval): (String, bool) = dest.query_row(
+            "SELECT card_id,card_approved FROM github_manifest_binding WHERE repository='org/repo'",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!((card.as_str(), approval), ("el_7", approved));
+    }
+}
+
+#[test]
 fn target_rules_survive_store_cutover_but_local_card_withdrawals_do_not() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();

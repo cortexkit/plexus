@@ -17,6 +17,7 @@ pub struct BindingRecord {
     pub expires_at_ms: Option<i64>,
     pub state: String,
     pub card_id: Option<String>,
+    pub card_approved: bool,
     pub present: bool,
     pub revision: i64,
 }
@@ -34,6 +35,7 @@ impl BindingRecord {
             expires_at_ms: None,
             state: "observed".into(),
             card_id: None,
+            card_approved: false,
             present: true,
             revision: -1,
         }
@@ -54,6 +56,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BindingRecord> {
         card_id: row.get(9)?,
         present: row.get(10)?,
         revision: row.get(11)?,
+        card_approved: row.get(12)?,
     })
 }
 
@@ -110,7 +113,7 @@ impl PlexusStore {
 
     pub fn github_manifest_bindings(&self) -> Result<Vec<BindingRecord>, StoreError> {
         self.inner.with_read(|conn| {
-            conn.prepare("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision FROM github_manifest_binding ORDER BY app_handle_id,repository")?
+            conn.prepare("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved FROM github_manifest_binding ORDER BY app_handle_id,repository")?
                 .query_map([], row)?.collect()
         })
     }
@@ -131,7 +134,7 @@ impl PlexusStore {
                 }
             }
             for repository in repositories {
-                conn.execute("UPDATE github_manifest_binding SET agent_id=?3,proposal_id=NULL,manifest_version=NULL,manifest_sha256=NULL,statement_b64url=NULL,expires_at_ms=NULL,state='observed',card_id=NULL,present=1,revision=revision+1
+                conn.execute("UPDATE github_manifest_binding SET agent_id=?3,proposal_id=NULL,manifest_version=NULL,manifest_sha256=NULL,statement_b64url=NULL,expires_at_ms=NULL,state='observed',card_id=NULL,present=1,revision=revision+1,card_approved=0
                     WHERE app_handle_id=?1 AND repository=?2 AND present=0", params![handle.app_handle_id, repository, handle.agent_id])?;
             }
             Ok(())
@@ -147,16 +150,36 @@ impl PlexusStore {
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             let changed = if record.revision == -1 {
-                conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision)
-                    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,0
+                conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved)
+                    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,0,?11
                     WHERE EXISTS(SELECT 1 FROM github_app_handle WHERE app_handle_id=?1 AND agent_id=?3 AND status='enabled')
                     ON CONFLICT(app_handle_id,repository) DO NOTHING",
-                    params![record.app_handle_id,record.repository,record.agent_id,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id])? == 1
-            } else { conn.execute("UPDATE github_manifest_binding SET proposal_id=?4,manifest_version=?5,manifest_sha256=?6,statement_b64url=?7,expires_at_ms=?8,state=?9,card_id=?10,revision=revision+1
+                    params![record.app_handle_id,record.repository,record.agent_id,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.card_approved])? == 1
+            } else { conn.execute("UPDATE github_manifest_binding SET proposal_id=?4,manifest_version=?5,manifest_sha256=?6,statement_b64url=?7,expires_at_ms=?8,state=?9,card_id=?10,revision=revision+1,card_approved=?12
                 WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND agent_id=?11",
-                params![record.app_handle_id, record.repository, record.revision, record.proposal_id, record.manifest_version, record.manifest_sha256, record.statement_b64url, record.expires_at_ms, record.state, record.card_id, record.agent_id])? == 1 };
+                params![record.app_handle_id,record.repository,record.revision,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.agent_id,record.card_approved])? == 1 };
             if changed {
                 if let Some(event) = event { audit(conn, record, event)?; }
+            }
+            Ok(changed)
+        })
+    }
+
+    /// Close one-tap progress without writing a repository binding. The
+    /// policy switch and the exact installed binding must still match at commit.
+    pub(crate) fn close_policy_bound_manifest(
+        &self,
+        record: &BindingRecord,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let changed = conn.execute("UPDATE github_manifest_binding SET state='bound',revision=revision+1
+                WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND agent_id=?4
+                AND state IN ('pending','card_conflict','awaiting_active')
+                AND EXISTS(SELECT 1 FROM policy_apply_switch WHERE service='github' AND enabled=1)
+                AND EXISTS(SELECT 1 FROM github_repo_binding b WHERE b.repository=?2 AND b.app_handle_id=?1)",
+                params![record.app_handle_id,record.repository,record.revision,record.agent_id])? == 1;
+            if changed {
+                audit(conn, record, "github_manifest_bound")?;
             }
             Ok(changed)
         })

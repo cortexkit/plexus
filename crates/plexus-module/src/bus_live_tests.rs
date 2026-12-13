@@ -370,6 +370,7 @@ fn seed_pending_card(store: &PlexusStore) {
                 expires_at_ms: None,
                 state: "pending".into(),
                 card_id: Some("el_2".into()),
+                card_approved: false,
                 present: true,
                 revision: -1
             },

@@ -1507,6 +1507,10 @@ WHERE (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
                   WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id);
 "#,
     },
+    Migration {
+        version: 77,
+        statements: "ALTER TABLE github_manifest_binding ADD COLUMN card_approved INTEGER NOT NULL DEFAULT 0 CHECK(card_approved IN (0,1));",
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use wire::{ActiveStatus, Failure, Notice, Proposal, Remedy};
 
 pub const DISCOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
@@ -59,16 +59,46 @@ pub enum CardReply {
 
 pub trait BindingCards {
     /// Filing must deduplicate by statement bytes, including across a lost reply
-    /// or a crash before the returned card id is saved locally.
+    /// or a crash before the returned card id is saved locally. Reads must
+    /// verify the card's statement bytes before returning its state.
     fn manifest_binding_card(&self, request: CardRequest<'_>) -> Result<CardReply, String>;
+}
+
+fn card_error(reply: Result<CardReply, String>) -> String {
+    reply
+        .err()
+        .unwrap_or_else(|| "manifest_binding_card_reply_invalid".into())
 }
 
 #[derive(Default)]
 pub struct Progress {
     disabled_logged_at: Option<i64>,
     logged: BTreeSet<String>,
+    card_retries: BTreeMap<(CardOp, String), CardRetry>,
     stopped_agents: BTreeSet<String>,
     stopped: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CardOp {
+    File,
+    Read,
+    Withdraw,
+}
+
+impl CardOp {
+    fn label(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Read => "read",
+            Self::Withdraw => "withdraw",
+        }
+    }
+}
+
+struct CardRetry {
+    delay_ms: i64,
+    next_at: i64,
 }
 
 impl Progress {
@@ -203,6 +233,107 @@ impl ApprovalPass<'_> {
             return Err("proposal_changed".into());
         }
         record.revision += 1;
+        Ok(())
+    }
+
+    fn close_policy_bound(&mut self, record: &BindingRecord) -> Result<bool, String> {
+        if self
+            .store
+            .github_manifest_repository_handle(&record.repository)
+            .map_err(|_| "store_error")?
+            .as_deref()
+            != Some(&record.app_handle_id)
+            || !self.admitted()
+            || !self
+                .store
+                .close_policy_bound_manifest(record)
+                .map_err(|_| "store_error")?
+        {
+            return Ok(false);
+        }
+        self.clear_card_retries(record);
+        crate::diag!(info governance: "manifest binding: policy already bound {} for {} (card {})",
+            record.repository, record.agent_id, record.card_id.as_deref().unwrap_or("none"));
+        Ok(true)
+    }
+
+    fn card_due(&self, op: CardOp, id: &str, now: i64) -> bool {
+        self.progress
+            .card_retries
+            .get(&(op, id.into()))
+            .is_none_or(|retry| now >= retry.next_at)
+    }
+
+    fn clear_card_retries(&mut self, record: &BindingRecord) {
+        if let Some(id) = &record.card_id {
+            self.progress
+                .card_retries
+                .remove(&(CardOp::Read, id.clone()));
+            self.progress
+                .card_retries
+                .remove(&(CardOp::Withdraw, id.clone()));
+        }
+        if let Some(id) = &record.proposal_id {
+            self.progress
+                .card_retries
+                .remove(&(CardOp::File, id.clone()));
+        }
+    }
+
+    fn card_recovered(&mut self, op: CardOp, id: &str, record: &BindingRecord) {
+        if self
+            .progress
+            .card_retries
+            .remove(&(op, id.into()))
+            .is_some()
+        {
+            crate::diag!(info governance: "manifest binding: card {} recovered for {} ({id}, agent {})",
+                op.label(), record.repository, record.agent_id);
+        }
+    }
+
+    fn card_failed(
+        &mut self,
+        op: CardOp,
+        record: &mut BindingRecord,
+        code: &str,
+        now: i64,
+    ) -> Result<(), String> {
+        let expired = op != CardOp::File && code == "elicitation_not_found";
+        if expired || code == "manifest_binding_card_reply_invalid" {
+            record.state = if expired { "expired" } else { "terminal" }.into();
+            let event = if expired {
+                "github_manifest_expired"
+            } else {
+                code
+            };
+            self.save(record, Some(event))?;
+            self.clear_card_retries(record);
+            crate::diag!(warn governance: "manifest binding: card {} settled for {} (card {}, agent {}): {code}",
+                op.label(), record.repository, record.card_id.as_deref().unwrap_or("none"), record.agent_id);
+            return Ok(());
+        }
+
+        let id = match op {
+            CardOp::File => record.proposal_id.as_deref(),
+            CardOp::Read | CardOp::Withdraw => record.card_id.as_deref(),
+        }
+        .ok_or("manifest_binding_card_identity_missing")?;
+        let key = (op, id.to_owned());
+        let delay_ms = if let Some(retry) = self.progress.card_retries.get(&key) {
+            (2 * retry.delay_ms).min(600_000)
+        } else {
+            crate::diag!(warn governance: "manifest binding: card {} failed for {} ({id}, agent {}): {code}; retrying with backoff",
+                op.label(), record.repository, record.agent_id);
+            30_000
+        };
+        self.progress.card_retries.insert(
+            key,
+            CardRetry {
+                delay_ms,
+                next_at: now.saturating_add(delay_ms),
+            },
+        );
         Ok(())
     }
 
@@ -362,7 +493,7 @@ impl ApprovalPass<'_> {
                 if record.state == "awaiting_active" {
                     continue;
                 }
-                if self.card_settlement(&mut record)? {
+                if self.card_settlement(&mut record, now)? || record.card_approved {
                     continue;
                 }
                 if self.progress.stopped_agents.contains(&record.agent_id) {
@@ -397,6 +528,11 @@ impl ApprovalPass<'_> {
                 // Do not create a vault proposal unless its statement can be
                 // put in front of the owner. No generic card can substitute.
                 if (record.state == "card_conflict" && record.card_id.is_none())
+                    || (record.card_id.is_none()
+                        && record
+                            .proposal_id
+                            .as_deref()
+                            .is_some_and(|id| !self.card_due(CardOp::File, id, now)))
                     || !available
                     || !self.admitted()
                 {
@@ -423,9 +559,10 @@ impl ApprovalPass<'_> {
                             break;
                         }
                         if record.proposal_id.as_deref() != Some(&proposal.proposal_id) {
-                            if record.card_id.is_some() && !self.withdraw_card(&mut record)? {
+                            if record.card_id.is_some() && !self.withdraw_card(&mut record, now)? {
                                 continue;
                             }
+                            self.clear_card_retries(&record);
                             record.proposal_id = Some(proposal.proposal_id.clone());
                             record.manifest_version = Some(proposal.manifest_version);
                             record.manifest_sha256 = Some(proposal.manifest_sha256.clone());
@@ -433,6 +570,7 @@ impl ApprovalPass<'_> {
                             record.expires_at_ms = Some(proposal.expires_at_ms);
                             record.state = "pending".into();
                             record.card_id = None;
+                            record.card_approved = false;
                             self.save(&mut record, Some("github_manifest_proposed"))?;
                         }
                         if record.card_id.is_none()
@@ -445,10 +583,20 @@ impl ApprovalPass<'_> {
                             });
                             match filed {
                                 Ok(CardReply::Filed(id)) if !id.is_empty() => {
+                                    self.card_recovered(
+                                        CardOp::File,
+                                        &proposal.proposal_id,
+                                        &record,
+                                    );
                                     record.card_id = Some(id);
                                     self.save(&mut record, Some("github_manifest_card_filed"))?;
                                 }
                                 Ok(CardReply::Conflict) => {
+                                    self.card_recovered(
+                                        CardOp::File,
+                                        &proposal.proposal_id,
+                                        &record,
+                                    );
                                     // Another session already holds the card for
                                     // this statement. Filing again cannot help. If
                                     // the owner approves, the vault stores a new
@@ -465,7 +613,12 @@ impl ApprovalPass<'_> {
                                         "elicitation_request_conflict",
                                     );
                                 }
-                                _ => return Err("manifest_binding_card_unavailable".into()),
+                                reply => self.card_failed(
+                                    CardOp::File,
+                                    &mut record,
+                                    &card_error(reply),
+                                    now,
+                                )?,
                             }
                         }
                     }
@@ -475,6 +628,15 @@ impl ApprovalPass<'_> {
                     Err(Failure::Domain(ref refusal))
                         if refusal.code == "already_bound" && refusal.remedy() == Remedy::Retry =>
                     {
+                        // A card cannot attest to a different vault commitment.
+                        if record.card_id.is_some()
+                            && (record.manifest_version != refusal.version
+                                || record.manifest_sha256 != refusal.manifest_sha256)
+                            && !self.withdraw_card(&mut record, now)?
+                        {
+                            continue;
+                        }
+                        self.clear_card_retries(&record);
                         record.manifest_version = refusal.version;
                         record.manifest_sha256 = refusal.manifest_sha256.clone();
                         record.state = "awaiting_active".into();
@@ -487,22 +649,24 @@ impl ApprovalPass<'_> {
         self.follow_ready(now)
     }
 
-    fn reset_withdrawn_card(&self, record: &mut BindingRecord) -> Result<(), String> {
+    fn reset_withdrawn_card(&mut self, record: &mut BindingRecord) -> Result<(), String> {
+        self.clear_card_retries(record);
         record.proposal_id = None;
         record.manifest_version = None;
         record.manifest_sha256 = None;
         record.statement_b64url = None;
         record.expires_at_ms = None;
         record.card_id = None;
+        record.card_approved = false;
         record.state = "observed".into();
         self.save(record, Some("github_manifest_card_withdrawn"))
     }
 
-    fn withdraw_card(&mut self, record: &mut BindingRecord) -> Result<bool, String> {
+    fn withdraw_card(&mut self, record: &mut BindingRecord, now: i64) -> Result<bool, String> {
         let Some(id) = record.card_id.as_deref() else {
             return Ok(false);
         };
-        if !self.admitted() {
+        if record.card_approved || !self.admitted() || !self.card_due(CardOp::Withdraw, id, now) {
             return Ok(false);
         }
         match self
@@ -510,27 +674,28 @@ impl ApprovalPass<'_> {
             .manifest_binding_card(CardRequest::Withdraw { card_id: id })
         {
             Ok(CardReply::Withdrawn) => {
+                self.card_recovered(CardOp::Withdraw, id, record);
                 self.reset_withdrawn_card(record)?;
                 Ok(true)
             }
             reply => {
-                let code = reply
-                    .err()
-                    .unwrap_or_else(|| "invalid_withdraw_reply".into());
-                self.log_once(
-                    format!("withdraw:{id}"),
-                    &format!("card withdrawal failed: {code}"),
-                );
+                self.card_failed(CardOp::Withdraw, record, &card_error(reply), now)?;
                 Ok(false)
             }
         }
     }
 
-    fn card_settlement(&self, record: &mut BindingRecord) -> Result<bool, String> {
+    fn card_settlement(&mut self, record: &mut BindingRecord, now: i64) -> Result<bool, String> {
+        if record.card_approved {
+            return Ok(false);
+        }
         let Some(id) = record.card_id.as_deref() else {
             return Ok(false);
         };
-        if !self.admitted() {
+        if !self.admitted()
+            || !self.card_due(CardOp::Read, id, now)
+            || !self.card_due(CardOp::Withdraw, id, now)
+        {
             return Ok(true);
         }
         let statement_b64url = record
@@ -549,25 +714,41 @@ impl ApprovalPass<'_> {
                 statement_b64url,
             }
         };
-        match self.cards.manifest_binding_card(request) {
-            Ok(CardReply::State(CardState::Declined)) => {
+        let state = match self.cards.manifest_binding_card(request) {
+            Ok(CardReply::State(state)) => state,
+            reply => {
+                self.card_failed(CardOp::Read, record, &card_error(reply), now)?;
+                return Ok(true);
+            }
+        };
+        self.card_recovered(CardOp::Read, id, record);
+        match state {
+            CardState::Approved => {
+                record.card_approved = true;
+                record.state = "awaiting_active".into();
+                self.save(record, None)?;
+                self.clear_card_retries(record);
+                Ok(false)
+            }
+            CardState::Declined => {
                 record.state = "declined".into();
                 self.save(record, Some("github_manifest_declined"))?;
+                self.clear_card_retries(record);
                 Ok(true)
             }
-            Ok(CardReply::State(CardState::Expired)) => {
+            CardState::Expired => {
                 record.state = "expired".into();
                 self.save(record, Some("github_manifest_expired"))?;
+                self.clear_card_retries(record);
                 Ok(true)
             }
-            Ok(CardReply::State(CardState::Withdrawn)) => {
+            CardState::Withdrawn => {
                 // Cingulate may have withdrawn the card before Plexus saved
                 // the reset, for example if the reply was lost or Plexus restarted.
                 self.reset_withdrawn_card(record)?;
                 Ok(true)
             }
-            Ok(CardReply::State(_)) => Ok(false),
-            _ => Ok(true),
+            CardState::Pending => Ok(false),
         }
     }
 
@@ -584,6 +765,10 @@ impl ApprovalPass<'_> {
                 return self.failure(failure, None, now);
             }
         };
+        let policy_binds = self
+            .store
+            .github_policy_apply_enabled()
+            .map_err(|_| "store_error")?;
         for mut record in self
             .store
             .github_manifest_bindings()
@@ -592,12 +777,14 @@ impl ApprovalPass<'_> {
             if !record.present || !matches!(record.state.as_str(), "pending" | "card_conflict") {
                 continue;
             }
+            if policy_binds && self.close_policy_bound(&record)? {
+                continue;
+            }
             if record.manifest_version == notice.version
                 && record.manifest_sha256 == notice.manifest_sha256
             {
-                if self.card_settlement(&mut record)? {
-                    continue;
-                }
+                // Remember the vault notice even if the card route is down.
+                // Follow-up still checks an unsettled card before legacy binding.
                 record.state = "awaiting_active".into();
                 self.save(&mut record, None)?;
             } else if record.card_id.is_some()
@@ -606,10 +793,10 @@ impl ApprovalPass<'_> {
                     .zip(notice.version)
                     .is_some_and(|(proposed, stored)| proposed <= stored)
             {
-                if self.card_settlement(&mut record)? {
+                if self.card_settlement(&mut record, now)? || record.card_approved {
                     continue;
                 }
-                self.withdraw_card(&mut record)?;
+                self.withdraw_card(&mut record, now)?;
             }
         }
         self.follow_ready(now)
@@ -635,13 +822,21 @@ impl ApprovalPass<'_> {
             if !self.admitted() {
                 break;
             }
-            if !record.present || record.state != "awaiting_active" {
+            if !record.present
+                || !matches!(
+                    record.state.as_str(),
+                    "pending" | "card_conflict" | "awaiting_active"
+                )
+            {
                 continue;
             }
-            if self.card_settlement(&mut record)? {
+            if policy_binds && self.close_policy_bound(&record)? {
                 continue;
             }
-            if policy_binds {
+            if record.state != "awaiting_active"
+                || self.card_settlement(&mut record, now)?
+                || policy_binds
+            {
                 continue;
             }
             let Some(handle) = handles
