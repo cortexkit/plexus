@@ -665,30 +665,7 @@ impl RestTransport {
                 &self.leg_gate,
             );
         }
-        // Keep the search terms and repository selection in the governed
-        // arguments. GitHub only accepts the qualified query and paging.
-        let search_query;
-        let args = if request.action == "github.issue.search"
-            && operation.method == HttpMethod::Get
-            && operation.path == "/search/issues"
-            && request.args.is_object()
-        {
-            search_query = Value::Object(
-                ["q", "page", "per_page"]
-                    .into_iter()
-                    .filter_map(|key| {
-                        request
-                            .args
-                            .get(key)
-                            .map(|value| (key.into(), value.clone()))
-                    })
-                    .collect(),
-            );
-            &search_query
-        } else {
-            &request.args
-        };
-        let prepared = match prepare_request(&config.base_url, operation, args) {
+        let prepared = match prepare_request(&config.base_url, operation, &request.args) {
             Ok(prepared) => prepared,
             Err(error) => return preparation_failure(error),
         };
@@ -952,7 +929,7 @@ fn prepare_request(
     });
     let body = match parameters {
         RestParameterLocation::Query => {
-            append_query(&mut url, &remaining);
+            append_query(&mut url, &remaining, operation);
             None
         }
         RestParameterLocation::Body => Some(if remaining.is_empty() {
@@ -1161,12 +1138,19 @@ fn percent_encode_component(text: &str) -> String {
     encoded
 }
 
-fn append_query(url: &mut String, args: &Map<String, Value>) {
+fn append_query(url: &mut String, args: &Map<String, Value>, operation: &HttpOperation) {
     if args.is_empty() {
         return;
     }
     let mut pairs = Vec::new();
     for (key, value) in args {
+        if operation
+            .query_args
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(key))
+        {
+            continue;
+        }
         let text = match value {
             // A null argument means "not supplied". Sending it as `key=`
             // would ask the vendor for an empty value instead, which many
@@ -2022,6 +2006,7 @@ mod tests {
         HttpOperation {
             method,
             parameters: None,
+            query_args: None,
             path: path.to_string(),
             args_schema: json!({"type": "object"}),
             request_constants: None,

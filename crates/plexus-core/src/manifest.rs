@@ -324,6 +324,15 @@ pub struct HttpOperation {
     /// GET and DELETE use the query; POST, PUT and PATCH use a JSON body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<RestParameterLocation>,
+    /// Limit a GET query to these declared arguments. Path and header
+    /// arguments still use their own placements. Omit this field to send all
+    /// remaining arguments in the query.
+    #[serde(
+        default,
+        deserialize_with = "query_args_if_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub query_args: Option<Vec<String>>,
     /// Reviewed arguments supplied by the transport on every request. Callers
     /// and cursors cannot supply these keys, even with the same value: changing
     /// a page size would invalidate a poller's coverage and request budget.
@@ -350,6 +359,12 @@ pub struct HttpOperation {
     /// of visible ASCII.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header_parameters: Option<std::collections::BTreeMap<String, String>>,
+}
+
+fn query_args_if_present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1457,6 +1472,26 @@ fn validate_http_operation(action_name: &str, http: &HttpOperation) -> Result<()
         )));
     }
     let properties = http.args_schema.get("properties");
+    if let Some(query_args) = &http.query_args {
+        if http.method != HttpMethod::Get || http.parameters == Some(RestParameterLocation::Body) {
+            return Err(ManifestError::InvalidField(format!(
+                "action '{action_name}' http.query_args requires GET with query parameters"
+            )));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if query_args.is_empty()
+            || query_args.iter().any(|name| {
+                !seen.insert(name)
+                    || properties
+                        .and_then(|properties| properties.get(name))
+                        .is_none()
+            })
+        {
+            return Err(ManifestError::InvalidField(format!(
+                "action '{action_name}' http.query_args must name a nonempty list of distinct properties in args_schema"
+            )));
+        }
+    }
     let placeholders = path_placeholders(path)?;
     for placeholder in &placeholders {
         let declared = properties
@@ -2396,6 +2431,31 @@ mod tests {
             .unwrap()
             .get("request_constants")
             .is_none());
+    }
+
+    #[test]
+    fn query_args_refuses_invalid_get_query_allowlists() {
+        use serde_json::json;
+        for (method, placement, query_args) in [
+            ("GET", "query", json!([])),
+            ("GET", "query", Value::Null),
+            ("GET", "query", json!(["not_declared"])),
+            ("GET", "query", json!(["limit", "limit"])),
+            ("POST", "query", json!(["limit"])),
+            ("GET", "body", json!(["limit"])),
+        ] {
+            let mut value = rest_manifest_value();
+            let http = &mut value["actions_baseline"][0]["http"];
+            http["args_schema"]["properties"]["limit"] = json!({"type":"integer"});
+            http["method"] = json!(method);
+            http["parameters"] = json!(placement);
+            http["query_args"] = query_args.clone();
+            let error = ingest_value(value).unwrap_err().to_string();
+            assert!(
+                error.contains("http.query_args"),
+                "{method} {placement} {query_args}: {error}"
+            );
+        }
     }
 
     #[test]

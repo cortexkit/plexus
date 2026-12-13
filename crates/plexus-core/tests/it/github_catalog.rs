@@ -35,10 +35,14 @@ fn store() -> Arc<PlexusStore> {
 }
 
 fn installed_catalog() -> (Arc<PlexusStore>, plexus_core::IngestedManifest) {
-    let store = store();
     let ingested = github_manifest();
+    (install_catalog(&ingested), ingested)
+}
+
+fn install_catalog(ingested: &plexus_core::IngestedManifest) -> Arc<PlexusStore> {
+    let store = store();
     store
-        .upsert_manifest(CATALOG_PRINCIPAL, &ingested)
+        .upsert_manifest(CATALOG_PRINCIPAL, ingested)
         .expect("store reviewed manifest");
     store
         .insert_connection(
@@ -73,7 +77,51 @@ fn installed_catalog() -> (Arc<PlexusStore>, plexus_core::IngestedManifest) {
             &ingested.manifest,
         )
         .expect("seed every action from manifest");
-    (store, ingested)
+    store
+}
+
+#[test]
+fn issue_search_query_projection_changes_ingest_hash_without_quarantining_the_action() {
+    let updated = github_manifest();
+    let name = "github.issue.search";
+    let mut legacy = updated.json.clone();
+    let search = legacy["actions_baseline"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|action| action["name"] == name)
+        .unwrap();
+    assert_eq!(
+        search["http"].as_object_mut().unwrap().remove("query_args"),
+        Some(json!(["q", "page", "per_page"]))
+    );
+    let legacy = ingest_value(legacy).unwrap();
+    assert_ne!(legacy.content_hash, updated.content_hash);
+    let store = install_catalog(&legacy);
+    let stored_action = || {
+        store
+            .catalog_action("direct", "github-connection", name)
+            .unwrap()
+            .unwrap()
+    };
+    let before = stored_action();
+    assert_eq!(before.status, "active");
+    store.upsert_manifest(CATALOG_PRINCIPAL, &updated).unwrap();
+    CatalogReconciler::new(
+        store.clone(),
+        Arc::new(McpRemoteTransport::default()),
+        Default::default(),
+    )
+    .refresh_rest(
+        "direct",
+        &RestConnection::from_manifest("github-connection", &updated.manifest),
+        &updated.manifest,
+    )
+    .unwrap();
+    let after = stored_action();
+    assert_eq!(after.schema_hash, before.schema_hash);
+    assert_eq!(after.status, "active");
+    assert_eq!(after.quarantine_reason, None);
 }
 
 #[test]

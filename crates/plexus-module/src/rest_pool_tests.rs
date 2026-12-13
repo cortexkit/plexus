@@ -150,6 +150,7 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
                 credentialless_tail: None,
                 text_path_parameters: None,
                 header_parameters: None,
+                query_args: None,
             },
         )]));
         // An expired idle clock must not make an in-flight client evictable.

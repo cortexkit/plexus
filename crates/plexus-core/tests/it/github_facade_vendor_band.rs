@@ -2754,6 +2754,7 @@ fn validation_rest_engine(
         credentialless_tail: None,
         text_path_parameters: None,
         header_parameters: None,
+        query_args: None,
     };
     let transport = Arc::new(RestTransport::new(RestConfig::new(endpoint).with_actions(
         std::collections::HashMap::from([

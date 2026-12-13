@@ -463,6 +463,7 @@ fn different_connection_facade_calls_progress_during_a_rest_pool_sweep() {
                 credentialless_tail: None,
                 text_path_parameters: None,
                 header_parameters: None,
+                query_args: None,
             },
         )]));
         // Vendor expiry must not release the busy entry during the progress
