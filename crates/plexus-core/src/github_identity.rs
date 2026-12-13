@@ -2,9 +2,12 @@
 //! selected from Plexus's stored agent-to-GitHub-App bindings, not from remote
 //! identity replies.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
+
+pub use crate::subc_catalog::catalog_entry_present;
 
 /// Errors raised while carrying a prefrontal request over the subc route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +29,7 @@ pub trait PrefrontalRoutePeer: Send + Sync {
 /// thread so this synchronous seam is safe from async module handlers.
 pub struct SubcPrefrontalRoutePeer {
     consumer: Arc<subc_client_rs::SubcConsumer>,
+    connection_file: PathBuf,
     target: subc_protocol::RouteTarget,
     identity: subc_protocol::BindIdentity,
     runtime: Option<Arc<tokio::runtime::Runtime>>,
@@ -100,12 +104,12 @@ impl SubcPrefrontalRoutePeer {
             .build()
             .map(Arc::new)
             .map_err(|_| PrefrontalRouteError::Transport)?;
-        let connection_file = connection_file.to_path_buf();
+        let consumer_connection_file = connection_file.to_path_buf();
         let connected = run_on(&runtime, async move {
             tokio::time::timeout(
                 std::time::Duration::from_secs(3),
                 subc_client_rs::SubcConsumer::connect(
-                    &connection_file,
+                    &consumer_connection_file,
                     subc_client_rs::ConsumerOptions::default(),
                 ),
             )
@@ -125,6 +129,7 @@ impl SubcPrefrontalRoutePeer {
         Ok(Self {
             runtime: Some(runtime),
             consumer: Arc::new(consumer),
+            connection_file: connection_file.to_path_buf(),
             target,
             identity,
             call_timeout: None,
@@ -208,11 +213,13 @@ impl SubcPrefrontalRoutePeer {
         &self,
     ) -> (
         &Arc<subc_client_rs::SubcConsumer>,
+        &Path,
         &subc_protocol::BindIdentity,
         Option<&tokio::runtime::Handle>,
     ) {
         (
             &self.consumer,
+            &self.connection_file,
             &self.identity,
             self.runtime.as_ref().map(|runtime| runtime.handle()),
         )
@@ -270,25 +277,19 @@ impl SubcPrefrontalRoutePeer {
         })
     }
 
-    /// The daemon's module catalog (`catalog.list`'s `modules`), read within
-    /// `timeout`. Entries whose `state` is present and not `"running"` are
-    /// dropped, so every reader sees only modules that can be called.
+    /// The daemon's module catalog for discovery, read within `timeout`.
+    /// Absent entries are dropped and starting or restarting entries keep
+    /// marks from their last running entry. Route authorization is independent.
     pub fn catalog_modules(&self, timeout: std::time::Duration) -> Result<Value, ModuleCallError> {
         let consumer = Arc::clone(&self.consumer);
+        let connection_file = self.connection_file.clone();
         let Some(runtime) = self.runtime.as_ref() else {
             return Err(ModuleCallError::NoAnswer);
         };
         blocking_route_call(|| {
             run_on(runtime, async move {
-                let list = tokio::time::timeout(timeout, consumer.catalog_list())
-                    .await
-                    .map_err(|_| PrefrontalRouteError::OutcomeUnknown)?
-                    .map_err(|_| PrefrontalRouteError::NotSent)?;
-                let mut modules = serde_json::to_value(&list.modules)
-                    .map_err(|_| PrefrontalRouteError::Transport)?;
-                if let Some(entries) = modules.as_array_mut() {
-                    entries.retain(catalog_entry_running);
-                }
+                let (_, modules) =
+                    read_catalog_for_discovery(&consumer, &connection_file, timeout).await?;
                 Ok(modules)
             })
         })
@@ -359,14 +360,25 @@ impl SubcPrefrontalRoutePeer {
     }
 }
 
-/// Whether a `catalog.list` entry counts as present: `state` is absent or
-/// `"running"`. Every other value (`stopped`, `failed`, `disabled`,
-/// `starting`, `restarting`, and any future or unknown value) counts as not
-/// running, so readers skip the module instead of picking it.
-pub fn catalog_entry_running(entry: &Value) -> bool {
-    entry
-        .get("state")
-        .is_none_or(|state| state.as_str() == Some("running"))
+/// Read a complete snapshot for discovery, including after a catalog watch
+/// generation change. A failed read does not change the last observed marks.
+pub(crate) async fn read_catalog_for_discovery(
+    consumer: &subc_client_rs::SubcConsumer,
+    connection_file: &Path,
+    timeout: std::time::Duration,
+) -> Result<(u64, Value), PrefrontalRouteError> {
+    let list = tokio::time::timeout(timeout, consumer.catalog_list())
+        .await
+        .map_err(|_| PrefrontalRouteError::OutcomeUnknown)?
+        .map_err(|_| PrefrontalRouteError::NotSent)?;
+    let mut entries = list
+        .modules
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| PrefrontalRouteError::Transport)?;
+    crate::subc_catalog::project_for_discovery(connection_file, &mut entries);
+    Ok((list.generation, Value::Array(entries)))
 }
 
 fn service_error(failure: RouteCallFailure) -> subc_protocol::ErrorBody {
@@ -435,7 +447,7 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
 
 fn cingulate_supports_card_presence(modules: &Value) -> bool {
     modules.as_array().into_iter().flatten().any(|entry| {
-        catalog_entry_running(entry)
+        catalog_entry_present(entry)
             && entry["module_id"] == "cingulate"
             && entry["nonce_verified"] == true
             && entry
@@ -575,26 +587,22 @@ mod tests {
     }
 
     #[test]
-    fn catalog_entries_without_a_running_state_do_not_count() {
-        assert!(catalog_entry_running(&serde_json::json!({})));
-        assert!(catalog_entry_running(
-            &serde_json::json!({"state": "running"})
-        ));
-        for state in [
-            "stopped",
-            "failed",
-            "disabled",
-            "starting",
-            "restarting",
-            "hibernating",
-        ] {
+    fn catalog_entries_count_as_present_until_a_terminal_or_unknown_state() {
+        assert!(catalog_entry_present(&serde_json::json!({})));
+        for state in ["running", "starting", "restarting"] {
             assert!(
-                !catalog_entry_running(&serde_json::json!({"state": state})),
+                catalog_entry_present(&serde_json::json!({"state": state})),
                 "{state}"
             );
         }
-        assert!(!catalog_entry_running(&serde_json::json!({"state": null})));
-        assert!(!catalog_entry_running(&serde_json::json!({"state": 1})));
+        for state in ["stopped", "failed", "disabled", "hibernating"] {
+            assert!(
+                !catalog_entry_present(&serde_json::json!({"state": state})),
+                "{state}"
+            );
+        }
+        assert!(!catalog_entry_present(&serde_json::json!({"state": null})));
+        assert!(!catalog_entry_present(&serde_json::json!({"state": 1})));
     }
 
     #[test]

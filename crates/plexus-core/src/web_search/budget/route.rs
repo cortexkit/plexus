@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use subc_client_rs::{CallError, CallOptions, OutcomeUnknownCause, RouteHandle, S
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::{runtime::Handle, sync::Notify, task::JoinHandle, time};
 
-use crate::github_identity::SubcPrefrontalRoutePeer;
+use crate::github_identity::{read_catalog_for_discovery, SubcPrefrontalRoutePeer};
 use crate::web_search::routing::{catalog_owner, DiscoveryFailure};
 
 use super::TIMEOUT;
@@ -65,6 +66,7 @@ struct Owner {
 
 struct CatalogRoute {
     consumer: Arc<SubcConsumer>,
+    connection_file: PathBuf,
     cache: Mutex<RouteCache>,
     rewarm: Notify,
 }
@@ -82,9 +84,10 @@ pub(super) struct WarmRoute {
 
 impl WarmRoute {
     pub(super) fn start(peer: &SubcPrefrontalRoutePeer) -> Self {
-        let (consumer, identity, runtime) = peer.budget_connection();
+        let (consumer, connection_file, identity, runtime) = peer.budget_connection();
         let catalog = Arc::new(CatalogRoute {
             consumer: consumer.clone(),
+            connection_file: connection_file.to_owned(),
             cache: Mutex::new(RouteCache {
                 ready: Err(VerdictFailure::CatalogUnavailable),
                 retire: None,
@@ -246,16 +249,15 @@ impl CatalogRoute {
     }
 
     async fn read_catalog(&self) -> Option<(u64, Result<String, VerdictFailure>)> {
-        let list = time::timeout(REFRESH_BOUND, self.consumer.catalog_list())
-            .await
-            .ok()?
-            .ok()?;
-        let modules = serde_json::to_value(list.modules).expect("catalog modules are JSON objects");
+        let (generation, modules) =
+            read_catalog_for_discovery(&self.consumer, &self.connection_file, REFRESH_BOUND)
+                .await
+                .ok()?;
         let owner = catalog_owner(&modules, contract::CONTRACT).map_err(|failure| match failure {
             DiscoveryFailure::None => VerdictFailure::OwnerAbsent,
             DiscoveryFailure::Ambiguous => VerdictFailure::OwnerAmbiguous,
         });
-        Some((list.generation, owner))
+        Some((generation, owner))
     }
 
     async fn warm(&self, identity: &BindIdentity, module: &str) -> Result<Owner, VerdictFailure> {
