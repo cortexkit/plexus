@@ -229,20 +229,33 @@ fn clearing_and_resetting_allowance_keeps_usage_and_does_not_affect_other_provid
             .unwrap(),
         2
     );
-    assert_eq!(
-        store
-            .reserve_web_search_allowance("exa", "owner", FEBRUARY)
-            .unwrap(),
-        WebSearchAllowanceAdmission::Unlimited
-    );
-    assert_eq!(store.set_web_search_allowance("exa", 1).unwrap(), None);
+    reserve(&store, "exa", "owner", FEBRUARY);
+    assert_eq!(store.set_web_search_allowance("exa", 3).unwrap(), None);
     assert_eq!(
         store
             .reserve_web_search_allowance("exa", "owner", FEBRUARY)
             .unwrap(),
         WebSearchAllowanceAdmission::Exhausted
     );
-    assert_eq!(store.set_web_search_allowance("exa", 3).unwrap(), Some(1));
+    assert_eq!(store.set_web_search_allowance("exa", 4).unwrap(), Some(3));
+    reserve(&store, "exa", "owner", FEBRUARY);
+    assert_eq!(
+        store
+            .web_search_allowance_used("exa", "owner", FEBRUARY)
+            .unwrap(),
+        4
+    );
+    assert_eq!(store.web_search_allowance("tavily").unwrap(), Some(7));
+    assert_eq!(store.web_search_order().unwrap(), None);
+}
+
+#[test]
+fn unlimited_admission_reserves_counts_without_a_cap() {
+    let store = store();
+    store.set_web_search_allowance("exa", 1).unwrap();
+    reserve(&store, "exa", "owner", FEBRUARY);
+    store.clear_web_search_allowance("exa").unwrap();
+    reserve(&store, "exa", "owner", FEBRUARY);
     reserve(&store, "exa", "owner", FEBRUARY);
     assert_eq!(
         store
@@ -250,32 +263,6 @@ fn clearing_and_resetting_allowance_keeps_usage_and_does_not_affect_other_provid
             .unwrap(),
         3
     );
-    assert_eq!(store.web_search_allowance("tavily").unwrap(), Some(7));
-    assert_eq!(store.web_search_order().unwrap(), None);
-}
-
-#[test]
-fn unlimited_admission_creates_no_count() {
-    let store = store();
-    for _ in 0..3 {
-        assert_eq!(
-            store
-                .reserve_web_search_allowance("exa", "owner", FEBRUARY)
-                .unwrap(),
-            WebSearchAllowanceAdmission::Unlimited
-        );
-    }
-    let rows: u32 = store
-        .inner
-        .with_read(|conn| {
-            conn.query_row(
-                "SELECT COUNT(*) FROM web_search_allowance_counts",
-                [],
-                |row| row.get(0),
-            )
-        })
-        .unwrap();
-    assert_eq!(rows, 0);
 }
 
 #[test]
@@ -307,7 +294,6 @@ fn concurrent_reservations_cannot_overshoot_the_remaining_allowance() {
         {
             WebSearchAllowanceAdmission::Reserved(_) => reserved += 1,
             WebSearchAllowanceAdmission::Exhausted => exhausted += 1,
-            WebSearchAllowanceAdmission::Unlimited => panic!("allowance must remain configured"),
         }
     }
     for worker in workers {

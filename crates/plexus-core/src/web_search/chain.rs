@@ -787,8 +787,8 @@ impl WebSearchService {
                 }
                 // Check 7. The store decides eligibility and reserves the count
                 // in one transaction, so concurrent searches cannot both take
-                // the last unit. Only a provider with an allowance set is
-                // counted, and the month is the UTC month of this reservation.
+                // the last unit. Every provider is counted in the UTC month of
+                // this reservation, even when no allowance is set.
                 let hold = AllowanceHold {
                     store: engine.store(),
                     reservation: match engine.store().reserve_web_search_allowance(
@@ -796,7 +796,6 @@ impl WebSearchService {
                         &connection.principal,
                         (self.clock)(),
                     ) {
-                        Ok(WebSearchAllowanceAdmission::Unlimited) => None,
                         Ok(WebSearchAllowanceAdmission::Reserved(reservation)) => Some(reservation),
                         Ok(WebSearchAllowanceAdmission::Exhausted) => {
                             return Err(SkipReason::Allowance)

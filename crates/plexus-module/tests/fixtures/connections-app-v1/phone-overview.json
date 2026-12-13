@@ -128,7 +128,7 @@
           "month_starts_again_ms": 1769904000000,
           "monthly_limit": null,
           "provider": "exa",
-          "used_this_month": 0
+          "used_this_month": 1
         },
         {
           "connected": true,

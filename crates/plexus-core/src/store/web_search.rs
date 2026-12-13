@@ -9,10 +9,9 @@ use crate::web_search::providers::provider_named;
 
 pub const MAX_WEB_SEARCH_ALLOWANCE: u32 = 10_000_000;
 
-/// Admission with no configured allowance does not create a count or a receipt.
+/// A counted attempt is reserved unless the configured allowance is exhausted.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebSearchAllowanceAdmission {
-    Unlimited,
     Reserved(WebSearchAllowanceReservation),
     Exhausted,
 }
@@ -233,6 +232,7 @@ impl PlexusStore {
     /// transaction. The caller supplies its admission clock in Unix milliseconds.
     /// Pass the resolved connection's owner as `owner_principal`, never the
     /// grantee making the call; reconnecting must not create a fresh allowance.
+    /// With no allowance set, reserve and count the attempt without a cap.
     pub fn reserve_web_search_allowance(
         &self,
         provider: &str,
@@ -241,15 +241,13 @@ impl PlexusStore {
     ) -> Result<WebSearchAllowanceAdmission, StoreError> {
         validate_provider(provider)?;
         let admission = self.inner.with_conn_fenced(|conn| {
-            let Some(allowance) = allowance_on_conn(conn, provider)? else {
-                return Ok(WebSearchAllowanceAdmission::Unlimited);
-            };
+            let allowance = allowance_on_conn(conn, provider)?;
             let month = month_on_conn(conn, at_ms)?;
             let changed = conn.execute(
                 "INSERT INTO web_search_allowance_counts (principal, provider, month_utc, used)
                 VALUES (?1, ?2, ?3, 1)
                 ON CONFLICT (principal, provider, month_utc) DO UPDATE SET used = used + 1
-                WHERE used < ?4",
+                WHERE ?4 IS NULL OR used < ?4",
                 rusqlite::params![owner_principal, provider, month, allowance],
             )?;
             if changed == 0 {

@@ -333,6 +333,9 @@ fn seed(store: &PlexusStore) {
     store.set_web_search_allowance("brave", 100).unwrap();
     store.set_web_search_allowance("kagi", 10).unwrap();
     store
+        .reserve_web_search_allowance("exa", "reserved:prefrontal", NOW_MS)
+        .unwrap();
+    store
         .reserve_web_search_allowance("brave", "direct", NOW_MS)
         .unwrap();
     store
@@ -407,6 +410,9 @@ async fn capture_overview_and_watch() -> (Value, Value) {
     let overview = body(&frame);
     assert_eq!(frame.header.ty, FrameType::Response, "{overview}");
     assert_eq!(overview["search"].as_array().unwrap().len(), 3);
+    assert_eq!(overview["search"][0]["provider"], "exa");
+    assert!(overview["search"][0]["monthly_limit"].is_null());
+    assert_eq!(overview["search"][0]["used_this_month"], 1);
     assert_eq!(overview["search"][1]["used_this_month"], 1); // Brave, after Exa.
     assert_eq!(overview["search"][1]["credential"], "apikey:brave:work");
     assert_eq!(
@@ -457,7 +463,7 @@ async fn capture_overview_and_watch() -> (Value, Value) {
     assert_eq!(body(&changed), json!({"digest":after_structure["digest"]}));
 
     store
-        .reserve_web_search_allowance("brave", "direct", NOW_MS)
+        .reserve_web_search_allowance("exa", "reserved:prefrontal", NOW_MS)
         .unwrap();
     let after_search = *store_changes.borrow_and_update();
     assert_eq!(after_search.structure, after_health.structure);
@@ -466,7 +472,7 @@ async fn capture_overview_and_watch() -> (Value, Value) {
     assert_eq!(count.header.ty, FrameType::StreamData);
     assert_eq!(body(&count), body(&changed));
     let after_count = body(&rig.call(OVERVIEW, json!({})).await);
-    assert_eq!(after_count["search"][1]["used_this_month"], 2);
+    assert_eq!(after_count["search"][0]["used_this_month"], 2);
     assert_eq!(after_count["digest"], after_structure["digest"]);
     let end = rig.cancel(watch).await;
     assert_eq!(end.header.ty, FrameType::StreamEnd);

@@ -70,8 +70,7 @@ fn third_distinct_query_moves_past_a_used_up_allowance() {
     );
     assert_eq!(connection_ids(&transport), ["exa", "exa", "tavily"]);
     assert_eq!(used(&engine, "exa", NOW), 2);
-    // Tavily has no allowance set, so its search is not counted at all.
-    assert_eq!(used(&engine, "tavily", NOW), 0);
+    assert_eq!(used(&engine, "tavily", NOW), 1);
     let summaries: Vec<Value> = engine
         .store()
         .list_audit("direct")
@@ -86,6 +85,56 @@ fn third_distinct_query_moves_past_a_used_up_allowance() {
         ),
         "audit: {summaries:?}"
     );
+}
+
+#[test]
+fn unlimited_dispatch_increases_overview_count_but_cache_hit_does_not() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-overview");
+    order(&engine, &["exa"]);
+    transport.set_response(MockResponse::Success(json!({"results":[]})));
+    let service = service();
+    let overview_count = || {
+        let overview = engine.store().connections_overview(NOW, true).unwrap();
+        let overview = serde_json::to_value(overview).unwrap();
+        let exa = overview["search"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["provider"] == "exa")
+            .unwrap();
+        assert_eq!(exa["connected"], true);
+        assert!(exa["monthly_limit"].is_null());
+        exa["used_this_month"].as_u64()
+    };
+    assert_eq!(overview_count(), Some(0));
+    assert!(!search_query(&service, &engine, "weather").unwrap().cached);
+    assert_eq!(overview_count(), Some(1));
+    assert!(search_query(&service, &engine, "weather").unwrap().cached);
+    assert_eq!(overview_count(), Some(1));
+    assert_eq!(transport.requests().len(), 1);
+}
+
+#[test]
+fn adding_a_limit_refuses_at_the_same_total_including_unlimited_dispatches() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-new-limit");
+    order(&engine, &["exa"]);
+    transport.set_response(MockResponse::Success(json!({"results":[]})));
+    let service = service();
+    assert_eq!(
+        search_query(&service, &engine, "first").unwrap().backend,
+        "exa"
+    );
+    engine.store().set_web_search_allowance("exa", 2).unwrap();
+    assert_eq!(
+        search_query(&service, &engine, "second").unwrap().backend,
+        "exa"
+    );
+    assert_eq!(
+        search_query(&service, &engine, "third"),
+        Err(unavailable(&[("exa", SkipReason::Allowance)]))
+    );
+    assert_eq!(transport.requests().len(), 2);
+    assert_eq!(used(&engine, "exa", NOW), 2);
 }
 
 #[test]
@@ -142,6 +191,26 @@ fn not_sent_dispatch_releases_its_count() {
         "exa"
     );
     assert_eq!(used(&engine, "exa", NOW), 1);
+}
+
+#[test]
+fn unlimited_not_sent_dispatch_hands_back_its_reservation() {
+    let (engine, transport) =
+        super::super::super::tests::granted_exa_engine("allowance-unlimited-not-sent");
+    order(&engine, &["exa"]);
+    transport.set_response(MockResponse::TransientNotSent {
+        message: "connection refused".into(),
+    });
+    let mut changes = engine.store().subscribe_connections_overview();
+    let before = *changes.borrow_and_update();
+    assert_eq!(
+        search_query(&service(), &engine, "weather"),
+        Err(unavailable(&[("exa", SkipReason::Unavailable)]))
+    );
+    assert_eq!(transport.requests().len(), 1);
+    assert_eq!(used(&engine, "exa", NOW), 0);
+    // Both the reservation and its release must be visible to the overview.
+    assert_eq!(changes.borrow().counts, before.counts + 2);
 }
 
 #[test]
