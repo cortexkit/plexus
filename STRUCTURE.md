@@ -16,6 +16,7 @@ crates/
 docs/design/             Current contracts: wire formats, governance, concurrency
 docs/rollout/            Operator rollout guides
 docs/explainer/          Project overview page
+plugins/                 Plugin package sources published to the CortexKit catalog
 scripts/                 Test gate, trains, release, staging, deploy acceptance
 ```
 

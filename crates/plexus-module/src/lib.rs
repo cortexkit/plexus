@@ -21,6 +21,8 @@ macro_rules! eprintln {
 mod app_ops;
 mod background;
 mod catalog_consumer;
+#[cfg(feature = "test-support")]
+pub use catalog_consumer::test_support as catalog_consumer_test_support;
 mod catalog_loader;
 mod connections_app;
 mod facade;

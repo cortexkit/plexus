@@ -478,5 +478,7 @@ fn card_label(value: &str) -> String {
         .collect()
 }
 
+#[cfg(feature = "test-support")]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

@@ -13,5 +13,6 @@ mod consumer_identity_source_scan;
 mod fixture_launch;
 mod launch_nonce_source_scan;
 mod manifest_flag;
+mod server_listed_plugins;
 mod smoke_probe;
 mod version_flag;

@@ -12,7 +12,7 @@ fn shipped() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog")
 }
 
-fn check(path: &Path) -> Output {
+pub(super) fn check(path: &Path) -> Output {
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
     bounded::child_output(
         Command::new(&binary)
