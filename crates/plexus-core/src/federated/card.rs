@@ -110,6 +110,14 @@ pub struct Record {
 }
 
 impl Record {
+    pub(crate) fn offered_always_allow(&self) -> bool {
+        self.standing_choices_offered
+            && self
+                .rule_offer
+                .as_ref()
+                .is_none_or(|offer| offer.choices.contains_key("allow_always"))
+    }
+
     pub(crate) fn binds_invoke(
         &self,
         connection: &ConnectionRecord,
@@ -173,6 +181,7 @@ impl PreparedCard {
         mut self,
         declaration: &Declaration,
         uncovered: impl Iterator<Item = &'a Target>,
+        allow_standing: bool,
     ) -> Self {
         let binding = &self.record.binding;
         let mut offer = PairedRuleOffer::new(
@@ -181,14 +190,18 @@ impl PreparedCard {
             ["allow_once", "deny_once"],
         );
         if self.record.standing_choices_offered {
-            offer.choices.insert("allow_always".into(), vec![]);
             offer.choices.insert("deny_always".into(), vec![]);
-            offer.add_target_choices(
-                &binding.owner_principal,
-                &binding.subject,
-                &binding.action,
-                uncovered,
-            );
+            if allow_standing {
+                offer.choices.insert("allow_always".into(), vec![]);
+                offer.add_target_choices(
+                    &binding.owner_principal,
+                    &binding.subject,
+                    &binding.action,
+                    uncovered,
+                );
+            } else if let Some(options) = self.body["options"].as_array_mut() {
+                options.retain(|option| option["id"] != "allow_always");
+            }
         }
         self.record.rule_offer = Some(offer);
         self

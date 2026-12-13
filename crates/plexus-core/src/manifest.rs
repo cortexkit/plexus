@@ -26,9 +26,31 @@ pub struct AppManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
     pub resource_filters: ResourceFilters,
+    #[serde(
+        default,
+        deserialize_with = "present_tools",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tools: Option<Tools>,
     pub actions_baseline: Vec<ActionBaseline>,
     pub defaults: ManifestDefaults,
     pub availability: Availability,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Tools {
+    FromServer,
+}
+
+fn present_tools<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Tools>, D::Error> {
+    Tools::deserialize(deserializer).map(Some)
+}
+
+pub(crate) fn credential_returning_tool(name: &str) -> bool {
+    matches!(name, "get_connection_string")
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -835,6 +857,25 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
             manifest.schema_version
         )));
     }
+    if manifest.tools == Some(Tools::FromServer) {
+        if manifest.transport.kind != TransportKind::McpRemote
+            || !matches!(manifest.tier, Tier::S1 | Tier::S2)
+        {
+            return Err(ManifestError::InvalidField(
+                "tools: from_server requires mcp_remote and tier S1 or S2".into(),
+            ));
+        }
+        if let Some(action) = manifest
+            .actions_baseline
+            .iter()
+            .find(|action| action.input_schema.is_some())
+        {
+            return Err(ManifestError::InvalidField(format!(
+                "actions_baseline.{}.input_schema is not supported with tools: from_server",
+                action.name
+            )));
+        }
+    }
     if manifest.key.is_empty()
         || !manifest.key.chars().all(|character| {
             character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
@@ -1026,7 +1067,7 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
         }
         // This reviewed denylist catches known credential-returning tools, not
         // arbitrary vendor output. New actions still require a human secret review.
-        if matches!(action.name.as_str(), "get_connection_string") {
+        if credential_returning_tool(&action.name) {
             return Err(ManifestError::InvalidField(format!(
                 "action '{}' returns credential material and cannot be declared",
                 action.name

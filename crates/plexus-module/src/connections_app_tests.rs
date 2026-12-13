@@ -3,6 +3,7 @@ use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
 use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
 mod app_ops;
+mod tools;
 
 const OVERVIEW: &str = "connections.overview";
 const WATCH: &str = "connections.watch";
@@ -629,6 +630,11 @@ async fn capture_admission() -> Value {
 #[tokio::test]
 async fn connections_app_samples() {
     let (overview, watch) = capture_overview_and_watch().await;
+    assert_eq!(
+        overview["digest"],
+        "sha256:86ab7b7493af2bfd5a0687150d7a9b92bf3810c2a86e16dac502099b895726e6",
+        "the overview digest is unchanged when no connection lists tools from its server"
+    );
     let mut rig = Rig::new();
     seed(rig.state.store());
     let bind = phone_bind(Some("production"));
@@ -640,19 +646,21 @@ async fn connections_app_samples() {
     let reply = rig.call(OVERVIEW, params.clone()).await;
     assert_eq!(reply.header.ty, FrameType::Response);
     assert_eq!(body(&reply), overview);
+    let mut samples = vec![
+        ("overview.json", overview),
+        (
+            "phone-overview.json",
+            json!({"bind":bind,"request":{"method":OVERVIEW,"params":params},"reply":sample_frame(&reply)}),
+        ),
+        ("watch.json", watch),
+        ("monthly-limit.json", capture_limits().await),
+        ("admission.json", capture_admission().await),
+    ];
+    samples.extend(tools::capture().await);
     crate::test_fixtures::check_captured_samples(
         "connections-app-v1",
         "PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES",
-        vec![
-            ("overview.json", overview),
-            (
-                "phone-overview.json",
-                json!({"bind":bind,"request":{"method":OVERVIEW,"params":params},"reply":sample_frame(&reply)}),
-            ),
-            ("watch.json", watch),
-            ("monthly-limit.json", capture_limits().await),
-            ("admission.json", capture_admission().await),
-        ],
+        samples,
     );
 }
 

@@ -609,6 +609,7 @@ fn worker_and_constructed_run_answers_are_single_use_and_never_mint() {
                     .reviewed_target_declaration(&connection.app_key, &action.name)
                     .unwrap(),
                 std::iter::empty(),
+                true,
             );
             let mut record = engine
                 .store()

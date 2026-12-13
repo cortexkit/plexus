@@ -7,12 +7,14 @@ use std::time::Duration;
 use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
 use crate::governance::Severity;
 use crate::jcs::jcs_sha256;
-use crate::manifest::{AppManifest, AuthMode, Risk, TransportKind};
+use crate::manifest::{AppManifest, AuthMode, Risk, Tools, TransportKind};
 use crate::mcp_remote::{
     DiscoveredAction, McpConnection, McpRemoteConfig, McpRemoteError, McpRemoteTransport,
 };
 use crate::rest_api::{RestConnection, RestTransport};
-use crate::storage::{CatalogAction, CatalogActionInput, PlexusStore, CATALOG_PRINCIPAL};
+use crate::storage::{
+    CatalogAction, CatalogActionInput, PlexusStore, ServerObservation, CATALOG_PRINCIPAL,
+};
 use crate::ResolvedCredential;
 use cortexkit_store::StoreError;
 
@@ -686,6 +688,25 @@ impl CatalogReconciler {
             .iter()
             .map(|action| (action.name.as_str(), action))
             .collect();
+        if manifest.tools == Some(Tools::FromServer) {
+            let observations = discovered
+                .iter()
+                .filter_map(|tool| {
+                    server_observation(
+                        principal,
+                        connection_id,
+                        manifest,
+                        tool,
+                        baseline.get(tool.name.as_str()).copied(),
+                    )
+                    .transpose()
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            return self
+                .store
+                .reconcile_server_tools(principal, connection_id, &observations)
+                .map_err(CatalogError::from);
+        }
         let severity = tier_name(manifest);
         let mut actions = Vec::new();
         for action in discovered {
@@ -830,6 +851,81 @@ impl CatalogReconciler {
     }
 }
 
+fn server_observation(
+    principal: &str,
+    connection_id: &str,
+    manifest: &AppManifest,
+    tool: &DiscoveredAction,
+    reviewed: Option<&crate::manifest::ActionBaseline>,
+) -> Result<Option<ServerObservation>, CatalogError> {
+    let annotations = tool
+        .annotations
+        .clone()
+        .map_or(serde_json::Value::Null, serde_json::Value::Object);
+    let (Ok(schema_hash), Ok(annotations_hash)) =
+        (jcs_sha256(&tool.input_schema), jcs_sha256(&annotations))
+    else {
+        return Ok(None);
+    };
+    let hint = |key| annotations.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let (risk, label, label_source) = if let Some(reviewed) = reviewed {
+        let label = match reviewed.risk {
+            Risk::Read => "read",
+            Risk::Write => "write",
+            Risk::Destructive => "destructive",
+        };
+        (reviewed.risk, label, "reviewed")
+    } else if hint("readOnlyHint") {
+        (Risk::Read, "read", "server")
+    } else if hint("destructiveHint") {
+        (Risk::Write, "destructive", "server")
+    } else if annotations.is_object() {
+        (Risk::Write, "write", "server")
+    } else {
+        (Risk::Write, "unclassified", "server")
+    };
+    let tags = [
+        ("idempotentHint", "repeatable"),
+        ("openWorldHint", "external"),
+    ]
+    .into_iter()
+    .filter_map(|(key, tag)| hint(key).then_some(tag))
+    .collect();
+    let read_ask_first = crate::manifest::action_asks_first(
+        Risk::Read,
+        &manifest.defaults.ask_first_risk,
+        reviewed.is_some_and(|action| action.ask_first),
+        reviewed.is_some_and(|action| action.targets.is_some()),
+    );
+    Ok(Some(ServerObservation {
+        action: CatalogActionInput {
+            connection_id: connection_id.into(),
+            principal: principal.into(),
+            name: tool.name.clone(),
+            title: tool.title.clone(),
+            schema: tool.input_schema.clone(),
+            schema_hash,
+            risk: risk.to_string(),
+            severity: tier_name(manifest).into(),
+            ask_first: risk != Risk::Read || read_ask_first,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: reviewed
+                .and_then(|action| action.reconciliation.as_ref())
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|_| CatalogError::Manifest)?,
+        },
+        description: tool.description.clone(),
+        annotations,
+        annotations_hash,
+        label,
+        label_source,
+        tags,
+        read_ask_first,
+    }))
+}
+
 /// One discovered action per reviewed baseline action, with the action's
 /// reviewed argument schema as its input schema. Ingest validation guarantees
 /// every action on a `rest_api` manifest carries `http`; the empty-object
@@ -904,6 +1000,323 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEST_STORE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn server_tools_classify_only_exact_boolean_hints() {
+        for (annotations, label, risk, tags) in [
+            (
+                json!({"readOnlyHint":true,"destructiveHint":true}),
+                "read",
+                "read",
+                vec![],
+            ),
+            (
+                json!({"destructiveHint":true,"idempotentHint":true,"openWorldHint":true}),
+                "destructive",
+                "write",
+                vec!["repeatable", "external"],
+            ),
+            (
+                json!({"readOnlyHint":"true","destructiveHint":1,"idempotentHint":[],"openWorldHint":false}),
+                "write",
+                "write",
+                vec![],
+            ),
+            (json!({}), "write", "write", vec![]),
+            (
+                json!("bad annotations object"),
+                "unclassified",
+                "write",
+                vec![],
+            ),
+            (Value::Null, "unclassified", "write", vec![]),
+        ] {
+            let tool = DiscoveredAction::from_value(
+                &json!({"name":"x","inputSchema":{},"annotations":annotations}),
+            )
+            .unwrap();
+            let observed =
+                server_observation("direct", "connection", &test_manifest(), &tool, None)
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                (observed.label, observed.action.risk.as_str(), observed.tags),
+                (label, risk, tags)
+            );
+            assert_eq!(observed.action.ask_first, risk != "read");
+        }
+    }
+
+    #[test]
+    fn server_tools_manifest_mode_is_closed_and_rejects_override_schemas() {
+        let mut value = serde_json::to_value(test_manifest()).unwrap();
+        value["tools"] = json!("from_server");
+        assert_eq!(
+            ingest_value(value.clone()).unwrap().manifest.tools,
+            Some(Tools::FromServer)
+        );
+        for (field, invalid) in [
+            ("tier", json!("S3")),
+            (
+                "transport",
+                json!({"kind":"rest_api","url":"https://example.test/"}),
+            ),
+            ("tools", Value::Null),
+            ("tools", json!("unknown")),
+        ] {
+            let mut bad = value.clone();
+            bad[field] = invalid;
+            assert!(
+                ingest_value(bad).unwrap_err().to_string().contains("tools"),
+                "{field}"
+            );
+        }
+        value["actions_baseline"][0]["input_schema"] = json!({"type":"object"});
+        assert!(ingest_value(value)
+            .unwrap_err()
+            .to_string()
+            .contains("input_schema"));
+    }
+
+    #[test]
+    fn server_tools_pin_choices_and_approve_only_the_observed_revision() {
+        use crate::storage::{ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
+        let (store, _scratch) = test_store();
+        let mut manifest = test_manifest();
+        manifest.tools = Some(Tools::FromServer);
+        let ingested = ingest_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &ingested).unwrap();
+        assert_eq!(
+            store
+                .seed_catalog_from_manifest("direct", "connection", "mock")
+                .unwrap(),
+            0
+        );
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let reconcile = |tools: &[DiscoveredAction]| {
+            reconciler
+                .reconcile_actions("direct", "connection", &manifest, tools)
+                .unwrap()
+        };
+        let observed = |name| {
+            let mut tool = action(name, json!({"type":"object"}));
+            tool.annotations = Some(serde_json::from_value(json!({"readOnlyHint":true})).unwrap());
+            tool
+        };
+        let inventory = || store.server_tools("direct", "connection").unwrap().unwrap();
+        let first = observed("write_tool");
+        let mut changed = observed("hinted");
+        let forbidden = observed("get_connection_string");
+        reconcile(&[first.clone(), changed.clone(), forbidden]);
+        let rows = inventory();
+        assert_eq!(rows.len(), 3, "a baseline row never adds a tool");
+        assert_eq!(
+            (rows[0].status, rows[0].held_reason.as_deref()),
+            ("held", Some("credential_returning_tool"))
+        );
+        let denied = [ToolRevision {
+            name: rows[0].name.clone(),
+            revision: rows[0].revision.clone(),
+        }];
+        assert_eq!(
+            store
+                .approve_server_tools("direct", "connection", &denied)
+                .unwrap(),
+            Err(ToolRefusal::CredentialReturning(rows[0].name.clone()))
+        );
+        let schema_hash = store
+            .catalog_action("direct", "connection", &rows[0].name)
+            .unwrap()
+            .unwrap()
+            .schema_hash;
+        assert!(matches!(
+            store
+                .repin_reviewed_action("direct", "connection", &rows[0].name, &schema_hash)
+                .unwrap(),
+            Err(crate::storage::RepinActionRefusal::ToolRevisionRequired)
+        ));
+        assert_eq!((rows[1].status, rows[1].label.as_str()), ("active", "read"));
+        assert_eq!(
+            (
+                rows[2].status,
+                rows[2].label.as_str(),
+                rows[2].label_source.as_str()
+            ),
+            ("active", "write", "reviewed")
+        );
+        let old_revision = rows[1].revision.clone();
+        changed
+            .annotations
+            .as_mut()
+            .unwrap()
+            .insert("openWorldHint".into(), json!(true));
+        let new_tool = observed("new");
+        reconcile(&[first.clone(), changed.clone(), new_tool.clone()]);
+        let rows = inventory();
+        assert_eq!(rows.len(), 3);
+        assert!(
+            !rows.iter().any(|row| row.name == "get_connection_string"),
+            "removed tools are not listed"
+        );
+        assert_eq!(
+            rows[0].held_reason.as_deref(),
+            Some("tool_changed_requires_approval")
+        );
+        assert_eq!(
+            rows[1].held_reason.as_deref(),
+            Some("new_tool_requires_approval")
+        );
+        let mut batch = [
+            ToolRevision {
+                name: "new".into(),
+                revision: rows[1].revision.clone(),
+            },
+            ToolRevision {
+                name: "hinted".into(),
+                revision: old_revision,
+            },
+        ];
+        let approve = |batch: &[ToolRevision]| {
+            store
+                .approve_server_tools("direct", "connection", batch)
+                .unwrap()
+        };
+        assert_eq!(
+            approve(&batch),
+            Err(ToolRefusal::RevisionChanged("hinted".into()))
+        );
+        assert_eq!(
+            inventory()[1].status,
+            "held",
+            "one stale revision aborts the whole batch"
+        );
+        batch[1].revision.clone_from(&rows[0].revision);
+        assert_eq!(approve(&batch), Ok(()));
+        assert_eq!(approve(&batch), Ok(()), "an unchanged retry is idempotent");
+        let choice = ToolChoice {
+            name: "hinted",
+            off: Some(true),
+            label: Some(ToolChoiceLabel::Destructive),
+            revision: None,
+        };
+        store
+            .set_server_tool("direct", "connection", choice, "desktop")
+            .unwrap()
+            .unwrap();
+        let mut schema_changed = first;
+        schema_changed.input_schema =
+            json!({"type":"object","properties":{"scope":{"type":"string"}}});
+        changed.title = Some("A new title without a new revision".into());
+        reconcile(&[schema_changed, changed, new_tool]);
+        assert_eq!(
+            inventory()[2].held_reason.as_deref(),
+            Some("tool_changed_requires_approval"),
+            "reviewed overrides still hold on schema change"
+        );
+        let row = &inventory()[0];
+        assert_eq!(
+            (row.status, row.label.as_str(), row.label_source.as_str()),
+            ("off", "destructive", "you")
+        );
+        assert_eq!(row.revision, batch[1].revision);
+        assert!(!store
+            .list_catalog_actions("direct", "connection")
+            .unwrap()
+            .iter()
+            .any(|tool| tool.name == "hinted"));
+        let engine = GovernanceEngine::new(
+            store,
+            Arc::new(StubCredentialSource::default()),
+            Arc::new(MockTransport::default()),
+        );
+        assert!(matches!(
+            engine.authorize(AuthorizationRequest::new(
+                "direct",
+                "connection",
+                "hinted",
+                json!({})
+            )),
+            Err(crate::Denial::Catalog(CatalogDenial::Disabled))
+        ));
+    }
+
+    #[test]
+    fn server_tools_leave_shipped_mcp_pins_and_policy_unchanged() {
+        let (store, _scratch) = test_store();
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        for (source, read, write) in [
+            ("notion.jsonc", "read_page", "create_page"),
+            ("linear.jsonc", "get_issue", "create_issue"),
+        ] {
+            let manifest = ingest_value(crate::manifest::catalog_fixture(source))
+                .unwrap()
+                .manifest;
+            assert!(manifest.tools.is_none());
+            let schema = json!({"type":"object"});
+            let mut tools = [
+                action(read, schema.clone()),
+                action(write, schema.clone()),
+                action("unknown", schema),
+            ];
+            let refresh = |tools: &[DiscoveredAction]| {
+                reconciler
+                    .reconcile_actions("direct", "connection", &manifest, tools)
+                    .unwrap()
+            };
+            refresh(&tools);
+            let rows = store
+                .list_catalog_actions_all("direct", "connection")
+                .unwrap();
+            for (name, risk, status, reason) in [
+                (read, "read", "active", None),
+                (
+                    write,
+                    "write",
+                    "quarantined",
+                    Some("new_write_requires_review"),
+                ),
+                (
+                    "unknown",
+                    "write",
+                    "quarantined",
+                    Some("undeclared_requires_review"),
+                ),
+            ] {
+                let row = rows.iter().find(|row| row.name == name).unwrap();
+                assert_eq!(
+                    (
+                        row.risk.as_str(),
+                        row.status.as_str(),
+                        row.quarantine_reason.as_deref()
+                    ),
+                    (risk, status, reason)
+                );
+                assert_eq!(
+                    row.schema_hash,
+                    "sha256:a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0"
+                );
+            }
+            for tool in &mut tools {
+                tool.annotations =
+                    Some(serde_json::from_value(json!({"destructiveHint":true})).unwrap());
+            }
+            refresh(&tools);
+            assert_eq!(
+                store
+                    .list_catalog_actions_all("direct", "connection")
+                    .unwrap(),
+                rows
+            );
+        }
+    }
 
     /// A manifest that omits `catalog_ttl_s` and the reconciler's default policy
     /// both mean one day, and a manifest declaring 0 falls back to the policy.

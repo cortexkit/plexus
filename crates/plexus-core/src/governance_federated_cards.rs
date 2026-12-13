@@ -47,7 +47,11 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             declaration.targets.is_some(),
         )
         .map_err(|_| unavailable())?
-        .with_invoke_offer(declaration, uncovered);
+        .with_invoke_offer(
+            declaration,
+            uncovered,
+            action.tool_label.as_deref() != Some("destructive"),
+        );
         let action_label = action_label(action, &action.name);
         self.collect_federated_card(
             request,
@@ -83,6 +87,9 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             let mut body = prepared.body;
             body["requester_ref"] = json!(record.id);
             let mut options = choice_options(record.standing_choices_offered);
+            if !record.offered_always_allow() {
+                options.retain(|option| option["id"] != "allow_always");
+            }
             if let Some(offer) = record
                 .rule_offer
                 .as_ref()
@@ -137,7 +144,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             }
             (Some("answered"), Some("allow_once")) => Answer::AllowOnce,
             (Some("answered"), Some("deny_once")) => Answer::DenyOnce,
-            (Some("answered"), Some("allow_always")) if record.standing_choices_offered => {
+            (Some("answered"), Some("allow_always")) if record.offered_always_allow() => {
                 Answer::AllowAlways
             }
             (Some("answered"), Some("deny_always")) if record.standing_choices_offered => {

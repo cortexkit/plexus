@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "body": {
+      "outcome": "approved",
+      "tools": [
+        "remove"
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.tools.approve",
+    "params": {
+      "connection_id": "server-demo",
+      "tools": [
+        {
+          "name": "remove",
+          "revision": "sha256:f39ced352f812a08ee4c0c52f586f7998436dcc1a1f723b2626caf24fbd36979"
+        }
+      ]
+    }
+  }
+}

@@ -361,6 +361,10 @@ pub struct CatalogAction {
     /// Declared write reconciliation class from the manifest/catalog, when present.
     pub reconciliation: Option<Value>,
     pub generation: i64,
+    /// The effective label for a tool observed in `from_server` mode, regardless
+    /// of whether the server, reviewed manifest, or operator supplied the label.
+    #[serde(skip)]
+    pub tool_label: Option<String>,
 }
 
 /// The current catalog action together with the schema preserved for its review.
@@ -600,6 +604,7 @@ pub enum SubscriptionResumeRefusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepinActionRefusal {
     ActionNotFound,
+    ToolRevisionRequired,
     ActionNotQuarantined(String),
     RiskNotRead(String),
     ExpectedHashMismatch { expected: String, current: String },
@@ -609,6 +614,7 @@ impl RepinActionRefusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::ActionNotFound => "action_not_found",
+            Self::ToolRevisionRequired => "tool_revision_required",
             Self::ActionNotQuarantined(_) => "action_not_quarantined",
             Self::RiskNotRead(_) => "action_risk_not_read",
             Self::ExpectedHashMismatch { .. } => "expected_schema_hash_mismatch",
@@ -620,6 +626,9 @@ impl std::fmt::Display for RepinActionRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ActionNotFound => formatter.write_str("action was not found in the catalog"),
+            Self::ToolRevisionRequired => {
+                formatter.write_str("server-listed tools require connections.tools.approve")
+            }
             Self::ActionNotQuarantined(status) => {
                 write!(formatter, "action is not quarantined (status: {status})")
             }

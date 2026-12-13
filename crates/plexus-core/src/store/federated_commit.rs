@@ -327,6 +327,19 @@ impl PlexusStore {
                     return Ok(Ok(CommitOutcome::Reask));
                 }
                 if input.answer.grants()
+                    && (record.rule_offer.is_some() || input.invoke_grant.is_some())
+                    && super::super::target_rules::destructive_tool_allow_forbidden_on(
+                        tx,
+                        &record.binding.owner_principal,
+                        &record.binding.subject,
+                        &record.binding.action,
+                    )?
+                {
+                    return Ok(Err(Denial::Policy(
+                        PolicyDenial::DestructiveToolAllowForbidden,
+                    )));
+                }
+                if input.answer.grants()
                     && (input.invoke_grant.is_some()
                         || record.rule_offer.is_some()
                         || target_choice.is_some())

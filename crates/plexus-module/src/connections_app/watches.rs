@@ -258,9 +258,9 @@ async fn observe(
                     .connections_overview(search.now_ms(), false)
                     .map_err(|error| store_failure(&error))?;
                 let until_next_month = facts.month_starts_again_ms.saturating_sub(search.now_ms());
-                let reply = serde_json::to_value(facts).map_err(|error| store_failure(&error))?;
+                let reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
                 Ok::<_, ErrorBody>((
-                    digest(&reply)?,
+                    digest(&reply, facts.server_tools_fingerprint.as_deref())?,
                     Duration::from_millis(until_next_month.max(1) as u64),
                 ))
             })

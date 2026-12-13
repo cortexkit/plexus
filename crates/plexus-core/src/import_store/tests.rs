@@ -193,6 +193,34 @@ INSERT INTO audit_journal(ts,principal,actor,acting_principal,decision,reason_co
     }
 }
 
+#[test]
+fn server_tools_import_keeps_choices_and_pending_pins() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    drop(source);
+    f.mutate_source(
+        "INSERT INTO connection_tool_choices VALUES ('direct','c','a',1,'destructive',42,'desktop');
+         UPDATE catalog_actions SET status='quarantined', quarantine_reason='tool_changed_requires_approval',
+           tool_annotations_hash='observed', tool_pinned_annotations_hash='pinned' WHERE name='a'",
+    );
+    f.import();
+    let db = f.destination();
+    let choice: (bool, String, i64, String) = db.query_row(
+        "SELECT off,label_override,set_at_ms,set_by FROM connection_tool_choices WHERE connection_id='c' AND action='a'",
+        [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    ).unwrap();
+    assert_eq!(choice, (true, "destructive".into(), 42, "desktop".into()));
+    let pins: (String, String, String) = db.query_row(
+        "SELECT status,tool_annotations_hash,tool_pinned_annotations_hash FROM catalog_actions WHERE name='a'",
+        [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    ).unwrap();
+    assert_eq!(
+        pins,
+        ("quarantined".into(), "observed".into(), "pinned".into())
+    );
+}
+
 fn scalar<T: rusqlite::types::FromSql>(c: &Connection, sql: &str) -> T {
     c.query_row(sql, [], |r| r.get(0)).unwrap()
 }
@@ -972,6 +1000,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             // Tables added after generation 23 are absent from this fixture.
             "event_outbox"
             | "connection_labels"
+            | "connection_tool_choices"
             | "label_grants"
             | "label_grant_revocations"
             | "event_outbox_failures"

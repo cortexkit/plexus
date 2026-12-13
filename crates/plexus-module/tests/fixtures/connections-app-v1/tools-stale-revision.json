@@ -1,0 +1,24 @@
+{
+  "reply": {
+    "body": {
+      "code": "tool_revision_changed",
+      "detail": {
+        "tool": "remove"
+      },
+      "message": "the tool changed; read its current revision"
+    },
+    "type": "Error"
+  },
+  "request": {
+    "method": "connections.tools.approve",
+    "params": {
+      "connection_id": "server-demo",
+      "tools": [
+        {
+          "name": "remove",
+          "revision": "sha256:0e75a384110cec7fcc7bb203d5ad28c4bc06203581c4c442227c61656172a79f"
+        }
+      ]
+    }
+  }
+}

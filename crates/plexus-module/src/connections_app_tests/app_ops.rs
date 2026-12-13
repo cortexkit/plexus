@@ -65,7 +65,7 @@ async fn bind_owner(rig: &mut Rig, bind: Value) -> String {
     principal::principal_key(&binding.principal)
 }
 
-async fn begin_check(rig: &mut Rig, method: &str, params: Value) -> (u64, Frame, Value) {
+pub(super) async fn begin_check(rig: &mut Rig, method: &str, params: Value) -> (u64, Frame, Value) {
     let id = rig
         .request(17, 3, json!({"method":method,"params":params}))
         .await;
@@ -89,7 +89,12 @@ async fn begin_check(rig: &mut Rig, method: &str, params: Value) -> (u64, Frame,
     (id, check, wire)
 }
 
-async fn answer_check(rig: &mut Rig, id: u64, check: &Frame, refusal: Option<&str>) -> Frame {
+pub(super) async fn answer_check(
+    rig: &mut Rig,
+    id: u64,
+    check: &Frame,
+    refusal: Option<&str>,
+) -> Frame {
     let (ty, response) = match refusal {
         Some(code) => (
             FrameType::Error,
