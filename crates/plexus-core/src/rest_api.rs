@@ -665,7 +665,30 @@ impl RestTransport {
                 &self.leg_gate,
             );
         }
-        let prepared = match prepare_request(&config.base_url, operation, &request.args) {
+        // Keep the search terms and repository selection in the governed
+        // arguments. GitHub only accepts the qualified query and paging.
+        let search_query;
+        let args = if request.action == "github.issue.search"
+            && operation.method == HttpMethod::Get
+            && operation.path == "/search/issues"
+            && request.args.is_object()
+        {
+            search_query = Value::Object(
+                ["q", "page", "per_page"]
+                    .into_iter()
+                    .filter_map(|key| {
+                        request
+                            .args
+                            .get(key)
+                            .map(|value| (key.into(), value.clone()))
+                    })
+                    .collect(),
+            );
+            &search_query
+        } else {
+            &request.args
+        };
+        let prepared = match prepare_request(&config.base_url, operation, args) {
             Ok(prepared) => prepared,
             Err(error) => return preparation_failure(error),
         };
@@ -2033,6 +2056,56 @@ mod tests {
             args,
             credential_fingerprint: fingerprint(b"CANARY"),
         }
+    }
+
+    #[test]
+    fn automation_issue_search_sends_only_q_and_paging() {
+        let (endpoint, task) = start_server(2, |index, received| {
+            let line = request_line(received);
+            let target = line.split(' ').nth(1).unwrap();
+            let url = reqwest::Url::parse(&format!("https://api.github.com{target}")).unwrap();
+            assert_eq!(url.path(), "/search/issues");
+            let query: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
+            let mut expected = std::collections::BTreeMap::from([(
+                "q".into(),
+                "needs triage sort:created-desc repo:org/a".into(),
+            )]);
+            if index == 1 {
+                expected.extend([
+                    ("page".into(), "2".into()),
+                    ("per_page".into(), "30".into()),
+                ]);
+            }
+            assert_eq!(query, expected);
+            http_response(200, r#"{"items":[]}"#)
+        });
+        let manifest =
+            crate::ingest_value(crate::manifest::catalog_fixture("github_rest.jsonc")).unwrap();
+        let action = "github.issue.search";
+        let operation = manifest
+            .manifest
+            .actions_baseline
+            .iter()
+            .find(|baseline| baseline.name == action)
+            .unwrap()
+            .http
+            .clone()
+            .unwrap();
+        let transport = RestTransport::new(config(endpoint, vec![(action, operation)]));
+        let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
+        let mut args = json!({
+            "repositories": ["org/a", "org/b"], "terms": "needs triage",
+            "q": "needs triage sort:created-desc repo:org/a"
+        });
+        for paged in [false, true] {
+            if paged {
+                args["page"] = json!(2);
+                args["per_page"] = json!(30);
+            }
+            let response = transport.dispatch(request("rest", action, args.clone()), &credential);
+            assert_eq!(response.response, Some(json!({"items": []})));
+        }
+        task.join().expect("both issue searches reached GitHub");
     }
 
     #[test]

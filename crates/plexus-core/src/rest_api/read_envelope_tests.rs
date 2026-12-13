@@ -169,14 +169,12 @@ fn github_refusals_keep_their_status_and_only_a_401_names_the_credential() {
 
 #[test]
 fn search_sends_only_q_and_paging_never_the_repository_context() {
-    let (endpoint, server) = start_server(1, |_, received| {
+    let (endpoint, server) = start_server(2, |index, received| {
         let line = received.lines().next().unwrap();
-        assert!(line.starts_with("GET /search/code?"), "{line}");
-        assert!(line.contains("q=x%20repo%3Ao%2Fx"), "{line}");
-        assert!(line.contains("per_page=5"), "{line}");
-        assert!(
-            !line.contains("owner=") && !line.contains("repo=o"),
-            "{line}"
+        let endpoint = ["code", "issues"][index];
+        assert_eq!(
+            line,
+            format!("GET /search/{endpoint}?per_page=5&q=x%20repo%3Ao%2Fx HTTP/1.1")
         );
         reply(
             "200 OK",
@@ -186,16 +184,24 @@ fn search_sends_only_q_and_paging_never_the_repository_context() {
     });
     let transport = RestTransport::new(config(
         endpoint,
-        vec![(
-            "github.search.code",
-            http_op(HttpMethod::Get, "/search/code"),
-        )],
+        vec![
+            (
+                "github.search.code",
+                http_op(HttpMethod::Get, "/search/code"),
+            ),
+            (
+                "github.search.issues",
+                http_op(HttpMethod::Get, "/search/issues"),
+            ),
+        ],
     ));
-    let result = dispatch(
-        &transport,
-        "github.search.code",
-        json!({"owner":"o","repo":"x","q":"x repo:o/x","per_page":5}),
-    );
+    for action in ["github.search.code", "github.search.issues"] {
+        let result = dispatch(
+            &transport,
+            action,
+            json!({"owner":"o","repo":"x","q":"x repo:o/x","per_page":5}),
+        );
+        assert_eq!(result.response.unwrap()["body"]["total_count"], 0);
+    }
     server.join().unwrap();
-    assert_eq!(result.response.unwrap()["body"]["total_count"], 0);
 }

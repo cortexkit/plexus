@@ -29,6 +29,10 @@ read_actions!("github.issue.get", "github.issue_comments.list", "github.issue.se
     "github.actions.job_log", "github.actions.artifact_file", "github.actions.run.superseded";
     "github.repo.get", "github.search.code", "github.search.issues", "github.pulls.open");
 
+pub(crate) const ISSUE_SEARCH_KIND: &str = "github.search.issues";
+const ISSUE_SEARCH_DIGEST: &str =
+    "2cbf0e03742c6c3162ab574e191fa1bdaeebd8d1c9099263ae48e520d64938d2";
+
 /// Mark only a binding-checked selection as internal search authority. Raw
 /// caller arguments never become this marker merely by naming repositories.
 pub(crate) fn prepare_search_request(
@@ -50,6 +54,7 @@ pub enum ReadError {
     LeaseExpired,
     Refused(&'static str),
     QuotaExhausted { retry_after_ms: i64 },
+    BudgetExhausted { retry_after_ms: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -331,86 +336,116 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     // The handle connection's owner, needed to find the manifest that declares
     // each read's arguments.
     let connection_principal = handle.connection_principal;
-    let invoke = |page: Option<usize>, cursor: Option<&str>| -> Result<Value, ReadError> {
-        visible()?;
-        let mut mapped = if action == "github.issue.search" {
-            let terms = args.get("terms").and_then(Value::as_str).unwrap_or("");
-            Map::from_iter([
-                ("repositories".into(), json!(resolved.repositories)),
-                ("terms".into(), json!(terms)),
-                (
-                    "q".into(),
-                    json!(resolver::search_query(&resolved, terms)
-                        .map_err(|reason| ReadError::Denied(Denial::Resolver(reason)))?),
-                ),
-            ])
-        } else {
-            let mut mapped = resolver::path_args(&resolved, resolved.repositories.first().unwrap())
-                .map_err(|reason| ReadError::Denied(Denial::Resolver(reason)))?;
-            if action == "github.pr.review_threads" {
-                mapped.insert(
-                    "variables".into(),
-                    json!({
-                        "owner": mapped["owner"], "repo": mapped["repo"],
-                        "pr": args["pr"], "after": cursor,
-                    }),
-                );
+    let invoke =
+        |mapped: Map<String, Value>, search_repo: Option<&str>| -> Result<Value, ReadError> {
+            visible()?;
+            // Only the arguments this read's action declares reach the vendor; a
+            // `since` asked of a read that does not take one is dropped here.
+            let args = resolver::declared_args(
+                engine.store(),
+                &connection_principal,
+                &resolved.binding.connection_id,
+                action,
+                &Value::Object(mapped),
+            )
+            .map_err(|error| {
+                ReadError::Denied(match error {
+                    resolver::DeclaredArgsError::Store => Denial::StoreFailure,
+                    resolver::DeclaredArgsError::NotDeclared => {
+                        Denial::Catalog(CatalogDenial::NotFound)
+                    }
+                })
+            })?;
+            let mut request =
+                AuthorizationRequest::new(principal, &resolved.binding.connection_id, action, args)
+                    .with_diagnostic_tool("github");
+            if let Some(scope) = scope {
+                request = request.with_scope_attribution_only(scope.clone());
             }
-            for field in ["issue_number", "since"] {
-                if let Some(value) = args.get(field) {
-                    mapped.insert(field.into(), value.clone());
+            if let Some(agent) = attributed_agent {
+                request = request.with_attributed_agent(agent);
+            }
+            if search_repo.is_some() {
+                // Authorize every selected repository, even though GitHub will
+                // receive just the single-repository query for this leg.
+                request = request.with_resolved_github_search(resolved.repositories.clone());
+            } else {
+                // The repository was resolved above; route by it without sending it.
+                request = request.with_resolved_repository(resolved.repositories[0].clone());
+            }
+            let reservation = engine.authorize(request).map_err(ReadError::Denied)?;
+            // Repository ownership or bot status can change during authorization;
+            // recheck the agent's current bindings before sending this page.
+            let dispatch = if let Some(repository) = search_repo {
+                if let Err(error) = visible().and_then(|()| {
+                    issue_search::reserve_read(engine.store(), &handle.app_handle_id)
+                }) {
+                    engine
+                        .store()
+                        .abandon_reservation(&reservation.principal, &reservation.reservation_id)
+                        .map_err(|_| ReadError::Denied(Denial::StoreFailure))?;
+                    return Err(error);
                 }
+                let binding = crate::github::vocabulary::check(
+                    ISSUE_SEARCH_KIND,
+                    ISSUE_SEARCH_DIGEST,
+                    [ISSUE_SEARCH_KIND],
+                )
+                .expect("the pinned vocabulary defines the issue search leg");
+                engine.revalidate_and_dispatch_github_leg(
+                    &reservation,
+                    &handle.agent_id,
+                    &handle.app_handle_id,
+                    repository,
+                    None,
+                    Some(&binding),
+                )
+            } else {
+                visible()?;
+                engine.revalidate_and_dispatch(&reservation)
+            };
+            match dispatch.outcome {
+                TransportOutcome::Completed {
+                    response: Some(result),
+                } => Ok(result),
+                _ => Err(ReadError::Dispatch(dispatch.into())),
             }
-            mapped
         };
+    if action == "github.issue.search" {
+        let terms = args.get("terms").and_then(Value::as_str).unwrap_or("");
+        return issue_search::read(&resolved, terms, |repository, q| {
+            invoke(
+                Map::from_iter([
+                    ("repositories".into(), json!(resolved.repositories)),
+                    ("terms".into(), json!(terms)),
+                    ("q".into(), json!(q)),
+                ]),
+                Some(repository),
+            )
+        });
+    }
+    let invoke = |page: Option<usize>, cursor: Option<&str>| -> Result<Value, ReadError> {
+        let mut mapped = resolver::path_args(&resolved, &resolved.repositories[0])
+            .map_err(|reason| ReadError::Denied(Denial::Resolver(reason)))?;
+        if action == "github.pr.review_threads" {
+            mapped.insert(
+                "variables".into(),
+                json!({
+                    "owner": mapped["owner"], "repo": mapped["repo"],
+                    "pr": args["pr"], "after": cursor,
+                }),
+            );
+        }
+        for field in ["issue_number", "since"] {
+            if let Some(value) = args.get(field) {
+                mapped.insert(field.into(), value.clone());
+            }
+        }
         if let Some(page) = page {
             mapped.insert("page".into(), json!(page));
             mapped.insert("per_page".into(), json!(pagination::PER_PAGE));
         }
-        // Only the arguments this read's action declares reach the vendor; a
-        // `since` asked of a read that does not take one is dropped here.
-        let args = resolver::declared_args(
-            engine.store(),
-            &connection_principal,
-            &resolved.binding.connection_id,
-            action,
-            &Value::Object(mapped),
-        )
-        .map_err(|error| {
-            ReadError::Denied(match error {
-                resolver::DeclaredArgsError::Store => Denial::StoreFailure,
-                resolver::DeclaredArgsError::NotDeclared => {
-                    Denial::Catalog(CatalogDenial::NotFound)
-                }
-            })
-        })?;
-        let mut request =
-            AuthorizationRequest::new(principal, &resolved.binding.connection_id, action, args)
-                .with_diagnostic_tool("github");
-        if let Some(scope) = scope {
-            request = request.with_scope_attribution_only(scope.clone());
-        }
-        if let Some(agent) = attributed_agent {
-            request = request.with_attributed_agent(agent);
-        }
-        if action != "github.issue.search" {
-            // The repository was resolved above; route by it without sending it.
-            request = request.with_resolved_repository(resolved.repositories[0].clone());
-        } else {
-            request = prepare_search_request(request, &resolved)
-                .map_err(|reason| ReadError::Denied(Denial::Resolver(reason)))?;
-        }
-        let reservation = engine.authorize(request).map_err(ReadError::Denied)?;
-        // Repository ownership or bot status can change during authorization;
-        // recheck the agent's current bindings before sending this page.
-        visible()?;
-        let dispatch = engine.revalidate_and_dispatch(&reservation);
-        match dispatch.outcome {
-            TransportOutcome::Completed {
-                response: Some(result),
-            } => Ok(result),
-            _ => Err(ReadError::Dispatch(dispatch.into())),
-        }
+        invoke(mapped, None)
     };
     if action == "github.pr.review_threads" {
         return review_threads::read(&resolved.repositories[0], &args["pr"], |cursor| {
@@ -434,25 +469,13 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         .map_err(|error| failure.unwrap_or_else(|| walk_error(error)))?;
         return Ok(json!(walk.items()));
     }
-    let mut response = invoke(None, None)?;
-    if action == "github.issue.search" {
-        let items = response
-            .get_mut("items")
-            .and_then(Value::as_array_mut)
-            .ok_or(ReadError::InvalidResponse)?;
-        resolver::filter_search_results(&resolved, items);
-        let count = items.len();
-        response["total_count"] = json!(count);
-        // A page cannot prove the size or completeness of the bound result set.
-        response["incomplete_results"] = json!(true);
-        response["incomplete"] = json!(true);
-    }
-    Ok(response)
+    invoke(None, None)
 }
 
 mod artifact_file;
 pub mod bot;
 mod ci;
+mod issue_search;
 mod job_log;
 mod review_threads;
 mod run_superseded;
