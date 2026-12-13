@@ -8,9 +8,14 @@ pub const CAPABILITY: &str = "plexus:github.action-digest/v1";
 pub const UNSUPPORTED: &str = "action_digest_unsupported";
 
 // Old definitions remain available to older callers. Keep the newest release last.
-const RELEASES: &[&str] = &[include_str!(
-    "../../../plexus-module/tests/fixtures/github-vocabulary-v1/github-vocabulary.json"
-)];
+const RELEASES: &[&str] = &[
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1/github-vocabulary.json"
+    ),
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1.1/github-vocabulary.json"
+    ),
+];
 
 #[derive(Deserialize)]
 struct Vocabulary {
@@ -206,6 +211,44 @@ mod tests {
         let legs = ["add_issue_comment", "github.issue.get"];
         assert!(check_versions(&versions, "comment", V1_COMMENT, legs).is_err());
         assert!(check_versions(&versions, "comment", &next_digest, legs).is_ok());
+    }
+
+    #[test]
+    fn comment_edit_pre_read_requires_the_v1_1_digest() {
+        const V1_EDIT: &str = "534260a04c7617a26b2896263e41a98c67bd649b67d665ca477a0a449aab0796";
+        const V1_1_EDIT: &str = "b492833683507127022588b204ac39525a42cf9ec176106e09184fb212a15d92";
+        let v1: Vocabulary = serde_json::from_str(RELEASES[0]).unwrap();
+        let v1_1: Vocabulary = serde_json::from_str(RELEASES[1]).unwrap();
+        // Each digest passes against its own release.
+        assert!(check_versions(
+            std::slice::from_ref(&v1),
+            "comment_edit",
+            V1_EDIT,
+            ["update_issue_comment"]
+        )
+        .is_ok());
+        assert!(check_versions(
+            std::slice::from_ref(&v1_1),
+            "comment_edit",
+            V1_1_EDIT,
+            ["update_issue_comment", "github.issue_comment.get"]
+        )
+        .is_ok());
+        // The v1 digest does not gain the v1.1 pre-read, even with both
+        // releases loaded.
+        assert!(check("comment_edit", V1_EDIT, ["update_issue_comment"]).is_ok());
+        assert!(check(
+            "comment_edit",
+            V1_EDIT,
+            ["update_issue_comment", "github.issue_comment.get"]
+        )
+        .is_err());
+        assert!(check(
+            "comment_edit",
+            V1_1_EDIT,
+            ["update_issue_comment", "github.issue_comment.get"]
+        )
+        .is_ok());
     }
 
     #[test]
