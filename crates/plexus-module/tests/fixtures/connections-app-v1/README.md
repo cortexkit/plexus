@@ -6,7 +6,8 @@ repositories are synthetic. Labels and `type`/`body` wrappers describe the
 recorded frames, not additional fields on the wire.
 
 - `overview.json`: the body of `connections.overview {}`. The digest covers
-  canonical JSON without `digest` or `used_this_month`. A count is per connection
+  canonical JSON without `digest` or `used_this_month`, plus a private fingerprint
+  when the server lists tools. A count is per connection
   owner, not per caller. Connection rows have a reviewed manifest `name` (or
   `app_key` when no name is available) and an `account` only for references
   with an account label. The `account` contains only that label. Credential IDs
@@ -29,6 +30,16 @@ recorded frames, not additional fields on the wire.
   `provider-route-binds-vectors-v1.1`). A simulated
   peer or a paired-app harness claiming the computer class is refused at bind
   with `principal_denied`; other refused routes bind but cannot start the watch.
+- `tools.json`: a server-listed inventory with an active read and a held tool.
+  The revision includes the current schema and annotations hashes, not the tool's
+  top-level title or description. Removed tools are not listed.
+- `tools-approve.json`: approval of a held tool at its displayed revision, after
+  the operator presence check. A batch checks every revision before approving any.
+  An already active tool at the requested revision counts as approved without a change.
+- `tools-set.json`: switch a tool off or label it write or destructive without a
+  revision or presence check. Turning it back on or marking it read requires both.
+- `tools-stale-revision.json`: discovery changes the requested tool while the
+  presence check is open, so the approval refuses with `tool_revision_changed`.
 
 Regenerate on Linux from the repository root:
 

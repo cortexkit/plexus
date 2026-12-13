@@ -903,6 +903,11 @@ impl PlexusStore {
                 return Ok(Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into()));
             }
             let offer = current.rule_offer.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+            if matches!(choice, super::target_rules::ALWAYS_ACTION | super::target_rules::ALWAYS_EXACT | super::target_rules::ALWAYS_SCOPE)
+                && super::target_rules::destructive_tool_allow_forbidden_on(tx, &current.principal, &current.connection_id, &current.action)?
+            {
+                return Ok(Some(Denial::Policy(PolicyDenial::DestructiveToolAllowForbidden).into()));
+            }
             let Some(rules) = offer.choices.get(choice) else {
                 return Ok(Some(Denial::ConsentUnavailable { action: current.action }.into()));
             };

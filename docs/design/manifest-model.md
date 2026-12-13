@@ -8,8 +8,8 @@ semantics.
 
 ## Authority and schemas
 
-- Risk is reviewed, never inferred from vendor discovery. Writes and destructive
-  actions always ask first; per-action `ask_first` and recipient declarations can
+- By default risk is reviewed, not inferred from vendor discovery. Writes and destructive
+  actions default to ask-first; per-action `ask_first` and recipient declarations can
   widen that floor. Re-ingest propagates risk, tier, ask-first and reconciliation
   metadata to existing REST rows, preserving operator quarantine/status and schema
   pins. Changing that metadata increments the catalog row's generation counter,
@@ -43,6 +43,33 @@ semantics.
   that known action name. It does not detect arbitrary secrets, aliases, new
   vendor actions or later output-contract changes; human output review remains
   mandatory.
+
+## Server-listed MCP tools
+
+An S1 or S2 `mcp_remote` manifest can opt in with `"tools": "from_server"`.
+Only the server's `tools/list` decides which tools exist. An optional
+`actions_baseline` entry overrides the server's classification for a named
+tool with reviewed risk, `targets`, and `ask_first`; it does not add a tool.
+Use `"actions_baseline": []` if there are no overrides.
+These overrides cannot declare `input_schema`; the server supplies the schema.
+Without `tools`, discovery continues to hold undeclared tools for review.
+
+An explicit `readOnlyHint: true` labels a tool read. Otherwise an explicit
+`destructiveHint: true` labels it destructive; an annotations object without
+either hint labels it write, and no annotations object leaves it unclassified.
+Destructive, write and unclassified server labels use write risk and require
+consent. Only the destructive label rules out lasting allow. Explicit
+`idempotentHint: true` and `openWorldHint: true` add the display tags
+`repeatable` and `external`.
+Discovering a known credential-returning tool does not make it callable or
+approvable. Server-listed writes can ask for consent without a write-enabling
+filter; configured resource filters and existing grants still apply.
+
+The first successful discovery accepts the tools found. Later discoveries
+hold newly found tools and tools whose input schema or annotations changed
+until the person approves the specific revision. A title or description on
+the tool, outside its schema and annotations, does not change its revision.
+The person can also turn a tool off or assign their own label on that connection.
 
 ## Supported controls and descriptive metadata
 

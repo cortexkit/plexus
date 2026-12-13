@@ -1,0 +1,456 @@
+use super::*;
+
+const NEW_TOOL: &str = "new_tool_requires_approval";
+const CHANGED_TOOL: &str = "tool_changed_requires_approval";
+const CREDENTIAL_TOOL: &str = "credential_returning_tool";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolChoiceLabel {
+    Read,
+    Write,
+    Destructive,
+}
+
+impl ToolChoiceLabel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Destructive => "destructive",
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolRevision {
+    pub name: String,
+    pub revision: String,
+}
+
+#[derive(Debug)]
+pub struct ToolChoice<'a> {
+    pub name: &'a str,
+    pub off: Option<bool>,
+    pub label: Option<ToolChoiceLabel>,
+    pub revision: Option<&'a str>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolRefusal {
+    UnknownConnection,
+    NotServerListed,
+    UnknownTool(String),
+    NotHeld(String),
+    RevisionChanged(String),
+    CredentialReturning(String),
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ServerToolRow {
+    pub name: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub label: String,
+    pub tags: Vec<String>,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_reason: Option<String>,
+    pub label_source: String,
+    pub revision: String,
+}
+
+pub(crate) struct ServerObservation {
+    pub action: CatalogActionInput,
+    pub description: Option<String>,
+    pub annotations: Value,
+    pub annotations_hash: String,
+    pub label: &'static str,
+    pub label_source: &'static str,
+    pub tags: Vec<&'static str>,
+    pub read_ask_first: bool,
+}
+
+fn revision(schema: &str, annotations: &str) -> rusqlite::Result<String> {
+    jcs_sqlite_hash(&serde_json::json!([schema, annotations]))
+}
+
+fn require_server_mode(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+) -> rusqlite::Result<Result<(), ToolRefusal>> {
+    let mode: Option<bool> = conn.query_row(
+        "SELECT COALESCE(m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server', 0)
+         FROM connections c LEFT JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
+         WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'",
+        (principal, connection, CATALOG_PRINCIPAL), |row| row.get(0),
+    ).optional()?;
+    Ok(match mode {
+        None => Err(ToolRefusal::UnknownConnection),
+        Some(false) => Err(ToolRefusal::NotServerListed),
+        Some(true) => Ok(()),
+    })
+}
+
+fn observe(
+    conn: &rusqlite::Connection,
+    observation: &ServerObservation,
+    first: bool,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let mut action = observation.action.clone();
+    let key = (&action.principal, &action.connection_id, &action.name);
+    type Previous = (Option<String>, Option<String>, Option<String>);
+    let previous: Option<Previous> = conn.query_row(
+        "SELECT tool_pinned_schema_hash, tool_pinned_annotations_hash, quarantine_reason FROM catalog_actions
+         WHERE principal=?1 AND connection_id=?2 AND name=?3",
+        key, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional()?;
+    let mut label = observation.label.to_owned();
+    let mut source = observation.label_source;
+    let choice: Option<(bool, Option<String>)> = conn
+        .query_row(
+            "SELECT off, label_override FROM connection_tool_choices
+         WHERE principal=?1 AND connection_id=?2 AND action=?3",
+            key,
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some(override_label) = choice.as_ref().and_then(|(_, label)| label.as_ref()) {
+        action.risk = risk_for_choice(override_label).into();
+        action.ask_first = action.risk != "read" || observation.read_ask_first;
+        label.clone_from(override_label);
+        source = "you";
+    }
+    let (schema_pin, annotations_pin, previous_reason) = previous.unwrap_or_default();
+    let mut pins = (schema_pin, annotations_pin);
+    // A held tool keeps its approved pins until an operator reviews the current
+    // revision. Reverting the observation alone does not clear a hold.
+    let reason = if crate::manifest::credential_returning_tool(&action.name) {
+        Some(CREDENTIAL_TOOL.into())
+    } else if first {
+        pins = (
+            Some(action.schema_hash.clone()),
+            Some(observation.annotations_hash.clone()),
+        );
+        None
+    } else if let Some(reason) = previous_reason {
+        Some(reason)
+    } else if pins.0.as_deref() != Some(&action.schema_hash)
+        || pins.1.as_deref() != Some(&observation.annotations_hash)
+    {
+        Some(
+            if pins.0.is_none() {
+                NEW_TOOL
+            } else {
+                CHANGED_TOOL
+            }
+            .into(),
+        )
+    } else {
+        None
+    };
+    if reason.is_some() {
+        action.status = "quarantined".into();
+        action.quarantine_reason = reason;
+    }
+    let encode = |value: &Value| {
+        serde_json::to_string(value)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
+    };
+    upsert_catalog_action_row(
+        conn,
+        &action,
+        &encode(&action.schema)?,
+        action
+            .reconciliation
+            .as_ref()
+            .map(encode)
+            .transpose()?
+            .as_deref(),
+        None,
+        now,
+    )?;
+    conn.execute(
+        "UPDATE catalog_actions SET tool_label=?4, tool_label_source=?5, tool_tags_json=?6,
+            tool_annotations_json=?7, tool_annotations_hash=?8, tool_description=?9,
+            tool_pinned_schema_hash=?10, tool_pinned_annotations_hash=?11, tool_read_ask_first=?12,
+            generation=generation + (tool_label IS NOT ?4 OR tool_annotations_hash IS NOT ?8)
+         WHERE principal=?1 AND connection_id=?2 AND name=?3",
+        rusqlite::params![
+            action.principal,
+            action.connection_id,
+            action.name,
+            label,
+            source,
+            encode(&serde_json::json!(observation.tags))?,
+            observation
+                .annotations
+                .as_object()
+                .map(|_| encode(&observation.annotations))
+                .transpose()?,
+            observation.annotations_hash,
+            observation.description,
+            pins.0,
+            pins.1,
+            observation.read_ask_first
+        ],
+    )?;
+    let off = choice.is_some_and(|(off, _)| off);
+    if off || action.status == "quarantined" {
+        invalidate(conn, &action.principal, &action.connection_id, &action.name)?;
+    }
+    suspend_subscriptions_for_action(
+        conn,
+        &action.principal,
+        &action.connection_id,
+        &action.name,
+        if off {
+            Some("disabled")
+        } else {
+            catalog_suspension_reason(&action)
+        },
+        now,
+    )
+}
+
+fn risk_for_choice(label: &str) -> &'static str {
+    if label == "read" {
+        "read"
+    } else {
+        "write"
+    }
+}
+
+fn invalidate(
+    conn: &rusqlite::Connection,
+    owner: &str,
+    connection: &str,
+    name: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE reservations SET status='invalidated' WHERE principal=?1 AND connection_id=?2
+         AND action=?3 AND status='reserved'",
+        (owner, connection, name),
+    )?;
+    Ok(())
+}
+
+impl PlexusStore {
+    pub(crate) fn reconcile_server_tools(
+        &self,
+        principal: &str,
+        connection: &str,
+        observations: &[ServerObservation],
+    ) -> Result<(), StoreError> {
+        let accepted = self.inner.with_overview_write(|conn| {
+            let mut query = conn.prepare(
+                "SELECT name, status FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
+            )?;
+            let existing = query
+                .query_map((principal, connection), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let first = existing.is_empty();
+            if observations.is_empty() && existing.iter().any(|(_, status)| status != "disabled") {
+                return Ok(false);
+            }
+            let now = now_ms();
+            for observation in observations {
+                observe(conn, observation, first, now)?;
+            }
+            let present = observations
+                .iter()
+                .map(|o| o.action.name.as_str())
+                .collect::<std::collections::HashSet<_>>();
+            for (name, status) in existing {
+                if status != "disabled" && !present.contains(name.as_str()) {
+                    disable_catalog_action_on_conn(conn, principal, connection, &name, now)?;
+                }
+            }
+            Ok(true)
+        })?;
+        if !accepted {
+            return Err(StoreError::Backend(
+                "catalog observation refused: empty observation".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn server_tools(
+        &self,
+        principal: &str,
+        connection: &str,
+    ) -> Result<Result<Vec<ServerToolRow>, ToolRefusal>, StoreError> {
+        self.inner.with_read(|conn| {
+            if let Err(refusal) = require_server_mode(conn, principal, connection)? {
+                return Ok(Err(refusal));
+            }
+            let off = tool_off_predicate!();
+            let mut query = conn.prepare(&format!(
+                "SELECT name, title, tool_description, tool_label, tool_tags_json, status,
+                    quarantine_reason, tool_label_source, schema_hash, tool_annotations_hash, {off}
+                 FROM catalog_actions WHERE principal=?1 AND connection_id=?2
+                    AND status<>'disabled' AND tool_annotations_hash IS NOT NULL ORDER BY name"
+            ))?;
+            let tools = query
+                .query_map((principal, connection), |row| {
+                    let name: String = row.get(0)?;
+                    let held = row.get::<_, String>(5)? == "quarantined";
+                    let off: bool = row.get(10)?;
+                    Ok(ServerToolRow {
+                        title: row
+                            .get::<_, Option<String>>(1)?
+                            .unwrap_or_else(|| name.replace(['_', '-'], " ")),
+                        name,
+                        description: row.get(2)?,
+                        label: row.get(3)?,
+                        tags: parse_json_column(&row.get::<_, String>(4)?)?,
+                        status: if off {
+                            "off"
+                        } else if held {
+                            "held"
+                        } else {
+                            "active"
+                        },
+                        held_reason: if held { row.get(6)? } else { None },
+                        label_source: row.get(7)?,
+                        revision: revision(&row.get::<_, String>(8)?, &row.get::<_, String>(9)?)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(Ok(tools))
+        })
+    }
+
+    pub fn approve_server_tools(
+        &self,
+        principal: &str,
+        connection: &str,
+        tools: &[ToolRevision],
+    ) -> Result<Result<(), ToolRefusal>, StoreError> {
+        self.inner.with_overview_write(|conn| {
+            if let Err(refusal) = require_server_mode(conn, principal, connection)? {
+                return Ok(Err(refusal));
+            }
+            // Validate every revision before writing anything, in the same writer
+            // transaction as the repin. Discovery can change while a card is open.
+            let mut activate = Vec::new();
+            for tool in tools {
+                let Some(current) = current_tool(conn, principal, connection, &tool.name)? else {
+                    return Ok(Err(ToolRefusal::UnknownTool(tool.name.clone())));
+                };
+                if crate::manifest::credential_returning_tool(&tool.name) {
+                    return Ok(Err(ToolRefusal::CredentialReturning(tool.name.clone())));
+                }
+                if current.revision != tool.revision {
+                    return Ok(Err(if current.held {
+                        ToolRefusal::RevisionChanged(tool.name.clone())
+                    } else {
+                        ToolRefusal::NotHeld(tool.name.clone())
+                    }));
+                }
+                if current.held {
+                    activate.push(&tool.name);
+                }
+            }
+            for name in activate {
+                conn.execute(
+                    "UPDATE catalog_actions SET status='active', quarantine_reason=NULL,
+                        tool_pinned_schema_hash=schema_hash, tool_pinned_annotations_hash=tool_annotations_hash,
+                        generation=generation+1 WHERE principal=?1 AND connection_id=?2 AND name=?3",
+                    (principal, connection, name),
+                )?;
+                invalidate(conn, principal, connection, name)?;
+            }
+            Ok(Ok(()))
+        })
+    }
+
+    pub fn set_server_tool(
+        &self,
+        principal: &str,
+        connection: &str,
+        choice: ToolChoice<'_>,
+        actor: &str,
+    ) -> Result<Result<(), ToolRefusal>, StoreError> {
+        self.inner.with_overview_write(|conn| {
+            if let Err(refusal) = require_server_mode(conn, principal, connection)? {
+                return Ok(Err(refusal));
+            }
+            let Some(current) = current_tool(conn, principal, connection, choice.name)? else {
+                return Ok(Err(ToolRefusal::UnknownTool(choice.name.into())));
+            };
+            if (choice.label == Some(ToolChoiceLabel::Read) || choice.off == Some(false))
+                && choice.revision != Some(current.revision.as_str())
+            {
+                return Ok(Err(ToolRefusal::RevisionChanged(choice.name.into())));
+            }
+            let now = now_ms();
+            let label = choice.label.map(ToolChoiceLabel::as_str);
+            conn.execute(
+                "INSERT INTO connection_tool_choices(principal,connection_id,action,off,label_override,set_at_ms,set_by)
+                 VALUES (?1,?2,?3,COALESCE(?4,0),?5,?6,?7)
+                 ON CONFLICT(principal,connection_id,action) DO UPDATE SET
+                    off=COALESCE(?4,off), label_override=COALESCE(?5,label_override),
+                    set_at_ms=excluded.set_at_ms, set_by=excluded.set_by",
+                rusqlite::params![principal, connection, choice.name, choice.off, label, now, actor],
+            )?;
+            if let Some(label) = label {
+                let risk = risk_for_choice(label);
+                conn.execute(
+                    "UPDATE catalog_actions SET tool_label=?4, tool_label_source='you', risk=?5,
+                       ask_first=(?5<>'read' OR tool_read_ask_first), generation=generation+1
+                     WHERE principal=?1 AND connection_id=?2 AND name=?3",
+                    (principal, connection, choice.name, label, risk),
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE catalog_actions SET generation=generation+1
+                     WHERE principal=?1 AND connection_id=?2 AND name=?3",
+                    (principal, connection, choice.name),
+                )?;
+            }
+            invalidate(conn, principal, connection, choice.name)?;
+            let reason = if choice.off == Some(true) {
+                Some("disabled")
+            } else if label.is_some_and(|label| risk_for_choice(label) != "read") {
+                Some("risk_drift")
+            } else {
+                None
+            };
+            suspend_subscriptions_for_action(conn, principal, connection, choice.name, reason, now)?;
+            Ok(Ok(()))
+        })
+    }
+}
+
+struct CurrentTool {
+    revision: String,
+    held: bool,
+}
+
+fn current_tool(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    name: &str,
+) -> rusqlite::Result<Option<CurrentTool>> {
+    conn.query_row(
+        "SELECT schema_hash, tool_annotations_hash, status FROM catalog_actions
+         WHERE principal=?1 AND connection_id=?2 AND name=?3
+           AND status<>'disabled' AND tool_annotations_hash IS NOT NULL",
+        (principal, connection, name),
+        |row| {
+            Ok(CurrentTool {
+                revision: revision(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?)?,
+                held: row.get::<_, String>(2)? == "quarantined",
+            })
+        },
+    )
+    .optional()
+}

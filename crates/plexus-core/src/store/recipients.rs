@@ -2,8 +2,8 @@ use super::target_rules::Declaration;
 use super::*;
 
 impl PlexusStore {
-    /// Only a reviewed action can be targetless. Never infer a declaration
-    /// from a missing manifest, missing action, or the vendor's live tool list.
+    /// Resolve reviewed destinations. Reviewed catalogs require a named action;
+    /// a server-listed tool has no destinations unless an override names them.
     pub fn target_declarations(
         &self,
         app_key: &str,
@@ -31,11 +31,21 @@ pub(super) fn declaration_in(
     let baseline = manifest
         .actions_baseline
         .iter()
-        .find(|baseline| baseline.name == action)?;
-    Some(Declaration {
-        targets: baseline.targets.clone(),
-        words: baseline.words.clone(),
-    })
+        .find(|baseline| baseline.name == action);
+    if let Some(baseline) = baseline {
+        Some(Declaration {
+            targets: baseline.targets.clone(),
+            words: baseline.words.clone(),
+        })
+    } else if manifest.tools == Some(crate::manifest::Tools::FromServer) {
+        // A server-listed tool has no reviewed targets unless an override names them.
+        Some(Declaration {
+            targets: None,
+            words: None,
+        })
+    } else {
+        None
+    }
 }
 
 pub(super) fn live_declaration_on_conn(

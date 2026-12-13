@@ -592,6 +592,7 @@ pub enum GrantDenial {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyDenial {
     Blocked,
+    DestructiveToolAllowForbidden,
     TargetDenied,
     TargetDeclarationChanged,
     AskFirst,
@@ -846,6 +847,7 @@ impl Denial {
             Self::Policy(reason) => match reason {
                 PolicyDenial::Blocked => "policy_blocked",
                 PolicyDenial::TargetDenied => TARGET_DENIED_CODE,
+                PolicyDenial::DestructiveToolAllowForbidden => "destructive_tool_allow_forbidden",
                 PolicyDenial::TargetDeclarationChanged => "target_declaration_changed",
                 PolicyDenial::AskFirst => "policy_ask_first",
                 PolicyDenial::ApprovalMissing => "approval_missing",
@@ -1181,14 +1183,19 @@ pub fn catalog_policy_effect(
     module: Option<&str>,
     agent: Option<&str>,
 ) -> &'static str {
-    compose_policy_effect(
+    let effect = compose_policy_effect(
         module.unwrap_or(if action.ask_first {
             "ask_first"
         } else {
             "allow"
         }),
         agent,
-    )
+    );
+    if action.tool_label.is_some() && action.ask_first && effect == "allow" {
+        "ask_first"
+    } else {
+        effect
+    }
 }
 
 pub fn compose_policy_effect(module_or_default: &str, agent_effect: Option<&str>) -> &'static str {
@@ -1364,6 +1371,7 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::Policy(reason) => match reason {
             PolicyDenial::Blocked => "Policy(Blocked)",
             PolicyDenial::TargetDenied => TARGET_DENIED_CODE,
+            PolicyDenial::DestructiveToolAllowForbidden => "destructive_tool_allow_forbidden",
             PolicyDenial::TargetDeclarationChanged => "target_declaration_changed",
             PolicyDenial::AskFirst => "Policy(AskFirst)",
             PolicyDenial::ApprovalMissing => "Policy(ApprovalMissing)",
@@ -3296,7 +3304,9 @@ fn resource_denial(
     // `required` names the resource every call must target, so it binds reads
     // as well as writes; `write_enabling` keys gate writes only.
     let write = is_write(&action.risk);
-    if write && write_enabling.is_empty() {
+    // The catalog policy gate still requires consent for server-listed writes
+    // without a write-enabling filter. Keep any explicitly configured filters.
+    if write && write_enabling.is_empty() && action.tool_label.is_none() {
         return Some(ResourceDenial::WriteFiltersAbsent);
     }
     let enabling: &[&str] = if write { &write_enabling } else { &[] };

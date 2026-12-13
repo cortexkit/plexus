@@ -135,6 +135,7 @@ const RULE_COLUMNS: &str =
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AddRuleOutcome {
+    DestructiveToolAllowForbidden,
     Applied(String),
     Unchanged(String),
     ConnectionNotFound,
@@ -217,6 +218,16 @@ pub(crate) struct TargetRuleCheck {
 }
 
 impl PlexusStore {
+    pub fn destructive_tool_allow_forbidden(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+    ) -> Result<bool, StoreError> {
+        self.inner
+            .with_read(|conn| destructive_tool_allow_forbidden_on(conn, owner, connection, action))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_local_rules(
         &self,
@@ -460,6 +471,11 @@ fn add_target_rule_on_conn_as(
     )?;
     if !connection_exists {
         return Ok(AddRuleOutcome::ConnectionNotFound);
+    }
+    if rule.effect == RuleEffect::Allow
+        && destructive_tool_allow_forbidden_on(tx, owner, connection, &rule.action)?
+    {
+        return Ok(AddRuleOutcome::DestructiveToolAllowForbidden);
     }
     let effect = match rule.effect {
         RuleEffect::Allow => "allow",
@@ -773,11 +789,28 @@ fn live_rules_on_conn(
     conn.prepare(&format!(
         "SELECT {RULE_COLUMNS}
          FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL
-           AND (?2 IS NULL OR connection_id=?2) AND (?3 IS NULL OR action IN (?3,'*'))
+      AND (?2 IS NULL OR connection_id=?2) AND (?3 IS NULL OR action IN (?3,'*'))
+      AND (?3 IS NULL OR effect <> 'allow' OR NOT EXISTS (
+           SELECT 1 FROM catalog_actions a WHERE a.principal=?1 AND a.connection_id=?2
+             AND a.name=?3 AND a.tool_label='destructive'))
          ORDER BY rule_id",
     ))?
     .query_map(params![owner, connection, action], read_rule)?
     .collect()
+}
+
+pub(in crate::storage) fn destructive_tool_allow_forbidden_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM catalog_actions WHERE principal=?1 AND connection_id=?2
+         AND (name=?3 OR (?3='*' AND status<>'disabled')) AND tool_label='destructive')",
+        (owner, connection, action),
+        |row| row.get(0),
+    )
 }
 
 pub(crate) fn match_target_rules_on_conn(

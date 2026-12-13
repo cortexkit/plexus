@@ -148,6 +148,78 @@ fn reopen_for_cutover(engine: Engine, path: &str) -> Engine {
 }
 
 #[test]
+fn destructive_server_tool_has_no_lasting_allow_even_after_relabel() {
+    let engine = fixture(false, "allow");
+    let store = engine.store();
+    let rule = NewTargetRule {
+        holder: RuleHolder::AnyLocal,
+        action: "write_item".into(),
+        target: RuleTarget::Action,
+        effect: RuleEffect::Allow,
+        made_by: RuleOrigin::App,
+    };
+    assert!(matches!(
+        store
+            .add_target_rule("direct", "connection", &rule)
+            .unwrap(),
+        AddRuleOutcome::Applied(_)
+    ));
+    store.sql_for_test(|conn| conn.execute_batch("UPDATE connections SET resource_filters='{}'"));
+    assert!(matches!(
+        engine.authorize(call(&["a@example.test"])),
+        Err(Denial::ResourceFilter(ResourceDenial::WriteFiltersAbsent))
+    ));
+    store.sql_for_test(|conn| conn.execute_batch("UPDATE catalog_actions SET tool_label='destructive', ask_first=1 WHERE name='write_item'"));
+    assert_eq!(
+        store
+            .add_target_rule("direct", "connection", &rule)
+            .unwrap(),
+        AddRuleOutcome::DestructiveToolAllowForbidden
+    );
+    let request =
+        call(&["a@example.test"]).with_scope_attribution_only(agent_scope("agent-a", true));
+    let held = held(&engine, request.clone());
+    let card = store.action_request("direct", &held).unwrap().unwrap();
+    let offer = card.rule_offer.as_ref().unwrap();
+    assert!(
+        offer.holder.agent_id().is_some(),
+        "an attributed call would ordinarily get Always allow"
+    );
+    assert_eq!(
+        offer.choices.keys().collect::<Vec<_>>(),
+        vec![
+            crate::consent_card::OPTION_APPROVE,
+            crate::consent_card::OPTION_DENY
+        ]
+    );
+    let action = store
+        .catalog_action("direct", "connection", "write_item")
+        .unwrap()
+        .unwrap();
+    let mut connection = store.connection("direct", "connection").unwrap().unwrap();
+    assert_eq!(resource_denial(&connection, &action, &json!({})), None);
+    connection.resource_filters = json!({"write_enabling":["space"]});
+    assert_eq!(
+        resource_denial(&connection, &action, &json!({})),
+        Some(ResourceDenial::MissingRequiredFilter("space".into()))
+    );
+    let deny = NewTargetRule {
+        effect: RuleEffect::Deny,
+        ..rule
+    };
+    assert!(matches!(
+        store
+            .add_target_rule("direct", "connection", &deny)
+            .unwrap(),
+        AddRuleOutcome::Applied(_)
+    ));
+    assert!(matches!(
+        engine.authorize(request),
+        Err(Denial::Policy(PolicyDenial::TargetDenied))
+    ));
+}
+
+#[test]
 fn allowlist_upgrade_rules_apply_by_holder_and_owner_under_both_policies() {
     let scratch = crate::test_scratch::Scratch::database("cutover-rules");
     let path = scratch.to_str().unwrap();

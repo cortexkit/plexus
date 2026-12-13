@@ -778,6 +778,7 @@ where
             return Err(denial);
         }
         let ask_skipped = policy_effect == "ask_first"
+            && action.tool_label.is_none()
             && !approved
             && !covered
             && !uncovered_target
@@ -837,12 +838,17 @@ where
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
-            let offer = RuleOffer::once(holder.clone(), &declaration).local_card(
-                &connection.principal,
-                &request.connection_id,
-                &request.action,
-                winners.uncovered(&targets),
-            );
+            let offer = RuleOffer::once(holder.clone(), &declaration);
+            let offer = if action.tool_label.as_deref() == Some("destructive") {
+                offer
+            } else {
+                offer.local_card(
+                    &connection.principal,
+                    &request.connection_id,
+                    &request.action,
+                    winners.uncovered(&targets),
+                )
+            };
             if offer.complete_preview {
                 let service_label = self.service_label(&connection.app_key);
                 let action_label = action_label(&action, &request.action);

@@ -1,0 +1,36 @@
+{
+  "reply": {
+    "body": {
+      "tools": [
+        {
+          "description": "Remove an item in the demo service",
+          "held_reason": "new_tool_requires_approval",
+          "label": "destructive",
+          "label_source": "server",
+          "name": "remove",
+          "revision": "sha256:0e75a384110cec7fcc7bb203d5ad28c4bc06203581c4c442227c61656172a79f",
+          "status": "held",
+          "tags": [],
+          "title": "Remove an item"
+        },
+        {
+          "description": "Search in the demo service",
+          "label": "read",
+          "label_source": "server",
+          "name": "search",
+          "revision": "sha256:ff373a174ac7c24293aa288aea6dd4a4531fd137899f77342baa8677dbce03a4",
+          "status": "active",
+          "tags": [],
+          "title": "Search"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.tools",
+    "params": {
+      "connection_id": "server-demo"
+    }
+  }
+}

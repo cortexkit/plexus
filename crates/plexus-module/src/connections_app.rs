@@ -80,8 +80,8 @@ pub(super) fn execute(
                 .store()
                 .connections_overview(state.runtime.web_search.now_ms(), true)
                 .map_err(|error| store_failure(&error))?;
-            let mut reply = serde_json::to_value(facts).map_err(|error| store_failure(&error))?;
-            reply["digest"] = json!(digest(&reply)?);
+            let mut reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
+            reply["digest"] = json!(digest(&reply, facts.server_tools_fingerprint.as_deref())?);
             Ok(reply)
         }
         LIMIT => {
@@ -120,7 +120,7 @@ pub(super) fn execute(
     }
 }
 
-fn digest(reply: &Value) -> Result<String, ErrorBody> {
+fn digest(reply: &Value, tools_fingerprint: Option<&str>) -> Result<String, ErrorBody> {
     let mut structure = reply.clone();
     if let Some(fields) = structure.as_object_mut() {
         fields.remove("digest");
@@ -129,6 +129,9 @@ fn digest(reply: &Value) -> Result<String, ErrorBody> {
         for row in rows.iter_mut().filter_map(Value::as_object_mut) {
             row.remove("used_this_month");
         }
+    }
+    if let Some(fingerprint) = tools_fingerprint {
+        structure["server_tools_fingerprint"] = json!(fingerprint);
     }
     jcs_sha256(&structure).map_err(|error| store_failure(&error))
 }
@@ -189,10 +192,10 @@ mod tests {
         let expected = jcs_sha256(&structure).unwrap();
         reply["digest"] = json!(expected);
         reply["search"][0]["used_this_month"] = json!(2);
-        assert_eq!(digest(&reply).unwrap(), expected);
+        assert_eq!(digest(&reply, None).unwrap(), expected);
         reply["search"][0]["used_this_month"] = json!(3);
-        assert_eq!(digest(&reply).unwrap(), expected);
+        assert_eq!(digest(&reply, None).unwrap(), expected);
         reply["search"][0]["monthly_limit"] = json!(6);
-        assert_ne!(digest(&reply).unwrap(), expected);
+        assert_ne!(digest(&reply, None).unwrap(), expected);
     }
 }

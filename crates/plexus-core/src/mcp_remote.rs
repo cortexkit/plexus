@@ -1188,8 +1188,7 @@ pub struct DiscoveredAction {
     pub title: Option<String>,
     pub description: Option<String>,
     pub input_schema: Value,
-    /// Vendor annotations are retained for diagnostics, not trusted to determine
-    /// action risk; only the reviewed manifest classifies actions.
+    /// Raw MCP annotations. Only `tools: from_server` uses them to label tools.
     pub annotations: Option<serde_json::Map<String, Value>>,
 }
 

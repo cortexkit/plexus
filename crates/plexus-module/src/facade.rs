@@ -285,7 +285,7 @@ fn facade_tool_reply_inner(
             }}));
         }
     };
-    let plugins = state.runtime.plugin_tools.current();
+    let plugins = state.runtime.plugin_tools.current_for_store(state.store());
     if plugins.revoked_tool(name) {
         return Ok(revoked_plugin_reply());
     }
@@ -1410,6 +1410,70 @@ pub(crate) mod plugin_tests {
             let expected = std::fs::read_to_string(path).unwrap();
             assert_eq!(bytes, expected, "plugin access fixture {name}");
         }
+    }
+
+    #[test]
+    fn server_tools_off_hides_an_installed_tool_without_allowing_cached_calls() {
+        use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
+        use plexus_core::storage::ToolChoice;
+        let (state, transport) = mock_module();
+        let store = state.store();
+        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let (mut review, access) = plugin(None, "1.0.0", "Search the workspace.");
+        let mut file = serde_json::to_value(review.manifest.manifest).unwrap();
+        file["tools"] = json!("from_server");
+        file["actions_baseline"] = json!([{"name":"search","risk":"read"}]);
+        review.manifest = plexus_core::ingest_value(file).unwrap();
+        let manifest = review.manifest.manifest.clone();
+        let ids = commit(store, "install", vec![(review, access)], &[]);
+        let connection = &ids[0];
+        let discovered = DiscoveredAction {
+            name: "search".into(),
+            title: None,
+            description: None,
+            annotations: None,
+            input_schema: json!({"type":"object","properties":{"query":{"type":"string"}}}),
+        };
+        let reconciler = plexus_core::CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let mcp = McpConnection::new(connection, "https://example.test/mcp");
+        reconciler
+            .reconcile("direct", &mcp, &manifest, &[discovered])
+            .unwrap();
+        state.runtime.plugin_tools.replace(store);
+        let list = || {
+            call(
+                &state,
+                &routes,
+                TOOL_CATALOG,
+                json!({"preset":"head","params":{"tools":["plugin:zeta/v1"]}}),
+            )
+        };
+        assert_eq!(list()["tools"][0]["name"], MCP_TOOL);
+        store
+            .set_server_tool(
+                "direct",
+                connection,
+                ToolChoice {
+                    name: "search",
+                    off: Some(true),
+                    label: None,
+                    revision: None,
+                },
+                "desktop",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(list()["tools"], json!([]));
+        let refused = call(&state, &routes, MCP_TOOL, json!({"query":"hello"}));
+        assert_eq!(
+            refused["error"]["code"], "catalog_action_disabled",
+            "{refused}"
+        );
+        assert!(transport.requests().is_empty());
     }
 
     #[test]

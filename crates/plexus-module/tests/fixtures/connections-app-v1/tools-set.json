@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "body": {
+      "outcome": "updated",
+      "tool": "remove"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.tools.set",
+    "params": {
+      "connection_id": "server-demo",
+      "label": "destructive",
+      "off": true,
+      "tool": "remove"
+    }
+  }
+}

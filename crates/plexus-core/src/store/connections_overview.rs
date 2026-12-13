@@ -24,6 +24,8 @@ pub struct ConnectionsOverview {
     search: Vec<SearchRow>,
     #[serde(skip)]
     pub month_starts_again_ms: i64,
+    #[serde(skip)]
+    pub server_tools_fingerprint: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +97,7 @@ impl PlexusStore {
                 bots,
                 search,
                 month_starts_again_ms,
+                server_tools_fingerprint: server_tools_fingerprint(conn)?,
             })
         })
     }
@@ -123,6 +126,38 @@ impl PlexusStore {
             None => name,
         })
     }
+}
+
+fn server_tools_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    let mut query = conn.prepare(
+        "SELECT a.principal, a.connection_id, a.name, a.status, a.tool_label, a.tool_label_source,
+             a.schema_hash, a.tool_annotations_hash, COALESCE(t.off, 0), a.title, a.tool_description
+         FROM catalog_actions a JOIN connections c USING(principal,connection_id)
+         JOIN app_manifests m ON m.principal=?1 AND m.key=c.app_key
+         LEFT JOIN connection_tool_choices t ON t.principal=a.principal
+             AND t.connection_id=a.connection_id AND t.action=a.name
+         WHERE a.tool_annotations_hash IS NOT NULL AND a.status<>'disabled' AND c.status<>'revoked'
+           AND m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server'
+         ORDER BY a.principal, a.connection_id, a.name",
+    )?;
+    let rows = query
+        .query_map([CATALOG_PRINCIPAL], |row| {
+            let fields = (0..11)
+                .map(|index| {
+                    if index == 8 {
+                        row.get::<_, bool>(index).map(serde_json::Value::Bool)
+                    } else {
+                        row.get::<_, Option<String>>(index)
+                            .map(|field| serde_json::json!(field))
+                    }
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(serde_json::Value::Array(fields))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    (!rows.is_empty())
+        .then(|| super::jcs_sqlite_hash(&serde_json::Value::Array(rows)))
+        .transpose()
 }
 
 fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {

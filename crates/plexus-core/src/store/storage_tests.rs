@@ -2715,6 +2715,41 @@ fn one_policy_per_scope_and_set_policy_reports_the_stored_generation() {
     );
 }
 
+#[test]
+fn server_tools_migration_78_preserves_seeded_catalog_and_cascades_choices() {
+    let scratch = Scratch::database("server-tools-migration");
+    let inner = open_sqlite(&crate::storage::plexus_store_descriptor(
+        scratch.to_string_lossy().into_owned(),
+    ))
+    .unwrap();
+    let boundary = MIGRATIONS
+        .iter()
+        .position(|migration| migration.version == 78)
+        .unwrap();
+    inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
+    inner.with_conn_fenced(|conn| conn.execute_batch(
+        "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+            VALUES ('direct','c','demo','active',1,2);
+         INSERT INTO catalog_actions (principal,connection_id,name,schema_json,schema_hash,
+            risk,severity,status,first_seen_at_ms,last_seen_at_ms,generation)
+            VALUES ('direct','c','a','{}','seeded-hash','read','S1','active',1,2,7);"
+    )).unwrap();
+    let outcome = inner.migrate("plexus", MIGRATIONS).unwrap();
+    assert_eq!((outcome.applied, outcome.recorded), (1, 78));
+    inner.with_conn_fenced(|conn| {
+        let row: (String, String, i64, Option<String>) = conn.query_row(
+            "SELECT schema_hash,status,generation,tool_annotations_hash FROM catalog_actions WHERE name='a'",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        assert_eq!(row, ("seeded-hash".into(), "active".into(), 7, None));
+        conn.execute_batch("INSERT INTO connection_tool_choices VALUES ('direct','c','a',1,'write',3,'desktop');
+                             DELETE FROM connections WHERE principal='direct' AND connection_id='c';")?;
+        let choices: i64 = conn.query_row("SELECT COUNT(*) FROM connection_tool_choices", [], |r| r.get(0))?;
+        assert_eq!(choices, 0);
+        Ok(())
+    }).unwrap();
+}
+
 /// Migration 49 removes duplicate policies for the same principal,
 /// connection, and action selector. Keep the row with the lowest policy ID
 /// because existing writers and readers already selected that row.

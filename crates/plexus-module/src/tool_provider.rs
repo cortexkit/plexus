@@ -230,6 +230,20 @@ impl PluginTools {
         Arc::clone(&self.0.read().expect("plugin snapshot lock").snapshot)
     }
 
+    pub(super) fn current_for_store(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
+        let current = self.current();
+        let structure = store.subscribe_connections_overview().borrow().structure;
+        if current
+            .server_listed_at
+            .is_some_and(|seen| seen != structure)
+        {
+            self.replace(store);
+            self.current()
+        } else {
+            current
+        }
+    }
+
     pub(super) fn connection_is_revoked(
         &self,
         store: &PlexusStore,
@@ -258,12 +272,14 @@ pub(super) struct PluginSnapshot {
     revoked_connections: BTreeSet<String>,
     generation: Option<String>,
     unavailable: bool,
+    server_listed_at: Option<u64>,
 }
 
 pub(super) struct PluginTool {
     definition: CatalogTool,
     pub(super) connection: String,
     pub(super) action: String,
+    advertised: bool,
 }
 
 impl PluginSnapshot {
@@ -283,6 +299,7 @@ impl PluginSnapshot {
         store: &PlexusStore,
         revoked: &RevokedPlugins,
     ) -> Result<Self, cortexkit_store::StoreError> {
+        let structure = store.subscribe_connections_overview().borrow().structure;
         let mut snapshot = Self {
             retired: store
                 .catalog_plugin_retired_tool_names()?
@@ -301,7 +318,9 @@ impl PluginSnapshot {
             // A legacy install is still a plugin connection, but cannot
             // advertise tools until catalog review has backfilled its guide.
             if let (Some(tag), Some(guide)) = (&install.capability_tag, &install.capability_guide) {
-                snapshot.add_install(store, &install, tag, is_revoked)?;
+                if snapshot.add_install(store, &install, tag, is_revoked)? {
+                    snapshot.server_listed_at = Some(structure);
+                }
                 if !is_revoked {
                     snapshot.guides.insert(tag.clone(), guide.clone());
                 }
@@ -309,7 +328,13 @@ impl PluginSnapshot {
         }
         if !snapshot.connections.is_empty() {
             let mut tools = facade_catalog().0.clone();
-            tools.extend(snapshot.tools.values().map(|tool| tool.definition.clone()));
+            tools.extend(
+                snapshot
+                    .tools
+                    .values()
+                    .filter(|tool| tool.advertised)
+                    .map(|tool| tool.definition.clone()),
+            );
             let guides: Vec<_> = snapshot
                 .guides
                 .iter()
@@ -332,7 +357,7 @@ impl PluginSnapshot {
         install: &Install,
         tag: &str,
         revoked: bool,
-    ) -> Result<(), cortexkit_store::StoreError> {
+    ) -> Result<bool, cortexkit_store::StoreError> {
         let invalid = || {
             cortexkit_store::StoreError::Backend(format!(
                 "invalid reviewed tools for package {:?}",
@@ -347,6 +372,47 @@ impl PluginSnapshot {
             .and_then(|name| name.strip_prefix("plugin-"))
             .ok_or_else(invalid)?
             .replace('-', "_");
+        if manifest.tools.is_some() {
+            for action in store.list_catalog_actions_all(
+                plexus_core::storage::catalog_plugins::OWNER,
+                &install.connection_id,
+            )? {
+                if action.tool_label.is_none() {
+                    continue;
+                }
+                let name = format!("{prefix}_{}", action.name);
+                if revoked {
+                    self.revoked_tools.insert(name);
+                    continue;
+                }
+                let Ok(digest) = schema_digest(&action.schema) else {
+                    continue;
+                };
+                let mut definition = CatalogTool::new(&name, digest, 1, action.schema)
+                    .with_capabilities(vec![tag.to_owned()])
+                    .with_modes(vec![CallMode::Classic]);
+                let effect = if action.risk == "read" {
+                    "Reads"
+                } else {
+                    "Changes"
+                };
+                definition.description = Some(format!(
+                    "{}: {}. {effect} data.",
+                    manifest.name,
+                    action.name.replace('_', " ")
+                ));
+                let tool = PluginTool {
+                    definition,
+                    connection: install.connection_id.clone(),
+                    action: action.name,
+                    advertised: action.status == "active",
+                };
+                if self.tools.insert(name, tool).is_some() {
+                    return Err(invalid());
+                }
+            }
+            return Ok(true);
+        }
         for action in manifest
             .actions_baseline
             .iter()
@@ -385,6 +451,7 @@ impl PluginSnapshot {
                         definition,
                         connection: install.connection_id.clone(),
                         action: action.name.clone(),
+                        advertised: true,
                     },
                 )
                 .is_some()
@@ -392,7 +459,7 @@ impl PluginSnapshot {
                 return Err(invalid());
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     pub(super) fn tool(&self, name: &str) -> Option<&PluginTool> {
@@ -556,6 +623,7 @@ fn select_with_plugin_tags(
             plugins
                 .tools
                 .values()
+                .filter(|tool| tool.advertised)
                 .map(|tool| &tool.definition)
                 .filter(|tool| tool.capabilities.iter().any(|tag| selected.contains(tag)))
                 .cloned(),

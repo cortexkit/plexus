@@ -742,6 +742,7 @@ fn review_action_returns_store_failure_when_the_pinned_schema_hash_fails() {
             quarantine_reason: Some("schema_changed_requires_review".to_string()),
             reconciliation: None,
             generation: 2,
+            tool_label: None,
         },
         reviewed_schema: Some(json!({"type": "object"})),
     };

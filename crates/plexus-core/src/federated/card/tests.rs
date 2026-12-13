@@ -107,6 +107,7 @@ fn action(risk: &str) -> CatalogAction {
         quarantine_reason: None,
         reconciliation: None,
         generation: 1,
+        tool_label: None,
     }
 }
 
@@ -124,6 +125,39 @@ fn options(standing: bool) -> Value {
             {"id":"deny_once","label":"Don't allow","effect":"decline"}
         ])
     }
+}
+
+#[test]
+fn destructive_tool_card_preserves_standing_deny_but_not_allow() {
+    let store = store();
+    let caller = caller(None);
+    let scope = filed_scope();
+    let mut action = action("write");
+    action.tool_label = Some("destructive".into());
+    let prepared = PreparedCard::invoke(
+        &store,
+        &context(&caller, &scope),
+        &connection(),
+        &action,
+        &json!({}),
+        false,
+    )
+    .unwrap()
+    .with_invoke_offer(
+        &crate::storage::target_rules::Declaration::default(),
+        std::iter::empty(),
+        false,
+    );
+    assert!(!prepared.record.offered_always_allow());
+    assert!(prepared
+        .record
+        .rule_offer
+        .unwrap()
+        .choices
+        .contains_key("deny_always"));
+    let choices = prepared.body["options"].as_array().unwrap();
+    assert!(!choices.iter().any(|option| option["id"] == "allow_always"));
+    assert!(choices.iter().any(|option| option["id"] == "deny_always"));
 }
 
 #[test]

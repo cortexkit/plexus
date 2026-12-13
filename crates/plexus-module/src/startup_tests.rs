@@ -44,14 +44,52 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
     let added = ",\"grant-revoke/v1\"";
     assert_eq!(comparable.matches(added).count(), 1);
+    let mut before_tools = comparable.clone();
+    let operations = body
+        .manifest
+        .provides
+        .iter()
+        .find_map(|role| {
+            if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } =
+                role
+            {
+                Some(operations)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    for (name, kind) in [
+        (
+            "connections.tools",
+            subc_protocol::manifest::ManagementOperationKind::Query,
+        ),
+        (
+            "connections.tools.approve",
+            subc_protocol::manifest::ManagementOperationKind::Mutate,
+        ),
+        (
+            "connections.tools.set",
+            subc_protocol::manifest::ManagementOperationKind::Mutate,
+        ),
+    ] {
+        let operation = operations
+            .iter()
+            .find(|operation| operation.name == name)
+            .unwrap();
+        assert_eq!(operation.kind, kind);
+        let addition = format!("{},", serde_json::to_string(operation).unwrap());
+        assert_eq!(before_tools.matches(&addition).count(), 1);
+        before_tools = before_tools.replacen(&addition, "", 1);
+    }
     assert_eq!(
-        plexus_core::jcs::sha256_hex(comparable.replacen(added, "", 1).as_bytes()),
+        plexus_core::jcs::sha256_hex(before_tools.replacen(added, "", 1).as_bytes()),
         "81e8f391015912eaefb408ac52741bd59a9b2c8c39bf88b5bdc1ad7f92f4b0ad",
-        "grant-revoke/v1 must be the only HELLO change outside build provenance"
+        "only grant-revoke/v1 and the three tools operations may change HELLO outside build provenance"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "fa115efc14f4c865706689ff09df9c3cdf0b7c79ada7a0fe4cde5b27c80aeb87",
+        "76c3b8f777ee8125c3e82844cb9fa87563055ac696a4ea5f7e33cbba5bfcc3b4",
         "registration HELLO bytes outside build provenance changed"
     );
 }

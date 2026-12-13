@@ -313,11 +313,14 @@ where
                         .federated_permission(&call, false)?
                         .0
                         .ok_or_else(unavailable)?;
-                    request.federated_row_id = Some(row.id);
                     if row.effect == Effect::Deny {
+                        request.federated_row_id = Some(row.id);
                         return Err(Denial::FederatedConsentDenied);
                     }
-                    relies_on_gated_grant = targets.is_empty() && card_use.is_none();
+                    if action.tool_label.as_deref() != Some("destructive") {
+                        request.federated_row_id = Some(row.id);
+                        relies_on_gated_grant = targets.is_empty() && card_use.is_none();
+                    }
                 } else if !held_allow
                     && targets.is_empty()
                     && card_use.is_none()

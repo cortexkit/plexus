@@ -1511,6 +1511,32 @@ WHERE (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
         version: 77,
         statements: "ALTER TABLE github_manifest_binding ADD COLUMN card_approved INTEGER NOT NULL DEFAULT 0 CHECK(card_approved IN (0,1));",
     },
+    Migration {
+        version: 78,
+        statements: r#"
+ALTER TABLE catalog_actions ADD COLUMN tool_label TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_tags_json TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_annotations_json TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_label_source TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_description TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_annotations_hash TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_pinned_schema_hash TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_pinned_annotations_hash TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_read_ask_first INTEGER;
+
+CREATE TABLE connection_tool_choices (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    off INTEGER NOT NULL CHECK(off IN (0, 1)),
+    label_override TEXT CHECK(label_override IN ('read', 'write', 'destructive')),
+    set_at_ms INTEGER NOT NULL,
+    set_by TEXT NOT NULL,
+    PRIMARY KEY (principal, connection_id, action),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

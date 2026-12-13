@@ -23,12 +23,18 @@ use std::collections::{BTreeMap, BTreeSet};
 const OPERATOR_OWNER: &str = "direct";
 const POLICY_LIST_BYTES: usize = 64 * 1024;
 
+#[path = "connections_app/tools.rs"]
+mod tools;
+
 #[derive(Clone, Copy)]
 pub(super) enum Method {
     AddRule,
     ListPolicies,
     SetPolicy,
     ListAudit,
+    ListTools,
+    ApproveTools,
+    SetTool,
 }
 
 impl Method {
@@ -38,6 +44,9 @@ impl Method {
             Self::ListPolicies => "policies.list",
             Self::SetPolicy => "policies.set",
             Self::ListAudit => "audit.list",
+            Self::ListTools => "connections.tools",
+            Self::ApproveTools => "connections.tools.approve",
+            Self::SetTool => "connections.tools.set",
         }
     }
 
@@ -47,6 +56,9 @@ impl Method {
             Self::ListPolicies,
             Self::SetPolicy,
             Self::ListAudit,
+            Self::ListTools,
+            Self::ApproveTools,
+            Self::SetTool,
         ]
         .into_iter()
         .find(|method| method.name() == name)
@@ -59,6 +71,7 @@ impl Method {
                 Self::AddRule | Self::SetPolicy => {
                     plugin_access::phone_has_production_proof(binding)
                 }
+                Self::ListTools | Self::ApproveTools | Self::SetTool => false,
             }
     }
 }
@@ -162,13 +175,32 @@ impl Request {
         method: Method,
         body: Value,
     ) -> Result<Value, ErrorBody> {
-        let envelope: Envelope = decode(body)?;
+        let envelope: Envelope = if matches!(
+            method,
+            Method::ListTools | Method::ApproveTools | Method::SetTool
+        ) {
+            tools::decode_named(body)?
+        } else {
+            decode(body)?
+        };
         debug_assert_eq!(envelope.method, method.name());
         match method {
             Method::AddRule => self.add_rule(state, decode(envelope.params)?).await,
             Method::ListPolicies => self.list_policies(state, decode(envelope.params)?).await,
             Method::SetPolicy => self.set_policy(state, decode(envelope.params)?).await,
             Method::ListAudit => self.list_audit(state, decode(envelope.params)?).await,
+            Method::ListTools => {
+                self.list_tools(state, tools::decode_named(envelope.params)?)
+                    .await
+            }
+            Method::ApproveTools => {
+                self.approve_tools(state, tools::decode_named(envelope.params)?)
+                    .await
+            }
+            Method::SetTool => {
+                self.set_tool(state, tools::decode_named(envelope.params)?)
+                    .await
+            }
         }
     }
 
@@ -271,7 +303,30 @@ impl Request {
             .store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
-                let rule = params.rule(&manifest)?;
+                if matches!(params.effect, Effect::Allow)
+                    && store
+                        .destructive_tool_allow_forbidden(
+                            &connection.principal,
+                            &connection.connection_id,
+                            &params.action,
+                        )
+                        .map_err(|error| store_failure(&error))?
+                {
+                    return Err(destructive_tool_allow_forbidden());
+                }
+                let discovered = if manifest.tools.is_some() && params.action != "*" {
+                    store
+                        .catalog_action(
+                            &connection.principal,
+                            &connection.connection_id,
+                            &params.action,
+                        )
+                        .map_err(|error| store_failure(&error))?
+                        .is_some_and(|action| action.tool_label.is_some())
+                } else {
+                    false
+                };
+                let rule = params.rule(&manifest, discovered)?;
                 let phrase = if rule.effect == RuleEffect::Allow {
                     let display_name = store
                         .connection_name_with_account(&connection, Some(&manifest.name))
@@ -325,6 +380,9 @@ impl Request {
                 AddRuleOutcome::Unchanged(id) => ("unchanged", id),
                 AddRuleOutcome::ConnectionNotFound => return Err(unknown_connection()),
                 AddRuleOutcome::InvalidRule => return Err(invalid("the rule is not valid")),
+                AddRuleOutcome::DestructiveToolAllowForbidden => {
+                    return Err(destructive_tool_allow_forbidden())
+                }
             };
             Ok(json!({"outcome":outcome,"rule_id":id}))
         })
@@ -590,12 +648,14 @@ enum Effect {
 }
 
 impl AddRule {
-    fn rule(&self, manifest: &AppManifest) -> Result<NewTargetRule, ErrorBody> {
-        validate_rule_action(
-            manifest,
-            &self.action,
-            self.target.as_ref().map(|target| target.kind),
-        )?;
+    fn rule(&self, manifest: &AppManifest, discovered: bool) -> Result<NewTargetRule, ErrorBody> {
+        if !discovered || self.target.is_some() {
+            validate_rule_action(
+                manifest,
+                &self.action,
+                self.target.as_ref().map(|target| target.kind),
+            )?;
+        }
         let target = match &self.target {
             None => RuleTarget::Action,
             Some(Target { kind, scope, value }) => RuleTarget::Target {
@@ -639,6 +699,13 @@ impl AddRule {
             made_by: RuleOrigin::App,
         })
     }
+}
+
+fn destructive_tool_allow_forbidden() -> ErrorBody {
+    ErrorBody::new(
+        "destructive_tool_allow_forbidden",
+        "Destructive tools must be approved each time",
+    )
 }
 
 fn validate_rule_action(

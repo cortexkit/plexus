@@ -160,7 +160,9 @@ fn disable_catalog_action_on_conn(
         "UPDATE catalog_actions SET status = 'disabled',
                         reviewed_schema_json = CASE WHEN status = 'active' THEN schema_json
                             ELSE reviewed_schema_json END,
-                        quarantine_reason = NULL, generation = generation + 1,
+                        quarantine_reason = CASE WHEN tool_annotations_hash IS NOT NULL
+                            THEN quarantine_reason ELSE NULL END,
+                        generation = generation + 1,
                         last_seen_at_ms = ?1
                  WHERE principal = ?2 AND connection_id = ?3 AND name = ?4
                    AND status != 'disabled'",
@@ -267,6 +269,9 @@ fn seed_catalog_actions(
         return Ok(0);
     };
     let manifest: Value = parse_json_column(&source)?;
+    if manifest["tools"] == "from_server" {
+        return Ok(0);
+    }
     let previous_schemas = previous_manifest.map(|manifest| {
         manifest["actions_baseline"]
             .as_array()
@@ -604,10 +609,27 @@ fn action_schema_hash(
 /// Kept beside the mapper because the two are one unit: the mapper reads by
 /// POSITIONAL index, so a query that selects the same columns in a different
 /// order silently mis-assigns fields of the same type rather than failing.
+macro_rules! tool_off_predicate {
+    () => {
+        "(catalog_actions.tool_annotations_hash IS NOT NULL AND EXISTS (
+            SELECT 1 FROM connection_tool_choices choice
+            WHERE choice.principal=catalog_actions.principal
+              AND choice.connection_id=catalog_actions.connection_id
+              AND choice.action=catalog_actions.name AND choice.off=1))"
+    };
+}
+
+#[path = "catalog/server_tools.rs"]
+mod server_tools;
+pub(crate) use server_tools::ServerObservation;
+pub use server_tools::{ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
+
 pub(super) const CATALOG_ACTION_COLUMNS: &str = concat!(
     "connection_id, principal, name, title, schema_json, schema_hash,
      risk, severity, status, quarantine_reason, reconciliation_json, ask_first, generation, ",
-    app_retired_predicate!()
+    app_retired_predicate!(),
+    ", tool_label, ",
+    tool_off_predicate!()
 );
 
 /// Build a [`CatalogAction`] from a row selecting [`CATALOG_ACTION_COLUMNS`].
@@ -624,6 +646,7 @@ pub(super) fn map_catalog_action_row(row: &rusqlite::Row<'_>) -> rusqlite::Resul
     let reconciliation: Option<String> = row.get(10)?;
     // Retirement is projected once without rewriting the reviewed action row.
     let retired: bool = row.get(13)?;
+    let off: bool = row.get(15)?;
     Ok(CatalogAction {
         connection_id: row.get(0)?,
         principal: row.get(1)?,
@@ -633,7 +656,7 @@ pub(super) fn map_catalog_action_row(row: &rusqlite::Row<'_>) -> rusqlite::Resul
         schema_hash: row.get(5)?,
         risk: row.get(6)?,
         severity: row.get(7)?,
-        status: if retired {
+        status: if retired || off {
             "disabled".into()
         } else {
             row.get(8)?
@@ -649,6 +672,7 @@ pub(super) fn map_catalog_action_row(row: &rusqlite::Row<'_>) -> rusqlite::Resul
             .transpose()?,
         ask_first: row.get(11)?,
         generation: row.get(12)?,
+        tool_label: row.get(14)?,
     })
 }
 
@@ -748,17 +772,20 @@ impl PlexusStore {
         audit: AuditFor<'_, CatalogAction>,
     ) -> Result<Result<CatalogAction, RepinActionRefusal>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let current: Option<(String, String, String)> = conn
+            let current: Option<(String, String, String, bool)> = conn
                 .query_row(
-                    "SELECT schema_hash, risk, status FROM catalog_actions
+                    "SELECT schema_hash, risk, status, tool_annotations_hash IS NOT NULL FROM catalog_actions
                      WHERE principal = ?1 AND connection_id = ?2 AND name = ?3",
                     (principal, connection_id, action),
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let Some((current_schema_hash, risk, status)) = current else {
+            let Some((current_schema_hash, risk, status, server_listed)) = current else {
                 return Ok(Err(RepinActionRefusal::ActionNotFound));
             };
+            if server_listed {
+                return Ok(Err(RepinActionRefusal::ToolRevisionRequired));
+            }
             if risk != "read" {
                 return Ok(Err(RepinActionRefusal::RiskNotRead(risk)));
             }
@@ -975,11 +1002,12 @@ impl PlexusStore {
         active_only: bool,
     ) -> Result<Vec<CatalogAction>, StoreError> {
         self.inner.with_read(|conn| {
+            let tool_off = tool_off_predicate!();
             let mut statement = conn.prepare(&format!(
                 "SELECT {CATALOG_ACTION_COLUMNS}
                   FROM catalog_actions
                   WHERE principal = ?1 AND connection_id = ?2
-                    AND (?3 = 0 OR (status = 'active' AND NOT {APP_RETIRED_PREDICATE}))
+                    AND (?3 = 0 OR (status = 'active' AND NOT {APP_RETIRED_PREDICATE} AND NOT {tool_off}))
                   ORDER BY name"
             ))?;
             let rows = statement.query_map(
