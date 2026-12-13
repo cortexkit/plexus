@@ -22,7 +22,7 @@ pub(super) fn include_action(params: &mut Value, binding: Option<&ActionBinding>
 
 fn catalog_supports_action(modules: &Value, module_id: &str) -> bool {
     modules.as_array().into_iter().flatten().any(|entry| {
-        crate::github_identity::catalog_entry_running(entry)
+        crate::github_identity::catalog_entry_present(entry)
             && entry["module_id"] == module_id
             && entry
                 .pointer("/capabilities/provides")
