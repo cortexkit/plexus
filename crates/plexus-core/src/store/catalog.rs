@@ -1083,13 +1083,13 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             conn.query_row(
                 &format!(
-                    "SELECT {CATALOG_ACTION_COLUMNS}, reviewed_schema_json
+                    "SELECT {CATALOG_ACTION_COLUMNS}, reviewed_schema_json AS review_snapshot
                      FROM catalog_actions
                      WHERE principal = ?1 AND connection_id = ?2 AND name = ?3"
                 ),
                 (principal, connection_id, action),
                 |row| {
-                    let reviewed_schema: Option<String> = row.get(14)?;
+                    let reviewed_schema: Option<String> = row.get("review_snapshot")?;
                     Ok(CatalogActionReview {
                         action: map_catalog_action_row(row)?,
                         reviewed_schema: reviewed_schema
