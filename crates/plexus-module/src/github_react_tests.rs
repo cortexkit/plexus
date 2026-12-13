@@ -968,3 +968,95 @@ async fn a_spent_bot_read_budget_never_refuses_a_bot_write() {
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(transport.requests().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_request_refuses_unknown_top_level_members_before_claim() {
+    let (state, transport, scratch) = runtime("unknown-field", "aft");
+    for field in [
+        "action_digest_extra",
+        "expects",
+        "runscope",
+        "extra",
+        "op_extra",
+    ] {
+        let mut arguments = bot_request(&format!("unknown-{field}"), "eyes");
+        arguments[field] = json!(true);
+        let reply = call(
+            &state,
+            Some(stamp(true, false)),
+            "github",
+            arguments.clone(),
+        )
+        .await;
+        assert_eq!(
+            reply["error"]["code"], "invalid_request",
+            "{field}: {reply}"
+        );
+        assert_eq!(reply["error"]["field"], field, "{field}: {reply}");
+        assert_eq!(
+            reply["error"]["reason"], "unknown_field",
+            "{field}: {reply}"
+        );
+        assert_eq!(
+            reply["error"]["transmission"], "not_sent",
+            "{field}: {reply}"
+        );
+        assert_eq!(reply["error"]["retry_same_nonce"], true, "{field}: {reply}");
+        assert!(
+            transport.requests().is_empty(),
+            "{field} contacted GitHub: {reply}"
+        );
+        assert_eq!(receipts(&scratch), 0, "{field} claimed a receipt: {reply}");
+    }
+    let long = "x".repeat(70_000);
+    let mut arguments = bot_request("unknown-long", "eyes");
+    arguments[&long] = json!(true);
+    let reply = call(&state, Some(stamp(true, false)), "github", arguments).await;
+    assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+    assert_eq!(reply["error"]["reason"], "unknown_field", "{reply}");
+    assert_eq!(reply["error"]["transmission"], "not_sent", "{reply}");
+    let echo = reply["error"]["field"].as_str().unwrap();
+    assert!(echo.len() <= 256, "echo has {} bytes", echo.len());
+    assert!(echo.ends_with("[shortened]"), "{echo}");
+    assert!(
+        transport.requests().is_empty(),
+        "an unknown top-level member contacted GitHub"
+    );
+    assert_eq!(
+        receipts(&scratch),
+        0,
+        "an unknown top-level member claimed a receipt"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_request_accepts_its_six_top_level_members() {
+    let (state, transport, _scratch) = runtime("six-members", "aft");
+    let generation = state.store().github_repo_binding_generation().unwrap();
+    let baseline = call(
+        &state,
+        Some(stamp(true, false)),
+        "github",
+        bot_request("six-baseline", "eyes"),
+    )
+    .await;
+    assert_eq!(baseline["result"]["status"], "completed", "{baseline}");
+    let mut with_expect = bot_request("six-expect", "eyes");
+    with_expect["expect"] =
+        json!({"app_handle_id":"app-fixture", "repo_binding_generation":generation});
+    let reply = call(&state, Some(stamp(true, false)), "github", with_expect).await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let mut with_digest = bot_request("six-digest", "eyes");
+    with_digest["action_digest"] =
+        json!("410c0c4c0999cf0acf0d05e29b1b1c059c49ad0e6d7707d9f3a7eadfc7990f08");
+    let reply = call(&state, Some(stamp(true, false)), "github", with_digest).await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let mut with_run_scope = bot_request("six-run-scope", "eyes");
+    with_run_scope["run_scope"] = json!({"owner":"reserved:aft", "ref":"run-1", "epoch":0});
+    let reply = call(&state, Some(stamp(true, false)), "github", with_run_scope).await;
+    assert_ne!(
+        reply["error"]["reason"], "unknown_field",
+        "run_scope must be a known member: {reply}"
+    );
+    assert_eq!(transport.requests().len(), 3, "{reply}");
+}

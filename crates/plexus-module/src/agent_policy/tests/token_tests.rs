@@ -558,6 +558,12 @@ async fn action_digest_reply_contract() {
     if regenerate {
         std::fs::create_dir_all(&directory).unwrap();
     }
+    let mut unknown_arguments = write_arguments(
+        "contract-unknown-field",
+        comment(),
+        Some(&json!(COMMENT_DIGEST)),
+    );
+    unknown_arguments["unexpected"] = json!(true);
     for (name, tool, args, sent) in [
         (
             "bot-request-matching",
@@ -573,6 +579,12 @@ async fn action_digest_reply_contract() {
                 comment(),
                 Some(&json!(WRONG_DIGEST)),
             ),
+            false,
+        ),
+        (
+            "bot-request-unknown-field",
+            "github",
+            unknown_arguments,
             false,
         ),
         (
@@ -595,17 +607,33 @@ async fn action_digest_reply_contract() {
             usize::from(sent),
             "{name}: {reply}"
         );
-        match (tool, sent) {
-            ("github", true) => assert_eq!(reply["result"]["status"], "completed", "{reply}"),
-            ("github", false) => assert_digest_write_refusal(&reply),
-            (_, true) => assert_eq!(
-                reply["result"],
-                json!({"status":200,"body":{"ok":true},"next_page":null})
-            ),
-            (_, false) => assert_eq!(
+        if name == "bot-request-unknown-field" {
+            assert_eq!(
                 reply["error"],
-                json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false})
-            ),
+                json!({"code":"invalid_request","field":"unexpected",
+                    "reason":"unknown_field","transmission":"not_sent",
+                    "retry_same_nonce":true}),
+                "{reply}"
+            );
+            assert!(f
+                .state
+                .store()
+                .github_receipt(AGENT, "contract-unknown-field")
+                .unwrap()
+                .is_none());
+        } else {
+            match (tool, sent) {
+                ("github", true) => assert_eq!(reply["result"]["status"], "completed", "{reply}"),
+                ("github", false) => assert_digest_write_refusal(&reply),
+                (_, true) => assert_eq!(
+                    reply["result"],
+                    json!({"status":200,"body":{"ok":true},"next_page":null})
+                ),
+                (_, false) => assert_eq!(
+                    reply["error"],
+                    json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false})
+                ),
+            }
         }
         let mut sample =
             json!({"name":name,"request":{"name":tool,"arguments":args},"reply":reply});

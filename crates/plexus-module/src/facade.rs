@@ -637,6 +637,25 @@ fn facade_tool_reply_inner(
     // The agent binding read has a closed field list checked below. Name any
     // unexpected field as invalid_request before screening its value for secrets.
     let bot_digest = name == manifest::GITHUB_TOOL && op == Some("bot_request");
+    // `bot_request` accepts exactly its six top-level members. Refuse any other
+    // member by name before secret screening, claim, receipt, binding
+    // resolution or GitHub contact, so a misspelled safety check cannot be
+    // silently dropped.
+    if bot_digest {
+        if let Some(field) = arguments.keys().find(|key| {
+            !matches!(
+                key.as_str(),
+                "op" | "request" | "request_nonce" | "expect" | "run_scope" | "action_digest"
+            )
+        }) {
+            return Ok(json!({"error": {
+                "code": "invalid_request",
+                "field": plexus_core::text::refusal_echo(field),
+                "reason": "unknown_field",
+                "transmission": "not_sent",
+            }}));
+        }
+    }
     if !(name == manifest::GITHUB_TOOL && op == Some("bindings.read_for_agent"))
         && if bot_digest && arguments.contains_key("action_digest") {
             // The digest field is validated independently and never echoed or
