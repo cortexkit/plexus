@@ -1,0 +1,38 @@
+{
+  "name": "bot-request-unknown-field",
+  "reply": {
+    "content": [
+      {
+        "text": "invalid_request field: unexpected",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "invalid_request",
+      "field": "unexpected",
+      "reason": "unknown_field",
+      "retry_same_nonce": true,
+      "transmission": "not_sent"
+    },
+    "isError": true
+  },
+  "request": {
+    "arguments": {
+      "action_digest": "050bff41fb2c09da3e0554b5d32d0de0c3b865a568cfaea81eba4a20d079619c",
+      "op": "bot_request",
+      "request": {
+        "action": "issue comment",
+        "body": {
+          "body": "verified"
+        },
+        "repository": "org/repo",
+        "target": {
+          "number": "42"
+        }
+      },
+      "request_nonce": "contract-unknown-field",
+      "unexpected": true
+    },
+    "name": "github"
+  }
+}
