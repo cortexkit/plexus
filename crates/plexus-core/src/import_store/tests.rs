@@ -20,7 +20,13 @@ fn manifest_card_approval_survives_import_and_defaults_false_on_old_stores() {
                  VALUES ('app','org/repo','agent','statement','awaiting_active','el_7',1);"
         )).unwrap();
         if approved {
-            assert_eq!(source.migrate("plexus", MIGRATIONS).unwrap().applied, 1);
+            assert_eq!(
+                source
+                    .migrate("plexus", &MIGRATIONS[..=before_approval])
+                    .unwrap()
+                    .applied,
+                1
+            );
             source
                 .with_conn(|conn| {
                     conn.execute_batch("UPDATE github_manifest_binding SET card_approved=1")
