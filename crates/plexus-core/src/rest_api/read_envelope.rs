@@ -100,7 +100,7 @@ pub(super) fn send(
         url.push('?');
         url.push_str(&query);
     }
-    append_query(&mut url, &query);
+    append_query(&mut url, &query, operation);
     let mut headers = match build_headers(&config.credential_bindings, credential) {
         Ok(headers) => headers,
         Err(_) => {

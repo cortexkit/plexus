@@ -802,6 +802,7 @@
         "http": {
           "method": "GET",
           "path": "/search/issues",
+          "query_args": ["q", "page", "per_page"],
           "args_schema": {
             "type": "object",
             "properties": {

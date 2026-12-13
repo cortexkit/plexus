@@ -12,6 +12,12 @@ const FIXTURE: &str =
 const DRAFT: &str = include_str!(
     "../../../../plexus-core/tests/fixtures/agent_policy/github-rules-revision-2-kinds.draft.json"
 );
+const SEARCH_RULES: &str =
+    include_str!("../../../../plexus-core/tests/fixtures/agent_policy/github-rules-2026.12.6.json");
+const SEARCH_KIND: &str = "github.search.issues";
+const SEARCH_DIGEST: &str = "2cbf0e03742c6c3162ab574e191fa1bdaeebd8d1c9099263ae48e520d64938d2";
+const SEARCH_ACTION: &str = "github.issue.search";
+const SECOND_REPO: &str = "org/second";
 const COMMENT_DIGEST: &str = "050bff41fb2c09da3e0554b5d32d0de0c3b865a568cfaea81eba4a20d079619c";
 const REPO_DIGEST: &str = "a287d5850f77faa962b925b23092270ded62651ea4d76c24c558427b5680fe9e";
 const ISSUE_DIGEST: &str = "f1b5b722c455cee2c8a00420c04c6bbe34751fb3545ba470f3a6721d8293d0fb";
@@ -47,6 +53,7 @@ fn vector(name: &str) -> Value {
 struct TokenVault {
     active: Vault,
     reply: Mutex<Result<Value, CkcredRouteError>>,
+    repo_replies: Mutex<BTreeMap<String, Value>>,
     scoped_refusal: Mutex<Option<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     action_capability: AtomicBool,
@@ -71,9 +78,15 @@ impl CkcredRoutePeer for TokenVault {
         if op == "policy.active" {
             return self.active.call(op, args);
         }
+        let resource = args["resource"].as_str().unwrap_or("").to_owned();
         self.calls.lock().unwrap().push((op.into(), args));
         match op {
-            "credential.policy_token" => self.reply.lock().unwrap().clone(),
+            "credential.policy_token" => {
+                if let Some(reply) = self.repo_replies.lock().unwrap().get(&resource) {
+                    return Ok(reply.clone());
+                }
+                self.reply.lock().unwrap().clone()
+            }
             "credential.get_scoped" => Ok(self
                 .scoped_refusal
                 .lock()
@@ -107,10 +120,15 @@ impl Fixture {
     }
 
     fn with_policy(apply: bool, active: Value) -> Self {
+        Self::with_policy_and_actions(apply, active, &[])
+    }
+
+    fn with_policy_and_actions(apply: bool, active: Value, extra_actions: &[&str]) -> Self {
         let version = active["result"]["version"].clone();
         let vault = Arc::new(TokenVault {
             active: Vault::new(active),
             reply: Mutex::new(Ok(vector("issue_none_kind"))),
+            repo_replies: Mutex::default(),
             scoped_refusal: Mutex::default(),
             calls: Mutex::default(),
             action_capability: AtomicBool::new(false),
@@ -119,19 +137,17 @@ impl Fixture {
             CkcredCredentialSource::new(vault.clone()),
             Arc::new(plexus_core::now_ms),
         ));
-        let (mut state, transport, scratch) = runtime_with_actions_and_provider(
-            "policy-token",
-            "aft",
-            &[
-                "github.issue.get",
-                "edit_issue",
-                "add_issue_comment",
-                "github.repo.get",
-                "github.search.code",
-                "github.issue_timeline.list",
-            ],
-            provider,
-        );
+        let mut actions = vec![
+            "github.issue.get",
+            "edit_issue",
+            "add_issue_comment",
+            "github.repo.get",
+            "github.search.code",
+            "github.issue_timeline.list",
+        ];
+        actions.extend_from_slice(extra_actions);
+        let (mut state, transport, scratch) =
+            runtime_with_actions_and_provider("policy-token", "aft", &actions, provider);
         // Ordinary handle imports set a write ceiling. The react test fixture
         // creates the connection directly, so supply the ceiling apply expects.
         rusqlite::Connection::open(scratch.path())
@@ -340,6 +356,207 @@ fn broad() -> (String, Value) {
         "credential.get_scoped".into(),
         json!({"credential_id":IDENTITY}),
     )
+}
+
+fn issue_search_fixture() -> Fixture {
+    let mut reply = ready_for(6, AGENT, IDENTITY, REPO);
+    let mut policy: Value =
+        serde_json::from_str(reply["result"]["policy_text"].as_str().unwrap()).unwrap();
+    let mut rules: Value = serde_json::from_str(SEARCH_RULES).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.6",
+        "sha256":format!("{:x}", Sha256::digest(SEARCH_RULES))});
+    policy["rule_sets"]["github"] = rules;
+    policy["bindings"][0]["resources"] = json!([REPO, SECOND_REPO]);
+    let text = policy.to_string();
+    reply["result"]["policy_sha256"] = json!(format!("{:x}", Sha256::digest(&text)));
+    reply["result"]["policy_text"] = json!(text);
+    let f = Fixture::with_policy_and_actions(true, reply, &[SEARCH_ACTION, SEARCH_KIND]);
+    f.vault.action_capability.store(true, Ordering::Relaxed);
+    for (repository, token) in [(REPO, "first-narrowed"), (SECOND_REPO, "second-narrowed")] {
+        f.vault.repo_replies.lock().unwrap().insert(
+            repository.into(),
+            json!({"result":{
+                "token":token,"expires_at_ms":4_102_444_800_000_i64,"repositories":[repository],
+                "permissions":{"issues":"read","pull_requests":"read"}
+            }}),
+        );
+    }
+    f
+}
+
+fn search_mint(repository: &str) -> (String, Value) {
+    let (op, mut args) = narrowed(SEARCH_KIND, 6);
+    args["resource"] = json!(repository);
+    args["action"] = json!(SEARCH_KIND);
+    args["action_digest"] = json!(SEARCH_DIGEST);
+    (op, args)
+}
+
+fn issue_search_page(total: usize, items: Value) -> MockResponse {
+    MockResponse::Success(json!({"total_count":total,"incomplete_results":false,"items":items}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn automation_issue_search_mints_one_key_per_repository_and_merges_their_pages() {
+    if !crate::tests::diagnostic_child() {
+        return;
+    }
+    let f = issue_search_fixture();
+    let item = |repository, id, created_at| {
+        json!({"id":id,"created_at":created_at,
+        "repository":{"full_name":repository}})
+    };
+    let date = |day| format!("2026-10-{day:02}T00:00:00Z");
+    f.transport.set_response_sequence_for_method(
+        SEARCH_ACTION,
+        "",
+        vec![
+            issue_search_page(
+                4,
+                json!([
+                    item(REPO, 10, date(2)),
+                    item(REPO, 8, date(2)),
+                    item(REPO, 2, date(1))
+                ]),
+            ),
+            issue_search_page(
+                3,
+                json!([
+                    item(SECOND_REPO, 5, date(3)),
+                    item(SECOND_REPO, 10, date(2)),
+                    item(SECOND_REPO, 11, date(2))
+                ]),
+            ),
+        ],
+    );
+    let reply = f
+        .send(
+            "github_read",
+            json!({"action":SEARCH_ACTION,"repository":[REPO,SECOND_REPO],
+        "args":{"terms":"bug","page":2,"per_page":5}}),
+        )
+        .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    let ids: Vec<_> = reply["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [5, 11, 10, 8, 2]);
+    assert_eq!(reply["result"]["total_count"], 5);
+    assert_eq!(reply["result"]["incomplete"], true);
+    assert_eq!(reply["result"]["incomplete_results"], true);
+    assert_eq!(
+        f.vault.calls(),
+        [search_mint(REPO), search_mint(SECOND_REPO)]
+    );
+    assert_eq!(
+        f.transport.authorization_headers(),
+        [
+            b"Bearer first-narrowed".to_vec(),
+            b"Bearer second-narrowed".to_vec()
+        ]
+    );
+    for (req, repository) in f.transport.requests().iter().zip([REPO, SECOND_REPO]) {
+        assert_eq!(req.action, SEARCH_ACTION);
+        assert_eq!(
+            req.args,
+            json!({"q":format!("bug sort:created-desc repo:{repository}"),
+            "repositories":[REPO,SECOND_REPO],"terms":"bug"})
+        );
+    }
+    let db = rusqlite::Connection::open(f.scratch.path()).unwrap();
+    let reads: i64 = db
+        .query_row("SELECT SUM(units) FROM github_bot_read_ledger", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(reads, 2);
+    let status = health(&f.state);
+    assert_eq!(status["token_legs"], json!({"narrowed":2,"broad":0}));
+    assert_eq!(status["broad_suffix_legs"], json!({}));
+}
+
+#[test]
+fn automation_issue_search_omits_the_broad_token_log() {
+    let stderr = crate::tests::module_diagnostic_output(
+        "agent_policy::tests::token_tests::automation_issue_search_mints_one_key_per_repository_and_merges_their_pages",
+    );
+    assert!(
+        !stderr.contains("GitHub bot leg used the broad token: action=github.issue.search"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn automation_issue_search_refuses_if_a_later_mint_fails() {
+    let f = issue_search_fixture();
+    f.transport
+        .set_response_for_method(SEARCH_ACTION, "", issue_search_page(0, json!([])));
+    f.vault.repo_replies.lock().unwrap().insert(
+        SECOND_REPO.into(),
+        json!({"result":{"error":{
+            "code":"policy_token_scope_unavailable", "class":"permanent"
+        }}}),
+    );
+    let reply = f
+        .send(
+            "github_read",
+            json!({"action":SEARCH_ACTION,"repository":[REPO,SECOND_REPO],"args":{}}),
+        )
+        .await;
+    assert_eq!(
+        f.vault.calls(),
+        [search_mint(REPO), search_mint(SECOND_REPO)]
+    );
+    assert_eq!(
+        f.transport.authorization_headers(),
+        [b"Bearer first-narrowed".to_vec()]
+    );
+    assert_eq!(reply["error"]["code"], "read_dispatch_failed", "{reply}");
+    assert_eq!(reply["error"]["transmission"], "not_sent");
+    assert_eq!(
+        reply["error"]["outcome"]["code"],
+        "handle_credential_unresolvable{class: permanent}"
+    );
+    assert_eq!(reply["error"]["retryable"], false);
+    assert!(reply.get("result").is_none(), "{reply}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn single_repository_issue_search_uses_the_same_narrowed_kind_as_bot_search() {
+    let f = issue_search_fixture();
+    f.transport
+        .set_response_for_method(SEARCH_ACTION, "", issue_search_page(0, json!([])));
+    f.transport.set_response_for_method(
+        SEARCH_KIND,
+        "",
+        MockResponse::Success(json!({"status":200,
+        "body":{"total_count":0,"incomplete_results":false,"items":[]},"next_page":null})),
+    );
+    let automation = f
+        .send(
+            "github_read",
+            json!({"action":SEARCH_ACTION,"repository":[REPO],"args":{"terms":"bug"}}),
+        )
+        .await;
+    let bot = f
+        .send(
+            "github_read",
+            json!({"action":SEARCH_KIND,"repository":REPO,"action_digest":SEARCH_DIGEST,
+        "args":{"q":"bug"}}),
+        )
+        .await;
+    assert!(automation.get("result").is_some(), "{automation}");
+    assert!(bot.get("result").is_some(), "{bot}");
+    assert_eq!(f.vault.calls(), [search_mint(REPO), search_mint(REPO)]);
+    assert_eq!(
+        f.transport.authorization_headers(),
+        vec![b"Bearer first-narrowed".to_vec(); 2]
+    );
+    assert_eq!(f.transport.requests()[0].args["q"], "bug repo:org/repo");
+    assert_eq!(f.transport.requests()[1].args["q"], "bug repo:org/repo");
 }
 
 fn write_arguments(nonce: &str, request: Value, digest: Option<&Value>) -> Value {

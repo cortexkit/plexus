@@ -2421,14 +2421,13 @@ where
                                 }
                             }
                         } else {
-                            policy_kind = Some(reservation.action.clone());
-                            match tokens.prepare(
-                                agent,
-                                identity,
-                                &reservation.action,
-                                repository,
-                                binding,
-                            )? {
+                            let kind = if reservation.action == "github.issue.search" {
+                                crate::github::reads::ISSUE_SEARCH_KIND
+                            } else {
+                                &reservation.action
+                            };
+                            policy_kind = Some(kind.to_owned());
+                            match tokens.prepare(agent, identity, kind, repository, binding)? {
                                 Some(token) => Some(token),
                                 None => {
                                     policy_kind = None;

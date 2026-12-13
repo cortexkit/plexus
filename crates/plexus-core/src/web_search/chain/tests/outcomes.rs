@@ -249,6 +249,7 @@ fn recorded_rest_attempt(record: &str, reason: SkipReason, cooldown_ms: i64) {
                     credentialless_tail: None,
                     text_path_parameters: None,
                     header_parameters: None,
+                    query_args: None,
                 },
             )]
             .into(),
