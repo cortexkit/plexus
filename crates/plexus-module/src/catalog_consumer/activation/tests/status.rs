@@ -221,7 +221,16 @@ fn assert_calls(state: &Arc<ModuleState>, transport: &MockTransport, revoked: bo
     }
 }
 
-fn observe(state: &ModuleState, signed: &Signed, tools: &[&str]) -> String {
+pub(super) fn observe(state: &ModuleState, signed: &Signed, tools: &[&str]) -> String {
+    observe_with(state, signed, tools, |_| json!({"type":"object"}))
+}
+
+fn observe_with(
+    state: &ModuleState,
+    signed: &Signed,
+    tools: &[&str],
+    schema: impl Fn(&str) -> Value,
+) -> String {
     use plexus_core::mcp_remote::{DiscoveredAction, McpConnection};
 
     let package = signed.pin["name"].as_str().unwrap();
@@ -239,7 +248,7 @@ fn observe(state: &ModuleState, signed: &Signed, tools: &[&str]) -> String {
             name: (*name).into(),
             title: None,
             description: None,
-            input_schema: json!({"type":"object"}),
+            input_schema: schema(name),
             annotations: None,
         })
         .collect();
@@ -265,7 +274,18 @@ async fn server_listed_name_collision_keeps_legacy_owner_in_both_install_orders(
             "https://example.test/mcp",
         );
         let (_, state, _) = installed(&[&legacy, &server]).await;
-        let server_id = observe(&state, &server, &["find", "valid-name", "invalid name"]);
+        let server_id = observe_with(
+            &state,
+            &server,
+            &["find", "valid-name", "invalid name", "invalid_schema"],
+            |name| {
+                if name == "invalid_schema" {
+                    json!({"oneOf":[{"type":"object"},{"type":"string"}]})
+                } else {
+                    json!({"type":"object"})
+                }
+            },
+        );
         let snapshot = state.runtime.plugin_tools.current_for_store(state.store());
         assert_eq!(
             snapshot.tool("lookup_find").unwrap().connection,
@@ -276,6 +296,7 @@ async fn server_listed_name_collision_keeps_legacy_owner_in_both_install_orders(
             server_id
         );
         assert!(snapshot.tool("lookup_invalid name").is_none());
+        assert!(snapshot.tool("lookup_invalid_schema").is_none());
 
         state
             .store()

@@ -492,6 +492,85 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
 }
 
 #[tokio::test]
+async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noop() {
+    use crate::tool_provider::offer_watch::OfferWatch;
+    use plexus_core::storage::ToolRevision;
+    use std::cell::RefCell;
+
+    let signed = Signed::server_listed(PACKAGE, "https://example.test/mcp");
+    let (state, _) = crate::facade::plugin_tests::mock_module();
+    let store = state.store();
+    let pins = [&signed];
+    let offer = stored_offer(store, &check(store, &pins, &fleet()).await);
+    Peer::new("install", &pins)
+        .card(Ok(approved(&offer.picks_digest, &[A, B])))
+        .apply(&mut Activation::default(), store, &Events::default())
+        .await
+        .unwrap();
+    status::observe(&state, &signed, &["first"]);
+
+    let notices = RefCell::new(Vec::new());
+    let publish = |change: PluginPairChange| {
+        notices
+            .borrow_mut()
+            .push(crate::plugin_access::event_body(&change));
+        std::future::ready(Ok(()))
+    };
+    let mut watch = OfferWatch::default();
+    assert_eq!(
+        watch
+            .refresh(&state, async |_| Err("route_fact_session_absent"))
+            .await,
+        Err("route_fact_session_absent")
+    );
+    watch.refresh(&state, publish).await.unwrap();
+    let picked = [event(A, "granted"), event(B, "granted")];
+    assert_eq!(
+        notices.take(),
+        picked,
+        "startup retries until the bus is ready"
+    );
+
+    let tools = ["first", "new_one", "new_two"];
+    let connection = status::observe(&state, &signed, &tools);
+    watch.refresh(&state, publish).await.unwrap();
+    assert!(
+        notices.take().is_empty(),
+        "newly held tools were never offered"
+    );
+
+    let approval: Vec<_> = store
+        .server_tools(OWNER, &connection)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.status == "held")
+        .map(|row| ToolRevision {
+            name: row.name,
+            revision: row.revision,
+        })
+        .collect();
+    assert_eq!(approval.len(), 2);
+    store
+        .approve_server_tools(OWNER, &connection, &approval)
+        .unwrap()
+        .unwrap();
+    watch.refresh(&state, publish).await.unwrap();
+    assert_eq!(
+        notices.take(),
+        picked,
+        "one notice per picked pair, not per approved tool"
+    );
+
+    status::observe(&state, &signed, &tools);
+    watch.refresh(&state, publish).await.unwrap();
+    assert!(
+        notices.take().is_empty(),
+        "a no-op vendor refresh does not recompose plans"
+    );
+}
+
+#[tokio::test]
 async fn activation_pins_card_decisions_and_ordered_pair_changes() {
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
     let mut fixture = serde_json::Map::new();

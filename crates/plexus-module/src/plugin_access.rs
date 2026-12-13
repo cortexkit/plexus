@@ -371,7 +371,7 @@ pub(super) fn publish_recovery(state: &ModuleState, changes: &[PluginPairChange]
     state.runtime.catalog_plugin_wakes.uses.recovered();
 }
 
-fn event_body(change: &PluginPairChange) -> Value {
+pub(super) fn event_body(change: &PluginPairChange) -> Value {
     json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)})
 }
 
