@@ -28,6 +28,13 @@ const KEPT_OR_REFUSED: [&str; 9] = [
     "catalog_plugin_installs",
 ];
 
+// These tables use ON DELETE CASCADE with the store's foreign-key enforcement,
+// rather than a separate DELETE in the connection deletion path.
+const CASCADED_KEYED_TABLES: &[(&str, &str)] = &[(
+    "connection_tool_choices",
+    "principal = ?1 AND connection_id = ?2",
+)];
+
 // Migration 40 deleted from the tables that existed at that schema version.
 // Test it with this historical list, not today's connection-delete table list,
 // which includes tables added by later migrations.
@@ -253,7 +260,11 @@ fn rows_for(
     principal: &str,
     connection_id: &str,
 ) -> rusqlite::Result<BTreeMap<String, i64>> {
-    rows_for_tables(conn, principal, connection_id, CONNECTION_KEYED_TABLES)
+    let tables = CONNECTION_KEYED_TABLES
+        .iter()
+        .chain(CASCADED_KEYED_TABLES)
+        .copied();
+    rows_for_tables(conn, principal, connection_id, tables)
 }
 
 fn rows_for_v40(
@@ -261,17 +272,22 @@ fn rows_for_v40(
     principal: &str,
     connection_id: &str,
 ) -> rusqlite::Result<BTreeMap<String, i64>> {
-    rows_for_tables(conn, principal, connection_id, MIGRATION_40_KEYED_TABLES)
+    rows_for_tables(
+        conn,
+        principal,
+        connection_id,
+        MIGRATION_40_KEYED_TABLES.iter().copied(),
+    )
 }
 
 fn rows_for_tables(
     conn: &Connection,
     principal: &str,
     connection_id: &str,
-    tables: &[(&str, &str)],
+    tables: impl Iterator<Item = (&'static str, &'static str)>,
 ) -> rusqlite::Result<BTreeMap<String, i64>> {
     let mut rows = BTreeMap::new();
-    let keyed = tables.iter().copied().chain([
+    let keyed = tables.chain([
         ("connections", "principal = ?1 AND connection_id = ?2"),
         ("audit_journal", "principal = ?1 AND connection_id = ?2"),
         ("grant_revocations", "principal = ?1 AND connection_id = ?2"),
@@ -360,6 +376,7 @@ fn every_connection_keyed_table_is_deleted_or_deliberately_kept() {
     }
     let accounted: BTreeSet<String> = CONNECTION_KEYED_TABLES
         .iter()
+        .chain(CASCADED_KEYED_TABLES)
         .map(|(table, _)| *table)
         .chain(KEPT_OR_REFUSED)
         .map(str::to_string)
@@ -575,8 +592,11 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
                   INSERT INTO target_rules (rule_id, owner, holder_kind, connection_id, action, effect, made_by, created_at_ms)
                   VALUES ('plxr_target', 'direct', 'module', 'conn-target', '*', 'allow', 'app', 1),
                          ('plxr_sibling', 'direct', 'module', 'conn-sibling', '*', 'deny', 'app', 1);
-                  INSERT INTO policy_applied (service, agent, policy_version, policy_sha256, manifest_version, grant_ids, applied_at_ms)
-                  VALUES ('github', 'agent', 7, 'signed-policy-hash', 9, '[\"policy:github:agent:conn-target:v7\"]', 1);",
+                   INSERT INTO policy_applied (service, agent, policy_version, policy_sha256, manifest_version, grant_ids, applied_at_ms)
+                   VALUES ('github', 'agent', 7, 'signed-policy-hash', 9, '[\"policy:github:agent:conn-target:v7\"]', 1);
+                   INSERT INTO connection_tool_choices (principal, connection_id, action, off, label_override, set_at_ms, set_by)
+                   VALUES ('direct', 'conn-target', 'mock.read', 1, 'write', 1, 'desktop'),
+                          ('direct', 'conn-sibling', 'mock.read', 0, 'read', 1, 'desktop');",
             )
         })
         .unwrap();
@@ -588,6 +608,8 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
     };
     let target_before = snapshot("conn-target");
     let sibling_before = snapshot("conn-sibling");
+    assert_eq!(target_before["connection_tool_choices"], 1);
+    assert_eq!(sibling_before["connection_tool_choices"], 1);
 
     assert_eq!(
         store
