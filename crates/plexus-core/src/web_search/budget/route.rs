@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use cortexkit_role_budget as contract;
-use serde_json::{json, Value};
+use serde_json::json;
 use subc_client_rs::{CallError, CallOptions, OutcomeUnknownCause, RouteHandle, SubcConsumer};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::{runtime::Handle, sync::Notify, task::JoinHandle, time};
@@ -109,7 +109,7 @@ impl WarmRoute {
     pub(super) fn verdict(
         &self,
         request: &contract::VerdictRequest,
-    ) -> Result<(String, Value), VerdictFailure> {
+    ) -> Result<(String, contract::Verdict), VerdictFailure> {
         let owner = self.catalog.cache().ready.clone()?;
         let runtime = self.runtime.as_ref().ok_or(VerdictFailure::Transport)?;
         let handle = owner.handle;
@@ -133,15 +133,18 @@ impl WarmRoute {
                 )
                 .await;
             let result = match answer {
-                Ok(reply) => serde_json::from_slice(&reply).map_err(|_| VerdictFailure::Decode),
+                Ok(reply) => {
+                    contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)
+                }
                 Err(error) => {
                     Err(catalog.request_failure(handle, error, started.elapsed() >= TIMEOUT))
                 }
             };
             let _ = send.send(result);
         });
-        let body = wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
-        Ok((owner.module, body))
+        let verdict =
+            wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
+        Ok((owner.module, verdict))
     }
 }
 

@@ -86,7 +86,7 @@ pub enum WebSearchRefusal {
     /// the retryable `backend_unavailable` code, with backend `routing`.
     RoutingUnavailable,
     SpendLimitReached {
-        detail: Option<cortexkit_role_budget::SpendLimitReached>,
+        detail: Option<Box<cortexkit_role_budget::SpendLimitReached>>,
     },
     /// The provider rejected this request; trying another account cannot repair it.
     RequestRejected {

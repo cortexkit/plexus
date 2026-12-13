@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cortexkit_role_budget as contract;
-use serde_json::Value;
 
 use super::WebSearchRefusal;
 use crate::github_identity::SubcPrefrontalRoutePeer;
@@ -80,8 +79,8 @@ impl CatalogBudgetPeer {
         &self,
         request: &contract::VerdictRequest,
     ) -> Result<(String, Decision), VerdictFailure> {
-        let (owner, body) = self.warm.verdict(request)?;
-        let decision = read_verdict_reply(body, |field, value| {
+        let (owner, verdict) = self.warm.verdict(request)?;
+        let decision = decision_from_verdict(verdict, |field, value| {
             let first = self
                 .unknown_limits
                 .lock()
@@ -99,54 +98,44 @@ impl CatalogBudgetPeer {
 #[derive(Debug, PartialEq, Eq)]
 enum Decision {
     Allow(Option<String>),
-    Refuse(Option<contract::SpendLimitReached>),
+    Refuse(Option<Box<contract::SpendLimitReached>>),
 }
 
-fn reply_result(mut body: Value) -> Option<Value> {
-    body.as_object_mut()?.remove("result")
-}
-
-fn read_verdict_reply(body: Value, unknown: impl FnMut(&'static str, &str)) -> Option<Decision> {
-    read_verdict(reply_result(body)?, unknown)
-}
-
-fn read_verdict(body: Value, mut unknown: impl FnMut(&'static str, &str)) -> Option<Decision> {
-    if matches!(
-        body.get("decision").and_then(Value::as_str),
-        Some("refuse" | "pending")
-    ) {
-        // A limit scope or period this build doesn't know is still a
-        // delivered refusal, never a reason to run the search unchecked.
-        let mut unreadable_limit = false;
-        for (field, known) in [
-            ("scope", &["alfonso", "project", "overall", "sign_in"][..]),
-            ("period", &["day", "month"][..]),
-        ] {
-            if let Some(value) = body
-                .get("limit")
-                .and_then(|limit| limit.get(field))
-                .and_then(Value::as_str)
-            {
-                if !known.contains(&value) {
-                    unknown(field, value);
-                    unreadable_limit = true;
-                }
-            }
+fn decision_from_verdict(
+    verdict: contract::Verdict,
+    mut unknown: impl FnMut(&'static str, &str),
+) -> Option<Decision> {
+    let (limit, card_id) = match verdict {
+        contract::Verdict::Allow { hold_id, .. } => return Some(Decision::Allow(hold_id)),
+        contract::Verdict::Refuse { limit, .. } => (limit, None),
+        contract::Verdict::Pending {
+            mut limit, card_id, ..
+        } => {
+            // The reason describes a final refusal, not a pending verdict.
+            limit.reason = None;
+            (limit, Some(card_id))
         }
-        if unreadable_limit {
-            return Some(Decision::Refuse(None));
-        }
+        _ => return None,
+    };
+
+    // An unrecognized scope or period is still a spending limit, even if
+    // Plexus cannot relay its detail to the search caller.
+    let mut unknown_limit = false;
+    if let contract::Scope::Other(scope) = &limit.scope {
+        unknown("scope", scope);
+        unknown_limit = true;
     }
-    match serde_json::from_value(body).ok()? {
-        contract::Verdict::Allow { hold_id, .. } => Some(Decision::Allow(hold_id)),
-        contract::Verdict::Refuse { limit, .. } => Some(Decision::Refuse(Some(
-            contract::SpendLimitReached::new(limit),
-        ))),
-        contract::Verdict::Pending { limit, card_id, .. } => Some(Decision::Refuse(Some(
-            contract::SpendLimitReached::new(limit).with_card_id(card_id),
-        ))),
-        _ => None,
+    if let contract::Period::Other(period) = &limit.period {
+        unknown("period", period);
+        unknown_limit = true;
     }
+    if unknown_limit {
+        return Some(Decision::Refuse(None));
+    }
+
+    let mut detail = contract::SpendLimitReached::new(limit);
+    detail.card_id = card_id;
+    Some(Decision::Refuse(Some(Box::new(detail))))
 }
 
 pub(super) struct Hold<'a> {
@@ -166,12 +155,15 @@ impl Hold<'_> {
         if transmission == TransmissionState::NotSent {
             let params = serde_json::to_value(contract::ReleaseRequest::new(self.hold_id))
                 .expect("a hold id is a JSON string");
-            let _ = self
-                .peer
-                .route
-                .call_module(&self.owner, contract::RELEASE, params, None, TIMEOUT)
-                .ok()
-                .and_then(reply_result);
+            if let Ok(reply) = self.peer.route.call_module_raw(
+                &self.owner,
+                contract::RELEASE,
+                params,
+                None,
+                TIMEOUT,
+            ) {
+                let _ = contract::decode_release_reply(&reply);
+            }
         }
     }
 }

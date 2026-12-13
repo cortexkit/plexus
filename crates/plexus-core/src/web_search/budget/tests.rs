@@ -1,29 +1,29 @@
 use serde_json::json;
 
-use super::{read_verdict_reply, reply_result, Decision, Value};
+use super::{contract, decision_from_verdict, Decision, WebSearchRefusal};
 
 macro_rules! reply {
     ($name:literal) => {
-        serde_json::from_slice::<Value>(include_bytes!(concat!(
+        include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../plexus-module/tests/fixtures/budget-owner-v1.2/",
             $name,
             ".reply.json"
-        )))
-        .unwrap()
+        ))
     };
 }
 
-fn verdict(body: Value) -> Option<Decision> {
-    read_verdict_reply(body, |field, value| {
-        panic!("unexpected limit {field} {value:?}")
-    })
+fn verdict(body: &[u8]) -> Option<Decision> {
+    decision_from_verdict(
+        contract::decode_verdict_reply(body).ok()?,
+        |field, value| panic!("unexpected limit {field} {value:?}"),
+    )
 }
 
 #[test]
 fn reads_pinned_owner_verdict_replies() {
     for (name, body, hold_id) in [
-        ("allow-no-hold", reply!("allow-no-hold"), None),
+        ("allow-no-hold", reply!("allow-no-hold").as_slice(), None),
         ("extend", reply!("extend"), Some("example-hold")),
         (
             "retry-no-hold",
@@ -50,7 +50,12 @@ fn reads_pinned_owner_verdict_replies() {
     }
 
     for (name, body, limit_nanos, card_id) in [
-        ("refuse", reply!("refuse"), 10_000_000_000_u64, None),
+        (
+            "refuse",
+            reply!("refuse").as_slice(),
+            10_000_000_000_u64,
+            None,
+        ),
         (
             "pending",
             reply!("pending"),
@@ -86,12 +91,29 @@ fn reads_pinned_owner_verdict_replies() {
 #[test]
 fn reads_pinned_owner_release_reply() {
     assert_eq!(
-        reply_result(reply!("release")),
-        Some(json!({"released": true}))
+        contract::decode_release_reply(reply!("release")).unwrap(),
+        contract::ReleaseReply::new(true)
     );
 }
 
 #[test]
 fn bare_verdict_is_not_a_valid_reply() {
-    assert_eq!(verdict(json!({"decision": "allow"})), None);
+    assert_eq!(verdict(br#"{"decision":"allow"}"#), None);
+}
+
+#[test]
+fn relays_owner_refusal_reason_in_spend_limit_detail() {
+    let body = br#"{"result":{"decision":"refuse","limit":{
+        "scope":"overall","period":"day","limit_nanos":1000,"spent_nanos":50,
+        "resets_at_ms":1767312000000,"reason":"totals_unsynced"}}}"#;
+    let Some(Decision::Refuse(detail)) = verdict(body) else {
+        panic!("expected a refusal");
+    };
+
+    let wire = WebSearchRefusal::SpendLimitReached { detail }.to_wire();
+    assert_eq!(wire["error"]["code"], "spend_limit_reached");
+    assert_eq!(
+        wire["error"]["detail"]["limit"]["reason"],
+        "totals_unsynced"
+    );
 }

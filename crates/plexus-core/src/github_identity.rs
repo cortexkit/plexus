@@ -183,7 +183,8 @@ impl SubcPrefrontalRoutePeer {
         scope: Option<subc_protocol::scope::ScopeSelector>,
         timeout: Option<std::time::Duration>,
     ) -> Result<Value, RouteCallFailure> {
-        self.call_value_at(self.target.clone(), operation, params, scope, timeout)
+        let body = self.call_raw_at(self.target.clone(), operation, params, scope, timeout)?;
+        serde_json::from_slice(&body).map_err(|_| RouteCallFailure::Transport)
     }
 
     /// Open a consumer connection with no fixed peer, for callers using
@@ -227,6 +228,19 @@ impl SubcPrefrontalRoutePeer {
         scope: Option<&crate::scope::CallScope>,
         timeout: std::time::Duration,
     ) -> Result<Value, ModuleCallError> {
+        let body = self.call_module_raw(module_id, operation, params, scope, timeout)?;
+        serde_json::from_slice(&body).map_err(|_| ModuleCallError::NoAnswer)
+    }
+
+    /// Return the original reply body for callers with a shared wire decoder.
+    pub(crate) fn call_module_raw(
+        &self,
+        module_id: &str,
+        operation: &str,
+        params: Value,
+        scope: Option<&crate::scope::CallScope>,
+        timeout: std::time::Duration,
+    ) -> Result<Vec<u8>, ModuleCallError> {
         let selector = match scope {
             Some(scope) => Some(subc_protocol::scope::ScopeSelector::new(
                 crate::scope::parse_scope_owner(&scope.owner).ok_or(ModuleCallError::NoAnswer)?,
@@ -235,7 +249,7 @@ impl SubcPrefrontalRoutePeer {
             )),
             None => None,
         };
-        self.call_value_at(
+        self.call_raw_at(
             subc_protocol::RouteTarget::ManagementSurface {
                 module_id: module_id.to_owned(),
             },
@@ -281,14 +295,14 @@ impl SubcPrefrontalRoutePeer {
         .map_err(|_| ModuleCallError::NoAnswer)
     }
 
-    fn call_value_at(
+    fn call_raw_at(
         &self,
         target: subc_protocol::RouteTarget,
         operation: &str,
         params: Value,
         scope: Option<subc_protocol::scope::ScopeSelector>,
         timeout: Option<std::time::Duration>,
-    ) -> Result<Value, RouteCallFailure> {
+    ) -> Result<Vec<u8>, RouteCallFailure> {
         // Prefrontal's management surface follows the same route envelope as
         // claustrum: management operation under `method`, arguments under
         // `params`.
@@ -311,7 +325,7 @@ impl SubcPrefrontalRoutePeer {
         // runtime state. Move that blocking wait off a Tokio worker whenever the
         // source is invoked by a module handler.
         blocking_route_call(|| {
-            let bytes = run_on(runtime, async move {
+            run_on(runtime, async move {
                 let answer = match scope {
                     Some(scope) => {
                         let deadline = tokio::time::Instant::now() + options.timeout;
@@ -340,8 +354,7 @@ impl SubcPrefrontalRoutePeer {
                     }
                 }))
             })
-            .map_err(|_| RouteCallFailure::OutcomeUnknown)??;
-            serde_json::from_slice(&bytes).map_err(|_| RouteCallFailure::Transport)
+            .map_err(|_| RouteCallFailure::OutcomeUnknown)?
         })
     }
 }
