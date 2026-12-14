@@ -6,6 +6,35 @@ mod added_mcp;
 mod app_ops;
 mod tools;
 
+/// Readers pin this folder by its manifest, so a sample missing from
+/// `SHA256SUMS` is a sample they can't verify.
+#[test]
+fn every_connections_app_sample_is_listed_in_sha256sums() {
+    fn files(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, root, out);
+            } else if path.file_name().is_some_and(|name| name != "SHA256SUMS") {
+                let relative = path.strip_prefix(root).unwrap();
+                out.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/connections-app-v1");
+    let mut present = Vec::new();
+    files(&root, &root, &mut present);
+    present.sort();
+    let sums = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
+    let mut listed: Vec<String> = sums
+        .lines()
+        .map(|line| line.split_once("  ").unwrap().1.to_owned())
+        .collect();
+    listed.sort();
+    assert_eq!(listed, present);
+}
+
 const OVERVIEW: &str = "connections.overview";
 const WATCH: &str = "connections.watch";
 const LIMIT: &str = "search.set_monthly_limit";
