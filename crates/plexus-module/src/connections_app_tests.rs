@@ -1,8 +1,8 @@
 use super::*;
-use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
-use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 use crate::catalog_consumer::activation::vault::Reconcile;
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
+use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
+use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
 mod added_mcp;
 mod app_ops;
@@ -596,8 +596,7 @@ fn assert_two_addresses(overview: &Value) {
 }
 
 async fn capture_two_addresses() -> Value {
-    let overview =
-        overview_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:team-a", TEAM_A)]).await;
+    let overview = overview_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:team-a", TEAM_A)]).await;
     assert_two_addresses(&overview);
     overview
 }
@@ -609,8 +608,7 @@ async fn overview_two_addresses_binds_only_the_matching_record() {
 
 #[tokio::test]
 async fn overview_two_addresses_without_match_stays_auth_required() {
-    let overview =
-        overview_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:team-c", TEAM_C)]).await;
+    let overview = overview_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:team-c", TEAM_C)]).await;
     assert_eq!(
         overview["connections"].as_array().unwrap().len(),
         2,
