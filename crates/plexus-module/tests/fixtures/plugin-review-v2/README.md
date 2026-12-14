@@ -1,0 +1,43 @@
+# Plugin review compact/v2 samples
+
+These compact JSON files are replies captured from the real
+`catalog_consumer::dispatch` handler by
+`catalog_consumer::tests::review_v2`. Each sample includes the outer `result` or
+`error` envelope. The in-process catalog peer serves signed package, connector,
+and guide bytes; no connector code is run.
+
+- `reviewed-zero.json`: a new reviewed plugin with explicit `reads` and
+  `writes` counts, including zero writes.
+- `from-server-resource.json`: a new `from_server` plugin whose exact,
+  unnormalized MCP address is both the connector URL and OAuth resource. Action
+  counts are absent because the server has not been contacted.
+- `same-provider-resources.json`: two plugins on provider `mcp`, in request
+  order, with distinct resources.
+- `update-keeps-access.json`: an update where existing Alfonsos keep access,
+  with a removed-action row. The test also checks an unchanged installed version and
+  requires `rows: []`.
+- `update-url.json`: an update to the exact server address. It has
+  `keeps_access: false` and a `changed` row labelled `url` with both addresses.
+- `connectorless.json`: a plugin containing only bundled skills or flows. Its
+  checked fact has `connector: null` and empty needs, warnings, and choices.
+  The test also checks that replacing an installed connector with this package
+  adds a `removed` connector row; the reverse transition has an `added` row.
+- `old-mode.json`: a request without `review`, byte-identical to
+  `../catalog-consumer-plexus-check/plugin-check-linear.json`. The test also
+  checks that unknown and non-string `review` values retain these bytes.
+- `review-too-large.json`: the refusal for a compact reply exceeding 1 MiB of
+  canonical JSON. The size test separately checks that exactly 1 MiB is
+  accepted.
+
+Every accepted compact/v2 check has one fact per requested plugin, including a
+null connector for a package that adds no service connection. A refused check
+keeps the existing refusal reply and has no `facts` member; each refusal already
+names its package.
+
+Regenerate the replies from the repository root:
+
+```
+PLEXUS_REGENERATE_PLUGIN_REVIEW_V2_REPLIES=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::review_v2::
+```
+
+Then run `shasum -a 256 README.md *.json > SHA256SUMS` in this directory.

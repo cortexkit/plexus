@@ -5,6 +5,7 @@ mod blobs;
 mod body;
 mod claims;
 mod picks;
+mod review;
 pub(super) mod uses;
 pub(super) use picks::{card_fleet_labels, picked_names, EntorhinalFleet, Fleet};
 
@@ -14,7 +15,7 @@ use crate::{
     ModuleError, ModuleState,
 };
 use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk, TransportKind};
-use plexus_core::storage::catalog_plugins::PluginCapability;
+use plexus_core::storage::catalog_plugins::{Install, PluginCapability};
 use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -140,20 +141,35 @@ async fn dispatch(
     }
     // Entorhinal has 20 seconds for the whole call; leave time for the response.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(19);
-    match check_packages(&packages, deadline, peer, store, fleet).await {
-        Ok(reply) => reply,
-        Err(error) => json!({"result":{"ok":false,"refusals":packages.iter()
+    let compact = params.get("review").and_then(Value::as_str) == Some("compact/v2");
+    let versions = params["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|package| package["version"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    let reply =
+        match check_packages(&packages, &versions, deadline, peer, store, fleet, compact).await {
+            Ok(reply) => reply,
+            Err(error) => json!({"result":{"ok":false,"refusals":packages.iter()
             .filter(|package| package.kind == "plugin")
             .map(|package| error.entry(&package.name)).collect::<Vec<_>>()}}),
+        };
+    if compact {
+        review::enforce_size_limit(reply, &packages)
+    } else {
+        reply
     }
 }
 
 async fn check_packages(
     packages: &[Package],
+    versions: &[String],
     deadline: tokio::time::Instant,
     peer: &impl blobs::CatalogPeer,
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
+    compact: bool,
 ) -> Result<Value, Refusal> {
     let (installed, mut claims) = blocking_section(|| {
         let installed = store
@@ -166,7 +182,8 @@ async fn check_packages(
     let mut needs = Vec::new();
     let mut refusals = Vec::new();
     let mut candidates = Vec::new();
-    for package in packages {
+    let mut facts = Vec::new();
+    for (package, version) in packages.iter().zip(versions) {
         if let Err(refusal) = refuse_local_scope(&package.name) {
             refusals.push(refusal.entry(&package.name));
             continue;
@@ -223,25 +240,41 @@ async fn check_packages(
                     refusals.push(error.entry(&package.name));
                     continue;
                 }
-                let provider = manifest
-                    .auth
-                    .oauth
-                    .as_ref()
-                    .map(|oauth| &oauth.profile_id)
-                    .or(connector.key_provider.as_ref());
-                if let Some(provider) = provider {
-                    needs.push(match manifest.mcp_oauth_resource() {
-                        Some(resource) => json!({"provider": provider, "resource": resource}),
-                        None => json!({"provider": provider}),
-                    });
+                let need = review::sign_in_need(manifest, connector.key_provider.as_deref());
+                if let Some(need) = need {
+                    needs.push(need);
                 }
                 sections.push(connector.card.clone());
                 let prior = installed.iter().find(|row| row.package == package.name);
+                let prior_manifest = if compact {
+                    cached_prior_manifest(store, prior)?
+                } else {
+                    None
+                };
+                if compact {
+                    facts.push(review::fact(
+                        package,
+                        version,
+                        &connector,
+                        prior.zip(prior_manifest.as_deref()),
+                    ));
+                }
                 if !prior.is_some_and(|row| row.manifest_sha256 == package.manifest_sha256) {
                     candidates.push((package, connector, prior));
                 }
             }
-            Ok(None) => sections.push("Adds no service connection.".into()),
+            Ok(None) => {
+                sections.push("Adds no service connection.".into());
+                if compact {
+                    let prior = installed.iter().find(|row| row.package == package.name);
+                    let prior_manifest = cached_prior_manifest(store, prior)?;
+                    facts.push(review::without_connector_fact(
+                        package,
+                        version,
+                        prior.zip(prior_manifest.as_deref()),
+                    ));
+                }
+            }
             Err(error) => refusals.push(error.entry(&package.name)),
         }
     }
@@ -259,6 +292,13 @@ async fn check_packages(
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))
             {
                 Ok(Some((card_picks, digest))) => {
+                    if compact {
+                        let fact = facts
+                            .iter_mut()
+                            .find(|fact| fact["package"] == package.name)
+                            .expect("every candidate has a compact review fact");
+                        fact["choices"] = card_picks.clone();
+                    }
                     reply["result"]["card_picks"] = card_picks;
                     reply["result"]["picks_digest"] = json!(digest);
                 }
@@ -270,10 +310,24 @@ async fn check_packages(
                 }
             }
         }
+        if compact {
+            reply["result"]["facts"] = Value::Array(facts);
+        }
         Ok(reply)
     } else {
         Ok(json!({"result": {"ok": false, "refusals": refusals}}))
     }
+}
+
+fn cached_prior_manifest(
+    store: &PlexusStore,
+    prior: Option<&Install>,
+) -> Result<Option<std::sync::Arc<AppManifest>>, Refusal> {
+    prior
+        .map(|row| {
+            blocking_section(|| store.cached_manifest(&row.key)).map_err(claims::store_read_failure)
+        })
+        .transpose()
 }
 
 fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, Refusal> {
