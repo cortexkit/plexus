@@ -765,7 +765,7 @@ fn select_with_plugin_tags(
 fn catalog(request: &CatalogRequest, definitions: &[Tool]) -> Result<CatalogAnswer, ErrorBody> {
     let tools = catalog_tools(definitions);
     let digest = generation(&tools);
-    catalog_answer(request, tools, digest, &PluginSnapshot::default())
+    catalog_answer(request, tools, digest, &PluginSnapshot::default(), false)
 }
 
 fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
@@ -782,10 +782,20 @@ fn catalog_answer(
     tools: Vec<CatalogTool>,
     generation: String,
     plugins: &PluginSnapshot,
+    display_reader: bool,
 ) -> Result<CatalogAnswer, ErrorBody> {
     // Generation identifies the full advertised definitions, independent of
     // tool selection; catalog_digest covers the actual answer.
-    let tools = tools_for(request.preset.as_deref(), &request.params, tools, plugins)?;
+    let tools = if display_reader && request.preset.is_none() && request.params.is_empty() {
+        // Chat Views uses the default catalog to find the tools whose views it
+        // can join. Other callers use that catalog to discover presets only.
+        tools
+            .into_iter()
+            .filter(|tool| crate::tool_display::has_search_view(&tool.name))
+            .collect()
+    } else {
+        tools_for(request.preset.as_deref(), &request.params, tools, plugins)?
+    };
     let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
     // Guides are hashed catalog content. Serve them with explicit tool
     // selection so existing callers keep exactly the catalog they pinned.
@@ -883,6 +893,21 @@ pub(super) fn reply_for_snapshot(
     if name == ops::TOOL_VIEWS {
         return crate::tool_display::views_reply(arguments);
     }
+    catalog_reply(arguments, plugins, false)
+}
+
+pub(super) fn display_catalog_reply(
+    arguments: &Map<String, Value>,
+    plugins: &PluginSnapshot,
+) -> Result<Value, ErrorBody> {
+    catalog_reply(arguments, plugins, true)
+}
+
+fn catalog_reply(
+    arguments: &Map<String, Value>,
+    plugins: &PluginSnapshot,
+    display_reader: bool,
+) -> Result<Value, ErrorBody> {
     // The wire type permits additive members; this provider refuses axes it
     // cannot implement rather than silently returning the default catalog.
     if let Some(field) = arguments.keys().find(|field| {
@@ -913,7 +938,7 @@ pub(super) fn reply_for_snapshot(
         .as_ref()
         .unwrap_or(facade_generation)
         .clone();
-    let answer = catalog_answer(&request, tools.clone(), generation, plugins)?;
+    let answer = catalog_answer(&request, tools.clone(), generation, plugins, display_reader)?;
     let tools = wire_tools(&answer.tools);
     let mut wire = serde_json::to_value(answer).expect("catalog answer serializes");
     wire["tools"] = tools;

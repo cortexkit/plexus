@@ -479,12 +479,14 @@ fn facade_tool_reply_inner(
         // Metadata needs only the existing route admission, not connector
         // authority. Composition is opaque, so secret-shaped keys inside it
         // must not pass through the connector-argument filter.
-        return Ok(
-            match tool_provider::reply_for_snapshot(name, arguments, &plugins) {
-                Ok(answer) => answer,
-                Err(error) => json!({"error": error}),
-            },
-        );
+        let answer = if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG
+            && principal::is_tool_display_reader(&principal)
+        {
+            tool_provider::display_catalog_reply(arguments, &plugins)
+        } else {
+            tool_provider::reply_for_snapshot(name, arguments, &plugins)
+        };
+        return Ok(answer.unwrap_or_else(|error| json!({"error": error})));
     }
     let audience = if federated_route {
         None

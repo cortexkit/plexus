@@ -472,13 +472,16 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     if let Some(binding) = route_bindings.binding(channel, epoch)? {
         if principal::is_tool_display_reader(&binding.principal) {
             let name = object.get("name").and_then(Value::as_str);
-            if !matches!(
-                name,
-                Some(
-                    cortexkit_role_tool_provider::ops::TOOL_VIEWS
-                        | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
+            if object.contains_key("method")
+                || !matches!(
+                    name,
+                    Some(
+                        cortexkit_role_tool_provider::ops::TOOL_VIEWS
+                            | cortexkit_role_tool_provider::ops::TOOL_CATALOG
+                            | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
+                    )
                 )
-            ) {
+            {
                 let caller = principal::principal_key(&binding.principal);
                 return send_tool_response(
                     writer,
