@@ -26,7 +26,7 @@ A list row has a `permission_id` only when there is a matching Permissions row.
 `list-partial-grant.json` shows a legacy time-limited grant: the plugin has
 `state: "none"` and a `permission_id`. Current plugin grant operations never
 mint this shape. It can only remain from older grants. Governance's
-[`check_plugin_pair`](../../../../plexus-core/src/governance/gates.rs#L62-L68)
+[`check_plugin_pair`](../../../../plexus-core/src/governance/gates.rs)
 refuses every invoke on that pair, even for an action the grant names. The id
 is a removal handle, not evidence that the plugin can be used.
 
@@ -34,6 +34,9 @@ is a removal handle, not evidence that the plugin can be used.
 `plugin_access_changed` event with its filter headers. `switch-*.json` pins
 refusals and the admin revoke reply. `migration.json` pins the legacy permissions
 row before and after capability metadata backfill, and its revoke reply.
+
+`revoke-confirmation-refusals.json` pins the same refusal bytes as grant
+confirmation for direct plugin, Permissions, and admin grant revokes.
 
 To regenerate the list, switch and migration replies, run
 `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access::tests::`.

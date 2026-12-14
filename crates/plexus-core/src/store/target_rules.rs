@@ -328,6 +328,23 @@ impl PlexusStore {
         revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref(), actor)
     }
 
+    /// True for a rule tombstone, false for a live rule, and `None` for an
+    /// unknown id. An idempotent revoke should not ask for presence again.
+    pub fn target_rule_revoked(
+        &self,
+        owner: &str,
+        rule_id: &str,
+    ) -> Result<Option<bool>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT revoked_at_ms IS NOT NULL FROM target_rules WHERE owner=?1 AND rule_id=?2",
+                (owner, rule_id),
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
     pub fn list_target_rules(
         &self,
         owner: &str,

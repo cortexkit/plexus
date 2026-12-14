@@ -2,6 +2,8 @@ use crate::federated::canonicalize_claim;
 use crate::permissions::ListError;
 use crate::scope::{ScopeReader, ScopeStatus};
 use crate::storage::{parse_json_column, PlexusStore};
+use cortexkit_store::StoreError;
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use subc_protocol::scope::RemoteClaim;
@@ -23,6 +25,49 @@ struct Row {
 }
 
 impl PlexusStore {
+    /// Read labels for one revoke, without checking peer liveness or retiring
+    /// any rows. Unavailable metadata must not prevent an operator from revoking.
+    pub fn federated_revoke_labels(
+        &self,
+        id: &str,
+    ) -> Result<Option<(String, String, String)>, StoreError> {
+        let row: Option<(String, String, String, String, Option<String>)> =
+            self.inner.with_read(|conn| {
+                conn.query_row(
+                    "SELECT f.peer_name, f.scope, f.effect, f.subject, c.app_key
+                     FROM federated_rows f LEFT JOIN connections c
+                       ON c.principal=f.owner_principal AND c.connection_id=f.subject
+                     WHERE f.id=?1",
+                    [id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .optional()
+            })?;
+        Ok(row.map(|(peer, scope, effect, subject, app)| {
+            let subject = match subject.as_str() {
+                "web_search" => "Web search".into(),
+                "code_search" => "Code search".into(),
+                _ => app.map_or(subject, |app| {
+                    crate::consent_card::service_label(self, &app)
+                }),
+            };
+            let scope = if effect == "deny" {
+                format!("block on {scope}")
+            } else {
+                scope
+            };
+            (peer, scope, subject)
+        }))
+    }
+
     pub(crate) fn list_federated_permissions(
         &self,
         reader: Option<&dyn ScopeReader>,

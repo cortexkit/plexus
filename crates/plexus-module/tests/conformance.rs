@@ -1329,6 +1329,42 @@ async fn operator_can_reach_invoke_from_an_empty_store_over_the_wire() {
         "the list must name the VENDOR, not only a connection id: {listed}"
     );
 
+    let before_revoke = daemon.operator_peer.approvals();
+    for (index, expected) in ["grant revoked", "no such grant (already revoked)"]
+        .into_iter()
+        .enumerate()
+    {
+        let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
+        let connection_file = daemon.connection_file_path.clone();
+        let grant = unbounded_grant_id.to_owned();
+        let output = tokio::task::spawn_blocking(move || {
+            bounded::child_output(
+                std::process::Command::new(binary)
+                    .arg("revoke-grant")
+                    .arg("--subc")
+                    .arg(connection_file)
+                    .arg("--grant")
+                    .arg(grant),
+                "admin revoke-grant command",
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+        assert!(
+            stderr.contains("presence check (Touch ID or password)"),
+            "{stderr}"
+        );
+        assert_eq!(
+            daemon.operator_peer.approvals(),
+            before_revoke + 1,
+            "attempt {index}"
+        );
+    }
+
     drop(client);
     daemon.stop();
 }

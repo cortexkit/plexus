@@ -38,7 +38,7 @@ async fn federated_revoke_ignores_liveness_and_deletes_only_named_row_for_both_o
             seed_federated_list_row(&f.scratch, "plxf_target", pairing);
             seed_federated_list_row(&f.scratch, "plxf_keep", "other");
             let local_count = count(&f.scratch, "SELECT count(*) FROM grants");
-            for (id, expected) in [
+            for (index, (id, expected)) in [
                 ("plxf_target".to_owned(), json!({"result": vector["reply"]})),
                 (
                     "plxf_target".to_owned(),
@@ -56,12 +56,16 @@ async fn federated_revoke_ignores_liveness_and_deletes_only_named_row_for_both_o
                     row_id(ALL_AGENT, ALL_CONNECTION, Capability::OpenPullRequests),
                     json!({"result":{"outcome":"revoked"}}),
                 ),
-            ] {
-                let reply = route_call(
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let reply = route_call_with_confirmation(
                     &state,
                     principal.clone(),
                     CallMode::Classic,
                     json!({"method":"permissions.revoke","params":{"id":id}}),
+                    matches!(principal, Principal::Direct) && matches!(index, 0 | 4),
                 )
                 .await;
                 assert_eq!(reply, expected, "{principal:?}, {pairing}, {id}");

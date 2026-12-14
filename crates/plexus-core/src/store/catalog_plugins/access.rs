@@ -878,6 +878,35 @@ impl PlexusStore {
         })
     }
 
+    /// Read the title for a revoke prompt only when the agent has an invoke
+    /// grant to remove. A partial pair still has a grant, even if access reads
+    /// as `None`. This read never runs journal recovery.
+    pub fn catalog_plugin_revoke_title(
+        &self,
+        agent_id: &str,
+        package: &str,
+    ) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            let Some(install) = install_for_package(conn, package)? else {
+                return Ok(None);
+            };
+            let now = now_ms();
+            let grants = Grants::read(conn, &install.connection_id, false)?;
+            if !grants
+                .0
+                .iter()
+                .any(|grant| grant.live(now) && grant.agent_id.as_deref() == Some(agent_id))
+            {
+                return Ok(None);
+            }
+            let title = match install.capability_title {
+                Some(title) => title,
+                None => installed_manifest(conn, &install)?.name,
+            };
+            Ok(Some(title))
+        })
+    }
+
     /// Revoke the agent's invoke grants, retaining the shared module grant
     /// while another agent still holds a live invoke grant.
     pub fn revoke_catalog_plugin_access(

@@ -3,9 +3,8 @@
 use super::*;
 
 /// Serve the privileged ceremony. Direct admission excludes supervised modules,
-/// not other code running as this user. Minting or widening authority therefore
-/// also requires operation-bound confirmation from the daemon's operator UI;
-/// narrowing authority and read-only previews require no step-up.
+/// not other code running as this user. Minting or widening authority and
+/// revoking a grant require operation-bound confirmation from the daemon.
 pub(super) async fn handle_management_request(
     route: RouteFrameContext,
     method: &str,
@@ -420,7 +419,14 @@ pub(super) async fn handle_management_request(
         manifest::ADMIN_REMOVE_POLICY_OP => ceremony::remove_policy(state, &principal_key, params),
         manifest::ADMIN_REVIEW_ACTION_OP => ceremony::review_action(state, &principal_key, params),
         manifest::ADMIN_REPIN_ACTION_OP => ceremony::repin_action(state, &principal_key, params),
-        manifest::ADMIN_REVOKE_GRANT_OP => ceremony::revoke_grant(state, &principal_key, params),
+        manifest::ADMIN_REVOKE_GRANT_OP => {
+            let confirm = operator_confirmation::ConfirmRoute {
+                route,
+                writer,
+                bindings: route_bindings,
+            };
+            ceremony::confirm_revoke_grant(state, &principal_key, params, &confirm).await?
+        }
         manifest::ADMIN_DELETE_CONNECTION_OP => {
             ceremony::delete_connection(state, &principal_key, params)
         }

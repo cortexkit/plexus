@@ -293,6 +293,19 @@ fn catalog_metadata_keys_and_diagnostics_have_bounded_refusal_echoes() {
 #[tokio::test]
 async fn management_unknown_keys_have_bounded_refusal_echoes() {
     let state = state();
+    let bindings = RouteBindings::new();
+    bindings.insert(17, 3, Principal::Direct).unwrap();
+    let binding = bindings.binding(17, 3).unwrap().unwrap();
+    let route = operator_confirmation::ConfirmRoute {
+        route: RouteFrameContext {
+            version: PROTOCOL_VERSION,
+            channel: 17,
+            epoch: 3,
+            correlation: 2,
+        },
+        writer: &mpsc::channel(1).0,
+        bindings: &bindings,
+    };
     for name in names() {
         for nested in [false, true] {
             let mut request = json!({"method":"permissions.list", "params":{}});
@@ -303,14 +316,13 @@ async fn management_unknown_keys_have_bounded_refusal_echoes() {
             }
             let reply = permissions::run(
                 &state,
-                "direct",
-                Some(&CallMode::Classic),
-                None,
+                &binding,
                 "permissions.list",
                 request.as_object().unwrap(),
-                DaemonScopeReader::new(mpsc::channel(1).0, PROTOCOL_VERSION, Arc::default()),
+                &route,
             )
-            .await;
+            .await
+            .unwrap();
             assert_echo(reply["error"]["field"].as_str().unwrap(), &name);
             assert_refusal(manifest::INVOKE_TOOL, &reply, "invalid_request");
         }

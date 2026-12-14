@@ -1,4 +1,4 @@
-//! Operation-bound step-up for authority minted through the management surface.
+//! Confirmation tied to the operation that changes a standing permission.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +8,7 @@ use subc_protocol::session::{OperatorConfirmReply, OperatorConfirmRequest};
 use subc_protocol::{ErrorBody, Frame, FrameType};
 use tokio::sync::mpsc;
 
-use crate::{manifest, scope_reader::PendingControlReplies, RouteFrameContext};
+use crate::{manifest, scope_reader::PendingControlReplies, RouteBindings, RouteFrameContext};
 
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(290);
 
@@ -28,16 +28,51 @@ pub fn valid_summary(summary: &str) -> bool {
     !summary.is_empty()
         && summary.chars().count() <= 200
         && summary.trim() == summary
-        && !summary.chars().any(|c| {
-            c.is_control()
-                || matches!(c,
-                    '\u{200b}'..='\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2028}' | '\u{2029}'
-                    | '\u{2060}'..='\u{2069}'
-                    | '\u{feff}'
-                )
-        })
+        && !summary.chars().any(unsafe_summary_char)
+}
+
+fn unsafe_summary_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2028}' | '\u{2029}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+        )
+}
+
+pub(crate) fn label(text: &str, max_chars: usize, fallback: &str) -> String {
+    let clean: String = text
+        .chars()
+        .map(|c| if unsafe_summary_char(c) { ' ' } else { c })
+        .collect();
+    plexus_core::text::bounded_label(&clean, max_chars).unwrap_or_else(|| fallback.into())
+}
+
+pub(crate) async fn agent_name(state: &crate::ModuleState, agent_id: &str) -> String {
+    use crate::catalog_consumer::{card_fleet_labels, EntorhinalFleet};
+
+    #[cfg(test)]
+    if let Some(fleet) = state.runtime.plugin_access_fleet.as_ref() {
+        return card_fleet_labels(fleet, &[agent_id])
+            .await
+            .remove(agent_id)
+            .unwrap_or_else(|| agent_id.to_owned());
+    }
+    let fleet = EntorhinalFleet(state.runtime.catalog_consumer_connection_file.as_deref());
+    card_fleet_labels(&fleet, &[agent_id])
+        .await
+        .remove(agent_id)
+        .unwrap_or_else(|| agent_id.to_owned())
+}
+
+pub(crate) fn plugin_revoke_summary(agent: &str, plugin: &str) -> String {
+    format!(
+        "Stop {} using {}",
+        label(agent, 60, "this Alfonso"),
+        label(plugin, 100, "this plugin")
+    )
 }
 
 #[derive(Debug)]
@@ -61,6 +96,9 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
     match method {
         manifest::ADMIN_ISSUE_TICKET_OP => params["dry_run"] != true,
         manifest::ADMIN_GRANT_OP
+        | manifest::ADMIN_REVOKE_GRANT_OP
+        | crate::plugin_access::REVOKE
+        | plexus_core::permissions::REVOKE_METHOD
         | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
         manifest::ADMIN_SET_POLICY_OP => params["effect"] == "allow",
@@ -138,7 +176,7 @@ pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
                 label("app_handle_id", "the handle")
             }
         ),
-        _ => unreachable!("only authority-widening ceremonies need confirmation"),
+        _ => unreachable!("only simple widening ceremonies build a summary here"),
     })
 }
 
@@ -156,6 +194,9 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_WIDEN_AND_GRANT_OP
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
             | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
+            | manifest::ADMIN_REVOKE_GRANT_OP
+            | crate::plugin_access::REVOKE
+            | plexus_core::permissions::REVOKE_METHOD
     )
 }
 
@@ -173,6 +214,47 @@ pub(crate) fn audit_refusal(state: &crate::ModuleState, method: &str, refusal: &
         crate::warn_audit_failed(&mut response, "operator confirmation refusal", &error);
     }
     response
+}
+
+pub(crate) struct ConfirmRoute<'a> {
+    pub route: RouteFrameContext,
+    pub writer: &'a mpsc::Sender<Frame>,
+    pub bindings: &'a RouteBindings,
+}
+
+impl ConfirmRoute<'_> {
+    /// Return the audited refusal, if any. Even an affirmative answer cannot
+    /// authorize a write after the requesting route has closed.
+    pub async fn check(
+        &self,
+        state: &crate::ModuleState,
+        method: &str,
+        summary: &str,
+    ) -> Result<Option<Value>, crate::ModuleError> {
+        let refusal = match confirm(
+            method,
+            summary,
+            self.route,
+            self.writer,
+            &self.bindings.control_replies,
+        )
+        .await
+        {
+            Err(refusal) => refusal,
+            Ok(())
+                if self
+                    .bindings
+                    .binding(self.route.channel, self.route.epoch)?
+                    .is_none() =>
+            {
+                Refusal::unavailable("the caller route closed while awaiting confirmation")
+            }
+            Ok(()) => return Ok(None),
+        };
+        Ok(Some(crate::blocking_section(|| {
+            audit_refusal(state, method, &refusal)
+        })))
+    }
 }
 
 struct Withdrawal<'a> {
