@@ -1,0 +1,79 @@
+{
+  "check": {
+    "kind": "operation",
+    "op": "operator.confirm",
+    "operation": "connections.add_mcp",
+    "route_channel": 17,
+    "route_epoch": 3,
+    "summary": "Add the MCP server “Team docs” (https://Docs.Example.test:443/MCP) for Ada, Bo"
+  },
+  "lists": {
+    "two-picks-ada": {
+      "reply": {
+        "body": {
+          "result": {
+            "plugins": [
+              {
+                "package": "@local/plugin-teamdocs",
+                "permission_id": "plx_fixture_ada",
+                "state": "granted",
+                "tag": "plugin:local.teamdocs/v1",
+                "title": "Team docs"
+              }
+            ]
+          }
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "plugin_access.list",
+        "params": {
+          "agent_id": "two-picks-ada"
+        }
+      }
+    },
+    "two-picks-bo": {
+      "reply": {
+        "body": {
+          "result": {
+            "plugins": [
+              {
+                "package": "@local/plugin-teamdocs",
+                "permission_id": "plx_fixture_bo",
+                "state": "granted",
+                "tag": "plugin:local.teamdocs/v1",
+                "title": "Team docs"
+              }
+            ]
+          }
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "plugin_access.list",
+        "params": {
+          "agent_id": "two-picks-bo"
+        }
+      }
+    }
+  },
+  "reply": {
+    "body": {
+      "connection_id": "plugin-added__teamdocs",
+      "state": "auth_required"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.add_mcp",
+    "params": {
+      "auth": "oauth",
+      "name": "Team docs",
+      "picks": [
+        "two-picks-ada",
+        "two-picks-bo"
+      ],
+      "url": "https://Docs.Example.test:443/MCP?team=dev"
+    }
+  }
+}

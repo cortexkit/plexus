@@ -48,9 +48,19 @@ recorded frames, not additional fields on the wire.
   lowercase hex digits of the SHA-256 of the exact `url` string, so the key
   names the server address it may be sent to.
 - `mcp-add-refusals.json`: validation, address-bound key mismatch
-  (`wrong_prefix`, `wrong_address`), duplicate address, and presence-check
-  outcomes. The address check runs before the vault listing and the presence
-  check. The duplicate refusal includes the existing connection ID.
+  (`wrong_prefix`, `wrong_address`), an unknown picked Alfonso
+  (`unknown_pick`), duplicate address, and presence-check outcomes. The
+  address check runs before the vault listing and the presence check. The
+  unknown-pick refusal is recorded through the real fleet handler with a
+  stand-in listing two agents: one picked id is not in the fleet, so the add
+  is refused with `unknown_agent` and nothing is written. The duplicate
+  refusal includes the existing connection ID.
+- `mcp-add-two-picks.json`: a successful OAuth add with two picked Alfonsos,
+  recorded through the real handler with a fleet stand-in listing two agents
+  under synthetic ids and labels. It shows the request with both ids in
+  `picks`, the presence-check summary naming both, the reply, and the
+  resulting `plugin_access.list` rows for both Alfonsos (both `granted`;
+  `permission_id` values are redacted to stable `plx_fixture_*` placeholders).
 - `mcp-remove.json`: remove an added server after the presence check. A
   connection that was not added by the person is refused without a check.
 - `mcp-overview-row.json`: an added server carries `origin: "added"` and its
