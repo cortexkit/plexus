@@ -760,21 +760,16 @@ async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name
     }
     for body in denied {
         let frame = call(&state, &routes, body.clone()).await;
-        if matches!(
-            body.get("method").and_then(Value::as_str),
-            Some(
-                "connections.overview"
-                    | "connections.watch"
-                    | "search.set_monthly_limit"
-                    | "connections.tools"
-                    | "connections.tools.approve"
-                    | "connections.tools.set"
-                    | "rules.add"
-                    | "policies.list"
-                    | "policies.set"
-                    | "audit.list"
-            )
-        ) {
+        // Derived from the dispatch tables, so a new app method can't fall
+        // through to the legacy assertion below.
+        if body
+            .get("method")
+            .and_then(Value::as_str)
+            .is_some_and(|method| {
+                crate::connections_app::is_method(method)
+                    || crate::app_ops::Method::parse(method).is_some()
+            })
+        {
             // App methods refuse with protocol errors, not legacy response envelopes.
             assert_eq!(frame.header.ty, FrameType::Error, "{body}");
             assert_eq!(reply(frame)["code"], "caller_not_allowed", "{body}");
