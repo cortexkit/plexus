@@ -84,8 +84,25 @@ async fn sampled_phone_routes_expose_only_the_plugin_switch() {
             );
             grant.answer(prompt, None);
             assert_eq!(grant.reply().await, json!({"result":{"state":"granted"}}));
+            // The phone revokes through Cingulate's permissions.revoke under
+            // the shared permission model, so its own revoke is refused and
+            // changes nothing; the Prefrontal service route still revokes.
             assert_eq!(
                 Call::on_wire(&state, &routes, request(REVOKE, A))
+                    .reply()
+                    .await,
+                refused
+            );
+            assert_eq!(
+                state
+                    .store()
+                    .catalog_plugin_access_state(A, PACKAGE)
+                    .unwrap(),
+                PluginAccessState::Granted
+            );
+            let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+            assert_eq!(
+                Call::on_wire(&state, &service, request(REVOKE, A))
                     .reply()
                     .await,
                 json!({"result":{"state":"none"}})
@@ -141,5 +158,54 @@ async fn phone_harness_and_scope_class_must_agree() {
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(body["code"], "principal_denied", "{harness}");
         assert!(routes.binding(17, 3).unwrap().is_none());
+    }
+}
+
+/// The Callosum declaration names exactly what a phone route admits: the
+/// list is open, while granting needs the production release proof. Revoke
+/// stays out of both, because the phone revokes through Cingulate's
+/// permissions.revoke under the shared permission model.
+#[tokio::test]
+async fn declared_phone_operations_equal_admitted_phone_operations() {
+    let store = Arc::new(test_support::open_memory_store("phone-declared-operations"));
+    install(&store, "v1", true);
+    let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
+    let wire =
+        serde_json::to_value(manifest::build(DEFAULT_MODULE_ID)).expect("manifest serializes");
+    let declared = &wire["provider_declarations"]["callosum"];
+    assert_eq!(declared["version"], json!(1));
+    let mut declared_names: Vec<&str> = declared["phone_operations"]
+        .as_array()
+        .expect("callosum declares phone_operations as a list")
+        .iter()
+        .map(|operation| {
+            assert_eq!(operation["surface"], "management");
+            assert_eq!(operation["audience"], json!(["phone"]));
+            operation["name"]
+                .as_str()
+                .expect("phone operation has a name")
+        })
+        .collect();
+    declared_names.sort_unstable();
+    assert_eq!(declared_names, [GRANT, LIST]);
+
+    for (case, expected) in [
+        ("phone_production", vec![GRANT, LIST]),
+        ("phone_no_proof", vec![LIST]),
+    ] {
+        let sample = samples()
+            .into_iter()
+            .find(|sample| sample["case"] == case)
+            .expect("phone sample exists");
+        let (routes, reply) = bind_sample(&state, sample["binds"][0].clone()).await;
+        assert_eq!(reply.header.ty, FrameType::Response, "{case}");
+        let binding = routes.binding(17, 3).unwrap().unwrap();
+        assert!(binding.phone_route, "{case}");
+        let mut admitted: Vec<&str> = [GET, LIST, GRANT, REVOKE]
+            .into_iter()
+            .filter(|method| phone_serves(&binding, Some(method)))
+            .collect();
+        admitted.sort_unstable();
+        assert_eq!(admitted, expected, "{case}");
     }
 }

@@ -16,11 +16,15 @@ pub(super) fn is_service_method(method: &str) -> bool {
     matches!(method, GET | LIST | REVOKE)
 }
 
+/// What a phone route may call. The list is open; granting needs a
+/// production release proof. Revoke is refused here on purpose: the phone
+/// revokes through Cingulate's permissions.revoke under the shared
+/// permission model, not through this per-plugin operation.
 pub(super) fn phone_serves(binding: &RouteBinding, method: Option<&str>) -> bool {
     binding.phone_route
         && match method {
             Some(LIST) => true,
-            Some(GRANT | REVOKE) => phone_has_production_proof(binding),
+            Some(GRANT) => phone_has_production_proof(binding),
             _ => false,
         }
 }

@@ -229,6 +229,12 @@ pub fn build_with_launch_nonce_source(
         .module_name(Some("Plexus".to_owned()))
         .expect("plexus's module name is short plain text")
         .registration_channel(true)
+        // Author-supplied probe scripts run only inside the reviewed sandbox:
+        // QuickJS on the Pulley-only Wasmtime with isolated WASI, where the
+        // only host calls reach declared read actions. The fleet rule counts
+        // that sandbox as the module's own code, so this module hosts no
+        // third-party code: plexus-probe-sandbox-review/v1@dd63d126.
+        .hosts_third_party_code(false)
         // Keep the legacy flow opt-in, flow-scopes/v1, alongside
         // call-modes/v1. Both promise flow behavior: flows never acquire owner
         // consent, and their audit rows retain the flow identity. Call modes
@@ -551,6 +557,26 @@ pub fn build_with_launch_nonce_source(
     // serve and routing never chooses outside that offer.
     .role_declarations(plexus_core::web_search::routing::role_declarations(
         &plexus_core::web_search::routing::table_routes(),
+    ))
+    // What Callosum's phone may call, in Callosum's own declaration shape:
+    // version 1 with the plugin list and grant operations. Revoke is absent
+    // on purpose: the phone revokes through Cingulate's permissions.revoke,
+    // so every revoke follows the shared permission model instead of a
+    // second per-plugin path.
+    .provider_declarations(Some(
+        subc_protocol::provider_declarations::ProviderDeclarations::from([(
+            "callosum".to_owned(),
+            serde_json::json!({
+                "version": 1,
+                "phone_operations": [
+                    {"surface": "management", "name": crate::plugin_access::LIST, "audience": ["phone"]},
+                    {"surface": "management", "name": crate::plugin_access::GRANT, "audience": ["phone"]},
+                ],
+            })
+            .as_object()
+            .expect("the callosum entry is an object")
+            .clone(),
+        )]),
     ))
     .build()
 }
