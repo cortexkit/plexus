@@ -84,7 +84,7 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
     assert_eq!(rules[0]["id"], wildcard);
     assert_eq!(rules[0]["holder"], json!({"kind":"module"}));
     assert_eq!(rules[0]["action"], "*");
-    assert_eq!(rules[0]["title"], "Actions without their own setting");
+    assert_eq!(rules[0]["title"], "All actions");
     assert!(rules[0].get("target").is_none());
     assert!(rules[0].get("card_ref").is_none());
     assert_eq!(rules[1]["id"], inspect);
@@ -128,10 +128,7 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
             .unwrap();
         assert_eq!(rule["scope_label"], permission["scope_label"]);
         if rule["id"] == wildcard {
-            assert_eq!(
-                permission["subject_label"],
-                "Test Mail: Actions without their own setting"
-            );
+            assert_eq!(permission["subject_label"], "Test Mail: All actions");
         }
     }
 }
