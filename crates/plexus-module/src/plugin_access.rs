@@ -117,21 +117,48 @@ fn list_reply(entries: &[PluginAccessEntry]) -> Value {
     }).collect::<Vec<_>>()}})
 }
 
-pub(super) fn run(
+pub(super) async fn run(
     state: &ModuleState,
     binding: &RouteBinding,
     method: &str,
     request: &serde_json::Map<String, Value>,
-) -> Value {
+    confirm: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    let (agent_id, package) = match blocking_section(|| prepare(state, binding, method, request)) {
+        Ok(target) => target,
+        Err(reply) => return Ok(reply),
+    };
+    if matches!(binding.principal, Principal::Direct) && !binding.phone_route {
+        let title =
+            match blocking_section(|| state.store().catalog_plugin_revoke_title(agent_id, package))
+            {
+                Ok(Some(title)) => title,
+                Ok(None) => return Ok(state_reply(PluginAccessState::None)),
+                Err(error) => return Ok(store_failure(&error)),
+            };
+        let agent = operator_confirmation::agent_name(state, agent_id).await;
+        let summary = operator_confirmation::plugin_revoke_summary(&agent, &title);
+        if let Some(refusal) = confirm.check(state, REVOKE, &summary).await? {
+            return Ok(refusal);
+        }
+    }
+    Ok(blocking_section(|| {
+        revoke(state, binding, agent_id, package)
+    }))
+}
+
+fn prepare<'a>(
+    state: &ModuleState,
+    binding: &RouteBinding,
+    method: &str,
+    request: &'a serde_json::Map<String, Value>,
+) -> Result<(&'a str, &'a str), Value> {
     let admitted = if binding.phone_route {
         phone_serves(binding, Some(method))
     } else {
         binding.mode == CallMode::Classic
             && binding.federated_caller.is_none()
             && match &binding.principal {
-                // The local operator reads and revokes with no confirmation:
-                // revoking only narrows access, so narrowing never adds
-                // friction. Granting still goes through operator confirmation.
                 Principal::Direct => {
                     matches!(method, GET | LIST | REVOKE) && binding.scope.is_none()
                 }
@@ -143,33 +170,32 @@ pub(super) fn run(
             }
     };
     if !admitted {
-        return tool_error(
+        return Err(tool_error(
             "plugin_access_service_required",
             "plugin access requires a Classic Prefrontal service route; the local operator can also read it",
-        );
+        ));
     }
-    if let Err(refusal) = validate_request(request) {
-        return refusal;
-    }
+    validate_request(request)?;
     if method == LIST {
-        return match parse_list(request.get("params").unwrap_or(&Value::Null)) {
-            Ok(agent_id) => match state.store().catalog_plugin_access_list(agent_id) {
-                Ok(entries) => list_reply(&entries),
+        let agent_id = parse_list(request.get("params").unwrap_or(&Value::Null))?;
+        return Err(match state.store().catalog_plugin_access_list(agent_id) {
+            Ok(entries) => list_reply(&entries),
+            Err(error) => store_failure(&error),
+        });
+    }
+    let (agent_id, package) = parse(request.get("params").unwrap_or(&Value::Null))?;
+    if method == GET {
+        return Err(
+            match state.store().catalog_plugin_access_state(agent_id, package) {
+                Ok(access) => state_reply(access),
                 Err(error) => store_failure(&error),
             },
-            Err(refusal) => refusal,
-        };
+        );
     }
-    let (agent_id, package) = match parse(request.get("params").unwrap_or(&Value::Null)) {
-        Ok(fields) => fields,
-        Err(refusal) => return refusal,
-    };
-    if method == GET {
-        return match state.store().catalog_plugin_access_state(agent_id, package) {
-            Ok(access) => state_reply(access),
-            Err(error) => store_failure(&error),
-        };
-    }
+    Ok((agent_id, package))
+}
+
+fn revoke(state: &ModuleState, binding: &RouteBinding, agent_id: &str, package: &str) -> Value {
     let actor = if binding.phone_route {
         "reserved:callosum"
     } else {
@@ -402,6 +428,7 @@ pub(super) fn bus_sink(
 #[cfg(test)]
 pub(crate) mod tests {
     mod phone_routes;
+    mod revoke_confirmation;
     mod use_reports;
 
     use super::*;
@@ -1242,13 +1269,19 @@ pub(crate) mod tests {
         take(&notices);
         let rows = live_grant_rows(&path);
         let module_id = &rows.iter().find(|row| row.1.is_none()).unwrap().0;
-        let revoke = Call::start(
+        let mut revoke = Call::start(
             &state,
             &direct,
             json!({"method":manifest::ADMIN_REVOKE_GRANT_OP,"params":{"grant_id":module_id}}),
-        )
-        .reply()
-        .await;
+        );
+        let prompt = revoke
+            .prompt(
+                manifest::ADMIN_REVOKE_GRANT_OP,
+                "Remove prefrontal's action grant on Notion workspace",
+            )
+            .await;
+        revoke.answer(prompt, None);
+        let revoke = revoke.reply().await;
         assert_eq!(revoke, json!({"result":{"revoked":true}}));
         let losses = take(&notices);
         assert_eq!(
@@ -1563,7 +1596,12 @@ pub(crate) mod tests {
                 );
             }
         }
-        let direct_revoke = switch(&state, &direct, REVOKE, A).await;
+        let mut direct_revoke = Call::start(&state, &direct, request(REVOKE, A));
+        let prompt = direct_revoke
+            .prompt(REVOKE, "Stop Ada using Notion workspace")
+            .await;
+        direct_revoke.answer(prompt, None);
+        let direct_revoke = direct_revoke.reply().await;
         assert_eq!(direct_revoke, json!({"result":{"state":"none"}}));
         assert_eq!(
             list(&state, &service, A).await,

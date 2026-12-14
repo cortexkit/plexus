@@ -351,18 +351,30 @@ fn boot_catalog_refusal_names_the_input_file() {
 #[tokio::test]
 async fn permissions_refuse_unknown_top_level_fields() {
     let state = state();
+    let bindings = RouteBindings::new();
+    bindings.insert(17, 3, Principal::Direct).unwrap();
+    let binding = bindings.binding(17, 3).unwrap().unwrap();
+    let route = operator_confirmation::ConfirmRoute {
+        route: RouteFrameContext {
+            version: PROTOCOL_VERSION,
+            channel: 17,
+            epoch: 3,
+            correlation: 2,
+        },
+        writer: &mpsc::channel(1).0,
+        bindings: &bindings,
+    };
     let reply = permissions::run(
         &state,
-        "direct",
-        Some(&CallMode::Classic),
-        None,
+        &binding,
         "permissions.list",
         json!({"method":"permissions.list","params":{},"typo":true})
             .as_object()
             .unwrap(),
-        DaemonScopeReader::new(mpsc::channel(1).0, PROTOCOL_VERSION, Arc::default()),
+        &route,
     )
-    .await;
+    .await
+    .unwrap();
     assert_eq!(
         reply["error"]["code"], "invalid_request",
         "unknown top-level permissions fields must be refused"

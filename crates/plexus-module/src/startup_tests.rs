@@ -45,6 +45,15 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let added = ",\"grant-revoke/v1\"";
     assert_eq!(comparable.matches(added).count(), 1);
     let mut before_tools = comparable.clone();
+    for operation in [
+        crate::plugin_access::REVOKE,
+        plexus_core::permissions::REVOKE_METHOD,
+        crate::manifest::ADMIN_REVOKE_GRANT_OP,
+    ] {
+        let declaration = format!(",\"{operation}\"");
+        assert_eq!(before_tools.matches(&declaration).count(), 1);
+        before_tools = before_tools.replacen(&declaration, "", 1);
+    }
     let operations = body
         .manifest
         .provides
@@ -85,11 +94,11 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.replacen(added, "", 1).as_bytes()),
         "81e8f391015912eaefb408ac52741bd59a9b2c8c39bf88b5bdc1ad7f92f4b0ad",
-        "only grant-revoke/v1 and the three tools operations may change HELLO outside build provenance"
+        "only grant-revoke/v1, the three tools operations, and revoke confirmation declarations may change HELLO outside build provenance"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "76c3b8f777ee8125c3e82844cb9fa87563055ac696a4ea5f7e33cbba5bfcc3b4",
+        "88cfcdc546615ad90800c730253f20ae9999f2d013f88d4b7ee61178f1060a11",
         "registration HELLO bytes outside build provenance changed"
     );
 }

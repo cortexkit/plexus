@@ -706,6 +706,17 @@ impl PlexusStore {
             .with_read(|conn| Self::grant_by_id_on(conn, principal, grant_id, now_ms()))
     }
 
+    /// Identify the agent holding a grant for operator display.
+    pub fn grant_agent(&self, owner: &str, grant_id: &str) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT agent_id FROM grants WHERE principal=?1 AND grant_id=?2 AND agent_id IS NOT NULL",
+                (owner, grant_id),
+                |row| row.get(0),
+            ).optional()
+        })
+    }
+
     pub(crate) fn grant_by_id_on(
         conn: &Connection,
         principal: &str,

@@ -317,6 +317,25 @@ async fn rule_revoke_is_idempotent_and_audits_the_calling_route() {
     assert_eq!(event["rule_id"], id);
 }
 
+#[tokio::test]
+async fn direct_rule_revoke_confirms_once_and_retry_preserves_the_existing_reply() {
+    let f = fixture();
+    seed_mail(&f.store, "direct");
+    let id = exact_allow(&f.store, "direct");
+    for expect_prompt in [true, false] {
+        let reply = route_call_with_confirmation(
+            &f.state,
+            Principal::Direct,
+            CallMode::Classic,
+            json!({"method":"permissions.revoke","params":{"id":id}}),
+            expect_prompt,
+        )
+        .await;
+        assert_eq!(reply, json!({"result":{"outcome":"revoked"}}));
+        assert!(!rule_ids(&list(&f.state, json!({})).await).contains(id.as_str()));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn revoking_a_live_allow_invalidates_its_reservation_and_the_next_send_asks() {
     let f = fixture();

@@ -137,7 +137,7 @@ commands:
   rebind-credential replace a connection's credential reference (preview by default)
   grant          mint authority for a connection, bounded by its ceiling
   widen-ceiling  add reviewed actions to a connection ceiling (preview by default)
-  revoke-grant   remove a grant (idempotent)
+  revoke-grant   remove a grant (requires a presence check if found)
   list-grants    show every grant held, with its vendor and state
   set-policy     create or update a policy for matching actions
   list-policies  show policies with their vendor and derived state
@@ -239,6 +239,8 @@ grant --connection <id> --actions a,b,c|'*' [--grantee <principal>]
   module as reserved:<module-id>). It grants no polling and no invoking.
 
 revoke-grant --grant <id>
+    Removing a grant requires the computer's presence check (Touch ID or
+    password). An unknown or already revoked grant needs no check.
 
 list-grants [--connection <id>] [--all]
     Every grant you hold, with the vendor named and its state derived
@@ -856,7 +858,11 @@ const COMMANDS: &[CommandSpec] = &[
             "--expires-ms"
         ]
     ),
-    command!("revoke-grant", "Remove a grant", ["--grant"]),
+    command!(
+        "revoke-grant",
+        "Remove a grant after a presence check",
+        ["--grant"]
+    ),
     command!(
         "widen-ceiling",
         "Add actions to a connection ceiling",
@@ -2148,7 +2154,9 @@ fn call_module(
         .map_err(|error| {
             Failure::transport(format!("connect {}: {error}", connection_file.display()))
         })?;
-        if confirmation {
+        if request["method"] == plexus_module::manifest::ADMIN_REVOKE_GRANT_OP && confirmation {
+            eprintln!("If the grant exists, confirm removal with the computer's presence check (Touch ID or password).");
+        } else if confirmation {
             eprintln!("waiting for operator confirmation…");
         }
         let bytes = consumer

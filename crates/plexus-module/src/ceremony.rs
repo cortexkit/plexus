@@ -36,6 +36,8 @@ use plexus_core::{
 };
 use serde_json::{json, Value};
 
+use crate::{blocking_section, manifest, operator_confirmation, ModuleError};
+
 fn invalid_optional_strings(params: &Value, fields: &[&str]) -> Option<Value> {
     fields
         .iter()
@@ -660,9 +662,110 @@ pub(crate) fn list_grants(state: &Arc<ModuleState>, principal_key: &str, params:
     }
 }
 
-pub(crate) fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+pub(crate) async fn confirm_revoke_grant(
+    state: &Arc<ModuleState>,
+    owner: &str,
+    params: &Value,
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    use operator_confirmation::{agent_name, label};
+
+    let Some(id) = params.get("grant_id").and_then(Value::as_str) else {
+        return Ok(invalid_revoke_grant());
+    };
+    let store = state.store();
+    let absent = || json!({"result":{"revoked":false}});
+    let summary = if id.starts_with("lg_") {
+        let grants = match blocking_section(|| store.list_label_grants(Some(owner), None)) {
+            Ok(grants) => grants,
+            Err(error) => {
+                return Ok(crate::wire::store_failure(
+                    "label grant revoked",
+                    "label grant could not be revoked",
+                    &error,
+                ))
+            }
+        };
+        let Some(grant) = grants.into_iter().find(|grant| grant.grant_id == id) else {
+            return Ok(absent());
+        };
+        format!(
+            "Remove {}'s grant on connections labeled {}",
+            label(grant.module_id(), 55, "this module"),
+            label(&grant.label, 85, "with this label")
+        )
+    } else {
+        let target = blocking_section(|| {
+            let Some(grant) = store.grant_by_id(owner, id)? else {
+                return Ok(None);
+            };
+            let agent = store.grant_agent(owner, id)?;
+            let plugin = store
+                .catalog_plugin_installs()?
+                .into_iter()
+                .find(|install| install.connection_id == grant.connection_id);
+            let subject = if let Some(plugin) = &plugin {
+                plugin
+                    .capability_title
+                    .clone()
+                    .unwrap_or_else(|| plugin.package.clone())
+            } else if let Some(connection) = store.connection(owner, &grant.connection_id)? {
+                store.connection_name_with_account(&connection, None)?
+            } else {
+                grant.connection_id.clone()
+            };
+            Ok::<_, cortexkit_store::StoreError>(Some((grant, agent, plugin.is_some(), subject)))
+        });
+        let (grant, agent, plugin, subject) = match target {
+            Ok(Some(target)) => target,
+            Ok(None) => return Ok(absent()),
+            Err(error) => {
+                return Ok(crate::wire::store_failure(
+                    "grant revoked",
+                    "grant could not be revoked",
+                    &error,
+                ))
+            }
+        };
+        let name = match &agent {
+            Some(id) => agent_name(state, id).await,
+            None => grant
+                .grantee_principal
+                .trim_start_matches("reserved:")
+                .to_owned(),
+        };
+        if plugin && agent.is_some() && grant.authority_kind == "invoke" {
+            operator_confirmation::plugin_revoke_summary(&name, &subject)
+        } else {
+            let kind = match grant.authority_kind.as_str() {
+                "connection_admin" => "administration",
+                "poll" => "polling",
+                "events_consume" => "event reading",
+                _ => "action",
+            };
+            format!(
+                "Remove {}'s {kind} grant on {}",
+                label(&name, 55, "this caller"),
+                label(&subject, 90, "this connection")
+            )
+        }
+    };
+    if let Some(refusal) = route
+        .check(state, manifest::ADMIN_REVOKE_GRANT_OP, &summary)
+        .await?
+    {
+        return Ok(refusal);
+    }
+    Ok(blocking_section(|| revoke_grant(state, owner, params)))
+}
+
+fn invalid_revoke_grant() -> Value {
+    json!({"error": {"code": "invalid_request", "message": "revoke_grant requires grant_id"}})
+}
+
+fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
     let Some(grant_id) = params.get("grant_id").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "revoke_grant requires grant_id"}});
+        return invalid_revoke_grant();
     };
     if grant_id.starts_with("lg_") {
         let mut audit =

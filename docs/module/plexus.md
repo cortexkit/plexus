@@ -38,7 +38,7 @@ Service Connections works the same way on macOS, Linux and Windows. The differen
 - **Who is asking comes from the daemon.** The calling agent and module are taken only from the CortexKit daemon's record of the connection, never from the request itself.
 - **Everything needs an explicit grant.** Each call needs a grant for the calling module, and actions taken as an agent also need a grant for that agent. An empty grant allows nothing.
 - **Built-in search permissions need no confirmation.** Prefrontal, Broca, Third-Party Harnesses (`thalamus-harness`), Basal, and Striatum can use `search` and `searchGitHub` on eligible operator-owned providers. No other module or action is covered. Provider credentials and the usual call checks still apply.
-- **Operator widening needs you at the computer.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks for a confirmation at this computer. Removing or narrowing never asks.
+- **Changing standing permissions needs you.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks for a confirmation at this computer. Revoking a grant, a standing rule, or plugin access from a terminal also needs the computer's presence check. The trusted desktop can confirm a revoke silently, and the Permissions page asks once, not again when Service Connections receives the request. Automatic cleanup does not ask.
 - **Reviewed actions only.** Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again.
 - **GitHub bots are fenced.** A bot posts only on its own agent's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions come from a policy you approved, and each request uses a key narrowed to that request.
 - **One computer talks to outside services.** If you have several computers, only the one holding the connector role sends requests to outside services, so nothing is posted twice.
@@ -84,7 +84,7 @@ Service Connections has no `ck` commands of its own. Its operator tool is `ck-pl
 - `ck-plexus-admin list-grants`: every grant, with its service and state.
 - `ck-plexus-admin agent-policy preview`: what the approved GitHub bot policy would change.
 - `ck-plexus-admin add-web-search-provider`, `add-write-connection`, `add-poll-connection`, `onboard-github-bot`: add something under one confirmation. Each previews by default.
-- `ck-plexus-admin revoke-grant`: remove a grant. It never asks for confirmation.
+- `ck-plexus-admin revoke-grant`: remove a grant after the computer's presence check (Touch ID or password). No check is needed if the grant is already gone.
 
 ## Troubleshooting
 

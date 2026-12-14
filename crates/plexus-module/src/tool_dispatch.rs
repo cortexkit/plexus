@@ -468,6 +468,16 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     };
     // Bulk reads use the facade's identical validation and refusal rendering.
     let method = object.get("method").and_then(Value::as_str);
+    let operator_route = operator_confirmation::ConfirmRoute {
+        route: RouteFrameContext {
+            version: frame.header.ver,
+            channel,
+            epoch,
+            correlation,
+        },
+        writer,
+        bindings: route_bindings,
+    };
     if method.and_then(app_ops::Method::parse).is_some() {
         return connections_app::reply(writer, &frame, Err(app_ops::unadmitted())).await;
     }
@@ -550,20 +560,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     {
         let reply = match route_bindings.binding(channel, epoch)? {
             Some(binding) => {
-                permissions::run(
-                    state,
-                    &principal::principal_key(&binding.principal),
-                    Some(&binding.mode),
-                    binding.scope.as_ref(),
-                    method,
-                    object,
-                    DaemonScopeReader::new(
-                        writer.clone(),
-                        frame.header.ver,
-                        Arc::clone(&route_bindings.control_replies),
-                    ),
-                )
-                .await
+                permissions::run(state, &binding, method, object, &operator_route).await?
             }
             None => tool_error(
                 "route_not_bound",
@@ -576,7 +573,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     if let Some(method) = method.filter(|method| plugin_access::is_service_method(method)) {
         let reply = match route_bindings.binding(channel, epoch)? {
             Some(binding) => {
-                blocking_section(|| plugin_access::run(state, &binding, method, object))
+                plugin_access::run(state, &binding, method, object, &operator_route).await?
             }
             None => tool_error(
                 "route_not_bound",

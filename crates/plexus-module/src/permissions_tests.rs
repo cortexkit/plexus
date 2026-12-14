@@ -248,6 +248,16 @@ async fn route_call(
     mode: CallMode,
     body: Value,
 ) -> Value {
+    route_call_with_confirmation(state, principal, mode, body, false).await
+}
+
+async fn route_call_with_confirmation(
+    state: &Arc<ModuleState>,
+    principal: Principal,
+    mode: CallMode,
+    body: Value,
+    expect_prompt: bool,
+) -> Value {
     let routes = Arc::new(RouteBindings::new());
     let bind = Frame::build(
         FrameType::Request,
@@ -294,11 +304,44 @@ async fn route_call(
     .unwrap();
     let (writer, mut responses) = mpsc::channel(1);
     let receive = async {
+        let mut prompted = false;
         loop {
             let reply: Frame =
                 recv_within(responses.recv(), Duration::from_secs(5), "route reply").await;
             if reply.header.channel != 0 {
+                assert_eq!(prompted, expect_prompt);
                 break reply;
+            }
+            if let Ok(prompt) = serde_json::from_slice::<
+                subc_protocol::session::OperatorConfirmRequest,
+            >(&reply.body)
+            {
+                assert!(
+                    expect_prompt && !prompted,
+                    "unexpected confirmation request"
+                );
+                assert_eq!(
+                    prompt.operation.as_deref(),
+                    Some(plexus_core::permissions::REVOKE_METHOD)
+                );
+                assert!(operator_confirmation::valid_summary(&prompt.summary));
+                prompted = true;
+                assert!(routes.control_replies.complete(
+                    Frame::build_with_version(
+                        reply.header.ver,
+                        FrameType::Response,
+                        wire::control_flags(),
+                        0,
+                        0,
+                        reply.header.corr,
+                        serde_json::to_vec(
+                            &subc_protocol::session::OperatorConfirmReply::confirmed()
+                        )
+                        .unwrap()
+                    )
+                    .unwrap()
+                ));
+                continue;
             }
             let request: subc_protocol::session::ModuleControlRequestFromModule =
                 serde_json::from_slice(&reply.body).unwrap();
@@ -923,11 +966,12 @@ async fn only_cingulate_and_direct_are_admitted() {
             "{principal:?} must be admitted: {reply}"
         );
     }
-    let reply = route_call(
+    let reply = route_call_with_confirmation(
         &f.state,
         Principal::Direct,
         CallMode::Classic,
         json!({"method": "permissions.revoke", "params": {"id": speak}}),
+        true,
     )
     .await;
     assert_eq!(reply, json!({"result": {"outcome": "revoked"}}));

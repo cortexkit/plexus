@@ -54,29 +54,30 @@ fn string_param<'a>(
 
 pub(super) async fn run(
     state: &ModuleState,
-    caller: &str,
-    mode: Option<&CallMode>,
-    scope: Option<&CallScope>,
+    binding: &routes::RouteBinding,
     method: &str,
     request: &serde_json::Map<String, Value>,
-    reader: DaemonScopeReader,
-) -> Value {
-    if !admitted(caller, mode, scope) {
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    let caller = principal::principal_key(&binding.principal);
+    let mode = Some(&binding.mode);
+    let scope = binding.scope.as_ref();
+    if !admitted(&caller, mode, scope) {
         eprintln!(info wire: "{method} refused: caller {caller} is not the operator (mode {mode:?}, flow {})",
             scope.and_then(|scope| scope.flow_id.as_deref()).unwrap_or("none"));
-        return tool_error(OPERATOR_REQUIRED, OPERATOR_REQUIRED_MESSAGE);
+        return Ok(tool_error(OPERATOR_REQUIRED, OPERATOR_REQUIRED_MESSAGE));
     }
     if let Some(field) = request
         .keys()
         .find(|field| !matches!(field.as_str(), "method" | "params"))
     {
-        return invalid(field, "unknown_field");
+        return Ok(invalid(field, "unknown_field"));
     }
     let empty = serde_json::Map::new();
     let params = match request.get("params") {
         None | Some(Value::Null) => &empty,
         Some(Value::Object(params)) => params,
-        Some(_) => return invalid("params", "object_required"),
+        Some(_) => return Ok(invalid("params", "object_required")),
     };
     let known: &[&str] = if method == core_permissions::LIST_METHOD {
         &["agent_id"]
@@ -84,25 +85,123 @@ pub(super) async fn run(
         &["id"]
     };
     if let Some(field) = params.keys().find(|field| !known.contains(&field.as_str())) {
-        return invalid(field, "unknown_field");
+        return Ok(invalid(field, "unknown_field"));
     }
     let now = plexus_core::storage::now_ms();
     if method == core_permissions::LIST_METHOD {
         let agent_id = match string_param(params, "agent_id") {
             Ok(agent_id) => agent_id,
-            Err(refusal) => return refusal,
+            Err(refusal) => return Ok(refusal),
         };
         let fleet = catalog_consumer::EntorhinalFleet(
             state.runtime.catalog_consumer_connection_file.as_deref(),
         );
-        return list_reply(state, agent_id, now, RuleDateZone::Local, &fleet, reader).await;
+        let reader = DaemonScopeReader::new(
+            route.writer.clone(),
+            route.route.version,
+            Arc::clone(&route.bindings.control_replies),
+        );
+        return Ok(list_reply(state, agent_id, now, RuleDateZone::Local, &fleet, reader).await);
     }
     let id = match string_param(params, "id") {
         Ok(Some(id)) => id,
-        Ok(None) => return invalid("id", "string_required"),
-        Err(refusal) => return refusal,
+        Ok(None) => return Ok(invalid("id", "string_required")),
+        Err(refusal) => return Ok(refusal),
     };
-    blocking_section(|| revoke(state, caller, id, now))
+    if matches!(binding.principal, Principal::Direct) {
+        let summary = match revoke_summary(state, id, now).await {
+            Ok(summary) => summary,
+            Err(reply) => return Ok(reply),
+        };
+        if let Some(refusal) = route.check(state, method, &summary).await? {
+            return Ok(refusal);
+        }
+    }
+    Ok(blocking_section(|| {
+        revoke(state, &caller, id, plexus_core::storage::now_ms())
+    }))
+}
+
+async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<String, Value> {
+    use operator_confirmation::{agent_name, label};
+
+    let store = state.store();
+    let missing = || json!({"result":{"outcome":"not_found"}});
+    if id.starts_with("plxr_") {
+        let (revoked, rule) = blocking_section(|| {
+            let revoked = store.target_rule_revoked("direct", id)?;
+            let rule = if revoked == Some(false) {
+                core_permissions::list_rules(store, None, now, RuleDateZone::Local)?
+                    .into_iter()
+                    .find(|row| row.rule().rule_id == id)
+            } else {
+                None
+            };
+            Ok::<_, cortexkit_store::StoreError>((revoked, rule))
+        })
+        .map_err(revoke_failure)?;
+        return match (revoked, rule) {
+            (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
+            (Some(false), Some(rule)) => {
+                let agent = match rule.agent_id() {
+                    Some(id) => Some(agent_name(state, id).await),
+                    None => None,
+                };
+                let holder = rule.holder_label(agent.as_deref(), None);
+                Ok(format!(
+                    "Remove: {}",
+                    label(&rule.scope_label(&holder), 192, "this standing rule")
+                ))
+            }
+            (Some(false), None) => Ok(format!("Remove standing rule {}", label(id, 100, "by ID"))),
+            (None, _) => Err(missing()),
+        };
+    }
+    if id.starts_with("plxf_") {
+        let (peer, scope, subject) = blocking_section(|| store.federated_revoke_labels(id))
+            .map_err(revoke_failure)?
+            .ok_or_else(missing)?;
+        return Ok(format!(
+            "Remove {} access to {} for {}",
+            label(&scope, 40, "standing"),
+            label(&subject, 65, "this service"),
+            label(&peer, 60, "a paired computer")
+        ));
+    }
+    if !id.starts_with("plx_") {
+        return Err(missing());
+    }
+    let row = blocking_section(|| core_permissions::list(store, None, now))
+        .map_err(revoke_failure)?
+        .into_iter()
+        .find(|row| row.id() == id)
+        .ok_or_else(missing)?
+        .to_wire();
+    let holder = match row["agent_id"].as_str() {
+        Some(id) => agent_name(state, id).await,
+        None => row["holder"]["label"]
+            .as_str()
+            .or_else(|| row["holder"]["module_id"].as_str())
+            .unwrap_or("this caller")
+            .to_owned(),
+    };
+    let subject = row["subject_label"].as_str().unwrap_or("this service");
+    if row["scope"] == "plugin_access" {
+        return Ok(operator_confirmation::plugin_revoke_summary(
+            &holder, subject,
+        ));
+    }
+    let scope = label(
+        row["scope_label"].as_str().unwrap_or(""),
+        74,
+        "standing permission",
+    );
+    let scope = scope.trim_end_matches('.');
+    Ok(format!(
+        "Remove permission for {} on {}: {scope}",
+        label(&holder, 42, "this caller"),
+        label(subject, 55, "this service")
+    ))
 }
 
 pub(super) async fn list_reply(
@@ -159,7 +258,13 @@ pub(super) async fn list_reply(
 }
 
 fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
-    match core_permissions::revoke_with_plugin_changes(state.store(), caller, id, now, |changes, recovery| publish_changes(state, changes, recovery)) {
+    match core_permissions::revoke_with_plugin_changes(
+        state.store(),
+        caller,
+        id,
+        now,
+        |changes, recovery| publish_changes(state, changes, recovery),
+    ) {
         Ok(RevokeOutcome::Revoked(grants)) => {
             eprintln!(info governance: "permissions.revoke by {caller}: row {id} revoked {} grant(s)", grants.len());
             json!({"result": {"outcome": "revoked"}})
@@ -177,12 +282,16 @@ fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
             json!({"result": {"outcome": "revoked"}})
         }
         Ok(RevokeOutcome::NotFound) => json!({"result": {"outcome": "not_found"}}),
-        Err(error) => crate::wire::store_failure(
-            "permissions revoked",
-            "the grants could not be revoked; already revoked grants stay revoked, and a retry revokes the rest",
-            &error,
-        ),
+        Err(error) => revoke_failure(error),
     }
+}
+
+fn revoke_failure(error: cortexkit_store::StoreError) -> Value {
+    crate::wire::store_failure(
+        "permissions revoked",
+        "the grants could not be revoked; already revoked grants stay revoked, and a retry revokes the rest",
+        &error,
+    )
 }
 
 pub(super) fn publish_changes(

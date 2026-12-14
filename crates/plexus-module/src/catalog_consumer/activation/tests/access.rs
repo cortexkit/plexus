@@ -473,18 +473,27 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
         assert_eq!(names, ["linear_edit", "linear_find-page", "linear_remove"].into());
 
         let service = service_routes.binding(17, 3).unwrap().unwrap();
-        let list = |agent| crate::plugin_access::run(&state, &service, crate::plugin_access::LIST,
-            json!({"params":{"agent_id":agent}}).as_object().unwrap());
-        let get = |agent| crate::plugin_access::run(&state, &service, crate::plugin_access::GET,
-            json!({"params":{"agent_id":agent,"package":PACKAGE}}).as_object().unwrap());
+        let (writer, mut frames) = tokio::sync::mpsc::channel(1);
+        let route = crate::operator_confirmation::ConfirmRoute {
+            route: crate::RouteFrameContext { version: subc_protocol::PROTOCOL_VERSION, channel: 17, epoch: 3, correlation: 2 },
+            writer: &writer,
+            bindings: &service_routes,
+        };
+        let switch = |method, params: Value| {
+            tokio::runtime::Handle::current().block_on(crate::plugin_access::run(
+                &state, &service, method, json!({"params":params}).as_object().unwrap(), &route,
+            )).unwrap()
+        };
+        let list = |agent| switch(crate::plugin_access::LIST, json!({"agent_id":agent}));
+        let get = |agent| switch(crate::plugin_access::GET, json!({"agent_id":agent,"package":PACKAGE}));
         let row = |access| json!({"result":{"plugins":[{"package":PACKAGE,"state":access,"tag":"plugin:cortexkit.linear/v1"}]}});
         assert_eq!(list(A), row("granted"));
         assert_eq!(list(B), row("none"));
         assert_eq!(get(A), json!({"result":{"state":"granted"}}));
         assert_eq!(get(B), json!({"result":{"state":"none"}}));
-        let revoked = crate::plugin_access::run(&state, &service, crate::plugin_access::REVOKE,
-            json!({"params":{"agent_id":A,"package":PACKAGE}}).as_object().unwrap());
+        let revoked = switch(crate::plugin_access::REVOKE, json!({"agent_id":A,"package":PACKAGE}));
         assert_eq!(revoked, json!({"result":{"state":"none"}}));
+        assert!(frames.try_recv().is_err(), "service revokes must not ask for presence");
         assert_eq!(list(A), row("none"));
         assert_eq!(catalog(), changed_catalog, "revoking an agent does not change global definitions");
         vendor.join().unwrap();

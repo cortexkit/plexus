@@ -263,13 +263,14 @@ pub fn build_with_launch_nonce_source(
         // signals a module raises about itself; nothing here qualifies.
         .self_signals(None)
         .events(Some(published_event_declarations()))
-        // `confirm_operations` lists the operations the trusted Alfonso app
-        // may confirm without a Touch ID or password prompt. Only routine
-        // ones belong here: adding a web search provider is undone in the app
-        // by removing it. Every other widening operation still sends an
-        // `operator.confirm` naming itself, and an unlisted name always
-        // prompts, in the app and in a terminal.
-        .confirm_operations(Some(vec![ADMIN_ADD_WEB_SEARCH_PROVIDER_OP.to_owned()]))
+        // The daemon can acknowledge these operations silently for the trusted
+        // desktop app. They still send operator.confirm; other direct callers
+        // must pass the computer's presence check.
+        .confirm_operations(Some(
+            [ADMIN_ADD_WEB_SEARCH_PROVIDER_OP, crate::plugin_access::REVOKE,
+             plexus_core::permissions::REVOKE_METHOD, ADMIN_REVOKE_GRANT_OP]
+                .into_iter().map(str::to_owned).collect()
+        ))
         // The same facts the binary already embeds for deploy verification
         // (health `buildCommit`/`lockDigest`), now
         // declared on the wire so the supervisor's declared-vs-observed

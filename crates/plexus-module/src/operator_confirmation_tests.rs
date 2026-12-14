@@ -264,9 +264,14 @@ const WIDENING: &[&str] = &[
 /// Everything else in `WIDENING` is dangerous by the prompts rule: it widens
 /// what an agent, device or program can reach, or hands out keys.
 const ROUTINE: &[&str] = &[manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP];
+const REVOKES: &[&str] = &[
+    manifest::ADMIN_REVOKE_GRANT_OP,
+    plugin_access::REVOKE,
+    plexus_core::permissions::REVOKE_METHOD,
+];
 
 #[test]
-fn manifest_declares_only_routine_operations_and_all_widening_ones_confirm() {
+fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confirm() {
     let manifest = manifest::build("plexus");
     manifest.validate_confirm_operations().unwrap();
     let declared: std::collections::BTreeSet<_> = manifest
@@ -277,7 +282,9 @@ fn manifest_declares_only_routine_operations_and_all_widening_ones_confirm() {
         .map(String::as_str)
         .collect();
     let routine: std::collections::BTreeSet<_> = ROUTINE.iter().copied().collect();
-    assert_eq!(declared, routine);
+    let revokes: std::collections::BTreeSet<_> = REVOKES.iter().copied().collect();
+    assert!(routine.is_disjoint(&revokes));
+    assert_eq!(declared, routine.union(&revokes).copied().collect());
     let widening: std::collections::BTreeSet<_> = WIDENING.iter().copied().collect();
     assert!(routine.is_subset(&widening));
 
@@ -297,7 +304,7 @@ fn manifest_declares_only_routine_operations_and_all_widening_ones_confirm() {
         .map(|operation| operation.name.as_str())
         .filter(|method| operator_confirmation::may_need_confirmation(method, &params))
         .collect();
-    assert_eq!(widening, confirming);
+    assert_eq!(confirming, widening.union(&revokes).copied().collect());
 }
 
 fn route() -> RouteFrameContext {
@@ -857,7 +864,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
             .is_some());
     }
     let mut case = Case::new(manifest::ADMIN_GRANT_OP);
-    let minted = ceremony::grant(&case.state, "direct", &case.params);
     let policy = ceremony::set_policy(
         &case.state,
         "direct",
@@ -875,10 +881,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
         (
             manifest::ADMIN_REVIEW_ACTION_OP,
             json!({"connection_id":CONNECTION,"action":"search"}),
-        ),
-        (
-            manifest::ADMIN_REVOKE_GRANT_OP,
-            json!({"grant_id":minted["result"]["grant"]["grant_id"]}),
         ),
         (
             manifest::ADMIN_REMOVE_POLICY_OP,
