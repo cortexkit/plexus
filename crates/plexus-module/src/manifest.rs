@@ -228,6 +228,8 @@ pub fn build_with_launch_nonce_source(
         .expect("plexus's display name is short plain text")
         .module_name(Some("Plexus".to_owned()))
         .expect("plexus's module name is short plain text")
+        .icon("cable")
+        .expect("cable is a valid Lucide icon name")
         .registration_channel(true)
         // Author-supplied probe scripts run only inside the reviewed sandbox:
         // QuickJS on the Pulley-only Wasmtime with isolated WASI, where the
