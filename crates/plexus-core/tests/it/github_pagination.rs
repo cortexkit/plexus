@@ -56,16 +56,6 @@ impl Transport for RecordingTransport {
                 }
                 TransportResponse::success(Value::Array(comments))
             }
-            "GET /installation/repositories" => {
-                let repositories = if page == 1 {
-                    (0..PER_PAGE)
-                        .map(|n| json!({"full_name":format!("o/r{n}")}))
-                        .collect::<Vec<_>>()
-                } else {
-                    vec![json!({"full_name":"o/last"})]
-                };
-                TransportResponse::success(json!({"repositories": repositories, "total_count":101}))
-            }
             _ => panic!("unexpected action"),
         }
     }
@@ -87,10 +77,7 @@ fn recorded_walk(
                 request_id: format!("{principal}-{}", page.page),
                 connection_id: "app-installation".into(),
                 action: page.read.action().into(),
-                args: json!({"method":"GET", "path":match read {
-                ListRead::IssueComments => "/repos/o/r/issues/7/comments",
-                ListRead::InstallationRepositories => "/installation/repositories",
-            }, "page":page.page, "per_page":page.per_page}),
+                args: json!({"method":"GET", "path":"/repos/o/r/issues/7/comments", "page":page.page, "per_page":page.per_page}),
                 credential_fingerprint: "sha256:fixture".into(),
             };
             let response = transport.dispatch(request, &ResolvedCredential::anonymous());
@@ -128,34 +115,6 @@ fn last_page_bot_comment_is_newest_for_facade_and_prefrontal() {
                 && r.args["per_page"] == PER_PAGE));
         assert!(clock.get() < plexus_core::github::receipt::DEFAULT_CLAIM_LEASE_SECONDS * 1000);
     }
-}
-
-#[test]
-fn probe_walks_all_installation_repositories_without_mutation() {
-    let transport = RecordingTransport::default();
-    let result = recorded_walk(
-        &transport,
-        ListRead::InstallationRepositories,
-        "direct",
-        &Cell::new(0),
-    )
-    .unwrap();
-    assert_eq!(result.items().len(), 101);
-    assert_eq!(result.items().last().unwrap()["full_name"], "o/last");
-    let requests = transport.requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(
-        requests
-            .iter()
-            .map(|r| r.args["page"].as_u64().unwrap())
-            .collect::<Vec<_>>(),
-        [1, 2]
-    );
-    assert!(requests
-        .iter()
-        .all(|r| r.action == "GET /installation/repositories"
-            && r.args["method"] == "GET"
-            && r.args["path"] == "/installation/repositories"));
 }
 
 #[test]
@@ -213,7 +172,7 @@ fn malformed_list_and_failed_read_cannot_create_completion_proof() {
     ));
     assert!(matches!(
         walk(
-            ListRead::InstallationRepositories,
+            ListRead::IssueComments,
             0,
             || 0,
             |_| Err(WalkError::ReadFailed)

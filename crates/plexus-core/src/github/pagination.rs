@@ -1,4 +1,4 @@
-//! Bounded, read-only GitHub list walks shared by facade reads and the handle probe.
+//! Bounded, read-only GitHub list walks shared by facade reads.
 //!
 //! The caller supplies a read-only page dispatcher (for example, a governed
 //! `github.issue_comments.list` invoke). A completed walk is the only evidence
@@ -21,7 +21,6 @@ pub(crate) fn check_lease(expires_at_ms: i64, now_ms: i64) -> Result<(), WalkErr
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListRead {
     IssueComments,
-    InstallationRepositories,
 }
 
 impl ListRead {
@@ -29,7 +28,6 @@ impl ListRead {
     pub fn action(self) -> &'static str {
         match self {
             Self::IssueComments => "github.issue_comments.list",
-            Self::InstallationRepositories => "GET /installation/repositories",
         }
     }
 }
@@ -152,13 +150,7 @@ where
             per_page: PER_PAGE,
         })?;
         check_lease(expires_at_ms, now_ms())?;
-        let page_items = match read {
-            ListRead::IssueComments => response.as_array(),
-            ListRead::InstallationRepositories => {
-                response.get("repositories").and_then(Value::as_array)
-            }
-        }
-        .ok_or(WalkError::InvalidResponse)?;
+        let page_items = response.as_array().ok_or(WalkError::InvalidResponse)?;
         if page_items.len() > PER_PAGE {
             return Err(WalkError::InvalidResponse);
         }

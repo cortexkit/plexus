@@ -2,7 +2,7 @@ use super::{
     aft_import_selectors, import_handle, invoke_selectors, resolve_repositories,
     InstallationReader, InventoryHandle, WRITES,
 };
-use crate::github::credential::{app_reference, HandleCredentialProvider};
+use crate::github::credential::app_reference;
 use crate::storage::{github_store::GithubImportRow, PlexusStore};
 
 const REPROBE_INTERVAL_MS: i64 = 15 * 60 * 1000;
@@ -69,30 +69,19 @@ impl AttestedApp<'_> {
     }
 
     /// Import only the handle and carrier grants. Listing the installation's
-    /// repositories with the new handle's GitHub token proves the token works.
+    /// repositories through the vault proves the App installation is usable.
     /// There are no bound repositories to check yet. Commit that proof with
     /// the handle so policy apply cannot use a handle whose probe failed.
     pub fn import(
         &self,
         store: &PlexusStore,
-        provider: Option<&dyn HandleCredentialProvider>,
         reader: &dyn InstallationReader,
         now: i64,
         held: &dyn Fn() -> bool,
     ) -> Result<AttestedImport, String> {
         let item = self.inventory_handle();
         let mut handle = import_handle(&item);
-        let proven = provider.is_some_and(|provider| {
-            resolve_repositories(
-                provider,
-                reader,
-                &item,
-                handle.credential_generation,
-                now,
-                held,
-            )
-            .is_ok()
-        });
+        let proven = resolve_repositories(reader, &item, held).is_ok();
         if proven {
             handle.status = "enabled".into();
             handle.proven_at = Some(now);
@@ -123,7 +112,6 @@ impl AttestedApp<'_> {
     pub fn reprobe(
         &self,
         store: &PlexusStore,
-        provider: &dyn HandleCredentialProvider,
         reader: &dyn InstallationReader,
         now: i64,
         held: &dyn Fn() -> bool,
@@ -134,16 +122,7 @@ impl AttestedApp<'_> {
         let Some(claim) = store.claim_attested_probe(&handle, now, next, held)? else {
             return Ok(false);
         };
-        if resolve_repositories(
-            provider,
-            reader,
-            &item,
-            claim.credential_generation,
-            now,
-            held,
-        )
-        .is_err()
-        {
+        if resolve_repositories(reader, &item, held).is_err() {
             return Ok(false);
         }
         store.complete_attested_probe(&handle, claim, now, held)

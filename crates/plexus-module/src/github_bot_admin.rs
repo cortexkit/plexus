@@ -8,11 +8,11 @@
 //! presence. This ceremony plans all of it, asks once, and then runs the same
 //! control operations, writing the same rows and the same control audit rows.
 //!
-//! The import, the probe and the bind each list the handle's installation on
-//! GitHub with the handle's own token, even on a dry run. Here that listing
-//! is read once, while planning and before anyone is asked, so the preview
-//! shows what GitHub reports, and the import, probe and bind reuse it: an
-//! applied run sends nothing to GitHub after the confirmation.
+//! The import, the probe and the bind each list the handle's installation
+//! through the vault, even on a dry run. Here that listing is read once, while
+//! planning and before anyone is asked, so the preview shows what the vault
+//! reports, and the import, probe and bind reuse it: an applied run sends no
+//! further installation listing after the confirmation.
 //!
 //! Binding a repository changes what AFT's `gh` shim must agree with. The
 //! shim compares plexus's repository bindings with its own signed manifest on
@@ -107,7 +107,7 @@ pub(crate) async fn onboard(
     route_bindings: &Arc<RouteBindings>,
     principal: &str,
 ) -> Result<Value, ModuleError> {
-    // Planning lists the installation with the handle's stored credential, as
+    // Planning lists the installation through the handle's vault record, as
     // the manual import, probe and bind do, so even a preview needs the
     // connector-home role.
     composite_admin::run(
@@ -184,25 +184,18 @@ fn plan(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Result<Pla
             true
         }
     };
-    let Some(provider) = state.runtime.github_handle_credentials.as_ref() else {
-        return Err(json!({"error":{"code":"handle_credential_unresolvable"}}));
+    let Some(reader) = crate::github_control_reader(state) else {
+        return Err(json!({"error":{"code":"installation_repositories_unavailable"}}));
     };
-    // The one GitHub read: the import, the probe and the bind all reuse it.
-    let reader = crate::github_control_reader(state);
-    let installation = control::installation_repositories(
-        store,
-        &handle,
-        provider.as_ref(),
-        reader.as_ref(),
-        plexus_core::storage::now_ms(),
-    )
-    .map_err(|code| {
-        if code == "connector_home_not_held" {
-            state.runtime.connector_home.effect_refusal()
-        } else {
-            control_refusal(&code, &id)
-        }
-    })?;
+    // The one vault read: the import, the probe and the bind all reuse it.
+    let installation =
+        control::installation_repositories(&handle, reader.as_ref()).map_err(|code| {
+            if code == "connector_home_not_held" {
+                state.runtime.connector_home.effect_refusal()
+            } else {
+                control_refusal(&code, &id)
+            }
+        })?;
     let imported_repositories = handle
         .grants
         .iter()

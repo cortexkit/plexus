@@ -1,13 +1,10 @@
 use super::*;
-use crate::credentials::{CkcredRouteError, ResolvedCredential};
+use crate::credentials::{CkcredRouteError, InstallationRepositories};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Mutex,
-    },
+    sync::{atomic::Ordering, Mutex},
 };
 
 mod policy_pairing;
@@ -308,6 +305,16 @@ impl CkcredRoutePeer for Vault {
             .lock()
             .unwrap()
             .push((method.into(), params.clone()));
+        if method == "credential.installation_repositories" {
+            assert_eq!(
+                params,
+                json!({"credential_id":format!("github_app:{SLUG}")})
+            );
+            return Ok(json!({"result":{
+                "repository_selection":"selected","total_count":1,
+                "repositories":[{"full_name":REPO,"private":false}]
+            }}));
+        }
         Ok(if method == "manifest.propose_binding" {
             if let Some(reply) = self
                 .agent_replies
@@ -427,67 +434,40 @@ impl BindingCards for Cards {
     }
 }
 
-struct Credentials {
-    calls: AtomicUsize,
-    fail_handle: Option<String>,
-}
-impl HandleCredentialProvider for Credentials {
-    fn prepare(
-        &self,
-        id: &str,
-        generation: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        assert_eq!(reference, format!("github_app:{id}"));
-        assert_eq!(generation, 1);
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        if self.fail_handle.as_deref() == Some(id) {
-            return Err("fixture_credential_unavailable");
-        }
-        Ok(ResolvedCredential::new(
-            b"installation-token".to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
 struct Reader {
     calls: Cell<usize>,
-    pages: std::cell::RefCell<Vec<Value>>,
+    snapshots: std::cell::RefCell<Vec<InstallationRepositories>>,
+    fail_handle: std::cell::RefCell<Option<String>>,
     drop_home: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 impl Reader {
     fn new() -> Self {
         Self {
             calls: Cell::new(0),
-            pages: std::cell::RefCell::new(vec![listing(&[REPO])]),
+            snapshots: std::cell::RefCell::new(vec![listing(&[REPO])]),
+            fail_handle: Default::default(),
             drop_home: Default::default(),
         }
     }
 }
 impl InstallationReader for Reader {
-    fn repositories_page(
-        &self,
-        token: &ResolvedCredential,
-        page: usize,
-        per_page: usize,
-    ) -> Result<Value, String> {
-        assert_eq!(token.payload(), b"installation-token");
-        assert_eq!(per_page, 100);
+    fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String> {
         self.calls.set(self.calls.get() + 1);
+        if self.fail_handle.borrow().as_deref() == Some(credential_id) {
+            return Err("installation_repositories_github_unavailable".into());
+        }
         if let Some(home) = self.drop_home.borrow().as_ref() {
             home.store(false, Ordering::SeqCst);
         }
-        self.pages
+        self.snapshots
             .borrow()
-            .get(page - 1)
+            .first()
             .cloned()
-            .ok_or("unexpected_page".into())
+            .ok_or("installation_repositories_unavailable".into())
     }
 }
-fn listing(repos: &[&str]) -> Value {
-    json!({"repository_selection":"selected","total_count":repos.len(),"repositories":repos.iter().map(|name|json!({"full_name":name})).collect::<Vec<_>>()})
+fn listing(repos: &[&str]) -> InstallationRepositories {
+    InstallationRepositories::selected(repos.iter().copied())
 }
 fn handle() -> GithubHandle {
     GithubHandle {
@@ -529,7 +509,6 @@ struct Fixture {
     store: PlexusStore,
     vault: Vault,
     cards: Cards,
-    credentials: Credentials,
     reader: Reader,
     held: std::sync::Arc<std::sync::atomic::AtomicBool>,
     gate: Box<dyn Fn() -> bool>,
@@ -543,10 +522,6 @@ impl Fixture {
             store: store(),
             vault: Vault::new(),
             cards: Cards::new(),
-            credentials: Credentials {
-                calls: AtomicUsize::new(0),
-                fail_handle: None,
-            },
             reader: Reader::new(),
             held,
             gate: Box::new(move || gate.load(Ordering::SeqCst)),
@@ -558,7 +533,6 @@ impl Fixture {
             store: &self.store,
             vault: &self.vault,
             cards: &self.cards,
-            credentials: &self.credentials,
             reader: &self.reader,
             held: self.gate.as_ref(),
             progress: &mut self.progress,
@@ -585,7 +559,7 @@ impl Fixture {
     }
 
     fn repositories(&self, repositories: &[&str]) {
-        *self.reader.pages.borrow_mut() = vec![listing(repositories)];
+        *self.reader.snapshots.borrow_mut() = vec![listing(repositories)];
         for (index, repository) in repositories.iter().enumerate() {
             self.proposal_for(&handle(), repository, 28, index);
         }
@@ -1084,6 +1058,33 @@ fn already_bound_frees_the_owner_slot_in_the_same_pass() {
 }
 
 #[test]
+fn installation_listing_does_not_prepare_an_app_credential() {
+    let store = store();
+    let vault = std::sync::Arc::new(Vault::new());
+    let reader = crate::github::control::VaultInstallationReader::new(vault.clone());
+    let cards = Cards::new();
+    let held = || true;
+    let mut progress = Progress::default();
+    ApprovalPass {
+        store: &store,
+        vault: vault.as_ref(),
+        cards: &cards,
+        reader: &reader,
+        held: &held,
+        progress: &mut progress,
+    }
+    .discover(NOW)
+    .unwrap();
+    let calls = vault.calls.lock().unwrap();
+    assert!(calls
+        .iter()
+        .any(|(method, _)| method == "credential.installation_repositories"));
+    assert!(calls
+        .iter()
+        .all(|(method, _)| method != "credential.get_scoped"));
+}
+
+#[test]
 fn unavailable_card_kind_sends_no_propose_request() {
     let mut f = Fixture::new();
     f.cards.available.set(false);
@@ -1104,7 +1105,6 @@ fn connector_home_fences_every_effect_and_disabled_is_dormant() {
     f.discover();
     f.notice();
     f.pass().follow_ready(NOW).unwrap();
-    assert_eq!(f.credentials.calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.reader.calls.get(), 0);
     assert!(f.vault.calls.lock().unwrap().is_empty());
     assert!(f.store.github_manifest_bindings().unwrap().is_empty());
@@ -1248,14 +1248,16 @@ fn decline_and_expiry_require_observed_removal_then_readdition() {
             1
         );
         // An incomplete listing is not evidence that the repository left.
-        *f.reader.pages.borrow_mut() =
-            vec![json!({"repository_selection":"selected","total_count":1,"repositories":[]})];
+        *f.reader.snapshots.borrow_mut() = vec![InstallationRepositories {
+            total_count: 1,
+            ..listing(&[])
+        }];
         f.discover();
         assert!(f.record().present);
-        *f.reader.pages.borrow_mut() = vec![listing(&[])];
+        *f.reader.snapshots.borrow_mut() = vec![listing(&[])];
         f.discover();
         assert!(!f.record().present);
-        *f.reader.pages.borrow_mut() = vec![listing(&[REPO])];
+        *f.reader.snapshots.borrow_mut() = vec![listing(&[REPO])];
         f.cards.state.set(CardState::Pending);
         f.discover();
         assert_eq!(f.vault.proposals(), 2);
@@ -1266,12 +1268,12 @@ fn decline_and_expiry_require_observed_removal_then_readdition() {
 #[test]
 fn skips_all_selection_existing_bindings_and_disabled_handles() {
     let mut f = Fixture::new();
-    f.reader.pages.borrow_mut()[0]["repository_selection"] = json!("all");
+    f.reader.snapshots.borrow_mut()[0].repository_selection = "all".into();
     f.discover();
     assert_eq!(f.vault.proposals(), 0);
     assert!(f.store.github_manifest_bindings().unwrap().is_empty());
     assert_eq!(f.reader.calls.get(), 1);
-    *f.reader.pages.borrow_mut() = vec![listing(&[REPO])];
+    *f.reader.snapshots.borrow_mut() = vec![listing(&[REPO])];
     f.store.bind_github_repo(REPO, SLUG).unwrap();
     f.discover();
     assert_eq!(f.vault.proposals(), 0);
@@ -1307,24 +1309,19 @@ fn skips_all_selection_existing_bindings_and_disabled_handles() {
 }
 
 #[test]
-fn every_page_spends_read_budget_and_budget_exhaustion_prevents_a_read() {
+fn one_snapshot_spends_one_read_and_budget_exhaustion_prevents_a_read() {
     let mut f = Fixture::new();
     f.cards.available.set(false);
-    let mut first = listing(&["octo-owner/one"]);
-    first["total_count"] = json!(2);
-    let mut second = listing(&[REPO]);
-    second["total_count"] = json!(2);
-    *f.reader.pages.borrow_mut() = vec![first, second];
     f.discover();
-    assert_eq!(f.reader.calls.get(), 2);
+    assert_eq!(f.reader.calls.get(), 1);
     // Reserve the rest of the 3,500-request hourly allowance. The discovery
-    // pages already spent two units; one more must now be refused.
+    // snapshot already spent one unit; one more must now be refused.
     for _ in 0..218 {
         f.store.reserve_github_bot_read(SLUG, 16, NOW).unwrap();
     }
-    f.store.reserve_github_bot_read(SLUG, 10, NOW).unwrap();
+    f.store.reserve_github_bot_read(SLUG, 11, NOW).unwrap();
     f.discover();
-    assert_eq!(f.reader.calls.get(), 2);
+    assert_eq!(f.reader.calls.get(), 1);
     assert_eq!(f.vault.proposals(), 0);
 }
 
@@ -1334,7 +1331,7 @@ fn bind_rechecks_installation_and_transaction_rolls_back_on_stale_progress() {
     f.discover();
     f.notice();
     *f.vault.status.lock().unwrap() = sample("active_status.ready");
-    *f.reader.pages.borrow_mut() = vec![listing(&[])];
+    *f.reader.snapshots.borrow_mut() = vec![listing(&[])];
     f.pass().follow_ready(NOW).unwrap();
     assert!(!f.bound());
     let stale = f.record();
@@ -1388,7 +1385,8 @@ fn an_installation_or_bind_failure_does_not_block_later_ready_records() {
             .save_github_manifest_binding(&blocked, None)
             .unwrap());
         if installation_failure {
-            f.credentials.fail_handle = Some(earlier.app_handle_id.clone());
+            *f.reader.fail_handle.borrow_mut() =
+                Some(format!("github_app:{}", earlier.app_handle_id));
         }
         *f.vault.status.lock().unwrap() = sample("active_status.ready");
         f.pass().follow_ready(NOW).unwrap();

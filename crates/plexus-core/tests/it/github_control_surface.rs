@@ -1,10 +1,9 @@
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::catalog::facade_only_from_stored_manifest;
-use plexus_core::credentials::ResolvedCredential;
+use plexus_core::credentials::InstallationRepositories;
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::storage::PlexusStore;
 use plexus_core::{ingest_value, CATALOG_PRINCIPAL};
 use serde_json::{json, Value};
@@ -39,52 +38,20 @@ fn github_manifest() -> plexus_core::IngestedManifest {
     ingest_value(serde_json::from_str(&clean).unwrap()).unwrap()
 }
 
-struct Credentials(AtomicUsize);
-impl HandleCredentialProvider for Credentials {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        if reference == "github_app:retired" {
-            return Err("handle_credential_unresolvable");
-        }
-        Ok(ResolvedCredential::new(
-            reference.as_bytes().to_vec(),
-            Some(1_000_000),
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
-
 struct Reader(AtomicUsize);
 impl InstallationReader for Reader {
-    fn repositories_page(
-        &self,
-        credential: &ResolvedCredential,
-        page: usize,
-        per_page: usize,
-    ) -> Result<Value, String> {
-        assert_eq!(per_page, 100);
+    fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String> {
         self.0.fetch_add(1, Ordering::Relaxed);
-        let name = std::str::from_utf8(credential.payload()).unwrap();
-        if name == "github_app:bad" {
-            return Err("vendor_unreachable".into());
+        if credential_id == "github_app:bad" {
+            return Err("installation_repositories_github_unavailable".into());
         }
-        let repos = if page == 1 {
-            (0..100)
-                .map(|i| json!({"full_name":format!("org/repo{i}")}))
-                .collect::<Vec<_>>()
-        } else {
-            vec![
-                json!({"full_name":"org/last"}),
-                json!({"full_name":"org/unbound"}),
-            ]
-        };
-        Ok(json!({"repositories":repos}))
+        if credential_id == "github_app:retired" {
+            return Err("installation_repositories_not_found".into());
+        }
+        let repositories = (0..100)
+            .map(|i| format!("org/repo{i}"))
+            .chain(["org/last".into(), "org/unbound".into()]);
+        Ok(InstallationRepositories::selected(repositories))
     }
 }
 
@@ -108,27 +75,107 @@ fn inventory() -> Inventory {
     }
 }
 
+#[derive(Default)]
+struct ListingVault {
+    methods: std::sync::Mutex<Vec<String>>,
+}
+
+impl plexus_core::credentials::CkcredRoutePeer for ListingVault {
+    fn call(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, plexus_core::credentials::CkcredRouteError> {
+        self.methods.lock().unwrap().push(method.into());
+        assert_eq!(method, "credential.installation_repositories");
+        assert_eq!(params, json!({"credential_id":"github_app:app-one"}));
+        Ok(json!({"result":{
+            "repository_selection":"selected","total_count":1,
+            "repositories":[{"full_name":"org/last","private":false}]
+        }}))
+    }
+}
+
+#[test]
+fn import_lists_repositories_without_preparing_an_app_credential() {
+    let store = store();
+    let vault = std::sync::Arc::new(ListingVault::default());
+    let reader = control::VaultInstallationReader::new(vault.clone());
+    control::import(&store, "direct", &inventory(), &reader, true).unwrap();
+    assert_eq!(
+        vault.methods.lock().unwrap().as_slice(),
+        ["credential.installation_repositories"]
+    );
+}
+
+#[test]
+fn probe_lists_repositories_without_preparing_an_app_credential() {
+    let store = store();
+    let vault = std::sync::Arc::new(ListingVault::default());
+    let reader = control::VaultInstallationReader::new(vault.clone());
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
+    vault.methods.lock().unwrap().clear();
+    control::probe(&store, "direct", "app-one", &reader, 1).unwrap();
+    assert_eq!(
+        vault.methods.lock().unwrap().as_slice(),
+        ["credential.installation_repositories"]
+    );
+}
+
+struct UnsupportedVault {
+    code: &'static str,
+    methods: std::sync::Mutex<Vec<String>>,
+}
+
+impl plexus_core::credentials::CkcredRoutePeer for UnsupportedVault {
+    fn call(
+        &self,
+        method: &str,
+        _: Value,
+    ) -> Result<Value, plexus_core::credentials::CkcredRouteError> {
+        self.methods.lock().unwrap().push(method.into());
+        Ok(json!({"code":self.code}))
+    }
+}
+
+#[test]
+fn an_unsupported_vault_listing_never_falls_back_to_a_scoped_credential() {
+    for code in ["unknown_method", "unsupported_method"] {
+        let vault = std::sync::Arc::new(UnsupportedVault {
+            code,
+            methods: std::sync::Mutex::new(Vec::new()),
+        });
+        let reader = control::VaultInstallationReader::new(vault.clone());
+        assert_eq!(
+            reader.repositories("github_app:app-one").unwrap_err(),
+            "installation_repositories_unsupported"
+        );
+        assert_eq!(
+            vault.methods.lock().unwrap().as_slice(),
+            ["credential.installation_repositories"]
+        );
+    }
+}
+
 #[test]
 fn inventory_handle_and_credential_must_name_the_same_app() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
     let mut input = inventory();
     input.handles[0].credential_id = "github_app:other".into();
     assert_eq!(
-        control::import(&store, "direct", &input, &provider, &reader, 0, true).unwrap_err(),
+        control::import(&store, "direct", &input, &reader, true).unwrap_err(),
         "inventory_handle_invalid"
     );
-    assert_eq!(provider.0.load(Ordering::Relaxed), 0);
+    assert_eq!(reader.0.load(Ordering::Relaxed), 0);
 }
 
 #[test]
 fn import_preview_detects_existing_handle_before_apply() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
-    control::import(&store, "direct", &inventory(), &provider, &reader, 0, false).unwrap();
-    assert!(control::import(&store, "direct", &inventory(), &provider, &reader, 0, true).is_err());
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
+    assert!(control::import(&store, "direct", &inventory(), &reader, true).is_err());
 }
 
 #[test]
@@ -142,9 +189,7 @@ fn import_mints_one_agent_grant_per_action_not_per_repository() {
         &store,
         "direct",
         &input,
-        &Credentials(AtomicUsize::new(0)),
         &Reader(AtomicUsize::new(0)),
-        0,
         false,
     )
     .unwrap();
@@ -163,14 +208,13 @@ fn import_mints_one_agent_grant_per_action_not_per_repository() {
 #[test]
 fn failed_probe_clears_previous_proof() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
-    control::import(&store, "direct", &inventory(), &provider, &reader, 0, false).unwrap();
-    control::probe(&store, "direct", "app-one", &provider, &reader, 1).unwrap();
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
+    control::probe(&store, "direct", "app-one", &reader, 1).unwrap();
     store
         .bind_github_repo("org/inaccessible", "app-one")
         .unwrap();
-    assert!(control::probe(&store, "direct", "app-one", &provider, &reader, 2).is_err());
+    assert!(control::probe(&store, "direct", "app-one", &reader, 2).is_err());
     assert_eq!(
         store
             .github_handle_and_bindings("app-one")
@@ -189,12 +233,7 @@ fn probe_cannot_prove_a_rotated_credential_or_changed_binding() {
         rotate: bool,
     }
     impl InstallationReader for ChangingReader<'_> {
-        fn repositories_page(
-            &self,
-            _: &ResolvedCredential,
-            _: usize,
-            _: usize,
-        ) -> Result<Value, String> {
+        fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
             if self.rotate {
                 let (mut handle, _) = self
                     .store
@@ -206,19 +245,16 @@ fn probe_cannot_prove_a_rotated_credential_or_changed_binding() {
             } else {
                 self.store.bind_github_repo("org/new", "app-one").unwrap();
             }
-            Ok(json!({"repositories":[{"full_name":"org/last"}]}))
+            Ok(InstallationRepositories::selected(["org/last"]))
         }
     }
     for rotate in [false, true] {
         let store = store();
-        let provider = Credentials(AtomicUsize::new(0));
         control::import(
             &store,
             "direct",
             &inventory(),
-            &provider,
             &Reader(AtomicUsize::new(0)),
-            0,
             false,
         )
         .unwrap();
@@ -227,7 +263,6 @@ fn probe_cannot_prove_a_rotated_credential_or_changed_binding() {
                 &store,
                 "direct",
                 "app-one",
-                &provider,
                 &ChangingReader {
                     store: &store,
                     rotate
@@ -252,22 +287,19 @@ fn probe_cannot_prove_a_rotated_credential_or_changed_binding() {
 #[test]
 fn import_requires_direct_and_does_not_read_vault_on_refusal() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
     assert_eq!(
         control::import(
             &store,
             plexus_core::github::AFT_PRINCIPAL,
             &inventory(),
-            &provider,
             &reader,
-            0,
             false
         )
         .unwrap_err(),
         "operator_authority_required"
     );
-    assert_eq!(provider.0.load(Ordering::Relaxed), 0);
+    assert_eq!(reader.0.load(Ordering::Relaxed), 0);
     assert!(store
         .github_handle_and_bindings("app-one")
         .unwrap()
@@ -281,9 +313,7 @@ fn import_plan_grants_aft_basal_and_only_the_current_prefrontal_principal() {
         &store,
         "direct",
         &inventory(),
-        &Credentials(AtomicUsize::new(0)),
         &Reader(AtomicUsize::new(0)),
-        0,
         true,
     )
     .unwrap();
@@ -298,20 +328,18 @@ fn import_plan_grants_aft_basal_and_only_the_current_prefrontal_principal() {
 }
 
 #[test]
-fn import_resolves_repositories_with_own_installation_token_and_pages_to_completion() {
+fn import_resolves_repositories_through_one_vault_snapshot() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
-    let plan =
-        control::import(&store, "direct", &inventory(), &provider, &reader, 0, true).unwrap();
+    let plan = control::import(&store, "direct", &inventory(), &reader, true).unwrap();
     assert_eq!(plan["agents"]["agent-one"][0]["repository"], "org/last");
     assert_eq!(plan["module_grants"].as_array().unwrap().len(), 3);
-    assert_eq!(reader.0.load(Ordering::Relaxed), 2);
+    assert_eq!(reader.0.load(Ordering::Relaxed), 1);
     assert!(store
         .github_handle_and_bindings("app-one")
         .unwrap()
         .is_none());
-    control::import(&store, "direct", &inventory(), &provider, &reader, 0, false).unwrap();
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
     assert_eq!(
         store
             .github_handle_and_bindings("app-one")
@@ -415,7 +443,7 @@ fn import_resolves_repositories_with_own_installation_token_and_pages_to_complet
         );
     }
     assert!(
-        control::import(&store, "direct", &inventory(), &provider, &reader, 0, false).is_err(),
+        control::import(&store, "direct", &inventory(), &reader, false).is_err(),
         "import only once"
     );
     for grant in grants {
@@ -434,7 +462,6 @@ fn import_resolves_repositories_with_own_installation_token_and_pages_to_complet
 #[test]
 fn import_rolls_back_connection_handle_bindings_and_grants_on_a_late_error() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
     let mut input = inventory();
     let mut second = input.handles[0].clone();
@@ -444,7 +471,7 @@ fn import_rolls_back_connection_handle_bindings_and_grants_on_a_late_error() {
     second.grants[0].provenance = "today-grant-2".into();
     second.grants[0].repository = "org/last".into();
     input.handles.push(second);
-    assert!(control::import(&store, "direct", &input, &provider, &reader, 0, false).is_err());
+    assert!(control::import(&store, "direct", &input, &reader, false).is_err());
     assert!(store
         .github_handle_and_bindings("app-one")
         .unwrap()
@@ -471,7 +498,6 @@ fn import_rolls_back_connection_handle_bindings_and_grants_on_a_late_error() {
 #[test]
 fn bindings_read_requires_a_module_grant_and_reports_rebinding_generation() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
     let connection = "github-handle-app-one";
     assert_eq!(
@@ -487,7 +513,7 @@ fn bindings_read_requires_a_module_grant_and_reports_rebinding_generation() {
     second.credential_id = "github_app:app-two".into();
     second.grants[0].repository = "org/repo0".into();
     input.handles.push(second);
-    control::import(&store, "direct", &input, &provider, &reader, 0, false).unwrap();
+    control::import(&store, "direct", &input, &reader, false).unwrap();
     let before =
         control::bindings_read(&store, plexus_core::github::AFT_PRINCIPAL, connection).unwrap();
     assert_eq!(
@@ -522,7 +548,6 @@ fn bindings_read_requires_a_module_grant_and_reports_rebinding_generation() {
 #[test]
 fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
     let mut input = inventory();
     let mut second = input.handles[0].clone();
@@ -531,7 +556,7 @@ fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
     second.credential_id = "github_app:app-two".into();
     second.grants[0].repository = "org/repo0".into();
     input.handles.push(second);
-    control::import(&store, "direct", &input, &provider, &reader, 0, false).unwrap();
+    control::import(&store, "direct", &input, &reader, false).unwrap();
     store.bind_github_repo("org/aaa", "app-two").unwrap();
     let generation = store.github_repo_binding_generation().unwrap();
     assert_eq!(
@@ -580,15 +605,13 @@ fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
 #[test]
 fn probe_requires_direct_and_records_proof_only_after_complete_readback() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
-    control::import(&store, "direct", &inventory(), &provider, &reader, 0, false).unwrap();
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
     assert_eq!(
         control::probe(
             &store,
             plexus_core::github::AFT_PRINCIPAL,
             "app-one",
-            &provider,
             &reader,
             0
         )
@@ -607,11 +630,9 @@ fn probe_requires_direct_and_records_proof_only_after_complete_readback() {
     store
         .bind_github_repo("org/inaccessible", "app-one")
         .unwrap();
-    assert!(
-        control::probe(&store, "direct", "app-one", &provider, &reader, 0)
-            .unwrap_err()
-            .contains("org/inaccessible")
-    );
+    assert!(control::probe(&store, "direct", "app-one", &reader, 0)
+        .unwrap_err()
+        .contains("org/inaccessible"));
     assert_eq!(
         store
             .github_handle_and_bindings("app-one")
@@ -622,7 +643,7 @@ fn probe_requires_direct_and_records_proof_only_after_complete_readback() {
         None
     );
     store.unbind_github_repo("org/inaccessible").unwrap();
-    control::probe(&store, "direct", "app-one", &provider, &reader, 8).unwrap();
+    control::probe(&store, "direct", "app-one", &reader, 8).unwrap();
     assert_eq!(
         store
             .github_handle_and_bindings("app-one")
@@ -635,34 +656,28 @@ fn probe_requires_direct_and_records_proof_only_after_complete_readback() {
 }
 
 /// The import refuses an ask_first policy on a read, a repository the
-/// installation does not list, and a credential the vault cannot resolve. The
-/// last is refused with the credential provider's own refusal code plus the
-/// inventory's credential id, the same for every credential id: none is
-/// special-cased.
+/// installation does not list, and an installation listing the vault refuses.
 #[test]
-fn inventory_rejects_ask_first_reads_unreachable_repos_and_unresolvable_credentials() {
+fn inventory_rejects_ask_first_reads_unreachable_repos_and_refused_installations() {
     let store = store();
-    let provider = Credentials(AtomicUsize::new(0));
     let reader = Reader(AtomicUsize::new(0));
     let mut input = inventory();
     input.handles[0].grants[0].action = "github.issue.get".into();
     input.handles[0].grants[0].policy = "ask_first".into();
     assert_eq!(
-        control::import(&store, "direct", &input, &provider, &reader, 0, false).unwrap_err(),
+        control::import(&store, "direct", &input, &reader, false).unwrap_err(),
         "inventory_grant_invalid"
     );
     input.handles[0].grants[0].policy = "allow".into();
     input.handles[0].grants[0].repository = "org/not-listed".into();
-    assert!(
-        control::import(&store, "direct", &input, &provider, &reader, 0, false)
-            .unwrap_err()
-            .contains("org/not-listed")
-    );
+    assert!(control::import(&store, "direct", &input, &reader, false)
+        .unwrap_err()
+        .contains("org/not-listed"));
     input.handles[0].credential_id = "github_app:retired".into();
     input.handles[0].app_handle_id = "retired".into();
     assert_eq!(
-        control::import(&store, "direct", &input, &provider, &reader, 0, false).unwrap_err(),
-        "handle_credential_unresolvable{credential_id: github_app:retired}"
+        control::import(&store, "direct", &input, &reader, false).unwrap_err(),
+        "installation_repositories_not_found"
     );
 }
 
@@ -687,24 +702,15 @@ impl plexus_core::credentials::CkcredRoutePeer for CountingVault {
     }
 }
 
-/// The probe and the bind read the installation with the handle row's own
-/// credential generation, so a probe does not fetch an obsolete generation.
+/// The probe and the bind do not disturb the dispatch token cached for the
+/// handle row's current credential generation.
 #[test]
 fn probe_and_bind_keep_the_dispatch_token_of_the_handles_generation() {
     use plexus_core::credentials::CkcredCredentialSource;
     use plexus_core::github::credential::HandleCredentialPreparer;
     let store = store();
     let reader = Reader(AtomicUsize::new(0));
-    control::import(
-        &store,
-        "direct",
-        &inventory(),
-        &Credentials(AtomicUsize::new(0)),
-        &reader,
-        0,
-        false,
-    )
-    .unwrap();
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
     // The handle's credential has been rotated past the imported generation.
     let (mut handle, _) = store
         .github_handle_and_bindings("app-one")
@@ -721,15 +727,13 @@ fn probe_and_bind_keep_the_dispatch_token_of_the_handles_generation() {
     preparer
         .prepare("app-one", 3, "github_app:app-one")
         .unwrap();
-    control::probe(&store, "direct", "app-one", &preparer, &reader, 1).unwrap();
+    control::probe(&store, "direct", "app-one", &reader, 1).unwrap();
     control::bind(
         &store,
         "direct",
         "app-one",
         &["org/repo1".to_owned()],
-        &preparer,
         &reader,
-        2,
         false,
     )
     .unwrap();
@@ -739,7 +743,7 @@ fn probe_and_bind_keep_the_dispatch_token_of_the_handles_generation() {
     assert_eq!(
         vault.0.load(Ordering::SeqCst),
         1,
-        "the probe, the bind and the second dispatch all used the cached token"
+        "the probe and bind used no installation token, and the second dispatch used the cache"
     );
 }
 
@@ -857,9 +861,7 @@ fn import_and_read_upgrade_share_all_bot_read_actions() {
         &store,
         "direct",
         &inventory(),
-        &Credentials(AtomicUsize::new(0)),
         &Reader(AtomicUsize::new(0)),
-        0,
         false,
     )
     .unwrap();

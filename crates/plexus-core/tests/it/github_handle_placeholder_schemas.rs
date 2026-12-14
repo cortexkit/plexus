@@ -10,7 +10,7 @@
 //! them.
 use crate::scope_support::{delegating_scope, LiveScopeReader};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
-use plexus_core::credentials::ResolvedCredential;
+use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
@@ -70,13 +70,8 @@ impl HandleCredentialProvider for Token {
 }
 struct Installation;
 impl InstallationReader for Installation {
-    fn repositories_page(
-        &self,
-        _: &ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
-        Ok(json!({"repositories":[{"full_name":"org/repo"}]}))
+    fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+        Ok(InstallationRepositories::selected(["org/repo"]))
     }
 }
 
@@ -156,17 +151,8 @@ impl Fixture {
                     .collect(),
             }],
         };
-        control::import(
-            &store,
-            PRINCIPAL,
-            &inventory,
-            &Token,
-            &Installation,
-            0,
-            false,
-        )
-        .unwrap();
-        control::probe(&store, PRINCIPAL, HANDLE, &Token, &Installation, 1).unwrap();
+        control::import(&store, PRINCIPAL, &inventory, &Installation, false).unwrap();
+        control::probe(&store, PRINCIPAL, HANDLE, &Installation, 1).unwrap();
         let placeholder_hash = plexus_core::jcs::jcs_sha256(&json!({
             "type": "object",
             "additionalProperties": true

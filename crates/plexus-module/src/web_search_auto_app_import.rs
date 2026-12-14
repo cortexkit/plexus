@@ -195,13 +195,11 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
     if !held() {
         return Outcome::NotHome;
     }
-    let reader = crate::github_control_reader(state);
-    let provider = state.runtime.github_handle_credentials.as_deref();
+    let Some(reader) = crate::github_control_reader(state) else {
+        return retry("installation_repositories_unavailable");
+    };
     if reprobe {
-        let Some(provider) = provider else {
-            return retry("handle_disabled");
-        };
-        return match app.reprobe(state.store(), provider, reader.as_ref(), clock(), &held) {
+        return match app.reprobe(state.store(), reader.as_ref(), clock(), &held) {
             Ok(true) if held() => {
                 let connection_id = control::handle_connection_id(app.slug);
                 if !state.runtime.rest_transport.has_connection(&connection_id) {
@@ -215,7 +213,7 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
             Err(_) => retry("import_store_failed"),
         };
     }
-    match app.import(state.store(), provider, reader.as_ref(), clock(), &held) {
+    match app.import(state.store(), reader.as_ref(), clock(), &held) {
         Ok(AttestedImport::Imported { proven }) => {
             if !held() {
                 return Outcome::NotHome;

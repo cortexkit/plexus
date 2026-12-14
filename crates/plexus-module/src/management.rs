@@ -306,24 +306,18 @@ pub(super) async fn handle_management_request(
             let inventory = serde_json::from_value::<plexus_core::github::control::Inventory>(
                 params.get("inventory").cloned().unwrap_or(Value::Null),
             );
-            match (inventory, state.runtime.github_handle_credentials.as_ref()) {
-                (Ok(inventory), Some(provider)) => {
-                    // The reader owns a blocking HTTP client whose runtime may
-                    // only be built and dropped off the async worker, so it
-                    // lives inside the section.
+            match (inventory, github_control_reader(state)) {
+                (Ok(inventory), Some(reader)) => {
                     let dry_run = params
                         .get("dry_run")
                         .and_then(Value::as_bool)
                         .unwrap_or(true);
                     match blocking_section(|| {
-                        let reader = github_control_reader(state);
                         plexus_core::github::control::import(
                             state.store(),
                             &principal_key,
                             &inventory,
-                            provider.as_ref(),
                             reader.as_ref(),
-                            plexus_core::storage::now_ms(),
                             dry_run,
                         )
                     }) {
@@ -353,24 +347,20 @@ pub(super) async fn handle_management_request(
                     eprintln!(warn wire: "GitHub inventory could not be decoded: {error}");
                     json!({"error":{"code":"inventory_invalid"}})
                 }
-                (_, None) => json!({"error":{"code":"handle_credential_unresolvable"}}),
+                (_, None) => json!({"error":{"code":"installation_repositories_unavailable"}}),
             }
         }
         manifest::GITHUB_PROBE_OP => {
             match (
                 params.get("app_handle_id").and_then(Value::as_str),
-                state.runtime.github_handle_credentials.as_ref(),
+                github_control_reader(state),
             ) {
-                (Some(id), Some(provider)) => {
-                    // The reader must be built and dropped inside
-                    // `blocking_section`, as in the import arm above.
+                (Some(id), Some(reader)) => {
                     match blocking_section(|| {
-                        let reader = github_control_reader(state);
                         plexus_core::github::control::probe(
                             state.store(),
                             &principal_key,
                             id,
-                            provider.as_ref(),
                             reader.as_ref(),
                             plexus_core::storage::now_ms(),
                         )
@@ -378,6 +368,9 @@ pub(super) async fn handle_management_request(
                         Ok(proof) => json!({"result":proof}),
                         Err(code) => json!({"error":{"code":code}}),
                     }
+                }
+                (Some(_), None) => {
+                    json!({"error":{"code":"installation_repositories_unavailable"}})
                 }
                 _ => json!({"error":{"code":"invalid_request"}}),
             }
@@ -566,17 +559,15 @@ fn github_handle_unbind(
 
 pub(super) fn github_control_reader(
     state: &ModuleState,
-) -> Arc<dyn plexus_core::github::control::InstallationReader + Send + Sync> {
-    state
-        .runtime
-        .github_control_reader
-        .clone()
-        .unwrap_or_else(|| {
-            Arc::new(
-                plexus_core::github::control::GithubApiReader::default()
-                    .with_vendor_leg_gate(state.runtime.connector_home.vendor_gate()),
-            )
+) -> Option<Arc<dyn plexus_core::github::control::InstallationReader + Send + Sync>> {
+    state.runtime.github_control_reader.clone().or_else(|| {
+        state.runtime.vault_peer.clone().map(|peer| {
+            Arc::new(plexus_core::github::control::VaultInstallationReader::new(
+                peer,
+            ))
+                as Arc<dyn plexus_core::github::control::InstallationReader + Send + Sync>
         })
+    })
 }
 
 /// Register each newly imported handle connection's REST transport from its
@@ -604,7 +595,7 @@ pub(crate) fn register_handle_connection_transports(
 }
 
 /// Decode `github.handle.bind` parameters and run the bind against the
-/// handle's installation, read with its vault token as the probe reads it.
+/// handle's vault-listed installation.
 /// `dry_run` defaults to true, as for the import and the grant.
 fn github_handle_bind(state: &ModuleState, principal_key: &str, params: &Value) -> Value {
     let Some(app_handle_id) = params.get("app_handle_id").and_then(Value::as_str) else {
@@ -624,25 +615,20 @@ fn github_handle_bind(state: &ModuleState, principal_key: &str, params: &Value) 
         return json!({"error":{"code":"invalid_request",
             "message":"repositories must be an array of owner/name strings"}});
     };
-    let Some(provider) = state.runtime.github_handle_credentials.as_ref() else {
-        return json!({"error":{"code":"handle_credential_unresolvable"}});
+    let Some(reader) = github_control_reader(state) else {
+        return json!({"error":{"code":"installation_repositories_unavailable"}});
     };
     let dry_run = params
         .get("dry_run")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    // The reader owns a blocking HTTP client whose runtime may only be built
-    // and dropped off the async worker, so it lives inside the section.
     match blocking_section(|| {
-        let reader = github_control_reader(state);
         plexus_core::github::control::bind(
             state.store(),
             principal_key,
             app_handle_id,
             &repositories,
-            provider.as_ref(),
             reader.as_ref(),
-            plexus_core::storage::now_ms(),
             dry_run,
         )
     }) {

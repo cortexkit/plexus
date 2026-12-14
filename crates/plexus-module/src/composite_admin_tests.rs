@@ -826,23 +826,24 @@ async fn a_rerun_of_widen_and_grant_reuses_the_ceiling_and_the_grant() {
 // ---------------------------------------------------------------------------
 // onboard_github_bot
 
-/// The handle's installation as GitHub would list it, counting every page
-/// read so a test can prove when GitHub is contacted.
+/// The handle's installation as the vault lists it, counting every snapshot
+/// read so a test can prove when the vault is contacted.
 struct CountingInstallation {
     reads: Arc<AtomicUsize>,
     repositories: &'static [&'static str],
 }
 
 impl plexus_core::github::control::InstallationReader for CountingInstallation {
-    fn repositories_page(
+    fn repositories(
         &self,
-        _: &plexus_core::credentials::ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
+        _: &str,
+    ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        Ok(json!({"total_count": self.repositories.len(),
-            "repositories": self.repositories.iter().map(|name| json!({"full_name": name})).collect::<Vec<_>>()}))
+        Ok(
+            plexus_core::credentials::InstallationRepositories::selected(
+                self.repositories.iter().copied(),
+            ),
+        )
     }
 }
 
@@ -1237,7 +1238,7 @@ async fn an_onboarded_handle_serves_its_first_write_without_a_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_declined_onboarding_writes_nothing_and_reads_github_only_while_planning() {
+async fn a_declined_onboarding_writes_nothing_and_reads_vault_only_while_planning() {
     let fixture = github_fixture("onboard-declined");
     let before = snapshot(&fixture.path, true);
     let mut unattested = onboard_params(true);

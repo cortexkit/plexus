@@ -1749,8 +1749,8 @@ pub struct GithubHandleGrant {
 }
 
 /// One operator request to bind more repositories to an existing handle.
-/// `installation` is every repository the handle's own installation token can
-/// read, listed by the control surface before the transaction opens.
+/// `installation` is every repository the vault lists for the handle's
+/// installation, read by the control surface before the transaction opens.
 #[derive(Debug, Clone)]
 pub struct GithubHandleBind {
     pub app_handle_id: String,

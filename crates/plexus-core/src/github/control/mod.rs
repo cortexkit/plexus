@@ -1,14 +1,13 @@
 //! Operator-controlled GitHub handle import and read-only installation proof.
 //! The inventory is an operator-supplied snapshot of existing agent authority;
-//! repository reachability is instead established with each App's own vault token.
+//! repository reachability is established by the vault's token-free installation snapshot.
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::github::credential::HandleCredentialProvider;
+use crate::credentials::{CkcredRoutePeer, InstallationRepositories, InstallationRepository};
 use crate::github::facade::effects;
-use crate::github::pagination::{self, ListRead, WalkError};
 use crate::storage::github_store::{
     GithubHandle, GithubImportRow, GithubImportedGrant, GithubImportedPolicy,
 };
@@ -112,152 +111,52 @@ pub struct AgentPermission {
     pub policy: String,
 }
 
-/// The credential generation an imported handle row starts at. The import's
-/// installation read uses the same generation, so the token it caches is the
-/// one dispatch asks for once the row exists.
+/// The credential generation an imported handle row starts at. Repository
+/// listings do not read or cache a token, so they do not depend on this value.
 const IMPORTED_CREDENTIAL_GENERATION: i64 = 0;
 
-/// No token is retained: the vault-supplied installation token is handed only
-/// to the read-only repository lister and cannot be supplied by the caller.
+/// A token-free snapshot of every repository the handle's installation can read.
 pub trait InstallationReader {
-    fn repositories_page(
-        &self,
-        token: &crate::credentials::ResolvedCredential,
-        page: usize,
-        per_page: usize,
-    ) -> Result<Value, String>;
+    fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String>;
 }
 
-pub struct GithubApiReader {
-    client: reqwest::blocking::Client,
-    leg_gate: crate::transport::VendorLegGate,
+/// Reads the installation through the vault, which performs any GitHub
+/// pagination without returning an installation token to Plexus.
+pub struct VaultInstallationReader {
+    peer: std::sync::Arc<dyn CkcredRoutePeer>,
 }
 
-const INSTALLATION_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
-
-impl Default for GithubApiReader {
-    fn default() -> Self {
-        Self {
-            client: crate::http_support::client_builder()
-                .timeout(INSTALLATION_READ_BOUND)
-                // Drop idle keep-alive connections well before a server's own
-                // keep-alive timeout could close them; see
-                // `http_support::POOLED_CONNECTION_IDLE_LIMIT`, which the MCP
-                // and REST transports use too.
-                .pool_idle_timeout(crate::http_support::POOLED_CONNECTION_IDLE_LIMIT)
-                .build()
-                .expect("static GitHub client settings"),
-            leg_gate: Default::default(),
-        }
+impl VaultInstallationReader {
+    pub fn new(peer: std::sync::Arc<dyn CkcredRoutePeer>) -> Self {
+        Self { peer }
     }
 }
 
-impl GithubApiReader {
-    pub fn with_vendor_leg_gate(mut self, gate: crate::transport::VendorLegGate) -> Self {
-        self.leg_gate = gate;
-        self
+impl InstallationReader for VaultInstallationReader {
+    fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String> {
+        self.peer
+            .installation_repositories(credential_id)
+            .map_err(|failure| failure.error.code().into())
     }
 }
 
-impl InstallationReader for GithubApiReader {
-    fn repositories_page(
-        &self,
-        token: &crate::credentials::ResolvedCredential,
-        page: usize,
-        per_page: usize,
-    ) -> Result<Value, String> {
-        // GitHub REST: https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation
-        // GET /installation/repositories accepts an installation access token and page/per_page.
-        let bearer = std::str::from_utf8(token.payload()).map_err(|_| "credential_invalid")?;
-        let request = self
-            .client
-            .get("https://api.github.com/installation/repositories")
-            .query(&[("page", page), ("per_page", per_page)])
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "plexus-github-control")
-            .bearer_auth(bearer);
-        let leg = self
-            .leg_gate
-            .enter()
-            .map_err(|_| "connector_home_not_held")?;
-        let response = request
-            .timeout(leg.timeout(INSTALLATION_READ_BOUND))
-            .send()
-            .map_err(|_| "installation_read_failed")?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "installation_read_failed{{status: {}}}",
-                response.status().as_u16()
-            ));
-        }
-        response
-            .json()
-            .map_err(|_| "installation_response_invalid".into())
-    }
-}
-
-/// Every repository the handle's installation token can read. `generation`
-/// must be the handle row's own credential generation: the credential provider
-/// caches tokens per handle generation. An import of an existing handle uses
-/// its live generation rather than the initial generation of new imports.
+/// Every repository the vault lists for the handle's installation. The vault
+/// returns a complete snapshot, so no broad installation token enters Plexus.
 fn resolve_repositories(
-    provider: &dyn HandleCredentialProvider,
     reader: &dyn InstallationReader,
     handle: &InventoryHandle,
-    generation: i64,
-    now: i64,
     held: impl Fn() -> bool,
 ) -> Result<Vec<String>, String> {
     if !held() {
         return Err("connector_home_not_held".into());
     }
-    let credential = provider
-        .prepare(&handle.app_handle_id, generation, &handle.credential_id)
-        .map_err(|code| {
-            if let Some(fields) = code.strip_suffix('}') {
-                // The code already carries brace detail (its failure class);
-                // add the credential id as one more field in the same braces.
-                format!("{fields}, credential_id: {}}}", handle.credential_id)
-            } else {
-                format!("{code}{{credential_id: {}}}", handle.credential_id)
-            }
-        })?;
-    let started = std::time::Instant::now();
-    let mut lease_refused = false;
-    let completed = pagination::walk(
-        ListRead::InstallationRepositories,
-        now,
-        || now.saturating_add(started.elapsed().as_millis().min(i64::MAX as u128) as i64),
-        |page| {
-            if !held() {
-                return Err(WalkError::ReadFailed);
-            }
-            reader
-                .repositories_page(&credential, page.page, page.per_page)
-                .map_err(|code| {
-                    lease_refused = code == "connector_home_not_held";
-                    WalkError::ReadFailed
-                })
-        },
-    )
-    .map_err(|error| {
-        if lease_refused {
-            "connector_home_not_held".into()
-        } else {
-            format!("installation_repositories_{error:?}")
-        }
-    })?;
+    let listing = reader.repositories(&handle.credential_id)?;
     let mut repositories = BTreeSet::new();
-    for item in completed.items() {
-        let name = item
-            .get("full_name")
-            .and_then(Value::as_str)
-            .ok_or("installation_response_invalid")?;
-        if crate::github::resolver::split_repository(name).is_err() {
+    for InstallationRepository { full_name, .. } in listing.repositories {
+        if crate::github::resolver::split_repository(&full_name).is_err() {
             return Err("installation_response_invalid".into());
         }
-        if !repositories.insert(crate::github::canonical_repository(name)) {
+        if !repositories.insert(crate::github::canonical_repository(&full_name)) {
             return Err("installation_response_invalid".into());
         }
     }
@@ -443,46 +342,23 @@ pub fn import(
     store: &PlexusStore,
     principal: &str,
     inventory: &Inventory,
-    provider: &dyn HandleCredentialProvider,
     reader: &dyn InstallationReader,
-    now: i64,
     dry_run: bool,
 ) -> Result<Value, String> {
-    import_with(store, principal, inventory, dry_run, |item, generation| {
-        resolve_repositories(provider, reader, item, generation, now, || true)
+    import_with(store, principal, inventory, dry_run, |item| {
+        resolve_repositories(reader, item, || true)
     })
 }
 
-/// The repositories one handle's installation lists, read with the handle's
-/// own token exactly as [`import`] reads them before importing it: at the
-/// stored handle's credential generation, or the initial one for a handle not
-/// imported yet. [`import_listed`], [`probe_listed`] and [`bind_listed`] take
-/// this listing, so one read can serve an import, a probe and a bind.
+/// The repositories one handle's installation lists through the vault, exactly
+/// as [`import`] reads them before importing it. [`import_listed`],
+/// [`probe_listed`] and [`bind_listed`] take this listing, so one read can serve
+/// an import, a probe and a bind.
 pub fn installation_repositories(
-    store: &PlexusStore,
     handle: &InventoryHandle,
-    provider: &dyn HandleCredentialProvider,
     reader: &dyn InstallationReader,
-    now: i64,
 ) -> Result<Vec<String>, String> {
-    resolve_repositories(
-        provider,
-        reader,
-        handle,
-        handle_generation(store, handle)?,
-        now,
-        || true,
-    )
-}
-
-/// The credential generation an installation read for `handle` uses.
-fn handle_generation(store: &PlexusStore, handle: &InventoryHandle) -> Result<i64, String> {
-    Ok(store
-        .github_handle_and_bindings(&handle.app_handle_id)
-        .map_err(|_| "store_failure")?
-        .map_or(IMPORTED_CREDENTIAL_GENERATION, |(handle, _)| {
-            handle.credential_generation
-        }))
+    resolve_repositories(reader, handle, || true)
 }
 
 /// [`import`] with each handle's installation listing already read (see
@@ -495,7 +371,7 @@ pub fn import_listed(
     listings: &BTreeMap<String, Vec<String>>,
     dry_run: bool,
 ) -> Result<Value, String> {
-    import_with(store, principal, inventory, dry_run, |item, _| {
+    import_with(store, principal, inventory, dry_run, |item| {
         listings
             .get(&item.app_handle_id)
             .cloned()
@@ -504,13 +380,13 @@ pub fn import_listed(
 }
 
 /// The import itself, with `list` supplying each handle's installation
-/// repositories given the handle and its credential generation.
+/// repositories.
 fn import_with(
     store: &PlexusStore,
     principal: &str,
     inventory: &Inventory,
     dry_run: bool,
-    mut list: impl FnMut(&InventoryHandle, i64) -> Result<Vec<String>, String>,
+    mut list: impl FnMut(&InventoryHandle) -> Result<Vec<String>, String>,
 ) -> Result<Value, String> {
     if principal != "direct" {
         return Err("operator_authority_required".into());
@@ -529,8 +405,7 @@ fn import_with(
     let mut module_grants = Vec::new();
     let mut policy_plan = BTreeMap::new();
     for item in &inventory.handles {
-        let generation = handle_generation(store, item)?;
-        let repositories = list(item, generation)?;
+        let repositories = list(item)?;
         let reachable: BTreeSet<_> = repositories.iter().map(String::as_str).collect();
         for permission in &item.grants {
             if !reachable.contains(permission.repository.as_str()) {
@@ -819,8 +694,8 @@ pub fn bindings_read_for_agent(
 }
 
 /// A stored handle in the shape [`resolve_repositories`] reads, so the probe
-/// and the bind list the installation exactly as the import does: with the
-/// handle's own credential.
+/// and the bind list the installation exactly as the import does: through the
+/// vault record named by the handle.
 fn installation_item(handle: GithubHandle) -> InventoryHandle {
     InventoryHandle {
         app_handle_id: handle.app_handle_id,
@@ -836,23 +711,20 @@ fn installation_item(handle: GithubHandle) -> InventoryHandle {
 /// Bind more repositories to one imported handle.
 ///
 /// Each repository must be `owner/name`, share the handle's owner, not be
-/// bound to a different handle, and be listed by the handle's own installation
-/// (read with its token, as the import and the probe read it). The installation
+/// bound to a different handle, and be listed by the vault for the handle's
+/// installation, as the import and the probe list it. The installation
 /// is listed before the store transaction opens; every repository is then
 /// checked and bound inside that one transaction, so a refusal on any of them
 /// leaves none bound. Agent grants carry no repository, so the new binding is
 /// what extends the handle's writes to the repository.
 ///
 /// `dry_run` returns the plan and writes nothing.
-#[allow(clippy::too_many_arguments)]
 pub fn bind(
     store: &PlexusStore,
     principal: &str,
     app_handle_id: &str,
     repositories: &[String],
-    provider: &dyn HandleCredentialProvider,
     reader: &dyn InstallationReader,
-    now: i64,
     dry_run: bool,
 ) -> Result<Value, String> {
     bind_with(
@@ -861,17 +733,7 @@ pub fn bind(
         app_handle_id,
         repositories,
         dry_run,
-        |handle| {
-            let generation = handle.credential_generation;
-            resolve_repositories(
-                provider,
-                reader,
-                &installation_item(handle),
-                generation,
-                now,
-                || true,
-            )
-        },
+        |handle| resolve_repositories(reader, &installation_item(handle), || true),
     )
 }
 
@@ -924,7 +786,7 @@ fn bind_with(
             listed.push(repository);
         }
     }
-    // Refuse an unknown or disabled handle before spending a vendor read on
+    // Refuse an unknown or disabled handle before spending a vault read on
     // it; the store checks both again inside its transaction.
     let (handle, _) = store
         .github_handle_and_bindings(app_handle_id)
@@ -1051,20 +913,11 @@ pub fn probe(
     store: &PlexusStore,
     principal: &str,
     app_handle_id: &str,
-    provider: &dyn HandleCredentialProvider,
     reader: &dyn InstallationReader,
     now: i64,
 ) -> Result<Value, String> {
     probe_with(store, principal, app_handle_id, now, |handle| {
-        let generation = handle.credential_generation;
-        resolve_repositories(
-            provider,
-            reader,
-            &installation_item(handle),
-            generation,
-            now,
-            || true,
-        )
+        resolve_repositories(reader, &installation_item(handle), || true)
     })
 }
 

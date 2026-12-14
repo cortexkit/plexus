@@ -9,13 +9,11 @@ const HANDLE: &str = "app-confirm";
 
 struct Installation;
 impl plexus_core::github::control::InstallationReader for Installation {
-    fn repositories_page(
+    fn repositories(
         &self,
-        _: &plexus_core::credentials::ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
-        Ok(json!({"repositories":[{"full_name":"org/one"},{"full_name":"org/two"}]}))
+        _: &str,
+    ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
+        Ok(plexus_core::credentials::InstallationRepositories::selected(["org/one", "org/two"]))
     }
 }
 
@@ -164,9 +162,7 @@ impl Case {
                         &store,
                         "direct",
                         &serde_json::from_value(inventory()).unwrap(),
-                        &AnyHandleToken,
                         &Installation,
-                        plexus_core::now_ms(),
                         false,
                     )
                     .unwrap();

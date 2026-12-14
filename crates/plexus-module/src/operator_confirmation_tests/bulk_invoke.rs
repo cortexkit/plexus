@@ -12,14 +12,14 @@ const WRITES: &[&str] = &[
 
 struct BulkInstallation;
 impl plexus_core::github::control::InstallationReader for BulkInstallation {
-    fn repositories_page(
+    fn repositories(
         &self,
-        _: &plexus_core::credentials::ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
+        _: &str,
+    ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
         Ok(
-            json!({"repositories":(0..26).map(|i| json!({"full_name":format!("org/repo-{i}")})).collect::<Vec<_>>()}),
+            plexus_core::credentials::InstallationRepositories::selected(
+                (0..26).map(|i| format!("org/repo-{i}")),
+            ),
         )
     }
 }
@@ -38,9 +38,7 @@ fn case() -> Case {
         case.state.store(),
         "direct",
         &inventory,
-        &AnyHandleToken,
         &BulkInstallation,
-        plexus_core::now_ms(),
         false,
     )
     .unwrap();
