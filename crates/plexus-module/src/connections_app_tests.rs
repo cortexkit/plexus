@@ -1,4 +1,6 @@
 use super::*;
+use crate::catalog_consumer::activation::vault::Reconcile;
+use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
 use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
 use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
@@ -458,6 +460,167 @@ fn seed_server_listed(store: &PlexusStore) {
         )
         .unwrap();
 }
+/// The two server-listed MCP addresses Agents and Projects' install review
+/// records (`needs: [{provider: "mcp", resource}]`, copied byte for byte into
+/// `catalog-install-target-v1/connect-ref-resource.json`). The vault match is
+/// byte for byte: a trailing slash would be a different address and not bind.
+const TEAM_A: &str = "https://Mcp.example.com/team-a";
+const TEAM_B: &str = "https://Mcp.example.com/team-b";
+/// An address no installed plugin serves; a vault record for it alone must
+/// leave both overview rows at `auth_required`.
+const TEAM_C: &str = "https://Mcp.example.com/team-c";
+
+/// The vault stand-in answering `credential.list_scoped`, with rows shaped
+/// like the `list-scoped-mcp-v1` vault-wire sample
+/// (`plexus-core/tests/fixtures/vault-wire/list-scoped-mcp-v1.json`).
+struct TwoAddressVault(Value);
+
+impl CkcredRoutePeer for TwoAddressVault {
+    fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
+        assert_eq!(method, "credential.list_scoped");
+        assert_eq!(params, json!({}));
+        Ok(self.0.clone())
+    }
+}
+
+fn mcp_vault_row(id: &str, resource: &str) -> Value {
+    json!({
+        "account_id": "roster-account",
+        "auth_method": "oauth",
+        "categories": ["connector", "mcp-native"],
+        "email": "roster@example.invalid",
+        "hosts": ["Mcp.example.com"],
+        "id": id,
+        "incarnation": "00000000000000000000000000000001",
+        "operations": ["read", "list"],
+        "org_name": "Roster Org",
+        "plan_tier_observed_at_ms": null,
+        "provider": "mcp",
+        "provider_ids": [],
+        "record_version": 2,
+        "refresh_adapter": "mcp",
+        "resource": resource,
+        "serves": [],
+        "state": "active",
+        "type": "oauth"
+    })
+}
+
+fn seed_two_mcp_server_listed(store: &PlexusStore) {
+    let manifest = |key: &str, name: &str, url: &str| {
+        plexus_core::ingest_value(json!({
+            "schema_version":1, "key":key, "name":name, "description":"Two-address overview fixture",
+            "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+            "transport":{"kind":"mcp_remote", "url":url},
+            "auth":{"mode":"oauth","oauth":{"profile_id":"mcp"}},
+            "credential_bindings":[{"ref_role":"access_token","placement":"header","key":"Authorization","prefix":"Bearer ","required":true}], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+            "tools":"from_server", "actions_baseline":[], "defaults":{"ask_first_risk":["write"]},
+            "availability":"ga",
+        }))
+        .unwrap()
+    };
+    store
+        .apply_catalog_plugins(
+            "v1",
+            &[
+                plexus_core::storage::catalog_plugins::ReviewedPlugin {
+                    package: "@cortexkit/plugin-mcp-team-a".into(),
+                    version: "v1".into(),
+                    manifest_sha256: "team-a-manifest".into(),
+                    archive_sha256: "team-a-archive".into(),
+                    key_provider: None,
+                    manifest: manifest("ck__mcp_team_a", "Team A", TEAM_A),
+                },
+                plexus_core::storage::catalog_plugins::ReviewedPlugin {
+                    package: "@cortexkit/plugin-mcp-team-b".into(),
+                    version: "v1".into(),
+                    manifest_sha256: "team-b-manifest".into(),
+                    archive_sha256: "team-b-archive".into(),
+                    key_provider: None,
+                    manifest: manifest("ck__mcp_team_b", "Team B", TEAM_B),
+                },
+            ],
+            &Default::default(),
+        )
+        .unwrap();
+}
+
+/// Install the two server-listed plugins, bind through the real vault
+/// reconcile path with `rows`, and read back the real `connections.overview`.
+async fn overview_with_mcp_rows(rows: Vec<Value>) -> Value {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    seed_two_mcp_server_listed(&store);
+    let vault = TwoAddressVault(json!({"result":{"credentials":rows,"grant_tuples":[
+        {"operation":"list","selector_kind":"category","selector":"connector"},
+        {"operation":"read","selector_kind":"category","selector":"connector"}
+    ]}}));
+    Reconcile::default()
+        .reconcile(&rig.state, Some(&vault))
+        .unwrap();
+    rig.bind(Some("alfonso-desktop")).await;
+    let frame = rig.call(OVERVIEW, json!({})).await;
+    assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
+    body(&frame)
+}
+
+fn two_address_row<'a>(overview: &'a Value, connection_id: &str) -> &'a Value {
+    overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["connection_id"] == connection_id)
+        .unwrap_or_else(|| panic!("missing {connection_id} in {overview}"))
+}
+
+/// The recorded shape: team-a is connected through its exact-address record,
+/// team-b has no record and waits for sign-in.
+fn assert_two_addresses(overview: &Value) {
+    assert_eq!(
+        overview["connections"].as_array().unwrap().len(),
+        2,
+        "{overview}"
+    );
+    let team_a = two_address_row(overview, "plugin-ck__mcp_team_a");
+    assert_eq!(team_a["plugin"], "@cortexkit/plugin-mcp-team-a");
+    assert_eq!(team_a["url"], TEAM_A);
+    assert_eq!(team_a["state"], "active");
+    assert_eq!(team_a["credential"], "oauth:mcp:team-a");
+    assert_eq!(team_a["account"], "team-a");
+    let team_b = two_address_row(overview, "plugin-ck__mcp_team_b");
+    assert_eq!(team_b["plugin"], "@cortexkit/plugin-mcp-team-b");
+    assert_eq!(team_b["url"], TEAM_B);
+    assert_eq!(team_b["state"], "auth_required");
+    assert!(team_b["credential"].is_null());
+    assert!(team_b.get("account").is_none());
+}
+
+async fn capture_two_addresses() -> Value {
+    let overview = overview_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:team-a", TEAM_A)]).await;
+    assert_two_addresses(&overview);
+    overview
+}
+
+#[tokio::test]
+async fn overview_two_addresses_binds_only_the_matching_record() {
+    assert_two_addresses(&capture_two_addresses().await);
+}
+
+#[tokio::test]
+async fn overview_two_addresses_without_match_stays_auth_required() {
+    let overview = overview_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:team-c", TEAM_C)]).await;
+    assert_eq!(
+        overview["connections"].as_array().unwrap().len(),
+        2,
+        "{overview}"
+    );
+    for connection_id in ["plugin-ck__mcp_team_a", "plugin-ck__mcp_team_b"] {
+        let row = two_address_row(&overview, connection_id);
+        assert_eq!(row["state"], "auth_required", "{row}");
+        assert!(row["credential"].is_null(), "{row}");
+        assert!(row.get("account").is_none(), "{row}");
+    }
+}
 
 async fn capture_overview_and_watch() -> (Value, Value) {
     let mut rig = Rig::new();
@@ -719,6 +882,7 @@ async fn connections_app_samples() {
             "phone-overview.json",
             json!({"bind":bind,"request":{"method":OVERVIEW,"params":params},"reply":sample_frame(&reply)}),
         ),
+        ("overview-two-addresses.json", capture_two_addresses().await),
         ("watch.json", watch),
         ("monthly-limit.json", capture_limits().await),
         ("admission.json", capture_admission().await),

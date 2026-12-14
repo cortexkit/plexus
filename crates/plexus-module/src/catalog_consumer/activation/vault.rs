@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 const CATEGORY: &str = "connector";
 const INVALID_LIST: &str = "scoped vault credential listing is incomplete; no bindings changed";
 
+// Crate-visible so the connections-app overview samples bind through this
+// same vault path instead of a second hand-rolled binding.
 #[derive(Default)]
-pub(super) struct Reconcile {
+pub(crate) struct Reconcile {
     last_error: Option<&'static str>,
     ambiguous: BTreeSet<String>,
 }
@@ -28,7 +30,7 @@ impl Reconcile {
         }
     }
 
-    pub(super) fn reconcile(
+    pub(crate) fn reconcile(
         &mut self,
         state: &ModuleState,
         peer: Option<&dyn CkcredRoutePeer>,
