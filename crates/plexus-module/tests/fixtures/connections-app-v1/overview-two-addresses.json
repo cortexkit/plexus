@@ -1,0 +1,28 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "account": "team-a",
+      "app_key": "ck__mcp_team_a",
+      "connection_id": "plugin-ck__mcp_team_a",
+      "credential": "oauth:mcp:team-a",
+      "name": "Team A",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-mcp-team-a",
+      "state": "active",
+      "url": "https://Mcp.example.com/team-a"
+    },
+    {
+      "app_key": "ck__mcp_team_b",
+      "connection_id": "plugin-ck__mcp_team_b",
+      "credential": null,
+      "name": "Team B",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-mcp-team-b",
+      "state": "auth_required",
+      "url": "https://Mcp.example.com/team-b"
+    }
+  ],
+  "digest": "sha256:cf183fed06653d1dd8e7507467acdc2ace1da35137ad846f8d8686543031331f",
+  "search": []
+}
