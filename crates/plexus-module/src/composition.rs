@@ -121,6 +121,7 @@ pub struct ModuleRuntime {
     /// daemon connection is known, after composition.
     pub(crate) search_declarations: Option<Arc<crate::search_declarations::SearchDeclarations>>,
     pub(crate) display_peer: Option<Arc<dyn crate::tool_display::DisplayPeer>>,
+    pub(crate) display_discovery: Arc<crate::tool_display::DisplayDiscovery>,
     pub(crate) usage_peer: Option<Arc<plexus_core::SubcPrefrontalRoutePeer>>,
 }
 
@@ -228,6 +229,7 @@ impl ModuleRuntime {
             display_peer: usage_peer
                 .as_ref()
                 .map(|peer| Arc::clone(peer) as Arc<dyn crate::tool_display::DisplayPeer>),
+            display_discovery: Default::default(),
             usage_peer,
             route_facts,
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
@@ -293,6 +295,7 @@ impl ModuleRuntime {
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
             display_peer: None,
+            display_discovery: Default::default(),
             usage_peer: None,
         }
     }
@@ -356,6 +359,7 @@ impl ModuleRuntime {
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
             display_peer: None,
+            display_discovery: Default::default(),
             usage_peer: None,
         }
     }

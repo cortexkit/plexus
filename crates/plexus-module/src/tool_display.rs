@@ -6,8 +6,8 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, OnceLock},
-    time::Duration,
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use cortexkit_role_tool_display::{
@@ -34,6 +34,92 @@ use crate::{
 };
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+const DISCOVERY_TTL: Duration = Duration::from_secs(60);
+type DiscoveryResult = Result<Option<String>, ModuleCallError>;
+
+#[derive(Clone)]
+struct DiscoveryEntry {
+    outcome: DiscoveryResult,
+    completed: Instant,
+    cacheable: bool,
+}
+
+#[derive(Default)]
+struct DiscoveryState {
+    entry: Option<DiscoveryEntry>,
+    reading: bool,
+    generation: u64,
+}
+
+/// Shared display-server discovery for all search writers in one module runtime.
+/// The mutex protects only this state; catalog I/O and condvar sleep happen
+/// without it, so concurrent writers share one read without serializing writes.
+#[derive(Default)]
+pub(crate) struct DisplayDiscovery {
+    state: Mutex<DiscoveryState>,
+    completed: Condvar,
+}
+
+impl DisplayDiscovery {
+    fn lock(&self) -> std::sync::MutexGuard<'_, DiscoveryState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn module(&self, peer: &dyn DisplayPeer) -> DiscoveryResult {
+        let mut state = self.lock();
+        loop {
+            if state.reading {
+                let waiting_for = state.generation;
+                while state.reading {
+                    state = self
+                        .completed
+                        .wait(state)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
+                if state.generation != waiting_for {
+                    return state
+                        .entry
+                        .as_ref()
+                        .expect("a completed read records its outcome")
+                        .outcome
+                        .clone();
+                }
+                continue;
+            }
+            if let Some(entry) = state
+                .entry
+                .as_ref()
+                .filter(|entry| entry.cacheable && entry.completed.elapsed() < DISCOVERY_TTL)
+            {
+                return entry.outcome.clone();
+            }
+            state.reading = true;
+            break;
+        }
+        drop(state);
+
+        let outcome = peer
+            .catalog_modules(WRITE_TIMEOUT)
+            .map(|modules| display_module(&modules));
+        let mut state = self.lock();
+        state.reading = false;
+        state.generation = state.generation.wrapping_add(1);
+        state.entry = Some(DiscoveryEntry {
+            cacheable: outcome.is_ok(),
+            outcome: outcome.clone(),
+            completed: Instant::now(),
+        });
+        drop(state);
+        self.completed.notify_all();
+        outcome
+    }
+
+    fn invalidate(&self) {
+        self.lock().entry = None;
+    }
+}
 #[cfg(test)]
 pub(crate) const WEB_SEARCH_PIN: &str =
     "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2";
@@ -294,8 +380,12 @@ pub(crate) fn spawn_record(
     let Some(write) = write_for_call(object, &principal, tool, produced, served, duration) else {
         return;
     };
+    let discovery = Arc::clone(&state.runtime.display_discovery);
     tokio::spawn(async move {
-        let result = tokio::task::spawn_blocking(move || write_record(peer.as_ref(), write)).await;
+        let result = tokio::task::spawn_blocking(move || {
+            write_record(peer.as_ref(), discovery.as_ref(), write)
+        })
+        .await;
         if let Err(error) = result {
             plexus_core::diag!(debug wire: "search display writer task failed: {error}");
         }
@@ -321,15 +411,15 @@ fn display_module(modules: &Value) -> Option<String> {
     Some(first)
 }
 
-fn write_record(peer: &dyn DisplayPeer, write: DisplayWrite) {
-    let modules = match peer.catalog_modules(WRITE_TIMEOUT) {
-        Ok(modules) => modules,
+fn write_record(peer: &dyn DisplayPeer, discovery: &DisplayDiscovery, write: DisplayWrite) {
+    let module = match discovery.module(peer) {
+        Ok(module) => module,
         Err(_) => {
             plexus_core::diag!(debug wire: "search display write skipped: module catalog unavailable");
             return;
         }
     };
-    let Some(module) = display_module(&modules) else {
+    let Some(module) = module else {
         plexus_core::diag!(debug wire: "search display write skipped: no single tool-display module");
         return;
     };
@@ -337,7 +427,22 @@ fn write_record(peer: &dyn DisplayPeer, write: DisplayWrite) {
         Ok(params) => params,
         Err(_) => return,
     };
-    match peer.call_tool(&module, DISPLAY_WRITE, params, WRITE_TIMEOUT) {
+    let result = peer.call_tool(&module, DISPLAY_WRITE, params, WRITE_TIMEOUT);
+    if matches!(
+        &result,
+        Err(ModuleCallError::Refused { code, .. })
+            if matches!(
+                code.as_str(),
+                subc_protocol::error_codes::UNKNOWN_MODULE
+                    | subc_protocol::error_codes::TARGET_UNAVAILABLE
+                    | subc_protocol::error_codes::MODULE_WARMING
+                    | subc_protocol::error_codes::MODULE_RELOADING
+                    | subc_protocol::error_codes::MODULE_REMOVED
+            )
+    ) {
+        discovery.invalidate();
+    }
+    match result {
         Ok(_) => {}
         Err(ModuleCallError::Refused { code, .. }) if code == DISPLAY_WRITE_CONFLICT => {
             plexus_core::diag!(debug wire: "search display record already holds a different body");
@@ -378,10 +483,16 @@ pub(crate) mod test_support {
         Block(std::sync::mpsc::Receiver<()>),
     }
 
+    enum CatalogBehavior {
+        Reply,
+        Block(std::sync::mpsc::Receiver<()>),
+    }
+
     pub(crate) struct Stub {
         modules: Value,
         events: mpsc::UnboundedSender<Event>,
         behavior: Mutex<Behavior>,
+        catalog_behavior: Mutex<CatalogBehavior>,
     }
 
     pub(crate) fn display_catalog(module_ids: &[&str]) -> Value {
@@ -406,12 +517,19 @@ pub(crate) mod test_support {
                 modules,
                 events,
                 behavior: Mutex::new(Behavior::Reply),
+                catalog_behavior: Mutex::new(CatalogBehavior::Reply),
             }),
             receiver,
         )
     }
 
     impl Stub {
+        pub(crate) fn block_catalogs(&self) -> std::sync::mpsc::Sender<()> {
+            let (release, wait) = std::sync::mpsc::channel();
+            *self.catalog_behavior.lock().unwrap() = CatalogBehavior::Block(wait);
+            release
+        }
+
         pub(crate) fn block_writes(&self) -> std::sync::mpsc::Sender<()> {
             let (release, wait) = std::sync::mpsc::channel();
             *self.behavior.lock().unwrap() = Behavior::Block(wait);
@@ -427,6 +545,9 @@ pub(crate) mod test_support {
     impl DisplayPeer for Stub {
         fn catalog_modules(&self, _timeout: Duration) -> Result<Value, ModuleCallError> {
             let _ = self.events.send(Event::Catalog);
+            if let CatalogBehavior::Block(release) = &*self.catalog_behavior.lock().unwrap() {
+                let _ = release.recv_timeout(Duration::from_secs(10));
+            }
             Ok(self.modules.clone())
         }
 

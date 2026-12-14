@@ -1,6 +1,8 @@
 use super::*;
 use crate::manifest::{CODE_SEARCH_TOOL, WEB_SEARCH_TOOL};
+use crate::recv_within;
 use serde_json::json;
+use test_support::Event;
 
 #[test]
 fn tool_display_record_shapes_fit_their_view_schemas() {
@@ -191,7 +193,7 @@ fn tool_display_conflict_is_an_expected_single_write() {
             Duration::ZERO,
         ),
     );
-    write_record(peer.as_ref(), write);
+    write_record(peer.as_ref(), &DisplayDiscovery::default(), write);
     assert!(matches!(events.try_recv().unwrap(), Event::Catalog));
     assert!(matches!(events.try_recv().unwrap(), Event::Write { .. }));
     assert!(matches!(events.try_recv().unwrap(), Event::Finished));
@@ -239,4 +241,129 @@ fn tool_display_sample_checksums_and_directory_are_pinned() {
         sums,
         include_str!("../tests/fixtures/plexus-tool-views-v1/SHA256SUMS")
     );
+}
+
+fn discovery_write(call_key: &str) -> DisplayWrite {
+    DisplayWrite::new(
+        Principal::Direct,
+        call_key,
+        DisplayKind::Record,
+        CODE_SEARCH_PIN,
+        record_body(
+            CODE_SEARCH_TOOL,
+            &json!({"result":{"matches":[],"truncated":false}}),
+            &json!({"isError":false}),
+            Duration::ZERO,
+        ),
+    )
+}
+
+fn drain_events(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> (usize, usize, usize) {
+    std::iter::from_fn(|| events.try_recv().ok()).fold(
+        (0, 0, 0),
+        |(catalog, writes, finished), event| match event {
+            Event::Catalog => (catalog + 1, writes, finished),
+            Event::Write { .. } => (catalog, writes + 1, finished),
+            Event::Finished => (catalog, writes, finished + 1),
+        },
+    )
+}
+
+#[test]
+fn tool_display_discovery_reuses_one_catalog_read_within_sixty_seconds() {
+    use test_support::{display_catalog, stub};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let discovery = DisplayDiscovery::default();
+    for key in ["first", "second"] {
+        write_record(peer.as_ref(), &discovery, discovery_write(key));
+    }
+    assert_eq!(drain_events(&mut events), (1, 2, 2));
+}
+
+#[test]
+fn tool_display_discovery_refusal_forces_a_fresh_read() {
+    use test_support::{display_catalog, stub};
+
+    for code in [
+        subc_protocol::error_codes::UNKNOWN_MODULE,
+        subc_protocol::error_codes::TARGET_UNAVAILABLE,
+        subc_protocol::error_codes::MODULE_WARMING,
+    ] {
+        let (peer, mut events) = stub(display_catalog(&["occipital"]));
+        let discovery = DisplayDiscovery::default();
+        write_record(peer.as_ref(), &discovery, discovery_write("first"));
+        peer.refuse_writes(code);
+        write_record(peer.as_ref(), &discovery, discovery_write("refused"));
+        write_record(peer.as_ref(), &discovery, discovery_write("after-refusal"));
+        assert_eq!(drain_events(&mut events), (2, 3, 3), "{code}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_discovery_concurrent_writes_share_one_catalog_read() {
+    use test_support::{display_catalog, stub, Event};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let release = peer.block_catalogs();
+    let discovery = Arc::new(DisplayDiscovery::default());
+    let first = {
+        let peer = Arc::clone(&peer);
+        let discovery = Arc::clone(&discovery);
+        std::thread::spawn(move || {
+            write_record(peer.as_ref(), discovery.as_ref(), discovery_write("first"));
+        })
+    };
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "first catalog read"
+        )
+        .await,
+        Event::Catalog
+    ));
+    let second = {
+        let peer = Arc::clone(&peer);
+        let discovery = Arc::clone(&discovery);
+        std::thread::spawn(move || {
+            write_record(peer.as_ref(), discovery.as_ref(), discovery_write("second"));
+        })
+    };
+    // A second release also frees an incorrect second reader, so a broken
+    // implementation fails the count instead of hanging the test.
+    let _ = release.send(());
+    let _ = release.send(());
+    crate::blocking_section(|| {
+        first.join().unwrap();
+        second.join().unwrap();
+    });
+    assert_eq!(drain_events(&mut events), (0, 2, 2));
+}
+
+#[test]
+fn tool_display_discovery_reads_again_after_sixty_seconds() {
+    use test_support::{display_catalog, stub};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let discovery = DisplayDiscovery::default();
+    write_record(peer.as_ref(), &discovery, discovery_write("first"));
+    discovery.lock().entry.as_mut().unwrap().completed =
+        Instant::now() - DISCOVERY_TTL - Duration::from_millis(1);
+    write_record(peer.as_ref(), &discovery, discovery_write("expired"));
+    assert_eq!(drain_events(&mut events), (2, 2, 2));
+}
+
+#[test]
+fn tool_display_discovery_caches_missing_and_ambiguous_outcomes() {
+    use test_support::{display_catalog, stub};
+
+    for modules in [display_catalog(&[]), display_catalog(&["one", "two"])] {
+        let (peer, mut events) = stub(modules.clone());
+        let discovery = DisplayDiscovery::default();
+        for key in ["first", "second"] {
+            write_record(peer.as_ref(), &discovery, discovery_write(key));
+        }
+        assert_eq!(drain_events(&mut events), (1, 0, 0), "{modules}");
+    }
 }
