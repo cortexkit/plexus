@@ -669,9 +669,23 @@ fn install_on_conn(
         )?;
         true
     } else {
+        // The new transport can be used before the next vault listing. Drop
+        // the live binding now, but retain the remembered account for matching.
+        let mcp_resource_changed =
+            plugin
+                .manifest
+                .manifest
+                .mcp_oauth_resource()
+                .is_some_and(|url| {
+                    previous_manifest
+                        .as_ref()
+                        .and_then(|manifest| manifest["transport"]["url"].as_str())
+                        != Some(url)
+                });
         if previous_manifest.as_ref().map(|manifest| &manifest["auth"])
             != Some(&plugin.manifest.json["auth"])
             || prior.and_then(|row| row.key_provider.as_ref()) != plugin.key_provider.as_ref()
+            || mcp_resource_changed
         {
             conn.execute(
                 "UPDATE connections SET status=?1, credential_binding=NULL

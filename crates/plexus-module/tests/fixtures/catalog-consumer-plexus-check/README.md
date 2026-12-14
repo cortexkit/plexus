@@ -4,7 +4,8 @@ Plexus's `plugin_check_reply_fixtures_match_bytes` test captures these compact
 replies, including the outer `result` envelope, from its own
 `catalog_consumer.check` handler. They pin the provider IDs for the install-time
 Connect rows: Linear uses OAuth, Sentry uses an API key, and grep.app needs no
-credentials and keeps its legacy reply bytes.
+credentials and keeps its legacy reply bytes. General MCP sign-in also names the
+exact transport address as `resource`.
 
 Regenerate from the repository root:
 

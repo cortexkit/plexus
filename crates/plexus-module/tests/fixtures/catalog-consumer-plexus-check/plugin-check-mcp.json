@@ -1,0 +1,1 @@
+{"result":{"card_section":"Linear\nCalls: mcp_remote · mcp.example.com\nSign-in: oauth (mcp)\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.","needs":[{"provider":"mcp","resource":"https://Mcp.example.com/team-a"}],"ok":true}}

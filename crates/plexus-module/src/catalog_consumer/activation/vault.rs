@@ -1,7 +1,7 @@
 use super::{refresh_connection, ModuleState};
 use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
 use plexus_core::diag;
-use plexus_core::manifest::AuthMode;
+use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
 use plexus_core::storage::catalog_plugins::Install;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +58,8 @@ impl Reconcile {
             let Some((kind, provider)) = target else {
                 return Err("plugin has no reviewed vault provider");
             };
-            plugins.push((install, kind, provider));
+            let resource = manifest.mcp_oauth_resource().map(str::to_owned);
+            plugins.push((install, kind, provider, resource));
         }
         if plugins.is_empty() {
             self.ambiguous.clear();
@@ -77,15 +78,19 @@ impl Reconcile {
             ActiveCredentials::new()
         };
         let mut ambiguous = BTreeSet::new();
-        for (install, kind, provider) in plugins {
-            let ids = keys.get(&(kind, provider.as_str()));
-            let default = format!("{kind}:{provider}");
-            let selection = select(&install, ids, &default);
+        for (install, kind, provider, resource) in plugins {
+            let ids = keys.get(&(kind, provider.as_str(), resource.as_deref()));
+            let default = resource.is_none().then(|| format!("{kind}:{provider}"));
+            let selection = select(&install, ids, default.as_deref());
             let id = match selection {
                 Ok(id) => id,
-                Err(()) => {
+                Err(count) => {
                     if !self.ambiguous.contains(&install.package) {
-                        diag!(warn catalog: "plugin {:?} has multiple active vault records and no default; choose a record before it can connect", install.package);
+                        if resource.is_some() {
+                            diag!(info catalog: "plugin {:?} has {count} active vault records for its server address; choose a record before it can connect", install.package);
+                        } else {
+                            diag!(warn catalog: "plugin {:?} has multiple active vault records and no default; choose a record before it can connect", install.package);
+                        }
                     }
                     ambiguous.insert(install.package.clone());
                     None
@@ -107,7 +112,7 @@ impl Reconcile {
     }
 }
 
-type ActiveCredentials<'a> = BTreeMap<(&'a str, &'a str), BTreeSet<&'a str>>;
+type ActiveCredentials<'a> = BTreeMap<(&'a str, &'a str, Option<&'a str>), BTreeSet<&'a str>>;
 
 fn connector_grant(reply: &Value) -> Result<bool, &'static str> {
     let grants = reply
@@ -164,7 +169,14 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
         }
         match row["state"].as_str() {
             Some("active") => {
-                keys.entry((kind, provider)).or_default().insert(id);
+                let resource = if (kind, provider) == ("oauth", MCP_OAUTH_PROFILE) {
+                    row["resource"].as_str()
+                } else {
+                    None
+                };
+                keys.entry((kind, provider, resource))
+                    .or_default()
+                    .insert(id);
             }
             Some("needs_reauth" | "retired") => {}
             _ => return Err(INVALID_LIST),
@@ -176,17 +188,20 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
 fn select<'a>(
     install: &'a Install,
     ids: Option<&BTreeSet<&'a str>>,
-    default: &str,
-) -> Result<Option<&'a str>, ()> {
+    default: Option<&str>,
+) -> Result<Option<&'a str>, usize> {
     let Some(ids) = ids else { return Ok(None) };
     if let Some(id) = install.credential_id.as_deref() {
-        return Ok(ids.get(id).copied());
+        return match ids.get(id).copied() {
+            None if default.is_none() && ids.len() > 1 => Err(ids.len()),
+            binding => Ok(binding),
+        };
     }
-    if let Some(id) = ids.get(default) {
+    if let Some(id) = default.and_then(|default| ids.get(default)) {
         return Ok(Some(id));
     }
     if ids.len() == 1 {
         return Ok(ids.first().copied());
     }
-    Err(())
+    Err(ids.len())
 }

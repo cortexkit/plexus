@@ -223,7 +223,10 @@ async fn check_packages(
                     .map(|oauth| &oauth.profile_id)
                     .or(connector.key_provider.as_ref());
                 if let Some(provider) = provider {
-                    needs.push(json!({"provider": provider}));
+                    needs.push(match manifest.mcp_oauth_resource() {
+                        Some(resource) => json!({"provider": provider, "resource": resource}),
+                        None => json!({"provider": provider}),
+                    });
                 }
                 sections.push(connector.card.clone());
                 let prior = installed.iter().find(|row| row.package == package.name);

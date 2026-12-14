@@ -1,5 +1,11 @@
 # Computer install target served vectors
 
+`connect-ref-resource.json` is copied byte for byte from Entorhinal tag
+`catalog-install-target-v1.6`, at `test-vectors/catalog-install-target-v1/connect-ref-resource.json`.
+SHA-256: `2c078208aa10d6e39267bac2628dc628f367f5c774251e273af372c464b047bf`.
+Plexus's install check supplies the `provider` and `resource` fields that tell
+the app which MCP server needs sign-in. Entorhinal adds `connect_ref` and `consumer`.
+
 `served.json` captures the real management handler for the computer-wide install
 target. The fixture starts with a mixed role/plugin generation. Each consumer
 sees only its declared kind. The first acknowledgement leaves the generation

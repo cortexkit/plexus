@@ -11,7 +11,8 @@ recorded frames, not additional fields on the wire.
   owner, not per caller. Connection rows have a reviewed manifest `name` (or
   `app_key` when no name is available) and an `account` only for references
   with an account label. The `account` contains only that label. Credential IDs
-  in `credential` are vault references, never secrets.
+  in `credential` are vault references, never secrets. Only server-listed plugin
+  rows include `url`, the connector's unmodified transport address.
 - `phone-overview.json`: the bind, request and response for the same overview
   on a paired phone whose pairing carries `peer_build: production` (Connected
   Devices' proof that the phone runs a release build). Phone reads do not

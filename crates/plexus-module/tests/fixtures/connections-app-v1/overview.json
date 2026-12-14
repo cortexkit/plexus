@@ -72,6 +72,16 @@
       "state": "active"
     },
     {
+      "app_key": "ck__mcp",
+      "connection_id": "plugin-ck__mcp",
+      "credential": null,
+      "name": "Demo MCP",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-mcp",
+      "state": "active",
+      "url": "https://Mcp.example.com/team-a/"
+    },
+    {
       "app_key": "exa_rest",
       "connection_id": "exa",
       "credential": null,
@@ -80,7 +90,7 @@
       "state": "degraded"
     }
   ],
-  "digest": "sha256:86ab7b7493af2bfd5a0687150d7a9b92bf3810c2a86e16dac502099b895726e6",
+  "digest": "sha256:21b04fbb6cf65a1e9681dea759a0c7a6e1025359983a019d35b1a234343bad3c",
   "search": [
     {
       "connected": true,

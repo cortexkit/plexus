@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub const MCP_OAUTH_PROFILE: &str = "mcp";
+
 // `PartialEq` only: `actions_baseline[].http.args_schema` is a JSON Schema held
 // as `serde_json::Value`, which does not implement `Eq`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,6 +37,20 @@ pub struct AppManifest {
     pub actions_baseline: Vec<ActionBaseline>,
     pub defaults: ManifestDefaults,
     pub availability: Availability,
+}
+
+impl AppManifest {
+    /// The exact server address the vault must record for general MCP sign-in.
+    pub fn mcp_oauth_resource(&self) -> Option<&str> {
+        (self.auth.mode == AuthMode::Oauth
+            && self
+                .auth
+                .oauth
+                .as_ref()
+                .map(|oauth| oauth.profile_id.as_str())
+                == Some(MCP_OAUTH_PROFILE))
+        .then_some(self.transport.url.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

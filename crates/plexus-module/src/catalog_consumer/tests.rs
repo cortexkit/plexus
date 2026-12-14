@@ -130,7 +130,10 @@ async fn published_plugin_cases_pass_through_check() {
                 &format!("{}:", expect["field"].as_str().unwrap()),
             );
         } else if name == "plugin_tools_from_server" {
-            assert_eq!(reply["result"]["needs"], json!([{"provider":"mcp"}]));
+            assert_eq!(
+                reply["result"]["needs"],
+                json!([{"provider":"mcp","resource":"https://mcp.linear.app/mcp"}])
+            );
             assert_eq!(reply["result"]["card_section"],
                 "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: oauth (mcp)\n\
                 Its tools are listed after you connect. Each one asks you first unless the service marks it read-only.");
@@ -285,6 +288,16 @@ fn key_provider_requires_one_to_sixty_four_allowed_bytes() {
 pub(super) fn linear(key: &str) -> String {
     with_plugin_fields(&LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\"")))
         .to_string()
+}
+
+pub(super) fn mcp_connector(key: &str, url: &str) -> Value {
+    let mut connector = json_text(&linear(key));
+    connector["transport"]["url"] = json!(url);
+    connector["auth"]["oauth"]["profile_id"] = json!("mcp");
+    connector["actions_baseline"] = json!([]);
+    connector["resource_filters"]["write_enabling"] = json!([]);
+    connector["tools"] = json!("from_server");
+    connector
 }
 
 fn with_plugin_fields(source: &str) -> Value {
@@ -453,32 +466,51 @@ async fn plugin_check_reply_fixtures_match_bytes() {
     )
     .to_string();
     let linear = linear("cortexkit__linear");
+    let mcp = mcp_connector("cortexkit__mcp", "https://Mcp.example.com/team-a").to_string();
+    let vectors = json_text(include_str!(
+        "../../tests/fixtures/catalog-install-target-v1/connect-ref-resource.json"
+    ));
+    let review = json_text(vectors[0]["response_bytes"].as_str().unwrap());
+    let mut mcp_need = review["result"]["needs"][0].as_object().unwrap().clone();
+    mcp_need.remove("connect_ref");
+    mcp_need.remove("consumer");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/catalog-consumer-plexus-check");
     let regenerate = std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES").as_deref() == Ok("1");
-    for (name, source, auth, reads, writes, needs) in [
+    for (name, source, auth, counts, needs) in [
         (
             "linear",
             &linear,
             json!({"method":"oauth","oauth_profile":"linear"}),
-            2,
-            3,
+            Some((2, 3)),
             Some(json!([{"provider":"linear"}])),
         ),
         (
             "sentry",
             &sentry,
             json!({"method":"api_key","key_provider":"sentry-cloud"}),
-            3,
-            3,
+            Some((3, 3)),
             Some(json!([{"provider":"sentry-cloud"}])),
+        ),
+        (
+            "mcp",
+            &mcp,
+            json!({"method":"oauth","oauth_profile":"mcp"}),
+            None,
+            Some(json!([mcp_need])),
         ),
     ] {
         let package = format!("@cortexkit/plugin-{name}");
         let mut signed = signed_manifest(source.as_bytes());
         signed["name"] = json!(package);
         signed["body"]["connector"]["auth"] = auth;
-        signed["body"]["connector"]["actions"] = json!({"reads":reads,"writes":writes});
+        let body = signed["body"]["connector"].as_object_mut().unwrap();
+        if let Some((reads, writes)) = counts {
+            body.insert("actions".into(), json!({"reads":reads,"writes":writes}));
+        } else {
+            body.remove("actions");
+            body.insert("tools".into(), json!("from_server"));
+        }
         let tag_name = name.replace('-', "_");
         signed["body"]["capability"]["tag"] = json!(format!("plugin:cortexkit.{tag_name}/v1"));
         let manifest = serde_json::to_vec(&signed).unwrap();

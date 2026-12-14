@@ -36,6 +36,8 @@ struct ConnectionRow {
     owner: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     plugin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
     credential: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
@@ -165,6 +167,11 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         "SELECT c.connection_id, c.app_key, c.principal, p.package, c.credential_binding, c.status,
             CASE WHEN json_valid(m.manifest_json) THEN
                 CASE WHEN json_type(m.manifest_json,'$.name')='text' THEN json_extract(m.manifest_json,'$.name') END
+            END,
+            CASE WHEN p.package IS NOT NULL AND json_valid(m.manifest_json) THEN
+                CASE WHEN json_extract(m.manifest_json,'$.tools')='from_server'
+                      AND json_type(m.manifest_json,'$.transport.url')='text'
+                     THEN json_extract(m.manifest_json,'$.transport.url') END
             END
          FROM connections c
          LEFT JOIN catalog_plugin_installs p ON c.principal = 'direct'
@@ -189,6 +196,7 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             name,
             owner: row.get(2)?,
             plugin: row.get(3)?,
+            url: row.get(7)?,
             credential,
             account,
             state: row.get(5)?,

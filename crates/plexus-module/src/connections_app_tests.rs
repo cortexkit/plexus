@@ -402,11 +402,44 @@ fn sample_frame(frame: &Frame) -> Value {
     json!({"type":format!("{:?}",frame.header.ty),"body":body})
 }
 
+const SERVER_URL: &str = "https://Mcp.example.com/team-a/";
+
+fn seed_server_listed(store: &PlexusStore) {
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version":1, "key":"ck__mcp", "name":"Demo MCP", "description":"Server-listed plugin fixture",
+        "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+        "transport":{"kind":"mcp_remote", "url":SERVER_URL}, "auth":{"mode":"none"},
+        "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+        "tools":"from_server", "actions_baseline":[], "defaults":{"ask_first_risk":["write"]},
+        "availability":"ga",
+    })).unwrap();
+    store
+        .apply_catalog_plugins(
+            "v2",
+            &[plexus_core::storage::catalog_plugins::ReviewedPlugin {
+                package: "@cortexkit/plugin-mcp".into(),
+                version: "v1".into(),
+                manifest_sha256: "mcp-manifest".into(),
+                archive_sha256: "mcp-archive".into(),
+                key_provider: None,
+                manifest,
+            }],
+            &["@cortexkit/plugin-linear"].into_iter().collect(),
+        )
+        .unwrap();
+}
+
 async fn capture_overview_and_watch() -> (Value, Value) {
     let mut rig = Rig::new();
     let store = rig.state.store().clone();
     seed(&store);
     rig.bind(Some("alfonso-desktop")).await;
+    assert_eq!(
+        body(&rig.call(OVERVIEW, json!({})).await)["digest"],
+        "sha256:86ab7b7493af2bfd5a0687150d7a9b92bf3810c2a86e16dac502099b895726e6",
+        "the overview digest is unchanged when no connection lists tools from its server"
+    );
+    seed_server_listed(&store);
     let frame = rig.call(OVERVIEW, json!({})).await;
     let overview = body(&frame);
     assert_eq!(frame.header.ty, FrameType::Response, "{overview}");
@@ -429,6 +462,14 @@ async fn capture_overview_and_watch() -> (Value, Value) {
     assert!(connections
         .iter()
         .any(|row| row["plugin"] == "@cortexkit/plugin-linear"));
+    let with_url: Vec<_> = connections
+        .iter()
+        .filter_map(|row| row.get("url").map(|url| (&row["plugin"], url)))
+        .collect();
+    assert_eq!(
+        with_url,
+        [(&json!("@cortexkit/plugin-mcp"), &json!(SERVER_URL))]
+    );
     assert!(connections.iter().all(|row| !row["connection_id"]
         .as_str()
         .unwrap()
@@ -630,13 +671,9 @@ async fn capture_admission() -> Value {
 #[tokio::test]
 async fn connections_app_samples() {
     let (overview, watch) = capture_overview_and_watch().await;
-    assert_eq!(
-        overview["digest"],
-        "sha256:86ab7b7493af2bfd5a0687150d7a9b92bf3810c2a86e16dac502099b895726e6",
-        "the overview digest is unchanged when no connection lists tools from its server"
-    );
     let mut rig = Rig::new();
     seed(rig.state.store());
+    seed_server_listed(rig.state.store());
     let bind = phone_bind(Some("production"));
     assert_eq!(
         rig.bind_wire(bind.clone()).await.header.ty,

@@ -19,6 +19,19 @@ safe integer limit and distinguish vault-created Apps, whose listing metadata
 names the agent recorded by the vault at creation, from hand-added Apps.
 Tests decode `reply_b64url` and verify each `reply_sha256`, not reconstructed JSON.
 
+`list-scoped-mcp-v1.json` is copied byte for byte from Claustrum tag
+`list-scoped-mcp-v1`, at `crates/credentials-module/tests/vectors/list-scoped-mcp-v1.json`.
+SHA-256: `c64f26a8d7dfc6b678ac8c3d506ca7832373ee3e7403377a7c49527d5768271a`.
+The vector grants `list` and `read` for just `oauth:mcp:team`, the credential
+chosen by a different caller. Plugin binding tests pass the vendored rows
+verbatim through the real decoder inside the connector category `list` and
+`read` grant envelope that Service Connections requires.
+
+`login-providers.gateway.json` is copied byte for byte from Claustrum `master`,
+at `crates/credentials-module/tests/vectors/vault-access-approval-vectors-v1/login-providers.gateway.json`.
+SHA-256: `cb7ea9b6d8f1907d37eaef52e5e1887b3747da47e876f027f191d236cc3d3eb8`.
+Its `mcp` provider row requires a resource for browser sign-in.
+
 The signed-policy inputs and their provenance are in [agent-policy-v1](agent-policy-v1/README.md).
 
 Its public-key, scoped-token and versioned auth-report examples are protocol

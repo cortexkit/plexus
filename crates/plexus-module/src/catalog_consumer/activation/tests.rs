@@ -10,6 +10,7 @@ use plexus_core::{
 use serde_json::Value;
 
 mod access;
+mod mcp;
 mod status;
 
 const PACKAGE: &str = "@cortexkit/plugin-linear";
@@ -658,13 +659,16 @@ fn oauth(id: &str, state: &str) -> Value {
 }
 
 async fn credential_fixture(mode: AuthMode) -> (Scratch, ModuleState) {
+    credential_fixture_for(&Signed::new(PACKAGE, "1.0.0", mode)).await
+}
+
+async fn credential_fixture_for(signed: &Signed) -> (Scratch, ModuleState) {
     let (scratch, store) = fixture();
-    let signed = Signed::new(PACKAGE, "1.0.0", mode);
     ready(
         &mut Activation::default(),
         &store,
         "install",
-        Some(&signed),
+        Some(signed),
         || {},
     )
     .await
