@@ -228,6 +228,8 @@ pub mod targets;
 #[cfg(test)]
 mod test_http;
 #[cfg(test)]
+pub(crate) mod test_log_capture;
+#[cfg(test)]
 #[path = "../tests/support/logging.rs"]
 pub(crate) mod test_logging;
 #[cfg(any(test, feature = "test-support"))]
