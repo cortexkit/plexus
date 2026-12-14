@@ -9,6 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 const CATEGORY: &str = "connector";
 const INVALID_LIST: &str = "scoped vault credential listing is incomplete; no bindings changed";
 
+// Personal server keys live in the connector group Service Connections can
+// read, but each one names a single added server (`mcp-remote`) or a single
+// local environment value (`mcp-env-*`). The plugin check refuses these
+// providers; the filters below are defense in depth so an install reviewed
+// before that check still never binds one to a plugin connection. Added
+// servers keep their own listed-key path and are unaffected.
+fn is_personal_server_key(id: &str) -> bool {
+    id.starts_with("apikey:mcp-remote:") || id.starts_with("apikey:mcp-env-")
+}
+
 // Crate-visible so the connections-app overview samples bind through this
 // same vault path instead of a second hand-rolled binding.
 #[derive(Default)]
@@ -85,7 +95,13 @@ impl Reconcile {
         let mut ambiguous = BTreeSet::new();
         for (install, kind, provider, resource) in plugins {
             let added = is_local_plugin(&install.package);
-            let ids = keys.get(&(kind, provider.as_str(), resource.as_deref()));
+            // A reserved provider never contributes candidates, so an install
+            // that still names one stays unbound.
+            let ids = if provider == "mcp-remote" || provider.starts_with("mcp-env-") {
+                None
+            } else {
+                keys.get(&(kind, provider.as_str(), resource.as_deref()))
+            };
             let default = resource.is_none().then(|| format!("{kind}:{provider}"));
             let selection = if added && kind == "apikey" {
                 // An added server uses the specific key the operator picked,
@@ -110,6 +126,14 @@ impl Reconcile {
                     ambiguous.insert(install.package.clone());
                     None
                 }
+            };
+            // Even if a personal key reached the candidate set, never bind it
+            // to a plugin connection. Added servers return above and keep
+            // their listed-key binding.
+            let id = if added {
+                id
+            } else {
+                id.filter(|id| !is_personal_server_key(id))
             };
             if store
                 .set_catalog_plugin_credential(&install, id)
@@ -205,6 +229,9 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
         if !valid_credential_id(id) {
             continue;
         }
+        if is_personal_server_key(id) {
+            continue;
+        }
         let valid_incarnation = row["incarnation"]
             .as_str()
             .is_some_and(|value| !value.is_empty());
@@ -251,4 +278,60 @@ fn select<'a>(
         return Ok(ids.first().copied());
     }
     Err(ids.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Value {
+        let bytes = include_bytes!(
+            "../../../../plexus-core/tests/fixtures/vault-wire/mcp-remote-key-v1/mcp-remote-key.json"
+        );
+        assert_eq!(
+            plexus_core::jcs::sha256_hex(bytes),
+            "dd47999690a637f448886204b41226784f5afffdcdedf38e6a4957ff4cc0dee0"
+        );
+        serde_json::from_slice(bytes).unwrap()
+    }
+
+    struct Reply(Value);
+
+    impl CkcredRoutePeer for Reply {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, plexus_core::credentials::CkcredRouteError> {
+            assert_eq!(method, "credential.list_scoped");
+            assert_eq!(params, json!({}));
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn personal_server_key_ids_never_enter_the_candidate_set() {
+        assert!(is_personal_server_key(
+            "apikey:mcp-remote:example.com-0123abcd"
+        ));
+        assert!(is_personal_server_key("apikey:mcp-env-foo:API_KEY"));
+        assert!(!is_personal_server_key("apikey:linear"));
+        assert!(!is_personal_server_key("oauth:mcp:team"));
+    }
+
+    #[test]
+    fn mcp_remote_key_samples_list_through_the_connector_decoder() {
+        // The pinned scoped list grants `list` and `read` for the connector
+        // category, and its single row is the sample header key.
+        let sample = sample();
+        let reply = sample["credential.list_scoped"]["body"].clone();
+        assert!(connector_grant(&reply).unwrap());
+        let id = "apikey:mcp-remote:example.com-0123abcd";
+        assert!(listed_key(&reply, id).unwrap());
+        assert!(!listed_key(&reply, "apikey:linear").unwrap());
+        assert!(scoped_key_is_listed(&Reply(reply.clone()), id).unwrap());
+        // The row carries no vault provider, so plugin candidate selection
+        // sees no one to bind; personal keys are excluded either way.
+        assert!(active_credentials(&reply).unwrap().is_empty());
+    }
 }

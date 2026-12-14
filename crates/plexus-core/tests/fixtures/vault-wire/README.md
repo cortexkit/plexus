@@ -27,6 +27,22 @@ chosen by a different caller. Plugin binding tests pass the vendored rows
 verbatim through the real decoder inside the connector category `list` and
 `read` grant envelope that Service Connections requires.
 
+`mcp-remote-key-v1/` pins the vault's remote header key samples, copied byte
+for byte from Claustrum tag `mcp-remote-key-v1` (commit `204a8c5f`), at
+`crates/credentials-module/tests/vectors/mcp-remote-key.json`. SHA-256:
+`mcp-remote-key.json: dd47999690a637f448886204b41226784f5afffdcdedf38e6a4957ff4cc0dee0`,
+`README.md: c337b36931dc311e43d531417ce08dec92c71419f1ecacedb2f314e50954172b`.
+`SHA256SUMS` pins both files
+(`cceca88b626cce0afc1c8e1b02a1ff890e1ef10124af2abef9770e43374645e8`).
+The vector records a trusted desktop `apikey.create` for one remote MCP
+server, its `connectors.list` row, and the `credential.get_scoped` and
+`credential.list_scoped` replies scoped to `reserved:plexus` with only
+category grants for `connector`, plus the `invalid_name` replies for malformed
+labels and the `exists` refusal for a second create under the same name.
+Plexus tests decode the scoped list and read rows through the connector
+decoder, check the sample id grammar against `mcp_remote_key_matches_url`,
+and check the bad-label refusals where they apply.
+
 `login-providers.gateway.json` is copied byte for byte from Claustrum `master`,
 at `crates/credentials-module/tests/vectors/vault-access-approval-vectors-v1/login-providers.gateway.json`.
 SHA-256: `cb7ea9b6d8f1907d37eaef52e5e1887b3747da47e876f027f191d236cc3d3eb8`.

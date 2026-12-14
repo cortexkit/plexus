@@ -369,6 +369,55 @@ mod tests {
     }
 
     #[test]
+    fn mcp_remote_key_samples_decode_the_scoped_read_row() {
+        // The vault's `mcp-remote-key-v1` samples are pinned byte for byte.
+        // The read row carries the scoped header key bytes for one remote
+        // server; the list row and the inventory row name the same credential
+        // in the connector group Service Connections can read.
+        let bytes =
+            include_bytes!("../tests/fixtures/vault-wire/mcp-remote-key-v1/mcp-remote-key.json");
+        assert_eq!(
+            crate::jcs::sha256_hex(bytes),
+            "dd47999690a637f448886204b41226784f5afffdcdedf38e6a4957ff4cc0dee0"
+        );
+        let sums = include_str!("../tests/fixtures/vault-wire/mcp-remote-key-v1/SHA256SUMS");
+        assert!(
+            sums.contains(
+                "dd47999690a637f448886204b41226784f5afffdcdedf38e6a4957ff4cc0dee0  mcp-remote-key.json"
+            ),
+            "{sums}"
+        );
+        let sample: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(sample["v"], "ck-mcp-remote-key-samples/v1");
+        let id = "apikey:mcp-remote:example.com-0123abcd";
+        assert!(valid_credential_id(id));
+        assert_eq!(
+            sample["apikey.create"]["name"],
+            "mcp-remote:example.com-0123abcd"
+        );
+        let mut body = sample["credential.get_scoped"]["body"].clone();
+        assert_eq!(body["result"]["credential_id"], id);
+        let credential = take_credential(&mut body).expect("scoped read row");
+        assert_eq!(credential.payload(), b"fixture-private-desktop-key");
+        assert_eq!(credential.record_version, 1);
+        assert_eq!(body["result"]["credential_id"], id);
+        assert!(
+            body["result"]["payload"]
+                .as_array()
+                .is_some_and(|payload| payload.iter().all(|byte| byte == 0)),
+            "the reply still carries the token"
+        );
+        assert_eq!(
+            sample["credential.list_scoped"]["body"]["result"]["credentials"][0]["id"],
+            id
+        );
+        assert_eq!(
+            sample["connectors.list"]["body"]["result"]["rows"][0]["id"],
+            id
+        );
+    }
+
+    #[test]
     fn fail_closed_id_lookup_is_transient_vault_locked() {
         assert_eq!(
             FailClosedCredentialSource

@@ -922,6 +922,47 @@ async fn api_key_uses_only_the_signed_provider_and_prefers_its_unlabelled_id() {
 }
 
 #[tokio::test]
+async fn api_key_never_binds_personal_server_keys_to_plugins() {
+    // Personal server keys live in the connector group Service Connections can
+    // read, but each one names a single added server or local environment
+    // value. A plugin connection must never bind one, even when it is the
+    // only listed row for the signed provider.
+    let (_scratch, state) = credential_fixture(AuthMode::ApiKey).await;
+    let mut reconcile = vault::Reconcile::default();
+    for id in [
+        "apikey:mcp-remote:example.com-0123abcd",
+        "apikey:mcp-env-foo:API_KEY",
+    ] {
+        reconcile
+            .reconcile(
+                &state,
+                Some(&vault(vec![row("apikey", id, "linear", "active")])),
+            )
+            .unwrap();
+        assert_binding(&state, "auth_required", None, None);
+    }
+    // The innocent default still binds, so the test would fail if the rows
+    // above had bound anything.
+    reconcile
+        .reconcile(
+            &state,
+            Some(&vault(vec![row(
+                "apikey",
+                "apikey:linear",
+                "linear",
+                "active",
+            )])),
+        )
+        .unwrap();
+    assert_binding(
+        &state,
+        "active",
+        Some("apikey:linear"),
+        Some("apikey:linear"),
+    );
+}
+
+#[tokio::test]
 async fn connector_list_without_category_read_authority_never_binds() {
     let (_scratch, state) = credential_fixture(AuthMode::Oauth).await;
     let id = "oauth:linear";

@@ -113,6 +113,15 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
                     "expected 1-64 bytes of a-z, 0-9, _, -, or .",
                 ));
             }
+            // Personal server keys name one added server (`mcp-remote`) or one
+            // local environment value (`mcp-env-*`). A plugin declaring one
+            // would have its connection bound to the person's own server keys.
+            if provider == "mcp-remote" || provider.starts_with("mcp-env-") {
+                return Err(invalid(
+                    key_provider_field,
+                    "mcp-remote and mcp-env-* providers are reserved for personal server keys",
+                ));
+            }
             Some(provider)
         }
         (_, Some(_)) => return Err(invalid(key_provider_field, "allowed only for api_key")),
