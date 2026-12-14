@@ -2,6 +2,7 @@ use super::*;
 use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
 use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
+mod added_mcp;
 mod app_ops;
 mod tools;
 
@@ -694,6 +695,7 @@ async fn connections_app_samples() {
         ("admission.json", capture_admission().await),
     ];
     samples.extend(tools::capture().await);
+    samples.extend(added_mcp::capture().await);
     crate::test_fixtures::check_captured_samples(
         "connections-app-v1",
         "PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES",

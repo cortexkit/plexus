@@ -1,0 +1,51 @@
+{
+  "list": {
+    "reply": {
+      "body": {
+        "result": {
+          "plugins": [
+            {
+              "package": "@local/plugin-teamdocs",
+              "state": "none",
+              "tag": "plugin:local.teamdocs/v1",
+              "title": "Team docs"
+            }
+          ]
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "plugin_access.list",
+      "params": {
+        "agent_id": "not-picked"
+      }
+    }
+  },
+  "plugin_access_changed": [
+    {
+      "body": {
+        "agent_id": "fixture-agent",
+        "package": "@local/plugin-teamdocs",
+        "state": "granted"
+      },
+      "headers": {
+        "agent": "fixture-agent",
+        "package": "@local/plugin-teamdocs"
+      },
+      "version": 1
+    },
+    {
+      "body": {
+        "agent_id": "fixture-agent",
+        "package": "@local/plugin-teamdocs",
+        "state": "none"
+      },
+      "headers": {
+        "agent": "fixture-agent",
+        "package": "@local/plugin-teamdocs"
+      },
+      "version": 1
+    }
+  ]
+}

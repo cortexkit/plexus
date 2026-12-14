@@ -1024,6 +1024,8 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             "connections.tools",
             "connections.tools.approve",
             "connections.tools.set",
+            "connections.add_mcp",
+            "connections.remove_mcp",
             "rules.add",
             "policies.list",
             "policies.set",

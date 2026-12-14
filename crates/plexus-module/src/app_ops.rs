@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const OPERATOR_OWNER: &str = "direct";
 const POLICY_LIST_BYTES: usize = 64 * 1024;
 
+#[path = "connections_app/added_mcp.rs"]
+mod added_mcp;
 #[path = "connections_app/tools.rs"]
 mod tools;
 
@@ -35,6 +37,8 @@ pub(super) enum Method {
     ListTools,
     ApproveTools,
     SetTool,
+    AddMcp,
+    RemoveMcp,
 }
 
 impl Method {
@@ -47,6 +51,8 @@ impl Method {
             Self::ListTools => "connections.tools",
             Self::ApproveTools => "connections.tools.approve",
             Self::SetTool => "connections.tools.set",
+            Self::AddMcp => "connections.add_mcp",
+            Self::RemoveMcp => "connections.remove_mcp",
         }
     }
 
@@ -59,6 +65,8 @@ impl Method {
             Self::ListTools,
             Self::ApproveTools,
             Self::SetTool,
+            Self::AddMcp,
+            Self::RemoveMcp,
         ]
         .into_iter()
         .find(|method| method.name() == name)
@@ -71,7 +79,11 @@ impl Method {
                 Self::AddRule | Self::SetPolicy => {
                     plugin_access::phone_has_production_proof(binding)
                 }
-                Self::ListTools | Self::ApproveTools | Self::SetTool => false,
+                Self::ListTools
+                | Self::ApproveTools
+                | Self::SetTool
+                | Self::AddMcp
+                | Self::RemoveMcp => false,
             }
     }
 }
@@ -164,9 +176,22 @@ impl Request {
     pub(super) async fn reply(
         &self,
         frame: &Frame,
+        state: &Arc<ModuleState>,
+        method: Method,
         result: Result<Value, ErrorBody>,
     ) -> Result<(), ModuleError> {
-        connections_app::reply(&self.writer, frame, result).await
+        let added = match (method, &result) {
+            (Method::AddMcp, Ok(reply)) => reply["connection_id"]
+                .as_str()
+                .map(|id| (id.to_owned(), reply["state"] == "auth_required")),
+            _ => None,
+        };
+        let sent = connections_app::reply(&self.writer, frame, result).await;
+        // Discovery is follow-up to a committed add, not part of its request.
+        if let Some((id, waiting_for_auth)) = added {
+            added_mcp::after_add(state, id, waiting_for_auth);
+        }
+        sent
     }
 
     pub(super) async fn run(
@@ -175,6 +200,9 @@ impl Request {
         method: Method,
         body: Value,
     ) -> Result<Value, ErrorBody> {
+        if matches!(method, Method::AddMcp) {
+            added_mcp::refuse_local_commands(&body)?;
+        }
         let envelope: Envelope = if matches!(
             method,
             Method::ListTools | Method::ApproveTools | Method::SetTool
@@ -201,6 +229,8 @@ impl Request {
                 self.set_tool(state, tools::decode_named(envelope.params)?)
                     .await
             }
+            Method::AddMcp => self.add_mcp(state, decode(envelope.params)?).await,
+            Method::RemoveMcp => self.remove_mcp(state, decode(envelope.params)?).await,
         }
     }
 

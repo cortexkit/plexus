@@ -6,7 +6,7 @@ mod body;
 mod claims;
 mod picks;
 pub(super) mod uses;
-pub(super) use picks::{card_fleet_labels, EntorhinalFleet, Fleet};
+pub(super) use picks::{card_fleet_labels, picked_names, EntorhinalFleet, Fleet};
 
 use crate::{
     catalog_loader::parse_catalog_manifest,
@@ -166,7 +166,14 @@ async fn check_packages(
     let mut needs = Vec::new();
     let mut refusals = Vec::new();
     let mut candidates = Vec::new();
-    for package in packages.iter().filter(|package| package.kind == "plugin") {
+    for package in packages {
+        if let Err(refusal) = refuse_local_scope(&package.name) {
+            refusals.push(refusal.entry(&package.name));
+            continue;
+        }
+        if package.kind != "plugin" {
+            continue;
+        }
         let result = if tokio::time::Instant::now() < deadline {
             tokio::time::timeout_at(
                 deadline,
@@ -286,12 +293,23 @@ struct ReviewedConnector {
     tool_names: BTreeSet<String>,
 }
 
+fn refuse_local_scope(package: &str) -> Result<(), Refusal> {
+    if plexus_core::storage::catalog_plugins::is_local_plugin(package) {
+        return Err(Refusal::new(
+            "reserved_scope",
+            "@local is reserved for servers added on this computer",
+        ));
+    }
+    Ok(())
+}
+
 async fn review_package(
     package: &Package,
     peer: &impl blobs::CatalogPeer,
     key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
     version: Option<&str>,
 ) -> Result<Option<ReviewedConnector>, Refusal> {
+    refuse_local_scope(&package.name)?;
     let bytes = blobs::manifest(package, peer).await?;
     let manifest: Value = serde_json::from_slice(&bytes)
         .map_err(|error| Refusal::new("manifest_invalid", format!("ck.json: {error}")))?;
@@ -308,6 +326,11 @@ async fn review_package(
     let Some(connector) = body::parse(&manifest)? else {
         return Ok(None);
     };
+    if let Some(owner) =
+        cortexkit_role_tool_provider::plugin_package_for_tag(connector.capability.tag)
+    {
+        refuse_local_scope(&owner)?;
+    }
     let (manifest_bytes, guide_bytes) = blobs::connector_files(package, &connector, peer).await?;
     let guide = String::from_utf8(guide_bytes).map_err(|_| {
         Refusal::new(

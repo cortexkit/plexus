@@ -135,6 +135,28 @@ fn decode_fleet(value: Value) -> Result<FleetIdentity, Refusal> {
     serde_json::from_value(value).map_err(|_| fleet_unavailable())
 }
 
+pub(crate) async fn picked_names(
+    fleet: &impl Fleet,
+    picks: &BTreeSet<String>,
+) -> Result<Vec<String>, Refusal> {
+    if picks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agents: BTreeMap<_, _> = decode_fleet(fleet.identity().await?)?
+        .agents
+        .into_iter()
+        .map(|agent| (agent.id, agent.label))
+        .collect();
+    picks
+        .iter()
+        .map(|id| {
+            agents.get(id).cloned().ok_or_else(|| {
+                Refusal::new("unknown_agent", "an Alfonso in picks is not in the fleet")
+            })
+        })
+        .collect()
+}
+
 pub(super) async fn offer(
     package: &Package,
     connector: &ReviewedConnector,

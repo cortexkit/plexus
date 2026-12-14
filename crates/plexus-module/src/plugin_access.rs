@@ -115,6 +115,9 @@ fn list_reply(entries: &[PluginAccessEntry]) -> Value {
         if let Some(tag) = &entry.tag {
             row.insert("tag".into(), json!(tag));
         }
+        if let Some(title) = &entry.title {
+            row.insert("title".into(), json!(title));
+        }
         if let Some(id) = &entry.permission_id {
             row.insert("permission_id".into(), json!(id));
         }

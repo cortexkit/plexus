@@ -164,7 +164,7 @@ pub(super) async fn handle_frame(
                     let result = request
                         .run(&state, method, body.expect("app operation decoded"))
                         .await;
-                    if let Err(error) = request.reply(&frame, result).await {
+                    if let Err(error) = request.reply(&frame, &state, method, result).await {
                         plexus_core::diag!(warn wire: "could not send operator app reply: {error}");
                     }
                 });

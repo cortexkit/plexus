@@ -1,8 +1,8 @@
-use super::{refresh_connection, ModuleState};
+use super::{discover_added, refresh_connection, ModuleState};
 use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
 use plexus_core::diag;
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
-use plexus_core::storage::catalog_plugins::Install;
+use plexus_core::storage::catalog_plugins::{is_local_plugin, Install};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +49,9 @@ impl Reconcile {
                     .oauth
                     .as_ref()
                     .map(|auth| ("oauth", auth.profile_id.clone())),
+                AuthMode::ApiKey if is_local_plugin(&install.package) => {
+                    Some(("apikey", String::new()))
+                }
                 AuthMode::ApiKey => install
                     .key_provider
                     .clone()
@@ -79,9 +82,19 @@ impl Reconcile {
         };
         let mut ambiguous = BTreeSet::new();
         for (install, kind, provider, resource) in plugins {
+            let added = is_local_plugin(&install.package);
             let ids = keys.get(&(kind, provider.as_str(), resource.as_deref()));
             let default = resource.is_none().then(|| format!("{kind}:{provider}"));
-            let selection = select(&install, ids, default.as_deref());
+            let selection = if added && kind == "apikey" {
+                // An added server uses the specific key the operator picked,
+                // even if the vault gives that key no vendor provider name.
+                Ok(match install.credential_id.as_deref() {
+                    Some(id) if granted && listed_key(&reply, id)? => Some(id),
+                    _ => None,
+                })
+            } else {
+                select(&install, ids, default.as_deref())
+            };
             let id = match selection {
                 Ok(id) => id,
                 Err(count) => {
@@ -101,6 +114,9 @@ impl Reconcile {
                 .map_err(|_| "could not update plugin credential")?
             {
                 refresh_connection(state, &install.connection_id);
+                if added && id.is_some() {
+                    discover_added(state, &install.connection_id);
+                }
             }
         }
         self.ambiguous = ambiguous;
@@ -110,6 +126,35 @@ impl Reconcile {
             Err("scoped vault requires a connector category grant with list and read")
         }
     }
+}
+
+pub(crate) fn scoped_key_is_listed(
+    peer: &dyn CkcredRoutePeer,
+    id: &str,
+) -> Result<bool, &'static str> {
+    let reply = peer
+        .call("credential.list_scoped", json!({}))
+        .map_err(|_| "scoped vault list is unavailable")?;
+    Ok(connector_grant(&reply)? && listed_key(&reply, id)?)
+}
+
+fn listed_key(reply: &Value, id: &str) -> Result<bool, &'static str> {
+    let rows = reply
+        .pointer("/result/credentials")
+        .and_then(Value::as_array)
+        .ok_or(INVALID_LIST)?;
+    let mut matching = rows.iter().filter(|row| row["id"] == id);
+    let Some(row) = matching.next() else {
+        return Ok(false);
+    };
+    if matching.next().is_some() {
+        return Err(INVALID_LIST);
+    }
+    Ok(row["type"] == "apikey"
+        && row["state"] == "active"
+        && row["categories"]
+            .as_array()
+            .is_some_and(|categories| categories.iter().any(|category| category == CATEGORY)))
 }
 
 type ActiveCredentials<'a> = BTreeMap<(&'a str, &'a str, Option<&'a str>), BTreeSet<&'a str>>;

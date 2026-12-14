@@ -11,8 +11,8 @@ recorded frames, not additional fields on the wire.
   owner, not per caller. Connection rows have a reviewed manifest `name` (or
   `app_key` when no name is available) and an `account` only for references
   with an account label. The `account` contains only that label. Credential IDs
-  in `credential` are vault references, never secrets. Only server-listed plugin
-  rows include `url`, the connector's unmodified transport address.
+  in `credential` are vault references, never secrets. Server-listed plugin and
+  added-server rows include `url`, the connector's unmodified transport address.
 - `phone-overview.json`: the bind, request and response for the same overview
   on a paired phone whose pairing carries `peer_build: production` (Connected
   Devices' proof that the phone runs a release build). Phone reads do not
@@ -41,6 +41,24 @@ recorded frames, not additional fields on the wire.
   revision or presence check. Turning it back on or marking it read requires both.
 - `tools-stale-revision.json`: discovery changes the requested tool while the
   presence check is open, so the approval refuses with `tool_revision_changed`.
+- `mcp-add.json`: add an OAuth, API-key, or anonymous MCP server. The first
+  waits for sign-in at its exact address. The other two queue discovery. The API
+  key request contains only the scoped vault reference and its header name.
+- `mcp-add-refusals.json`: validation, duplicate address, and presence-check
+  outcomes. The duplicate refusal includes the existing connection ID.
+- `mcp-remove.json`: remove an added server after the presence check. A
+  connection that was not added by the person is refused without a check.
+- `mcp-overview-row.json`: an added server carries `origin: "added"` and its
+  unmodified `url`. Its local plugin identity is not a catalog package.
+- `mcp-access.json`: the row shown to an Alfonso without access, and the
+  notices for an Alfonso who was picked and then lost access on removal.
+
+`paste-parse/` contains app-only examples. `paste` represents the parsed
+JSON object from the pasted text; `preview` is the information the app shows
+before it submits any requests. The app lists one row per entry, never runs a
+command, and adds only one selected remote server at a time. For an inline
+header, `needs_vault_key` means the app must send the value to the vault first.
+The preview and the Service Connections request never carry that value.
 
 Regenerate on Linux from the repository root:
 

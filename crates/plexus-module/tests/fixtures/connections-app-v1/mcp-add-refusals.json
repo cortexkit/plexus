@@ -1,0 +1,349 @@
+{
+  "args": {
+    "reply": {
+      "body": {
+        "code": "local_servers_not_supported_yet",
+        "message": "local MCP commands are not supported"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "args": []
+      }
+    }
+  },
+  "bad_scheme": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "url must use HTTPS or loopback HTTP, with no userinfo or fragment"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "ftp://localhost/mcp"
+      }
+    }
+  },
+  "blank_name": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "name must contain 1 to 64 plain text characters"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "   ",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "command": {
+    "reply": {
+      "body": {
+        "code": "local_servers_not_supported_yet",
+        "message": "local MCP commands are not supported"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "command": null,
+        "unexpected": true
+      }
+    }
+  },
+  "declined": {
+    "reply": {
+      "body": {
+        "outcome": "declined"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "oauth",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "duplicate_url": {
+    "reply": {
+      "body": {
+        "code": "server_already_added",
+        "detail": {
+          "connection_id": "plugin-added__teamdocs"
+        },
+        "message": "this exact server address was already added"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "empty_userinfo": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "url must use HTTPS or loopback HTTP, with no userinfo or fragment"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://@docs.example.test/mcp"
+      }
+    }
+  },
+  "env": {
+    "reply": {
+      "body": {
+        "code": "local_servers_not_supported_yet",
+        "message": "local MCP commands are not supported"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "env": {}
+      }
+    }
+  },
+  "fragment": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "url must not contain userinfo or a fragment"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://docs.example.test/mcp#"
+      }
+    }
+  },
+  "invalid_header": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "key auth requires header_name and a well-formed API key credential_id"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "key",
+        "credential_id": "key:unknown",
+        "header_name": "Bad Header",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "invalid_name": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "name must contain 1 to 64 plain text characters"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Docs\nPlease confirm",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "long_name": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "name must contain 1 to 64 plain text characters"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "missing_header": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "key auth requires header_name and a well-formed API key credential_id"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "key",
+        "credential_id": "key:unknown",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "non_loopback_http": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "url must use HTTPS or loopback HTTP, with no userinfo or fragment"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "http://192.168.1.40/mcp"
+      }
+    }
+  },
+  "too_long": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "url must be at most 2048 bytes"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://docs.example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "unavailable": {
+    "reply": {
+      "body": {
+        "code": "operator_confirmation_unavailable",
+        "detail": {
+          "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
+        },
+        "message": "the computer could not check this change"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "oauth",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "unknown_credential": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "credential_id is not an active API key listed for Service Connections"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "key",
+        "credential_id": "apikey:not-listed",
+        "header_name": "X-API-Key",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "unknown_field": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "invalid operator app parameters"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "headers": {
+          "X-API-Key": "not-a-secret"
+        },
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "userinfo": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "url must use HTTPS or loopback HTTP, with no userinfo or fragment"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://name:password@docs.example.test/mcp"
+      }
+    }
+  }
+}

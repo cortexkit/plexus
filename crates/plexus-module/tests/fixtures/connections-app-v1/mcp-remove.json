@@ -1,0 +1,31 @@
+{
+  "added": {
+    "reply": {
+      "body": {
+        "outcome": "removed"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.remove_mcp",
+      "params": {
+        "connection_id": "plugin-added__teamdocs"
+      }
+    }
+  },
+  "not_added": {
+    "reply": {
+      "body": {
+        "code": "not_added_server",
+        "message": "this connection is not an added MCP server"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.remove_mcp",
+      "params": {
+        "connection_id": "brave"
+      }
+    }
+  }
+}

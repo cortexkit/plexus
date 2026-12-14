@@ -1,0 +1,58 @@
+{
+  "key": {
+    "reply": {
+      "body": {
+        "connection_id": "plugin-added__teamdocs2",
+        "state": "pending"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "key",
+        "credential_id": "apikey:team-docs",
+        "header_name": "X-API-Key",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://192.168.10.8/mcp"
+      }
+    }
+  },
+  "none": {
+    "reply": {
+      "body": {
+        "connection_id": "plugin-added__teamdocs3",
+        "state": "pending"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [],
+        "url": "http://[::1]:8080/mcp"
+      }
+    }
+  },
+  "oauth": {
+    "reply": {
+      "body": {
+        "connection_id": "plugin-added__teamdocs",
+        "state": "auth_required"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "oauth",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  }
+}

@@ -1,0 +1,662 @@
+use super::{
+    app_ops::{answer_check, begin_check},
+    *,
+};
+use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
+use plexus_core::storage::catalog_plugins::PluginPairChange;
+use std::{collections::BTreeMap, sync::Mutex};
+
+const ADD: &str = "connections.add_mcp";
+const REMOVE: &str = "connections.remove_mcp";
+const URL: &str = "https://Docs.Example.test:443/MCP?team=dev";
+const KEY: &str = "apikey:team-docs";
+const PACKAGE: &str = "@local/plugin-teamdocs";
+const TAG: &str = "plugin:local.teamdocs/v1";
+const AGENT: &str = "fixture-agent";
+
+struct Vault(Value);
+
+impl CkcredRoutePeer for Vault {
+    fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
+        assert_eq!(method, "credential.list_scoped");
+        assert_eq!(params, json!({}));
+        Ok(self.0.clone())
+    }
+}
+
+fn vault(rows: Vec<Value>) -> Vault {
+    Vault(json!({"result":{"credentials":rows,"grant_tuples":[
+        {"operation":"list","selector_kind":"category","selector":"connector"},
+        {"operation":"read","selector_kind":"category","selector":"connector"}
+    ]}}))
+}
+
+fn key_row() -> Value {
+    json!({"id":KEY,"type":"apikey","provider":null,"state":"active","categories":["connector"],
+        "incarnation":"00000000000000000000000000000001","record_version":1})
+}
+
+fn offline_rig() -> (Scratch, Rig) {
+    let scratch = Scratch::directory("added-mcp-app");
+    let mut rig = Rig::new();
+    let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
+        &scratch.join("missing-connection.json"),
+    ));
+    runtime.vault_peer = Some(Arc::new(vault(vec![key_row()])));
+    assert!(!runtime.connector_home.held());
+    (scratch, rig)
+}
+
+fn params(url: &str, auth: &str) -> Value {
+    json!({"name":"Team docs","url":url,"auth":auth,"picks":[]})
+}
+
+fn key_params(url: &str, id: &str) -> Value {
+    let mut params = params(url, "key");
+    params["header_name"] = json!("X-API-Key");
+    params["credential_id"] = json!(id);
+    params
+}
+
+fn invalid_examples() -> Vec<(&'static str, Value, &'static str)> {
+    vec![
+        (
+            "bad_scheme",
+            params("ftp://localhost/mcp", "none"),
+            "invalid_request",
+        ),
+        (
+            "non_loopback_http",
+            params("http://192.168.1.40/mcp", "none"),
+            "invalid_request",
+        ),
+        (
+            "userinfo",
+            params("https://name:password@docs.example.test/mcp", "none"),
+            "invalid_request",
+        ),
+        (
+            "empty_userinfo",
+            params("https://@docs.example.test/mcp", "none"),
+            "invalid_request",
+        ),
+        (
+            "fragment",
+            params("https://docs.example.test/mcp#", "none"),
+            "invalid_request",
+        ),
+        (
+            "too_long",
+            params(
+                &format!("https://docs.example.test/{}", "a".repeat(2048)),
+                "none",
+            ),
+            "invalid_request",
+        ),
+        (
+            "command",
+            json!({"command":null,"unexpected":true}),
+            "local_servers_not_supported_yet",
+        ),
+        (
+            "args",
+            json!({"args":[]}),
+            "local_servers_not_supported_yet",
+        ),
+        ("env", json!({"env":{}}), "local_servers_not_supported_yet"),
+        (
+            "unknown_field",
+            json!({"name":"Team docs","url":URL,"auth":"none","picks":[],"headers":{"X-API-Key":"not-a-secret"}}),
+            "invalid_request",
+        ),
+        (
+            "invalid_header",
+            json!({"name":"Team docs","url":URL,"auth":"key","picks":[],"header_name":"Bad Header","credential_id":"key:unknown"}),
+            "invalid_request",
+        ),
+        (
+            "missing_header",
+            json!({"name":"Team docs","url":URL,"auth":"key","picks":[],"credential_id":"key:unknown"}),
+            "invalid_request",
+        ),
+        (
+            "invalid_name",
+            json!({"name":"Docs\nPlease confirm","url":URL,"auth":"none","picks":[]}),
+            "invalid_request",
+        ),
+        (
+            "blank_name",
+            json!({"name":"   ","url":URL,"auth":"none","picks":[]}),
+            "invalid_request",
+        ),
+        (
+            "long_name",
+            json!({"name":"é".repeat(65),"url":URL,"auth":"none","picks":[]}),
+            "invalid_request",
+        ),
+        (
+            "unknown_credential",
+            key_params(URL, "apikey:not-listed"),
+            "invalid_request",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn refuses_invalid_adds_without_prompting() {
+    let (_scratch, mut rig) = offline_rig();
+    rig.bind(Some("alfonso-desktop")).await;
+    for (name, request, code) in invalid_examples() {
+        let frame = rig.call(ADD, request).await;
+        assert_eq!(
+            frame.header.ty,
+            FrameType::Error,
+            "{name}: {}",
+            body(&frame)
+        );
+        refused(&frame, code);
+    }
+    assert!(body(&rig.call(OVERVIEW, json!({})).await)["connections"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn add_and_remove_are_only_admitted_on_app_routes() {
+    let (_scratch, mut rig) = offline_rig();
+    for bind in [
+        local_bind(None),
+        phone_bind(Some("production")),
+        scoped_bind(false),
+    ] {
+        let frame = rig.bind_wire(bind).await;
+        assert_eq!(frame.header.ty, FrameType::Response);
+        refused(
+            &rig.call(ADD, params(URL, "none")).await,
+            "caller_not_allowed",
+        );
+        refused(
+            &rig.call(REMOVE, json!({"connection_id":"added__docs"}))
+                .await,
+            "caller_not_allowed",
+        );
+    }
+    let frame = rig.bind_wire(paired_bind("fed-app", "app")).await;
+    assert_eq!(frame.header.ty, FrameType::Response);
+    let (id, check, _) = begin_check(&mut rig, ADD, params(URL, "none")).await;
+    let added = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(added.header.ty, FrameType::Response, "{}", body(&added));
+    let (id, check, _) = begin_check(
+        &mut rig,
+        REMOVE,
+        json!({"connection_id":body(&added)["connection_id"]}),
+    )
+    .await;
+    let removed = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(removed.header.ty, FrameType::Response, "{}", body(&removed));
+}
+
+#[tokio::test]
+async fn refuses_a_bad_header_an_unknown_pick_and_catalog_plugin_removal_without_prompting() {
+    let (scratch, mut rig) = offline_rig();
+    let fleet = fleet_once(&mut rig, &scratch).await;
+    seed(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    let mut invalid = key_params(URL, KEY);
+    invalid["header_name"] = json!("X-Bad Header");
+    let reply = rig.call(ADD, invalid).await;
+    refused(&reply, "invalid_request");
+    assert!(body(&reply)["message"]
+        .as_str()
+        .unwrap()
+        .contains("header token"));
+
+    let mut unknown = params(URL, "none");
+    unknown["picks"] = json!(["not-in-fleet"]);
+    refused(&rig.call(ADD, unknown).await, "unknown_agent");
+    fleet.await.unwrap();
+
+    refused(
+        &rig.call(REMOVE, json!({"connection_id":"plugin-ck__linear"}))
+            .await,
+        "not_added_server",
+    );
+    assert!(rig
+        .state
+        .store()
+        .connection("direct", "plugin-ck__linear")
+        .unwrap()
+        .is_some());
+}
+
+fn sample(method: &str, params: Value, frame: &Frame) -> Value {
+    json!({"request":{"method":method,"params":params},"reply":sample_frame(frame)})
+}
+
+async fn confirm(rig: &mut Rig, method: &str, params: Value) -> Frame {
+    let (id, check, wire) = begin_check(rig, method, params).await;
+    let summary = wire["summary"].as_str().expect("presence prompt summary");
+    assert!(!summary.contains('\n'));
+    assert!(summary.chars().count() <= 200, "{summary}");
+    answer_check(rig, id, &check, None).await
+}
+
+pub(super) async fn capture() -> Vec<(&'static str, Value)> {
+    let (_scratch, mut rig) = offline_rig();
+    seed(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    let before = body(&rig.call(OVERVIEW, json!({})).await);
+    let mut refusals = serde_json::Map::new();
+    for (name, request, code) in invalid_examples() {
+        let frame = rig.call(ADD, request.clone()).await;
+        refused(&frame, code);
+        refusals.insert(name.into(), sample(ADD, request, &frame));
+    }
+    for (name, refusal) in [
+        ("declined", subc_protocol::error_codes::OPERATOR_DECLINED),
+        ("unavailable", "OPERATOR_UNAVAILABLE"),
+    ] {
+        let request = params(URL, "oauth");
+        let (id, check, _) = begin_check(&mut rig, ADD, request.clone()).await;
+        let frame = answer_check(&mut rig, id, &check, Some(refusal)).await;
+        if name == "declined" {
+            assert_eq!(body(&frame), json!({"outcome":"declined"}));
+        } else {
+            refused(&frame, "operator_confirmation_unavailable");
+        }
+        refusals.insert(name.into(), sample(ADD, request, &frame));
+    }
+    assert_eq!(body(&rig.call(OVERVIEW, json!({})).await), before);
+
+    let mut adds = serde_json::Map::new();
+    let mut added_id = Value::Null;
+    for (name, request, state) in [
+        ("oauth", params(URL, "oauth"), "auth_required"),
+        (
+            "key",
+            key_params("https://192.168.10.8/mcp", KEY),
+            "pending",
+        ),
+        ("none", params("http://[::1]:8080/mcp", "none"), "pending"),
+    ] {
+        let frame = confirm(&mut rig, ADD, request.clone()).await;
+        assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
+        let reply = body(&frame);
+        if name == "oauth" {
+            added_id = reply["connection_id"].clone();
+        }
+        assert_eq!(reply["state"], state, "{reply}");
+        adds.insert(name.into(), sample(ADD, request, &frame));
+    }
+    let request = params(URL, "none");
+    let dup = rig.call(ADD, request.clone()).await;
+    refused(&dup, "server_already_added");
+    assert_eq!(body(&dup)["detail"]["connection_id"], added_id);
+    refusals.insert("duplicate_url".into(), sample(ADD, request, &dup));
+
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    let row = connection_row(&overview, &added_id);
+    assert_eq!(row["url"], URL);
+    assert_eq!(row["origin"], "added");
+    assert_eq!(row["plugin"], PACKAGE);
+    assert_eq!(row["owner"], "direct");
+    assert_eq!(row["name"], "Team docs");
+    assert_ne!(before["digest"], overview["digest"]);
+    assert!(connection_row(&overview, &json!("brave"))
+        .get("origin")
+        .is_none());
+
+    let request = json!({"connection_id":"brave"});
+    let ordinary_remove = rig.call(REMOVE, request.clone()).await;
+    refused(&ordinary_remove, "not_added_server");
+    let remove = json!({"connection_id":added_id});
+    let frame = confirm(&mut rig, REMOVE, remove.clone()).await;
+    assert_eq!(body(&frame), json!({"outcome":"removed"}));
+    let after = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_ne!(overview["digest"], after["digest"]);
+    assert!(connection_row(&after, &added_id).is_null());
+    vec![
+        ("mcp-add.json", Value::Object(adds)),
+        ("mcp-add-refusals.json", Value::Object(refusals)),
+        ("mcp-overview-row.json", row),
+        (
+            "mcp-remove.json",
+            json!({"added":sample(REMOVE, remove, &frame),"not_added":sample(REMOVE, request, &ordinary_remove)}),
+        ),
+        ("mcp-access.json", capture_access().await),
+    ]
+}
+
+fn connection_row(overview: &Value, id: &Value) -> Value {
+    overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["connection_id"] == *id)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+async fn fleet_once(rig: &mut Rig, scratch: &Scratch) -> tokio::task::JoinHandle<()> {
+    use crate::test_fixtures::entorhinal_wire::{accept_route, recv, send, EPOCH};
+    use subc_transport::{
+        connection_file, generate_daemon_id, generate_key, ConnectionInfo, Endpoint, SCHEMA_VERSION,
+    };
+    let path = scratch.join("fleet-connection.json");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connection = ConnectionInfo {
+        schema: SCHEMA_VERSION,
+        wire_version: None,
+        endpoints: vec![Endpoint {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+        }],
+        key: generate_key().unwrap(),
+        daemon_id: generate_daemon_id().unwrap(),
+        pid: std::process::id(),
+        daemon_ver: "0.41.0".into(),
+    };
+    connection_file::write_atomic(&path, &connection).unwrap();
+    Arc::get_mut(&mut rig.state)
+        .unwrap()
+        .runtime
+        .catalog_consumer_connection_file = Some(path);
+    tokio::spawn(async move {
+        const CHANNEL: u16 = 33;
+        let mut socket = accept_route(&listener, &connection, CHANNEL).await;
+        let request = recv(&mut socket).await;
+        assert_eq!(
+            body(&request),
+            json!({"method":"agent.fleet_identity","params":{}})
+        );
+        send(&mut socket, FrameType::Response, CHANNEL, EPOCH, request.header.corr,
+            json!({"result":{"agents":[{"agentId":AGENT,"displayName":"Ada"},{"agentId":"not-picked","displayName":"Bo"}]}}).to_string().into_bytes(),
+        ).await;
+    })
+}
+
+async fn capture_access() -> Value {
+    let (scratch, mut rig) = offline_rig();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let output = Arc::clone(&events);
+    Arc::get_mut(&mut rig.state)
+        .unwrap()
+        .runtime
+        .catalog_plugin_wakes
+        .access_sink
+        .set(Arc::new(move |changes: &[PluginPairChange]| {
+            output
+                .lock()
+                .unwrap()
+                .extend(changes.iter().map(crate::plugin_access::event_body));
+        }))
+        .ok()
+        .expect("empty test sink");
+    let fleet = fleet_once(&mut rig, &scratch).await;
+    rig.bind(Some("alfonso-desktop")).await;
+    let mut add = params(URL, "oauth");
+    add["picks"] = json!([AGENT]);
+    let (id, check, wire) = begin_check(&mut rig, ADD, add).await;
+    assert!(wire["summary"].as_str().unwrap().contains(" for Ada"));
+    let frame = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
+    fleet.await.unwrap();
+    let connection = body(&frame)["connection_id"].as_str().unwrap().to_owned();
+    let granted = body(
+        &rig.call(crate::plugin_access::LIST, json!({"agent_id":AGENT}))
+            .await,
+    );
+    let grant_row = &granted["result"]["plugins"][0];
+    assert_eq!(grant_row["state"], "granted", "{granted}");
+    assert!(grant_row["permission_id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("plx_")));
+    let request = json!({"agent_id":"not-picked"});
+    let frame = rig.call(crate::plugin_access::LIST, request.clone()).await;
+    assert_eq!(
+        body(&frame)["result"]["plugins"],
+        json!([{
+            "package":PACKAGE,"tag":TAG,"title":"Team docs","state":"none"
+        }])
+    );
+    let list = sample(crate::plugin_access::LIST, request, &frame);
+    assert_eq!(
+        cortexkit_role_tool_provider::plugin_package_for_tag(TAG).as_deref(),
+        Some(PACKAGE)
+    );
+    let headers: BTreeMap<_, _> = crate::bus::plugin_access_headers(AGENT, PACKAGE)
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        *events.lock().unwrap(),
+        [json!({"agent_id":AGENT,"package":PACKAGE,"state":"granted"})]
+    );
+
+    let store = rig.state.store().clone();
+    store
+        .apply_catalog_plugins("empty-catalog", &[], &Default::default())
+        .unwrap();
+    assert!(store.connection("direct", &connection).unwrap().is_some());
+    let remove = confirm(&mut rig, REMOVE, json!({"connection_id":connection})).await;
+    assert_eq!(body(&remove), json!({"outcome":"removed"}));
+    assert!(store
+        .manifest_json(plexus_core::CATALOG_PRINCIPAL, "added__teamdocs")
+        .unwrap()
+        .is_none());
+    assert!(store.connection("direct", &connection).unwrap().is_none());
+    assert_eq!(
+        store
+            .list_all_grants("direct")
+            .unwrap()
+            .iter()
+            .filter(|grant| grant.state == "revoked")
+            .count(),
+        2
+    );
+    let events = events.lock().unwrap();
+    assert_eq!(
+        events[1],
+        json!({"agent_id":AGENT,"package":PACKAGE,"state":"none"})
+    );
+    assert_eq!(events.len(), 2);
+    json!({"list":list,"plugin_access_changed":[
+        {"version":1,"headers":headers,"body":events[0]},
+        {"version":1,"headers":headers,"body":events[1]}
+    ]})
+}
+
+#[tokio::test]
+async fn accepts_exact_remote_addresses_and_notifies_watch_on_add_and_remove() {
+    let (_scratch, mut rig) = offline_rig();
+    rig.bind(Some("alfonso-desktop")).await;
+    let watch = rig
+        .request(17, 3, json!({"method":WATCH,"params":{"digest":"stale"}}))
+        .await;
+    let original = body(&rig.frame(watch).await);
+    for (index, url) in [
+        URL.to_owned(),
+        "https://docs.example.test/MCP?team=dev".to_owned(),
+        "http://localhost:3000/mcp".to_owned(),
+        "http://127.23.1.9/mcp".to_owned(),
+        "https://10.1.2.3/mcp".to_owned(),
+        format!(
+            "https://docs.example.test/{}",
+            "a".repeat(2048 - "https://docs.example.test/".len())
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut request = params(&url, "none");
+        if index == 5 {
+            request["name"] = json!("é".repeat(64));
+        }
+        // A separate rig is not needed, but the watch and mutation reply can
+        // arrive in either order after the transaction commits.
+        let (id, check, _) = begin_check(&mut rig, ADD, request).await;
+        let (reply, notice) = answer_with_watch(&mut rig, id, &check, watch).await;
+        let response = body(&reply);
+        assert_eq!(response["state"], "pending", "{response}");
+        let overview = body(&rig.call(OVERVIEW, json!({})).await);
+        assert_eq!(
+            connection_row(&overview, &response["connection_id"])["url"],
+            url
+        );
+        assert_eq!(body(&notice)["digest"], overview["digest"]);
+        if index == 1 {
+            assert_ne!(response["connection_id"], "plugin-added__teamdocs");
+        }
+        let (id, check, _) = begin_check(
+            &mut rig,
+            REMOVE,
+            json!({"connection_id":response["connection_id"]}),
+        )
+        .await;
+        let (reply, notice) = answer_with_watch(&mut rig, id, &check, watch).await;
+        assert_eq!(body(&reply)["outcome"], "removed");
+        assert_eq!(body(&notice), original);
+    }
+    rig.cancel(watch).await;
+}
+
+async fn answer_with_watch(rig: &mut Rig, id: u64, check: &Frame, watch: u64) -> (Frame, Frame) {
+    let frame = Frame::build_with_version(
+        check.header.ver,
+        FrameType::Response,
+        wire::control_flags(),
+        0,
+        0,
+        check.header.corr,
+        serde_json::to_vec(&subc_protocol::session::OperatorConfirmReply::confirmed()).unwrap(),
+    )
+    .unwrap();
+    assert!(rig.routes.control_replies.complete(frame));
+    let mut reply = None;
+    let mut notice = None;
+    for _ in 0..2 {
+        let frame = bounded::recv_within(
+            rig.replies.recv(),
+            std::time::Duration::from_secs(5),
+            "mutation or watch",
+        )
+        .await;
+        match frame.header.corr {
+            corr if corr == id => reply = Some(frame),
+            corr if corr == watch => notice = Some(frame),
+            corr => panic!("unexpected correlation {corr}"),
+        }
+    }
+    (reply.unwrap(), notice.unwrap())
+}
+
+#[tokio::test]
+async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
+    use crate::facade::plugin_tests::{call, routes};
+    use plexus_core::{McpRemoteTransport, StubCredentialSource};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use subc_protocol::call_mode::CallMode;
+
+    crate::test_support::assert_loopback_is_not_proxied();
+    for auth in ["none", "key"] {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let (url, vendor) = crate::test_http::FixedRequestServer::start(
+            3,
+            "added MCP",
+            move |_, request| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                let (head, body) = request.split_once("\r\n\r\n").unwrap();
+                assert!(head.starts_with("POST /mcp HTTP/1.1"));
+                assert_eq!(
+                    head.to_ascii_lowercase().contains("x-api-key: fixture-key"),
+                    auth == "key"
+                );
+                assert!(!head.to_ascii_lowercase().contains("authorization:"));
+                let body: Value = serde_json::from_str(body).unwrap();
+                let result = match body["method"].as_str().unwrap() {
+                "initialize" => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
+                "notifications/initialized" => return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+                "tools/list" => json!({"tools":[
+                    {"name":"read-docs","title":"Read docs","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},
+                    {"name":"get_connection_string","inputSchema":{"type":"object"}}
+                ]}),
+                method => panic!("unexpected MCP method {method}"),
+            };
+                let reply = json!({"jsonrpc":"2.0","id":body["id"],"result":result}).to_string();
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len())
+            },
+        );
+        let mut rig = Rig::new();
+        let store = rig.state.store().clone();
+        let credentials = Arc::new(StubCredentialSource::default());
+        credentials.set_success(KEY.as_bytes(), b"fixture-key".to_vec(), None, 1);
+        let mut runtime = ModuleRuntime::with_stub_credentials_and_mcp_transport(
+            store.clone(),
+            credentials,
+            Arc::new(McpRemoteTransport::default()),
+            None,
+        );
+        runtime.vault_peer = Some(Arc::new(vault(vec![key_row()])));
+        Arc::get_mut(&mut rig.state).unwrap().runtime = runtime;
+        rig.bind(Some("alfonso-desktop")).await;
+        let url = format!("{url}/mcp");
+        let request = if auth == "key" {
+            key_params(&url, KEY)
+        } else {
+            params(&url, auth)
+        };
+        let (id, check, _) = begin_check(&mut rig, ADD, request).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        let frame = answer_check(&mut rig, id, &check, None).await;
+        assert_eq!(body(&frame)["state"], "pending");
+        let id = body(&frame)["connection_id"].as_str().unwrap().to_owned();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let tools = body(
+                    &rig.call("connections.tools", json!({"connection_id":id}))
+                        .await,
+                );
+                if tools["tools"]
+                    .as_array()
+                    .is_some_and(|tools| !tools.is_empty())
+                {
+                    assert_eq!(
+                        tools["tools"][0]["held_reason"],
+                        "credential_returning_tool"
+                    );
+                    assert_eq!(tools["tools"][1]["label"], "read");
+                    assert_eq!(tools["tools"][1]["status"], "active");
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("discovery did not record tools for auth {auth}"));
+        tokio::task::spawn_blocking(move || vendor.join().unwrap())
+            .await
+            .unwrap();
+        let state = rig.state.clone();
+        tokio::task::spawn_blocking(move || {
+            let service = routes(CallMode::Classic, "head", None, false, false);
+            let catalog = call(
+                &state,
+                &service,
+                cortexkit_role_tool_provider::ops::TOOL_CATALOG,
+                json!({"preset":"head","params":{"tools":[TAG]}}),
+            );
+            assert_eq!(
+                catalog["tools"][0]["name"], "teamdocs_read-docs",
+                "{catalog}"
+            );
+            let unpicked = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+            let reply = call(&state, &unpicked, "teamdocs_read-docs", json!({}));
+            assert_eq!(reply["error"]["code"], "agent_grant_absent", "{reply}");
+        })
+        .await
+        .unwrap();
+    }
+}
