@@ -1245,6 +1245,176 @@ mod tests {
     }
 
     #[test]
+    fn server_tools_require_a_new_approval_when_the_plugin_url_changes() {
+        use crate::storage::catalog_plugins::ReviewedPlugin;
+        use crate::storage::{
+            ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision,
+        };
+
+        const OWNER: &str = "direct";
+        const ID: &str = "plugin-mock";
+        let (store, _scratch) = test_store();
+        let plugin = |version: &str, url: &str| {
+            let mut manifest = test_manifest();
+            manifest.tools = Some(Tools::FromServer);
+            manifest.description = format!("Mock plugin {version}");
+            manifest.transport.url = url.into();
+            let manifest = ingest_value(serde_json::to_value(manifest).unwrap()).unwrap();
+            ReviewedPlugin {
+                package: "@cortexkit/plugin-mock".into(),
+                version: version.into(),
+                manifest_sha256: manifest.content_hash.clone(),
+                archive_sha256: version.into(),
+                key_provider: None,
+                manifest,
+            }
+        };
+        let apply = |plugin: &ReviewedPlugin| {
+            store
+                .apply_catalog_plugins(
+                    &plugin.version,
+                    std::slice::from_ref(plugin),
+                    &Default::default(),
+                )
+                .unwrap()
+        };
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let tools = [
+            action("read_tool", json!({"type":"object"})),
+            action("write_tool", json!({"type":"object"})),
+        ];
+        let reconcile = |plugin: &ReviewedPlugin| {
+            reconciler
+                .reconcile_actions(OWNER, ID, &plugin.manifest.manifest, &tools)
+                .unwrap();
+        };
+        let inventory = || store.server_tools(OWNER, ID).unwrap().unwrap();
+        let set = |choice| store.set_server_tool(OWNER, ID, choice, "desktop").unwrap();
+        let approve = |row: &ServerToolRow| {
+            store
+                .approve_server_tools(
+                    OWNER,
+                    ID,
+                    &[ToolRevision {
+                        name: row.name.clone(),
+                        revision: row.revision.clone(),
+                    }],
+                )
+                .unwrap()
+        };
+
+        let v1 = plugin("1.0.0", "http://127.0.0.1/mcp");
+        assert_eq!(apply(&v1), [ID]);
+        reconcile(&v1);
+        assert_eq!(approve(&inventory()[0]), Ok(()));
+        set(ToolChoice {
+            name: "write_tool",
+            off: Some(true),
+            label: Some(ToolChoiceLabel::Destructive),
+            revision: None,
+        })
+        .unwrap();
+        let original = inventory();
+        assert_eq!(original.len(), 2);
+
+        let v2 = plugin("1.1.0", &v1.manifest.manifest.transport.url);
+        assert_eq!(apply(&v2), [ID]);
+        for (row, old) in inventory().iter().zip(&original) {
+            assert_eq!(row.revision, old.revision);
+            assert_eq!(row.status, old.status);
+            assert_eq!(row.held_reason, None);
+        }
+
+        // An explicitly written default port still changes the reviewed address.
+        let v3 = plugin("1.2.0", "http://127.0.0.1:80/mcp");
+        assert_eq!(apply(&v3), [ID]);
+        assert_eq!(
+            approve(&original[0]),
+            Err(ToolRefusal::RevisionChanged("read_tool".into()))
+        );
+        assert_eq!(
+            set(ToolChoice {
+                name: "write_tool",
+                off: Some(false),
+                label: None,
+                revision: Some(&original[1].revision),
+            }),
+            Err(ToolRefusal::RevisionChanged("write_tool".into()))
+        );
+        assert_eq!(
+            set(ToolChoice {
+                name: "read_tool",
+                off: None,
+                label: Some(ToolChoiceLabel::Read),
+                revision: Some(&original[0].revision),
+            }),
+            Err(ToolRefusal::RevisionChanged("read_tool".into()))
+        );
+        let held = inventory();
+        assert_eq!(held.len(), 2);
+        for (row, old) in held.iter().zip(&original) {
+            assert_ne!(row.revision, old.revision);
+            assert_eq!(
+                row.held_reason.as_deref(),
+                Some("tool_changed_requires_approval")
+            );
+        }
+        assert_eq!(held[0].status, "held");
+        assert_eq!(held[1].status, "off");
+
+        reconcile(&v3);
+        let rediscovered = inventory();
+        assert_eq!(rediscovered[0].status, "held");
+        assert_eq!(rediscovered[0].revision, held[0].revision);
+        set(ToolChoice {
+            name: "read_tool",
+            off: Some(true),
+            label: None,
+            revision: None,
+        })
+        .unwrap();
+        let switched_off = &inventory()[0];
+        assert_eq!(switched_off.status, "off");
+        assert_eq!(switched_off.held_reason, held[0].held_reason);
+        for (label, expected) in [
+            (ToolChoiceLabel::Write, "write"),
+            (ToolChoiceLabel::Destructive, "destructive"),
+        ] {
+            set(ToolChoice {
+                name: "read_tool",
+                off: None,
+                label: Some(label),
+                revision: None,
+            })
+            .unwrap();
+            assert_eq!(inventory()[0].label, expected);
+        }
+        set(ToolChoice {
+            name: "read_tool",
+            off: Some(false),
+            label: None,
+            revision: Some(&held[0].revision),
+        })
+        .unwrap();
+        assert_eq!(inventory()[0].status, "held");
+        assert_eq!(approve(&held[0]), Ok(()));
+        assert_eq!(approve(&held[1]), Ok(()));
+        assert!(apply(&v3).is_empty());
+        reconcile(&v3);
+        let current = inventory();
+        assert_eq!(current[0].status, "active");
+        assert_eq!(current[0].revision, held[0].revision);
+        assert_eq!(current[1].status, "off");
+        assert_eq!(current[1].label, "destructive");
+        assert_eq!(current[1].label_source, "you");
+        assert_eq!(current[1].held_reason, None);
+    }
+
+    #[test]
     fn server_tools_leave_shipped_mcp_pins_and_policy_unchanged() {
         let (store, _scratch) = test_store();
         let reconciler = CatalogReconciler::new(

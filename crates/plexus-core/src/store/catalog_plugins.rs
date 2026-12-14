@@ -1,10 +1,11 @@
 //! Durable state for connectors on Entorhinal's computer install target.
 
 use super::catalog_store::{
-    retire_manifest_on_conn, seed_catalog_plugin_from_manifest_on_conn, upsert_manifest_on_conn,
+    hold_tools_for_url_change, retire_manifest_on_conn, seed_catalog_plugin_from_manifest_on_conn,
+    upsert_manifest_on_conn,
 };
 use super::*;
-use crate::manifest::{AppManifest, AuthMode, IngestedManifest};
+use crate::manifest::{AppManifest, AuthMode, IngestedManifest, Tools};
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -669,19 +670,14 @@ fn install_on_conn(
         )?;
         true
     } else {
+        let next = &plugin.manifest.manifest;
+        let url_changed = previous_manifest
+            .as_ref()
+            .and_then(|manifest| manifest["transport"]["url"].as_str())
+            != Some(next.transport.url.as_str());
         // The new transport can be used before the next vault listing. Drop
         // the live binding now, but retain the remembered account for matching.
-        let mcp_resource_changed =
-            plugin
-                .manifest
-                .manifest
-                .mcp_oauth_resource()
-                .is_some_and(|url| {
-                    previous_manifest
-                        .as_ref()
-                        .and_then(|manifest| manifest["transport"]["url"].as_str())
-                        != Some(url)
-                });
+        let mcp_resource_changed = url_changed && next.mcp_oauth_resource().is_some();
         if previous_manifest.as_ref().map(|manifest| &manifest["auth"])
             != Some(&plugin.manifest.json["auth"])
             || prior.and_then(|row| row.key_provider.as_ref()) != plugin.key_provider.as_ref()
@@ -692,6 +688,9 @@ fn install_on_conn(
                  WHERE principal=?2 AND connection_id=?3 AND status IN ('active', 'auth_required', 'degraded')",
                 (status, OWNER, &connection_id),
             )?;
+        }
+        if url_changed && next.tools == Some(Tools::FromServer) {
+            hold_tools_for_url_change(conn, OWNER, &connection_id, now)?;
         }
         let updated = conn.execute(
             "UPDATE connections SET generation=generation+1, resource_filters=?1, updated_at_ms=?2

@@ -621,6 +621,7 @@ macro_rules! tool_off_predicate {
 
 #[path = "catalog/server_tools.rs"]
 mod server_tools;
+pub(super) use server_tools::hold_tools_for_url_change;
 pub(crate) use server_tools::ServerObservation;
 pub use server_tools::{ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
 
