@@ -83,6 +83,7 @@ pub(crate) fn envelope(
     context: &EnvelopeContext,
     observed_at_ms: i64,
     bound_credential_reference: Option<&str>,
+    state_transition: Option<&str>,
 ) -> Result<String, EventKeyError> {
     // Review and dequeue notices start at v1 with a normalized body, unlike the legacy
     // events whose v1 body is the vendor object. Do not reshape that body.
@@ -97,17 +98,20 @@ pub(crate) fn envelope(
         event_kind,
         GithubEventKind::Issue | GithubEventKind::PullRequest
     );
-    let action = match &context.source {
+    let action = match (state_transition, &context.source) {
+        // The first same-second delivery owns the body, but its action may be
+        // generic even when its state shows a close or reopen.
+        (Some(transition), _) => json!(transition),
         // GitHub can send a default status change before the opening webhook.
         // Same-second deliveries share an event key and the first body wins, so
         // label the new item as opened just as polling does.
-        EnvelopeSource::Webhook(_) if at_creation && is_issue_or_pr => json!("opened"),
-        EnvelopeSource::Webhook(action) => json!(action),
-        EnvelopeSource::Poll if matches!(event_kind, GithubEventKind::Release) => {
+        (_, EnvelopeSource::Webhook(_)) if at_creation && is_issue_or_pr => json!("opened"),
+        (_, EnvelopeSource::Webhook(action)) => json!(action),
+        (_, EnvelopeSource::Poll) if matches!(event_kind, GithubEventKind::Release) => {
             json!("published")
         }
-        EnvelopeSource::Poll if at_creation => json!("opened"),
-        EnvelopeSource::Poll => json!("updated"),
+        (_, EnvelopeSource::Poll) if at_creation => json!("opened"),
+        (_, EnvelopeSource::Poll) => json!("updated"),
     };
     let mut body = json!({"event_key":event_key,"kind":event_kind.as_str(),"repo":repo.to_ascii_lowercase(),
         "action":action,"actor_logins":null,"actor_unknown":null,
@@ -333,7 +337,17 @@ mod tests {
         context: &EnvelopeContext,
         observed_at_ms: i64,
     ) -> Result<String, EventKeyError> {
-        super::envelope(key, event, repo, item, actor, context, observed_at_ms, None)
+        super::envelope(
+            key,
+            event,
+            repo,
+            item,
+            actor,
+            context,
+            observed_at_ms,
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -353,6 +367,7 @@ mod tests {
                 &EnvelopeContext::default(),
                 OBSERVED_AT_MS,
                 Some("github_app:example-app"),
+                None,
             )
             .unwrap();
             let body: Value = serde_json::from_str(&body).unwrap();

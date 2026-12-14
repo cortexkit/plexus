@@ -396,6 +396,68 @@ fn keyed_poll_markers_keep_change_out_of_bodies_and_pr_branch_out_of_headers() {
 }
 
 #[test]
+fn keyed_poll_derives_issue_and_pr_state_transitions() {
+    let f = Fixture::new(true);
+    for (action, kind, before, after, transition) in [
+        (
+            "list_issues",
+            crate::event_key::GITHUB_ISSUE_CHANGED,
+            "closed",
+            "open",
+            "reopened",
+        ),
+        (
+            "list_pull_requests",
+            crate::event_key::GITHUB_PR_CHANGED,
+            "open",
+            "closed",
+            "closed",
+        ),
+    ] {
+        let watch = f.watch(action);
+        let mut item = issue(7, "2026-10-07T00:00:00Z");
+        let is_issue = action == "list_issues";
+        let first_change = is_issue.then_some("updated");
+        for (updated, state, change, body_action) in [
+            ("2026-10-07T00:01:00Z", before, first_change, "updated"),
+            ("2026-10-07T00:02:00Z", after, Some(transition), transition),
+        ] {
+            item["state"] = json!(state);
+            item["updated_at"] = json!(updated);
+            if !is_issue {
+                item["merged"] = json!(state == "closed");
+            }
+            f.mock.set_response_for_method(
+                action,
+                "",
+                MockResponse::Success(if is_issue {
+                    json!({"issues":[item]})
+                } else {
+                    json!([item])
+                }),
+            );
+            assert!(matches!(
+                f.poll(&watch),
+                PollCycle::Completed { inserted: 1, .. }
+            ));
+            let key = crate::event_key::derive_event_key(
+                kind,
+                &json!({"repo_id":101,"number":7,"updated_at":updated}),
+            )
+            .unwrap();
+            let row = f.store.canonical_event_by_key(&key).unwrap().unwrap();
+            assert_eq!(row.change.as_deref(), change);
+            let body: Value = serde_json::from_str(row.envelope_v2.as_deref().unwrap()).unwrap();
+            assert_eq!(body["action"], body_action);
+            assert_eq!(body["state"], state);
+            if !is_issue {
+                assert_eq!(body["merged"], state == "closed");
+            }
+        }
+    }
+}
+
+#[test]
 fn unchanged_legacy_issue_is_duplicate_on_real_poll_with_no_marker() {
     let f = Fixture::new(true);
     let watch = f.watch("list_issues");

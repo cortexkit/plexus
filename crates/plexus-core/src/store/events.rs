@@ -198,7 +198,12 @@ pub(super) fn insert_keyed_event_row(
         ],
     )?;
     if let Some(identity) = &keyed.identity {
-        let binding = event_outbox::agent_binding(conn, identity)?;
+        let state_transition = github_state_transition(conn, identity, payload, activity_at_ms)?;
+        let identity = KeyedEventIdentity {
+            change: state_transition.or(identity.change),
+            ..*identity
+        };
+        let binding = event_outbox::agent_binding(conn, &identity)?;
         let envelope = crate::event_envelope::envelope(
             identity.event_key,
             identity.event_name,
@@ -208,12 +213,13 @@ pub(super) fn insert_keyed_event_row(
             &keyed.envelope_context,
             observed_at_ms,
             binding.as_ref().map(|(_, reference)| reference.as_str()),
+            state_transition,
         )
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         event_outbox::insert_marker(
             conn,
             &incoming_event_id,
-            identity,
+            &identity,
             created_at_ms,
             &envelope,
             &payload_json,
@@ -223,6 +229,57 @@ pub(super) fn insert_keyed_event_row(
     Ok(TriggerEventInsertOutcome::Inserted {
         event_id: incoming_event_id,
     })
+}
+
+fn github_state_transition(
+    conn: &Connection,
+    identity: &KeyedEventIdentity<'_>,
+    payload: &Value,
+    activity_at_ms: Option<i64>,
+) -> rusqlite::Result<Option<&'static str>> {
+    use crate::event_key::{GITHUB_ISSUE_CHANGED, GITHUB_PR_CHANGED};
+    if !matches!(
+        identity.event_name,
+        GITHUB_ISSUE_CHANGED | GITHUB_PR_CHANGED
+    ) {
+        return Ok(None);
+    }
+    let (Some(activity_at_ms), Some(state)) = (activity_at_ms, payload["state"].as_str()) else {
+        return Ok(None);
+    };
+    let (opposite, transition) = if state.eq_ignore_ascii_case("closed") {
+        ("open", "closed")
+    } else if state.eq_ignore_ascii_case("open") {
+        ("closed", "reopened")
+    } else {
+        return Ok(None);
+    };
+
+    // The outbox holds the first writer's snapshot across overlapping watches.
+    // Compare vendor seconds, not arrival times: a late delivery must not use a
+    // newer snapshot, and another notice in this second is not a prior state.
+    let second_start = activity_at_ms.saturating_sub(activity_at_ms.rem_euclid(1_000));
+    let previous: Option<String> = conn.query_row(
+        "WITH history AS (
+            SELECT COALESCE(o.body_v1, e.payload) AS body, e.activity_at_ms, o.created_at_ms, o.event_key
+            FROM event_outbox o CROSS JOIN trigger_events e ON e.event_id=o.event_id
+            WHERE o.repo_id=?1 AND o.event_name=?2 AND e.activity_at_ms<?3
+         )
+         SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM event_outbox WHERE event_key=?5) THEN (
+            SELECT lower(body ->> '$.state') FROM history
+            WHERE CASE WHEN json_valid(body) THEN body -> '$.number' END = ?4
+            ORDER BY activity_at_ms DESC, created_at_ms, event_key LIMIT 1
+         ) END",
+        (
+            identity.repo_id,
+            identity.event_name,
+            second_start,
+            payload["number"].to_string(),
+            identity.event_key,
+        ),
+        |row| row.get(0),
+    )?;
+    Ok((previous.as_deref() == Some(opposite)).then_some(transition))
 }
 
 /// Fold selected unacknowledged observation intervals into one coverage span.

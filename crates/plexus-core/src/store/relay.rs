@@ -1401,8 +1401,7 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn relay_queues_opened_envelope_when_status_changed_commits_first() {
+    fn paired_item_relay_store() -> PlexusStore {
         let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
@@ -1428,7 +1427,12 @@ mod tests {
         store
             .relay_hello("github", &hello("stream", 1, 1, 0))
             .unwrap();
+        store
+    }
 
+    #[test]
+    fn relay_queues_opened_envelope_when_status_changed_commits_first() {
+        let store = paired_item_relay_store();
         let mut event: Event = serde_json::from_value(json!({
             "seq":1,"delivery_id":"issue-status","event":"issues","action":"status_changed",
             "installation_id":42,"received_at":"2026-12-03T15:50:00.100Z",
@@ -1459,6 +1463,98 @@ mod tests {
         let body: Value = serde_json::from_str(pending[0].envelope_v2.as_deref().unwrap()).unwrap();
         assert_eq!(body["actor_logins"], json!(["status-bot"]));
         assert_eq!(body["action"], "opened");
+    }
+
+    fn relay_issue_change_pair(
+        previous: &str,
+        current: &str,
+        actions: [&str; 2],
+    ) -> event_outbox::CanonicalEvent {
+        let store = paired_item_relay_store();
+        let mut event: Event = serde_json::from_value(json!({
+            "seq":1,"delivery_id":"prior","event":"issues","action":"status_changed",
+            "installation_id":42,"received_at":"2026-12-03T15:50:00.100Z",
+            "body":{"repository":{"id":101,"full_name":"org/repo"},"sender":{"login":"prior-actor"},
+                "issue":{"number":7,"created_at":"2026-12-03T15:50:00Z","updated_at":"2026-12-03T15:50:00Z",
+                    "state":previous,"title":"Example"}}
+        }))
+        .unwrap();
+        let commit = |event: &Event| {
+            store
+                .commit_relay_event_with_outcome("github", "stream", event)
+                .unwrap()
+        };
+        assert_eq!(commit(&event), CommitOutcome::Stored);
+        let prior = store.drain_event_outbox_version(10, 2).unwrap().remove(0);
+
+        event.body["issue"]["updated_at"] = json!("2026-12-03T15:50:01Z");
+        event.body["issue"]["state"] = json!(current);
+        event.seq = 2;
+        event.delivery_id = "first".into();
+        event.action = Some(actions[0].into());
+        event.received_at = "2026-12-03T15:50:01.100Z".into();
+        event.body["sender"]["login"] = json!("first-actor");
+        assert_eq!(commit(&event), CommitOutcome::Stored);
+
+        event.seq = 3;
+        event.delivery_id = "second".into();
+        event.action = Some(actions[1].into());
+        event.received_at = "2026-12-03T15:50:01.200Z".into();
+        event.body["sender"]["login"] = json!("second-actor");
+        assert_eq!(
+            commit(&event),
+            CommitOutcome::Dropped(DropReason::AlreadyDelivered)
+        );
+
+        let mut pending = store.drain_event_outbox_version(10, 2).unwrap();
+        assert_eq!(pending.len(), 2);
+        let prior_index = pending
+            .iter()
+            .position(|row| row.event_key == prior.event_key)
+            .unwrap();
+        assert_eq!(pending.swap_remove(prior_index), prior);
+        pending.pop().unwrap()
+    }
+
+    fn assert_relay_change(row: &event_outbox::CanonicalEvent, change: &str, action: &str) {
+        assert_eq!(row.change.as_deref(), Some(change));
+        let body: Value = serde_json::from_str(row.envelope_v2.as_deref().unwrap()).unwrap();
+        assert_eq!(body["action"], action);
+        assert_eq!(body["actor_logins"], json!(["first-actor"]));
+    }
+
+    #[test]
+    fn relay_issue_change_status_then_closed() {
+        let row = relay_issue_change_pair("open", "closed", ["status_changed", "closed"]);
+        assert_relay_change(&row, "closed", "closed");
+        assert_eq!(
+            row.envelope_v2.as_deref().unwrap(),
+            concat!(
+                r#"{"action":"closed","actor_logins":["first-actor"],"actor_unknown":null,"author":null,"author_is_agent_bot":null,"#,
+                r#""comment_author":null,"comment_excerpt":null,"comment_url":null,"#,
+                r#""event_key":"4c14287c54b69f3bd3ccc9fd3752fff8bb330047b52df3aa243f4ab5db820ad4","#,
+                r#""kind":"issue","number":7,"observed_at":"2026-12-03T15:50:01.100Z","repo":"org/repo","#,
+                r#""state":"closed","title":"Example","updated_at":"2026-12-03T15:50:01Z","url":"https://github.com/org/repo/issues/7"}"#,
+            )
+        );
+    }
+
+    #[test]
+    fn relay_issue_change_closed_then_status() {
+        let row = relay_issue_change_pair("open", "closed", ["closed", "status_changed"]);
+        assert_relay_change(&row, "closed", "closed");
+    }
+
+    #[test]
+    fn relay_issue_change_status_then_reopened() {
+        let row = relay_issue_change_pair("closed", "open", ["status_changed", "reopened"]);
+        assert_relay_change(&row, "reopened", "reopened");
+    }
+
+    #[test]
+    fn relay_issue_change_status_without_a_state_change_is_updated() {
+        let row = relay_issue_change_pair("closed", "closed", ["status_changed", "labeled"]);
+        assert_relay_change(&row, "updated", "status_changed");
     }
 
     #[test]
