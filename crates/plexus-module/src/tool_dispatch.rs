@@ -466,6 +466,35 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             .await;
         }
     };
+    // The display reader's bind admits only authority-free view metadata.
+    // Guard the whole dispatch surface here so a management method cannot
+    // bypass the restriction by avoiding the facade's tool-call path.
+    if let Some(binding) = route_bindings.binding(channel, epoch)? {
+        if principal::is_tool_display_reader(&binding.principal) {
+            let name = object.get("name").and_then(Value::as_str);
+            if !matches!(
+                name,
+                Some(
+                    cortexkit_role_tool_provider::ops::TOOL_VIEWS
+                        | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
+                )
+            ) {
+                let caller = principal::principal_key(&binding.principal);
+                return send_tool_response(
+                    writer,
+                    frame.header.ver,
+                    channel,
+                    epoch,
+                    correlation,
+                    tool_error(
+                        "principal_denied",
+                        &format!("plexus connector tools are first-party only; principal '{caller}' is not eligible"),
+                    ),
+                )
+                .await;
+            }
+        }
+    }
     // Bulk reads use the facade's identical validation and refusal rendering.
     let method = object.get("method").and_then(Value::as_str);
     let operator_route = operator_confirmation::ConfirmRoute {
@@ -619,11 +648,26 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         .await;
     }
     let tool = object.get("name").and_then(Value::as_str);
+    let search_started = tool
+        .is_some_and(|name| matches!(name, manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL))
+        .then(std::time::Instant::now);
     let facade_reply = blocking_section(|| {
         facade_tool_reply_with_budget(&frame, object, state, route_bindings, budget)
     })?;
     let reply = facade_reply.body;
+    let produced_search = search_started.as_ref().map(|_| reply.clone());
     if federated::is_admission_refusal(&reply) {
+        if let (Some(started), Some(produced)) = (search_started, produced_search) {
+            crate::tool_display::spawn_record(
+                &frame,
+                object,
+                state,
+                route_bindings,
+                &produced,
+                &reply,
+                started.elapsed(),
+            );
+        }
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
             .await;
     }
@@ -723,5 +767,16 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         }
         None => reply,
     };
+    if let (Some(started), Some(produced)) = (search_started, produced_search) {
+        crate::tool_display::spawn_record(
+            &frame,
+            object,
+            state,
+            route_bindings,
+            &produced,
+            &reply,
+            started.elapsed(),
+        );
+    }
     send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply).await
 }

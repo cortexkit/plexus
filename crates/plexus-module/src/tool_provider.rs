@@ -96,7 +96,8 @@ fn modes_for(name: &str) -> Vec<CallMode> {
         | "catalog"
         | ops::TOOL_CATALOG
         | ops::ROLE_DESCRIBE
-        | ops::TOOL_WITHDRAW => {
+        | ops::TOOL_WITHDRAW
+        | ops::TOOL_VIEWS => {
             vec![CallMode::Classic, CallMode::Codemode, CallMode::Flow]
         }
         // github_react posts as the bot of the agent named in the caller's
@@ -126,7 +127,10 @@ pub(crate) fn mode_refusal(name: &str, mode: &CallMode) -> Option<ErrorBody> {
 }
 
 pub(crate) fn is_metadata_op(name: &str) -> bool {
-    matches!(name, ops::TOOL_CATALOG | ops::ROLE_DESCRIBE)
+    matches!(
+        name,
+        ops::TOOL_CATALOG | ops::ROLE_DESCRIBE | ops::TOOL_VIEWS
+    )
 }
 
 fn advertised_tools() -> Vec<Tool> {
@@ -847,9 +851,14 @@ pub(super) fn reply_for_snapshot(
         if let Some(field) = arguments.keys().next() {
             return Err(invalid_request(field, "role.describe takes no arguments"));
         }
-        let mut capabilities = ["plexus:github.read.bulk/v1", CATALOG_TOOLS, CATALOG_DIRECT]
-            .map(str::to_owned)
-            .to_vec();
+        let mut capabilities = [
+            "plexus:github.read.bulk/v1",
+            CATALOG_TOOLS,
+            CATALOG_DIRECT,
+            cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY,
+        ]
+        .map(str::to_owned)
+        .to_vec();
         if plexus_core::github::vocabulary::complete_coverage() {
             capabilities.push(plexus_core::github::vocabulary::CAPABILITY.to_owned());
         }
@@ -860,6 +869,7 @@ pub(super) fn reply_for_snapshot(
                     ops::ROLE_DESCRIBE.to_owned(),
                     ops::TOOL_CATALOG.to_owned(),
                     ops::TOOL_WITHDRAW.to_owned(),
+                    ops::TOOL_VIEWS.to_owned(),
                     plexus_core::github::reads::bot::BULK_METHOD.to_owned(),
                 ],
                 stability: "alpha".to_owned(),
@@ -869,6 +879,9 @@ pub(super) fn reply_for_snapshot(
         .with_capabilities(capabilities)
         .with_tool_capabilities(tool_capability_union());
         return Ok(serde_json::to_value(describe).expect("role description serializes"));
+    }
+    if name == ops::TOOL_VIEWS {
+        return crate::tool_display::views_reply(arguments);
     }
     // The wire type permits additive members; this provider refuses axes it
     // cannot implement rather than silently returning the default catalog.

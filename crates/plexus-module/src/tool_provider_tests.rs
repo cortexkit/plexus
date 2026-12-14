@@ -289,10 +289,80 @@ async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
             "plexus:github.read.bulk/v1",
             "tool-catalog-tools/v1",
             "tool-catalog-direct/v1",
+            cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY,
             "plexus:github.action-digest/v1"
         ])
     );
     cortexkit_role_tool_provider::describe::check_describe(&body).unwrap();
+}
+
+#[tokio::test]
+async fn tool_display_views_serve_every_search_schema_pin() {
+    use cortexkit_role_tool_provider::views::{ViewEntry, ViewsReply, ViewsRequest};
+
+    let pins = vec![
+        "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"
+            .to_owned(),
+        "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
+            .to_owned(),
+    ];
+    let request = ViewsRequest::new(pins.clone());
+    let frame = send_metadata(
+        subc_protocol::Principal::Direct,
+        ops::TOOL_VIEWS,
+        serde_json::to_value(&request).unwrap(),
+    )
+    .await;
+    assert_eq!(
+        frame.header.ty,
+        subc_protocol::FrameType::Response,
+        "{}",
+        String::from_utf8_lossy(&frame.body)
+    );
+    let answer: ViewsReply = serde_json::from_slice(&frame.body).unwrap();
+    answer.validate_writer_for(&request).unwrap();
+    assert_eq!(answer.views.len(), pins.len());
+    for (tool, pin) in [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL].into_iter().zip(pins) {
+        let ViewEntry::Manifest(view) = &answer.views[&pin] else {
+            panic!("{tool} must have a view");
+        };
+        assert_eq!(view.template, json!({}));
+        assert!(view.reads.is_empty());
+        assert_eq!(view.record_schema.name, format!("plexus.{tool}"));
+        assert_eq!(view.record_schema.revision, 1);
+        assert!(view.record_schema.completion_fields.is_empty());
+        assert!(view.check_pin(&pin).unwrap());
+        let fields = serde_json::to_value(&view.record_schema.fields).unwrap();
+        let count = if tool == WEB_SEARCH_TOOL {
+            "results"
+        } else {
+            "matches"
+        };
+        assert_eq!(fields[count], "integer");
+        assert_eq!(fields["refusal"], "code");
+        assert_eq!(fields["retryable"], "boolean");
+        assert_eq!(fields.get("provider").is_some(), tool == WEB_SEARCH_TOOL);
+        assert!(fields.get("query").is_none());
+    }
+}
+
+#[tokio::test]
+async fn tool_display_view_sample_matches_the_provider_route() {
+    let request = cortexkit_role_tool_provider::views::ViewsRequest::new(vec![
+        "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"
+            .to_owned(),
+        "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
+            .to_owned(),
+    ]);
+    let frame = send_metadata(
+        subc_protocol::Principal::Direct,
+        ops::TOOL_VIEWS,
+        serde_json::to_value(request).unwrap(),
+    )
+    .await;
+    assert_eq!(frame.header.ty, subc_protocol::FrameType::Response);
+    let reply: Value = serde_json::from_slice(&frame.body).unwrap();
+    crate::tool_display::test_support::check_sample("views.reply.json", &reply);
 }
 
 #[test]

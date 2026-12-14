@@ -304,6 +304,16 @@ impl Fixture {
     }
 
     async fn send(&self, principal: Principal, body: Value) -> Value {
+        self.send_with_runtime(self.runtime(), principal, body)
+            .await
+    }
+
+    async fn send_with_runtime(
+        &self,
+        runtime: ModuleRuntime,
+        principal: Principal,
+        body: Value,
+    ) -> Value {
         let frame = Frame::build_with_version(
             PROTOCOL_VERSION,
             FrameType::Request,
@@ -315,7 +325,7 @@ impl Fixture {
         )
         .expect("build request frame");
         let (writer, mut responses) = mpsc::channel(1);
-        handle_tool_request_for_test(frame, &writer, self.runtime(), principal)
+        handle_tool_request_for_test(frame, &writer, runtime, principal)
             .await
             .expect("handle request");
         serde_json::from_slice(
@@ -2395,9 +2405,10 @@ async fn the_relayed_web_search_vector_is_searched_under_its_stamp_without_origi
     );
 }
 
-/// An `origin` that is not an object of exactly a principal `carrier` and a
-/// `call_key` is refused as `invalid_request` naming the faulty field, without
-/// repeating the value, and never reaches the tool.
+/// An `origin` that is not an object with a principal `carrier`, a `call_key`,
+/// and only the optional message position and schema pin is refused as
+/// `invalid_request` naming the faulty field, without repeating the value, and
+/// never reaches the tool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_origin_is_refused_by_field_before_dispatch() {
     let fixture = Fixture::new("origin-malformed");
@@ -2447,6 +2458,16 @@ async fn a_malformed_origin_is_refused_by_field_before_dispatch() {
             json!({"carrier": reserved("broca".into()), "call_key": "k",
                 "message_position": {"message_id": "msg_SENTINEL", "index": -1}}),
             "origin.message_position.message_id",
+        ),
+        (
+            "a malformed origin schema pin",
+            json!({"carrier": reserved("broca".into()), "call_key": "k", "schema_pin": "SENTINEL x"}),
+            "origin.schema_pin",
+        ),
+        (
+            "a non-string origin schema pin",
+            json!({"carrier": reserved("broca".into()), "call_key": "k", "schema_pin": 17}),
+            "origin.schema_pin",
         ),
     ] {
         fixture
@@ -3365,3 +3386,95 @@ async fn ask_first_search_refuses_without_card_or_vendor_contact() {
 
 #[path = "web_search_tool_result_v1_tests.rs"]
 mod tool_result_v1;
+
+async fn capture_web_display_write(fixture: &Fixture, call_key: &str, arguments: Value) -> Value {
+    use crate::tool_display::test_support::{display_catalog, stub, Event};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let mut runtime = fixture.runtime();
+    runtime.display_peer = Some(peer);
+    fixture
+        .send_with_runtime(
+            runtime,
+            Principal::Direct,
+            json!({
+                "name": manifest::WEB_SEARCH_TOOL,
+                "arguments": arguments,
+                "call_key": call_key,
+                "schema_pin": crate::tool_display::WEB_SEARCH_PIN,
+            }),
+        )
+        .await;
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "catalog read"
+        )
+        .await,
+        Event::Catalog
+    ));
+    let event = recv_within(
+        events.recv(),
+        std::time::Duration::from_secs(5),
+        "display write",
+    )
+    .await;
+    let Event::Write {
+        module_id,
+        operation,
+        params,
+    } = event
+    else {
+        panic!("expected display.write, got {event:?}");
+    };
+    assert_eq!(module_id, "occipital");
+    assert_eq!(operation, cortexkit_role_tool_display::DISPLAY_WRITE);
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "write completion"
+        )
+        .await,
+        Event::Finished
+    ));
+    params
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_web_search_samples_come_from_the_real_handler() {
+    use crate::tool_display::test_support::check_sample;
+
+    let fixture = Fixture::new("tool-display-samples");
+    let results = capture_web_display_write(
+        &fixture,
+        "sample-web-results",
+        json!({"query":"latest language developments"}),
+    )
+    .await;
+    assert_eq!(results["body"]["results"], 2);
+    assert_eq!(results["body"]["provider"], "exa");
+    check_sample("web-search-results.json", &results);
+
+    fixture
+        .transport
+        .set_response(MockResponse::Success(json!({"results":[]})));
+    let zero = capture_web_display_write(
+        &fixture,
+        "sample-web-zero",
+        json!({"query":"no matching pages for this sample"}),
+    )
+    .await;
+    assert_eq!(zero["body"]["results"], 0);
+    assert_eq!(zero["body"]["provider"], "exa");
+    check_sample("web-search-zero.json", &zero);
+
+    let refused =
+        capture_web_display_write(&fixture, "sample-web-refused", json!({"query":""})).await;
+    assert_eq!(refused["body"]["outcome"], "error");
+    assert_eq!(refused["body"]["refusal"], "invalid_query");
+    assert_eq!(refused["body"]["retryable"], false);
+    assert!(refused["body"].get("provider").is_none());
+    check_sample("web-search-refused.json", &refused);
+}

@@ -323,6 +323,16 @@ fn manifest_advertises_tool_provider_v1() {
 }
 
 #[test]
+fn manifest_advertises_tool_views_v1() {
+    let wire = serde_json::to_value(build("plexus")).unwrap();
+    assert!(wire["capabilities"]["provides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY));
+}
+
+#[test]
 fn manifest_events_match_published_names_and_notice_headers() {
     let manifest = build("plexus");
     let declared = manifest.events.as_ref().expect("events are declared");

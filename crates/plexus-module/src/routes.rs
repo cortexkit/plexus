@@ -307,9 +307,16 @@ pub(super) async fn handle_control_request(
                 .as_ref()
                 .map(principal::principal_key)
                 .unwrap_or_else(|| "absent".into());
+            // Occipital is admitted only as the display reader. Tool dispatch
+            // limits that bind to tool.views and role.describe; the exact id
+            // does not become a first-party connector principal.
+            let display_reader = principal
+                .as_ref()
+                .is_some_and(principal::is_tool_display_reader);
             if ((catalog_caller || catalog_service) && !catalog_consumer)
                 || (!federated::is_callosum(principal.as_ref())
                     && !catalog_consumer
+                    && !display_reader
                     && !principal::trust_for_principal(&principal).is_first_party())
             {
                 eprintln!(info wire:
@@ -482,10 +489,12 @@ pub(super) fn call_key_refusal(call_key: Option<&Value>) -> Option<String> {
 }
 
 /// The top-level tool-call member naming the call a relayed call came from:
-/// `{"carrier": <principal>, "call_key": <that carrier's key>}`.
+/// `{"carrier": <principal>, "call_key": <that carrier's key>,
+/// "schema_pin": <the pin that caller recorded>}`.
 const ORIGIN_FIELD: &str = "origin";
 const ORIGIN_CARRIER_FIELD: &str = "origin.carrier";
 const ORIGIN_CALL_KEY_FIELD: &str = "origin.call_key";
+const ORIGIN_SCHEMA_PIN_FIELD: &str = subc_protocol::tool_call::ORIGIN_SCHEMA_PIN_FIELD;
 
 /// Why a tool request's `origin` was refused: the field to name, and a
 /// message that describes the fault without repeating the value.
@@ -535,13 +544,15 @@ pub(super) fn relay_origin_of(
             ))
         }
     };
-    if origin
-        .keys()
-        .any(|member| !matches!(member.as_str(), "carrier" | "call_key" | "message_position"))
-    {
+    if origin.keys().any(|member| {
+        !matches!(
+            member.as_str(),
+            "carrier" | "call_key" | "message_position" | "schema_pin"
+        )
+    }) {
         return Err(OriginRefusal::new(
             ORIGIN_FIELD,
-            "origin must have only the members carrier, call_key and message_position",
+            "origin must have only the members carrier, call_key, message_position and schema_pin",
         ));
     }
     // The protocol's optional position of the call within the model message.
@@ -556,6 +567,20 @@ pub(super) fn relay_origin_of(
             return Err(OriginRefusal::new(
                 subc_protocol::tool_call::ORIGIN_MESSAGE_ID_FIELD,
                 "origin.message_position must be {message_id, index} with a valid message_id",
+            ));
+        }
+    }
+    match origin.get("schema_pin") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(pin)) => {
+            subc_protocol::tool_call::validate_schema_pin(pin).map_err(|error| {
+                OriginRefusal::new(ORIGIN_SCHEMA_PIN_FIELD, format!("{ORIGIN_FIELD}.{error}"))
+            })?;
+        }
+        Some(_) => {
+            return Err(OriginRefusal::new(
+                ORIGIN_SCHEMA_PIN_FIELD,
+                "origin.schema_pin must be a string",
             ));
         }
     }

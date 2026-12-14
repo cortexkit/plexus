@@ -93,12 +93,7 @@ impl Fixture {
         }
     }
 
-    async fn call(
-        &self,
-        principal: Principal,
-        scope: Option<subc_protocol::scope::ScopeStamp>,
-        args: Value,
-    ) -> Value {
+    fn runtime(&self) -> ModuleRuntime {
         let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
             self.store.clone(),
             Arc::new(StubCredentialSource::default()),
@@ -107,6 +102,16 @@ impl Fixture {
         if let Some(cards) = &self.cards {
             runtime.engine = runtime.engine.with_consent_cards(cards.clone());
         }
+        runtime
+    }
+
+    async fn send_body(
+        &self,
+        runtime: ModuleRuntime,
+        principal: Principal,
+        scope: Option<subc_protocol::scope::ScopeStamp>,
+        body: Value,
+    ) -> Value {
         let frame = Frame::build_with_version(
             PROTOCOL_VERSION,
             FrameType::Request,
@@ -114,8 +119,7 @@ impl Fixture {
             41,
             1,
             7,
-            serde_json::to_vec(&json!({"name":manifest::CODE_SEARCH_TOOL,"arguments":args}))
-                .unwrap(),
+            serde_json::to_vec(&body).unwrap(),
         )
         .unwrap();
         let (writer, mut responses) = mpsc::channel(1);
@@ -138,6 +142,21 @@ impl Fixture {
         assert!(reply.get("result").is_none());
         assert!(reply.get("error").is_none());
         reply
+    }
+
+    async fn call(
+        &self,
+        principal: Principal,
+        scope: Option<subc_protocol::scope::ScopeStamp>,
+        args: Value,
+    ) -> Value {
+        self.send_body(
+            self.runtime(),
+            principal,
+            scope,
+            json!({"name":manifest::CODE_SEARCH_TOOL,"arguments":args}),
+        )
+        .await
     }
 }
 
@@ -457,4 +476,207 @@ async fn ask_first_search_refuses_without_card_or_vendor_contact() {
     let text = reply["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("cannot be approved per call"), "{reply}");
     assert!(text.contains("allow or block"), "{reply}");
+}
+
+fn tool_display_body_with_args(call_key: &str, arguments: Value) -> Value {
+    json!({
+        "name": manifest::CODE_SEARCH_TOOL,
+        "arguments": arguments,
+        "call_key": call_key,
+        "schema_pin": crate::tool_display::CODE_SEARCH_PIN,
+    })
+}
+
+fn tool_display_body(call_key: &str) -> Value {
+    tool_display_body_with_args(call_key, json!({"query": "pub fn with_capacity"}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_skips_the_record_when_no_display_module_exists() {
+    use crate::tool_display::test_support::{stub, Event};
+
+    let fixture = Fixture::new();
+    let (peer, mut events) = stub(json!([]));
+    let mut runtime = fixture.runtime();
+    runtime.display_peer = Some(peer);
+    let reply = fixture
+        .send_body(
+            runtime,
+            Principal::Direct,
+            None,
+            tool_display_body("code-no-display"),
+        )
+        .await;
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "catalog read"
+        )
+        .await,
+        Event::Catalog
+    ));
+    assert!(
+        events.try_recv().is_err(),
+        "no display module means no display.write"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_slow_write_does_not_change_or_delay_code_search() {
+    use crate::tool_display::test_support::{display_catalog, stub, Event};
+
+    let fixture = Fixture::new();
+    let baseline = fixture
+        .call(
+            Principal::Direct,
+            None,
+            json!({"query": "pub fn with_capacity"}),
+        )
+        .await;
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let release = peer.block_writes();
+    let mut runtime = fixture.runtime();
+    runtime.display_peer = Some(peer);
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        fixture.send_body(
+            runtime,
+            Principal::Direct,
+            None,
+            tool_display_body("code-slow-display"),
+        ),
+    )
+    .await;
+    let _ = release.send(());
+    let reply = answer.expect("the search reply must not wait for display.write");
+    assert_eq!(reply, baseline);
+
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "catalog read"
+        )
+        .await,
+        Event::Catalog
+    ));
+    let write = recv_within(
+        events.recv(),
+        std::time::Duration::from_secs(5),
+        "display write",
+    )
+    .await;
+    let Event::Write {
+        module_id,
+        operation,
+        params,
+    } = write
+    else {
+        panic!("expected display.write, got {write:?}");
+    };
+    assert_eq!(module_id, "occipital");
+    assert_eq!(operation, cortexkit_role_tool_display::DISPLAY_WRITE);
+    assert_eq!(params["call_key"], "code-slow-display");
+    assert_eq!(params["schema_pin"], crate::tool_display::CODE_SEARCH_PIN);
+    assert_eq!(params["body"]["matches"], 10);
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "write completion"
+        )
+        .await,
+        Event::Finished
+    ));
+}
+
+async fn capture_code_display_write(fixture: &Fixture, call_key: &str, arguments: Value) -> Value {
+    use crate::tool_display::test_support::{display_catalog, stub, Event};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let mut runtime = fixture.runtime();
+    runtime.display_peer = Some(peer);
+    fixture
+        .send_body(
+            runtime,
+            Principal::Direct,
+            None,
+            tool_display_body_with_args(call_key, arguments),
+        )
+        .await;
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "catalog read"
+        )
+        .await,
+        Event::Catalog
+    ));
+    let event = recv_within(
+        events.recv(),
+        std::time::Duration::from_secs(5),
+        "display write",
+    )
+    .await;
+    let Event::Write {
+        module_id,
+        operation,
+        params,
+    } = event
+    else {
+        panic!("expected display.write, got {event:?}");
+    };
+    assert_eq!(module_id, "occipital");
+    assert_eq!(operation, cortexkit_role_tool_display::DISPLAY_WRITE);
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "write completion"
+        )
+        .await,
+        Event::Finished
+    ));
+    params
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_code_search_samples_come_from_the_real_handler() {
+    use crate::tool_display::test_support::check_sample;
+
+    let fixture = Fixture::new();
+    let results = capture_code_display_write(
+        &fixture,
+        "sample-code-results",
+        json!({"query":"pub fn with_capacity"}),
+    )
+    .await;
+    assert_eq!(results["body"]["matches"], 10);
+    check_sample("code-search-results.json", &results);
+
+    let empty = include_str!("../../plexus-core/tests/fixtures/grep_app/empty.sse")
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .unwrap();
+    fixture.transport.set_response(MockResponse::Success(
+        serde_json::from_str::<Value>(empty).unwrap()["result"].clone(),
+    ));
+    let zero = capture_code_display_write(
+        &fixture,
+        "sample-code-zero",
+        json!({"query":"func NewReader("}),
+    )
+    .await;
+    assert_eq!(zero["body"]["matches"], 0);
+    check_sample("code-search-zero.json", &zero);
+
+    let refused =
+        capture_code_display_write(&fixture, "sample-code-refused", json!({"query":""})).await;
+    assert_eq!(refused["body"]["outcome"], "error");
+    assert_eq!(refused["body"]["refusal"], "invalid_query");
+    assert_eq!(refused["body"]["retryable"], false);
+    check_sample("code-search-refused.json", &refused);
 }

@@ -308,6 +308,7 @@ fn facade_tool_reply_inner(
                 | manifest::WITHDRAW_TOOL
                 | cortexkit_role_tool_provider::ops::TOOL_CATALOG
                 | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
+                | cortexkit_role_tool_provider::ops::TOOL_VIEWS
         )
     {
         if plugins.retired(name) {

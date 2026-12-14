@@ -88,6 +88,13 @@ fn is_first_party_module_id(module_id: &str) -> bool {
     )
 }
 
+/// The display reader may bind only to fetch authority-free provider metadata.
+/// Its per-operation guard lives in tool dispatch; this exact id never gains
+/// general first-party or connector standing.
+pub fn is_tool_display_reader(principal: &Principal) -> bool {
+    matches!(principal, Principal::Reserved { module_id } if module_id == "occipital")
+}
+
 pub use plexus_core::scope::principal_label as principal_key;
 pub const BASAL_PRINCIPAL: &str = "reserved:basal";
 

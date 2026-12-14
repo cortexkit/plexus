@@ -2186,6 +2186,135 @@ async fn protocol_move_keeps_unstamped_callosum_refusal_unchanged() {
     assert!(routes.binding(4, 2).unwrap().is_none());
 }
 
+#[tokio::test]
+async fn tool_display_reader_binds_only_for_view_metadata() {
+    let (_scratch, _store, state) = two_connection_fixture("tool-display-reader");
+    let occipital = Principal::Reserved {
+        module_id: "occipital".into(),
+    };
+    let routes = Arc::new(RouteBindings::new());
+    let (writer, mut responses) = mpsc::channel(8);
+    handle_control_request(bind(Some(occipital.clone())), &writer, &state, &routes)
+        .await
+        .unwrap();
+    let bound = recv_within(
+        responses.recv(),
+        std::time::Duration::from_secs(5),
+        "display reader bind",
+    )
+    .await;
+    assert_eq!(bound.header.ty, FrameType::Response, "{bound:?}");
+    assert!(routes.binding(4, 2).unwrap().is_some());
+
+    for (name, arguments) in [
+        (cortexkit_role_tool_provider::ops::ROLE_DESCRIBE, json!({})),
+        (
+            cortexkit_role_tool_provider::ops::TOOL_VIEWS,
+            json!({"pins": []}),
+        ),
+    ] {
+        let frame = Frame::build(
+            FrameType::Request,
+            Flags::new(false, Priority::Interactive, false),
+            4,
+            2,
+            10,
+            serde_json::to_vec(&json!({"name":name,"arguments":arguments})).unwrap(),
+        )
+        .unwrap();
+        handle_tool_request(frame, &writer, &state, &routes)
+            .await
+            .unwrap();
+        let reply = recv_within(
+            responses.recv(),
+            std::time::Duration::from_secs(5),
+            "display metadata reply",
+        )
+        .await;
+        assert_eq!(reply.header.ty, FrameType::Response, "{name}: {reply:?}");
+    }
+
+    for (correlation, name, arguments) in [
+        (20, manifest::WEB_SEARCH_TOOL, json!({"query":"refused"})),
+        (21, manifest::CODE_SEARCH_TOOL, json!({"query":"refused"})),
+        (
+            22,
+            cortexkit_role_tool_provider::ops::TOOL_CATALOG,
+            json!({}),
+        ),
+        (23, manifest::CONNECTIONS_TOOL, json!({"op":"list"})),
+    ] {
+        let frame = Frame::build(
+            FrameType::Request,
+            Flags::new(false, Priority::Interactive, false),
+            4,
+            2,
+            correlation,
+            serde_json::to_vec(&json!({"name":name,"arguments":arguments})).unwrap(),
+        )
+        .unwrap();
+        handle_tool_request(frame, &writer, &state, &routes)
+            .await
+            .unwrap();
+        let reply = recv_within(
+            responses.recv(),
+            std::time::Duration::from_secs(5),
+            "display reader refusal",
+        )
+        .await;
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        let code = body
+            .get("code")
+            .or_else(|| body.get("errorCode"))
+            .or_else(|| body.get("error").and_then(|error| error.get("code")))
+            .and_then(Value::as_str);
+        assert_eq!(code, Some("principal_denied"), "{name}: {body}");
+    }
+
+    let management = Frame::build(
+        FrameType::Request,
+        Flags::new(false, Priority::Interactive, false),
+        4,
+        2,
+        24,
+        serde_json::to_vec(&json!({"method":"relay.status","params":{}})).unwrap(),
+    )
+    .unwrap();
+    handle_tool_request(management, &writer, &state, &routes)
+        .await
+        .unwrap();
+    let reply = recv_within(
+        responses.recv(),
+        std::time::Duration::from_secs(5),
+        "display reader management refusal",
+    )
+    .await;
+    let body: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(body["error"]["code"], "principal_denied", "{body}");
+
+    let routes = Arc::new(RouteBindings::new());
+    handle_control_request(
+        bind(Some(Principal::Reserved {
+            module_id: "occipital-x".into(),
+        })),
+        &writer,
+        &state,
+        &routes,
+    )
+    .await
+    .unwrap();
+    let refused = recv_within(
+        responses.recv(),
+        std::time::Duration::from_secs(5),
+        "resembling principal refusal",
+    )
+    .await;
+    assert_eq!(refused.header.ty, FrameType::Error);
+    let body: ErrorBody = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(body.code, "principal_denied");
+    assert!(routes.binding(4, 2).unwrap().is_none());
+}
+
 fn bind(principal: Option<Principal>) -> Frame {
     let request = ModuleControlRequest::RouteBind {
         scope: None,

@@ -2461,6 +2461,7 @@ dependencies = [
  "cortexkit-bus-testkit",
  "cortexkit-bus-trait",
  "cortexkit-log",
+ "cortexkit-role-tool-display",
  "cortexkit-role-tool-provider",
  "cortexkit-store",
  "cortexkit-store-types",

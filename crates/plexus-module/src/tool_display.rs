@@ -1,0 +1,631 @@
+//! Search tool views and best-effort transcript records.
+//!
+//! Views carry the pinned input schema so a display server can still authorize
+//! a record after the tool leaves the current catalog. Writes run only after the
+//! search has produced its reply, on a detached task with their own deadlines.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+use cortexkit_role_tool_display::{
+    schema::{validate_code, validate_record},
+    validate_write, DisplayKind, DisplayLimits, DisplayWrite, FieldKind, RecordSchema,
+    DISPLAY_WRITE, DISPLAY_WRITE_CONFLICT, MAX_COMPLETION_BYTES, MAX_DETAIL_BYTES,
+    MAX_RECORD_BYTES, TOOL_DISPLAY_CAPABILITY,
+};
+use cortexkit_role_tool_provider::{
+    errors,
+    views::{ViewEntry, ViewManifest, ViewTool, ViewsReply, ViewsRequest},
+};
+use plexus_core::{
+    github_identity::{catalog_entry_present, ModuleCallError},
+    SubcPrefrontalRoutePeer,
+};
+use serde_json::{json, Map, Value};
+use subc_protocol::manifest::ProviderRole;
+use subc_protocol::{ErrorBody, Frame, Principal};
+
+use crate::{
+    manifest::{self, CODE_SEARCH_TOOL, WEB_SEARCH_TOOL},
+    ModuleState, RouteBindings, DEFAULT_MODULE_ID,
+};
+
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+const DISCOVERY_TTL: Duration = Duration::from_secs(60);
+type DiscoveryResult = Result<Option<String>, ModuleCallError>;
+
+#[derive(Clone)]
+struct DiscoveryEntry {
+    outcome: DiscoveryResult,
+    completed: Instant,
+    cacheable: bool,
+}
+
+#[derive(Default)]
+struct DiscoveryState {
+    entry: Option<DiscoveryEntry>,
+    reading: bool,
+    generation: u64,
+}
+
+/// Shared display-server discovery for all search writers in one module runtime.
+/// The mutex protects only this state; catalog I/O and condvar sleep happen
+/// without it, so concurrent writers share one read without serializing writes.
+#[derive(Default)]
+pub(crate) struct DisplayDiscovery {
+    state: Mutex<DiscoveryState>,
+    completed: Condvar,
+}
+
+impl DisplayDiscovery {
+    fn lock(&self) -> std::sync::MutexGuard<'_, DiscoveryState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn module(&self, peer: &dyn DisplayPeer) -> DiscoveryResult {
+        let mut state = self.lock();
+        loop {
+            if state.reading {
+                let waiting_for = state.generation;
+                while state.reading {
+                    state = self
+                        .completed
+                        .wait(state)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                }
+                if state.generation != waiting_for {
+                    return state
+                        .entry
+                        .as_ref()
+                        .expect("a completed read records its outcome")
+                        .outcome
+                        .clone();
+                }
+                continue;
+            }
+            if let Some(entry) = state
+                .entry
+                .as_ref()
+                .filter(|entry| entry.cacheable && entry.completed.elapsed() < DISCOVERY_TTL)
+            {
+                return entry.outcome.clone();
+            }
+            state.reading = true;
+            break;
+        }
+        drop(state);
+
+        let outcome = peer
+            .catalog_modules(WRITE_TIMEOUT)
+            .map(|modules| display_module(&modules));
+        let mut state = self.lock();
+        state.reading = false;
+        state.generation = state.generation.wrapping_add(1);
+        state.entry = Some(DiscoveryEntry {
+            cacheable: outcome.is_ok(),
+            outcome: outcome.clone(),
+            completed: Instant::now(),
+        });
+        drop(state);
+        self.completed.notify_all();
+        outcome
+    }
+
+    fn invalidate(&self) {
+        self.lock().entry = None;
+    }
+}
+#[cfg(test)]
+pub(crate) const WEB_SEARCH_PIN: &str =
+    "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2";
+#[cfg(test)]
+pub(crate) const CODE_SEARCH_PIN: &str =
+    "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2";
+
+/// The unscoped catalog and tool-provider calls a display writer needs.
+pub(crate) trait DisplayPeer: Send + Sync {
+    fn catalog_modules(&self, timeout: Duration) -> Result<Value, ModuleCallError>;
+    fn call_tool(
+        &self,
+        module_id: &str,
+        operation: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, ModuleCallError>;
+}
+
+impl DisplayPeer for SubcPrefrontalRoutePeer {
+    fn catalog_modules(&self, timeout: Duration) -> Result<Value, ModuleCallError> {
+        Self::catalog_modules(self, timeout)
+    }
+
+    fn call_tool(
+        &self,
+        module_id: &str,
+        operation: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, ModuleCallError> {
+        self.call_tool_module(module_id, operation, params, timeout)
+    }
+}
+
+fn search_definitions() -> Vec<subc_protocol::manifest::Tool> {
+    manifest::build(DEFAULT_MODULE_ID)
+        .provides
+        .into_iter()
+        .find_map(|role| match role {
+            ProviderRole::ToolProvider { tools, .. } => Some(tools),
+            _ => None,
+        })
+        .expect("plexus declares its tool provider")
+        .into_iter()
+        .filter(|tool| matches!(tool.name.as_str(), WEB_SEARCH_TOOL | CODE_SEARCH_TOOL))
+        .collect()
+}
+
+fn search_views() -> &'static BTreeMap<String, ViewManifest> {
+    static VIEWS: OnceLock<BTreeMap<String, ViewManifest>> = OnceLock::new();
+    VIEWS.get_or_init(|| {
+        search_definitions()
+            .into_iter()
+            .map(|definition| {
+                let count = if definition.name == WEB_SEARCH_TOOL {
+                    "results"
+                } else {
+                    "matches"
+                };
+                let mut fields = BTreeMap::from([
+                    (count.to_owned(), FieldKind::Integer),
+                    ("refusal".to_owned(), FieldKind::Code),
+                    ("retryable".to_owned(), FieldKind::Boolean),
+                ]);
+                if definition.name == WEB_SEARCH_TOOL {
+                    fields.insert("provider".to_owned(), FieldKind::Code);
+                }
+                let schema = RecordSchema::new(format!("plexus.{}", definition.name), 1, fields);
+                let view = ViewManifest::new(schema, Vec::new(), json!({}))
+                    .with_tool(ViewTool::new(&definition.name, definition.schema, 2));
+                let pin = view
+                    .tool
+                    .as_ref()
+                    .expect("search views carry their tool")
+                    .schema_pin()
+                    .expect("search schemas produce pins");
+                (pin, view)
+            })
+            .collect()
+    })
+}
+
+/// Serve `tool.views` on the provider route, including an explicit unknown for
+/// every requested pin this provider has not served.
+pub(crate) fn views_reply(arguments: &Map<String, Value>) -> Result<Value, ErrorBody> {
+    let request: ViewsRequest = serde_json::from_value(Value::Object(arguments.clone()))
+        .map_err(|error| errors::invalid_request("arguments", error.to_string()))?;
+    request.validate()?;
+    let known = search_views();
+    let reply = ViewsReply::new(
+        request
+            .pins
+            .iter()
+            .map(|pin| {
+                let entry = known
+                    .get(pin)
+                    .cloned()
+                    .map(ViewEntry::Manifest)
+                    .unwrap_or(ViewEntry::Unknown);
+                (pin.clone(), entry)
+            })
+            .collect(),
+    );
+    reply.validate_writer_for(&request)?;
+    serde_json::to_value(reply).map_err(|error| errors::invalid_request("views", error.to_string()))
+}
+
+/// Build a flat record from facts in the search reply. Query text and free-form
+/// filters are deliberately absent until tool-display has a bounded text kind.
+pub(crate) fn record_body(
+    tool: &str,
+    produced: &Value,
+    served: &Value,
+    duration: Duration,
+) -> Map<String, Value> {
+    let count_field = if tool == WEB_SEARCH_TOOL {
+        "results"
+    } else {
+        "matches"
+    };
+    let result = produced.get("result");
+    let produced_error = produced.get("error");
+    let served_error = served.get("error");
+    let error_code = served
+        .get("errorCode")
+        .and_then(Value::as_str)
+        .or_else(|| served_error.and_then(|error| error["code"].as_str()))
+        .or_else(|| produced_error.and_then(|error| error["code"].as_str()));
+    let held =
+        served.get("held").is_some_and(Value::is_object) || error_code == Some("access_pending");
+    let failed = !held
+        && (served.get("isError").and_then(Value::as_bool) == Some(true)
+            || produced_error.is_some()
+            || served_error.is_some());
+    let partial = !held
+        && !failed
+        && result.is_some_and(|result| result["truncated"].as_bool() == Some(true));
+    let outcome = if held {
+        "held"
+    } else if failed {
+        "error"
+    } else if partial {
+        "partial"
+    } else {
+        "success"
+    };
+
+    let mut body = Map::new();
+    body.insert(
+        "durationMs".to_owned(),
+        Value::from(duration.as_millis().min(i64::MAX as u128) as i64),
+    );
+    body.insert("outcome".to_owned(), Value::from(outcome));
+    if let Some(count) = result
+        .and_then(|result| result.get(count_field))
+        .and_then(Value::as_array)
+        .map(Vec::len)
+    {
+        body.insert(count_field.to_owned(), Value::from(count as i64));
+    }
+    if tool == WEB_SEARCH_TOOL {
+        let rejected_provider = (error_code == Some("web_search_request_rejected"))
+            .then(|| produced_error.and_then(|error| error.get("backend")))
+            .flatten();
+        if let Some(provider) = result
+            .and_then(|result| result.get("backend"))
+            .or(rejected_provider)
+            .and_then(Value::as_str)
+            .filter(|provider| validate_code(provider))
+        {
+            body.insert("provider".to_owned(), Value::from(provider));
+        }
+    }
+    if failed {
+        if let Some(code) = error_code.filter(|code| validate_code(code)) {
+            body.insert("refusal".to_owned(), Value::from(code));
+            let explicit = produced_error
+                .and_then(|error| error.get("retryable"))
+                .or_else(|| served_error.and_then(|error| error.get("retryable")))
+                .and_then(Value::as_bool);
+            let retryable = explicit.unwrap_or_else(|| {
+                produced_error.is_some_and(|error| error.get("retry_after_ms").is_some())
+                    || matches!(
+                        code,
+                        "backend_unavailable"
+                            | "federated_liveness_unavailable"
+                            | "internal_error"
+                            | "module_warming"
+                            | "request_deadline_exceeded"
+                            | "resource_exhausted"
+                            | "store_failure"
+                    )
+            });
+            body.insert("retryable".to_owned(), Value::from(retryable));
+        }
+    }
+    body
+}
+
+fn write_for_call(
+    object: &Map<String, Value>,
+    attested_principal: &Principal,
+    tool: &str,
+    produced: &Value,
+    served: &Value,
+    duration: Duration,
+) -> Option<DisplayWrite> {
+    let origin = object.get("origin").and_then(Value::as_object);
+    let (runner, call_key, schema_pin) = if let Some(origin) = origin {
+        (
+            serde_json::from_value::<Principal>(origin.get("carrier")?.clone()).ok()?,
+            origin.get("call_key")?.as_str()?,
+            origin.get("schema_pin")?.as_str()?,
+        )
+    } else {
+        (
+            attested_principal.clone(),
+            object.get("call_key")?.as_str()?,
+            object.get("schema_pin")?.as_str()?,
+        )
+    };
+    let view = search_views().get(schema_pin)?;
+    let body = record_body(tool, produced, served, duration);
+    validate_record(&body, &view.record_schema).ok()?;
+    let write = DisplayWrite::new(runner, call_key, DisplayKind::Record, schema_pin, body);
+    let limits = DisplayLimits::new(
+        MAX_RECORD_BYTES,
+        MAX_DETAIL_BYTES,
+        MAX_COMPLETION_BYTES,
+        1_000,
+    );
+    validate_write(&write, &limits).ok()?;
+    Some(write)
+}
+
+/// Start the record write without waiting for discovery, route opening or the
+/// display server's answer. No error from this path reaches the search caller.
+pub(crate) fn spawn_record(
+    frame: &Frame,
+    object: &Map<String, Value>,
+    state: &Arc<ModuleState>,
+    route_bindings: &Arc<RouteBindings>,
+    produced: &Value,
+    served: &Value,
+    duration: Duration,
+) {
+    let Some(peer) = state.runtime.display_peer.clone() else {
+        return;
+    };
+    let principal = match route_bindings.binding(frame.header.channel, frame.header.epoch) {
+        Ok(Some(binding)) => binding.principal,
+        _ => return,
+    };
+    let Some(tool) = object.get("name").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(write) = write_for_call(object, &principal, tool, produced, served, duration) else {
+        return;
+    };
+    let discovery = Arc::clone(&state.runtime.display_discovery);
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(move || {
+            write_record(peer.as_ref(), discovery.as_ref(), write)
+        })
+        .await;
+        if let Err(error) = result {
+            plexus_core::diag!(debug wire: "search display writer task failed: {error}");
+        }
+    });
+}
+
+fn display_module(modules: &Value) -> Option<String> {
+    let mut candidates = modules.as_array()?.iter().filter(|entry| {
+        catalog_entry_present(entry)
+            && entry
+                .pointer("/capabilities/provides")
+                .and_then(Value::as_array)
+                .is_some_and(|provides| {
+                    provides
+                        .iter()
+                        .any(|value| value.as_str() == Some(TOOL_DISPLAY_CAPABILITY))
+                })
+    });
+    let first = candidates.next()?.get("module_id")?.as_str()?.to_owned();
+    if candidates.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
+
+fn write_record(peer: &dyn DisplayPeer, discovery: &DisplayDiscovery, write: DisplayWrite) {
+    let module = match discovery.module(peer) {
+        Ok(module) => module,
+        Err(_) => {
+            plexus_core::diag!(debug wire: "search display write skipped: module catalog unavailable");
+            return;
+        }
+    };
+    let Some(module) = module else {
+        plexus_core::diag!(debug wire: "search display write skipped: no single tool-display module");
+        return;
+    };
+    let params = match serde_json::to_value(write) {
+        Ok(params) => params,
+        Err(_) => return,
+    };
+    let result = peer.call_tool(&module, DISPLAY_WRITE, params, WRITE_TIMEOUT);
+    if matches!(
+        &result,
+        Err(ModuleCallError::Refused { code, .. })
+            if matches!(
+                code.as_str(),
+                subc_protocol::error_codes::UNKNOWN_MODULE
+                    | subc_protocol::error_codes::TARGET_UNAVAILABLE
+                    | subc_protocol::error_codes::MODULE_WARMING
+                    | subc_protocol::error_codes::MODULE_RELOADING
+                    | subc_protocol::error_codes::MODULE_REMOVED
+            )
+    ) {
+        discovery.invalidate();
+    }
+    match result {
+        Ok(_) => {}
+        Err(ModuleCallError::Refused { code, .. }) if code == DISPLAY_WRITE_CONFLICT => {
+            plexus_core::diag!(debug wire: "search display record already holds a different body");
+        }
+        Err(ModuleCallError::Refused { code, .. }) => {
+            plexus_core::diag!(debug wire: "search display write refused: {code}");
+        }
+        Err(ModuleCallError::NoAnswer) => {
+            plexus_core::diag!(debug wire: "search display write received no answer");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tool_display_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::sync::mpsc;
+
+    #[derive(Debug)]
+    pub(crate) enum Event {
+        Catalog,
+        Write {
+            module_id: String,
+            operation: String,
+            params: Value,
+        },
+        Finished,
+    }
+
+    enum Behavior {
+        Reply,
+        Refused(String),
+        Block(std::sync::mpsc::Receiver<()>),
+    }
+
+    enum CatalogBehavior {
+        Reply,
+        Block(std::sync::mpsc::Receiver<()>),
+    }
+
+    pub(crate) struct Stub {
+        modules: Value,
+        events: mpsc::UnboundedSender<Event>,
+        behavior: Mutex<Behavior>,
+        catalog_behavior: Mutex<CatalogBehavior>,
+    }
+
+    pub(crate) fn display_catalog(module_ids: &[&str]) -> Value {
+        Value::Array(
+            module_ids
+                .iter()
+                .map(|module_id| {
+                    json!({
+                        "module_id": module_id,
+                        "state": "running",
+                        "capabilities": {"provides": [TOOL_DISPLAY_CAPABILITY]}
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn stub(modules: Value) -> (Arc<Stub>, mpsc::UnboundedReceiver<Event>) {
+        let (events, receiver) = mpsc::unbounded_channel();
+        (
+            Arc::new(Stub {
+                modules,
+                events,
+                behavior: Mutex::new(Behavior::Reply),
+                catalog_behavior: Mutex::new(CatalogBehavior::Reply),
+            }),
+            receiver,
+        )
+    }
+
+    impl Stub {
+        pub(crate) fn block_catalogs(&self) -> std::sync::mpsc::Sender<()> {
+            let (release, wait) = std::sync::mpsc::channel();
+            *self.catalog_behavior.lock().unwrap() = CatalogBehavior::Block(wait);
+            release
+        }
+
+        pub(crate) fn block_writes(&self) -> std::sync::mpsc::Sender<()> {
+            let (release, wait) = std::sync::mpsc::channel();
+            *self.behavior.lock().unwrap() = Behavior::Block(wait);
+            release
+        }
+
+        #[allow(dead_code)]
+        pub(crate) fn refuse_writes(&self, code: &str) {
+            *self.behavior.lock().unwrap() = Behavior::Refused(code.to_owned());
+        }
+    }
+
+    impl DisplayPeer for Stub {
+        fn catalog_modules(&self, _timeout: Duration) -> Result<Value, ModuleCallError> {
+            let _ = self.events.send(Event::Catalog);
+            if let CatalogBehavior::Block(release) = &*self.catalog_behavior.lock().unwrap() {
+                let _ = release.recv_timeout(Duration::from_secs(10));
+            }
+            Ok(self.modules.clone())
+        }
+
+        fn call_tool(
+            &self,
+            module_id: &str,
+            operation: &str,
+            params: Value,
+            _timeout: Duration,
+        ) -> Result<Value, ModuleCallError> {
+            let _ = self.events.send(Event::Write {
+                module_id: module_id.to_owned(),
+                operation: operation.to_owned(),
+                params,
+            });
+            let behavior = self.behavior.lock().unwrap();
+            let result = match &*behavior {
+                Behavior::Reply => Ok(json!({"result":"stored"})),
+                Behavior::Refused(code) => Err(ModuleCallError::Refused {
+                    code: code.clone(),
+                    message: "display refused the record".to_owned(),
+                    detail: None,
+                }),
+                Behavior::Block(release) => {
+                    let _ = release.recv_timeout(Duration::from_secs(10));
+                    Ok(json!({"result":"stored"}))
+                }
+            };
+            let _ = self.events.send(Event::Finished);
+            result
+        }
+    }
+
+    pub(crate) fn check_sample(filename: &str, actual: &Value) {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/plexus-tool-views-v1");
+        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES").as_deref() == Ok("1") {
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(
+                directory.join(filename),
+                serde_json::to_vec(actual).unwrap(),
+            )
+            .unwrap();
+            return;
+        }
+
+        let mut expected: Value = serde_json::from_slice(
+            &std::fs::read(directory.join(filename)).expect("read committed display sample"),
+        )
+        .unwrap();
+        if let Some(duration) = actual.pointer("/body/durationMs").and_then(Value::as_i64) {
+            assert!(duration >= 0);
+            expected["body"]["durationMs"] = Value::from(duration);
+        }
+        assert_eq!(actual, &expected, "{filename}");
+
+        if filename == "views.reply.json" {
+            let reply: ViewsReply = serde_json::from_value(actual.clone()).unwrap();
+            let request = ViewsRequest::new(reply.views.keys().cloned().collect());
+            reply.validate_writer_for(&request).unwrap();
+        } else {
+            let write: DisplayWrite = serde_json::from_value(actual.clone()).unwrap();
+            assert_eq!(write.kind, DisplayKind::Record);
+            let limits = DisplayLimits::new(
+                MAX_RECORD_BYTES,
+                MAX_DETAIL_BYTES,
+                MAX_COMPLETION_BYTES,
+                1_000,
+            );
+            validate_write(&write, &limits).unwrap();
+            validate_record(
+                &write.body,
+                &search_views()[&write.schema_pin].record_schema,
+            )
+            .unwrap();
+            for field in ["query", "repo", "path", "language", "include_domains"] {
+                assert!(!write.body.contains_key(field));
+            }
+        }
+    }
+}

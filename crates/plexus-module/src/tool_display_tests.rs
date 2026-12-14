@@ -1,0 +1,369 @@
+use super::*;
+use crate::manifest::{CODE_SEARCH_TOOL, WEB_SEARCH_TOOL};
+use crate::recv_within;
+use serde_json::json;
+use test_support::Event;
+
+#[test]
+fn tool_display_record_shapes_fit_their_view_schemas() {
+    let web = record_body(
+        WEB_SEARCH_TOOL,
+        &json!({"result":{"results":[{}, {}],"backend":"exa","cached":false}}),
+        &json!({"isError":false}),
+        std::time::Duration::from_millis(17),
+    );
+    assert_eq!(
+        web,
+        json!({
+            "durationMs":17,
+            "outcome":"success",
+            "results":2,
+            "provider":"exa"
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    );
+
+    let code = record_body(
+        CODE_SEARCH_TOOL,
+        &json!({"result":{"matches":[],"truncated":false}}),
+        &json!({"isError":false}),
+        std::time::Duration::ZERO,
+    );
+    assert_eq!(code["durationMs"], 0);
+    assert_eq!(code["outcome"], "success");
+    assert_eq!(code["matches"], 0);
+    assert!(code.get("provider").is_none());
+
+    let refused = record_body(
+        WEB_SEARCH_TOOL,
+        &json!({"error":{"code":"rate_limited","retry_after_ms":1000}}),
+        &json!({"isError":true,"errorCode":"rate_limited"}),
+        std::time::Duration::from_millis(3),
+    );
+    assert_eq!(refused["outcome"], "error");
+    assert_eq!(refused["refusal"], "rate_limited");
+    assert_eq!(refused["retryable"], true);
+    assert!(refused.get("results").is_none());
+    assert!(refused.get("query").is_none());
+
+    let partial = record_body(
+        CODE_SEARCH_TOOL,
+        &json!({"result":{"matches":[{}],"truncated":true}}),
+        &json!({"isError":false}),
+        Duration::from_millis(4),
+    );
+    assert_eq!(partial["outcome"], "partial");
+    assert_eq!(partial["matches"], 1);
+
+    let held = record_body(
+        WEB_SEARCH_TOOL,
+        &json!({"error":{"code":"access_pending"}}),
+        &json!({"isError":true,"errorCode":"access_pending"}),
+        Duration::from_millis(5),
+    );
+    assert_eq!(held["outcome"], "held");
+    assert!(held.get("refusal").is_none());
+    assert!(held.get("retryable").is_none());
+
+    let final_error = record_body(
+        WEB_SEARCH_TOOL,
+        &json!({"result":{"results":[{}],"backend":"exa"}}),
+        &json!({"isError":true,"errorCode":"response_too_large"}),
+        Duration::from_millis(6),
+    );
+    assert_eq!(final_error["outcome"], "error");
+    assert_eq!(final_error["refusal"], "response_too_large");
+    assert_eq!(final_error["retryable"], false);
+    assert_eq!(final_error["provider"], "exa");
+
+    let no_answer = record_body(
+        WEB_SEARCH_TOOL,
+        &json!({"error":{"code":"backend_unavailable","backend":"routing"}}),
+        &json!({"isError":true,"errorCode":"backend_unavailable"}),
+        Duration::ZERO,
+    );
+    assert!(no_answer.get("provider").is_none());
+}
+
+#[test]
+fn tool_display_write_uses_direct_and_relay_call_identity() {
+    let produced = json!({"result":{"matches":[],"truncated":false}});
+    let served = json!({"isError":false});
+    let direct = write_for_call(
+        json!({
+            "call_key":"direct-key",
+            "schema_pin":CODE_SEARCH_PIN,
+        })
+        .as_object()
+        .unwrap(),
+        &Principal::Direct,
+        CODE_SEARCH_TOOL,
+        &produced,
+        &served,
+        Duration::ZERO,
+    )
+    .unwrap();
+    assert_eq!(direct.runner, Principal::Direct);
+    assert_eq!(direct.call_key, "direct-key");
+    assert_eq!(direct.schema_pin, CODE_SEARCH_PIN);
+
+    let origin = subc_protocol::tool_call::CallOrigin::new(
+        Principal::Reserved {
+            module_id: "broca".to_owned(),
+        },
+        "origin-key",
+    )
+    .with_schema_pin(CODE_SEARCH_PIN);
+    let relayed = json!({
+        "call_key":"forwarder-key",
+        "schema_pin":"tp1:ignored:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "origin":origin,
+    });
+    let object = relayed.as_object().unwrap();
+    crate::routes::relay_origin_of(object).unwrap();
+    let relayed = write_for_call(
+        object,
+        &Principal::Reserved {
+            module_id: "prefrontal".to_owned(),
+        },
+        CODE_SEARCH_TOOL,
+        &produced,
+        &served,
+        Duration::ZERO,
+    )
+    .unwrap();
+    assert_eq!(
+        relayed.runner,
+        Principal::Reserved {
+            module_id: "broca".to_owned()
+        }
+    );
+    assert_eq!(relayed.call_key, "origin-key");
+    assert_eq!(relayed.schema_pin, CODE_SEARCH_PIN);
+
+    for missing in [
+        json!({"schema_pin":CODE_SEARCH_PIN}),
+        json!({"call_key":"unpinned"}),
+        json!({"call_key":"unknown","schema_pin":"tp1:unknown:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1"}),
+    ] {
+        assert!(write_for_call(
+            missing.as_object().unwrap(),
+            &Principal::Direct,
+            CODE_SEARCH_TOOL,
+            &produced,
+            &served,
+            Duration::ZERO,
+        )
+        .is_none());
+    }
+}
+
+#[test]
+fn tool_display_requires_exactly_one_live_display_module() {
+    use test_support::display_catalog;
+
+    assert_eq!(
+        display_module(&display_catalog(&["occipital"])).as_deref(),
+        Some("occipital")
+    );
+    assert!(display_module(&display_catalog(&[])).is_none());
+    assert!(display_module(&display_catalog(&["one", "two"])).is_none());
+    let mut stopped = display_catalog(&["occipital"]);
+    stopped[0]["state"] = Value::from("stopped");
+    assert!(display_module(&stopped).is_none());
+}
+
+#[test]
+fn tool_display_conflict_is_an_expected_single_write() {
+    use test_support::{display_catalog, stub, Event};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    peer.refuse_writes(DISPLAY_WRITE_CONFLICT);
+    let write = DisplayWrite::new(
+        Principal::Direct,
+        "conflict-key",
+        DisplayKind::Record,
+        CODE_SEARCH_PIN,
+        record_body(
+            CODE_SEARCH_TOOL,
+            &json!({"result":{"matches":[],"truncated":false}}),
+            &json!({"isError":false}),
+            Duration::ZERO,
+        ),
+    );
+    write_record(peer.as_ref(), &DisplayDiscovery::default(), write);
+    assert!(matches!(events.try_recv().unwrap(), Event::Catalog));
+    assert!(matches!(events.try_recv().unwrap(), Event::Write { .. }));
+    assert!(matches!(events.try_recv().unwrap(), Event::Finished));
+    assert!(events.try_recv().is_err(), "a conflict is not retried");
+}
+
+#[test]
+fn tool_display_sample_checksums_and_directory_are_pinned() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plexus-tool-views-v1");
+    let mut members: Vec<String> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .into_string()
+                .expect("sample names are UTF-8")
+        })
+        .collect();
+    members.sort();
+    assert_eq!(
+        members,
+        [
+            "README.md",
+            "SHA256SUMS",
+            "code-search-refused.json",
+            "code-search-results.json",
+            "code-search-zero.json",
+            "views.reply.json",
+            "web-search-refused.json",
+            "web-search-results.json",
+            "web-search-zero.json",
+        ]
+    );
+    let mut sums = String::new();
+    for filename in members.iter().filter(|name| name.ends_with(".json")) {
+        let bytes = std::fs::read(directory.join(filename)).unwrap();
+        sums.push_str(&format!(
+            "{}  {filename}\n",
+            plexus_core::jcs::sha256_hex(&bytes)
+        ));
+    }
+    assert_eq!(
+        sums,
+        include_str!("../tests/fixtures/plexus-tool-views-v1/SHA256SUMS")
+    );
+}
+
+fn discovery_write(call_key: &str) -> DisplayWrite {
+    DisplayWrite::new(
+        Principal::Direct,
+        call_key,
+        DisplayKind::Record,
+        CODE_SEARCH_PIN,
+        record_body(
+            CODE_SEARCH_TOOL,
+            &json!({"result":{"matches":[],"truncated":false}}),
+            &json!({"isError":false}),
+            Duration::ZERO,
+        ),
+    )
+}
+
+fn drain_events(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> (usize, usize, usize) {
+    std::iter::from_fn(|| events.try_recv().ok()).fold(
+        (0, 0, 0),
+        |(catalog, writes, finished), event| match event {
+            Event::Catalog => (catalog + 1, writes, finished),
+            Event::Write { .. } => (catalog, writes + 1, finished),
+            Event::Finished => (catalog, writes, finished + 1),
+        },
+    )
+}
+
+#[test]
+fn tool_display_discovery_reuses_one_catalog_read_within_sixty_seconds() {
+    use test_support::{display_catalog, stub};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let discovery = DisplayDiscovery::default();
+    for key in ["first", "second"] {
+        write_record(peer.as_ref(), &discovery, discovery_write(key));
+    }
+    assert_eq!(drain_events(&mut events), (1, 2, 2));
+}
+
+#[test]
+fn tool_display_discovery_refusal_forces_a_fresh_read() {
+    use test_support::{display_catalog, stub};
+
+    for code in [
+        subc_protocol::error_codes::UNKNOWN_MODULE,
+        subc_protocol::error_codes::TARGET_UNAVAILABLE,
+        subc_protocol::error_codes::MODULE_WARMING,
+    ] {
+        let (peer, mut events) = stub(display_catalog(&["occipital"]));
+        let discovery = DisplayDiscovery::default();
+        write_record(peer.as_ref(), &discovery, discovery_write("first"));
+        peer.refuse_writes(code);
+        write_record(peer.as_ref(), &discovery, discovery_write("refused"));
+        write_record(peer.as_ref(), &discovery, discovery_write("after-refusal"));
+        assert_eq!(drain_events(&mut events), (2, 3, 3), "{code}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_discovery_concurrent_writes_share_one_catalog_read() {
+    use test_support::{display_catalog, stub, Event};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let release = peer.block_catalogs();
+    let discovery = Arc::new(DisplayDiscovery::default());
+    let first = {
+        let peer = Arc::clone(&peer);
+        let discovery = Arc::clone(&discovery);
+        std::thread::spawn(move || {
+            write_record(peer.as_ref(), discovery.as_ref(), discovery_write("first"));
+        })
+    };
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            std::time::Duration::from_secs(5),
+            "first catalog read"
+        )
+        .await,
+        Event::Catalog
+    ));
+    let second = {
+        let peer = Arc::clone(&peer);
+        let discovery = Arc::clone(&discovery);
+        std::thread::spawn(move || {
+            write_record(peer.as_ref(), discovery.as_ref(), discovery_write("second"));
+        })
+    };
+    // A second release also frees an incorrect second reader, so a broken
+    // implementation fails the count instead of hanging the test.
+    let _ = release.send(());
+    let _ = release.send(());
+    crate::blocking_section(|| {
+        first.join().unwrap();
+        second.join().unwrap();
+    });
+    assert_eq!(drain_events(&mut events), (0, 2, 2));
+}
+
+#[test]
+fn tool_display_discovery_reads_again_after_sixty_seconds() {
+    use test_support::{display_catalog, stub};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let discovery = DisplayDiscovery::default();
+    write_record(peer.as_ref(), &discovery, discovery_write("first"));
+    discovery.lock().entry.as_mut().unwrap().completed =
+        Instant::now() - DISCOVERY_TTL - Duration::from_millis(1);
+    write_record(peer.as_ref(), &discovery, discovery_write("expired"));
+    assert_eq!(drain_events(&mut events), (2, 2, 2));
+}
+
+#[test]
+fn tool_display_discovery_caches_missing_and_ambiguous_outcomes() {
+    use test_support::{display_catalog, stub};
+
+    for modules in [display_catalog(&[]), display_catalog(&["one", "two"])] {
+        let (peer, mut events) = stub(modules.clone());
+        let discovery = DisplayDiscovery::default();
+        for key in ["first", "second"] {
+            write_record(peer.as_ref(), &discovery, discovery_write(key));
+        }
+        assert_eq!(drain_events(&mut events), (1, 0, 0), "{modules}");
+    }
+}
