@@ -17,14 +17,25 @@ files pin the corresponding facade refusals.
 To regenerate the tool replies, run
 `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module facade::plugin_tests::`.
 
-`list.json` pins the list replies: no installs, two installs with one granted, a Direct revoke of that grant, and the refusal for a list that names a package.
+`list.json` pins the list replies: no installs, two installs with one granted,
+a Direct revoke of that grant, and the refusal for a list that names a package.
+`list-two-grants.json` pins two grants for one Alfonso and plugin collapsing to
+one `permission_id` that `permissions.revoke` uses to remove both grants. The
+plugin stays listed with `state: "none"` and no `permission_id` after the revoke.
+A list row has a `permission_id` only when there is a matching Permissions row.
+`list-partial-grant.json` shows a legacy time-limited grant: the plugin has
+`state: "none"` and a `permission_id`. Current plugin grant operations never
+mint this shape. It can only remain from older grants. Governance's
+[`check_plugin_pair`](../../../../plexus-core/src/governance/gates.rs#L62-L68)
+refuses every invoke on that pair, even for an action the grant names. The id
+is a removal handle, not evidence that the plugin can be used.
 
 `switch.json` pins the grant, get and revoke replies and a version 1
 `plugin_access_changed` event with its filter headers. `switch-*.json` pins
 refusals and the admin revoke reply. `migration.json` pins the legacy permissions
 row before and after capability metadata backfill, and its revoke reply.
 
-To regenerate the switch and migration replies, run
+To regenerate the list, switch and migration replies, run
 `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access::tests::`.
 Refresh `SHA256SUMS` with `shasum -a 256 *.json entorhinal/*.json > SHA256SUMS`
 in this directory after any regeneration. Do not edit the vendored samples.

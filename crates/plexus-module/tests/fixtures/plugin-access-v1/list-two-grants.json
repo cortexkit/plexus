@@ -1,0 +1,44 @@
+{
+  "list_after": {
+    "result": {
+      "plugins": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "state": "none",
+          "tag": "plugin:notion/v1"
+        }
+      ]
+    }
+  },
+  "list_before": {
+    "result": {
+      "plugins": [
+        {
+          "package": "@cortexkit/plugin-notion",
+          "permission_id": "plx_387a6c0d4f98124cfd13d66e",
+          "state": "granted",
+          "tag": "plugin:notion/v1"
+        }
+      ]
+    }
+  },
+  "permission_before": {
+    "agent_id": "agent_0000000000000001",
+    "granted_at_ms": 1,
+    "holder": {
+      "agent_id": "agent_0000000000000001",
+      "kind": "agent"
+    },
+    "id": "plx_387a6c0d4f98124cfd13d66e",
+    "module": "plexus",
+    "scope": "plugin_access",
+    "scope_label": "Can use Notion workspace.",
+    "subject_label": "Notion workspace"
+  },
+  "permissions_after": [],
+  "permissions_revoke": {
+    "result": {
+      "outcome": "revoked"
+    }
+  }
+}
