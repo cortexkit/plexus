@@ -25,6 +25,14 @@ const PENDING_NOTICE: &str = "(
     OR (o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL AND NOT EXISTS (
         SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=2)))";
 
+// SQLite does not reorder CROSS JOINs. Start with the small outbox and seek
+// matching events by key rather than scanning the retained trigger history.
+const OVERLAPPING_KEY_ROWS: &str = "SELECT COUNT(*) FROM event_outbox o
+    CROSS JOIN trigger_events canonical ON canonical.event_id = o.event_id
+    CROSS JOIN trigger_subscriptions s ON s.subscription_id = canonical.subscription_id
+        AND s.status = 'active'
+    CROSS JOIN trigger_events e ON e.event_key = o.event_key AND e.event_id != o.event_id";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventHeaders {
     pub repo: String,
@@ -136,7 +144,6 @@ pub enum EventReader<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct OutboxHealth {
     pub depth: i64,
-    pub overlapping_key_rows: i64,
     pub dropped_on_unsubscribe: i64,
     pub dropped_on_delete: i64,
     pub orphaned_markers: i64,
@@ -781,6 +788,7 @@ impl PlexusStore {
         Ok(removed)
     }
 
+    /// Read pending depth and counters without consulting the event history.
     pub fn event_outbox_health(&self) -> Result<OutboxHealth, StoreError> {
         self.inner.with_read(|conn| {
             let count = |name: &str| -> rusqlite::Result<i64> {
@@ -799,15 +807,6 @@ impl PlexusStore {
                     [],
                     |r| r.get(0),
                 )?,
-                overlapping_key_rows: conn.query_row(
-                    "SELECT COUNT(*) FROM trigger_events e
-                    JOIN event_outbox o ON o.event_key = e.event_key AND o.event_id != e.event_id
-                    JOIN trigger_events canonical ON canonical.event_id = o.event_id
-                    JOIN trigger_subscriptions s ON s.subscription_id = canonical.subscription_id
-                    WHERE s.status = 'active'",
-                    [],
-                    |r| r.get(0),
-                )?,
                 dropped_on_unsubscribe: count("dropped_on_unsubscribe")?,
                 dropped_on_delete: count("dropped_on_delete")?,
                 orphaned_markers: count("orphaned_markers")?,
@@ -816,6 +815,12 @@ impl PlexusStore {
                 repository_identity_changed: count("repository_identity_changed")?,
             })
         })
+    }
+
+    /// Count other events sharing the key of an outbox event from an active watch.
+    pub fn outbox_overlapping_key_rows(&self) -> Result<i64, StoreError> {
+        self.inner
+            .with_read(|conn| conn.query_row(OVERLAPPING_KEY_ROWS, [], |row| row.get(0)))
     }
 
     /// Reserve the whole maximum cycle before dispatch. Unspent capacity is not
@@ -2512,6 +2517,74 @@ mod tests {
     }
 
     #[test]
+    fn outbox_overlap_seeks_events_by_key_and_ignores_inactive_canonical() {
+        let store = store();
+        for id in ["a", "b", "c"] {
+            subscription(&store, id, "sorted_head");
+        }
+        let inactive_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        for (id, key) in [
+            ("a", KEY),
+            ("b", KEY),
+            ("c", KEY),
+            ("b", inactive_key),
+            ("a", inactive_key),
+        ] {
+            commit(
+                &store,
+                id,
+                &[input(&json!({"title":key}), key, &headers(id))],
+            );
+        }
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "UPDATE trigger_subscriptions SET status='suspended' WHERE subscription_id='b'",
+                    [],
+                )
+            })
+            .unwrap();
+        assert_eq!(count(&store, "trigger_events"), 5);
+        assert_eq!(count(&store, "event_outbox"), 2);
+        let (original_count, plan) = store
+            .inner
+            .with_read(|conn| {
+                let original_count: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM trigger_events e
+                     JOIN event_outbox o ON o.event_key = e.event_key AND o.event_id != e.event_id
+                     JOIN trigger_events canonical ON canonical.event_id = o.event_id
+                     JOIN trigger_subscriptions s ON s.subscription_id = canonical.subscription_id
+                     WHERE s.status = 'active'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let plan = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {OVERLAPPING_KEY_ROWS}"))?
+                    .query_map([], |row| row.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok((original_count, plan))
+            })
+            .unwrap();
+        assert_eq!(original_count, 2);
+        assert_eq!(store.outbox_overlapping_key_rows().unwrap(), original_count);
+        assert!(
+            plan.first().is_some_and(|step| step.starts_with("SCAN o")),
+            "start from outbox markers, not event history: {plan:?}"
+        );
+        assert!(
+            plan.iter().any(|step| step
+                .contains("SEARCH e USING INDEX idx_trigger_events_global_key (event_key=?)")),
+            "seek overlapping events by key: {plan:?}"
+        );
+        assert_eq!(
+            plan.iter().filter(|step| step.starts_with("SCAN ")).count(),
+            1,
+            "only the outbox may be scanned: {plan:?}"
+        );
+    }
+
+    #[test]
     fn first_inserter_owns_headers_body_and_visibility_in_either_order() {
         for (first, second) in [("a", "b"), ("b", "a")] {
             let store = store();
@@ -2529,7 +2602,7 @@ mod tests {
             assert_eq!(row.subscription_id, first);
             assert_eq!(row.headers.project.as_deref(), Some(first));
             assert_eq!(row.body, serde_json::to_string(&body1).unwrap());
-            assert_eq!(store.event_outbox_health().unwrap().overlapping_key_rows, 1);
+            assert_eq!(store.outbox_overlapping_key_rows().unwrap(), 1);
             grant(
                 &store,
                 "grant",
@@ -2573,7 +2646,7 @@ mod tests {
                 EventLookupOutcome::Found(_)
             ));
             store.inner.with_conn_fenced(|conn| conn.execute("UPDATE trigger_subscriptions SET status='suspended' WHERE subscription_id=?1", [first]).map(|_| ())).unwrap();
-            assert_eq!(store.event_outbox_health().unwrap().overlapping_key_rows, 0);
+            assert_eq!(store.outbox_overlapping_key_rows().unwrap(), 0);
         }
     }
 
@@ -3507,9 +3580,8 @@ mod tests {
     /// about 190k events with outbox markers, a 1.6M-row audit journal, and
     /// small expired ceremony and reservation tails. It times the work the
     /// minute cadence used to do every pass (a full per-watch retention loop
-    /// plus the outbox health count-and-join) against the new per-minute cost
-    /// (an idle scheduler pass, both retention gates shut) and the new hourly
-    /// costs (the skipping retention pass, the cached health query).
+    /// plus the outbox overlap count) against the idle scheduler pass, the
+    /// minute health read, and the hourly retention and overlap reads.
     ///
     /// Every timed section asserts it did real work, so a green run that
     /// measured an empty pass fails instead of printing a fast zero. Run
@@ -3575,6 +3647,11 @@ mod tests {
         // watches, so the gauge must see about 95k pending rows.
         assert!(depth > 90_000, "the gauge must see the live-scale depth");
         println!("scale-housekeeping outbox_health wall_ms={wall} cpu_ms={cpu:?} depth={depth}");
+        let (wall, cpu, overlaps) = timed(|| store.outbox_overlapping_key_rows().unwrap());
+        assert_eq!(overlaps, 0, "the seeded keys do not overlap");
+        println!(
+            "scale-housekeeping outbox_overlap wall_ms={wall} cpu_ms={cpu:?} overlaps={overlaps}"
+        );
         // The bounded deletes that stay on the minute cadence, timed before
         // the scheduler section below: its first pass would run the same
         // minute deletes through the production path and consume the tails.

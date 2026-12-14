@@ -2756,13 +2756,14 @@ async fn health_shows_outbox_depth_last_publish_error_and_effective_ci_cadence()
 }
 
 #[tokio::test]
-async fn outbox_health_gauge_is_sampled_hourly_not_every_refresh() {
+async fn outbox_health_refreshes_depth_and_counters_but_samples_overlap_hourly() {
     assert!(
-        crate::health::OUTBOX_HEALTH_INTERVAL >= std::time::Duration::from_secs(3600),
+        crate::health::OUTBOX_OVERLAP_INTERVAL >= std::time::Duration::from_secs(3600),
         "the outbox count-and-join must not run on the minute refresh"
     );
-    let (_scratch, store) = test_store("bus_outbox_health_cache");
+    let (scratch, store) = test_store("bus_outbox_health_cache");
     let sub_id = seed_connection_and_subscription(&store, "conn-1");
+    let other_sub = seed_connection_and_subscription(&store, "conn-2");
     let key1 = "4444444444444444444444444444444444444444444444444444444444444444";
     let key2 = "5555555555555555555555555555555555555555555555555555555555555555";
     insert_test_event(
@@ -2777,21 +2778,21 @@ async fn outbox_health_gauge_is_sampled_hourly_not_every_refresh() {
         health: Arc::new(crate::health::HealthState::new()),
         runtime: crate::runtime_for_test(store.clone()),
     });
+    let metrics = || state.health.store_metrics.lock().unwrap().clone();
+    assert!(metrics().get("overlappingKeyRows").is_none());
     crate::refresh_store_health(&state, &["direct".into()]);
-    let depth = || {
-        state
-            .health
-            .store_metrics
-            .lock()
-            .unwrap()
-            .get("outboxDepth")
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
-    assert_eq!(depth(), 1, "the first refresh must query the store");
-    // A second event lands a minute later. Refreshing on the minute cadence
-    // must reuse the cached gauge, not re-run the count-and-join over the
-    // event history. Querying every refresh again fails this assertion.
+    assert_eq!(metrics()["outboxDepth"], 1);
+    assert_eq!(metrics()["overlappingKeyRows"], 0);
+    assert_eq!(metrics()["droppedOnUnsubscribe"], 0);
+    // The overlap has an existing marker. A different key adds a new marker.
+    insert_test_event(
+        &store,
+        &other_sub,
+        key1,
+        "github_issue_changed",
+        "owner/repo",
+        &json!({"test": "overlap"}),
+    );
     insert_test_event(
         &store,
         &sub_id,
@@ -2800,16 +2801,41 @@ async fn outbox_health_gauge_is_sampled_hourly_not_every_refresh() {
         "owner/repo",
         &json!({"test": 2}),
     );
+    rusqlite::Connection::open(scratch.path())
+        .unwrap()
+        .execute(
+            "INSERT INTO event_outbox_counters (name,value) VALUES ('dropped_on_unsubscribe',7)
+         ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            [],
+        )
+        .unwrap();
     crate::refresh_store_health(&state, &["direct".into()]);
-    assert_eq!(depth(), 1, "the minute refresh must reuse the cached gauge");
-    // Once the hourly sample expires, the next refresh queries again.
+    assert_eq!(
+        metrics()["overlappingKeyRows"],
+        0,
+        "minute refresh must not pick up a new overlap"
+    );
+    assert_eq!(
+        metrics()["outboxDepth"],
+        2,
+        "depth must refresh each minute"
+    );
+    assert_eq!(
+        metrics()["droppedOnUnsubscribe"],
+        7,
+        "counters must refresh each minute"
+    );
     {
         let mut cached = state.health.outbox_health.lock().unwrap();
-        let sample = cached.as_mut().expect("a sample must be cached");
-        sample.sampled_at -= crate::health::OUTBOX_HEALTH_INTERVAL;
+        let sample = cached.overlap.as_mut().expect("a sample must be cached");
+        sample.sampled_at -= crate::health::OUTBOX_OVERLAP_INTERVAL;
     }
     crate::refresh_store_health(&state, &["direct".into()]);
-    assert_eq!(depth(), 2, "an expired sample must refresh from the store");
+    assert_eq!(
+        metrics()["overlappingKeyRows"],
+        1,
+        "an expired overlap sample must refresh from the store"
+    );
 }
 
 /// The first ten outbox reconnect delays, as the bus computed them before its
