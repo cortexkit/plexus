@@ -268,7 +268,20 @@ const REVOKES: &[&str] = &[
     manifest::ADMIN_REVOKE_GRANT_OP,
     plugin_access::REVOKE,
     plexus_core::permissions::REVOKE_METHOD,
+    crate::app_ops::REMOVE_MCP,
 ];
+
+#[test]
+fn remote_mcp_remove_allows_silent_desktop_confirmation_but_add_does_not() {
+    let manifest = manifest::build("plexus");
+    let declared = manifest.confirm_operations.unwrap();
+    assert!(declared.iter().any(|op| op == "connections.remove_mcp"));
+    assert!(!declared.iter().any(|op| op == "connections.add_mcp"));
+    for op in ["connections.add_mcp", "connections.remove_mcp"] {
+        assert!(operator_confirmation::may_need_confirmation(op, &json!({})));
+        assert_eq!(operator_confirmation::summary(op, &json!({})), None);
+    }
+}
 
 #[test]
 fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confirm() {
@@ -304,7 +317,14 @@ fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confir
         .map(|operation| operation.name.as_str())
         .filter(|method| operator_confirmation::may_need_confirmation(method, &params))
         .collect();
-    assert_eq!(confirming, widening.union(&revokes).copied().collect());
+    assert_eq!(
+        confirming,
+        widening
+            .union(&revokes)
+            .copied()
+            .chain([crate::app_ops::ADD_MCP])
+            .collect()
+    );
 }
 
 fn route() -> RouteFrameContext {

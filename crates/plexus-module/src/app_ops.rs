@@ -22,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 // principal identifies the actor, not a second owner of the operator's data.
 const OPERATOR_OWNER: &str = "direct";
 const POLICY_LIST_BYTES: usize = 64 * 1024;
+pub(super) const ADD_MCP: &str = "connections.add_mcp";
+pub(super) const REMOVE_MCP: &str = "connections.remove_mcp";
 
 #[path = "connections_app/added_mcp.rs"]
 mod added_mcp;
@@ -51,8 +53,8 @@ impl Method {
             Self::ListTools => "connections.tools",
             Self::ApproveTools => "connections.tools.approve",
             Self::SetTool => "connections.tools.set",
-            Self::AddMcp => "connections.add_mcp",
-            Self::RemoveMcp => "connections.remove_mcp",
+            Self::AddMcp => ADD_MCP,
+            Self::RemoveMcp => REMOVE_MCP,
         }
     }
 

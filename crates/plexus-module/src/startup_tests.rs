@@ -53,6 +53,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         crate::plugin_access::REVOKE,
         plexus_core::permissions::REVOKE_METHOD,
         crate::manifest::ADMIN_REVOKE_GRANT_OP,
+        crate::app_ops::REMOVE_MCP,
     ] {
         let declaration = format!(",\"{operation}\"");
         assert_eq!(before_tools.matches(&declaration).count(), 1);
@@ -85,6 +86,14 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
             "connections.tools.set",
             subc_protocol::manifest::ManagementOperationKind::Mutate,
         ),
+        (
+            crate::app_ops::ADD_MCP,
+            subc_protocol::manifest::ManagementOperationKind::Mutate,
+        ),
+        (
+            crate::app_ops::REMOVE_MCP,
+            subc_protocol::manifest::ManagementOperationKind::Mutate,
+        ),
     ] {
         let operation = operations
             .iter()
@@ -98,11 +107,11 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.replacen(added, "", 1).as_bytes()),
         "bb4177d5bf91c325d86de479c5d601146498f89adc910c134b7100bedc86a283",
-        "only grant-revoke/v1, the three tools operations, the revoke confirmation declarations, hosts_third_party_code and the callosum phone declarations may change HELLO outside build provenance"
+        "only grant-revoke/v1, the connection tool and MCP operations, the revoke confirmation declarations, hosts_third_party_code and the callosum phone declarations may change HELLO outside build provenance"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "2d1e5e94cc05e797ecbd821f1cb345375081025de0db03e37cdece3a3aac3cd0",
+        "9a2048b3be35df23ae89f8c7020f0190f003b1383230d7c0cb911c4097d69c6a",
         "registration HELLO bytes outside build provenance changed"
     );
 }

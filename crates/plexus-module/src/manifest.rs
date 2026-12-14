@@ -276,7 +276,7 @@ pub fn build_with_launch_nonce_source(
         // must pass the computer's presence check.
         .confirm_operations(Some(
             [ADMIN_ADD_WEB_SEARCH_PROVIDER_OP, crate::plugin_access::REVOKE,
-             plexus_core::permissions::REVOKE_METHOD, ADMIN_REVOKE_GRANT_OP]
+             plexus_core::permissions::REVOKE_METHOD, ADMIN_REVOKE_GRANT_OP, crate::app_ops::REMOVE_MCP]
                 .into_iter().map(str::to_owned).collect()
         ))
         // The same facts the binary already embeds for deploy verification
