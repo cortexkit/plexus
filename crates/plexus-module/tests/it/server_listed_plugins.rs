@@ -100,7 +100,12 @@ async fn check_package(plugin: &str, title: &str, url: &str) {
             .ends_with(SERVER_LISTED_CARD),
         "{plugin}: {reply}"
     );
-    assert_eq!(result["needs"], json!([{"provider": "mcp"}]));
+    // The general MCP sign-in is bound by exact server address, so the need
+    // carries the connector's transport url.
+    assert_eq!(
+        result["needs"],
+        json!([{"provider": "mcp", "resource": url}])
+    );
 
     let manifest: Value = serde_json::from_slice(&manifest).unwrap();
     assert_eq!(manifest["version"], "1.0.0");
