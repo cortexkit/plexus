@@ -13,7 +13,7 @@ Session scope (one scope, `session-search` epoch 1, synced by `prefrontal`):
 - `owner`: `reserved:prefrontal`
 - `attributes`: empty (no `agent_id`, no `delegates`, no `on_behalf_of_agent`)
 - `project_id`: `session-search-project`
-- `workdir`: `/tmp/session-search-workdir`
+- `workdir`: `/tmp/session-search-workdir` (`C:\session-search-workdir` on Windows, where the daemon requires a drive path; it appears in no recorded file)
 - `root_key`: `{"kind":"remote","key":"example/session-repo"}`
 - `carriers`: `broca`, `thalamus-harness` and `aft` to `plexus`, plus
   `plexus` to `striatum` for provider selection under the same scope

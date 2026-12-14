@@ -52,7 +52,15 @@ const FIXTURES: &str = "tests/fixtures/session-search-v1";
 const EXA_CREDENTIAL: &str = "test:session-search";
 const SCOPE_REF: &str = "session-search";
 const PROJECT_ID: &str = "session-search-project";
-const WORKDIR: &str = "/tmp/session-search-workdir";
+/// The daemon refuses a scope whose workdir isn't absolute on the platform it
+/// runs on. The folder is never created; it only has to be an absolute path.
+fn workdir() -> String {
+    if cfg!(windows) {
+        r"C:\session-search-workdir".into()
+    } else {
+        "/tmp/session-search-workdir".into()
+    }
+}
 const ROOT_KEY: &str = "example/session-repo";
 
 fn fixture(name: &str) -> PathBuf {
@@ -575,7 +583,7 @@ async fn live_daemon_session_search_scope_attribution() {
         2,
         json!({"op":"scope.sync","generation":1,"scopes":[
             {"ref":SCOPE_REF,"scope_epoch":1,"kind":"head",
-             "project_id":PROJECT_ID,"workdir":WORKDIR,
+             "project_id":PROJECT_ID,"workdir":workdir(),
              "root_key":{"kind":"remote","key":ROOT_KEY},
              "carriers":carriers}
         ]}),
@@ -853,7 +861,7 @@ async fn session_search_code_search_is_allowed() {
         subc_protocol::scope::ScopeKind::Head,
     )
     .with_project_id(Some(PROJECT_ID.into()))
-    .with_workdir(Some(WORKDIR.into()))
+    .with_workdir(Some(workdir()))
     .with_root_key(Some(subc_protocol::scope::RootKey::new(
         subc_protocol::scope::RootKeyKind::Remote,
         ROOT_KEY,
