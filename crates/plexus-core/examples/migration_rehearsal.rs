@@ -101,6 +101,16 @@ const DECLARED_CHANGES: &[DeclaredChange] = &[
     },
 ];
 
+/// A table named by more than one of these declarations.
+fn shared_table(changes: &[&DeclaredChange]) -> Option<&'static str> {
+    let mut tables: Vec<&str> = changes.iter().map(|change| change.table).collect();
+    tables.sort_unstable();
+    tables
+        .windows(2)
+        .find(|pair| pair[0] == pair[1])
+        .map(|pair| pair[0])
+}
+
 /// The declared after-count of each table this run's migrations change on
 /// purpose, computed from the unmigrated copy.
 fn declared_expectations(
@@ -109,11 +119,19 @@ fn declared_expectations(
     before: &BTreeMap<String, i64>,
 ) -> BTreeMap<&'static str, (i64, &'static DeclaredChange)> {
     let conn = open_existing(path).expect("open the copy for expectations");
-    DECLARED_CHANGES
+    let applicable: Vec<_> = DECLARED_CHANGES
         .iter()
         .filter(|change| version_before < change.migration && before.contains_key(change.table))
         // Older stores cannot have grants derived from a signed agent policy.
         .filter(|change| change.migration != 79 || before.contains_key("policy_applied"))
+        .collect();
+    // Each prediction is computed on the unmigrated copy, so two declarations
+    // for one table can't both apply to a single run.
+    if let Some(table) = shared_table(&applicable) {
+        panic!("two declared changes to {table} apply to this store; rehearse from a newer copy");
+    }
+    applicable
+        .into_iter()
         .map(|change| {
             let expected: i64 = conn
                 .query_row(change.expected_after_sql, [], |row| row.get(0))
@@ -935,14 +953,16 @@ mod declared_change_tests {
         assert!(!row_verdict("grants", Some(4), 4, None).1);
         assert!(!row_verdict("cortexkit_schema_version", Some(25), 27, None).1);
         assert!(!row_verdict("new_table", None, 3, None).1);
-        let mut tables: Vec<&str> = DECLARED_CHANGES.iter().map(|change| change.table).collect();
-        tables.sort_unstable();
-        tables.dedup();
-        assert_eq!(
-            tables.len(),
-            DECLARED_CHANGES.len(),
-            "one declaration per table, or their predictions would not compose"
-        );
+        // Predictions don't compose, so a store old enough for two declarations
+        // on one table is refused; a current store sees at most one per table.
+        let applying = |version: i64| -> Vec<&DeclaredChange> {
+            DECLARED_CHANGES
+                .iter()
+                .filter(|change| version < change.migration)
+                .collect()
+        };
+        assert_eq!(shared_table(&applying(48)), Some("policies"));
+        assert_eq!(shared_table(&applying(78)), None);
     }
 
     /// A copy at schema 47 seeded with every kind of row migrations 48 and 49
