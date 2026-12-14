@@ -1,0 +1,10 @@
+{
+  "paste": {
+    "mcpServers": {
+      "Team docs": {"url": "https://docs.example.test/MCP?team=dev"}
+    }
+  },
+  "preview": [
+    {"name": "Team docs", "url": "https://docs.example.test/MCP?team=dev"}
+  ]
+}

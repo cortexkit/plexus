@@ -38,6 +38,8 @@ struct ConnectionRow {
     plugin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
     credential: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
@@ -190,13 +192,19 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         let app_key: String = row.get(1)?;
         let name: Option<String> = row.get(6)?;
         let name = connection_display_name(&app_key, name.as_deref());
+        let plugin: Option<String> = row.get(3)?;
+        let origin = plugin
+            .as_deref()
+            .filter(|package| super::catalog_plugins::is_local_plugin(package))
+            .map(|_| "added");
         Ok(ConnectionRow {
             connection_id: row.get(0)?,
             app_key,
             name,
             owner: row.get(2)?,
-            plugin: row.get(3)?,
+            plugin,
             url: row.get(7)?,
+            origin,
             credential,
             account,
             state: row.get(5)?,

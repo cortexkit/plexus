@@ -1,0 +1,410 @@
+use super::*;
+use crate::manifest::{ingest_value, transport_url_is_acceptable};
+use serde_json::json;
+
+pub fn is_local_plugin(package: &str) -> bool {
+    package.starts_with("@local/")
+}
+
+pub enum McpAuth<'a> {
+    None,
+    Oauth,
+    Key { header_name: &'a str },
+}
+
+/// A checked server address and manifest, without the key that the store assigns.
+pub struct AddedMcpManifest(IngestedManifest);
+
+impl AddedMcpManifest {
+    pub fn new(name: &str, url: &str, auth: McpAuth<'_>) -> Result<Self, &'static str> {
+        if name.chars().count() > 64
+            || crate::text::bounded_label(name, 64).as_deref() != Some(name.trim())
+            || name.trim().is_empty()
+            || name.chars().any(char::is_control)
+        {
+            return Err("name must contain 1 to 64 plain text characters");
+        }
+        if url.len() > 2048 {
+            return Err("url must be at most 2048 bytes");
+        }
+        // Check the literal authority as well as the parsed URL. An empty
+        // userinfo marker is lost by the parser, as are some malformed slashes.
+        let authority = url
+            .split_once("://")
+            .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+        if authority.is_none_or(|a| a.is_empty() || a.contains('@'))
+            || url
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+            || !transport_url_is_acceptable(url)
+        {
+            return Err("url must use HTTPS or loopback HTTP, with no userinfo or fragment");
+        }
+        let parsed = reqwest::Url::parse(url).map_err(|_| "invalid url")?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err("url must not contain userinfo or a fragment");
+        }
+        let header = |role, key, prefix| {
+            json!([{
+                "ref_role":role,"placement":"header","key":key,"prefix":prefix,"required":true
+            }])
+        };
+        let (auth, bindings) = match auth {
+            McpAuth::None => (json!({"mode":"none"}), json!([])),
+            McpAuth::Oauth => (
+                json!({"mode":"oauth","oauth":{"profile_id":"mcp"}}),
+                header("access_token", "Authorization", "Bearer "),
+            ),
+            McpAuth::Key { header_name } => {
+                if reqwest::header::HeaderName::from_bytes(header_name.as_bytes()).is_err() {
+                    return Err("header_name must be an HTTP header token");
+                }
+                (
+                    json!({"mode":"api_key"}),
+                    header("api_key", header_name, ""),
+                )
+            }
+        };
+        ingest_value(json!({
+            "schema_version":1,"key":"added__server","name":name,"tier":"S2",
+            "description":"Remote MCP server added by the operator.","reuse_path":"mcp_direct",
+            "reuse_rationale":"Connect to the address supplied by the operator.",
+            "transport":{"kind":"mcp_remote","url":url},"auth":auth,
+            "credential_bindings":bindings,"tools":"from_server","actions_baseline":[],
+            "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
+            "defaults":{"ask_first_risk":["write","destructive"]},"availability":"ga",
+        }))
+        .map(Self)
+        .map_err(|_| "invalid MCP connector settings")
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0.manifest.name
+    }
+
+    pub fn url(&self) -> &str {
+        &self.0.manifest.transport.url
+    }
+}
+
+pub enum AddMcpOutcome {
+    Duplicate(String),
+    Added(CatalogPluginApply),
+}
+
+pub struct AddedMcpTarget {
+    pub name: String,
+    pub install: Install,
+}
+
+fn duplicate_on_conn(conn: &Connection, url: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT i.connection_id FROM catalog_plugin_installs i
+         JOIN app_manifests m ON m.principal=?1 AND m.key=i.key AND m.plugin_package=i.package
+         JOIN connections c ON c.principal=?2 AND c.connection_id=i.connection_id AND c.app_key=i.key
+         WHERE i.package GLOB '@local/*' AND json_extract(m.manifest_json,'$.transport.url')=?3",
+        (CATALOG_PRINCIPAL, OWNER, url),
+        |r| r.get(0),
+    ).optional()
+}
+
+fn stem(name: &str) -> String {
+    // The tool-provider tag codec translates package hyphens to underscores.
+    // Alphanumeric slugs spell the local package and capability the same way.
+    let stem: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(40)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match stem.as_bytes().first() {
+        None => "server".into(),
+        Some(b'0'..=b'9') => format!("server{stem}"),
+        Some(_) => stem,
+    }
+}
+
+fn choose_key(
+    conn: &Connection,
+    name: &str,
+    tag_for_package: impl Fn(&str) -> Option<String>,
+) -> rusqlite::Result<(String, String, String)> {
+    let stem = stem(name);
+    for suffix in 1_u64.. {
+        let slug = if suffix == 1 {
+            stem.clone()
+        } else {
+            format!("{stem}{suffix}")
+        };
+        let key = format!("added__{slug}");
+        let package = format!("@local/plugin-{slug}");
+        let tag = tag_for_package(&package).ok_or(rusqlite::Error::InvalidQuery)?;
+        let id = format!("plugin-{key}");
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_manifests WHERE key=?1)
+                 OR EXISTS(SELECT 1 FROM connections WHERE connection_id=?2 OR app_key=?1)
+                 OR EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE package=?3 OR capability_tag=?4)
+                 OR EXISTS(SELECT 1 FROM audit_journal WHERE principal=?5 AND connection_id=?2)",
+            (&key, &id, &package, &tag, OWNER), |r| r.get(0),
+        )?;
+        if !taken {
+            return Ok((key, package, tag));
+        }
+    }
+    Err(rusqlite::Error::InvalidQuery)
+}
+
+impl PlexusStore {
+    pub fn added_mcp_duplicate(&self, url: &str) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| duplicate_on_conn(conn, url))
+    }
+
+    pub fn add_mcp(
+        &self,
+        manifest: AddedMcpManifest,
+        key_id: Option<&str>,
+        picks: InstallPicks,
+        tag_for_package: impl Fn(&str) -> Option<String>,
+    ) -> Result<AddMcpOutcome, StoreError> {
+        if (manifest.0.manifest.auth.mode == AuthMode::ApiKey) != key_id.is_some() {
+            return Err(StoreError::Backend(
+                "MCP key auth requires exactly one key reference".into(),
+            ));
+        }
+        let binding = key_id
+            .map(encode_reference_binding)
+            .transpose()
+            .map_err(StoreError::Backend)?;
+        self.plugin_write(true, |conn| {
+            if let Some(id) = duplicate_on_conn(conn, manifest.url())? {
+                return Ok(AddMcpOutcome::Duplicate(id));
+            }
+            let (key, package, tag) = choose_key(conn, manifest.name(), tag_for_package)?;
+            let mut document = manifest.0.json;
+            document["key"] = json!(key);
+            let manifest = ingest_value(document)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+            let capability = PluginCapability {
+                tag,
+                title: manifest.manifest.name.clone(),
+                guide: "This MCP server was added by the operator. Tools and their descriptions come from the server.".into(),
+            };
+            let local = ReviewedPlugin {
+                package,
+                version: "1.0.0".into(),
+                manifest_sha256: manifest.content_hash.clone(),
+                archive_sha256: String::new(),
+                key_provider: None,
+                manifest,
+            };
+            let id = install_on_conn(conn, &picks.review_id, &local, None)?
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            set_capability_on_conn(conn, &local.package, Some(&capability))?;
+            let now = now_ms();
+            if let Some(binding) = binding {
+                conn.execute(
+                    "UPDATE connections SET status='active', credential_binding=?1
+                     WHERE principal=?2 AND connection_id=?3",
+                    (binding, OWNER, &id),
+                )?;
+                conn.execute("UPDATE catalog_plugin_installs SET credential_id=?1 WHERE package=?2",
+                    (key_id, &local.package))?;
+            }
+            if !picks.agent_ids.is_empty() {
+                let journal = JournalIds::read(self)?;
+                let guard = Guard { conn, journal: &journal };
+                let served = Served::new(&local.manifest.manifest).ok_or(rusqlite::Error::InvalidQuery)?;
+                let mut plan = GrantPlan::new(&id, Grants::read(conn, &id, false)?);
+                for agent in &picks.agent_ids {
+                    plan.pair(&guard, &served, now, Source::InstallReview(&picks.review_id), agent)?;
+                }
+                plan.mint(conn, &key)?;
+            }
+            append_audit_on_conn(conn, &AuditRecord::ceremony(OWNER, Some(&key), Some(&id),
+                "add_mcp", "read", None), None, None, None, None)?;
+            let after = current_pairs(conn, [&local.package], now)?;
+            Ok(AddMcpOutcome::Added(CatalogPluginApply {
+                changed_connections: vec![id],
+                pair_changes: pair_changes(&BTreeSet::new(), &after),
+            }))
+        })
+    }
+
+    pub fn added_mcp_target(&self, id: &str) -> Result<Option<AddedMcpTarget>, StoreError> {
+        self.inner.with_read(|conn| {
+            let install = conn.query_row(
+                &format!("SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs i
+                 WHERE i.connection_id=?1 AND i.package GLOB '@local/*'
+                   AND EXISTS (SELECT 1 FROM connections c
+                       WHERE c.principal=?2 AND c.connection_id=i.connection_id AND c.app_key=i.key)"),
+                (id, OWNER), map_install,
+            ).optional()?;
+            install.map(|install| Ok(AddedMcpTarget {
+                name: installed_manifest(conn, &install)?.name,
+                install,
+            })).transpose()
+        })
+    }
+
+    pub fn remove_mcp(
+        &self,
+        target: &AddedMcpTarget,
+        actor: &str,
+    ) -> Result<Option<CatalogPluginApply>, StoreError> {
+        self.plugin_write(true, |conn| {
+            let expected = &target.install;
+            let Some(current) = install_for_package(conn, &expected.package)? else {
+                return Ok(None);
+            };
+            // A vault relink is not a new server, but a new install is not the
+            // server the operator confirmed removing.
+            if !is_local_plugin(&current.package)
+                || current.connection_id != expected.connection_id
+                || current.generation_id != expected.generation_id
+            {
+                return Ok(None);
+            }
+            let now = now_ms();
+            self.remove_plugin_on_conn(conn, &current, false, now)?;
+            let before = current_pairs(conn, [&current.package], now)?;
+            let id = &current.connection_id;
+            let grants = Grants::read(conn, id, true)?;
+            let mut plan = GrantPlan::new(id, grants);
+            plan.revoke_all();
+            self.plugin_recovery.begin(
+                BTreeMap::from([(id.clone(), current.package.clone())]),
+                before.clone(),
+            );
+            plan.journal_and_revoke(self, conn, actor, now)?;
+            self.remove_plugin_on_conn(conn, &current, true, now)?;
+            conn.execute(
+                "DELETE FROM app_manifests WHERE principal=?1 AND key=?2 AND plugin_package=?3",
+                (CATALOG_PRINCIPAL, &current.key, &current.package),
+            )?;
+            Ok(Some(CatalogPluginApply {
+                changed_connections: vec![id.clone()],
+                pair_changes: pair_changes(&before, &BTreeSet::new()),
+            }))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{grant_journal, test_scratch::Scratch};
+
+    const KEY: &str = "added__teamdocs";
+    const ID: &str = "plugin-added__teamdocs";
+
+    fn add(store: &PlexusStore, url: &str, picks: &[&str]) -> Result<AddMcpOutcome, StoreError> {
+        store.add_mcp(
+            AddedMcpManifest::new("Team docs", url, McpAuth::None).unwrap(),
+            None,
+            InstallPicks {
+                review_id: "local-test-review".into(),
+                agent_ids: picks.iter().map(|id| (*id).into()).collect(),
+            },
+            |package| {
+                Some(format!(
+                    "plugin:local.{}/v1",
+                    package.strip_prefix("@local/plugin-")?
+                ))
+            },
+        )
+    }
+
+    #[test]
+    fn failed_add_rolls_back_the_manifest_connection_and_grants() {
+        let scratch = Scratch::database("added-mcp-rollback");
+        let store = PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+        store.sql_for_test(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER reject_added_audit BEFORE INSERT ON audit_journal
+          WHEN NEW.action='add_mcp' BEGIN SELECT RAISE(ABORT,'test add failure'); END;",
+            )
+        });
+        assert!(add(&store, "https://docs.example.test/MCP", &["ada"]).is_err());
+        assert!(store
+            .manifest_json(CATALOG_PRINCIPAL, KEY)
+            .unwrap()
+            .is_none());
+        assert!(store.connection(OWNER, ID).unwrap().is_none());
+        assert!(store.catalog_plugin_installs().unwrap().is_empty());
+        assert!(store.list_all_grants(OWNER).unwrap().is_empty());
+    }
+
+    #[test]
+    fn remove_journals_both_grants_and_cleans_connection_keyed_choices_and_rules() {
+        use crate::storage::target_rules::{
+            NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+        };
+
+        let scratch = Scratch::database("added-mcp-delete");
+        let store = PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+        let AddMcpOutcome::Added(applied) =
+            add(&store, "https://docs.example.test/MCP", &["ada"]).unwrap()
+        else {
+            panic!("expected a new server")
+        };
+        assert_eq!(applied.changed_connections, [ID]);
+        assert_eq!(
+            store.catalog_plugin_call_access(ID, Some("ada")).unwrap(),
+            Some(PluginAccessState::Granted)
+        );
+        assert_eq!(
+            store.catalog_plugin_call_access(ID, Some("bo")).unwrap(),
+            Some(PluginAccessState::None)
+        );
+        assert_eq!(
+            store.catalog_plugin_call_access(ID, None).unwrap(),
+            Some(PluginAccessState::None)
+        );
+        store
+            .add_target_rule(
+                OWNER,
+                ID,
+                &NewTargetRule {
+                    holder: RuleHolder::AnyLocal,
+                    action: "*".into(),
+                    target: RuleTarget::Action,
+                    effect: RuleEffect::Deny,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+        assert_eq!(store.list_target_rules(OWNER, Some(ID)).unwrap().len(), 1);
+        store.sql_for_test(|conn| conn.execute("INSERT INTO connection_tool_choices
+            (principal, connection_id, action, off, set_at_ms, set_by) VALUES (?1,?2,'read',1,0,?1)", (OWNER, ID)));
+        let live: BTreeSet<_> = store
+            .list_all_grants(OWNER)
+            .unwrap()
+            .into_iter()
+            .map(|g| g.grant_id)
+            .collect();
+        assert_eq!(live.len(), 2);
+        let target = store.added_mcp_target(ID).unwrap().unwrap();
+        let removed = store.remove_mcp(&target, OWNER).unwrap().unwrap();
+        assert_eq!(removed.pair_changes[0].state, PluginAccessState::None);
+        assert!(store.list_target_rules(OWNER, Some(ID)).unwrap().is_empty());
+        assert!(!store.sql_for_test(|conn| conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connection_tool_choices)",
+            [],
+            |row| row.get::<_, bool>(0)
+        )));
+        assert!(store
+            .manifest_json(CATALOG_PRINCIPAL, KEY)
+            .unwrap()
+            .is_none());
+        let journaled: BTreeSet<_> =
+            grant_journal::read(&scratch.with_file_name(grant_journal::NAME))
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.grant_id)
+                .collect();
+        assert_eq!(live, journaled);
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "paste": {
+    "mcpServers": {
+      "Local command": {"command": "demo-mcp"}
+    }
+  },
+  "preview": [
+    {"name": "Local command", "refusal": "local_servers_not_supported_yet"}
+  ]
+}

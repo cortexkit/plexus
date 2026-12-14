@@ -1,0 +1,14 @@
+{
+  "paste": {
+    "mcpServers": {
+      "Team docs": {"url": "https://docs.example.test/mcp"},
+      "Local command": {"command": "demo-mcp", "args": ["--stdio"]},
+      "Local web server": {"url": "http://[::1]:8000/mcp"}
+    }
+  },
+  "preview": [
+    {"name": "Team docs", "url": "https://docs.example.test/mcp"},
+    {"name": "Local command", "refusal": "local_servers_not_supported_yet"},
+    {"name": "Local web server", "url": "http://[::1]:8000/mcp"}
+  ]
+}

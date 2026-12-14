@@ -50,12 +50,18 @@ struct Pending {
 
 impl Wakes {
     pub(crate) fn changed(&self, changes: &[PluginPairChange]) {
-        self.pending.lock().unwrap().pairs.extend(
-            changes
-                .iter()
-                .map(|change| (change.package.clone(), change.agent_id.clone())),
-        );
-        self.ready.notify_one();
+        // An added server has no package entry in Entorhinal to report.
+        let mut pairs = changes
+            .iter()
+            .filter(|change| {
+                !plexus_core::storage::catalog_plugins::is_local_plugin(&change.package)
+            })
+            .map(|change| (change.package.clone(), change.agent_id.clone()))
+            .peekable();
+        if pairs.peek().is_some() {
+            self.pending.lock().unwrap().pairs.extend(pairs);
+            self.ready.notify_one();
+        }
     }
 
     pub(crate) fn recovered(&self) {

@@ -99,6 +99,8 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | manifest::ADMIN_REVOKE_GRANT_OP
         | crate::plugin_access::REVOKE
         | plexus_core::permissions::REVOKE_METHOD
+        | crate::app_ops::ADD_MCP
+        | crate::app_ops::REMOVE_MCP
         | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
         manifest::ADMIN_SET_POLICY_OP => params["effect"] == "allow",
@@ -197,6 +199,8 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_REVOKE_GRANT_OP
             | crate::plugin_access::REVOKE
             | plexus_core::permissions::REVOKE_METHOD
+            | crate::app_ops::ADD_MCP
+            | crate::app_ops::REMOVE_MCP
     )
 }
 

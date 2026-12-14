@@ -155,6 +155,20 @@ fn assert_check_refusal(reply: &Value, code: &str, detail_prefix: &str) {
 }
 
 #[tokio::test]
+async fn catalog_check_refuses_local_scope_without_reading_blobs() {
+    let mut params = plan_params(b"unused manifest");
+    for kind in ["plugin", "skill"] {
+        params["packages"][0]["name"] = json!("@local/plugin-team-docs");
+        params["packages"][0]["kind"] = json!(kind);
+        let reply = check_without_fleet(CHECK, &params, &|method: &'static str, _: Value| {
+            panic!("a reserved package must not trigger {method}")
+        })
+        .await;
+        assert_check_refusal(&reply, "reserved_scope", "@local is reserved");
+    }
+}
+
+#[tokio::test]
 async fn server_listed_check_refuses_mode_mismatch_and_invalid_manifest() {
     let legacy = json_text(&linear("cortexkit__linear"));
     let mut server = legacy.clone();

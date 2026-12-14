@@ -206,6 +206,7 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
             package: PACKAGE.into(),
             state,
             tag: Some("plugin:alpha".into()),
+            title: None,
             permission_id,
         }]
     };

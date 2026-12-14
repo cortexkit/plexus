@@ -704,6 +704,92 @@ fn assert_binding(state: &ModuleState, status: &str, live: Option<&str>, recorde
 }
 
 #[tokio::test]
+async fn catalog_activation_cannot_claim_local_scope() {
+    let (_scratch, store) = fixture();
+    let signed = Signed::new("@local/plugin-team-docs", "1.0.0", AuthMode::None);
+    let refusal = ready(
+        &mut Activation::default(),
+        &store,
+        "local-scope",
+        Some(&signed),
+        || panic!("a local package must never be acknowledged"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.code, "reserved_scope");
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_account() {
+    use plexus_core::storage::catalog_plugins::{
+        AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth,
+    };
+    const EXACT: &str = "https://Docs.Example.test:443/MCP?team=dev";
+    const ID: &str = "oauth:mcp:team-docs";
+    let (scratch, store) = fixture();
+    let manifest = AddedMcpManifest::new("Team docs", EXACT, McpAuth::Oauth).unwrap();
+    let AddMcpOutcome::Added(applied) = store
+        .add_mcp(
+            manifest,
+            None,
+            InstallPicks {
+                review_id: "added-test".into(),
+                agent_ids: Default::default(),
+            },
+            |name| cortexkit_role_tool_provider::plugin_capability_tag(name, 1),
+        )
+        .unwrap()
+    else {
+        panic!("expected a new server")
+    };
+    let connection = &applied.changed_connections[0];
+    let mut runtime = crate::runtime_for_test(store.clone());
+    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
+        &scratch.with_extension("missing.json"),
+    ));
+    let state = ModuleState {
+        health: Arc::new(crate::health::HealthState::default()),
+        runtime,
+    };
+    let status = |status, id| {
+        assert_eq!(
+            store.connection(OWNER, connection).unwrap().unwrap().status,
+            status
+        );
+        assert_eq!(
+            store
+                .connection_credential_reference(OWNER, connection)
+                .unwrap()
+                .as_deref(),
+            id
+        );
+    };
+    let mcp = |id, resource| {
+        let mut row = row("oauth", id, "mcp", "active");
+        row["resource"] = json!(resource);
+        row
+    };
+    let mut reconcile = vault::Reconcile::default();
+    status("auth_required", None);
+    for (record, expected, binding) in [
+        (
+            mcp(ID, "https://docs.example.test/MCP?team=dev"),
+            "auth_required",
+            None,
+        ),
+        (mcp(ID, EXACT), "active", Some(ID)),
+        (mcp("oauth:mcp:other-account", EXACT), "auth_required", None),
+        (mcp(ID, EXACT), "active", Some(ID)),
+    ] {
+        reconcile
+            .reconcile(&state, Some(&vault(vec![record])))
+            .unwrap();
+        status(expected, binding);
+    }
+}
+
+#[tokio::test]
 async fn oauth_default_binding_survives_reauth_disappearance_and_reconciler_restart() {
     let (_scratch, state) = credential_fixture(AuthMode::Oauth).await;
     let mut reconcile = vault::Reconcile::default();

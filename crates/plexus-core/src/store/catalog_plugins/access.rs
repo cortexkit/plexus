@@ -27,6 +27,7 @@ pub struct PluginAccessEntry {
     pub package: String,
     pub state: PluginAccessState,
     pub tag: Option<String>,
+    pub title: Option<String>,
     /// The matching Permissions row, even if a partial grant leaves access off.
     pub permission_id: Option<String>,
 }
@@ -718,6 +719,9 @@ impl PlexusStore {
                         .filter(|_| !self.catalog_plugin_awaiting_recovery(&install.connection_id));
                     Ok(PluginAccessEntry {
                         tag: install.capability_tag.clone(),
+                        title: install
+                            .capability_title
+                            .filter(|_| is_local_plugin(&install.package)),
                         package: install.package,
                         state,
                         permission_id,

@@ -11,9 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "catalog_plugins/access.rs"]
 mod access;
+#[path = "catalog_plugins/added.rs"]
+mod added;
 pub(super) use access::RecoveryFence;
 use access::{current_pairs, pair_changes, GrantPlan, Grants, Guard, JournalIds, Served, Source};
 pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange};
+pub use added::{is_local_plugin, AddMcpOutcome, AddedMcpManifest, AddedMcpTarget, McpAuth};
 
 pub const OWNER: &str = "direct";
 
@@ -269,6 +272,13 @@ impl PlexusStore {
         unchanged: &BTreeSet<&str>,
         access: &BTreeMap<String, PluginPackageAccess>,
     ) -> Result<CatalogPluginApply, StoreError> {
+        if reviewed.iter().any(|row| is_local_plugin(&row.package))
+            || unchanged.iter().any(|package| is_local_plugin(package))
+        {
+            return Err(StoreError::Backend(
+                "@local is reserved for added MCP servers".into(),
+            ));
+        }
         self.plugin_write(true, |conn| {
             let installed = installs_on_conn(conn)?;
             check_claims(conn, &installed, reviewed, unchanged, access)?;
@@ -344,7 +354,8 @@ impl PlexusStore {
                 changed_connections.push(id);
             }
             for prior in &installed {
-                if unchanged.contains(prior.package.as_str())
+                if is_local_plugin(&prior.package)
+                    || unchanged.contains(prior.package.as_str())
                     || reviewed
                         .iter()
                         .any(|plugin| plugin.package == prior.package)
@@ -551,7 +562,8 @@ fn check_claims(
         for name in owned_tool_names(prior, &installed_manifest(conn, prior)?) {
             names.insert(name, prior.package.clone());
         }
-        if unchanged.contains(prior.package.as_str())
+        if is_local_plugin(&prior.package)
+            || unchanged.contains(prior.package.as_str())
             || reviewed.iter().any(|row| row.package == prior.package)
         {
             tags.insert(

@@ -1,0 +1,11 @@
+{
+  "app_key": "added__teamdocs",
+  "connection_id": "plugin-added__teamdocs",
+  "credential": null,
+  "name": "Team docs",
+  "origin": "added",
+  "owner": "direct",
+  "plugin": "@local/plugin-teamdocs",
+  "state": "auth_required",
+  "url": "https://Docs.Example.test:443/MCP?team=dev"
+}

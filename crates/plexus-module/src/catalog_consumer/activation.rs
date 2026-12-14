@@ -1,7 +1,7 @@
 //! Reconcile Entorhinal's computer install target before acknowledging it.
 
 mod backfill;
-mod vault;
+pub(crate) mod vault;
 
 use super::{
     blobs::{CatalogPeer, Entorhinal},
@@ -137,6 +137,7 @@ impl TargetView {
             .flat_map(|generation| {
                 generation.pinned_status.iter().filter(|status| {
                     status.state == "revoked"
+                        && !plexus_core::storage::catalog_plugins::is_local_plugin(&status.name)
                         && generation.closure.iter().any(|pin| {
                             pin.package.kind == "plugin"
                                 && pin.package.name == status.name
@@ -301,6 +302,11 @@ impl Activation {
                 revoked,
                 candidate_versions,
             } = read?;
+            if let Some(generation) = &generation {
+                for pin in &generation.closure {
+                    super::refuse_local_scope(&pin.package.name)?;
+                }
+            }
             if let Some(generation) = generation.as_ref().filter(|generation| {
                 generation.has_revoked_pin()
                     || generation.is("degraded")
@@ -411,6 +417,7 @@ async fn apply(
     let mut access = BTreeMap::new();
     for pin in &generation.closure {
         let package = &pin.package;
+        super::refuse_local_scope(&package.name)?;
         if package.kind != "plugin"
             || super::body::package_name_parts(&package.name).is_none()
             || !super::blobs::valid_digest(&package.manifest_sha256)
@@ -458,7 +465,9 @@ async fn apply(
     }
     blocking_section(|| {
         let mut claims = Claims::load(store, &installed, |row| {
-            unchanged.contains(row.package.as_str()) || access.contains_key(&row.package)
+            plexus_core::storage::catalog_plugins::is_local_plugin(&row.package)
+                || unchanged.contains(row.package.as_str())
+                || access.contains_key(&row.package)
         })?;
         for plugin in &reviewed {
             let info = &access[&plugin.package];
@@ -612,6 +621,25 @@ pub(crate) fn refresh_tools(state: &ModuleState, ids: Vec<String>, refresh: bool
     {
         notify();
     }
+}
+
+pub(crate) fn discover_added(state: &ModuleState, id: &str) {
+    if !state.runtime.connector_home.held()
+        || !state.store().connection(OWNER, id).is_ok_and(|row| {
+            row.is_some_and(|row| matches!(row.status.as_str(), "active" | "degraded"))
+        })
+    {
+        return;
+    }
+    // The transport checks the lease again before each outgoing MCP leg.
+    let result = state.runtime.reconciler.health_probe_connection(
+        OWNER,
+        id,
+        state.runtime.credential_source().as_ref(),
+    );
+    state
+        .health
+        .log_connection_probe(OWNER, id, result.map(|_| ()));
 }
 
 #[cfg(test)]
