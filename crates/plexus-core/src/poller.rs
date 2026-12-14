@@ -36,7 +36,7 @@ use crate::storage::{
         SORTED_HEAD_REPLAY_WINDOW_MS,
     },
     now_ms, ActorSource, EventHeaders, KeyedEventIdentity, KeyedPollEventInput, PollEventInput,
-    PollGapInput, TriggerEventInsertOutcome, TriggerSubscription,
+    PollGapInput, SubscriptionResumeRefusal, TriggerEventInsertOutcome, TriggerSubscription,
 };
 use crate::transport::Transport;
 use plexus_probe::{ActionInvoker, ProbeError, ProbeSandbox, ProbeValue, ReturnSchema};
@@ -2325,6 +2325,21 @@ where
                 "probe_spec_missing",
             );
         };
+        match store.probe_registrant_has_poll_authority(subscription, &probe) {
+            Ok(true) => {}
+            Ok(false) => {
+                return self.suspend(
+                    principal,
+                    &subscription.subscription_id,
+                    SubscriptionResumeRefusal::PollGrantRequired.code(),
+                );
+            }
+            Err(error) => {
+                return PollCycle::StoreFailed {
+                    reason: error.to_string(),
+                };
+            }
+        }
         // A stored return schema that does not parse can never validate a run,
         // and neither can a cursor whose ordinal is unreadable. Both are standing
         // defects of the registered probe, not a passing condition, so they
@@ -2497,6 +2512,11 @@ where
         subscription_id: &str,
         error: &ProbeError,
     ) -> PollCycle {
+        if let ProbeError::Execution { message } = error {
+            if let Some(message) = crate::text::bounded_label(message, 512) {
+                diag!(warn poller: "probe {subscription_id} execution failed: {message}");
+            }
+        }
         match probe_run_outcome(error) {
             PollCycle::VendorFailed { code } => {
                 self.vendor_failure_cycle(principal, subscription_id, code)
@@ -3892,6 +3912,7 @@ fn probe_run_outcome(error: &ProbeError) -> PollCycle {
         ProbeError::Timeout { .. } | ProbeError::MemoryLimit { .. } => {
             PollCycle::VendorFailed { code }
         }
+        ProbeError::Execution { .. } => PollCycle::Suspended { reason: code },
         _ => PollCycle::Suspended {
             reason: format!(
                 "{code}: {}",
@@ -4335,6 +4356,8 @@ where
         return Err(abandoned_failure());
     }
     match authorize_and_dispatch_read(engine, request) {
+        // The guest gets the vendor body as it was parsed, without redaction.
+        // Response headers and the credential resolved for dispatch are not passed in.
         Ok(Some(response)) => Ok(response),
         Ok(None) => Err(ProbeActionFailure::Inconclusive {
             code: "probe_action_failed".to_string(),

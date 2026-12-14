@@ -37,7 +37,7 @@ Plexus serves tool-provider/v1's `tool.catalog` by named preset: `head`, `worker
 
 **Triggers.** A scheduler task ticks every second and polls due subscriptions sequentially using `sync_token`, `ordered_timestamp`, `scalar_diff`, `sorted_head`, `ci_runs`, or a registered probe. Failures back off exponentially, and five in a row trip a resumable circuit breaker. Events are deduplicated on (connection, subscription, vendor id, payload hash), so an edited item arrives as a new event, and coverage holes are recorded as `gap` rows. A per-poll ledger enforces `examined == inserted + dropped` with a closed set of drop reasons. Consumers read and ack events through `events_consume` grants; `events op:list` returns at most 500 events by default (`limit` up to 1000) and a `next_after` cursor to page on while more remain. Subscriptions can be tagged with a project and a delivery agent.
 
-**Probes.** `plexus-probe` runs author-supplied JavaScript in a QuickJS/WASI guest on Wasmtime (32 MiB, 5 s epoch deadline), and it can call only the read actions it declared.
+**Probes.** `plexus-probe` runs author-supplied JavaScript in a QuickJS/WASI guest on Wasmtime (32 MiB, 5 s epoch deadline), and it can call only the read actions it declared. The guest receives the vendor's parsed response body without redaction, not response headers or the credential used for dispatch.
 
 **Health.** `health.check` answers from cached state. It reports degraded when active subscriptions exist but nothing has completed within three times the longest cadence, measured on the awake clock so host sleep does not count.
 

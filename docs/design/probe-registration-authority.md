@@ -34,14 +34,14 @@ a list of principals, so a row owned by the registrant would still be loaded.
 It would then fail at the first lookup, because the registrant owns no
 connection. So ownership follows the credential, not the caller.
 
-Stated as a rule: A SUBSCRIPTION IS A THING THAT POLLS SOMEONE'S CONNECTION WITH
-SOMEONE'S CREDENTIAL, AND IT BELONGS TO THAT SOMEONE. Who asked for it is
-history.
+The subscription belongs to the owner whose connection and credential it uses.
+The registrant's authority determines whether a delegated probe may run.
 
 Consequences, all of which fall out rather than needing separate decisions:
 - The scheduler is unchanged. It keeps loading under the owner.
-- Poll-time authority is the existing check against the owner's connection and
-  the poll grant. No new authorization path.
+- Before a delegated probe runs, the registrant's live poll grants on the
+  connection must still cover every declared action. Vendor dispatch still
+  checks the owner's authority through the existing poll path.
 - The registrant appears in the row as `registered_by` and in the audit journal,
   so attribution survives without granting the registrant anything.
 
@@ -85,8 +85,9 @@ up except by operator ceremony, which is friction applied to the safe action.
 An earlier draft collapsed these into "not running", which is a listing that
 tells an operator nothing about what to do.
 
-- GRANT REVOKED -> `suspended`, reason names lost authority. NOT retired:
-  authority can be re-granted, and the probe should resume.
+- REGISTRANT GRANT REVOKED, EXPIRED, OR NARROWED -> `suspended` with
+  `poll_grant_required` if the remaining live grants do not cover every declared
+  action. Restoring coverage allows the owner to resume the probe.
 - CONNECTION REVOKED OR DISABLED -> `suspended`, reason names the connection.
   Distinct because the remedy is a connection ceremony, not a grant.
 - REPEATED VENDOR FAILURE -> the existing circuit breaker suspends after the
