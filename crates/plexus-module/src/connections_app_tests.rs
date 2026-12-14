@@ -623,6 +623,22 @@ async fn overview_two_addresses_without_match_stays_auth_required() {
         assert!(row.get("account").is_none(), "{row}");
     }
 }
+
+/// Temporary fixture-capture helper: the Linux regen job runs on a
+/// read-only checkout, so this prints the exact sample bytes to stdout.
+/// Removed before delivery; the recorded file is verified byte for byte by
+/// `connections_app_samples` in compare mode.
+#[tokio::test]
+async fn dump_two_addresses_for_fixture() {
+    if std::env::var("PLEXUS_DUMP_TWO_ADDRESSES").as_deref() != Ok("1") {
+        return;
+    }
+    let overview = capture_two_addresses().await;
+    println!(
+        "FIXTURE-BEGIN\n{}\nFIXTURE-END",
+        serde_json::to_string_pretty(&overview).unwrap()
+    );
+}
 async fn capture_overview_and_watch() -> (Value, Value) {
     let mut rig = Rig::new();
     let store = rig.state.store().clone();
