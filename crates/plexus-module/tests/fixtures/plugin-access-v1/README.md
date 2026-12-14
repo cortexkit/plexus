@@ -24,6 +24,9 @@ To regenerate the tool replies, run
 refusals and the admin revoke reply. `migration.json` pins the legacy permissions
 row before and after capability metadata backfill, and its revoke reply.
 
+`revoke-confirmation-refusals.json` pins the same refusal bytes as grant
+confirmation for direct plugin, Permissions, and admin grant revokes.
+
 To regenerate the switch and migration replies, run
 `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access::tests::`.
 Refresh `SHA256SUMS` with `shasum -a 256 *.json entorhinal/*.json > SHA256SUMS`
