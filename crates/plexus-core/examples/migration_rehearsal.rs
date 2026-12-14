@@ -89,6 +89,16 @@ const DECLARED_CHANGES: &[DeclaredChange] = &[
                     AND new.action_selectors = old.action_selectors))",
         why: "prefrontal's grants copied to its new module name",
     },
+    DeclaredChange {
+        migration: 79,
+        table: "policies",
+        expected_after_sql: concat!(
+            include_str!("../src/store/github/vault_owner_policy_backfill.sql"),
+            "SELECT (SELECT COUNT(*) FROM policies) + COUNT(*) FROM missing_owner_policies",
+        ),
+        why:
+            "connection-owner allows added for existing signed GitHub write grants on vault imports",
+    },
 ];
 
 /// The declared after-count of each table this run's migrations change on
@@ -102,6 +112,8 @@ fn declared_expectations(
     DECLARED_CHANGES
         .iter()
         .filter(|change| version_before < change.migration && before.contains_key(change.table))
+        // Older stores cannot have grants derived from a signed agent policy.
+        .filter(|change| change.migration != 79 || before.contains_key("policy_applied"))
         .map(|change| {
             let expected: i64 = conn
                 .query_row(change.expected_after_sql, [], |row| row.get(0))
@@ -985,6 +997,181 @@ mod declared_change_tests {
 #[cfg(test)]
 mod seeded_rehearsal_tests {
     use super::*;
+
+    // The applied GitHub policy's writes include the four label and assignee
+    // mutations that `edit_issue` can request.
+    const VAULT_WRITES: &[&str] = &[
+        "add_issue_assignees",
+        "add_issue_comment",
+        "add_issue_labels",
+        "add_pr_review",
+        "add_reaction",
+        "add_to_pull_request_stack",
+        "close_issue",
+        "convert_pull_request_to_draft",
+        "create_issue",
+        "create_pull_request",
+        "create_pull_request_stack",
+        "dequeue_pull_request",
+        "edit_issue",
+        "edit_pull_request",
+        "enqueue_pull_request",
+        "mark_pull_request_ready",
+        "remove_issue_assignees",
+        "remove_issue_label",
+        "reopen_issue",
+        "reply_to_review_comment",
+        "resolve_review_thread",
+        "unresolve_review_thread",
+        "unstack_pull_requests",
+        "update_issue_comment",
+    ];
+
+    fn seed_bot(
+        conn: &rusqlite::Connection,
+        slug: &str,
+        vault_imported: bool,
+        agent_allows: bool,
+        writes: &[&str],
+    ) -> rusqlite::Result<()> {
+        use rusqlite::params;
+        let connection = format!("github-handle-{slug}");
+        let agent = format!("agent-{slug}");
+        conn.execute("INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms,ceiling_risk)
+                      VALUES ('direct',?1,'github_rest','active',1,1,'write')", [&connection])?;
+        conn.execute("INSERT INTO github_app_handle (app_handle_id,agent_id,app_id,credential_reference,status,proven_at,connection_principal,connection_id)
+                      VALUES (?1,?2,42,'github_app:' || ?1,'enabled',1,'direct',?3)", params![slug, agent, connection])?;
+        conn.execute(
+            "INSERT INTO github_repo_binding VALUES ('org/' || ?1,?1)",
+            [slug],
+        )?;
+        conn.execute("INSERT INTO grants (grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,created_at_ms)
+                      VALUES ('github-import:' || ?1 || ':aft','direct',?2,'reserved:aft','write','[\"carrier_only_write\"]','invoke',1)", params![slug, connection])?;
+        if vault_imported {
+            conn.execute("INSERT INTO grants (grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,created_at_ms)
+                          VALUES ('github-import:' || ?1 || ':poll','direct',?2,'direct','read','[\"github.issue_timeline.list\"]','poll',1)", params![slug, connection])?;
+        }
+        for action in writes
+            .iter()
+            .copied()
+            .chain(["github.issue.get", "carrier_only_write"])
+        {
+            let risk = if action == "github.issue.get" {
+                "read"
+            } else {
+                "write"
+            };
+            conn.execute("INSERT INTO catalog_actions (principal,connection_id,name,schema_json,schema_hash,risk,severity,status,first_seen_at_ms,last_seen_at_ms)
+                          VALUES ('direct',?1,?2,'{}','rehearsal',?3,'low','active',1,1)", params![connection, action, risk])?;
+        }
+        let grant = format!("policy:github:{agent}:{connection}:v1");
+        let mut selectors: Vec<_> = writes.iter().copied().chain(["github.issue.get"]).collect();
+        if !agent_allows {
+            // A stored wildcard must never expand into a policy.
+            selectors.push("*");
+        }
+        conn.execute("INSERT INTO grants (grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,created_at_ms,agent_id)
+                      VALUES (?1,'direct',?2,'reserved:aft','write',?3,'invoke',1,?4)", params![grant, connection, serde_json::json!(selectors).to_string(), agent])?;
+        conn.execute(
+            "INSERT INTO policy_applied VALUES ('github',?1,1,'rehearsal',41,?2,1)",
+            params![agent, serde_json::json!([grant]).to_string()],
+        )?;
+        if agent_allows {
+            for action in writes {
+                conn.execute("INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,generation,updated_at_ms)
+                              VALUES ('policy:github:' || ?1 || ':' || ?2 || ':' || ?3,?1,?2,?3,'allow',1,1)", params![agent, connection, action])?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_schema_78_vault_bot_policies_rehearse_migration_79() {
+        use plexus_core::test_scratch::Scratch;
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_78_vault_bot_policies_rehearse_migration_79";
+        const ENV: &str = "PLEXUS_SEEDED_78_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            run(&path);
+            return;
+        }
+        let source = Scratch::database("rehearsal-vault-bot-source");
+        let source_path = source.to_str().unwrap();
+        let legacy = cortexkit_store::open_sqlite(&plexus_store_descriptor(source_path)).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().position(|m| m.version == 79).unwrap();
+        legacy.migrate("plexus", &migrations[..boundary]).unwrap();
+        legacy.with_conn_fenced(|conn| {
+            seed_bot(conn, "vault-bot", true, true, VAULT_WRITES)?;
+            seed_bot(conn, "no-policies", true, false, &["create_issue"])?;
+            seed_bot(conn, "hand-bot", false, true, &["create_issue"])?;
+            seed_bot(conn, "operator-policy", true, true, &["create_issue"])?;
+            conn.execute_batch("INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,updated_at_ms)
+                                VALUES ('operator-policy','direct','github-handle-operator-policy','*','block',1);")
+        }).unwrap();
+        drop(legacy);
+        let source_bytes = std::fs::read(source_path).unwrap();
+        let (_, before) = row_snapshot(source_path, "policies", None);
+        let copy = private_source_copy(source_path);
+        let path = copy.to_str().unwrap();
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for expected in [
+            "schema version: 78 -> 79",
+            "changed as declared by migration 79",
+            "tables with row drift: 0",
+            "second migration run: unchanged",
+        ] {
+            assert!(stdout.contains(expected), "{expected}: {stdout}");
+        }
+        println!("{stdout}");
+
+        let (_, after) = row_snapshot(path, "policies", None);
+        assert!(
+            before.iter().all(|row| after.contains(row)),
+            "existing policies changed"
+        );
+        let conn = open_existing(path).unwrap();
+        let mut stmt = conn.prepare("SELECT connection_id,action_selector FROM policies WHERE principal='direct' AND effect='allow' AND expires_at IS NULL AND generation=1 ORDER BY 1,2").unwrap();
+        let actual: Vec<(String, String)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let expected: Vec<_> =
+            std::iter::once(("github-handle-no-policies".into(), "create_issue".into()))
+                .chain(
+                    VAULT_WRITES
+                        .iter()
+                        .map(|action| ("github-handle-vault-bot".into(), (*action).into())),
+                )
+                .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            after.len(),
+            before.len() + expected.len(),
+            "only expected owner policies were added"
+        );
+        drop(stmt);
+        drop(conn);
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute_batch(migrations[boundary].statements).unwrap();
+        assert_eq!(
+            row_snapshot(path, "policies", None).1,
+            after,
+            "migration SQL is idempotent"
+        );
+        assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);
+    }
 
     #[test]
     fn seeded_allowlist_upgrade_rehearses_open_and_import_on_copies() {

@@ -1537,6 +1537,18 @@ CREATE TABLE connection_tool_choices (
 );
 "#,
     },
+    Migration {
+        version: 79,
+        statements: concat!(
+            include_str!("github/vault_owner_policy_backfill.sql"),
+            r#"
+INSERT INTO policies (policy_id, principal, connection_id, action_selector, effect, generation, updated_at_ms)
+SELECT 'policy:github-owner:' || connection_id || ':' || action, principal, connection_id,
+       action, 'allow', 1, unixepoch() * 1000
+FROM missing_owner_policies;
+"#,
+        ),
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

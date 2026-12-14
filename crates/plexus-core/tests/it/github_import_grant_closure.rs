@@ -191,6 +191,13 @@ fn a_second_single_use_import_refuses_without_duplicate_grants() {
 /// As [`imported_from`], with the import's installation listing supplied by
 /// `reader`, for inventories that bind more than the one fixture repository.
 fn imported_with(label: &str, inventory: &Inventory, reader: &dyn InstallationReader) -> Imported {
+    with_imported_bot(label, |store| {
+        control::import(store, "direct", inventory, &Token, reader, 0, false).unwrap();
+        control::probe(store, "direct", "app-fixture", &Token, reader, 1).unwrap();
+    })
+}
+
+fn with_imported_bot(label: &str, onboard: impl FnOnce(&PlexusStore)) -> Imported {
     let scratch = plexus_core::test_scratch::Scratch::database(label);
     let store = Arc::new(
         PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
@@ -201,8 +208,7 @@ fn imported_with(label: &str, inventory: &Inventory, reader: &dyn InstallationRe
     store
         .upsert_manifest(CATALOG_PRINCIPAL, &github_manifest())
         .unwrap();
-    control::import(&store, "direct", inventory, &Token, reader, 0, false).unwrap();
-    control::probe(&store, "direct", "app-fixture", &Token, reader, 1).unwrap();
+    onboard(&store);
     let scope = delegating_scope("agent-fixture");
     let transport = Arc::new(MockTransport::default());
     // Ownership reads answer as the bot the fixture handle speaks for.
@@ -651,6 +657,88 @@ fn create_issue_stays_grantable_but_is_implied_by_no_write() {
         wire("v14-issue-create"),
     );
     assert_eq!(actions(&calls), ["create_issue"]);
+}
+
+#[test]
+fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
+    use plexus_core::github::agent_policy::{check_github, ActivePolicy, AgentPolicy};
+    use plexus_core::github::control::{AttestedApp, AttestedImport};
+    use sha2::{Digest, Sha256};
+
+    let apply = |store: &PlexusStore, version: u64, actions: &[&str]| {
+        let mut rules: Value = serde_json::from_str(include_str!(
+            "../fixtures/vault-wire/agent-policy-v1/github.json"
+        ))
+        .unwrap();
+        rules["source"] = json!({"release":"test-seed", "sha256":"aca7b285dce9d1ebff602aae291d0205779a932fc47cf2afd380b3ee5d91f1a7"});
+        rules["actions"].as_array_mut().unwrap().retain(|rule| {
+            rule["action"]
+                .as_str()
+                .is_some_and(|action| actions.contains(&action))
+        });
+        let bytes = json!({
+            "schema":"ck-agent-policy/v1", "version":version, "issued_at_unix_secs":1,
+            "root_key_id":"56fae12f77164627", "rule_sets":{"github":rules},
+            "bindings":[{"service":"github","agent":"agent-fixture",
+                "identity":"github_app:app-fixture","resources":["org/repo"]}]
+        })
+        .to_string();
+        let policy = AgentPolicy::parse(&bytes).unwrap();
+        let checked = check_github(&policy, &github_manifest().manifest.actions_baseline);
+        let active = ActivePolicy {
+            policy,
+            policy_sha256: format!("{:x}", Sha256::digest(&bytes)),
+            manifest_version: 41,
+            rollout: None,
+        };
+        store
+            .apply_github_policy((&active, &checked), || true)
+            .unwrap();
+    };
+    let fixture = with_imported_bot("vault-import-write", |store| {
+        let app = AttestedApp {
+            slug: "app-fixture",
+            agent: "agent-fixture",
+            app_id: 42,
+        };
+        assert!(matches!(
+            app.import(store, Some(&Token), &Repositories, 1, &|| true)
+                .unwrap(),
+            AttestedImport::Imported { proven: true }
+        ));
+        store.set_github_policy_apply(true).unwrap();
+        apply(store, 1, &["issue_create", "comment"]);
+    });
+    let (reply, calls) = send(&fixture, "vault-issue-create", wire("v14-issue-create"));
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    assert_eq!(actions(&calls), ["create_issue"]);
+
+    let owner_selectors = || {
+        fixture
+            .store
+            .list_policies("direct", Some("github-handle-app-fixture"))
+            .unwrap()
+            .into_iter()
+            .map(|row| row.action_selector)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        owner_selectors(),
+        ["add_issue_comment".into(), "create_issue".into()].into()
+    );
+    apply(&fixture.store, 2, &["comment"]);
+    assert_eq!(owner_selectors(), ["add_issue_comment".into()].into());
+    let (reply, calls) = send(
+        &fixture,
+        "vault-narrowed-issue-create",
+        wire("v14-issue-create"),
+    );
+    assert_eq!(reply["result"]["status"], "refused", "{reply}");
+    assert_eq!(
+        actions(&calls),
+        ["create_issue"],
+        "no second write was sent"
+    );
 }
 
 #[test]
