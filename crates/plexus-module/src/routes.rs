@@ -308,8 +308,8 @@ pub(super) async fn handle_control_request(
                 .map(principal::principal_key)
                 .unwrap_or_else(|| "absent".into());
             // Occipital is admitted only as the display reader. Tool dispatch
-            // limits that bind to tool.views and role.describe; the exact id
-            // does not become a first-party connector principal.
+            // allows only tool.views, tool.catalog and role.describe on that
+            // bind; the module gets no first-party connector standing.
             let display_reader = principal
                 .as_ref()
                 .is_some_and(principal::is_tool_display_reader);

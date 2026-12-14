@@ -3387,6 +3387,146 @@ async fn ask_first_search_refuses_without_card_or_vendor_contact() {
 #[path = "web_search_tool_result_v1_tests.rs"]
 mod tool_result_v1;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_records_a_successful_keyed_worker_search() {
+    use crate::tool_display::{
+        test_support::{display_catalog, stub, Event},
+        WEB_SEARCH_PIN,
+    };
+    use cortexkit_role_tool_provider::call::{
+        step_body, CallStep, SchemaPin, ToolCallRequest, ToolCallRequestExt,
+    };
+    use std::time::Duration;
+    use subc_protocol::{BindIdentity, RouteTarget};
+
+    let fixture = Fixture::new("tool-display-worker");
+    let runner = Principal::Reserved {
+        module_id: "broca".into(),
+    };
+    fixture.grant("grant-broca", CONNECTION, &runner);
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    let mut runtime = fixture.runtime();
+    runtime.display_peer = Some(peer);
+    let state = Arc::new(ModuleState {
+        health: Arc::new(health::HealthState::new()),
+        runtime,
+    });
+    let routes = Arc::new(RouteBindings::new());
+    let bind = ModuleControlRequest::RouteBind {
+        route_channel: 41,
+        epoch: 1,
+        target: RouteTarget::ToolProvider {
+            module_id: DEFAULT_MODULE_ID.into(),
+        },
+        identity: BindIdentity::new("broca", "worker"),
+        principal: Some(runner.clone()),
+        scope: Some(crate::consent_test_support::worker_stamp(
+            "worker-search",
+            1,
+        )),
+        call_mode: None,
+        role_versions: None,
+        consumer_capabilities: Some(vec![
+            cortexkit_role_tool_provider::TOOL_RESULT_V1_CAPABILITY.into(),
+        ]),
+        admission_facts: None,
+    };
+    let (writer, mut responses) = mpsc::channel(1);
+    let frame = |channel, epoch, corr, body| {
+        Frame::build(
+            FrameType::Request,
+            wire::control_flags(),
+            channel,
+            epoch,
+            corr,
+            body,
+        )
+        .unwrap()
+    };
+    handle_frame(
+        frame(0, 0, 1, serde_json::to_vec(&bind).unwrap()),
+        &writer,
+        &state,
+        &routes,
+    )
+    .await
+    .unwrap();
+    let ack = recv_within(responses.recv(), Duration::from_secs(5), "worker bind").await;
+    assert_eq!(ack.header.ty, FrameType::Response);
+    assert!(routes.binding(41, 1).unwrap().unwrap().reads_tool_result_v1);
+
+    let key = "lin_7f3a9c2e:42";
+    let request = ToolCallRequest::new(
+        manifest::WEB_SEARCH_TOOL,
+        json!({"query": "latest language developments"}),
+    )
+    .with_call_key(key)
+    .with_schema_pin(&SchemaPin::parse(WEB_SEARCH_PIN).unwrap());
+    let body = step_body(
+        serde_json::to_value(request).unwrap(),
+        &CallStep::new("msg_42", 0, vec![], vec![]),
+    )
+    .unwrap();
+    handle_frame(
+        frame(41, 1, 7, serde_json::to_vec(&body).unwrap()),
+        &writer,
+        &state,
+        &routes,
+    )
+    .await
+    .unwrap();
+
+    let reply = recv_within(
+        responses.recv(),
+        Duration::from_secs(5),
+        "worker search reply",
+    )
+    .await;
+    assert_eq!(reply.header.ty, FrameType::Response);
+    let reply: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert!(reply.get("result").is_none(), "{reply}");
+    assert_eq!(
+        reply["structuredContent"]["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(fixture.requests(), 1);
+
+    assert!(matches!(
+        recv_within(
+            events.recv(),
+            Duration::from_secs(5),
+            "display discovery for worker call"
+        )
+        .await,
+        Event::Catalog
+    ));
+    let Event::Write {
+        module_id,
+        operation,
+        params,
+    } = recv_within(
+        events.recv(),
+        Duration::from_secs(5),
+        "worker display.write",
+    )
+    .await
+    else {
+        panic!("expected a display.write for the successful worker search");
+    };
+    assert_eq!(module_id, "occipital");
+    assert_eq!(operation, cortexkit_role_tool_display::DISPLAY_WRITE);
+    assert_eq!(params["runner"], json!(runner));
+    assert_eq!(params["call_key"], key);
+    assert_eq!(params["schema_pin"], WEB_SEARCH_PIN);
+    assert_eq!(params["body"]["outcome"], "success");
+    assert_eq!(params["body"]["results"], 2);
+    assert_eq!(params["body"]["provider"], "exa");
+}
+
 async fn capture_web_display_write(fixture: &Fixture, call_key: &str, arguments: Value) -> Value {
     use crate::tool_display::test_support::{display_catalog, stub, Event};
 

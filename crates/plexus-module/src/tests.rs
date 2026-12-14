@@ -2212,6 +2212,7 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
             cortexkit_role_tool_provider::ops::TOOL_VIEWS,
             json!({"pins": []}),
         ),
+        (cortexkit_role_tool_provider::ops::TOOL_CATALOG, json!({})),
     ] {
         let frame = Frame::build(
             FrameType::Request,
@@ -2237,11 +2238,6 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
     for (correlation, name, arguments) in [
         (20, manifest::WEB_SEARCH_TOOL, json!({"query":"refused"})),
         (21, manifest::CODE_SEARCH_TOOL, json!({"query":"refused"})),
-        (
-            22,
-            cortexkit_role_tool_provider::ops::TOOL_CATALOG,
-            json!({}),
-        ),
         (23, manifest::CONNECTIONS_TOOL, json!({"op":"list"})),
     ] {
         let frame = Frame::build(
@@ -2271,26 +2267,31 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
         assert_eq!(code, Some("principal_denied"), "{name}: {body}");
     }
 
-    let management = Frame::build(
-        FrameType::Request,
-        Flags::new(false, Priority::Interactive, false),
-        4,
-        2,
-        24,
-        serde_json::to_vec(&json!({"method":"relay.status","params":{}})).unwrap(),
-    )
-    .unwrap();
-    handle_tool_request(management, &writer, &state, &routes)
-        .await
+    for request in [
+        json!({"method":"relay.status","params":{}}),
+        json!({"method":"relay.status","params":{},"name":"tool.catalog","arguments":{}}),
+    ] {
+        let management = Frame::build(
+            FrameType::Request,
+            Flags::new(false, Priority::Interactive, false),
+            4,
+            2,
+            24,
+            serde_json::to_vec(&request).unwrap(),
+        )
         .unwrap();
-    let reply = recv_within(
-        responses.recv(),
-        std::time::Duration::from_secs(5),
-        "display reader management refusal",
-    )
-    .await;
-    let body: Value = serde_json::from_slice(&reply.body).unwrap();
-    assert_eq!(body["error"]["code"], "principal_denied", "{body}");
+        handle_tool_request(management, &writer, &state, &routes)
+            .await
+            .unwrap();
+        let reply = recv_within(
+            responses.recv(),
+            std::time::Duration::from_secs(5),
+            "display reader management refusal",
+        )
+        .await;
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["error"]["code"], "principal_denied", "{body}");
+    }
 
     let routes = Arc::new(RouteBindings::new());
     handle_control_request(

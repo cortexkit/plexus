@@ -5,7 +5,7 @@
 //! search has produced its reply, on a detached task with their own deadlines.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Condvar, Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -13,8 +13,8 @@ use std::{
 use cortexkit_role_tool_display::{
     schema::{validate_code, validate_record},
     validate_write, DisplayKind, DisplayLimits, DisplayWrite, FieldKind, RecordSchema,
-    DISPLAY_WRITE, DISPLAY_WRITE_CONFLICT, MAX_COMPLETION_BYTES, MAX_DETAIL_BYTES,
-    MAX_RECORD_BYTES, TOOL_DISPLAY_CAPABILITY,
+    DISPLAY_TOO_LARGE, DISPLAY_WRITE, DISPLAY_WRITER_UNVERIFIED, DISPLAY_WRITE_CONFLICT,
+    MAX_COMPLETION_BYTES, MAX_DETAIL_BYTES, MAX_RECORD_BYTES, TOOL_DISPLAY_CAPABILITY,
 };
 use cortexkit_role_tool_provider::{
     errors,
@@ -36,6 +36,20 @@ use crate::{
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const DISCOVERY_TTL: Duration = Duration::from_secs(60);
 type DiscoveryResult = Result<Option<String>, ModuleCallError>;
+
+fn log_skip(principal: Option<&Principal>, reason: &'static str) {
+    // Use only the attested route principal and a fixed reason, not the
+    // record's runner (which can come from origin) or a peer's error payload.
+    static LOGGED: Mutex<BTreeSet<(String, &'static str)>> = Mutex::new(BTreeSet::new());
+    let principal = principal.map_or_else(|| "unbound".to_owned(), crate::principal::principal_key);
+    let first = LOGGED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert((principal.clone(), reason));
+    if first {
+        plexus_core::diag!(info wire: "search display write skipped: principal={principal} reason={reason}");
+    }
+}
 
 #[derive(Clone)]
 struct DiscoveryEntry {
@@ -155,6 +169,10 @@ impl DisplayPeer for SubcPrefrontalRoutePeer {
     }
 }
 
+pub(super) fn has_search_view(tool: &str) -> bool {
+    matches!(tool, WEB_SEARCH_TOOL | CODE_SEARCH_TOOL)
+}
+
 fn search_definitions() -> Vec<subc_protocol::manifest::Tool> {
     manifest::build(DEFAULT_MODULE_ID)
         .provides
@@ -165,7 +183,7 @@ fn search_definitions() -> Vec<subc_protocol::manifest::Tool> {
         })
         .expect("plexus declares its tool provider")
         .into_iter()
-        .filter(|tool| matches!(tool.name.as_str(), WEB_SEARCH_TOOL | CODE_SEARCH_TOOL))
+        .filter(|tool| has_search_view(&tool.name))
         .collect()
 }
 
@@ -320,6 +338,13 @@ pub(crate) fn record_body(
     body
 }
 
+fn call_members(object: &Map<String, Value>) -> &Map<String, Value> {
+    object
+        .get("origin")
+        .and_then(Value::as_object)
+        .unwrap_or(object)
+}
+
 fn write_for_call(
     object: &Map<String, Value>,
     attested_principal: &Principal,
@@ -328,23 +353,45 @@ fn write_for_call(
     served: &Value,
     duration: Duration,
 ) -> Option<DisplayWrite> {
-    let origin = object.get("origin").and_then(Value::as_object);
-    let (runner, call_key, schema_pin) = if let Some(origin) = origin {
-        (
-            serde_json::from_value::<Principal>(origin.get("carrier")?.clone()).ok()?,
-            origin.get("call_key")?.as_str()?,
-            origin.get("schema_pin")?.as_str()?,
-        )
-    } else {
-        (
-            attested_principal.clone(),
-            object.get("call_key")?.as_str()?,
-            object.get("schema_pin")?.as_str()?,
-        )
+    let members = call_members(object);
+    let call_key = members.get("call_key").filter(|value| !value.is_null())?;
+    let log = |reason| log_skip(Some(attested_principal), reason);
+    let Some(schema_pin) = members.get("schema_pin").filter(|value| !value.is_null()) else {
+        log("schema_pin is missing");
+        return None;
     };
-    let view = search_views().get(schema_pin)?;
+    let Some(call_key) = call_key.as_str() else {
+        log("call_key is not a string");
+        return None;
+    };
+    let Some(schema_pin) = schema_pin.as_str() else {
+        log("schema_pin is not a string");
+        return None;
+    };
+    let runner = if object.get("origin").is_some_and(Value::is_object) {
+        match members
+            .get("carrier")
+            .cloned()
+            .and_then(|carrier| serde_json::from_value::<Principal>(carrier).ok())
+        {
+            Some(carrier) => carrier,
+            None => {
+                log("relay origin has no valid carrier");
+                return None;
+            }
+        }
+    } else {
+        attested_principal.clone()
+    };
+    let Some(view) = search_views().get(schema_pin) else {
+        log("no served search view matches the schema pin");
+        return None;
+    };
     let body = record_body(tool, produced, served, duration);
-    validate_record(&body, &view.record_schema).ok()?;
+    if validate_record(&body, &view.record_schema).is_err() {
+        log("record does not fit its view schema");
+        return None;
+    }
     let write = DisplayWrite::new(runner, call_key, DisplayKind::Record, schema_pin, body);
     let limits = DisplayLimits::new(
         MAX_RECORD_BYTES,
@@ -352,7 +399,10 @@ fn write_for_call(
         MAX_COMPLETION_BYTES,
         1_000,
     );
-    validate_write(&write, &limits).ok()?;
+    if validate_write(&write, &limits).is_err() {
+        log("record does not fit display.write parameters or limits");
+        return None;
+    }
     Some(write)
 }
 
@@ -367,27 +417,43 @@ pub(crate) fn spawn_record(
     served: &Value,
     duration: Duration,
 ) {
-    let Some(peer) = state.runtime.display_peer.clone() else {
+    if call_members(object)
+        .get("call_key")
+        .is_none_or(Value::is_null)
+    {
         return;
-    };
+    }
     let principal = match route_bindings.binding(frame.header.channel, frame.header.epoch) {
         Ok(Some(binding)) => binding.principal,
-        _ => return,
+        Ok(None) => {
+            log_skip(None, "the call's route is not bound");
+            return;
+        }
+        Err(_) => {
+            log_skip(None, "the call's route binding could not be read");
+            return;
+        }
     };
     let Some(tool) = object.get("name").and_then(Value::as_str) else {
+        log_skip(Some(&principal), "the search call has no tool name");
         return;
     };
     let Some(write) = write_for_call(object, &principal, tool, produced, served, duration) else {
         return;
     };
+    let Some(peer) = state.runtime.display_peer.clone() else {
+        log_skip(Some(&principal), "no display peer was configured");
+        return;
+    };
     let discovery = Arc::clone(&state.runtime.display_discovery);
     tokio::spawn(async move {
+        let task_principal = principal.clone();
         let result = tokio::task::spawn_blocking(move || {
-            write_record(peer.as_ref(), discovery.as_ref(), write)
+            write_record(peer.as_ref(), discovery.as_ref(), &task_principal, write)
         })
         .await;
-        if let Err(error) = result {
-            plexus_core::diag!(debug wire: "search display writer task failed: {error}");
+        if result.is_err() {
+            log_skip(Some(&principal), "the display writer task failed");
         }
     });
 }
@@ -411,21 +477,30 @@ fn display_module(modules: &Value) -> Option<String> {
     Some(first)
 }
 
-fn write_record(peer: &dyn DisplayPeer, discovery: &DisplayDiscovery, write: DisplayWrite) {
+fn write_record(
+    peer: &dyn DisplayPeer,
+    discovery: &DisplayDiscovery,
+    principal: &Principal,
+    write: DisplayWrite,
+) {
+    let log = |reason| log_skip(Some(principal), reason);
     let module = match discovery.module(peer) {
         Ok(module) => module,
         Err(_) => {
-            plexus_core::diag!(debug wire: "search display write skipped: module catalog unavailable");
+            log("module catalog unavailable");
             return;
         }
     };
     let Some(module) = module else {
-        plexus_core::diag!(debug wire: "search display write skipped: no single tool-display module");
+        log("no single tool-display module");
         return;
     };
     let params = match serde_json::to_value(write) {
         Ok(params) => params,
-        Err(_) => return,
+        Err(_) => {
+            log("display.write parameters could not be encoded");
+            return;
+        }
     };
     let result = peer.call_tool(&module, DISPLAY_WRITE, params, WRITE_TIMEOUT);
     if matches!(
@@ -444,14 +519,20 @@ fn write_record(peer: &dyn DisplayPeer, discovery: &DisplayDiscovery, write: Dis
     }
     match result {
         Ok(_) => {}
-        Err(ModuleCallError::Refused { code, .. }) if code == DISPLAY_WRITE_CONFLICT => {
-            plexus_core::diag!(debug wire: "search display record already holds a different body");
-        }
-        Err(ModuleCallError::Refused { code, .. }) => {
-            plexus_core::diag!(debug wire: "search display write refused: {code}");
-        }
+        Err(ModuleCallError::Refused { code, .. }) => log(match code.as_str() {
+            DISPLAY_WRITE_CONFLICT => "a different body is already stored",
+            subc_protocol::error_codes::UNKNOWN_MODULE => "display module is unknown",
+            subc_protocol::error_codes::TARGET_UNAVAILABLE => "display route is unavailable",
+            subc_protocol::error_codes::MODULE_WARMING => "display module is warming",
+            subc_protocol::error_codes::MODULE_RELOADING => "display module is reloading",
+            subc_protocol::error_codes::MODULE_REMOVED => "display module was removed",
+            DISPLAY_WRITER_UNVERIFIED => "display writer was not verified",
+            DISPLAY_TOO_LARGE => "display server refused the record size",
+            "invalid_params" => "display server refused the write parameters",
+            _ => "display server refused the write",
+        }),
         Err(ModuleCallError::NoAnswer) => {
-            plexus_core::diag!(debug wire: "search display write received no answer");
+            log("display server did not answer");
         }
     }
 }

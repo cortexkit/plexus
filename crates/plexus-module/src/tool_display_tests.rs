@@ -176,6 +176,87 @@ fn tool_display_requires_exactly_one_live_display_module() {
 }
 
 #[test]
+fn tool_display_logs_skips_once_without_call_content() {
+    const TEST: &str = "tool_display::tests::tool_display_logs_skips_once_without_call_content";
+    if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
+        let output = crate::bounded::child_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env("PLEXUS_LOG_STDERR_CHILD", "1"),
+            "display diagnostics child",
+        )
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let skips: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("search display write skipped:"))
+            .collect();
+        assert_eq!(skips.len(), 5, "{stderr}");
+        for (line, (principal, reason)) in skips.into_iter().zip([
+            ("reserved:broca", "schema_pin is missing"),
+            ("direct", "schema_pin is missing"),
+            ("direct", "no served search view matches the schema pin"),
+            ("direct", "display server refused the write"),
+            ("reserved:broca", "display server refused the write"),
+        ]) {
+            crate::test_logging::assert_diagnostic(
+                line,
+                cortexkit_log::ParsedLevel::Info,
+                "plexus.wire",
+                &format!("search display write skipped: principal={principal} reason={reason}"),
+            );
+        }
+        assert!(!stderr.contains("private-"), "{stderr}");
+        return;
+    }
+
+    crate::test_logging::init_child();
+    let runner = Principal::Reserved {
+        module_id: "broca".into(),
+    };
+    for (principal, object) in [
+        (&runner, json!({"call_key":"private-no-pin"})),
+        (
+            &runner,
+            json!({"call_key":"private-null-pin","schema_pin":null}),
+        ),
+        (&Principal::Direct, json!({"call_key":"private-no-pin"})),
+        (&Principal::Direct, json!({"schema_pin":CODE_SEARCH_PIN})),
+        (
+            &runner,
+            json!({"call_key":null,"schema_pin":CODE_SEARCH_PIN}),
+        ),
+        (
+            &Principal::Direct,
+            json!({"call_key":"private-key","schema_pin":"private-unknown-pin"}),
+        ),
+        (
+            &Principal::Direct,
+            json!({"call_key":"private-other-key","schema_pin":"private-other-pin"}),
+        ),
+    ] {
+        assert!(write_for_call(
+            object.as_object().unwrap(),
+            principal,
+            CODE_SEARCH_TOOL,
+            &json!({"result":{"matches":[]}}),
+            &json!({"isError":false}),
+            Duration::ZERO,
+        )
+        .is_none());
+    }
+    let (peer, _events) = test_support::stub(test_support::display_catalog(&["occipital"]));
+    peer.refuse_writes("private-peer-code");
+    let discovery = DisplayDiscovery::default();
+    for principal in [&Principal::Direct, &runner] {
+        for key in ["private-first", "private-second"] {
+            write_record(peer.as_ref(), &discovery, principal, discovery_write(key));
+        }
+    }
+}
+
+#[test]
 fn tool_display_conflict_is_an_expected_single_write() {
     use test_support::{display_catalog, stub, Event};
 
@@ -193,7 +274,12 @@ fn tool_display_conflict_is_an_expected_single_write() {
             Duration::ZERO,
         ),
     );
-    write_record(peer.as_ref(), &DisplayDiscovery::default(), write);
+    write_record(
+        peer.as_ref(),
+        &DisplayDiscovery::default(),
+        &Principal::Direct,
+        write,
+    );
     assert!(matches!(events.try_recv().unwrap(), Event::Catalog));
     assert!(matches!(events.try_recv().unwrap(), Event::Write { .. }));
     assert!(matches!(events.try_recv().unwrap(), Event::Finished));
@@ -220,6 +306,8 @@ fn tool_display_sample_checksums_and_directory_are_pinned() {
         [
             "README.md",
             "SHA256SUMS",
+            "catalog.reply.json",
+            "catalog.request.json",
             "code-search-refused.json",
             "code-search-results.json",
             "code-search-zero.json",
@@ -276,7 +364,12 @@ fn tool_display_discovery_reuses_one_catalog_read_within_sixty_seconds() {
     let (peer, mut events) = stub(display_catalog(&["occipital"]));
     let discovery = DisplayDiscovery::default();
     for key in ["first", "second"] {
-        write_record(peer.as_ref(), &discovery, discovery_write(key));
+        write_record(
+            peer.as_ref(),
+            &discovery,
+            &Principal::Direct,
+            discovery_write(key),
+        );
     }
     assert_eq!(drain_events(&mut events), (1, 2, 2));
 }
@@ -292,10 +385,25 @@ fn tool_display_discovery_refusal_forces_a_fresh_read() {
     ] {
         let (peer, mut events) = stub(display_catalog(&["occipital"]));
         let discovery = DisplayDiscovery::default();
-        write_record(peer.as_ref(), &discovery, discovery_write("first"));
+        write_record(
+            peer.as_ref(),
+            &discovery,
+            &Principal::Direct,
+            discovery_write("first"),
+        );
         peer.refuse_writes(code);
-        write_record(peer.as_ref(), &discovery, discovery_write("refused"));
-        write_record(peer.as_ref(), &discovery, discovery_write("after-refusal"));
+        write_record(
+            peer.as_ref(),
+            &discovery,
+            &Principal::Direct,
+            discovery_write("refused"),
+        );
+        write_record(
+            peer.as_ref(),
+            &discovery,
+            &Principal::Direct,
+            discovery_write("after-refusal"),
+        );
         assert_eq!(drain_events(&mut events), (2, 3, 3), "{code}");
     }
 }
@@ -311,7 +419,12 @@ async fn tool_display_discovery_concurrent_writes_share_one_catalog_read() {
         let peer = Arc::clone(&peer);
         let discovery = Arc::clone(&discovery);
         std::thread::spawn(move || {
-            write_record(peer.as_ref(), discovery.as_ref(), discovery_write("first"));
+            write_record(
+                peer.as_ref(),
+                discovery.as_ref(),
+                &Principal::Direct,
+                discovery_write("first"),
+            );
         })
     };
     assert!(matches!(
@@ -327,7 +440,12 @@ async fn tool_display_discovery_concurrent_writes_share_one_catalog_read() {
         let peer = Arc::clone(&peer);
         let discovery = Arc::clone(&discovery);
         std::thread::spawn(move || {
-            write_record(peer.as_ref(), discovery.as_ref(), discovery_write("second"));
+            write_record(
+                peer.as_ref(),
+                discovery.as_ref(),
+                &Principal::Direct,
+                discovery_write("second"),
+            );
         })
     };
     // A second release also frees an incorrect second reader, so a broken
@@ -347,10 +465,20 @@ fn tool_display_discovery_reads_again_after_sixty_seconds() {
 
     let (peer, mut events) = stub(display_catalog(&["occipital"]));
     let discovery = DisplayDiscovery::default();
-    write_record(peer.as_ref(), &discovery, discovery_write("first"));
+    write_record(
+        peer.as_ref(),
+        &discovery,
+        &Principal::Direct,
+        discovery_write("first"),
+    );
     discovery.lock().entry.as_mut().unwrap().completed =
         Instant::now() - DISCOVERY_TTL - Duration::from_millis(1);
-    write_record(peer.as_ref(), &discovery, discovery_write("expired"));
+    write_record(
+        peer.as_ref(),
+        &discovery,
+        &Principal::Direct,
+        discovery_write("expired"),
+    );
     assert_eq!(drain_events(&mut events), (2, 2, 2));
 }
 
@@ -362,7 +490,12 @@ fn tool_display_discovery_caches_missing_and_ambiguous_outcomes() {
         let (peer, mut events) = stub(modules.clone());
         let discovery = DisplayDiscovery::default();
         for key in ["first", "second"] {
-            write_record(peer.as_ref(), &discovery, discovery_write(key));
+            write_record(
+                peer.as_ref(),
+                &discovery,
+                &Principal::Direct,
+                discovery_write(key),
+            );
         }
         assert_eq!(drain_events(&mut events), (1, 0, 0), "{modules}");
     }

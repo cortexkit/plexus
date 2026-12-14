@@ -365,6 +365,70 @@ async fn tool_display_view_sample_matches_the_provider_route() {
     crate::tool_display::test_support::check_sample("views.reply.json", &reply);
 }
 
+#[tokio::test]
+async fn tool_display_catalog_sample_matches_chat_views_request() {
+    use subc_protocol::{FrameType, Principal};
+
+    let request = json!({"name": ops::TOOL_CATALOG, "arguments": {}});
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plexus-tool-views-v1");
+    let chat_views = Principal::Reserved {
+        module_id: "occipital".into(),
+    };
+    let frame = send_request(chat_views.clone(), request.clone()).await;
+    assert_eq!(frame.header.ty, FrameType::Response);
+    let answer: CatalogAnswer = serde_json::from_slice(&frame.body)
+        .expect("Chat Views must receive the bare catalog answer, including generation");
+    assert!(!answer.generation.is_empty());
+    assert_eq!(names(&answer), [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL]);
+    let worker = send_metadata(
+        Principal::Direct,
+        ops::TOOL_CATALOG,
+        json!({"preset":"worker"}),
+    )
+    .await;
+    let worker: CatalogAnswer = serde_json::from_slice(&worker.body).unwrap();
+    assert_eq!(
+        answer.tools, worker.tools,
+        "catalog uses the currently served search definitions"
+    );
+    let digest_only =
+        send_metadata(chat_views, ops::TOOL_CATALOG, json!({"digest_only":true})).await;
+    assert_eq!(digest_only.header.ty, FrameType::Response);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&digest_only.body).unwrap(),
+        json!({"generation":answer.generation, "catalog_digest":answer.catalog_digest})
+    );
+
+    let other = send_request(
+        Principal::Reserved {
+            module_id: "broca".into(),
+        },
+        request.clone(),
+    )
+    .await;
+    assert_eq!(other.header.ty, FrameType::Response);
+    assert_eq!(
+        other.body,
+        include_bytes!("../tests/fixtures/tool-catalog-presets/no-preset.reply.json")
+    );
+
+    for (file, bytes) in [
+        (
+            "catalog.request.json",
+            serde_json::to_vec(&request).unwrap(),
+        ),
+        ("catalog.reply.json", frame.body),
+    ] {
+        let path = directory.join(file);
+        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES").as_deref() == Ok("1") {
+            std::fs::write(path, bytes).unwrap();
+        } else {
+            assert_eq!(bytes, std::fs::read(path).unwrap(), "{file}");
+        }
+    }
+}
+
 #[test]
 fn catalog_plan_without_a_preset_answers_no_tools() {
     let answer = fetch(json!({}), Some(json!({"providers": "opaque"})), None).unwrap();
