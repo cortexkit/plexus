@@ -13,7 +13,11 @@ use std::sync::Mutex;
 
 use zeroize::{Zeroize, Zeroizing};
 
+mod installation_repositories;
 mod policy_token;
+pub use installation_repositories::{
+    InstallationRepositories, InstallationRepositoriesFailure, InstallationRepository,
+};
 pub use policy_token::PolicyTokenFailure;
 
 use crate::fingerprint;
@@ -664,6 +668,32 @@ pub trait CkcredRoutePeer: Send + Sync {
             .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))
             .and_then(|reply| policy_token::decode(WipingValue(reply)))
             .map_err(CredentialFailure::after_vault_read)
+    }
+
+    fn installation_repositories(
+        &self,
+        credential_id: &str,
+    ) -> Result<InstallationRepositories, CredentialFailure<InstallationRepositoriesFailure>> {
+        self.call_with_refusal(
+            installation_repositories::OPERATION,
+            serde_json::json!({"credential_id":credential_id}),
+        )
+        .map_err(|failure| {
+            let unsupported = failure
+                .vault_refusal
+                .as_ref()
+                .and_then(|refusal| refusal.code.as_deref())
+                .is_some_and(installation_repositories::unsupported);
+            failure.map_error(|_| {
+                if unsupported {
+                    InstallationRepositoriesFailure::Unsupported
+                } else {
+                    InstallationRepositoriesFailure::Unavailable
+                }
+            })
+        })
+        .and_then(installation_repositories::decode)
+        .map_err(CredentialFailure::after_vault_read)
     }
 
     fn supports_policy_token_action(&self) -> bool {

@@ -4,7 +4,7 @@
 //! module grant on the handle connection is refused before any GitHub contact.
 use crate::scope_support::{delegating_scope, LiveScopeReader};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
-use plexus_core::credentials::ResolvedCredential;
+use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
@@ -40,16 +40,11 @@ impl HandleCredentialProvider for Token {
     }
     fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
 }
-/// The installation reachable with the handle's own token.
+/// The installation reachable through the handle's vault record.
 struct Installation;
 impl InstallationReader for Installation {
-    fn repositories_page(
-        &self,
-        _: &ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
-        Ok(json!({"repositories":[{"full_name":"org/repo"}]}))
+    fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+        Ok(InstallationRepositories::selected(["org/repo"]))
     }
 }
 
@@ -114,17 +109,8 @@ impl Fixture {
                     .collect(),
             }],
         };
-        control::import(
-            &store,
-            "direct",
-            &inventory,
-            &Token,
-            &Installation,
-            0,
-            false,
-        )
-        .unwrap();
-        control::probe(&store, "direct", HANDLE, &Token, &Installation, 1).unwrap();
+        control::import(&store, "direct", &inventory, &Installation, false).unwrap();
+        control::probe(&store, "direct", HANDLE, &Installation, 1).unwrap();
         let scope = delegating_scope("agent-fixture");
         let transport = Arc::new(MockTransport::default());
         let engine = GovernanceEngine::new(

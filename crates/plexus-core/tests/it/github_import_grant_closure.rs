@@ -3,7 +3,7 @@
 //! store, and each request runs the real facade and governance path against a
 //! recording transport.
 use crate::scope_support::{delegating_scope, LiveScopeReader};
-use plexus_core::credentials::ResolvedCredential;
+use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
@@ -28,8 +28,8 @@ const INVENTORY_WRITES: &[&str] = &[
     "reopen_issue",
 ];
 
-/// Supplies the vault token for both the import's repository listing and the
-/// facade's dispatch; neither is inspected by this test.
+/// Supplies the vault token for facade dispatch; repository listings are
+/// token-free.
 struct Token;
 impl HandleCredentialProvider for Token {
     fn prepare(
@@ -50,13 +50,8 @@ impl HandleCredentialProvider for Token {
 /// The installation can reach exactly the one repository the agent is bound to.
 struct Repositories;
 impl InstallationReader for Repositories {
-    fn repositories_page(
-        &self,
-        _: &ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
-        Ok(json!({"repositories":[{"full_name":"org/repo"}]}))
+    fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+        Ok(InstallationRepositories::selected(["org/repo"]))
     }
 }
 
@@ -173,9 +168,7 @@ fn a_second_single_use_import_refuses_without_duplicate_grants() {
         &fixture.store,
         "direct",
         &inventory(&["add_reaction"]),
-        &Token,
         &Repositories,
-        0,
         false
     )
     .is_err());
@@ -192,8 +185,8 @@ fn a_second_single_use_import_refuses_without_duplicate_grants() {
 /// `reader`, for inventories that bind more than the one fixture repository.
 fn imported_with(label: &str, inventory: &Inventory, reader: &dyn InstallationReader) -> Imported {
     with_imported_bot(label, |store| {
-        control::import(store, "direct", inventory, &Token, reader, 0, false).unwrap();
-        control::probe(store, "direct", "app-fixture", &Token, reader, 1).unwrap();
+        control::import(store, "direct", inventory, reader, false).unwrap();
+        control::probe(store, "direct", "app-fixture", reader, 1).unwrap();
     })
 }
 
@@ -702,8 +695,7 @@ fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
             app_id: 42,
         };
         assert!(matches!(
-            app.import(store, Some(&Token), &Repositories, 1, &|| true)
-                .unwrap(),
+            app.import(store, &Repositories, 1, &|| true).unwrap(),
             AttestedImport::Imported { proven: true }
         ));
         store.set_github_policy_apply(true).unwrap();
@@ -1189,39 +1181,31 @@ fn handle_grant_widens_the_ceiling_by_exactly_the_expanded_set() {
 /// listed it.
 struct Installation {
     repositories: Vec<&'static str>,
-    tokens: std::sync::Mutex<Vec<String>>,
+    credential_ids: std::sync::Mutex<Vec<String>>,
 }
 
 impl Installation {
     fn listing(repositories: &[&'static str]) -> Self {
         Self {
             repositories: repositories.to_vec(),
-            tokens: std::sync::Mutex::new(Vec::new()),
+            credential_ids: std::sync::Mutex::new(Vec::new()),
         }
     }
 
-    fn tokens(&self) -> Vec<String> {
-        self.tokens.lock().unwrap().clone()
+    fn credential_ids(&self) -> Vec<String> {
+        self.credential_ids.lock().unwrap().clone()
     }
 }
 
 impl InstallationReader for Installation {
-    fn repositories_page(
-        &self,
-        token: &ResolvedCredential,
-        _: usize,
-        _: usize,
-    ) -> Result<Value, String> {
-        self.tokens
+    fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String> {
+        self.credential_ids
             .lock()
             .unwrap()
-            .push(String::from_utf8(token.payload().to_vec()).unwrap());
-        let listed: Vec<Value> = self
-            .repositories
-            .iter()
-            .map(|name| json!({"full_name": name}))
-            .collect();
-        Ok(json!({ "repositories": listed }))
+            .push(credential_id.to_owned());
+        Ok(InstallationRepositories::selected(
+            self.repositories.iter().copied(),
+        ))
     }
 }
 
@@ -1240,9 +1224,7 @@ fn handle_bind(
         principal,
         handle,
         &repositories,
-        &Token,
         installation,
-        2,
         dry_run,
     )
 }
@@ -1339,7 +1321,7 @@ fn handle_bind_lets_an_imported_agent_write_to_another_repository() {
     )
     .expect("the bind applies");
     // The installation was listed with the handle's own credential.
-    assert_eq!(installation.tokens(), ["github_app:app-fixture"]);
+    assert_eq!(installation.credential_ids(), ["github_app:app-fixture"]);
     assert_eq!(plan["add"], json!(["org/second"]));
     assert_eq!(plan["dry_run"], false);
     assert_eq!(plan["repo_binding_generation"]["delta"], 1, "{plan}");
@@ -1753,16 +1735,8 @@ fn import_refuses_repository_bound_elsewhere_in_preview_and_apply() {
     candidate.handles[0].credential_id = "github_app:new-bot".into();
     let before = snapshot(&fixture);
     for dry_run in [true, false] {
-        let error = control::import(
-            &fixture.store,
-            "direct",
-            &candidate,
-            &Token,
-            &Repositories,
-            2,
-            dry_run,
-        )
-        .unwrap_err();
+        let error = control::import(&fixture.store, "direct", &candidate, &Repositories, dry_run)
+            .unwrap_err();
         assert_eq!(
             error,
             "repository_bound_elsewhere{repository: org/repo, app_handle_id: app-fixture}"
@@ -1810,16 +1784,8 @@ fn import_refuses_conflicting_planned_handles_in_preview_and_apply() {
     let installation = Installation::listing(&["org/second"]);
     let before = snapshot(&fixture);
     for dry_run in [true, false] {
-        let error = control::import(
-            &fixture.store,
-            "direct",
-            &candidate,
-            &Token,
-            &installation,
-            2,
-            dry_run,
-        )
-        .unwrap_err();
+        let error = control::import(&fixture.store, "direct", &candidate, &installation, dry_run)
+            .unwrap_err();
         assert_eq!(
             error,
             "repository_bound_elsewhere{repository: org/second, app_handle_id: first-bot}"

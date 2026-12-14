@@ -5,8 +5,8 @@
 pub mod wire;
 
 use crate::{
-    credentials::CkcredRoutePeer,
-    github::{control::InstallationReader, credential::HandleCredentialProvider},
+    credentials::{CkcredRoutePeer, InstallationRepositoriesFailure},
+    github::control::InstallationReader,
     storage::{
         github_bot_reads_store::BotReadAdmission, github_manifest_binding::BindingRecord,
         github_store::GithubHandle, PlexusStore,
@@ -113,7 +113,6 @@ pub struct ApprovalPass<'a> {
     pub store: &'a PlexusStore,
     pub vault: &'a dyn CkcredRoutePeer,
     pub cards: &'a dyn BindingCards,
-    pub credentials: &'a dyn HandleCredentialProvider,
     pub reader: &'a dyn InstallationReader,
     pub held: &'a dyn Fn() -> bool,
     pub progress: &'a mut Progress,
@@ -353,8 +352,8 @@ impl ApprovalPass<'_> {
         Ok(())
     }
 
-    /// A complete installation snapshot, charged one request at a time. `None`
-    /// means all-repository access and must never be treated as an empty list.
+    /// A complete installation snapshot from one vault read. `None` means
+    /// all-repository access and must never be treated as an empty list.
     fn installation(
         &mut self,
         handle: &GithubHandle,
@@ -363,68 +362,50 @@ impl ApprovalPass<'_> {
         if !self.admitted() {
             return Err(InstallationFailure::ConnectorHome);
         }
-        let token = self.credentials.prepare(
-            &handle.app_handle_id,
-            handle.credential_generation,
-            &handle.credential_reference,
-        )?;
+        if !matches!(
+            self.store
+                .reserve_github_bot_read(&handle.app_handle_id, 1, now)
+                .map_err(|_| InstallationFailure::Store)?,
+            BotReadAdmission::Reserved
+        ) {
+            return Err("bot_read_budget_exhausted".into());
+        }
+        let listing = self
+            .reader
+            .repositories(&handle.credential_reference)
+            .map_err(|code| {
+                if code == InstallationRepositoriesFailure::TooMany.code() {
+                    // The wire samples require `installation_too_large` when
+                    // the installation listing exceeds the repository cap.
+                    InstallationFailure::from("installation_too_large")
+                } else {
+                    InstallationFailure::from(code)
+                }
+            })?;
+        if !self.admitted() {
+            return Err(InstallationFailure::ConnectorHome);
+        }
+        match listing.repository_selection.as_str() {
+            "all" => {
+                self.log_once(format!("all:{}", handle.app_handle_id), "installation_all");
+                return Ok(None);
+            }
+            "selected" => {}
+            _ => return Err("installation_selection_missing".into()),
+        }
+        if listing.total_count > 1000 || listing.total_count != listing.repositories.len() as u64 {
+            return Err("installation_count_invalid".into());
+        }
         let mut repositories = BTreeSet::new();
-        let mut total = None;
-        for page in 1..=10 {
-            if !self.admitted() {
-                return Err(InstallationFailure::ConnectorHome);
-            }
-            if !matches!(
-                self.store
-                    .reserve_github_bot_read(&handle.app_handle_id, 1, now)
-                    .map_err(|_| InstallationFailure::Store)?,
-                BotReadAdmission::Reserved
-            ) {
-                return Err("bot_read_budget_exhausted".into());
-            }
-            let value = self.reader.repositories_page(&token, page, 100)?;
-            if page == 1 {
-                match value["repository_selection"].as_str() {
-                    Some("all") => {
-                        self.log_once(format!("all:{}", handle.app_handle_id), "installation_all");
-                        return Ok(None);
-                    }
-                    Some("selected") => {}
-                    _ => return Err("installation_selection_missing".into()),
-                }
-            }
-            let count = value["total_count"]
-                .as_u64()
-                .filter(|n| *n <= 1000)
-                .ok_or("installation_count_invalid")?;
-            if total.is_some_and(|n| n != count) {
-                return Err("installation_count_changed".into());
-            }
-            total = Some(count);
-            let items = value["repositories"]
-                .as_array()
-                .ok_or("installation_repositories_invalid")?;
-            if items.is_empty() && repositories.len() < count as usize {
-                return Err("installation_incomplete".into());
-            }
-            for item in items {
-                let name = item["full_name"]
-                    .as_str()
-                    .ok_or("installation_repository_invalid")?;
-                crate::github::resolver::split_repository(name)
-                    .map_err(|_| "installation_repository_invalid")?;
-                if !repositories.insert(crate::github::canonical_repository(name)) {
-                    return Err("installation_duplicate".into());
-                }
-            }
-            if repositories.len() > count as usize {
-                return Err("installation_count_invalid".into());
-            }
-            if repositories.len() == count as usize {
-                return Ok(Some(repositories.into_iter().collect()));
+        for repository in listing.repositories {
+            let name = repository.full_name;
+            crate::github::resolver::split_repository(&name)
+                .map_err(|_| "installation_repository_invalid")?;
+            if !repositories.insert(crate::github::canonical_repository(&name)) {
+                return Err("installation_duplicate".into());
             }
         }
-        Err("installation_incomplete".into())
+        Ok(Some(repositories.into_iter().collect()))
     }
 
     pub fn discover(&mut self, now: i64) -> Result<(), String> {

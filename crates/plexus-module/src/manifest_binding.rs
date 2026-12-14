@@ -1,5 +1,5 @@
 //! Connector-home-only discovery and manifest activation follow-up. Losing
-//! connector-home drops the watch and fences GitHub reads, proposals, cards
+//! connector-home drops the vault manifest watch and fences installation reads, proposals, cards
 //! and repository binds until this computer holds the role again.
 
 use crate::{blocking_section, ModuleState};
@@ -21,9 +21,6 @@ fn spawn_every(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let Some(peer) = state.runtime.vault_peer.as_ref() else {
-            return;
-        };
-        let Some(credentials) = state.runtime.github_handle_credentials.as_ref() else {
             return;
         };
         let Some(cards) = state.runtime.engine.consent_card_client() else {
@@ -71,14 +68,15 @@ fn spawn_every(
                 continue;
             }
             blocking_section(|| {
-                let reader = crate::github_control_reader(&state);
+                let Some(reader) = crate::github_control_reader(&state) else {
+                    return;
+                };
                 let held = || state.runtime.connector_home.held();
                 let now = plexus_core::storage::now_ms();
                 let mut pass = ApprovalPass {
                     store: state.store(),
                     vault: peer.as_ref(),
                     cards,
-                    credentials: credentials.as_ref(),
                     reader: reader.as_ref(),
                     held: &held,
                     progress: &mut progress,
@@ -146,16 +144,12 @@ mod tests {
     }
     struct Reader(AtomicUsize);
     impl plexus_core::github::control::InstallationReader for Reader {
-        fn repositories_page(
+        fn repositories(
             &self,
-            _: &plexus_core::ResolvedCredential,
-            _: usize,
-            _: usize,
-        ) -> Result<Value, String> {
+            _: &str,
+        ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
             self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(
-                json!({"repository_selection":"selected","total_count":1,"repositories":[{"full_name":"org/repo"}]}),
-            )
+            Ok(plexus_core::credentials::InstallationRepositories::selected(["org/repo"]))
         }
     }
     struct Claim(AtomicBool);

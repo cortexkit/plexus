@@ -2968,31 +2968,14 @@ async fn windows_plexus_reads_the_nonce_pipe_and_registers_wrapped_peers() {
 /// querying the store: the handler chooses the principal used for both calls.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn imported_github_grant_lists_and_revokes_through_direct_management() {
-    use plexus_core::credentials::ResolvedCredential;
+    use plexus_core::credentials::InstallationRepositories;
     use plexus_core::github::control::{
         self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
     };
-    use plexus_core::github::credential::HandleCredentialProvider;
-    struct Credential;
-    impl HandleCredentialProvider for Credential {
-        fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-            Ok(ResolvedCredential::new(
-                b"fixture-installation-token".to_vec(),
-                Some(1_000_000),
-                1,
-            ))
-        }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-    }
     struct Repositories;
     impl InstallationReader for Repositories {
-        fn repositories_page(
-            &self,
-            _: &ResolvedCredential,
-            _: usize,
-            _: usize,
-        ) -> Result<Value, String> {
-            Ok(json!({"repositories":[{"full_name":"org/one"}]}))
+        fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+            Ok(InstallationRepositories::selected(["org/one"]))
         }
     }
     let scratch = Scratch::database("github-management-grants");
@@ -3028,16 +3011,7 @@ async fn imported_github_grant_lists_and_revokes_through_direct_management() {
             }],
         }],
     };
-    control::import(
-        &store,
-        "direct",
-        &inventory,
-        &Credential,
-        &Repositories,
-        0,
-        false,
-    )
-    .unwrap();
+    control::import(&store, "direct", &inventory, &Repositories, false).unwrap();
     let grant_id = "github-import:app-management:agent:0:approved-source-row";
     let runtime = || {
         ModuleRuntime::with_stub_credentials_and_mock_transport(
