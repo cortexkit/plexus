@@ -486,15 +486,24 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
         };
         let list = |agent| switch(crate::plugin_access::LIST, json!({"agent_id":agent}));
         let get = |agent| switch(crate::plugin_access::GET, json!({"agent_id":agent,"package":PACKAGE}));
-        let row = |access| json!({"result":{"plugins":[{"package":PACKAGE,"state":access,"tag":"plugin:cortexkit.linear/v1"}]}});
-        assert_eq!(list(A), row("granted"));
-        assert_eq!(list(B), row("none"));
+        let row = |access, permission_id: Option<&Value>| {
+            let mut reply = json!({"result":{"plugins":[{"package":PACKAGE,"state":access,"tag":"plugin:cortexkit.linear/v1"}]}});
+            if let Some(id) = permission_id {
+                reply["result"]["plugins"][0]["permission_id"] = id.clone();
+            }
+            reply
+        };
+        let granted = list(A);
+        let permission_id = granted["result"]["plugins"][0]["permission_id"].clone();
+        assert!(permission_id.as_str().is_some_and(|id| id.starts_with("plx_")), "{granted}");
+        assert_eq!(granted, row("granted", Some(&permission_id)));
+        assert_eq!(list(B), row("none", None));
         assert_eq!(get(A), json!({"result":{"state":"granted"}}));
         assert_eq!(get(B), json!({"result":{"state":"none"}}));
         let revoked = switch(crate::plugin_access::REVOKE, json!({"agent_id":A,"package":PACKAGE}));
         assert_eq!(revoked, json!({"result":{"state":"none"}}));
         assert!(frames.try_recv().is_err(), "service revokes must not ask for presence");
-        assert_eq!(list(A), row("none"));
+        assert_eq!(list(A), row("none", None));
         assert_eq!(catalog(), changed_catalog, "revoking an agent does not change global definitions");
         vendor.join().unwrap();
     }).await.unwrap();
