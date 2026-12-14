@@ -162,9 +162,13 @@ async fn phone_harness_and_scope_class_must_agree() {
 }
 
 /// The Callosum declaration names exactly what a phone route admits: the
-/// list is open, while granting needs the production release proof. Revoke
-/// stays out of both, because the phone revokes through Cingulate's
-/// permissions.revoke under the shared permission model.
+/// plugin list is open, while granting and the operator-app writes need the
+/// production release proof (a production peer_build); the Connections
+/// overview and the policy and audit reads are open to any phone route.
+/// Revoke stays out of both,
+/// because the phone revokes through Cingulate's permissions.revoke under
+/// the shared permission model. Watch and the tools operations stay out
+/// too: Service Connections does not admit them from a phone route.
 #[tokio::test]
 async fn declared_phone_operations_equal_admitted_phone_operations() {
     let store = Arc::new(test_support::open_memory_store("phone-declared-operations"));
@@ -187,12 +191,40 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         })
         .collect();
     declared_names.sort_unstable();
-    assert_eq!(declared_names, [GRANT, LIST]);
+    // The approved phone surface, spelled with the same constants the
+    // admission functions match on so a rename cannot drift.
+    let mut approved: Vec<&str> = vec![
+        GRANT,
+        LIST,
+        crate::connections_app::OVERVIEW,
+        crate::app_ops::Method::ListPolicies.name(),
+        crate::app_ops::Method::ListAudit.name(),
+        crate::app_ops::Method::AddRule.name(),
+        crate::app_ops::Method::SetPolicy.name(),
+    ];
+    approved.sort_unstable();
+    assert_eq!(declared_names, approved);
 
-    for (case, expected) in [
-        ("phone_production", vec![GRANT, LIST]),
-        ("phone_no_proof", vec![LIST]),
-    ] {
+    // Every candidate the phone could reach, admitted through the same
+    // functions that gate the live routes: the plugin switch, the
+    // Connections app surface and the operator-app methods.
+    let plugin_methods = [GET, LIST, GRANT, REVOKE];
+    let connections_methods = [
+        crate::connections_app::OVERVIEW,
+        crate::connections_app::WATCH,
+        crate::connections_app::LIMIT,
+    ];
+    let app_methods = [
+        crate::app_ops::Method::AddRule,
+        crate::app_ops::Method::ListPolicies,
+        crate::app_ops::Method::SetPolicy,
+        crate::app_ops::Method::ListAudit,
+        crate::app_ops::Method::ListTools,
+        crate::app_ops::Method::ApproveTools,
+        crate::app_ops::Method::SetTool,
+    ];
+    let mut admitted_by_case: Vec<(String, Vec<&str>)> = Vec::new();
+    for case in ["phone_production", "phone_no_proof"] {
         let sample = samples()
             .into_iter()
             .find(|sample| sample["case"] == case)
@@ -201,11 +233,52 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         assert_eq!(reply.header.ty, FrameType::Response, "{case}");
         let binding = routes.binding(17, 3).unwrap().unwrap();
         assert!(binding.phone_route, "{case}");
-        let mut admitted: Vec<&str> = [GET, LIST, GRANT, REVOKE]
+        let mut admitted: Vec<&str> = plugin_methods
             .into_iter()
             .filter(|method| phone_serves(&binding, Some(method)))
             .collect();
+        admitted.extend(
+            connections_methods
+                .into_iter()
+                .filter(|method| crate::connections_app::admitted(method, &binding)),
+        );
+        admitted.extend(
+            app_methods
+                .into_iter()
+                .filter(|method| method.admitted(&binding))
+                .map(|method| method.name()),
+        );
         admitted.sort_unstable();
-        assert_eq!(admitted, expected, "{case}");
+        admitted_by_case.push((case.to_owned(), admitted));
     }
+    let production = admitted_by_case
+        .iter()
+        .find(|(case, _)| case == "phone_production")
+        .expect("production phone case ran");
+    let no_proof = admitted_by_case
+        .iter()
+        .find(|(case, _)| case == "phone_no_proof")
+        .expect("proof-less phone case ran");
+    // Reads are open to any phone route; writes need the production proof.
+    // Spelled with the same constants, so a renamed operation cannot drift.
+    let mut open_to_any_phone = vec![
+        LIST,
+        crate::connections_app::OVERVIEW,
+        crate::app_ops::Method::ListPolicies.name(),
+        crate::app_ops::Method::ListAudit.name(),
+    ];
+    open_to_any_phone.sort_unstable();
+    assert_eq!(no_proof.1, open_to_any_phone, "phone_no_proof");
+    assert_eq!(production.1, approved, "phone_production");
+    // The declaration must name every operation admitted from any phone
+    // route. A future admission change fails here unless the declaration
+    // changes with it.
+    let mut union: Vec<&str> = production.1.clone();
+    for admitted in no_proof.1.iter() {
+        if !union.contains(admitted) {
+            union.push(admitted);
+        }
+    }
+    union.sort_unstable();
+    assert_eq!(declared_names, union);
 }
