@@ -37,16 +37,53 @@ pub(crate) fn check_captured_samples(
         }
     };
     let readme = std::fs::read(dir.join("README.md")).unwrap();
-    let mut sums = format!("{}  README.md\n", plexus_core::jcs::sha256_hex(&readme));
     samples.sort_unstable_by_key(|(name, _)| *name);
+    let mut generated = std::collections::BTreeMap::new();
+    generated.insert(
+        "README.md".to_owned(),
+        plexus_core::jcs::sha256_hex(&readme),
+    );
+    let mut pending = Vec::new();
     for (name, sample) in samples {
         let bytes = format!("{}\n", serde_json::to_string_pretty(&sample).unwrap());
-        writeln!(
-            sums,
-            "{}  {name}",
-            plexus_core::jcs::sha256_hex(bytes.as_bytes())
-        )
-        .unwrap();
+        generated.insert(
+            name.to_owned(),
+            plexus_core::jcs::sha256_hex(bytes.as_bytes()),
+        );
+        pending.push((name, bytes));
+    }
+    // Include every other file already in the folder (for example the
+    // app-only `paste-parse/` examples) by reading its bytes, so a
+    // regeneration keeps its hash and compare mode still pins it.
+    let mut extra = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(current) = stack.pop() {
+        for entry in std::fs::read_dir(&current).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|name| name != "SHA256SUMS") {
+                let relative = path
+                    .strip_prefix(&dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if !generated.contains_key(&relative) {
+                    extra.push(relative);
+                }
+            }
+        }
+    }
+    extra.sort();
+    for relative in extra {
+        let bytes = std::fs::read(dir.join(&relative)).unwrap();
+        generated.insert(relative, plexus_core::jcs::sha256_hex(&bytes));
+    }
+    let mut sums = String::new();
+    for (name, hash) in &generated {
+        writeln!(sums, "{hash}  {name}").unwrap();
+    }
+    for (name, bytes) in pending {
         check(name, bytes.as_bytes());
     }
     check("SHA256SUMS", sums.as_bytes());

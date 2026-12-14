@@ -43,9 +43,14 @@ recorded frames, not additional fields on the wire.
   presence check is open, so the approval refuses with `tool_revision_changed`.
 - `mcp-add.json`: add an OAuth, API-key, or anonymous MCP server. The first
   waits for sign-in at its exact address. The other two queue discovery. The API
-  key request contains only the scoped vault reference and its header name.
-- `mcp-add-refusals.json`: validation, duplicate address, and presence-check
-  outcomes. The duplicate refusal includes the existing connection ID.
+  key request contains only the scoped vault reference and its header name. The
+  reference is an `apikey:mcp-remote:` key whose label ends with the first 8
+  lowercase hex digits of the SHA-256 of the exact `url` string, so the key
+  names the server address it may be sent to.
+- `mcp-add-refusals.json`: validation, address-bound key mismatch
+  (`wrong_prefix`, `wrong_address`), duplicate address, and presence-check
+  outcomes. The address check runs before the vault listing and the presence
+  check. The duplicate refusal includes the existing connection ID.
 - `mcp-remove.json`: remove an added server after the presence check. A
   connection that was not added by the person is refused without a check.
 - `mcp-overview-row.json`: an added server carries `origin: "added"` and its

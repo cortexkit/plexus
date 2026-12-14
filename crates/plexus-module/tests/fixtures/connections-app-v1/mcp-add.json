@@ -11,7 +11,7 @@
       "method": "connections.add_mcp",
       "params": {
         "auth": "key",
-        "credential_id": "apikey:team-docs",
+        "credential_id": "apikey:mcp-remote:192.168.10.8-477e0add",
         "header_name": "X-API-Key",
         "name": "Team docs",
         "picks": [],

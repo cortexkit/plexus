@@ -9,7 +9,8 @@ use std::{collections::BTreeMap, sync::Mutex};
 const ADD: &str = "connections.add_mcp";
 const REMOVE: &str = "connections.remove_mcp";
 const URL: &str = "https://Docs.Example.test:443/MCP?team=dev";
-const KEY: &str = "apikey:team-docs";
+const KEY: &str = "apikey:mcp-remote:192.168.10.8-477e0add";
+const DOCS_KEY: &str = "apikey:mcp-remote:docs.example.test-7c95f1ba";
 const PACKAGE: &str = "@local/plugin-teamdocs";
 const TAG: &str = "plugin:local.teamdocs/v1";
 const AGENT: &str = "fixture-agent";
@@ -31,9 +32,13 @@ fn vault(rows: Vec<Value>) -> Vault {
     ]}}))
 }
 
-fn key_row() -> Value {
-    json!({"id":KEY,"type":"apikey","provider":null,"state":"active","categories":["connector"],
+fn key_row_for(id: &str) -> Value {
+    json!({"id":id,"type":"apikey","provider":null,"state":"active","categories":["connector"],
         "incarnation":"00000000000000000000000000000001","record_version":1})
+}
+
+fn key_row() -> Value {
+    key_row_for(KEY)
 }
 
 fn offline_rig() -> (Scratch, Rig) {
@@ -137,9 +142,15 @@ fn invalid_examples() -> Vec<(&'static str, Value, &'static str)> {
         ),
         (
             "unknown_credential",
-            key_params(URL, "apikey:not-listed"),
+            key_params(URL, DOCS_KEY),
             "invalid_request",
         ),
+        (
+            "wrong_prefix",
+            key_params(URL, "apikey:team-docs"),
+            "invalid_request",
+        ),
+        ("wrong_address", key_params(URL, KEY), "invalid_request"),
     ]
 }
 
@@ -157,6 +168,83 @@ async fn refuses_invalid_adds_without_prompting() {
         );
         refused(&frame, code);
     }
+    assert!(body(&rig.call(OVERVIEW, json!({})).await)["connections"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn mcp_remote_key_must_match_server_address() {
+    // The address hash covers the exact `url` string, not a normalized form.
+    assert_eq!(
+        &plexus_core::jcs::sha256_hex(URL.as_bytes())[..8],
+        "7c95f1ba"
+    );
+    assert_eq!(
+        &plexus_core::jcs::sha256_hex("https://192.168.10.8/mcp".as_bytes())[..8],
+        "477e0add"
+    );
+    let (_scratch, mut rig) = offline_rig();
+    rig.bind(Some("alfonso-desktop")).await;
+    // A well-formed key without the remote prefix is refused before the vault.
+    let frame = rig.call(ADD, key_params(URL, "apikey:team-docs")).await;
+    refused(&frame, "invalid_request");
+    assert!(
+        body(&frame)["message"]
+            .as_str()
+            .unwrap()
+            .contains("apikey:mcp-remote"),
+        "{}",
+        body(&frame)
+    );
+    // A listed key for another address is still refused: the match is checked
+    // before the presence check and before any vault call.
+    let frame = rig.call(ADD, key_params(URL, KEY)).await;
+    refused(&frame, "invalid_request");
+    let message = body(&frame)["message"].as_str().unwrap().to_owned();
+    assert!(message.contains("apikey:mcp-remote"), "{message}");
+    assert!(
+        !message.contains("not an active API key"),
+        "address mismatch must not reach the listed check: {message}"
+    );
+    // The address suffix is lowercase hex: uppercase is a different label.
+    let upper = DOCS_KEY.replace("7c95f1ba", "7C95F1BA");
+    assert_ne!(upper, DOCS_KEY);
+    let frame = rig.call(ADD, key_params(URL, &upper)).await;
+    refused(&frame, "invalid_request");
+    assert!(
+        body(&frame)["message"]
+            .as_str()
+            .unwrap()
+            .contains("apikey:mcp-remote"),
+        "{}",
+        body(&frame)
+    );
+    // A correctly suffixed key passes the address check and reaches the
+    // listed check, which refuses it here because the fixture vault only
+    // lists the key for the other address.
+    let frame = rig.call(ADD, key_params(URL, DOCS_KEY)).await;
+    refused(&frame, "invalid_request");
+    assert!(
+        body(&frame)["message"]
+            .as_str()
+            .unwrap()
+            .contains("not an active API key"),
+        "{}",
+        body(&frame)
+    );
+    // A listed key for its own address reaches the presence check.
+    let (id, check, _) =
+        begin_check(&mut rig, ADD, key_params("https://192.168.10.8/mcp", KEY)).await;
+    let declined = answer_check(
+        &mut rig,
+        id,
+        &check,
+        Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+    )
+    .await;
+    assert_eq!(body(&declined), json!({"outcome":"declined"}));
     assert!(body(&rig.call(OVERVIEW, json!({})).await)["connections"]
         .as_array()
         .unwrap()
@@ -204,7 +292,7 @@ async fn refuses_a_bad_header_an_unknown_pick_and_catalog_plugin_removal_without
     let fleet = fleet_once(&mut rig, &scratch).await;
     seed(rig.state.store());
     rig.bind(Some("alfonso-desktop")).await;
-    let mut invalid = key_params(URL, KEY);
+    let mut invalid = key_params(URL, DOCS_KEY);
     invalid["header_name"] = json!("X-Bad Header");
     let reply = rig.call(ADD, invalid).await;
     refused(&reply, "invalid_request");
@@ -589,22 +677,26 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
                 format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len())
             },
         );
+        let url = format!("{url}/mcp");
+        let dynamic_key = format!(
+            "apikey:mcp-remote:localhost-{}",
+            &plexus_core::jcs::sha256_hex(url.as_bytes())[..8]
+        );
         let mut rig = Rig::new();
         let store = rig.state.store().clone();
         let credentials = Arc::new(StubCredentialSource::default());
-        credentials.set_success(KEY.as_bytes(), b"fixture-key".to_vec(), None, 1);
+        credentials.set_success(dynamic_key.as_bytes(), b"fixture-key".to_vec(), None, 1);
         let mut runtime = ModuleRuntime::with_stub_credentials_and_mcp_transport(
             store.clone(),
             credentials,
             Arc::new(McpRemoteTransport::default()),
             None,
         );
-        runtime.vault_peer = Some(Arc::new(vault(vec![key_row()])));
+        runtime.vault_peer = Some(Arc::new(vault(vec![key_row_for(&dynamic_key)])));
         Arc::get_mut(&mut rig.state).unwrap().runtime = runtime;
         rig.bind(Some("alfonso-desktop")).await;
-        let url = format!("{url}/mcp");
         let request = if auth == "key" {
-            key_params(&url, KEY)
+            key_params(&url, &dynamic_key)
         } else {
             params(&url, auth)
         };

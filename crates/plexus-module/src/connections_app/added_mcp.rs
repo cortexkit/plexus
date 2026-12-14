@@ -61,6 +61,28 @@ fn not_added() -> ErrorBody {
     )
 }
 
+// The desktop creates one header key per remote server as
+// `apikey:mcp-remote:<sanitized host>-<address hash>`, where the hash is the
+// first 8 lowercase hex digits of the SHA-256 of the exact `url` string. The
+// vault only lists that service in the connector group Service Connections
+// can read, so an `add_mcp` key must name the server it will be sent to.
+const MCP_REMOTE_KEY_PREFIX: &str = "apikey:mcp-remote:";
+
+fn mcp_remote_key_matches_url(id: &str, url: &str) -> bool {
+    let Some(label) = id.strip_prefix(MCP_REMOTE_KEY_PREFIX) else {
+        return false;
+    };
+    let digest = plexus_core::jcs::sha256_hex(url.as_bytes());
+    let Some(expected) = digest.get(..8) else {
+        return false;
+    };
+    label.ends_with(&format!("-{expected}"))
+}
+
+fn invalid_mcp_key() -> ErrorBody {
+    invalid("credential_id must be an apikey:mcp-remote key for this server address")
+}
+
 pub(super) fn after_add(state: &Arc<ModuleState>, id: String, waiting_for_auth: bool) {
     if waiting_for_auth {
         state.runtime.catalog_plugin_wakes.vault.notify_one();
@@ -123,6 +145,11 @@ impl Request {
             }
         };
         let manifest = AddedMcpManifest::new(&params.name, &params.url, auth).map_err(invalid)?;
+        if let (Auth::Key, Some(id)) = (&params.auth, params.credential_id.as_deref()) {
+            if !mcp_remote_key_matches_url(id, &params.url) {
+                return Err(invalid_mcp_key());
+            }
+        }
         let url = params.url;
         self.store_work(state.store(), move |store| {
             if let Some(id) = store

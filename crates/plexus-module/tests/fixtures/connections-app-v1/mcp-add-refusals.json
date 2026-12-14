@@ -299,7 +299,7 @@
       "method": "connections.add_mcp",
       "params": {
         "auth": "key",
-        "credential_id": "apikey:not-listed",
+        "credential_id": "apikey:mcp-remote:docs.example.test-7c95f1ba",
         "header_name": "X-API-Key",
         "name": "Team docs",
         "picks": [],
@@ -343,6 +343,46 @@
         "name": "Team docs",
         "picks": [],
         "url": "https://name:password@docs.example.test/mcp"
+      }
+    }
+  },
+  "wrong_address": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "credential_id must be an apikey:mcp-remote key for this server address"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "key",
+        "credential_id": "apikey:mcp-remote:192.168.10.8-477e0add",
+        "header_name": "X-API-Key",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
+  "wrong_prefix": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "credential_id must be an apikey:mcp-remote key for this server address"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "key",
+        "credential_id": "apikey:team-docs",
+        "header_name": "X-API-Key",
+        "name": "Team docs",
+        "picks": [],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
       }
     }
   }
