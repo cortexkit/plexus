@@ -48,27 +48,37 @@ fn subscription_authority_from_grants(
                 .registered_by
                 .as_deref()
                 .unwrap_or(&subscription.principal),
-            subscription.actions.clone().unwrap_or_default(),
+            subscription.actions.as_deref().unwrap_or_default(),
         )
     } else {
         (
             subscription.principal.as_str(),
-            vec![subscription.action.clone()],
+            std::slice::from_ref(&subscription.action),
         )
     };
+    poll_authority_from_grants(grants, &subscription.connection_id, grantee, actions, now)
+}
+
+fn poll_authority_from_grants(
+    grants: &PollGrants,
+    connection_id: &str,
+    grantee: &str,
+    actions: &[String],
+    now: i64,
+) -> (Option<i64>, &'static str) {
     if actions.is_empty() {
         return (None, "absent");
     }
     let rows = grants
-        .get(&(subscription.connection_id.clone(), grantee.to_string()))
+        .get(&(connection_id.to_string(), grantee.to_string()))
         .map(Vec::as_slice)
         .unwrap_or_default();
     let mut expires_at: Option<i64> = None;
     let mut saw_expired = false;
     let mut saw_other = false;
     for action in actions {
-        match grant_candidate(rows, &action, now, None) {
-            Some(grant) if grant.authorizes(&action, now) => {
+        match grant_candidate(rows, action, now, None) {
+            Some(grant) if grant.authorizes(action, now) => {
                 expires_at = match (expires_at, grant.expires_at) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (None, b) => b,
@@ -624,10 +634,8 @@ impl PlexusStore {
     /// Register a probe against a connection the caller is already allowed to poll.
     ///
     /// THE SUBSCRIPTION ROW BELONGS TO THE CONNECTION OWNER. The caller is
-    /// recorded as `registered_by` provenance and is not the owner. This is
-    /// forced: every poll-time lookup (connection, catalog action, credential)
-    /// is owner-scoped, so a row owned by the registrant would fail at the
-    /// first lookup because the registrant owns no connection.
+    /// recorded as `registered_by` and may be different from the owner.
+    /// Poll-time connection, catalog, and credential lookups are owner-scoped.
     ///
     /// Authority is the existing `poll` grant naming the caller as grantee.
     /// Registration mints nothing -- every declared action must already be
@@ -685,28 +693,15 @@ impl PlexusStore {
         }
 
         let now = now_ms();
-        let granted = self.poll_connections(registrant, now)?;
-        let matching: Vec<&(String, String, Vec<String>)> = granted
-            .iter()
-            .filter(|(_, granted_connection, _)| granted_connection == connection_id)
-            .collect();
-        // Grants are additive: two poll grants from one owner together cover
-        // the union of their selectors. Each poll of each action is authorized
-        // separately and any one live grant naming it suffices, so the probe
-        // may rely on the union too.
-        let (owner, selectors): (&str, Vec<String>) = match matching.as_slice() {
+        let matching =
+            self.live_poll_grants_for_registrant(registrant, Some(connection_id), now)?;
+        let owner = match matching.as_slice() {
             [] => return Ok(Err(SubscriptionRefusal::PollGrantRequired)),
             [first, rest @ ..] => {
-                if rest.iter().any(|(owner, _, _)| owner != &first.0) {
+                if rest.iter().any(|grant| grant.principal != first.principal) {
                     return Ok(Err(SubscriptionRefusal::AmbiguousConnectionOwner));
                 }
-                (
-                    first.0.as_str(),
-                    matching
-                        .iter()
-                        .flat_map(|(_, _, selectors)| selectors.iter().cloned())
-                        .collect(),
-                )
+                first.principal.as_str()
             }
         };
 
@@ -722,9 +717,8 @@ impl PlexusStore {
         let empty_elsewhere = BTreeSet::new();
         let mut pinned_actions = std::collections::BTreeMap::new();
         for action in &actions {
-            let covered = selectors
-                .iter()
-                .any(|selector| selector == action || selector == "*");
+            // Grants are additive: any one live grant may cover this action.
+            let covered = matching.iter().any(|grant| grant.authorizes(action, now));
             if !covered {
                 return Ok(Err(SubscriptionRefusal::ActionNotCoveredByGrant {
                     action: action.clone(),
@@ -770,17 +764,19 @@ impl PlexusStore {
         let created_at_ms = now_ms();
         race_point("probe_insert");
         let refusal = self.inner.with_conn_fenced(|conn| {
-            let pins: Vec<_> = pinned_actions.iter().map(|(action, hash)| (action.as_str(), Some(hash.as_str()))).collect();
+            let pins: Vec<_> = pinned_actions
+                .iter()
+                .map(|(action, hash)| (action.as_str(), Some(hash.as_str())))
+                .collect();
             if let Some(refusal) = recheck_watch_preconditions(conn, owner, connection_id, &pins)? {
                 return Ok(Some(refusal));
             }
-             let mut grants = conn.prepare("SELECT action_selectors FROM call_grants WHERE principal=?1 AND connection_id=?2 AND grantee_principal=?3 AND authority_kind='poll' AND (expires_at IS NULL OR expires_at>?4)")?;
-            let selectors: Vec<Vec<String>> = grants.query_map(rusqlite::params![owner,connection_id,registrant,now_ms()], |row| parse_string_list(&row.get::<_, String>(0)?))?.collect::<rusqlite::Result<_>>()?;
-            for action in pinned_actions.keys() {
-                if !selectors.iter().flatten().any(|selector| selector == action || selector == "*") {
-                    return Ok(Some(SubscriptionRefusal::PollGrantRequired));
-                }
-
+            let now = now_ms();
+            let grants = poll_grants_on_conn(conn, owner, Some(connection_id), now)?;
+            let (_, state) =
+                poll_authority_from_grants(&grants, connection_id, registrant, &action_list, now);
+            if state != "live" {
+                return Ok(Some(SubscriptionRefusal::PollGrantRequired));
             }
             conn.execute(
                 "INSERT INTO trigger_subscriptions
@@ -854,45 +850,39 @@ impl PlexusStore {
         Ok(Ok(subscription))
     }
 
-    /// Connections whose actions `grantee` may poll, by explicit grant.
-    ///
-    /// Same shape as [`Self::events_consume_connections`]: owner, connection,
-    /// and the grant's action selectors, with expiry enforced here so a lapsed
-    /// grant cannot authorize a registration through a path that forgot to
-    /// check it.
+    /// Find candidate owners for probe registration using only live grants.
+    fn live_poll_grants_for_registrant(
+        &self,
+        grantee: &str,
+        connection: Option<&str>,
+        now: i64,
+    ) -> Result<Vec<GrantRecord>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT grant_id, principal, connection_id, grantee_principal,
+                        risk_ceiling, action_selectors, authority_kind, expires_at, generation
+                 FROM call_grants
+                 WHERE authority_kind = 'poll' AND grantee_principal = ?1 AND grantee_principal <> '*'
+                   AND (?2 IS NULL OR connection_id = ?2)
+                   AND (expires_at IS NULL OR expires_at > ?3)
+                 ORDER BY label_priority, grant_id",
+            )?;
+            let grants = statement.query_map((grantee, connection, now), |row| map_grant_row(row, now))?;
+            grants.collect()
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn poll_connections(
         &self,
         grantee: &str,
-        now_ms: i64,
+        now: i64,
     ) -> Result<Vec<(String, String, Vec<String>)>, StoreError> {
-        self.inner.with_read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT principal, connection_id, action_selectors, expires_at
-                 FROM call_grants
-                 WHERE authority_kind = ?1
-                   AND grantee_principal = ?2 AND grantee_principal <> '*'
-                 ORDER BY label_priority, grant_id",
-            )?;
-            let rows =
-                statement.query_map((crate::governance::AUTHORITY_POLL, grantee), |row| {
-                    let selectors: String = row.get(2)?;
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        parse_string_list(&selectors)?,
-                        row.get::<_, Option<i64>>(3)?,
-                    ))
-                })?;
-            let mut granted = Vec::new();
-            for row in rows {
-                let (owner, connection_id, selectors, expires_at) = row?;
-                if expires_at.is_some_and(|deadline| deadline <= now_ms) {
-                    continue;
-                }
-                granted.push((owner, connection_id, selectors));
-            }
-            Ok(granted)
-        })
+        Ok(self
+            .live_poll_grants_for_registrant(grantee, None, now)?
+            .into_iter()
+            .map(|grant| (grant.principal, grant.connection_id, grant.action_selectors))
+            .collect())
     }
 
     /// Probe-only fields for one subscription, if it is a probe.
@@ -965,6 +955,32 @@ impl PlexusStore {
                 &grants,
                 now,
             ))
+        })
+    }
+
+    /// A delegated probe still needs the poll grant that allowed registration.
+    /// Dispatch separately checks the connection owner's grant for each call.
+    pub(crate) fn probe_registrant_has_poll_authority(
+        &self,
+        subscription: &TriggerSubscription,
+        probe: &ProbeSubscription,
+    ) -> Result<bool, StoreError> {
+        if probe.registered_by == subscription.principal {
+            return Ok(true);
+        }
+        self.inner.with_read(|conn| {
+            let now = now_ms();
+            let connection_id = &subscription.connection_id;
+            let grants =
+                poll_grants_on_conn(conn, &subscription.principal, Some(connection_id), now)?;
+            let (_, state) = poll_authority_from_grants(
+                &grants,
+                connection_id,
+                &probe.registered_by,
+                &probe.actions,
+                now,
+            );
+            Ok(state == "live")
         })
     }
 
@@ -1338,8 +1354,8 @@ impl PlexusStore {
     }
 
     /// Resume an operational pause without replacing the vendor cursor.
-    /// Catalog, schema, connection and grant checks share the write snapshot;
-    /// reconciliation and authorization suspensions still require review.
+    /// Catalog, schema, connection and grant checks share the write snapshot.
+    /// Reconciliation and dispatch denials still require review.
     pub fn resume(
         &self,
         principal: &str,
@@ -1357,7 +1373,9 @@ impl PlexusStore {
             if subscription.status == "retired" {
                 return Ok(Err(SubscriptionResumeRefusal::SubscriptionRetired));
             }
-            let resumable = subscription.suspended_reason.as_deref().is_some_and(|reason| {
+            let registrant_grant_suspension = subscription.cursor_kind == "probe"
+                && subscription.suspended_reason.as_deref() == Some(SubscriptionResumeRefusal::PollGrantRequired.code());
+            let resumable = registrant_grant_suspension || subscription.suspended_reason.as_deref().is_some_and(|reason| {
                 reason == CIRCUIT_BREAKER_SUSPENSION_REASON
                     || reason == crate::poller::CONNECTOR_HOME_NOT_HELD
                     || reason == "response_shape_invalid"

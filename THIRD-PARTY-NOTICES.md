@@ -29,7 +29,7 @@ Repeat with `--manifest-path crates/plexus-probe/guest/Cargo.toml` for the guest
 graph. The `license` field is the crate's declaration; the crate's published
 source carries the license and copyright files themselves.
 
-The probe host uses Wasmtime and wasmtime-wasi 48.0.7, licensed under
+The probe host uses Wasmtime and wasmtime-wasi 48.0.9, licensed under
 `Apache-2.0 WITH LLVM-exception`. Source: https://github.com/bytecodealliance/wasmtime.
 The host compiles the embedded WASI Preview 1 guest to portable bytecode for
 Wasmtime's Pulley interpreter at startup; the guest is not a serialized

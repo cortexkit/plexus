@@ -17,7 +17,7 @@ use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     fingerprint, ingest_value, jcs_sha256, ActorSource, CatalogActionInput, GovernanceEngine,
     GrantInput, MockResponse, MockTransport, PollCycle, Poller, ProbeRegistration, Scheduler,
-    StubCredentialSource, SubscriptionRefusal, TriggerSubscription,
+    StubCredentialSource, SubscriptionRefusal, SubscriptionResumeRefusal, TriggerSubscription,
     ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE, ACTOR_TIMELINE_ACTION, AUTHORITY_POLL,
     CIRCUIT_BREAKER_SUSPENSION_REASON,
 };
@@ -581,11 +581,21 @@ fn register_read_probe_with_script(
     name: &str,
     script_source: &str,
 ) -> String {
-    let actions = [FEED.to_string()];
+    register_probe_for(engine, name, PRINCIPAL, &[FEED], script_source)
+}
+
+fn register_probe_for(
+    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+    name: &str,
+    registrant: &str,
+    actions: &[&str],
+    script_source: &str,
+) -> String {
+    let actions: Vec<_> = actions.iter().map(|action| (*action).to_string()).collect();
     engine
         .store()
         .register_probe(
-            PRINCIPAL,
+            registrant,
             CONNECTION,
             ProbeRegistration {
                 name,
@@ -601,6 +611,50 @@ fn register_read_probe_with_script(
         .expect("register probe store")
         .expect("probe registration accepted")
         .subscription_id
+}
+
+const PROBE_REGISTRANT: &str = "module:probe-registrant";
+const PROBE_REGISTRANT_GRANT: &str = "grant-probe-registrant";
+
+fn grant_probe_registrant(
+    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+    grant_id: &str,
+    actions: &[&str],
+) {
+    engine
+        .store()
+        .insert_grant(&GrantInput {
+            grant_id: grant_id.to_string(),
+            principal: PRINCIPAL.to_string(),
+            connection_id: CONNECTION.to_string(),
+            grantee_principal: PROBE_REGISTRANT.to_string(),
+            risk_ceiling: "read".to_string(),
+            action_selectors: actions.iter().map(|action| (*action).to_string()).collect(),
+            authority_kind: AUTHORITY_POLL.to_string(),
+            expires_at: Some(i64::MAX / 2),
+        })
+        .expect("insert registrant's poll grant");
+}
+
+fn register_delegated_probe(
+    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+    actions: &[&str],
+) -> String {
+    grant_probe_registrant(engine, PROBE_REGISTRANT_GRANT, actions);
+    register_probe_for(
+        engine,
+        "delegated read",
+        PROBE_REGISTRANT,
+        actions,
+        "() => invoke('read_feed', {})",
+    )
+}
+
+fn revoke_probe_registrant(engine: &GovernanceEngine<StubCredentialSource, MockTransport>) {
+    assert!(engine
+        .store()
+        .revoke_grant(PRINCIPAL, PROBE_REGISTRANT_GRANT)
+        .expect("revoke registrant's poll grant"));
 }
 
 fn prime_issue_actor_window(
@@ -3625,6 +3679,187 @@ fn vendor_failure_increments_the_streak_and_leaves_the_cursor_unmoved() {
         "a vendor failure is not a suspension"
     );
     assert_eq!(stored.consecutive_vendor_failures, 1);
+}
+
+fn assert_probe_registrant_blocked(
+    poller: &Poller<StubCredentialSource, MockTransport>,
+    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+    id: &str,
+    authority_state: &str,
+    expires_at: Option<i64>,
+) {
+    let cycle = poller.poll_once(PRINCIPAL, id);
+    assert!(
+        engine.transport().requests().is_empty(),
+        "no vendor dispatch without complete registrant authority: {cycle:?}"
+    );
+    assert_eq!(
+        cycle,
+        PollCycle::Suspended {
+            reason: "poll_grant_required".into(),
+        }
+    );
+    let stored = engine
+        .store()
+        .list_subscriptions(PRINCIPAL, Some(CONNECTION), Some(id))
+        .expect("list probe with authority state")
+        .pop()
+        .expect("probe still exists");
+    assert_eq!(stored.status, "suspended");
+    assert_eq!(
+        stored.suspended_reason.as_deref(),
+        Some("poll_grant_required")
+    );
+    assert_eq!(stored.authority_state, authority_state);
+    assert_eq!(stored.authority_expires_at_ms, expires_at);
+    let refusal = engine
+        .store()
+        .resume(PRINCIPAL, id)
+        .expect("check resume in store")
+        .expect_err("a probe cannot resume without complete registrant authority");
+    assert_eq!(refusal, SubscriptionResumeRefusal::PollGrantRequired);
+    assert_eq!(refusal.code(), "poll_grant_required");
+    assert_eq!(subscription(engine, id).status, "suspended");
+}
+
+#[test]
+fn probe_registrant_revocation_suspends_until_grant_is_restored_and_resumed() {
+    let (_path, poller, engine, _) = fixture("probe-registrant-revoked");
+    let id = register_delegated_probe(&engine, &[FEED]);
+    engine
+        .transport()
+        .set_response(MockResponse::Success(json!(true)));
+    revoke_probe_registrant(&engine);
+    assert_probe_registrant_blocked(&poller, &engine, &id, "absent", None);
+
+    grant_probe_registrant(&engine, "grant-probe-registrant-restored", &[FEED]);
+    assert_eq!(subscription(&engine, &id).status, "suspended");
+    let resumed = engine
+        .store()
+        .resume(PRINCIPAL, &id)
+        .expect("resume in store")
+        .expect("new grant authorizes resume");
+    assert_eq!(resumed.status, "active");
+    assert_eq!(resumed.suspended_reason, None);
+    assert_eq!(resumed.authority_state, "live");
+    assert!(matches!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::Completed { .. }
+    ));
+    assert_eq!(engine.transport().requests().len(), 1);
+}
+
+#[test]
+fn probe_registrant_narrowed_grant_must_still_cover_an_unused_declared_action() {
+    let (_path, poller, engine, _) = fixture("probe-registrant-narrowed");
+    let id = register_delegated_probe(&engine, &[FEED, TIMESTAMPED]);
+    engine
+        .transport()
+        .set_response(MockResponse::Success(json!(true)));
+    revoke_probe_registrant(&engine);
+    grant_probe_registrant(&engine, "grant-probe-registrant-narrowed", &[FEED]);
+    assert_probe_registrant_blocked(&poller, &engine, &id, "absent", None);
+}
+
+#[test]
+fn probe_registrant_expired_grant_suspends_before_vendor_dispatch() {
+    let (path, poller, engine, _) = fixture("probe-registrant-expired");
+    let id = register_delegated_probe(&engine, &[FEED]);
+    engine
+        .transport()
+        .set_response(MockResponse::Success(json!(true)));
+    let conn = rusqlite::Connection::open(path.path()).expect("open expiry fixture");
+    assert_eq!(
+        conn.execute(
+            "UPDATE grants SET expires_at=1 WHERE principal=?1 AND grant_id=?2",
+            (PRINCIPAL, PROBE_REGISTRANT_GRANT),
+        )
+        .expect("lapse registrant's grant without waiting"),
+        1
+    );
+    assert_probe_registrant_blocked(&poller, &engine, &id, "expired", Some(1));
+}
+
+#[test]
+fn probe_registrant_owner_keeps_existing_dispatch_authority() {
+    let (_path, poller, engine, _) = fixture("probe-owner-registrant");
+    let id = register_read_probe(&engine, "owner read");
+    engine
+        .transport()
+        .set_response(MockResponse::Success(json!(true)));
+    assert!(matches!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::Completed { .. }
+    ));
+    assert_eq!(engine.transport().requests().len(), 1);
+    assert_eq!(subscription(&engine, &id).status, "active");
+
+    assert!(engine
+        .store()
+        .revoke_grant(PRINCIPAL, &format!("grant-poll-{FEED}"))
+        .expect("revoke owner's grant"));
+    assert_eq!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::Suspended {
+            reason: "grant_action_selector".into()
+        }
+    );
+    assert_eq!(engine.transport().requests().len(), 1);
+    assert_eq!(
+        engine.store().resume(PRINCIPAL, &id).expect("check resume"),
+        Err(SubscriptionResumeRefusal::SuspensionNotResumable(Some(
+            "grant_action_selector".into()
+        )))
+    );
+}
+
+#[test]
+fn probe_execution_suspension_stores_only_the_reason_code() {
+    let (_path, poller, engine, _) = fixture("probe-execution-suspension");
+    let id = register_read_probe_with_script(
+        &engine,
+        "throwing probe",
+        "() => { throw Error('private probe diagnostic') }",
+    );
+    assert_eq!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::Suspended {
+            reason: "probe_execution".into()
+        }
+    );
+    let stored = subscription(&engine, &id);
+    assert_eq!(stored.status, "suspended");
+    assert_eq!(stored.suspended_reason.as_deref(), Some("probe_execution"));
+}
+
+#[test]
+#[ignore = "child-process diagnostic fixture"]
+fn probe_execution_diagnostic_fixture() {
+    let (_path, poller, engine, _) = fixture("probe-execution-diagnostic");
+    let id = register_read_probe_with_script(
+        &engine,
+        "throwing probe",
+        r"() => { throw Error('diagnostic\nnext\u202e ' + 'x'.repeat(600) + ' omitted') }",
+    );
+    assert!(matches!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::Suspended { .. }
+    ));
+}
+
+#[test]
+fn probe_execution_logs_a_bounded_single_line() {
+    let stderr = actor_diagnostic_output("probe_execution_diagnostic_fixture");
+    let log: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.split_once(" execution failed: "))
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(log, [format!("diagnostic next  {}…", "x".repeat(494))]);
+    assert!(
+        !stderr.contains("omitted"),
+        "guest text must not bypass the log limit"
+    );
 }
 
 /// A probe's definitive vendor failure reaches the same durable streak used by
