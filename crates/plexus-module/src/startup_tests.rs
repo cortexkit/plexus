@@ -46,9 +46,11 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         Some("Service Connections")
     );
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
-    let added = ",\"grant-revoke/v1\"";
-    assert_eq!(comparable.matches(added).count(), 1);
     let mut before_tools = comparable.clone();
+    for added in [",\"grant-revoke/v1\"", ",\"tool-views/v1\""] {
+        assert_eq!(comparable.matches(added).count(), 1);
+        before_tools = before_tools.replacen(added, "", 1);
+    }
     for operation in [
         crate::plugin_access::REVOKE,
         plexus_core::permissions::REVOKE_METHOD,
@@ -105,13 +107,13 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         before_tools = before_tools.replacen(&addition, "", 1);
     }
     assert_eq!(
-        plexus_core::jcs::sha256_hex(before_tools.replacen(added, "", 1).as_bytes()),
+        plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
         "bb4177d5bf91c325d86de479c5d601146498f89adc910c134b7100bedc86a283",
-        "only grant-revoke/v1, the connection tool and MCP operations, the revoke confirmation declarations, hosts_third_party_code and the callosum phone declarations may change HELLO outside build provenance"
+        "only grant-revoke/v1, tool-views/v1, the connection tool and MCP operations, the revoke confirmation declarations, hosts_third_party_code and the callosum phone declarations may change HELLO outside build provenance"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "9a2048b3be35df23ae89f8c7020f0190f003b1383230d7c0cb911c4097d69c6a",
+        "71bda5188a9a6c944fd55d291c1a24d93a4265a0503c6465c3affeb75c060e03",
         "registration HELLO bytes outside build provenance changed"
     );
 }

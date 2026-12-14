@@ -277,6 +277,65 @@ impl SubcPrefrontalRoutePeer {
         })
     }
 
+    /// Call a module's tool-provider surface without a scope. Unlike
+    /// [`Self::call_module`], the body uses the tool route's name/arguments
+    /// envelope rather than the management route's method/params envelope.
+    pub fn call_tool_module(
+        &self,
+        module_id: &str,
+        operation: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, ModuleCallError> {
+        let body = serde_json::to_vec(&serde_json::json!({
+            "name": operation,
+            "arguments": params,
+        }))
+        .map_err(|_| ModuleCallError::NoAnswer)?;
+        let consumer = Arc::clone(&self.consumer);
+        let identity = self.identity.clone();
+        let module_id = module_id.to_owned();
+        let mut options = self.call_options.clone().unwrap_or_default();
+        options.timeout = timeout;
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Err(ModuleCallError::NoAnswer);
+        };
+        let body = blocking_route_call(|| {
+            run_on(runtime, async move {
+                let answer = consumer
+                    .call(
+                        subc_protocol::RouteTarget::ToolProvider { module_id },
+                        identity,
+                        body,
+                        options,
+                    )
+                    .await;
+                Ok(answer.map_err(|error| {
+                    if let Some(body) = error.route_open_refusal() {
+                        return RouteCallFailure::OpenRefused(body.clone());
+                    }
+                    match error {
+                        subc_client_rs::CallError::NotSent(_) => RouteCallFailure::NotSent,
+                        subc_client_rs::CallError::Module(body) => RouteCallFailure::Module(body),
+                        _ => RouteCallFailure::OutcomeUnknown,
+                    }
+                }))
+            })
+            .map_err(|_| RouteCallFailure::OutcomeUnknown)?
+        })
+        .map_err(|failure| match failure {
+            RouteCallFailure::OpenRefused(body) | RouteCallFailure::Module(body) => {
+                ModuleCallError::Refused {
+                    code: body.code,
+                    message: body.message,
+                    detail: body.detail,
+                }
+            }
+            _ => ModuleCallError::NoAnswer,
+        })?;
+        serde_json::from_slice(&body).map_err(|_| ModuleCallError::NoAnswer)
+    }
+
     /// The daemon's module catalog for discovery, read within `timeout`.
     /// Absent entries are dropped and starting or restarting entries keep
     /// marks from their last running entry. Route authorization is independent.

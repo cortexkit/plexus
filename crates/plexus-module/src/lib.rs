@@ -42,6 +42,7 @@ mod routes;
 mod runtime_loop;
 mod settings;
 mod tool_dispatch;
+mod tool_display;
 
 use background::*;
 use catalog_loader::*;
