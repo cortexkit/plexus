@@ -1466,17 +1466,16 @@ mod tests {
     }
 
     fn relay_issue_change_pair(
-        previous: &str,
-        current: &str,
+        closed_at: &str,
         actions: [&str; 2],
     ) -> event_outbox::CanonicalEvent {
         let store = paired_item_relay_store();
         let mut event: Event = serde_json::from_value(json!({
-            "seq":1,"delivery_id":"prior","event":"issues","action":"status_changed",
-            "installation_id":42,"received_at":"2026-12-03T15:50:00.100Z",
-            "body":{"repository":{"id":101,"full_name":"org/repo"},"sender":{"login":"prior-actor"},
-                "issue":{"number":7,"created_at":"2026-12-03T15:50:00Z","updated_at":"2026-12-03T15:50:00Z",
-                    "state":previous,"title":"Example"}}
+            "seq":1,"delivery_id":"first","event":"issues","action":actions[0],
+            "installation_id":42,"received_at":"2026-12-03T15:50:01.100Z",
+            "body":{"repository":{"id":101,"full_name":"org/repo"},"sender":{"login":"first-actor"},
+                "issue":{"number":7,"created_at":"2026-12-03T15:49:50Z","updated_at":"2026-12-03T15:50:01Z",
+                    "closed_at":closed_at,"state":"closed","title":"Example"}}
         }))
         .unwrap();
         let commit = |event: &Event| {
@@ -1485,18 +1484,10 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(commit(&event), CommitOutcome::Stored);
-        let prior = store.drain_event_outbox_version(10, 2).unwrap().remove(0);
+        let before_duplicate = store.drain_event_outbox_version(10, 2).unwrap();
+        assert_eq!(before_duplicate.len(), 1);
 
-        event.body["issue"]["updated_at"] = json!("2026-12-03T15:50:01Z");
-        event.body["issue"]["state"] = json!(current);
         event.seq = 2;
-        event.delivery_id = "first".into();
-        event.action = Some(actions[0].into());
-        event.received_at = "2026-12-03T15:50:01.100Z".into();
-        event.body["sender"]["login"] = json!("first-actor");
-        assert_eq!(commit(&event), CommitOutcome::Stored);
-
-        event.seq = 3;
         event.delivery_id = "second".into();
         event.action = Some(actions[1].into());
         event.received_at = "2026-12-03T15:50:01.200Z".into();
@@ -1506,14 +1497,11 @@ mod tests {
             CommitOutcome::Dropped(DropReason::AlreadyDelivered)
         );
 
-        let mut pending = store.drain_event_outbox_version(10, 2).unwrap();
-        assert_eq!(pending.len(), 2);
-        let prior_index = pending
-            .iter()
-            .position(|row| row.event_key == prior.event_key)
-            .unwrap();
-        assert_eq!(pending.swap_remove(prior_index), prior);
-        pending.pop().unwrap()
+        assert_eq!(
+            store.drain_event_outbox_version(10, 2).unwrap(),
+            before_duplicate
+        );
+        before_duplicate.into_iter().next().unwrap()
     }
 
     fn assert_relay_change(row: &event_outbox::CanonicalEvent, change: &str, action: &str) {
@@ -1525,7 +1513,7 @@ mod tests {
 
     #[test]
     fn relay_issue_change_status_then_closed() {
-        let row = relay_issue_change_pair("open", "closed", ["status_changed", "closed"]);
+        let row = relay_issue_change_pair("2026-12-03T15:50:01Z", ["status_changed", "closed"]);
         assert_relay_change(&row, "closed", "closed");
         assert_eq!(
             row.envelope_v2.as_deref().unwrap(),
@@ -1541,19 +1529,16 @@ mod tests {
 
     #[test]
     fn relay_issue_change_closed_then_status() {
-        let row = relay_issue_change_pair("open", "closed", ["closed", "status_changed"]);
+        let row = relay_issue_change_pair(
+            "2026-12-03T16:50:01.099+01:00",
+            ["closed", "status_changed"],
+        );
         assert_relay_change(&row, "closed", "closed");
     }
 
     #[test]
-    fn relay_issue_change_status_then_reopened() {
-        let row = relay_issue_change_pair("closed", "open", ["status_changed", "reopened"]);
-        assert_relay_change(&row, "reopened", "reopened");
-    }
-
-    #[test]
-    fn relay_issue_change_status_without_a_state_change_is_updated() {
-        let row = relay_issue_change_pair("closed", "closed", ["status_changed", "labeled"]);
+    fn relay_issue_change_after_an_earlier_close_is_updated() {
+        let row = relay_issue_change_pair("2026-12-03T15:50:00Z", ["status_changed", "labeled"]);
         assert_relay_change(&row, "updated", "status_changed");
     }
 

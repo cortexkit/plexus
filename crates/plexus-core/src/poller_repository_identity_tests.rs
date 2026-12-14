@@ -396,37 +396,29 @@ fn keyed_poll_markers_keep_change_out_of_bodies_and_pr_branch_out_of_headers() {
 }
 
 #[test]
-fn keyed_poll_derives_issue_and_pr_state_transitions() {
+fn keyed_poll_distinguishes_issue_and_pr_closes_from_later_updates() {
     let f = Fixture::new(true);
-    for (action, kind, before, after, transition) in [
-        (
-            "list_issues",
-            crate::event_key::GITHUB_ISSUE_CHANGED,
-            "closed",
-            "open",
-            "reopened",
-        ),
-        (
-            "list_pull_requests",
-            crate::event_key::GITHUB_PR_CHANGED,
-            "open",
-            "closed",
-            "closed",
-        ),
+    for (action, kind) in [
+        ("list_issues", crate::event_key::GITHUB_ISSUE_CHANGED),
+        ("list_pull_requests", crate::event_key::GITHUB_PR_CHANGED),
     ] {
         let watch = f.watch(action);
         let mut item = issue(7, "2026-10-07T00:00:00Z");
         let is_issue = action == "list_issues";
-        let first_change = is_issue.then_some("updated");
-        for (updated, state, change, body_action) in [
-            ("2026-10-07T00:01:00Z", before, first_change, "updated"),
-            ("2026-10-07T00:02:00Z", after, Some(transition), transition),
+        item["state"] = json!("closed");
+        item["closed_at"] = json!("2026-10-07T00:01:00Z");
+        if !is_issue {
+            item["merged"] = json!(true);
+        }
+        for (updated, change, body_action) in [
+            ("2026-10-07T00:01:00Z", Some("closed"), "closed"),
+            (
+                "2026-10-07T00:02:00Z",
+                is_issue.then_some("updated"),
+                "updated",
+            ),
         ] {
-            item["state"] = json!(state);
             item["updated_at"] = json!(updated);
-            if !is_issue {
-                item["merged"] = json!(state == "closed");
-            }
             f.mock.set_response_for_method(
                 action,
                 "",
@@ -449,9 +441,9 @@ fn keyed_poll_derives_issue_and_pr_state_transitions() {
             assert_eq!(row.change.as_deref(), change);
             let body: Value = serde_json::from_str(row.envelope_v2.as_deref().unwrap()).unwrap();
             assert_eq!(body["action"], body_action);
-            assert_eq!(body["state"], state);
+            assert_eq!(body["state"], "closed");
             if !is_issue {
-                assert_eq!(body["merged"], state == "closed");
+                assert_eq!(body["merged"], true);
             }
         }
     }
