@@ -310,7 +310,10 @@ async fn preserving_update_has_typed_action_removals_and_checked_no_difference_h
     assert_eq!(rows.len(), 1, "{update}");
     assert_eq!(rows[0]["change"], "removed");
     assert_eq!(rows[0]["label"], "update_issue_status");
-    assert_eq!(rows[0]["before"]["risk"], "write");
+    assert_eq!(
+        rows[0]["before"],
+        json!({"risk":"write","ask_first":false,"targets":[]})
+    );
     assert!(rows[0].get("after").is_none());
     assert_sample("update-keeps-access.json", &reply);
 
@@ -400,11 +403,23 @@ async fn update_rows_cover_tool_mode_sign_in_and_every_action_change_kind() {
         let row = rows.iter().find(|row| row["label"] == label).unwrap();
         assert_eq!(row["change"], change, "{row}");
         match change {
-            "added" => assert_eq!(row["after"]["name"], label),
-            "removed" => assert_eq!(row["before"]["name"], label),
+            "added" => assert_eq!(
+                row["after"],
+                json!({"risk":"write","ask_first":false,"targets":[]})
+            ),
+            "removed" => assert_eq!(
+                row["before"],
+                json!({"risk":"read","ask_first":false,"targets":[]})
+            ),
             _ => {
-                assert_eq!(row["before"]["risk"], "read");
-                assert_eq!(row["after"]["risk"], "write");
+                assert_eq!(
+                    row["before"],
+                    json!({"risk":"read","ask_first":false,"targets":[]})
+                );
+                assert_eq!(
+                    row["after"],
+                    json!({"risk":"write","ask_first":false,"targets":[]})
+                );
             }
         }
     }

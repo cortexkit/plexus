@@ -18,6 +18,11 @@ and guide bytes; no connector code is run.
   requires `rows: []`.
 - `update-url.json`: an update to the exact server address. It has
   `keeps_access: false` and a `changed` row labelled `url` with both addresses.
+
+Action `before` and `after` values contain only `risk`, `ask_first`, target kinds,
+and, when the manifest has `words.to`, the short title derived from that phrase.
+Changes limited to input schemas, HTTP shapes, or error-signal rules do not
+create action rows.
 - `connectorless.json`: a plugin containing only bundled skills or flows. Its
   checked fact has `connector: null` and empty needs, warnings, and choices.
   The test also checks that replacing an installed connector with this package

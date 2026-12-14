@@ -1,7 +1,8 @@
 use super::{Package, ReviewedConnector};
 use plexus_core::{
     jcs,
-    manifest::AppManifest,
+    manifest::{ActionBaseline, AppManifest},
+    permissions::action_short_title,
     storage::catalog_plugins::{preserves_plugin_authority, Install},
 };
 use serde_json::{json, Value};
@@ -160,16 +161,39 @@ fn tool_listing(manifest: &AppManifest) -> &'static str {
     }
 }
 
+fn action_projection(action: &ActionBaseline) -> Value {
+    let targets = action
+        .targets
+        .as_ref()
+        .into_iter()
+        .flatten()
+        .map(|target| json!(target.kind))
+        .collect::<Vec<_>>();
+    let mut projection = json!({
+        "risk":action.risk,
+        "ask_first":action.ask_first,
+        "targets":targets,
+    });
+    if let Some(words) = &action.words {
+        projection["title"] = json!(action_short_title(
+            &action.name,
+            "",
+            Some(words.to.as_str()),
+        ));
+    }
+    projection
+}
+
 fn action_rows(old: Option<&AppManifest>, next: Option<&AppManifest>, rows: &mut Vec<Value>) {
     let before = old
         .into_iter()
         .flat_map(|manifest| manifest.actions_baseline.iter())
-        .map(|action| (action.name.as_str(), action))
+        .map(|action| (action.name.as_str(), action_projection(action)))
         .collect::<BTreeMap<_, _>>();
     let after = next
         .into_iter()
         .flat_map(|manifest| manifest.actions_baseline.iter())
-        .map(|action| (action.name.as_str(), action))
+        .map(|action| (action.name.as_str(), action_projection(action)))
         .collect::<BTreeMap<_, _>>();
     let names = before
         .keys()
@@ -178,10 +202,10 @@ fn action_rows(old: Option<&AppManifest>, next: Option<&AppManifest>, rows: &mut
         .collect::<BTreeSet<_>>();
     for name in names {
         match (before.get(name), after.get(name)) {
-            (Some(old), None) => rows.push(row("removed", name, Some(json!(old)), None)),
-            (None, Some(next)) => rows.push(row("added", name, None, Some(json!(next)))),
+            (Some(old), None) => rows.push(row("removed", name, Some(old.clone()), None)),
+            (None, Some(next)) => rows.push(row("added", name, None, Some(next.clone()))),
             (Some(old), Some(next)) if old != next => {
-                rows.push(row("changed", name, Some(json!(old)), Some(json!(next))))
+                rows.push(row("changed", name, Some(old.clone()), Some(next.clone())))
             }
             _ => {}
         }
@@ -245,5 +269,54 @@ mod tests {
         assert_eq!(connector["after"]["name"], "Linear");
         assert_eq!(connector["after"]["tools"], "reviewed");
         assert!(connector.get("before").is_none());
+    }
+
+    fn gmail() -> AppManifest {
+        super::super::parse_catalog_manifest(include_str!("../../../../catalog/gmail.jsonc"))
+            .unwrap()
+            .manifest
+    }
+
+    #[test]
+    fn action_rows_expose_only_risk_ask_first_target_kinds_and_short_title() {
+        let next = gmail();
+        let mut rows = Vec::new();
+        action_rows(None, Some(&next), &mut rows);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["label"], "gmail.send");
+        assert_eq!(
+            rows[0]["after"],
+            json!({
+                "risk":"write",
+                "ask_first":false,
+                "targets":["email","email","email"],
+                "title":"Send mail",
+            })
+        );
+    }
+
+    #[test]
+    fn action_rows_ignore_schema_http_and_error_signal_only_changes() {
+        use plexus_core::manifest::{ErrorMatch, ErrorSignal, ErrorSignalRule};
+
+        let old = gmail();
+        let mut next = old.clone();
+        let action = &mut next.actions_baseline[0];
+        let http = action.http.as_mut().unwrap();
+        http.path = "/internal/v2/send".into();
+        http.args_schema = json!({"internal":{"schema":"x".repeat(4096)}});
+        action.error_signals = Some(vec![ErrorSignalRule {
+            status: 429,
+            signal: ErrorSignal::QuotaExhausted,
+            matches: ErrorMatch::Json {
+                pointer: "/error".into(),
+                value: json!("quota"),
+            },
+        }]);
+
+        let mut rows = Vec::new();
+        action_rows(Some(&old), Some(&next), &mut rows);
+        assert_eq!(rows, Vec::<Value>::new());
+        assert!(!preserves_plugin_authority(&old, &next, None, None));
     }
 }
