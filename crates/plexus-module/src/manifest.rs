@@ -559,10 +559,13 @@ pub fn build_with_launch_nonce_source(
         &plexus_core::web_search::routing::table_routes(),
     ))
     // What Callosum's phone may call, in Callosum's own declaration shape:
-    // version 1 with the plugin list and grant operations. Revoke is absent
-    // on purpose: the phone revokes through Cingulate's permissions.revoke,
-    // so every revoke follows the shared permission model instead of a
-    // second per-plugin path.
+    // version 1 with the plugin list and grant operations plus the
+    // Connections overview and the operator-app reads and writes the phone
+    // admits. Revoke is absent on purpose: the phone revokes through
+    // Cingulate's permissions.revoke, so every revoke follows the shared
+    // permission model instead of a second per-plugin path. Watch and the
+    // tools operations stay out too: Service Connections does not admit
+    // them from a phone route.
     .provider_declarations(Some(
         subc_protocol::provider_declarations::ProviderDeclarations::from([(
             "callosum".to_owned(),
@@ -571,6 +574,11 @@ pub fn build_with_launch_nonce_source(
                 "phone_operations": [
                     {"surface": "management", "name": crate::plugin_access::LIST, "audience": ["phone"]},
                     {"surface": "management", "name": crate::plugin_access::GRANT, "audience": ["phone"]},
+                    {"surface": "management", "name": crate::connections_app::OVERVIEW, "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::ListPolicies.name(), "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::ListAudit.name(), "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::AddRule.name(), "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::SetPolicy.name(), "audience": ["phone"]},
                 ],
             })
             .as_object()
