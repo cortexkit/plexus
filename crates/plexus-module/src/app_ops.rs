@@ -5,7 +5,8 @@ use plexus_core::governance::catalog_policy_effect;
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
 use plexus_core::permissions::{
-    self as core_permissions, action_short_title, action_verb_phrase, RuleDateZone, RuleRow,
+    self as core_permissions, action_short_title, action_verb_phrase, rule_short_title,
+    rule_verb_phrase, RuleDateZone, RuleRow,
 };
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
@@ -788,7 +789,7 @@ fn add_rule_phrase(
     title: &str,
 ) -> String {
     match &rule.target {
-        RuleTarget::Action => action_verb_phrase(connection, &rule.action, title, None),
+        RuleTarget::Action => rule_verb_phrase(connection, &rule.action, title, None),
         RuleTarget::Target { kind, scope, value } => {
             let destination = kind.format_rule_value(*scope, value);
             match action_words_to(manifest, &rule.action) {
@@ -988,7 +989,7 @@ fn policy_rule_row(
         .iter()
         .find(|row| row.name == detail.action)
         .and_then(|row| row.words.as_ref());
-    let title = action_short_title(
+    let title = rule_short_title(
         &detail.action,
         action_label,
         words.map(|words| words.to.as_str()),

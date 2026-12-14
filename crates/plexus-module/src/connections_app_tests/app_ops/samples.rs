@@ -540,3 +540,95 @@ fn check_rule_id_join_sample(sample: Value) {
         .lines()
         .any(|line| line == checksum));
 }
+#[tokio::test]
+async fn wildcard_action_rule_samples() {
+    use plexus_core::permissions::LIST_METHOD as PERMISSIONS_LIST;
+
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    attach_work_account(rig.state.store());
+
+    // A whole-action `*` allow rule covers every action of its connection,
+    // so its confirmation and titles read as all actions. The `*` policy
+    // keeps its own wording.
+    let params = json!({"connection_id": SHARED, "action": "*",
+        "holder": {"kind": "any_local"}, "effect": "allow"});
+    let (id, check, prompt) = begin_check(&mut rig, ADD, params.clone()).await;
+    assert_eq!(
+        prompt["summary"],
+        "Let any Alfonso use Test Mail (work) for all actions without asking"
+    );
+    let reply = answer_check(&mut rig, id, &check, None).await;
+    let mut added = sample_frame(&reply);
+    assert_eq!(added["body"]["outcome"], "added");
+    let real = added["body"]["rule_id"]
+        .as_str()
+        .expect("rule id")
+        .to_owned();
+    assert!(real.starts_with("plxr_"));
+    added["body"]["rule_id"] = json!("plxr_fixture_wildcard");
+    let mut samples = serde_json::Map::new();
+    samples.insert(
+        "rules_add_wildcard".into(),
+        json!({"request": {"method": ADD, "params": params}, "check": prompt, "reply": added}),
+    );
+
+    let list_frame = rig.call(LIST, json!({"connection_id": SHARED})).await;
+    let mut list = sample_frame(&list_frame);
+    let rules = list["body"]["rules"].as_array_mut().expect("rules array");
+    assert_eq!(rules.len(), 1);
+    let rule = &mut rules[0];
+    assert_eq!(rule["action"], "*");
+    assert_eq!(rule["title"], "All actions");
+    assert_eq!(rule["id"].as_str().unwrap(), real.as_str());
+    rule["id"] = json!("plxr_fixture_wildcard");
+    samples.insert(
+        "policies_list".into(),
+        json!({"request": {"method": LIST, "params": {"connection_id": SHARED}}, "reply": list}),
+    );
+
+    let perms_frame = rig.call(PERMISSIONS_LIST, json!({})).await;
+    let mut perms = sample_frame(&perms_frame);
+    let grants = perms["body"]["result"]["grants"]
+        .as_array_mut()
+        .expect("grants array");
+    assert_eq!(grants.len(), 1);
+    let row = &mut grants[0];
+    assert_eq!(row["id"].as_str().unwrap(), real.as_str());
+    assert_eq!(row["subject_label"], "Test Mail (work): All actions");
+    assert!(row["granted_at_ms"].is_number());
+    row["id"] = json!("plxr_fixture_wildcard");
+    row["granted_at_ms"] = json!(NOW_MS);
+    samples.insert(
+        "permissions_list".into(),
+        json!({"request": {"method": PERMISSIONS_LIST, "params": {}}, "reply": perms}),
+    );
+
+    check_wildcard_action_rule_sample(Value::Object(samples));
+}
+
+fn check_wildcard_action_rule_sample(sample: Value) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/person-action-rules-v1");
+    let file = "wildcard-action-rule.json";
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&sample).unwrap());
+    let hash = plexus_core::jcs::sha256_hex(bytes.as_bytes());
+    let checksum = format!("{hash}  {file}");
+    let sums_path = root.join("SHA256SUMS");
+    if std::env::var("PLEXUS_REGENERATE_WILDCARD_RULE_FIXTURE").as_deref() == Ok("1") {
+        fs::write(root.join(file), &bytes).unwrap();
+        let prior = fs::read_to_string(&sums_path).unwrap();
+        let mut sums = prior
+            .lines()
+            .filter(|line| !line.ends_with(&format!("  {file}")))
+            .chain(std::iter::once(checksum.as_str()))
+            .collect::<Vec<_>>();
+        sums.sort_by_key(|line| line.split_once("  ").unwrap().1);
+        fs::write(&sums_path, format!("{}\n", sums.join("\n"))).unwrap();
+    }
+    assert_eq!(fs::read_to_string(root.join(file)).unwrap(), bytes);
+    assert!(fs::read_to_string(sums_path)
+        .unwrap()
+        .lines()
+        .any(|line| line == checksum));
+}

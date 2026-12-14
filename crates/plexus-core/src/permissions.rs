@@ -739,6 +739,8 @@ pub fn action_short_title(action: &str, title: &str, words_to: Option<&str>) -> 
 
 /// A verb phrase from the manifest's wording without its destination, or a
 /// connection and title when the manifest supplies no wording for the action.
+/// A `*` policy only applies where no action-specific setting exists, hence
+/// the longer wildcard wording below.
 pub fn action_verb_phrase(
     connection: &str,
     action: &str,
@@ -754,6 +756,36 @@ pub fn action_verb_phrase(
             "use {connection} for {}",
             action_short_title(action, title, None)
         )
+    }
+}
+
+/// A `*` rule covers every action of its connection, including actions that
+/// have their own setting, so for rules the wildcard reads as all actions.
+const RULE_ALL_ACTIONS: &str = "all actions";
+
+/// The short per-action title for a standing rule row. A `*` policy keeps
+/// [`action_short_title`]; a `*` rule covers every action, so it is "All
+/// actions".
+pub fn rule_short_title(action: &str, title: &str, words_to: Option<&str>) -> String {
+    if action == "*" {
+        uppercase_first(RULE_ALL_ACTIONS)
+    } else {
+        action_short_title(action, title, words_to)
+    }
+}
+
+/// The verb phrase for a standing rule's confirmation text. A `*` policy
+/// keeps [`action_verb_phrase`]; a `*` rule covers every action.
+pub fn rule_verb_phrase(
+    connection: &str,
+    action: &str,
+    title: &str,
+    words_to: Option<&str>,
+) -> String {
+    if action == "*" {
+        format!("use {connection} for {RULE_ALL_ACTIONS}")
+    } else {
+        action_verb_phrase(connection, action, title, words_to)
     }
 }
 
@@ -849,7 +881,7 @@ fn display_rules(
             (
                 "any action".into(),
                 None,
-                action_short_title(&rule.rule.action, "", None),
+                rule_short_title(&rule.rule.action, "", None),
             )
         } else {
             let name = &rule.rule.action;
@@ -1482,6 +1514,23 @@ mod tests {
         assert_eq!(
             action_short_title("*", "*", None),
             "Actions without their own setting"
+        );
+    }
+
+    #[test]
+    fn rule_texts_read_a_wildcard_as_all_actions() {
+        assert_eq!(rule_short_title("*", "*", None), "All actions");
+        assert_eq!(
+            rule_verb_phrase("Browser", "*", "*", None),
+            "use Browser for all actions"
+        );
+        assert_eq!(
+            rule_short_title("send", "send", Some("send mail to")),
+            "Send mail"
+        );
+        assert_eq!(
+            rule_verb_phrase("Browser", "go_to", "Open URL", Some("navigate to")),
+            "navigate"
         );
     }
 

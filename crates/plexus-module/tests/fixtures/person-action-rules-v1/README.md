@@ -50,12 +50,13 @@ the action or `*`, falling back to the catalog default. The `*` row itself has
 no `default` or `in_force` effect. Each row includes the catalog `action_label`
 (falling back to the action name), the short per-action `title` (`Send mail`
 from `words`, `Inspect` from the catalog title or name, or
-`Actions without their own setting` for `*`), optional `words`
+`Actions without their own setting` for the `*` policy row), optional `words`
 (`to` and `does`), and the sorted, distinct `targets` kinds declared for the action.
 
 `rules` contains the connection's live rules, sorted by action, target (kind,
 scope, value), then ID. Each rule has an `id`, `action`, `action_label`,
-`title` (the same short per-action title as the policy row), `effect`
+`title` (the same short per-action title as the policy row, except a `*`
+rule reads `All actions`), `effect`
 (`allow` or `deny`), Permissions `scope_label`, and optional
 `words` and `card_ref`. A target rule also carries its `target` (`kind`, `scope`,
 `value`). The holder is `agent` with `agent_id`, `any_local`, `module`, or
@@ -87,8 +88,9 @@ The flat `permissions/v1` wire row serializes the subject label (`subject.label`
 as `subject_label` and the scope label (`scope.label`) as `scope_label`.
 The subject combines the connection display name with a capitalized verb phrase
 from the manifest (`Test Mail (work): Send mail`) or, if the manifest has no
-phrase for the action, its title (`Test Mail (work): Draft`). For `*`, it uses
-`Actions without their own setting` in place of the title. The scope still gives
+phrase for the action, its title (`Test Mail (work): Draft`). For a `*` rule,
+it uses `All actions` in place of the title; the `*` policy row keeps
+`Actions without their own setting`. The scope still gives
 the holder and target details.
 `scope` is the `target_rule` or `action_rule` token, not a nested object. There
 is no `origin` field; a rule made by a card includes `card_ref` and wording that
@@ -127,6 +129,21 @@ Regenerate on Linux with:
 
 ```sh
 PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::rule_id_join_samples
+```
+
+`wildcard-action-rule.json` records one whole-action `*` allow rule through the
+real handlers: the `rules.add` check carries the confirmation text
+(`Let any Alfonso use Test Mail (work) for all actions without asking`), the
+`policies.list` rule row reads `All actions` for its `title`, and the
+Permissions row reads `Test Mail (work): All actions` for its `subject_label`.
+The generated rule id is replaced with `plxr_fixture_wildcard` everywhere it
+appears, and `granted_at_ms` is set to `NOW_MS` (1767484800000). All other
+fields come from the handlers unchanged.
+
+Regenerate on Linux with:
+
+```sh
+PLEXUS_REGENERATE_WILDCARD_RULE_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::wildcard_action_rule_samples
 ```
 
 ## Changes to earlier samples
