@@ -16,6 +16,8 @@ mod fixture_launcher;
 mod operator_confirmation_peer;
 #[path = "support/search_budget.rs"]
 mod search_budget;
+#[path = "support/session_search.rs"]
+mod session_search;
 
 use bounded::recv_within;
 use std::fs;

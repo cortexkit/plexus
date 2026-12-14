@@ -1,0 +1,1 @@
+{"content":[{"text":"web_search was refused (web_search_not_granted): plexus grants no web search backend to the calling module. An operator must grant it; retrying fails the same way until then.","type":"text"}],"error":{"code":"web_search_not_granted","message":"no web search backend is granted to this caller"},"errorCode":"web_search_not_granted","isError":true}
