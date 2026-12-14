@@ -10,6 +10,10 @@ use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
 use tokio::sync::oneshot;
 
 const RESPONSE_DEADLINE: Duration = Duration::from_secs(5);
+// The ready update follows store start-up: creating and migrating a fresh
+// on-disk store with full durability syncs. A loaded Windows CI runner took
+// longer than RESPONSE_DEADLINE for that, so this bound only catches a hang.
+const READY_UPDATE_DEADLINE: Duration = Duration::from_secs(60);
 
 #[tokio::test]
 async fn registration_channel_hello_omits_nonce_and_stays_warming() {
@@ -287,7 +291,7 @@ async fn hello_ack(input: &mut tokio::io::DuplexStream, storage: Option<Value>) 
 }
 
 async fn ready_update(responses: &mut mpsc::Receiver<Frame>, hello: &ModuleHelloBody) -> Frame {
-    let update = recv_within(responses.recv(), RESPONSE_DEADLINE, "ready update").await;
+    let update = recv_within(responses.recv(), READY_UPDATE_DEADLINE, "ready update").await;
     assert_eq!(update.header.ty, FrameType::Request);
     assert_eq!(update.header.ver, PROTOCOL_VERSION);
     assert_eq!(update.header.channel, 0);
