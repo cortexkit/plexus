@@ -1,30 +1,5 @@
 use super::*;
-use std::sync::Arc;
-
-fn capture_logs(run: impl FnOnce()) -> String {
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Log {
-        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, run);
-    let output = log.0.lock().unwrap().clone();
-    String::from_utf8(output).unwrap()
-}
+use crate::test_log_capture::capture_logs;
 
 fn save_awaiting(f: &Fixture, mut record: BindingRecord) {
     record.state = "awaiting_active".into();

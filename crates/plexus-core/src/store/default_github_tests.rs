@@ -302,18 +302,6 @@ fn github_defaults_revoked_in_permissions_stay_revoked_after_restart_and_restore
 
 #[test]
 fn github_startup_never_widens_a_handle_ceiling_and_warns_once() {
-    #[derive(Clone, Default)]
-    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Log {
-        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     let store =
         PlexusStore::open(&plexus_store_descriptor(crate::test_scratch::store_path())).unwrap();
     existing_bot(&store, "read", &["github.issue.get", "add_reaction"]);
@@ -324,14 +312,7 @@ fn github_startup_never_widens_a_handle_ceiling_and_warns_once() {
     )).unwrap()
     };
     let before = ceiling();
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    let output = crate::test_log_capture::capture_logs(|| {
         store.ensure_default_grants().unwrap();
         store.ensure_default_grants().unwrap();
     });
@@ -340,8 +321,6 @@ fn github_startup_never_widens_a_handle_ceiling_and_warns_once() {
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].action_selectors, ["github.issue.get"]);
     assert_eq!(grants[0].risk_ceiling, "read");
-    let output = log.0.lock().unwrap();
-    let output = std::str::from_utf8(&output).unwrap();
     let warnings: Vec<_> = output
         .lines()
         .filter(|line| line.contains("GitHub default for"))
