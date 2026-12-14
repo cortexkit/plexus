@@ -2734,7 +2734,7 @@ fn server_tools_migration_78_preserves_seeded_catalog_and_cascades_choices() {
             risk,severity,status,first_seen_at_ms,last_seen_at_ms,generation)
             VALUES ('direct','c','a','{}','seeded-hash','read','S1','active',1,2,7);"
     )).unwrap();
-    let outcome = inner.migrate("plexus", MIGRATIONS).unwrap();
+    let outcome = inner.migrate("plexus", &MIGRATIONS[..=boundary]).unwrap();
     assert_eq!((outcome.applied, outcome.recorded), (1, 78));
     inner.with_conn_fenced(|conn| {
         let row: (String, String, i64, Option<String>) = conn.query_row(
