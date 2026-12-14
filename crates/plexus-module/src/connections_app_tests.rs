@@ -512,7 +512,7 @@ fn seed_two_mcp_server_listed(store: &PlexusStore) {
             "schema_version":1, "key":key, "name":name, "description":"Two-address overview fixture",
             "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
             "transport":{"kind":"mcp_remote", "url":url},
-            "auth":{"mode":"oauth","oauth":{"profile_id":"mcp"}},
+            "credential_bindings":[{"ref_role":"access_token","placement":"header","key":"Authorization","prefix":"Bearer ","required":true}], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
             "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
             "tools":"from_server", "actions_baseline":[], "defaults":{"ask_first_risk":["write"]},
             "availability":"ga",
