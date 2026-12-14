@@ -2,8 +2,8 @@
 //! daemon scope with no agent, carried by the runners.
 //!
 //! The session scope is owned by `reserved:prefrontal`, kind `head`, no
-//! `agent_id`, no delegates, no `on_behalf_of_agent`, with `project_id`,
-//! `root_key` and `workdir` set. The runner (Model Runner `reserved:broca` or
+//! `agent_id`, no delegates, no `on_behalf_of_agent`, with `project_id`
+//! and `workdir` set and no `root_key`. The runner (Model Runner `reserved:broca` or
 //! Third-Party Harnesses `reserved:thalamus-harness`) carries the tool calls.
 //! Service Connections already authorizes search on the carrying module's
 //! built-in search grant; the scope is attribution only.
@@ -51,7 +51,7 @@ use subc_protocol::manifest::{
 const FIXTURES: &str = "tests/fixtures/session-search-v1";
 const EXA_CREDENTIAL: &str = "test:session-search";
 const SCOPE_REF: &str = "session-search";
-const PROJECT_ID: &str = "session-search-project";
+const PROJECT_ID: &str = "proj_example";
 /// The daemon refuses a scope whose workdir isn't absolute on the platform it
 /// runs on. The folder is never created; it only has to be an absolute path.
 fn workdir() -> String {
@@ -61,8 +61,6 @@ fn workdir() -> String {
         "/tmp/session-search-workdir".into()
     }
 }
-const ROOT_KEY: &str = "example/session-repo";
-
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(FIXTURES)
@@ -584,7 +582,6 @@ async fn live_daemon_session_search_scope_attribution() {
         json!({"op":"scope.sync","generation":1,"scopes":[
             {"ref":SCOPE_REF,"scope_epoch":1,"kind":"head",
              "project_id":PROJECT_ID,"workdir":workdir(),
-             "root_key":{"kind":"remote","key":ROOT_KEY},
              "carriers":carriers}
         ]}),
     )
@@ -861,11 +858,7 @@ async fn session_search_code_search_is_allowed() {
         subc_protocol::scope::ScopeKind::Head,
     )
     .with_project_id(Some(PROJECT_ID.into()))
-    .with_workdir(Some(workdir()))
-    .with_root_key(Some(subc_protocol::scope::RootKey::new(
-        subc_protocol::scope::RootKeyKind::Remote,
-        ROOT_KEY,
-    )));
+    .with_workdir(Some(workdir()));
     let frame = Frame::build_with_version(
         PROTOCOL_VERSION,
         FrameType::Request,
