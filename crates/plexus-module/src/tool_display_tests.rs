@@ -88,6 +88,28 @@ fn tool_display_record_shapes_fit_their_view_schemas() {
 }
 
 #[test]
+fn tool_display_query_label_normalizes_and_bounds_redacted_text() {
+    assert_eq!(query_label("  \t\r\n\u{200d}\u{1b}  "), None);
+    assert_eq!(
+        query_label("  café  \t\nlan\u{0000}g\u{200d}uage  ").as_deref(),
+        Some("café language")
+    );
+    assert_eq!(
+        query_label("docs for gh\u{200d}p_abcdefghijklmnop").as_deref(),
+        Some("docs for [redacted]")
+    );
+
+    let exact = "界".repeat(200);
+    assert_eq!(query_label(&exact).as_deref(), Some(exact.as_str()));
+
+    let prefix = "界".repeat(184);
+    assert_eq!(
+        query_label(&format!(" {prefix} ghp_abcdefghijklmnop trailing ")),
+        Some(format!("{prefix} [redacted] tra…"))
+    );
+}
+
+#[test]
 fn tool_display_write_uses_direct_and_relay_call_identity() {
     let produced = json!({"result":{"matches":[],"truncated":false}});
     let served = json!({"isError":false});
@@ -95,6 +117,7 @@ fn tool_display_write_uses_direct_and_relay_call_identity() {
         json!({
             "call_key":"direct-key",
             "schema_pin":CODE_SEARCH_PIN,
+            "arguments":{"query":42},
         })
         .as_object()
         .unwrap(),
@@ -108,6 +131,7 @@ fn tool_display_write_uses_direct_and_relay_call_identity() {
     assert_eq!(direct.runner, Principal::Direct);
     assert_eq!(direct.call_key, "direct-key");
     assert_eq!(direct.schema_pin, CODE_SEARCH_PIN);
+    assert!(!direct.body.contains_key("query"));
 
     let origin = subc_protocol::tool_call::CallOrigin::new(
         Principal::Reserved {
@@ -120,6 +144,7 @@ fn tool_display_write_uses_direct_and_relay_call_identity() {
         "call_key":"forwarder-key",
         "schema_pin":"tp1:ignored:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
         "origin":origin,
+        "arguments":{"query":"  utf8 check  "},
     });
     let object = relayed.as_object().unwrap();
     crate::routes::relay_origin_of(object).unwrap();
@@ -142,6 +167,7 @@ fn tool_display_write_uses_direct_and_relay_call_identity() {
     );
     assert_eq!(relayed.call_key, "origin-key");
     assert_eq!(relayed.schema_pin, CODE_SEARCH_PIN);
+    assert_eq!(relayed.body["query"], "utf8 check");
 
     for missing in [
         json!({"schema_pin":CODE_SEARCH_PIN}),
@@ -312,6 +338,7 @@ fn tool_display_sample_checksums_and_directory_are_pinned() {
             "code-search-results.json",
             "code-search-zero.json",
             "views.reply.json",
+            "web-search-refused-redacted.json",
             "web-search-refused.json",
             "web-search-results.json",
             "web-search-zero.json",

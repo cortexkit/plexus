@@ -11,7 +11,7 @@ use std::{
 };
 
 use cortexkit_role_tool_display::{
-    schema::{validate_code, validate_record},
+    schema::{validate_code, validate_plain_text, validate_record},
     validate_write, DisplayKind, DisplayLimits, DisplayWrite, FieldKind, RecordSchema,
     DISPLAY_TOO_LARGE, DISPLAY_WRITE, DISPLAY_WRITER_UNVERIFIED, DISPLAY_WRITE_CONFLICT,
     MAX_COMPLETION_BYTES, MAX_DETAIL_BYTES, MAX_RECORD_BYTES, TOOL_DISPLAY_CAPABILITY,
@@ -22,6 +22,7 @@ use cortexkit_role_tool_provider::{
 };
 use plexus_core::{
     github_identity::{catalog_entry_present, ModuleCallError},
+    secret_input::redact_secret_shaped_words,
     SubcPrefrontalRoutePeer,
 };
 use serde_json::{json, Map, Value};
@@ -200,14 +201,16 @@ fn search_views() -> &'static BTreeMap<String, ViewManifest> {
                 };
                 let mut fields = BTreeMap::from([
                     (count.to_owned(), FieldKind::Integer),
+                    ("query".to_owned(), FieldKind::Label),
                     ("refusal".to_owned(), FieldKind::Code),
                     ("retryable".to_owned(), FieldKind::Boolean),
                 ]);
                 if definition.name == WEB_SEARCH_TOOL {
                     fields.insert("provider".to_owned(), FieldKind::Code);
                 }
-                let schema = RecordSchema::new(format!("plexus.{}", definition.name), 1, fields);
+                let schema = RecordSchema::new(format!("plexus.{}", definition.name), 2, fields);
                 let view = ViewManifest::new(schema, Vec::new(), json!({}))
+                    .with_template_revision(1)
                     .with_tool(ViewTool::new(&definition.name, definition.schema, 2));
                 let pin = view
                     .tool
@@ -246,8 +249,7 @@ pub(crate) fn views_reply(arguments: &Map<String, Value>) -> Result<Value, Error
     serde_json::to_value(reply).map_err(|error| errors::invalid_request("views", error.to_string()))
 }
 
-/// Build a flat record from facts in the search reply. Query text and free-form
-/// filters are deliberately absent until tool-display has a bounded text kind.
+/// Build the reply-derived fields of the record.
 pub(crate) fn record_body(
     tool: &str,
     produced: &Value,
@@ -345,6 +347,29 @@ fn call_members(object: &Map<String, Value>) -> &Map<String, Value> {
         .unwrap_or(object)
 }
 
+fn query_label(query: &str) -> Option<String> {
+    const MAX_LABEL_SCALARS: usize = 200;
+
+    // Redact before shortening so the cut cannot leave a partial credential.
+    let (mut text, _) = redact_secret_shaped_words(query);
+    let original_len = text.len();
+    text.retain(|c| c.is_whitespace() || validate_plain_text(c.encode_utf8(&mut [0; 4]), 1));
+    if text.len() != original_len {
+        // Removing a character can expose a credential shape the first pass missed.
+        text = redact_secret_shaped_words(&text).0;
+    }
+    let mut chars = text
+        .split_whitespace()
+        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .skip(1);
+    let mut label: String = chars.by_ref().take(MAX_LABEL_SCALARS).collect();
+    if chars.next().is_some() {
+        label.pop();
+        label.push('…');
+    }
+    (!label.is_empty()).then_some(label)
+}
+
 fn write_for_call(
     object: &Map<String, Value>,
     attested_principal: &Principal,
@@ -387,7 +412,15 @@ fn write_for_call(
         log("no served search view matches the schema pin");
         return None;
     };
-    let body = record_body(tool, produced, served, duration);
+    let mut body = record_body(tool, produced, served, duration);
+    if let Some(label) = object
+        .get("arguments")
+        .and_then(|arguments| arguments.get("query"))
+        .and_then(Value::as_str)
+        .and_then(query_label)
+    {
+        body.insert("query".to_owned(), Value::from(label));
+    }
     if validate_record(&body, &view.record_schema).is_err() {
         log("record does not fit its view schema");
         return None;
@@ -704,7 +737,7 @@ pub(crate) mod test_support {
                 &search_views()[&write.schema_pin].record_schema,
             )
             .unwrap();
-            for field in ["query", "repo", "path", "language", "include_domains"] {
+            for field in ["repo", "path", "language", "include_domains"] {
                 assert!(!write.body.contains_key(field));
             }
         }

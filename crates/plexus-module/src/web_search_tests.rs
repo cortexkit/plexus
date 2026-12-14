@@ -3616,5 +3616,16 @@ async fn tool_display_web_search_samples_come_from_the_real_handler() {
     assert_eq!(refused["body"]["refusal"], "invalid_query");
     assert_eq!(refused["body"]["retryable"], false);
     assert!(refused["body"].get("provider").is_none());
+    assert!(refused["body"].get("query").is_none());
     check_sample("web-search-refused.json", &refused);
+
+    let redacted = capture_web_display_write(
+        &fixture,
+        "sample-web-refused-redacted",
+        json!({"query":"  docs for ghp_abcdefghijklmnop  ","recency":"hour"}),
+    )
+    .await;
+    assert_eq!(redacted["body"]["refusal"], "invalid_query");
+    assert_eq!(redacted["body"]["query"], "docs for [redacted]");
+    check_sample("web-search-refused-redacted.json", &redacted);
 }

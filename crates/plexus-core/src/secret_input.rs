@@ -188,7 +188,7 @@ fn key_words(key: &str) -> Vec<String> {
 /// Redact credential-shaped words before storing caller text. Also redact
 /// credentials with recognized prefixes inside larger words, without losing
 /// surrounding text such as the field names and delimiters in a pasted URL.
-pub(crate) fn redact_secret_shaped_words(text: &str) -> (String, bool) {
+pub fn redact_secret_shaped_words(text: &str) -> (String, bool) {
     let mut redacted = String::with_capacity(text.len());
     let mut any = false;
     let mut rest = text;

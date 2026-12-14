@@ -14,27 +14,32 @@ for both tools with views. Other callers' preset-less discovery still lists
 presets but no tools.
 
 `views.reply.json` is the bare `tool.views` reply. Each view has an empty
-`template`, no reads, a revision-1 record schema, and the pinned tool definition.
-The record fields use `cortexkit-role-tool-display` 0.1.17 exactly:
+`template`, a `template_revision` of 1, no reads, a revision-2 record schema,
+and the same pinned tool definition. The template revision lets a reader
+replace a cached view with the expanded record schema. The record fields use
+`cortexkit-role-tool-display` 0.1.18:
 
-- Both tools declare `refusal` (`code`) and `retryable` (`boolean`).
+- Both tools declare `query` (`label`), `refusal` (`code`), and `retryable`
+  (`boolean`).
 - Web search declares `results` (`integer`) and `provider` (`code`).
 - Code search declares `matches` (`integer`).
 - Reserved `durationMs` and `outcome` are validated by the contract, not
   redeclared as extension fields.
 
-Query and free-text filters are intentionally absent for now. Version 0.1.17 has
-no bounded general-text field kind; using an identifier or path kind would reject
-valid searches. They can follow when that contract gains a suitable text kind.
-No sample contains credentials, provider keys, internal URLs, or internal paths.
+Only the caller's query supplies the label. Credential-shaped words are
+redacted, whitespace is normalized, and queries longer than 200 Unicode scalars
+are shortened with a trailing `…` within that limit. An empty label is omitted.
+Free-text filters, result titles, and snippets are not recorded. No sample
+contains credentials, provider keys, internal URLs, or internal paths.
 
-The other six files are the complete `DisplayWrite` argument objects sent as
+The other seven files are the complete `DisplayWrite` argument objects sent as
 `display.write` on the selected module's unscoped tool-provider route. The test
 catalog selects `occipital` because it alone declares `tool-display/v1`. The
 runner is `direct` and the call keys are deterministic. Each tool has a results,
-zero-results, and refused (`invalid_query`, not retryable) case.
+zero-results, and refused (`invalid_query`, not retryable) case. An extra web
+search refusal shows `[redacted]` in the label for a credential-shaped word.
 
-Files are compact JSON with no trailing newline. `SHA256SUMS` covers the nine
+Files are compact JSON with no trailing newline. `SHA256SUMS` covers the ten
 JSON files in filename order. Handler timings vary, so verification checks that
 `durationMs` is a non-negative integer and substitutes the current capture's
 value into the expected sample before comparing every other byte-equivalent JSON
@@ -54,7 +59,8 @@ PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module tool_
 PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module code_search_tests::tool_display_code_search_samples_come_from_the_real_handler
 PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module web_search_tests::tool_display_web_search_samples_come_from_the_real_handler
 cd crates/plexus-module/tests/fixtures/plexus-tool-views-v1
-sha256sum catalog.reply.json catalog.request.json code-search-refused.json code-search-results.json code-search-zero.json views.reply.json web-search-refused.json web-search-results.json web-search-zero.json > SHA256SUMS
+export LC_ALL=C
+sha256sum *.json > SHA256SUMS
 ```
 
 Review the captures and checksums, then rerun the verification without the

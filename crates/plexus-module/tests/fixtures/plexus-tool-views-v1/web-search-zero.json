@@ -1,1 +1,1 @@
-{"body":{"durationMs":4,"outcome":"success","provider":"exa","results":0},"call_key":"sample-web-zero","kind":"record","runner":{"kind":"direct"},"schema_pin":"tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"}
+{"body":{"durationMs":23,"outcome":"success","provider":"exa","query":"no matching pages for this sample","results":0},"call_key":"sample-web-zero","kind":"record","runner":{"kind":"direct"},"schema_pin":"tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"}

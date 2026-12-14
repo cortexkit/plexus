@@ -37,7 +37,7 @@ cortexkit-log = { workspace = true }
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
 cortexkit-role-tool-provider = "=0.15.33"
 # DisplayWrite and the record validators share the provider crate's exact pin.
-cortexkit-role-tool-display = "=0.1.17"
+cortexkit-role-tool-display = "=0.1.18"
 plexus-core = { path = "../plexus-core" }
 # `--smoke-probe` runs a guest through the probe sandbox directly. Already linked
 # through plexus-core, so this adds no new code to the binary.

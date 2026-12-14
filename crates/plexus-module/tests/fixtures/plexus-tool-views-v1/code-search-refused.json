@@ -1,1 +1,1 @@
-{"body":{"durationMs":0,"outcome":"error","refusal":"invalid_query","retryable":false},"call_key":"sample-code-refused","kind":"record","runner":{"kind":"direct"},"schema_pin":"tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"}
+{"body":{"durationMs":2,"outcome":"error","refusal":"invalid_query","retryable":false},"call_key":"sample-code-refused","kind":"record","runner":{"kind":"direct"},"schema_pin":"tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"}

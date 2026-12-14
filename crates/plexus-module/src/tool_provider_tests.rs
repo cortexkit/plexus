@@ -329,7 +329,8 @@ async fn tool_display_views_serve_every_search_schema_pin() {
         assert_eq!(view.template, json!({}));
         assert!(view.reads.is_empty());
         assert_eq!(view.record_schema.name, format!("plexus.{tool}"));
-        assert_eq!(view.record_schema.revision, 1);
+        assert_eq!(view.record_schema.revision, 2);
+        assert_eq!(view.template_revision, 1);
         assert!(view.record_schema.completion_fields.is_empty());
         assert!(view.check_pin(&pin).unwrap());
         let fields = serde_json::to_value(&view.record_schema.fields).unwrap();
@@ -342,7 +343,7 @@ async fn tool_display_views_serve_every_search_schema_pin() {
         assert_eq!(fields["refusal"], "code");
         assert_eq!(fields["retryable"], "boolean");
         assert_eq!(fields.get("provider").is_some(), tool == WEB_SEARCH_TOOL);
-        assert!(fields.get("query").is_none());
+        assert_eq!(fields["query"], "label");
     }
 }
 
