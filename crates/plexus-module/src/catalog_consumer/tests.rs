@@ -299,6 +299,36 @@ fn key_provider_requires_one_to_sixty_four_allowed_bytes() {
     }
 }
 
+#[test]
+fn key_provider_refuses_personal_server_key_namespaces() {
+    // A catalog plugin must never declare the vault's personal server key
+    // namespaces: `mcp-remote` names one remote server's header key, and
+    // `mcp-env-*` names one local server environment value. Either would bind
+    // the plugin connection to the person's own server keys.
+    let mut manifest = signed_manifest(b"connector");
+    for provider in ["mcp-remote", "mcp-env-foo", "mcp-env-"] {
+        manifest["body"]["connector"]["auth"] =
+            json!({"method": "api_key", "key_provider": provider});
+        let refusal = body::parse(&manifest).expect_err(provider);
+        assert_eq!(refusal.code, "manifest_invalid", "{provider}");
+        assert_eq!(
+            refusal.detail.split_once(": ").unwrap().0,
+            "body.connector.auth.key_provider",
+            "{provider}"
+        );
+    }
+    // Near misses keep their existing meanings: only the exact `mcp-remote`
+    // name and the `mcp-env-` prefix are reserved.
+    for provider in ["mcp-remote-x", "mcp-env", "linear"] {
+        manifest["body"]["connector"]["auth"] =
+            json!({"method": "api_key", "key_provider": provider});
+        assert!(
+            body::parse(&manifest).unwrap().is_some(),
+            "{provider} should still parse"
+        );
+    }
+}
+
 pub(super) fn linear(key: &str) -> String {
     with_plugin_fields(&LINEAR.replace("\"key\": \"linear\"", &format!("\"key\": \"{key}\"")))
         .to_string()

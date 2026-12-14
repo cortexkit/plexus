@@ -264,3 +264,91 @@ impl Request {
         Ok(json!({"outcome":"removed"}))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::mcp_remote_key_matches_url;
+    use plexus_core::credentials::valid_credential_id;
+
+    fn sample() -> serde_json::Value {
+        let bytes = include_bytes!(
+            "../../../plexus-core/tests/fixtures/vault-wire/mcp-remote-key-v1/mcp-remote-key.json"
+        );
+        assert_eq!(
+            plexus_core::jcs::sha256_hex(bytes),
+            "dd47999690a637f448886204b41226784f5afffdcdedf38e6a4957ff4cc0dee0"
+        );
+        serde_json::from_slice(bytes).unwrap()
+    }
+
+    #[test]
+    fn sample_id_grammar_matches_and_bad_labels_are_refused_where_they_apply() {
+        let sample = sample();
+        // The sample id is a well-formed vault id whose label is one host plus
+        // 8 lowercase hex digits.
+        let name = sample["apikey.create"]["name"].as_str().unwrap();
+        assert_eq!(name, "mcp-remote:example.com-0123abcd");
+        let id = format!("apikey:{name}");
+        assert!(valid_credential_id(&id));
+        let (host, hash) = name
+            .strip_prefix("mcp-remote:")
+            .unwrap()
+            .rsplit_once('-')
+            .unwrap();
+        assert!(!host.is_empty() && host.len() <= 55);
+        assert!(
+            host.bytes().all(|byte| matches!(
+                byte,
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-'
+            )),
+            "{host}"
+        );
+        assert_eq!(hash.len(), 8);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        // The address check covers the exact `url` string. A correctly
+        // suffixed key for the known address passes; any other suffix fails.
+        let url = "https://192.168.10.8/mcp";
+        let good = format!(
+            "apikey:mcp-remote:192.168.10.8-{}",
+            &plexus_core::jcs::sha256_hex(url.as_bytes())[..8]
+        );
+        assert!(mcp_remote_key_matches_url(&good, url));
+        assert!(!mcp_remote_key_matches_url(&id, url));
+        assert!(!mcp_remote_key_matches_url("apikey:team-docs", url));
+        assert!(!mcp_remote_key_matches_url("apikey:mcp-remote", url));
+        assert!(!mcp_remote_key_matches_url(
+            &good.replace(
+                &plexus_core::jcs::sha256_hex(url.as_bytes())[..8],
+                "477e0ad"
+            ),
+            url
+        ));
+        assert!(!mcp_remote_key_matches_url(
+            &good.replace("477e0add", "477E0ADD"),
+            url
+        ));
+        // The vault pins the bad-label refusals; the address check refuses
+        // the ones that change the prefix or the suffix.
+        let refusals = sample["apikey.create"]["refusals"].as_object().unwrap();
+        assert_eq!(refusals.len(), 5);
+        for (case, expected) in [
+            ("colon_in_label", "mcp-remote:example:com-0123abcd"),
+            (
+                "long_host",
+                "mcp-remote:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-0123abcd",
+            ),
+            ("missing_label", "mcp-remote"),
+            ("short_hash", "mcp-remote:example.com-0123abc"),
+            ("uppercase_hash", "mcp-remote:example.com-0123ABCd"),
+        ] {
+            let entry = &refusals[case];
+            assert_eq!(entry["name"], expected, "{case}");
+            assert_eq!(
+                entry["reply"]["body"]["result"]["error"]["code"], "invalid_name",
+                "{case}"
+            );
+        }
+        // A bare `mcp-remote` name carries no label, so it never matches.
+        assert!(!mcp_remote_key_matches_url("apikey:mcp-remote", url));
+    }
+}
