@@ -1,0 +1,327 @@
+{
+  "permissions_list_after": {
+    "reply": {
+      "body": {
+        "result": {
+          "grants": [
+            {
+              "effect": "deny",
+              "granted_at_ms": 1767484800000,
+              "holder": {
+                "kind": "any",
+                "label": "any Alfonso"
+              },
+              "id": "plxr_fixture_join_any_local",
+              "module": "plexus",
+              "scope": "target_rule",
+              "scope_label": "No Alfonso may send mail to join-any@aab.com",
+              "subject_label": "Test Mail (work): Send mail"
+            }
+          ]
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "permissions.list",
+      "params": {}
+    }
+  },
+  "permissions_list_before": {
+    "reply": {
+      "body": {
+        "result": {
+          "grants": [
+            {
+              "agent_id": "agent-a",
+              "effect": "deny",
+              "granted_at_ms": 1767484800000,
+              "holder": {
+                "agent_id": "agent-a",
+                "kind": "agent",
+                "label": "an Alfonso (agent-a)"
+              },
+              "id": "plxr_fixture_join_agent",
+              "module": "plexus",
+              "scope": "target_rule",
+              "scope_label": "An Alfonso (agent-a) may not send mail to join-agent@aab.com",
+              "subject_label": "Test Mail (work): Send mail"
+            },
+            {
+              "effect": "deny",
+              "granted_at_ms": 1767484800000,
+              "holder": {
+                "kind": "any",
+                "label": "any Alfonso"
+              },
+              "id": "plxr_fixture_join_any_local",
+              "module": "plexus",
+              "scope": "target_rule",
+              "scope_label": "No Alfonso may send mail to join-any@aab.com",
+              "subject_label": "Test Mail (work): Send mail"
+            }
+          ]
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "permissions.list",
+      "params": {}
+    }
+  },
+  "permissions_revoke": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "permissions.revoke",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Remove: Agent-a may not send mail to join-agent@aab.com"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "outcome": "revoked"
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "permissions.revoke",
+      "params": {
+        "id": "plxr_fixture_join_agent"
+      }
+    }
+  },
+  "policies_list_after": {
+    "reply": {
+      "body": {
+        "policies": [
+          {
+            "action": "inspect",
+            "action_label": "inspect",
+            "default": "allow",
+            "in_force": "allow",
+            "label": "The connection setting allows calls to use “Test Mail” for inspect",
+            "setting": null,
+            "targets": [],
+            "title": "Inspect"
+          },
+          {
+            "action": "navigate",
+            "action_label": "navigate",
+            "default": "ask_first",
+            "in_force": "ask_first",
+            "label": "Ask first before letting an Alfonso navigate to with “Test Mail”",
+            "setting": null,
+            "targets": [
+              "web.host"
+            ],
+            "title": "Navigate",
+            "words": {
+              "does": "navigates",
+              "to": "navigate to"
+            }
+          },
+          {
+            "action": "send",
+            "action_label": "send",
+            "default": "ask_first",
+            "in_force": "ask_first",
+            "label": "Ask first before letting an Alfonso send mail to with “Test Mail”",
+            "setting": null,
+            "targets": [
+              "email"
+            ],
+            "title": "Send mail",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "action": "send",
+            "action_label": "send",
+            "effect": "deny",
+            "holder": {
+              "kind": "any_local"
+            },
+            "id": "plxr_fixture_join_any_local",
+            "scope_label": "No Alfonso may send mail to join-any@aab.com",
+            "target": {
+              "kind": "email",
+              "scope": "exact",
+              "value": "join-any@aab.com"
+            },
+            "title": "Send mail",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          }
+        ]
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "policies.list",
+      "params": {
+        "connection_id": "shared"
+      }
+    }
+  },
+  "policies_list_before": {
+    "reply": {
+      "body": {
+        "policies": [
+          {
+            "action": "inspect",
+            "action_label": "inspect",
+            "default": "allow",
+            "in_force": "allow",
+            "label": "The connection setting allows calls to use “Test Mail” for inspect",
+            "setting": null,
+            "targets": [],
+            "title": "Inspect"
+          },
+          {
+            "action": "navigate",
+            "action_label": "navigate",
+            "default": "ask_first",
+            "in_force": "ask_first",
+            "label": "Ask first before letting an Alfonso navigate to with “Test Mail”",
+            "setting": null,
+            "targets": [
+              "web.host"
+            ],
+            "title": "Navigate",
+            "words": {
+              "does": "navigates",
+              "to": "navigate to"
+            }
+          },
+          {
+            "action": "send",
+            "action_label": "send",
+            "default": "ask_first",
+            "in_force": "ask_first",
+            "label": "Ask first before letting an Alfonso send mail to with “Test Mail”",
+            "setting": null,
+            "targets": [
+              "email"
+            ],
+            "title": "Send mail",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          }
+        ],
+        "rules": [
+          {
+            "action": "send",
+            "action_label": "send",
+            "effect": "deny",
+            "holder": {
+              "agent_id": "agent-a",
+              "kind": "agent"
+            },
+            "id": "plxr_fixture_join_agent",
+            "scope_label": "An Alfonso (agent-a) may not send mail to join-agent@aab.com",
+            "target": {
+              "kind": "email",
+              "scope": "exact",
+              "value": "join-agent@aab.com"
+            },
+            "title": "Send mail",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          },
+          {
+            "action": "send",
+            "action_label": "send",
+            "effect": "deny",
+            "holder": {
+              "kind": "any_local"
+            },
+            "id": "plxr_fixture_join_any_local",
+            "scope_label": "No Alfonso may send mail to join-any@aab.com",
+            "target": {
+              "kind": "email",
+              "scope": "exact",
+              "value": "join-any@aab.com"
+            },
+            "title": "Send mail",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          }
+        ]
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "policies.list",
+      "params": {
+        "connection_id": "shared"
+      }
+    }
+  },
+  "rules_add_agent": {
+    "reply": {
+      "body": {
+        "outcome": "added",
+        "rule_id": "plxr_fixture_join_agent"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "deny",
+        "holder": {
+          "agent_id": "agent-a",
+          "kind": "agent"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "join-agent@aab.com"
+        }
+      }
+    }
+  },
+  "rules_add_any_local": {
+    "reply": {
+      "body": {
+        "outcome": "added",
+        "rule_id": "plxr_fixture_join_any_local"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "deny",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "join-any@aab.com"
+        }
+      }
+    }
+  }
+}

@@ -101,6 +101,34 @@ Regenerate on Linux with:
 PLEXUS_REGENERATE_PERMISSIONS_RULE_FIXTURE=1 cargo test --locked -p plexus-module --lib permissions_list_rule_samples
 ```
 
+`rule-id-join.json` proves the phone's join: every `policies.list` rule `id`
+is the same row's `permissions.list` row `id`, so `permissions.revoke {id}`
+with the id taken from `policies.list` removes it from both lists. The capture
+adds one deny rule for each holder kind `rules.add` accepts (`agent` with
+`agent-a`, `any_local`) on one connection, reads `policies.list
+{connection_id}` and the Permissions list (`permissions.list`), revokes the
+agent rule through `permissions.revoke`, and reads both lists again. The test
+asserts every `policies.list` rule id appears exactly once in the Permissions
+list with the same holder kind (`any_local` in Policies is `any` in
+Permissions, with the same `agent_id` for `agent` rules), and that the revoked
+id is gone from both lists afterwards.
+
+The Permissions rows are sorted by `id` so the sample stays byte-stable: the
+handler returns them ordered by stored id, which is random. Generated rule ids
+are replaced with `plxr_fixture_join_agent` and `plxr_fixture_join_any_local`
+consistently everywhere the same id appears, and `granted_at_ms` is set to
+`NOW_MS` (1767484800000), the same fixed timestamp the `app-ops.json`
+`audit_list` entry uses. All other fields come from the
+handlers unchanged. The revoke's `operator.confirm` summary names the rule
+without its id; it renders the agent holder by id (`Agent-a ...`) while both
+lists show the display name (`An Alfonso (agent-a) ...`).
+
+Regenerate on Linux with:
+
+```sh
+PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::rule_id_join_samples
+```
+
 ## Changes to earlier samples
 
 The local card sample shows the labels `Allow once` and `Don't allow`. The
