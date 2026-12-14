@@ -73,6 +73,32 @@ pub enum EnvelopeSource {
     Webhook(Option<String>),
 }
 
+fn at_creation(item: &Value) -> bool {
+    item["created_at"].is_string() && item["created_at"] == item["updated_at"]
+}
+
+pub(crate) fn item_closed_in_update(event_name: &str, item: &Value) -> bool {
+    if !matches!(event_name, GITHUB_ISSUE_CHANGED | GITHUB_PR_CHANGED)
+        || at_creation(item)
+        || !item["state"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("closed"))
+    {
+        return false;
+    }
+
+    // Closed items keep their closed_at on later edits. It identifies a close
+    // only when it falls in the same second as updated_at.
+    let vendor_second = |field: &str| {
+        item[field]
+            .as_str()
+            .and_then(crate::poller::iso8601::parse_to_millis)
+            .map(|ms| ms.div_euclid(1_000))
+    };
+    matches!((vendor_second("closed_at"), vendor_second("updated_at")),
+        (Some(closed), Some(updated)) if closed == updated)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn envelope(
     event_key: &str,
@@ -83,6 +109,7 @@ pub(crate) fn envelope(
     context: &EnvelopeContext,
     observed_at_ms: i64,
     bound_credential_reference: Option<&str>,
+    closed_in_update: bool,
 ) -> Result<String, EventKeyError> {
     // Review and dequeue notices start at v1 with a normalized body, unlike the legacy
     // events whose v1 body is the vendor object. Do not reshape that body.
@@ -92,12 +119,15 @@ pub(crate) fn envelope(
             .map_err(EventKeyError::Canonicalization);
     }
     let event_kind = GithubEventKind::parse(event_name)?;
-    let at_creation = item["created_at"].is_string() && item["created_at"] == item["updated_at"];
+    let at_creation = at_creation(item);
     let is_issue_or_pr = matches!(
         event_kind,
         GithubEventKind::Issue | GithubEventKind::PullRequest
     );
     let action = match &context.source {
+        // The first same-second delivery owns the body, but its action may be
+        // generic even when the item was closed in that second.
+        _ if closed_in_update => json!("closed"),
         // GitHub can send a default status change before the opening webhook.
         // Same-second deliveries share an event key and the first body wins, so
         // label the new item as opened just as polling does.
@@ -333,7 +363,17 @@ mod tests {
         context: &EnvelopeContext,
         observed_at_ms: i64,
     ) -> Result<String, EventKeyError> {
-        super::envelope(key, event, repo, item, actor, context, observed_at_ms, None)
+        super::envelope(
+            key,
+            event,
+            repo,
+            item,
+            actor,
+            context,
+            observed_at_ms,
+            None,
+            item_closed_in_update(event, item),
+        )
     }
 
     #[test]
@@ -353,6 +393,7 @@ mod tests {
                 &EnvelopeContext::default(),
                 OBSERVED_AT_MS,
                 Some("github_app:example-app"),
+                false,
             )
             .unwrap();
             let body: Value = serde_json::from_str(&body).unwrap();
@@ -1419,6 +1460,26 @@ mod tests {
             ),
             "status_changed"
         );
+    }
+
+    #[test]
+    fn issue_close_requires_closed_state_and_valid_times_and_does_not_override_opened() {
+        let updated_at = "2026-12-03T15:50:01Z";
+        let mut item = json!({
+            "state":"closed","created_at":"2026-12-03T15:50:00Z",
+            "closed_at":updated_at,"updated_at":updated_at
+        });
+        assert!(item_closed_in_update(GITHUB_ISSUE_CHANGED, &item));
+
+        item["state"] = json!("open");
+        assert!(!item_closed_in_update(GITHUB_ISSUE_CHANGED, &item));
+        item["state"] = json!("closed");
+        item["created_at"] = json!(updated_at);
+        assert!(!item_closed_in_update(GITHUB_ISSUE_CHANGED, &item));
+        item["created_at"] = json!("2026-12-03T15:50:00Z");
+        item["updated_at"] = json!("invalid");
+        item["closed_at"] = json!("invalid");
+        assert!(!item_closed_in_update(GITHUB_ISSUE_CHANGED, &item));
     }
 
     #[test]

@@ -198,7 +198,13 @@ pub(super) fn insert_keyed_event_row(
         ],
     )?;
     if let Some(identity) = &keyed.identity {
-        let binding = event_outbox::agent_binding(conn, identity)?;
+        let closed_in_update =
+            crate::event_envelope::item_closed_in_update(identity.event_name, payload);
+        let identity = KeyedEventIdentity {
+            change: closed_in_update.then_some("closed").or(identity.change),
+            ..*identity
+        };
+        let binding = event_outbox::agent_binding(conn, &identity)?;
         let envelope = crate::event_envelope::envelope(
             identity.event_key,
             identity.event_name,
@@ -208,12 +214,13 @@ pub(super) fn insert_keyed_event_row(
             &keyed.envelope_context,
             observed_at_ms,
             binding.as_ref().map(|(_, reference)| reference.as_str()),
+            closed_in_update,
         )
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         event_outbox::insert_marker(
             conn,
             &incoming_event_id,
-            identity,
+            &identity,
             created_at_ms,
             &envelope,
             &payload_json,

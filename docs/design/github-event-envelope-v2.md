@@ -284,15 +284,20 @@ Issue and pull request envelopes report `opened` when the item's `created_at`
 is a string equal to `updated_at`, regardless of the webhook action. GitHub can
 send an issue's default status change before its opening webhook. Deliveries
 for the same item and update second share an event key, so both label the new
-item `opened` even when the status change commits first. This rule does not
-change event keys or previously stored bodies.
+item `opened` even when the status change commits first.
 
-Other webhooks preserve GitHub's action, such as `edited`, `closed`, `reopened`,
-`synchronize`, `created` for comments, or `completed`. Polling reports `opened`
-using the same timestamp comparison and `updated` otherwise, except that polled
-releases report `published`. Consumers must not use `action` as an exact record
-of every GitHub transition. Comment fields may also depend on which source saw
-the change first and which comments existing enrichment could identify.
+Otherwise, an issue or pull request whose `state` is `closed` reports `closed`
+when `closed_at` and `updated_at` fall in the same second. Webhook and
+poll deliveries use the same payload rule, including for merged pull requests.
+A later edit or label change with an earlier `closed_at` does not count as a
+close. Neither rule changes event keys or previously stored bodies.
+
+When neither rule applies, webhooks preserve GitHub's action, such as `edited`,
+`reopened`, `synchronize`, `created` for comments, or `completed`. Polling
+reports `updated` for other issue and pull request changes; polled releases
+report `published`. Consumers must not use `action` as an exact record of every
+GitHub transition. Comment fields may also depend on which source saw the change
+first and which comments existing enrichment could identify.
 
 ## Versioning, visibility, and retention
 
