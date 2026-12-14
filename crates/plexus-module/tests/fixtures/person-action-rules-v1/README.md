@@ -131,6 +131,21 @@ Regenerate on Linux with:
 PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::rule_id_join_samples
 ```
 
+`wildcard-action-rule.json` records one whole-action `*` allow rule through the
+real handlers: the `rules.add` check carries the confirmation text
+(`Let any Alfonso use Test Mail (work) for all actions without asking`), the
+`policies.list` rule row reads `All actions` for its `title`, and the
+Permissions row reads `Test Mail (work): All actions` for its `subject_label`.
+The generated rule id is replaced with `plxr_fixture_wildcard` everywhere it
+appears, and `granted_at_ms` is set to `NOW_MS` (1767484800000). All other
+fields come from the handlers unchanged.
+
+Regenerate on Linux with:
+
+```sh
+PLEXUS_REGENERATE_WILDCARD_RULE_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::wildcard_action_rule_samples
+```
+
 ## Changes to earlier samples
 
 The local card sample shows the labels `Allow once` and `Don't allow`. The
