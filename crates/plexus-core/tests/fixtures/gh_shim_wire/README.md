@@ -266,6 +266,14 @@ so a same-nonce retry can perform the read and write normally. Other failed
 pre-reads before any write also release the claim, retaining their diagnostic
 code. Successful reads that prove an ownership mismatch remain terminal.
 
+`issue-create-pending-approval.json` records a bot with an agent `allow` but
+no connection-owner `allow`, so the catalog's ask-first default still applies.
+The only normalized field is the generated `action_request_id`, replaced with
+`<action_request_id>`. `issue-create-approval-expired.json` records the same
+request and nonce just after that approval expires, with `refusal_code:
+"approval_expired"` and `retry_same_nonce: false`. Neither call reaches GitHub.
+The SHA-256 pins for these two samples are in `SHA256SUMS`.
+
 Keys in these files are sorted; parse them rather than relying on key order.
 Every refusal code `src/github/facade/vendor_band.rs` writes as a string
 literal must have a reply file, or be listed with its reason in the test's

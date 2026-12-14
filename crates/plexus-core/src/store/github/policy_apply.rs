@@ -319,6 +319,7 @@ fn apply_agent(
             )?;
         }
     }
+    reconcile_owner_policies(conn, target, handle, row.derived_grant.as_ref(), now)?;
     let grant_ids: Vec<_> = row.derived_grant.iter().map(|grant| &grant.id).collect();
     conn.execute(
         "INSERT INTO policy_applied (service,agent,policy_version,policy_sha256,manifest_version,grant_ids,applied_at_ms)
@@ -328,6 +329,56 @@ fn apply_agent(
            grant_ids=excluded.grant_ids,applied_at_ms=excluded.applied_at_ms",
         params![row.agent, active.policy.version, active.policy_sha256, active.manifest_version, encode(&grant_ids)?, now],
     )?;
+    Ok(())
+}
+
+fn reconcile_owner_policies(
+    conn: &Connection,
+    target: &plan::Target,
+    handle: &str,
+    grant: Option<&plan::DerivedGrant>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let writes: Vec<_> = grant
+        .into_iter()
+        .flat_map(|grant| &grant.selectors)
+        .filter(|action| !action.starts_with("github."))
+        .collect();
+    // Retire only untouched allows we created. An operator can have since
+    // changed the policy's effect or expiry and still owns that decision.
+    conn.execute(
+        "DELETE FROM policies WHERE principal=?1 AND connection_id=?2
+           AND policy_id='policy:github-owner:' || connection_id || ':' || action_selector
+           AND effect='allow' AND generation=1 AND expires_at IS NULL
+           AND action_selector NOT IN (SELECT value FROM json_each(?3))",
+        params![target.principal, target.connection, encode(&writes)?],
+    )?;
+    // Only automatic import from the vault creates this poll grant ID.
+    // Import grants many selectors to calling modules, but the signed agent
+    // policy decides which of those writes may proceed without approval.
+    let vault_imported: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM grants WHERE principal=?1 AND connection_id=?2
+           AND grant_id=?3 AND authority_kind='poll' AND agent_id IS NULL)",
+        params![
+            target.principal,
+            target.connection,
+            format!("github-import:{handle}:poll")
+        ],
+        |row| row.get(0),
+    )?;
+    if vault_imported {
+        for action in writes {
+            // An exact allow would take precedence over a wildcard. Keep
+            // either scope if the owner has already set a policy there.
+            conn.execute(
+                "INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,generation,updated_at_ms)
+                 SELECT 'policy:github-owner:' || ?2 || ':' || ?3,?1,?2,?3,'allow',1,?4
+                 WHERE NOT EXISTS (SELECT 1 FROM policies WHERE principal=?1 AND connection_id=?2
+                                   AND action_selector IN (?3,'*'))",
+                params![target.principal, target.connection, action, now],
+            )?;
+        }
+    }
     Ok(())
 }
 

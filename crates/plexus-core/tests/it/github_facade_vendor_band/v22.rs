@@ -36,6 +36,7 @@ impl Run {
         let (scratch, store, _, _, scope) = setup(
             "v22",
             &[
+                ("create_issue", "write"),
                 ("add_issue_comment", "write"),
                 ("github.issue_comment.get", "read"),
                 ("update_issue_comment", "write"),
@@ -107,6 +108,10 @@ impl Run {
     }
 
     pub(super) fn call(&self, request: &Value) -> Value {
+        self.call_at(request, plexus_core::storage::now_ms())
+    }
+
+    fn call_at(&self, request: &Value, now: i64) -> Value {
         bot_request_scoped(
             &self.store,
             &self.engine,
@@ -116,7 +121,7 @@ impl Run {
             "v22-nonce",
             "v22-id",
             "worker",
-            plexus_core::storage::now_ms(),
+            now,
         )
     }
 
@@ -1256,13 +1261,77 @@ fn reply_contract_file(
     serde_json::to_string_pretty(&file).unwrap() + "\n"
 }
 
+fn approval_reply_contract_cases() -> [(&'static str, Value, Value); 2] {
+    let run = Run::new(Vec::new());
+    let db = Connection::open(run._scratch.path()).unwrap();
+    db.execute_batch(
+        "UPDATE catalog_actions SET ask_first=1 WHERE name='create_issue';
+         INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,updated_at_ms)
+         VALUES ('signed-allow','agent-fixture','conn-fixture','create_issue','allow',1);",
+    )
+    .unwrap();
+    let mut request: Value = serde_json::from_str(include_str!(
+        "../../fixtures/gh_shim_wire/requests/v14-issue-create.request.json"
+    ))
+    .unwrap();
+    request["repository"] = json!("org/repo");
+    let mut pending = run.call(&request);
+    assert_eq!(pending["result"]["status"], "pending_approval", "{pending}");
+    let approval_id = pending["result"]["action_request_id"].as_str().unwrap();
+    let hash = approval_id.strip_prefix("gh-sha256:").unwrap();
+    assert!(hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let expires_at: i64 = db
+        .query_row(
+            "SELECT expires_at FROM action_requests WHERE request_id=? AND status='pending'",
+            [approval_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let expired = run.call_at(&request, expires_at + 1);
+    assert_eq!(expired["result"]["status"], "refused", "{expired}");
+    assert_eq!(
+        expired["result"]["refusal_code"], "approval_expired",
+        "{expired}"
+    );
+    assert_eq!(expired["result"]["retry_same_nonce"], false, "{expired}");
+    assert!(run.wire().is_empty());
+    run.server.join().unwrap();
+
+    // The local approval ID contains randomness and is not part of the pin.
+    pending["result"]["action_request_id"] = json!("<action_request_id>");
+    [
+        ("issue-create-pending-approval", request.clone(), pending),
+        ("issue-create-approval-expired", request, expired),
+    ]
+}
+
+fn check_reply_contract_file(
+    directory: &std::path::Path,
+    name: &str,
+    rendered: String,
+    regenerate: bool,
+) {
+    let path = directory.join(format!("{name}.json"));
+    let stored = std::fs::read_to_string(&path);
+    if regenerate {
+        if stored.as_deref().ok() != Some(rendered.as_str()) {
+            std::fs::write(&path, rendered).unwrap();
+        }
+    } else {
+        let stored = stored.unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        assert_eq!(
+            stored, rendered,
+            "{name}: the facade's reply changed; rerun with {REGENERATE_REPLIES}=1 and review the diff"
+        );
+    }
+}
+
 #[test]
 fn v22_reply_contract_files_match_the_facade() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/gh_shim_wire/replies-contract");
     let regenerate = std::env::var(REGENERATE_REPLIES).as_deref() == Ok("1");
     if regenerate {
-        let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
     }
     let mut names = BTreeSet::new();
@@ -1316,17 +1385,15 @@ fn v22_reply_contract_files_match_the_facade() {
             }
         };
         let rendered = reply_contract_file(name, &request, Value::Array(reads), writes, &reply);
-        let path = directory.join(format!("{name}.json"));
-        if regenerate {
-            std::fs::write(&path, rendered).unwrap();
-        } else {
-            let stored = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            assert_eq!(
-                stored, rendered,
-                "{name}: the facade's reply changed; rerun with {REGENERATE_REPLIES}=1 and review the diff"
-            );
-        }
+        check_reply_contract_file(&directory, name, rendered, regenerate);
+    }
+    for (name, request, reply) in approval_reply_contract_cases() {
+        assert!(
+            names.insert(format!("{name}.json")),
+            "duplicate case {name}"
+        );
+        let rendered = reply_contract_file(name, &request, json!([]), Vec::new(), &reply);
+        check_reply_contract_file(&directory, name, rendered, regenerate);
     }
     let on_disk: BTreeSet<String> = std::fs::read_dir(&directory)
         .unwrap()
