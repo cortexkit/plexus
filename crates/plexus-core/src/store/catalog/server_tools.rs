@@ -72,26 +72,65 @@ pub(crate) struct ServerObservation {
     pub read_ask_first: bool,
 }
 
-fn revision(schema: &str, annotations: &str) -> rusqlite::Result<String> {
-    jcs_sqlite_hash(&serde_json::json!([schema, annotations]))
+fn revision(schema: &str, annotations: &str, url: &str) -> rusqlite::Result<String> {
+    jcs_sqlite_hash(&serde_json::json!([schema, annotations, url]))
 }
 
-fn require_server_mode(
+fn server_url(
     conn: &rusqlite::Connection,
     principal: &str,
     connection: &str,
-) -> rusqlite::Result<Result<(), ToolRefusal>> {
-    let mode: Option<bool> = conn.query_row(
-        "SELECT COALESCE(m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server', 0)
+) -> rusqlite::Result<Result<String, ToolRefusal>> {
+    let url: Option<Option<String>> = conn.query_row(
+        "SELECT CASE WHEN m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server'
+                     THEN json_extract(m.manifest_json,'$.transport.url') END
          FROM connections c LEFT JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
          WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'",
         (principal, connection, CATALOG_PRINCIPAL), |row| row.get(0),
     ).optional()?;
-    Ok(match mode {
+    Ok(match url {
         None => Err(ToolRefusal::UnknownConnection),
-        Some(false) => Err(ToolRefusal::NotServerListed),
-        Some(true) => Ok(()),
+        Some(None) => Err(ToolRefusal::NotServerListed),
+        Some(Some(url)) => Ok(url),
     })
+}
+
+pub(in crate::storage) fn hold_tools_for_url_change(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    // Keep absent tools absent, but require review if they reappear. A tool
+    // that can return credentials must keep its non-approvable hold.
+    let tools = {
+        let mut query = conn.prepare(
+            "UPDATE catalog_actions SET
+                status=CASE WHEN status='disabled' THEN status ELSE 'quarantined' END,
+                quarantine_reason=?3, generation=generation+1
+             WHERE principal=?1 AND connection_id=?2 AND tool_annotations_hash IS NOT NULL
+               AND quarantine_reason IS NOT ?4
+             RETURNING name, status='quarantined'",
+        )?;
+        let rows = query.query_map(
+            (principal, connection, CHANGED_TOOL, CREDENTIAL_TOOL),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+        )?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (name, held) in tools {
+        if held {
+            suspend_subscriptions_for_action(
+                conn,
+                principal,
+                connection,
+                &name,
+                Some("quarantined"),
+                now,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn observe(
@@ -287,9 +326,10 @@ impl PlexusStore {
         connection: &str,
     ) -> Result<Result<Vec<ServerToolRow>, ToolRefusal>, StoreError> {
         self.inner.with_read(|conn| {
-            if let Err(refusal) = require_server_mode(conn, principal, connection)? {
-                return Ok(Err(refusal));
-            }
+            let url = match server_url(conn, principal, connection)? {
+                Ok(url) => url,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
             let off = tool_off_predicate!();
             let mut query = conn.prepare(&format!(
                 "SELECT name, title, tool_description, tool_label, tool_tags_json, status,
@@ -319,7 +359,11 @@ impl PlexusStore {
                         },
                         held_reason: if held { row.get(6)? } else { None },
                         label_source: row.get(7)?,
-                        revision: revision(&row.get::<_, String>(8)?, &row.get::<_, String>(9)?)?,
+                        revision: revision(
+                            &row.get::<_, String>(8)?,
+                            &row.get::<_, String>(9)?,
+                            &url,
+                        )?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
@@ -334,14 +378,15 @@ impl PlexusStore {
         tools: &[ToolRevision],
     ) -> Result<Result<(), ToolRefusal>, StoreError> {
         self.inner.with_overview_write(|conn| {
-            if let Err(refusal) = require_server_mode(conn, principal, connection)? {
-                return Ok(Err(refusal));
-            }
+            let url = match server_url(conn, principal, connection)? {
+                Ok(url) => url,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
             // Validate every revision before writing anything, in the same writer
             // transaction as the repin. Discovery can change while a card is open.
             let mut activate = Vec::new();
             for tool in tools {
-                let Some(current) = current_tool(conn, principal, connection, &tool.name)? else {
+                let Some(current) = current_tool(conn, principal, connection, &tool.name, &url)? else {
                     return Ok(Err(ToolRefusal::UnknownTool(tool.name.clone())));
                 };
                 if crate::manifest::credential_returning_tool(&tool.name) {
@@ -379,10 +424,11 @@ impl PlexusStore {
         actor: &str,
     ) -> Result<Result<(), ToolRefusal>, StoreError> {
         self.inner.with_overview_write(|conn| {
-            if let Err(refusal) = require_server_mode(conn, principal, connection)? {
-                return Ok(Err(refusal));
-            }
-            let Some(current) = current_tool(conn, principal, connection, choice.name)? else {
+            let url = match server_url(conn, principal, connection)? {
+                Ok(url) => url,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            let Some(current) = current_tool(conn, principal, connection, choice.name, &url)? else {
                 return Ok(Err(ToolRefusal::UnknownTool(choice.name.into())));
             };
             if (choice.label == Some(ToolChoiceLabel::Read) || choice.off == Some(false))
@@ -439,6 +485,7 @@ fn current_tool(
     principal: &str,
     connection: &str,
     name: &str,
+    url: &str,
 ) -> rusqlite::Result<Option<CurrentTool>> {
     conn.query_row(
         "SELECT schema_hash, tool_annotations_hash, status FROM catalog_actions
@@ -447,7 +494,7 @@ fn current_tool(
         (principal, connection, name),
         |row| {
             Ok(CurrentTool {
-                revision: revision(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?)?,
+                revision: revision(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, url)?,
                 held: row.get::<_, String>(2)? == "quarantined",
             })
         },

@@ -32,8 +32,8 @@ recorded frames, not additional fields on the wire.
   peer or a paired-app harness claiming the computer class is refused at bind
   with `principal_denied`; other refused routes bind but cannot start the watch.
 - `tools.json`: a server-listed inventory with an active read and a held tool.
-  The revision includes the current schema and annotations hashes, not the tool's
-  top-level title or description. Removed tools are not listed.
+  The opaque revision covers the current schema and annotations hashes and the
+  exact server URL, not the tool's title or description. Removed tools are not listed.
 - `tools-approve.json`: approval of a held tool at its displayed revision, after
   the operator presence check. A batch checks every revision before approving any.
   An already active tool at the requested revision counts as approved without a change.

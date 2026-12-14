@@ -8,7 +8,7 @@
           "label": "destructive",
           "label_source": "server",
           "name": "remove",
-          "revision": "sha256:0e75a384110cec7fcc7bb203d5ad28c4bc06203581c4c442227c61656172a79f",
+          "revision": "sha256:7d2dd2079abcb047be15dcd756fd9d7c50b06673659e5a28e21351ae971d2792",
           "status": "held",
           "tags": [],
           "title": "Remove an item"
@@ -18,7 +18,7 @@
           "label": "read",
           "label_source": "server",
           "name": "search",
-          "revision": "sha256:ff373a174ac7c24293aa288aea6dd4a4531fd137899f77342baa8677dbce03a4",
+          "revision": "sha256:13fe1bdecf631f942820d952468984d89a59427301ba6f0519b9ab48b3482b26",
           "status": "active",
           "tags": [],
           "title": "Search"
