@@ -57,6 +57,19 @@ recorded frames, not additional fields on the wire.
   unmodified `url`. Its local plugin identity is not a catalog package.
 - `mcp-access.json`: the row shown to an Alfonso without access, and the
   notices for an Alfonso who was picked and then lost access on removal.
+- `overview-two-addresses.json`: the body of `connections.overview {}` with two
+  installed server-listed MCP plugins whose transport addresses differ only in
+  path: `https://Mcp.example.com/team-a` and `https://Mcp.example.com/team-b`,
+  the exact `resource` strings Agents and Projects' install review records in
+  `needs: [{provider: "mcp", resource}]`. The vault stand-in lists a single
+  `oauth:mcp:team-a` record in the `credential.list_scoped` row shape pinned by
+  the `list-scoped-mcp-v1` vault sample
+  (`plexus-core/tests/fixtures/vault-wire/list-scoped-mcp-v1.json`), with `resource`
+  address byte for byte, so that row reads connected/active with that
+  credential while the team-b row reads `auth_required`. A trailing slash
+  would be a different address and does not bind. A companion test checks that
+  a lone record for `https://Mcp.example.com/team-c` leaves both rows
+  `auth_required`.
 
 `paste-parse/` contains app-only examples. `paste` represents the parsed
 JSON object from the pasted text; `preview` is the information the app shows
