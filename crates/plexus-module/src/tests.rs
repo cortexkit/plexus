@@ -3324,6 +3324,18 @@ impl plexus_core::github::credential::HandleCredentialProvider for AnyHandleToke
     fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
 }
 
+/// An installation reader for binds that must refuse before listing: any read
+/// fails the test's expected refusal code.
+struct NoInstallationRead;
+impl plexus_core::github::control::InstallationReader for NoInstallationRead {
+    fn repositories(
+        &self,
+        _: &str,
+    ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
+        Err("installation_read_not_expected".into())
+    }
+}
+
 /// `github.handle.bind` is routed on the management surface, refused for a
 /// module principal, and for the operator reaches the bind itself: an
 /// unknown handle comes back as the bind's own named refusal. The
@@ -3337,7 +3349,7 @@ async fn handle_bind_is_a_direct_only_management_op_that_reaches_the_bind() {
         plexus_core::now_ms()
     )));
     let mut runtime = runtime_for_test(Arc::clone(&store));
-    runtime.github_handle_credentials = Some(Arc::new(AnyHandleToken));
+    runtime.github_control_reader = Some(Arc::new(NoInstallationRead));
     let state = Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,
