@@ -14,6 +14,8 @@ const DOCS_KEY: &str = "apikey:mcp-remote:docs.example.test-7c95f1ba";
 const PACKAGE: &str = "@local/plugin-teamdocs";
 const TAG: &str = "plugin:local.teamdocs/v1";
 const AGENT: &str = "fixture-agent";
+const TWO_PICKS_ADA: &str = "two-picks-ada";
+const TWO_PICKS_BO: &str = "two-picks-bo";
 
 struct Vault(Value);
 
@@ -332,7 +334,7 @@ async fn confirm(rig: &mut Rig, method: &str, params: Value) -> Frame {
 }
 
 pub(super) async fn capture() -> Vec<(&'static str, Value)> {
-    let (_scratch, mut rig) = offline_rig();
+    let (scratch, mut rig) = offline_rig();
     seed(rig.state.store());
     rig.bind(Some("alfonso-desktop")).await;
     let before = body(&rig.call(OVERVIEW, json!({})).await);
@@ -356,6 +358,13 @@ pub(super) async fn capture() -> Vec<(&'static str, Value)> {
         }
         refusals.insert(name.into(), sample(ADD, request, &frame));
     }
+    let fleet = fleet_once(&mut rig, &scratch).await;
+    let mut unknown = params(URL, "none");
+    unknown["picks"] = json!(["not-in-fleet"]);
+    let frame = rig.call(ADD, unknown.clone()).await;
+    refused(&frame, "unknown_agent");
+    refusals.insert("unknown_pick".into(), sample(ADD, unknown, &frame));
+    fleet.await.unwrap();
     assert_eq!(body(&rig.call(OVERVIEW, json!({})).await), before);
 
     let mut adds = serde_json::Map::new();
@@ -414,6 +423,7 @@ pub(super) async fn capture() -> Vec<(&'static str, Value)> {
             json!({"added":sample(REMOVE, remove, &frame),"not_added":sample(REMOVE, request, &ordinary_remove)}),
         ),
         ("mcp-access.json", capture_access().await),
+        ("mcp-add-two-picks.json", capture_two_picks().await),
     ]
 }
 
@@ -427,7 +437,11 @@ fn connection_row(overview: &Value, id: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-async fn fleet_once(rig: &mut Rig, scratch: &Scratch) -> tokio::task::JoinHandle<()> {
+async fn fleet_with(
+    rig: &mut Rig,
+    scratch: &Scratch,
+    agents: Vec<(String, String)>,
+) -> tokio::task::JoinHandle<()> {
     use crate::test_fixtures::entorhinal_wire::{accept_route, recv, send, EPOCH};
     use subc_transport::{
         connection_file, generate_daemon_id, generate_key, ConnectionInfo, Endpoint, SCHEMA_VERSION,
@@ -459,10 +473,103 @@ async fn fleet_once(rig: &mut Rig, scratch: &Scratch) -> tokio::task::JoinHandle
             body(&request),
             json!({"method":"agent.fleet_identity","params":{}})
         );
-        send(&mut socket, FrameType::Response, CHANNEL, EPOCH, request.header.corr,
-            json!({"result":{"agents":[{"agentId":AGENT,"displayName":"Ada"},{"agentId":"not-picked","displayName":"Bo"}]}}).to_string().into_bytes(),
-        ).await;
+        let payload = json!({"result":{"agents":agents
+            .into_iter()
+            .map(|(id, label)| json!({"agentId":id,"displayName":label}))
+            .collect::<Vec<_>>()}})
+        .to_string()
+        .into_bytes();
+        send(
+            &mut socket,
+            FrameType::Response,
+            CHANNEL,
+            EPOCH,
+            request.header.corr,
+            payload,
+        )
+        .await;
     })
+}
+
+async fn fleet_once(rig: &mut Rig, scratch: &Scratch) -> tokio::task::JoinHandle<()> {
+    fleet_with(
+        rig,
+        scratch,
+        vec![
+            (AGENT.to_owned(), "Ada".to_owned()),
+            ("not-picked".to_owned(), "Bo".to_owned()),
+        ],
+    )
+    .await
+}
+
+async fn capture_two_picks() -> Value {
+    let (scratch, mut rig) = offline_rig();
+    rig.bind(Some("alfonso-desktop")).await;
+    let fleet = fleet_with(
+        &mut rig,
+        &scratch,
+        vec![
+            (TWO_PICKS_ADA.to_owned(), "Ada".to_owned()),
+            (TWO_PICKS_BO.to_owned(), "Bo".to_owned()),
+        ],
+    )
+    .await;
+    let mut request = params(URL, "oauth");
+    request["picks"] = json!([TWO_PICKS_ADA, TWO_PICKS_BO]);
+    let (id, check, wire) = begin_check(&mut rig, ADD, request.clone()).await;
+    let summary = wire["summary"].as_str().expect("presence prompt summary");
+    assert!(summary.contains("Ada"), "{summary}");
+    assert!(summary.contains("Bo"), "{summary}");
+    assert!(!summary.contains('\n'));
+    assert!(summary.chars().count() <= 200, "{summary}");
+    let frame = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
+    fleet.await.unwrap();
+    let reply = body(&frame);
+    assert_eq!(reply["state"], "auth_required", "{reply}");
+    assert_eq!(reply["connection_id"], "plugin-added__teamdocs", "{reply}");
+    let mut lists = serde_json::Map::new();
+    for (agent, placeholder) in [
+        (TWO_PICKS_ADA, "plx_fixture_ada"),
+        (TWO_PICKS_BO, "plx_fixture_bo"),
+    ] {
+        let list_params = json!({"agent_id": agent});
+        let list_frame = rig
+            .call(crate::plugin_access::LIST, list_params.clone())
+            .await;
+        assert_eq!(
+            list_frame.header.ty,
+            FrameType::Response,
+            "{}",
+            body(&list_frame)
+        );
+        let mut captured = sample_frame(&list_frame);
+        assert_eq!(
+            captured["body"]["result"]["plugins"]
+                .as_array()
+                .expect("plugin_access.list plugins")
+                .len(),
+            1,
+            "{captured}"
+        );
+        {
+            let row = &captured["body"]["result"]["plugins"][0];
+            assert_eq!(row["package"], PACKAGE, "{captured}");
+            assert_eq!(row["tag"], TAG, "{captured}");
+            assert_eq!(row["title"], "Team docs", "{captured}");
+            assert_eq!(row["state"], "granted", "{captured}");
+            let permission = row["permission_id"].as_str().unwrap().to_owned();
+            assert!(permission.starts_with("plx_"), "{captured}");
+            assert_ne!(permission, placeholder);
+        }
+        captured["body"]["result"]["plugins"][0]["permission_id"] = json!(placeholder);
+        lists.insert(
+            agent.to_owned(),
+            json!({"request":{"method":crate::plugin_access::LIST,"params":list_params},"reply":captured}),
+        );
+    }
+    json!({"request":{"method":ADD,"params":request},"check":wire,"reply":sample_frame(&frame),"lists":Value::Object(lists)})
 }
 
 async fn capture_access() -> Value {

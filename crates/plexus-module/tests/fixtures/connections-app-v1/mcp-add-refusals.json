@@ -328,6 +328,26 @@
       }
     }
   },
+  "unknown_pick": {
+    "reply": {
+      "body": {
+        "code": "unknown_agent",
+        "message": "an Alfonso in picks is not in the fleet"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "auth": "none",
+        "name": "Team docs",
+        "picks": [
+          "not-in-fleet"
+        ],
+        "url": "https://Docs.Example.test:443/MCP?team=dev"
+      }
+    }
+  },
   "userinfo": {
     "reply": {
       "body": {
