@@ -1,0 +1,565 @@
+use super::{chunk, json_text, linear, mcp_connector, signed_manifest, EmptyFleet, GUIDE, PLUGINS};
+use crate::catalog_consumer::{
+    blobs::CatalogPeer, connector_key, dispatch, parse_catalog_manifest, picks, Package, Refusal,
+    CHECK,
+};
+use plexus_core::{
+    jcs::{canonicalize, sha256_hex},
+    manifest::AuthMode,
+    storage::catalog_plugins::ReviewedPlugin,
+    PlexusStore,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+const REGENERATE: &str = "PLEXUS_REGENERATE_PLUGIN_REVIEW_V2_REPLIES";
+
+struct SignedPackage {
+    pin: Value,
+    manifest: Vec<u8>,
+    connector: Vec<u8>,
+}
+
+impl SignedPackage {
+    fn new(name: &str, version: &str, connector: Value, auth: Value) -> Self {
+        let parsed = parse_catalog_manifest(&connector.to_string()).unwrap();
+        let connector = serde_json::to_vec(&connector).unwrap();
+        let mut package = signed_manifest(&connector);
+        package["name"] = json!(name);
+        package["version"] = json!(version);
+        package["body"]["connector"]["auth"] = auth;
+        let body = package["body"]["connector"].as_object_mut().unwrap();
+        if parsed.manifest.tools.is_some() {
+            body.remove("actions");
+            body.insert("tools".into(), json!("from_server"));
+        } else {
+            let (reads, writes) = super::super::action_counts(&parsed.manifest);
+            body.insert("actions".into(), json!({"reads":reads,"writes":writes}));
+        }
+        let key = connector_key(name).unwrap();
+        package["body"]["capability"]["tag"] =
+            json!(format!("plugin:{}/v1", key.replace("__", ".")));
+        let manifest = serde_json::to_vec(&package).unwrap();
+        let pin = json!({
+            "name":name,
+            "kind":"plugin",
+            "version":version,
+            "archive_sha256":sha256_hex(&connector),
+            "manifest_sha256":sha256_hex(&manifest),
+        });
+        Self {
+            pin,
+            manifest,
+            connector,
+        }
+    }
+
+    fn linear(name: &str, version: &str, mode: AuthMode) -> Self {
+        let key = connector_key(name).unwrap();
+        let mut connector = json_text(&linear(&key));
+        let auth = match mode {
+            AuthMode::Oauth => json!({"method":"oauth","oauth_profile":"linear"}),
+            AuthMode::None => {
+                connector["auth"] = json!({"mode":"none"});
+                connector["credential_bindings"] = json!([]);
+                json!({"method":"none"})
+            }
+            _ => panic!("sample auth mode"),
+        };
+        Self::new(name, version, connector, auth)
+    }
+
+    fn mcp(name: &str, version: &str, url: &str) -> Self {
+        let key = connector_key(name).unwrap();
+        Self::new(
+            name,
+            version,
+            mcp_connector(&key, url),
+            json!({"method":"oauth","oauth_profile":"mcp"}),
+        )
+    }
+
+    fn without_connector(name: &str, version: &str) -> Self {
+        let vectors = json_text(PLUGINS);
+        let mut package = json_text(vectors["cases"][3]["manifest_text"].as_str().unwrap());
+        package["name"] = json!(name);
+        package["version"] = json!(version);
+        let manifest = serde_json::to_vec(&package).unwrap();
+        let pin = json!({
+            "name":name,
+            "kind":"plugin",
+            "version":version,
+            "archive_sha256":sha256_hex(name.as_bytes()),
+            "manifest_sha256":sha256_hex(&manifest),
+        });
+        Self {
+            pin,
+            manifest,
+            connector: Vec::new(),
+        }
+    }
+}
+
+struct PackagesPeer<'a>(&'a [&'a SignedPackage]);
+
+impl CatalogPeer for PackagesPeer<'_> {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        let missing = || Refusal::new("catalog_read_failed", "test peer has no matching file");
+        let package = match method {
+            "catalog.read_blob" => self
+                .0
+                .iter()
+                .find(|package| package.pin["manifest_sha256"] == params["sha256"]),
+            "catalog.read_member" => self
+                .0
+                .iter()
+                .find(|package| package.pin["archive_sha256"] == params["archive_sha256"]),
+            method => panic!("unexpected method: {method}"),
+        }
+        .ok_or_else(missing)?;
+        let bytes = match method {
+            "catalog.read_blob" => &package.manifest,
+            "catalog.read_member" => match params["path"].as_str().unwrap() {
+                "connector.json" => &package.connector,
+                "GUIDE.md" => GUIDE,
+                path => panic!("unexpected path: {path}"),
+            },
+            _ => unreachable!(),
+        };
+        Ok(chunk(
+            bytes,
+            params["offset"].as_u64().unwrap_or(0) as usize,
+            params["length"].as_u64().unwrap_or(1024 * 1024) as usize,
+        ))
+    }
+}
+
+fn memory_store() -> PlexusStore {
+    crate::test_support::open_memory_store("catalog-consumer-review-v2")
+}
+
+async fn check(store: &PlexusStore, packages: &[&SignedPackage], review: Option<Value>) -> Value {
+    check_with_fleet(store, packages, review, &EmptyFleet).await
+}
+
+async fn check_with_fleet(
+    store: &PlexusStore,
+    packages: &[&SignedPackage],
+    review: Option<Value>,
+    fleet: &impl picks::Fleet,
+) -> Value {
+    let mut params = json!({
+        "plan_id":"plan-plugin-review-v2",
+        "packages":packages.iter().map(|package| package.pin.clone()).collect::<Vec<_>>(),
+    });
+    if let Some(review) = review {
+        params["review"] = review;
+    }
+    dispatch(CHECK, &params, &PackagesPeer(packages), store, fleet).await
+}
+
+fn install(store: &PlexusStore, package: &SignedPackage) {
+    let manifest =
+        parse_catalog_manifest(std::str::from_utf8(&package.connector).unwrap()).unwrap();
+    let reviewed = ReviewedPlugin {
+        package: package.pin["name"].as_str().unwrap().into(),
+        version: package.pin["version"].as_str().unwrap().into(),
+        manifest_sha256: package.pin["manifest_sha256"].as_str().unwrap().into(),
+        archive_sha256: package.pin["archive_sha256"].as_str().unwrap().into(),
+        key_provider: None,
+        manifest,
+    };
+    store
+        .apply_catalog_plugins("installed", &[reviewed], &BTreeSet::new())
+        .unwrap();
+}
+
+fn assert_sample(name: &str, actual: &Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plugin-review-v2")
+        .join(name);
+    let bytes = serde_json::to_string(actual).unwrap();
+    if std::env::var(REGENERATE).as_deref() == Ok("1") {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    } else {
+        assert_eq!(bytes, std::fs::read_to_string(path).unwrap(), "{name}");
+    }
+}
+
+fn only_fact(reply: &Value) -> &Value {
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let facts = reply["result"]["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{reply}");
+    &facts[0]
+}
+
+#[tokio::test]
+async fn new_reviewed_connector_has_explicit_counts_including_zero() {
+    let name = "@cortexkit/plugin-reviewed-zero";
+    let mut package = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    let mut connector: Value = serde_json::from_slice(&package.connector).unwrap();
+    connector["actions_baseline"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|action| action["risk"] == "read");
+    connector["resource_filters"]["write_enabling"] = json!([]);
+    package = SignedPackage::new(name, "1.0.0", connector, json!({"method":"none"}));
+
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply),
+        &json!({
+            "package":name,
+            "version":"1.0.0",
+            "connector":{
+                "name":"Linear",
+                "url":"https://mcp.linear.app/mcp",
+                "tools":"reviewed",
+                "reads":2,
+                "writes":0,
+            },
+            "needs":[],
+            "update":null,
+            "warnings":[],
+            "choices":[],
+        })
+    );
+    assert_eq!(reply["result"].get("needs"), None);
+    assert_sample("reviewed-zero.json", &reply);
+}
+
+#[tokio::test]
+async fn server_listed_connector_omits_counts_and_preserves_the_exact_resource_url() {
+    let name = "@cortexkit/plugin-server-listed";
+    let url = "https://Mcp.example.com/Team-A/mcp";
+    let package = SignedPackage::mcp(name, "2.3.4", url);
+
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply),
+        &json!({
+            "package":name,
+            "version":"2.3.4",
+            "connector":{"name":"Linear","url":url,"tools":"from_server"},
+            "needs":[{"provider":"mcp","resource":url}],
+            "update":null,
+            "warnings":[],
+            "choices":[],
+        })
+    );
+    let connector = only_fact(&reply)["connector"].as_object().unwrap();
+    assert!(!connector.contains_key("reads"));
+    assert!(!connector.contains_key("writes"));
+    assert_sample("from-server-resource.json", &reply);
+}
+
+#[tokio::test]
+async fn facts_follow_request_order_and_keep_same_provider_needs_distinct() {
+    let first = SignedPackage::mcp(
+        "@cortexkit/plugin-zeta",
+        "1.0.0",
+        "https://zeta.example.com/mcp",
+    );
+    let second = SignedPackage::mcp(
+        "@cortexkit/plugin-alpha",
+        "2.0.0",
+        "https://alpha.example.com/other",
+    );
+
+    let reply = check(
+        &memory_store(),
+        &[&first, &second],
+        Some(json!("compact/v2")),
+    )
+    .await;
+    let facts = reply["result"]["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 2, "{reply}");
+    assert_eq!(facts[0]["package"], first.pin["name"]);
+    assert_eq!(facts[1]["package"], second.pin["name"]);
+    assert_eq!(facts[0]["needs"][0]["provider"], "mcp");
+    assert_eq!(facts[1]["needs"][0]["provider"], "mcp");
+    assert_eq!(
+        facts[0]["needs"][0]["resource"],
+        "https://zeta.example.com/mcp"
+    );
+    assert_eq!(
+        facts[1]["needs"][0]["resource"],
+        "https://alpha.example.com/other"
+    );
+    assert_eq!(reply["result"]["needs"].as_array().unwrap().len(), 2);
+    assert_sample("same-provider-resources.json", &reply);
+}
+
+#[tokio::test]
+async fn preserving_update_has_typed_action_removals_and_checked_no_difference_has_no_rows() {
+    let name = "@cortexkit/plugin-linear";
+    let store = memory_store();
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    install(&store, &old);
+    let mut connector: Value = serde_json::from_slice(&old.connector).unwrap();
+    let removed = connector["actions_baseline"].as_array_mut().unwrap().pop();
+    assert_eq!(removed.unwrap()["name"], "update_issue_status");
+    let next = SignedPackage::new(name, "1.1.0", connector, json!({"method":"none"}));
+
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    let update = &only_fact(&reply)["update"];
+    assert_eq!(update["from_version"], "1.0.0");
+    assert_eq!(update["keeps_access"], true);
+    let rows = update["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{update}");
+    assert_eq!(rows[0]["change"], "removed");
+    assert_eq!(rows[0]["label"], "update_issue_status");
+    assert_eq!(
+        rows[0]["before"],
+        json!({"risk":"write","ask_first":false,"targets":[]})
+    );
+    assert!(rows[0].get("after").is_none());
+    assert_sample("update-keeps-access.json", &reply);
+
+    let unchanged = check(&store, &[&old], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&unchanged)["update"],
+        json!({"from_version":"1.0.0","keeps_access":true,"rows":[]})
+    );
+}
+
+#[tokio::test]
+async fn url_update_revokes_access_and_reports_both_exact_addresses() {
+    let name = "@cortexkit/plugin-linear";
+    let store = memory_store();
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    install(&store, &old);
+    let mut connector: Value = serde_json::from_slice(&old.connector).unwrap();
+    connector["transport"]["url"] = json!("https://New.example.com/Team/mcp");
+    let next = SignedPackage::new(name, "2.0.0", connector, json!({"method":"none"}));
+
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({
+            "from_version":"1.0.0",
+            "keeps_access":false,
+            "rows":[{
+                "change":"changed",
+                "label":"url",
+                "before":"https://mcp.linear.app/mcp",
+                "after":"https://New.example.com/Team/mcp",
+            }],
+        })
+    );
+    assert_sample("update-url.json", &reply);
+}
+
+#[tokio::test]
+async fn update_rows_cover_tool_mode_sign_in_and_every_action_change_kind() {
+    let name = "@cortexkit/plugin-linear";
+    let store = memory_store();
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    install(&store, &old);
+    let next = SignedPackage::mcp(name, "2.0.0", "https://mcp.linear.app/mcp");
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    let update = &only_fact(&reply)["update"];
+    assert_eq!(update["keeps_access"], false);
+    let rows = update["rows"].as_array().unwrap();
+    let tools = rows.iter().find(|row| row["label"] == "tools").unwrap();
+    assert_eq!(
+        tools,
+        &json!({"change":"changed","label":"tools","before":"reviewed","after":"from_server"})
+    );
+    let sign_in = rows.iter().find(|row| row["label"] == "sign_in").unwrap();
+    assert_eq!(
+        sign_in,
+        &json!({
+            "change":"added",
+            "label":"sign_in",
+            "after":{"provider":"mcp","resource":"https://mcp.linear.app/mcp"},
+        })
+    );
+    assert_eq!(
+        rows.iter().filter(|row| row["change"] == "removed").count(),
+        5
+    );
+
+    let action_store = memory_store();
+    install(&action_store, &old);
+    let mut connector: Value = serde_json::from_slice(&old.connector).unwrap();
+    let actions = connector["actions_baseline"].as_array_mut().unwrap();
+    actions[0]["risk"] = json!("write");
+    actions.remove(1);
+    actions.push(json!({
+        "name":"archive_issue",
+        "risk":"write",
+        "input_schema":{"type":"object","properties":{"issue_id":{"type":"string"}}},
+    }));
+    let next = SignedPackage::new(name, "3.0.0", connector, json!({"method":"none"}));
+    let reply = check(&action_store, &[&next], Some(json!("compact/v2"))).await;
+    let rows = only_fact(&reply)["update"]["rows"].as_array().unwrap();
+    for (label, change) in [
+        ("archive_issue", "added"),
+        ("get_issue", "removed"),
+        ("search_issues", "changed"),
+    ] {
+        let row = rows.iter().find(|row| row["label"] == label).unwrap();
+        assert_eq!(row["change"], change, "{row}");
+        match change {
+            "added" => assert_eq!(
+                row["after"],
+                json!({"risk":"write","ask_first":false,"targets":[]})
+            ),
+            "removed" => assert_eq!(
+                row["before"],
+                json!({"risk":"read","ask_first":false,"targets":[]})
+            ),
+            _ => {
+                assert_eq!(
+                    row["before"],
+                    json!({"risk":"read","ask_first":false,"targets":[]})
+                );
+                assert_eq!(
+                    row["after"],
+                    json!({"risk":"write","ask_first":false,"targets":[]})
+                );
+            }
+        }
+    }
+}
+
+struct OneFleet;
+
+impl picks::Fleet for OneFleet {
+    async fn identity(&self) -> Result<Value, Refusal> {
+        Ok(json!({"agents":[{"agentId":"agent-one","displayName":"Ada"}]}))
+    }
+}
+
+#[tokio::test]
+async fn existing_required_choices_are_also_typed_on_their_package_fact() {
+    let package = SignedPackage::linear("@cortexkit/plugin-linear", "1.0.0", AuthMode::None);
+    let reply = check_with_fleet(
+        &memory_store(),
+        &[&package],
+        Some(json!("compact/v2")),
+        &OneFleet,
+    )
+    .await;
+    let choices = reply["result"]["card_picks"].clone();
+    assert_eq!(choices.as_array().unwrap().len(), 1);
+    assert_eq!(only_fact(&reply)["choices"], choices);
+    assert_eq!(only_fact(&reply)["warnings"], json!([]));
+}
+
+#[tokio::test]
+async fn absent_and_unknown_review_values_keep_legacy_reply_bytes() {
+    let package = SignedPackage::linear("@cortexkit/plugin-linear", "1.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    let baseline = check(&store, &[&package], None).await;
+    for review in [json!("compact/v3"), json!(42), Value::Null] {
+        assert_eq!(
+            check(&store, &[&package], Some(review)).await,
+            baseline,
+            "unknown review must be ignored"
+        );
+    }
+    assert_eq!(baseline["result"].get("facts"), None);
+    let legacy = include_str!(
+        "../../../tests/fixtures/catalog-consumer-plexus-check/plugin-check-linear.json"
+    );
+    assert_eq!(serde_json::to_string(&baseline).unwrap(), legacy);
+    assert_sample("old-mode.json", &baseline);
+}
+
+#[tokio::test]
+async fn compact_reply_over_one_mib_of_canonical_json_is_refused_by_package() {
+    let name = "@cortexkit/plugin-large-review";
+    let mut package = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    let mut connector: Value = serde_json::from_slice(&package.connector).unwrap();
+    connector["name"] = json!("x".repeat(600_000));
+    package = SignedPackage::new(name, "1.0.0", connector, json!({"method":"none"}));
+    let store = memory_store();
+
+    let reply = check(&store, &[&package], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        reply,
+        json!({"error":{"code":"review_too_large","detail":{"packages":[name]}}})
+    );
+    assert!(canonicalize(&reply).unwrap().len() <= 1024 * 1024);
+    assert_sample("review-too-large.json", &reply);
+
+    let legacy = check(&store, &[&package], Some(json!("future/review"))).await;
+    assert_eq!(legacy["result"]["ok"], true);
+    assert_eq!(legacy["result"].get("facts"), None);
+}
+
+#[tokio::test]
+async fn no_plugin_packages_still_checks_and_returns_an_empty_facts_list() {
+    let reply = check(&memory_store(), &[], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        reply,
+        json!({"result":{"card_section":"","facts":[],"ok":true}})
+    );
+}
+
+#[test]
+fn canonical_review_size_limit_is_inclusive() {
+    let package = Package {
+        name: "@cortexkit/plugin-linear".into(),
+        kind: "plugin".into(),
+        manifest_sha256: String::new(),
+        archive_sha256: String::new(),
+    };
+    let mut reply = json!({"result":{"ok":true,"facts":[],"padding":""}});
+    let overhead = canonicalize(&reply).unwrap().len();
+    reply["result"]["padding"] = json!("x".repeat(1024 * 1024 - overhead));
+    assert_eq!(canonicalize(&reply).unwrap().len(), 1024 * 1024);
+    assert_eq!(
+        super::super::review::enforce_size_limit(reply.clone(), std::slice::from_ref(&package)),
+        reply
+    );
+
+    reply["result"]["padding"] = json!("x".repeat(1024 * 1024 - overhead + 1));
+    assert_eq!(canonicalize(&reply).unwrap().len(), 1024 * 1024 + 1);
+    assert_eq!(
+        super::super::review::enforce_size_limit(reply, std::slice::from_ref(&package)),
+        json!({"error":{"code":"review_too_large","detail":{"packages":[package.name]}}})
+    );
+}
+
+#[tokio::test]
+async fn connectorless_plugin_has_a_null_connector_fact_and_connector_removal_row() {
+    let name = "@cortexkit/plugin-skills-only";
+    let package = SignedPackage::without_connector(name, "1.0.0");
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        reply["result"]["card_section"],
+        "Adds no service connection."
+    );
+    assert_eq!(
+        only_fact(&reply),
+        &json!({
+            "package":name,
+            "version":"1.0.0",
+            "connector":null,
+            "needs":[],
+            "update":null,
+            "warnings":[],
+            "choices":[],
+        })
+    );
+    assert_sample("connectorless.json", &reply);
+
+    let store = memory_store();
+    let old = SignedPackage::linear(name, "0.9.0", AuthMode::None);
+    install(&store, &old);
+    let next = SignedPackage::without_connector(name, "1.0.0");
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    let update = &only_fact(&reply)["update"];
+    assert_eq!(update["from_version"], "0.9.0");
+    assert_eq!(update["keeps_access"], false);
+    let rows = update["rows"].as_array().unwrap();
+    let connector = rows.iter().find(|row| row["label"] == "connector").unwrap();
+    assert_eq!(connector["change"], "removed");
+    assert_eq!(connector["before"]["name"], "Linear");
+    assert_eq!(connector["before"]["tools"], "reviewed");
+    assert!(connector.get("after").is_none());
+}
