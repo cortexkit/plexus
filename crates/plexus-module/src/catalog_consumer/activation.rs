@@ -276,88 +276,108 @@ impl Activation {
         &mut self,
         store: &PlexusStore,
         peer: &impl CatalogPeer,
-        changed: impl FnOnce(Vec<String>, bool),
+        mut changed: impl FnMut(Vec<String>, bool),
         events: &impl PluginAccessSink,
     ) -> Result<(), Refusal> {
-        let view = target_view(peer).await;
-        if view
-            .as_ref()
-            .ok()
-            .and_then(|view| view.generation)
-            .is_some_and(|number| Some(number) < self.install_generation)
-        {
-            return Ok(());
-        }
-        let read = view.and_then(|view| self.observe(view, events));
-        recover(store, events)?;
-        blocking_section(|| store.prune_catalog_plugin_pick_offers()).map_err(store_failure)?;
-        let InstallRead {
-            number,
-            generation,
-            revoked,
-            candidate_versions,
-        } = read?;
-        if let Some(generation) = generation.as_ref().filter(|generation| {
-            generation.has_revoked_pin()
-                || generation.is("degraded")
-                || self.blocked.contains(&generation.generation_id)
-        }) {
-            if generation.is("ready") {
-                self.block(&generation.generation_id);
+        // An ack refused with invalid_transition or plan_stale means the
+        // install set moved while the ack was in flight. Re-read it in the
+        // same pass instead of deferring to the next wake.
+        for _ in 0..2 {
+            let view = target_view(peer).await;
+            if view
+                .as_ref()
+                .ok()
+                .and_then(|view| view.generation)
+                .is_some_and(|number| Some(number) < self.install_generation)
+            {
+                return Ok(());
             }
-            self.publish_revocations(revoked, events);
-            self.install_generation = number.or(self.install_generation);
-            return Ok(());
-        }
-        let status = match generation.as_ref() {
-            Some(generation) if self.applied.as_ref() != Some(&generation.generation_id) => {
-                Some(picks::read_status(generation.card_id.as_deref(), peer).await?)
-            }
-            _ => None,
-        };
-        let backfilled = self.backfill.run(store, peer).await?;
-        let Some(generation) = generation else {
-            self.install_generation = number.or(self.install_generation);
-            self.publish_revocations(revoked, events);
-            changed(Vec::new(), backfilled);
-            return Ok(());
-        };
-        let applied = match apply(store, peer, &generation, status).await {
-            Ok(applied) => applied,
-            Err(error) => {
-                changed(Vec::new(), backfilled);
-                recover(store, events)?;
-                return Err(error);
-            }
-        };
-        let refresh = backfilled || !applied.changed_connections.is_empty();
-        changed(applied.changed_connections, refresh);
-        self.publish_revocations(revoked, events);
-        publish(events, &applied.pair_changes);
-        self.applied = Some(generation.generation_id.clone());
-        // The store is already updated, even if acknowledgement fails.
-        self.install_generation = number.or(self.install_generation);
-        if generation.state == "ready" && self.acked.as_ref() != Some(&generation.generation_id) {
-            match ack(peer, &generation.generation_id).await {
-                Ok(()) => self.acked = Some(generation.generation_id),
-                Err(error) if error.code == "activation_blocked" => {
-                    let revoked = self.revoked.union(&candidate_versions).cloned().collect();
-                    self.publish_revocations(revoked, events);
+            let read = view.and_then(|view| self.observe(view, events));
+            recover(store, events)?;
+            blocking_section(|| store.prune_catalog_plugin_pick_offers()).map_err(store_failure)?;
+            let InstallRead {
+                number,
+                generation,
+                revoked,
+                candidate_versions,
+            } = read?;
+            if let Some(generation) = generation.as_ref().filter(|generation| {
+                generation.has_revoked_pin()
+                    || generation.is("degraded")
+                    || self.blocked.contains(&generation.generation_id)
+            }) {
+                if generation.is("ready") {
                     self.block(&generation.generation_id);
-                    self.pending_revocations = Some((generation.generation_id, candidate_versions));
-                    events.reread_install();
                 }
+                self.publish_revocations(revoked, events);
+                self.install_generation = number.or(self.install_generation);
+                return Ok(());
+            }
+            let status = match generation.as_ref() {
+                Some(generation) if self.applied.as_ref() != Some(&generation.generation_id) => {
+                    Some(picks::read_status(generation.card_id.as_deref(), peer).await?)
+                }
+                _ => None,
+            };
+            let backfilled = self.backfill.run(store, peer).await?;
+            let Some(generation) = generation else {
+                self.install_generation = number.or(self.install_generation);
+                self.publish_revocations(revoked, events);
+                changed(Vec::new(), backfilled);
+                return Ok(());
+            };
+            let applied = match apply(store, peer, &generation, status).await {
+                Ok(applied) => applied,
                 Err(error) => {
-                    return Err(Refusal::new(
-                        error.code,
-                        format!(
-                            "acknowledge generation {:?}: {}",
-                            generation.generation_id, error.detail
-                        ),
-                    ));
+                    changed(Vec::new(), backfilled);
+                    recover(store, events)?;
+                    return Err(error);
+                }
+            };
+            let refresh = backfilled || !applied.changed_connections.is_empty();
+            changed(applied.changed_connections, refresh);
+            self.publish_revocations(revoked, events);
+            publish(events, &applied.pair_changes);
+            self.applied = Some(generation.generation_id.clone());
+            // The store is already updated, even if acknowledgement fails.
+            self.install_generation = number.or(self.install_generation);
+            if generation.state == "ready" && self.acked.as_ref() != Some(&generation.generation_id)
+            {
+                match ack(peer, &generation.generation_id).await {
+                    Ok(()) => self.acked = Some(generation.generation_id),
+                    Err(error) if error.code == "caller_forbidden" => {
+                        // This consumer is not required for the generation.
+                        // The id is final: settle it without retrying it.
+                        diag!(debug catalog: "plugin activation ack refused (caller_forbidden) for generation {:?}: not a required consumer; settling", generation.generation_id);
+                        self.acked = Some(generation.generation_id);
+                    }
+                    Err(error)
+                        if error.code == "invalid_transition" || error.code == "plan_stale" =>
+                    {
+                        continue;
+                    }
+                    Err(error) if error.code == "activation_blocked" => {
+                        let revoked = self.revoked.union(&candidate_versions).cloned().collect();
+                        self.publish_revocations(revoked, events);
+                        self.block(&generation.generation_id);
+                        self.pending_revocations =
+                            Some((generation.generation_id, candidate_versions));
+                        events.reread_install();
+                    }
+                    Err(error) => {
+                        return Err(Refusal::new(
+                            error.code,
+                            format!(
+                                "acknowledge generation {:?}: {}",
+                                generation.generation_id, error.detail
+                            ),
+                        ));
+                    }
                 }
             }
+            return Ok(());
         }
+        events.reread_install();
         Ok(())
     }
 }

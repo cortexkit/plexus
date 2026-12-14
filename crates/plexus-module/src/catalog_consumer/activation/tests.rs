@@ -850,3 +850,200 @@ async fn connector_list_without_category_read_authority_never_binds() {
     assert!(reconcile.reconcile(&state, Some(&snapshot)).is_err());
     assert_binding(&state, "auth_required", None, Some(id));
 }
+
+struct AckRefusalPeer<'a> {
+    signed: &'a Signed,
+    generation: Value,
+    ack_code: Option<&'a str>,
+    reads: std::sync::atomic::AtomicUsize,
+    acks: std::sync::Mutex<Vec<String>>,
+}
+
+impl<'a> AckRefusalPeer<'a> {
+    fn serving(signed: &'a Signed, id: &str, ack_code: Option<&'a str>) -> Self {
+        Self {
+            signed,
+            generation: generation(id, "ready", 100, vec![signed.pin.clone()]),
+            ack_code,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            acks: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl CatalogPeer for AckRefusalPeer<'_> {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        match method {
+            INSTALL_GENERATION => {
+                self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({"active":null,"ready":[self.generation]}))
+            }
+            ACK_ACTIVATION => {
+                let id = params["generation"].as_str().unwrap().to_owned();
+                assert_eq!(params, json!({"target":"install","generation":id.as_str()}));
+                self.acks.lock().unwrap().push(id.clone());
+                if let Some(code) = self.ack_code {
+                    // Exercise the same wire mapping the real Entorhinal peer
+                    // applies, so the preserved refusal code reaches reconcile.
+                    return crate::catalog_consumer::blobs::catalog_reply(
+                        method,
+                        Ok(
+                            serde_json::to_vec(&json!({"error":{"code":code,"message":"refused"}}))
+                                .unwrap(),
+                        ),
+                    );
+                }
+                Ok(json!({"generation":self.generation}))
+            }
+            "catalog.read_blob" => {
+                assert_eq!(params["sha256"], self.signed.pin["manifest_sha256"]);
+                let bytes = &self.signed.package;
+                Ok(chunk(bytes, 0, bytes.len()))
+            }
+            "catalog.read_member" => {
+                assert_eq!(params["archive_sha256"], self.signed.pin["archive_sha256"]);
+                let bytes = match params["path"].as_str().unwrap() {
+                    "connector.json" => &self.signed.connector,
+                    "GUIDE.md" => GUIDE,
+                    path => panic!("unexpected path: {path}"),
+                };
+                Ok(chunk(bytes, 0, bytes.len()))
+            }
+            method => panic!("unexpected method: {method}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn ack_caller_forbidden_settles_without_retry() {
+    let (_scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
+    let mut activation = Activation::default();
+    let peer = AckRefusalPeer::serving(&signed, "forbidden", Some("caller_forbidden"));
+    let events = |_: &[PluginPairChange]| {};
+    // A caller_forbidden ack is final for that id, so reconcile succeeds:
+    // the spawn loop only warns on Err, and Ok means no deferral.
+    activation
+        .reconcile(&store, &peer, |_, _| {}, &events)
+        .await
+        .unwrap();
+    assert_eq!(activation.acked.as_deref(), Some("forbidden"));
+    assert_eq!(peer.acks.lock().unwrap().as_slice(), ["forbidden"]);
+    // The install itself is still applied locally.
+    assert_eq!(
+        store.catalog_plugin_installs().unwrap()[0].generation_id,
+        "forbidden"
+    );
+    // Reconciling the same generation never acks it again.
+    activation
+        .reconcile(&store, &peer, |_, _| {}, &events)
+        .await
+        .unwrap();
+    assert_eq!(peer.acks.lock().unwrap().len(), 1);
+    assert_eq!(activation.acked.as_deref(), Some("forbidden"));
+}
+
+#[tokio::test]
+async fn ack_after_caller_forbidden_processes_later_generation() {
+    let (_scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
+    let mut activation = Activation::default();
+    let events = |_: &[PluginPairChange]| {};
+    let first = AckRefusalPeer::serving(&signed, "first", Some("caller_forbidden"));
+    activation
+        .reconcile(&store, &first, |_, _| {}, &events)
+        .await
+        .unwrap();
+    assert_eq!(activation.acked.as_deref(), Some("first"));
+    let second = AckRefusalPeer::serving(&signed, "second", None);
+    activation
+        .reconcile(&store, &second, |_, _| {}, &events)
+        .await
+        .unwrap();
+    assert_eq!(second.acks.lock().unwrap().as_slice(), ["second"]);
+    assert_eq!(activation.acked.as_deref(), Some("second"));
+    // Identical pins need no local change, but the later id is still acked.
+    assert_eq!(store.catalog_plugin_installs().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn ack_plan_stale_rereads_install_set_in_the_same_pass() {
+    let (_scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
+    let stale = generation("stale", "ready", 100, vec![signed.pin.clone()]);
+    let fresh = generation("fresh", "ready", 200, vec![signed.pin.clone()]);
+    let views = [stale, fresh];
+    let peer = StalePeer {
+        signed: &signed,
+        views: &views,
+        reads: std::sync::atomic::AtomicUsize::new(0),
+        acks: std::sync::Mutex::new(Vec::new()),
+    };
+    let mut activation = Activation::default();
+    let events = |_: &[PluginPairChange]| {};
+    activation
+        .reconcile(&store, &peer, |_, _| {}, &events)
+        .await
+        .unwrap();
+    // One reconcile pass re-read the install set after the stale ack.
+    assert_eq!(peer.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(peer.acks.lock().unwrap().as_slice(), ["stale", "fresh"]);
+    assert_eq!(activation.acked.as_deref(), Some("fresh"));
+    // Identical pins need no local change; the fresh id is still acked.
+    assert_eq!(store.catalog_plugin_installs().unwrap().len(), 1);
+}
+
+struct StalePeer<'a> {
+    signed: &'a Signed,
+    views: &'a [Value],
+    reads: std::sync::atomic::AtomicUsize,
+    acks: std::sync::Mutex<Vec<String>>,
+}
+
+impl CatalogPeer for StalePeer<'_> {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
+        match method {
+            INSTALL_GENERATION => {
+                let index = self
+                    .reads
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    .min(self.views.len() - 1);
+                Ok(json!({"active":null,"ready":[self.views[index]]}))
+            }
+            ACK_ACTIVATION => {
+                let id = params["generation"].as_str().unwrap().to_owned();
+                self.acks.lock().unwrap().push(id.clone());
+                if id == "stale" {
+                    return crate::catalog_consumer::blobs::catalog_reply(
+                        method,
+                        Ok(serde_json::to_vec(
+                            &json!({"error":{"code":"plan_stale","message":"stale"}}),
+                        )
+                        .unwrap()),
+                    );
+                }
+                let view = self
+                    .views
+                    .iter()
+                    .find(|view| view["generation_id"] == id)
+                    .unwrap();
+                Ok(json!({"generation":view}))
+            }
+            "catalog.read_blob" => {
+                assert_eq!(params["sha256"], self.signed.pin["manifest_sha256"]);
+                let bytes = &self.signed.package;
+                Ok(chunk(bytes, 0, bytes.len()))
+            }
+            "catalog.read_member" => {
+                assert_eq!(params["archive_sha256"], self.signed.pin["archive_sha256"]);
+                let bytes = match params["path"].as_str().unwrap() {
+                    "connector.json" => &self.signed.connector,
+                    "GUIDE.md" => GUIDE,
+                    path => panic!("unexpected path: {path}"),
+                };
+                Ok(chunk(bytes, 0, bytes.len()))
+            }
+            method => panic!("unexpected method: {method}"),
+        }
+    }
+}

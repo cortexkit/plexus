@@ -151,11 +151,35 @@ fn operation_refusal(method: &str, code: &str) -> Refusal {
             "Entorhinal could not find the review card",
         );
     }
-    if method == super::activation::ACK_ACTIVATION && code == "activation_blocked" {
-        return Refusal::new(
-            "activation_blocked",
-            "Entorhinal refused to activate the generation",
-        );
+    if method == super::activation::ACK_ACTIVATION {
+        match code {
+            "activation_blocked" => {
+                return Refusal::new(
+                    "activation_blocked",
+                    "Entorhinal refused to activate the generation",
+                );
+            }
+            // A caller_forbidden ack is final for that generation id: this
+            // consumer is not required for it, so there is nothing to retry.
+            "caller_forbidden" => {
+                return Refusal::new(
+                    "caller_forbidden",
+                    "Entorhinal refused the ack (caller_forbidden)",
+                );
+            }
+            // The install set moved while the ack was in flight; the caller
+            // re-reads it in the same pass.
+            "invalid_transition" => {
+                return Refusal::new(
+                    "invalid_transition",
+                    "Entorhinal refused the ack (invalid_transition)",
+                );
+            }
+            "plan_stale" => {
+                return Refusal::new("plan_stale", "Entorhinal refused the ack (plan_stale)");
+            }
+            _ => {}
+        }
     }
     peer_refusal(code)
 }
