@@ -9,9 +9,9 @@ pins of the web and code search definitions Plexus serves:
 
 `catalog.request.json` is the named request Chat Views sends as
 `reserved:occipital`, without a preset or selectors. `catalog.reply.json`
-is the full provider reply, including `generation` and the current definitions
-for both tools with views. Other callers' preset-less discovery still lists
-presets but no tools.
+is the full provider reply, including `generation`, `"capabilities":{"call_key":true}`,
+and the current definitions for both tools with views. Other callers' preset-less
+discovery still lists presets but no tools or session capabilities.
 
 `views.reply.json` is the bare `tool.views` reply. Each view has an empty
 `template`, a `template_revision` of 1, no reads, a revision-2 record schema,

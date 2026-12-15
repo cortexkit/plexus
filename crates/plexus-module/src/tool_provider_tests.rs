@@ -276,6 +276,36 @@ async fn tool_catalog_route_uses_preset_despite_capabilities() {
 }
 
 #[tokio::test]
+async fn catalog_declares_only_call_key_for_presets_and_selectors() {
+    use subc_protocol::{FrameType, Principal};
+
+    for arguments in [
+        json!({"preset": "head"}),
+        json!({"preset": "worker"}),
+        json!({"preset": "reader"}),
+        json!({"preset": "flow"}),
+        json!({"preset": "head", "params": {"tools": [WEB_SEARCH_TOOL]}}),
+        json!({"preset": "head", "params": {"tools": [WEB_SEARCH_TOOL], "direct": []}}),
+        json!({"params": {"tools": ["plugin:missing/v1"]}}),
+        json!({"params": {"tools": ["plugin:missing/v1"], "direct": []}}),
+    ] {
+        let frame = send_metadata(Principal::Direct, ops::TOOL_CATALOG, arguments.clone()).await;
+        assert_eq!(frame.header.ty, FrameType::Response, "{arguments}");
+        let answer: Value = serde_json::from_slice(&frame.body).unwrap();
+        assert_eq!(
+            answer["capabilities"],
+            json!({"call_key": true}),
+            "{arguments}"
+        );
+    }
+
+    let frame = send_metadata(Principal::Direct, ops::TOOL_CATALOG, json!({})).await;
+    assert_eq!(frame.header.ty, FrameType::Response);
+    let answer: Value = serde_json::from_slice(&frame.body).unwrap();
+    assert!(answer.get("capabilities").is_none());
+}
+
+#[tokio::test]
 async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
     use subc_protocol::{FrameType, Principal};
 
@@ -381,6 +411,7 @@ async fn tool_display_catalog_sample_matches_chat_views_request() {
     let answer: CatalogAnswer = serde_json::from_slice(&frame.body)
         .expect("Chat Views must receive the bare catalog answer, including generation");
     assert!(!answer.generation.is_empty());
+    assert_eq!(json!(answer.capabilities), json!({"call_key": true}));
     assert_eq!(names(&answer), [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL]);
     let worker = send_metadata(
         Principal::Direct,

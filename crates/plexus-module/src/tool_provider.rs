@@ -5,8 +5,8 @@ pub(crate) mod offer_watch;
 use cortexkit_role_tool_provider::{
     catalog::{
         check_direct_param, check_flat_schema, check_modes, schema_digest, select_direct,
-        select_tools, serves_call_mode, CapabilityGuide, CatalogAnswer, CatalogRequest,
-        CatalogTool, GuideSection,
+        select_tools, serves_call_mode, session_capabilities, CapabilityGuide, CatalogAnswer,
+        CatalogRequest, CatalogTool, GuideSection,
     },
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
@@ -786,7 +786,8 @@ fn catalog_answer(
 ) -> Result<CatalogAnswer, ErrorBody> {
     // Generation identifies the full advertised definitions, independent of
     // tool selection; catalog_digest covers the actual answer.
-    let tools = if display_reader && request.preset.is_none() && request.params.is_empty() {
+    let display_discovery = display_reader && request.preset.is_none() && request.params.is_empty();
+    let tools = if display_discovery {
         // Chat Views uses the default catalog to find the tools whose views it
         // can join. Other callers use that catalog to discover presets only.
         tools
@@ -797,6 +798,16 @@ fn catalog_answer(
         tools_for(request.preset.as_deref(), &request.params, tools, plugins)?
     };
     let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
+    if display_discovery
+        || request.preset.is_some()
+        || request.params.contains_key("tools")
+        || request.params.contains_key("direct")
+    {
+        answer = answer.with_capabilities(Map::from_iter([(
+            session_capabilities::CALL_KEY.to_owned(),
+            Value::Bool(true),
+        )]));
+    }
     // Guides are hashed catalog content. Serve them with explicit tool
     // selection so existing callers keep exactly the catalog they pinned.
     if request.params.contains_key("tools") {

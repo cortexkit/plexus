@@ -1,4 +1,7 @@
 {
+  "capabilities": {
+    "call_key": true
+  },
   "capability_guides": {
     "plugin:alpha/v1": {
       "guide": "Find a page by name."
@@ -18,7 +21,7 @@
       ]
     }
   },
-  "catalog_digest": "sha256:b5deefde320f791ee5de9e9a65be6413dfed505e7c25025907867539bc38197c",
+  "catalog_digest": "sha256:eba2e1940b767e44c8e4c8811136c36c0e492dbf04c565db2cf9512626111dac",
   "generation": "sha256:c706964f18437568b6ccc5769a0d5aefb926859a33b36218db10679e7097b77d",
   "tools": [
     {

@@ -1,4 +1,7 @@
 {
+  "capabilities": {
+    "call_key": true
+  },
   "capability_guides": {
     "web.search/v1": {
       "guide": "Searches public web pages and returns ranked results with title, address, date when known, and a short excerpt. Use it for documentation, release notes, error messages, vendor changes and news.\n- Web search refuses queries that look like code lookups.\n- Private repositories, pinned versions and local files are not on the web. Read them from disk.\n- Filters: `include_domains` (bare hostnames such as `docs.github.com`) and `recency` (`day`, `week`, `month`, `year`).\n- Never put a key, token or password in a query. Queries are kept in the audit record, with secret-looking words redacted.\n- A `rate_limited` refusal carries `retry_after_ms`. Wait that long before you search again.",
@@ -12,7 +15,7 @@
       ]
     }
   },
-  "catalog_digest": "sha256:1ad68502f062ab341365c6721770965c7b569065d3945b84a858cef6df96a0c6",
+  "catalog_digest": "sha256:d2a379ead7eaf54513ab96e367c87f4463719c647aef9ec5d2f8215b6dc18f30",
   "generation": "sha256:d585c30d6c816b6846eede986c93403a1017838a8a4e34e14282914f4106b447",
   "tools": [
     {

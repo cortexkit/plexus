@@ -13,10 +13,14 @@ requests through that route and compares the raw response bytes and `SHA256SUMS`
 | `no-preset.reply.json` | `{}` | None |
 
 Consumers discover the served `presets` list from the full no-preset reply.
-Named preset replies do not repeat the list. Plexus accepts but ignores the
-retired `params.capabilities` member; see the [legacy request vectors](../tool-catalog/README.md).
-Digest-only replies contain only `generation` and `catalog_digest`, with the
-same digests as their corresponding full replies.
+That discovery reply has no session capabilities. Named preset replies do not
+repeat the list; they declare `"capabilities":{"call_key":true}` so runners can
+send call keys. Plexus accepts but ignores the retired `params.capabilities`
+member; see the [legacy request vectors](../tool-catalog/README.md). The
+declaration is covered by `catalog_digest` but does not change `generation`,
+which identifies the full advertised tool definitions. Digest-only replies
+contain only `generation` and `catalog_digest`, with the same digests as their
+corresponding full replies.
 
 To regenerate after an intentional change, run in a writable Linux checkout:
 
