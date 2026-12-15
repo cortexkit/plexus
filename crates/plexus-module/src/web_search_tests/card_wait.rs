@@ -654,7 +654,9 @@ async fn restart_withdraws_an_unhanded_card_and_failed_withdraw_is_retried() {
         CHANNEL,
         EPOCH,
         42,
-        serde_json::to_vec(&json!({"name":"web_search","arguments":{"query":QUERY}})).unwrap(),
+        serde_json::to_vec(&json!({"name":"web_search","schema_pin":WEB_SEARCH_PIN,
+            "arguments":{"query":QUERY}}))
+        .unwrap(),
     )
     .unwrap();
     assert!(
