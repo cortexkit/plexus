@@ -584,6 +584,7 @@ pub(crate) mod tests {
                 capability: PluginCapability {
                     tag: tag.into(),
                     title: title.into(),
+                    summary: "Finds pages in a workspace.".into(),
                     guide: "Guide".into(),
                 },
                 tool_names: BTreeSet::from([tool.into()]),
@@ -1487,6 +1488,7 @@ pub(crate) mod tests {
                 &PluginCapability {
                     tag: "plugin:notion/v1".into(),
                     title: TITLE.into(),
+                    summary: "Finds pages in a workspace.".into(),
                     guide: "Guide".into(),
                 }
             )

@@ -34,6 +34,7 @@ pub struct Install {
     pub capability_tag: Option<String>,
     pub capability_title: Option<String>,
     pub capability_guide: Option<String>,
+    pub capability_summary: Option<String>,
 }
 
 pub struct ReviewedPlugin {
@@ -49,6 +50,7 @@ pub struct ReviewedPlugin {
 pub struct PluginCapability {
     pub tag: String,
     pub title: String,
+    pub summary: String,
     pub guide: String,
 }
 
@@ -83,7 +85,7 @@ const PICK_OFFER_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 const INSTALL_COLUMNS: &str = "package, version, manifest_sha256, archive_sha256, key,
     connection_id, generation_id, key_provider, credential_id,
-    capability_tag, capability_title, capability_guide";
+    capability_tag, capability_title, capability_guide, capability_summary";
 
 fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
     Ok(Install {
@@ -99,6 +101,7 @@ fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
         capability_tag: row.get(9)?,
         capability_title: row.get(10)?,
         capability_guide: row.get(11)?,
+        capability_summary: row.get(12)?,
     })
 }
 
@@ -186,9 +189,13 @@ impl PlexusStore {
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             conn.execute(
-                "UPDATE catalog_plugin_installs SET capability_tag=?1, capability_title=?2, capability_guide=?3
-                 WHERE package=?4 AND manifest_sha256=?5 AND capability_tag IS NULL",
-                params![capability.tag, capability.title, capability.guide, install.package, install.manifest_sha256],
+                "UPDATE catalog_plugin_installs
+                 SET capability_tag=?1, capability_title=?2, capability_summary=?3, capability_guide=?4
+                 WHERE package=?5 AND manifest_sha256=?6
+                   AND (capability_tag IS NULL OR (capability_tag=?1
+                        AND (capability_title IS NULL OR capability_summary IS NULL)))",
+                params![capability.tag, capability.title, capability.summary, capability.guide,
+                    install.package, install.manifest_sha256],
             ).map(|changed| changed != 0)
         })
     }
@@ -490,8 +497,16 @@ fn set_capability_on_conn(
     capability: Option<&PluginCapability>,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE catalog_plugin_installs SET capability_tag=?1, capability_title=?2, capability_guide=?3 WHERE package=?4",
-        params![capability.map(|cap| &cap.tag), capability.map(|cap| &cap.title), capability.map(|cap| &cap.guide), package],
+        "UPDATE catalog_plugin_installs
+         SET capability_tag=?1, capability_title=?2, capability_summary=?3, capability_guide=?4
+         WHERE package=?5",
+        params![
+            capability.map(|cap| &cap.tag),
+            capability.map(|cap| &cap.title),
+            capability.map(|cap| &cap.summary),
+            capability.map(|cap| &cap.guide),
+            package
+        ],
     )?;
     Ok(())
 }

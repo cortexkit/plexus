@@ -1567,6 +1567,10 @@ CREATE INDEX web_search_card_wait_expiry ON web_search_card_wait(expires_at_ms);
 CREATE INDEX web_search_card_wait_state ON web_search_card_wait(state, next_check_at_ms);
 "#,
     },
+    Migration {
+        version: 81,
+        statements: "ALTER TABLE catalog_plugin_installs ADD COLUMN capability_summary TEXT;",
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

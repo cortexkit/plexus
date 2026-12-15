@@ -90,6 +90,7 @@ impl Fixture {
                         capability: PluginCapability {
                             tag: "plugin:alpha".into(),
                             title: "Alpha".into(),
+                            summary: "Finds pages in a workspace.".into(),
                             guide: "Guide".into(),
                         },
                         tool_names: BTreeSet::from(["alpha_search".into(), "alpha_update".into()]),

@@ -500,6 +500,7 @@ async fn review_package(
         capability: PluginCapability {
             tag: connector.capability.tag.into(),
             title: connector.capability.title.into(),
+            summary: connector.capability.summary.into(),
             guide,
         },
         tool_names,

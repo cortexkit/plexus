@@ -4,10 +4,14 @@
   },
   "capability_guides": {
     "plugin:alpha/v1": {
-      "guide": "Find a page by name."
+      "guide": "Find a page by name.",
+      "summary": "Finds reference pages in the Alpha documentation.",
+      "title": "Alpha Documentation"
     },
     "plugin:zeta/v1": {
-      "guide": "Search the workspace."
+      "guide": "Search the workspace.",
+      "summary": "Searches documents in a Zeta workspace.",
+      "title": "Zeta Workspace Search"
     },
     "web.search/v1": {
       "guide": "Searches public web pages and returns ranked results with title, address, date when known, and a short excerpt. Use it for documentation, release notes, error messages, vendor changes and news.\n- Web search refuses queries that look like code lookups.\n- Private repositories, pinned versions and local files are not on the web. Read them from disk.\n- Filters: `include_domains` (bare hostnames such as `docs.github.com`) and `recency` (`day`, `week`, `month`, `year`).\n- Never put a key, token or password in a query. Queries are kept in the audit record, with secret-looking words redacted.\n- A `rate_limited` refusal carries `retry_after_ms`. Wait that long before you search again.",
@@ -21,8 +25,8 @@
       ]
     }
   },
-  "catalog_digest": "sha256:1326402a0264f717537c26b3513396a60e01ce87d9e6377f6da8dd883a92117f",
-  "generation": "sha256:80a659ee0245882bd4ca763059fb773e1815de524a13cf28a264c56b016ee858",
+  "catalog_digest": "sha256:d9982ca4a54ee8653131ca81c42a45f68fe280c61235d9fc44d561fd494ecf7c",
+  "generation": "sha256:e1569a94c0c3a40d08787078a7cfbaaa4a33a0ec5211cc7c59611dbac96cdd88",
   "tools": [
     {
       "capabilities": [

@@ -190,6 +190,7 @@ impl PlexusStore {
             let capability = PluginCapability {
                 tag,
                 title: manifest.manifest.name.clone(),
+                summary: "Provides tools from an MCP server added by the operator.".into(),
                 guide: "This MCP server was added by the operator. Tools and their descriptions come from the server.".into(),
             };
             let local = ReviewedPlugin {

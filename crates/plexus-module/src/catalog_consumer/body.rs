@@ -27,6 +27,7 @@ pub(super) enum Actions {
 pub(super) struct Capability<'a> {
     pub(super) tag: &'a str,
     pub(super) title: &'a str,
+    pub(super) summary: &'a str,
     pub(super) guide: File<'a>,
 }
 
@@ -193,7 +194,12 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         oauth_profile,
         key_provider,
         actions,
-        capability: Capability { tag, title, guide },
+        capability: Capability {
+            tag,
+            title,
+            summary,
+            guide,
+        },
     }))
 }
 

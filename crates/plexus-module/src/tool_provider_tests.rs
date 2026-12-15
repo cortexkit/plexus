@@ -639,6 +639,53 @@ fn catalog_selection_guides_only_cover_answered_tools() {
     }
 }
 
+#[test]
+fn catalog_selection_caps_optional_guides_without_dropping_tools() {
+    use cortexkit_role_tool_provider::catalog::check_capability_guides;
+
+    let mut snapshot = PluginSnapshot::default();
+    let mut selectors = vec![WEB_SEARCH_TOOL.to_owned(), CODE_SEARCH_TOOL.to_owned()];
+    let tags: Vec<_> = (0..33)
+        .map(|i| format!("plugin:workspace{i:02}/v1"))
+        .collect();
+    for (i, tag) in tags.iter().enumerate() {
+        let name = format!("workspace{i:02}_search");
+        let schema = json!({"type":"object", "additionalProperties":false});
+        snapshot.tools.insert(
+            name.clone(),
+            PluginTool {
+                definition: CatalogTool::new(&name, schema_digest(&schema).unwrap(), 1, schema)
+                    .with_capabilities(vec![tag.clone()]),
+                connection: format!("workspace{i:02}"),
+                action: "search".into(),
+                advertised: true,
+            },
+        );
+        snapshot.guides.insert(
+            tag.clone(),
+            CapabilityGuide::titled("Workspace Search", "Finds documents in a workspace."),
+        );
+    }
+    selectors.extend(tags.iter().rev().cloned());
+    let arguments = json!({"preset":"head","params":{"tools":selectors}});
+    let wire = catalog_reply(arguments.as_object().unwrap(), &snapshot, false).unwrap();
+    let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
+    check_capability_guides(&answer).unwrap();
+    assert_eq!(answer.tools.len(), 35);
+    for tag in &tags {
+        assert!(answer
+            .tools
+            .iter()
+            .any(|tool| tool.capabilities.contains(tag)));
+    }
+    assert_eq!(answer.capability_guides.len(), 32);
+    assert!(answer.capability_guides.contains_key(WEB_SEARCH_TAG));
+    assert!(answer.capability_guides.contains_key(CODE_SEARCH_TAG));
+    for (i, tag) in tags.iter().enumerate() {
+        assert_eq!(answer.capability_guides.contains_key(tag), i < 30, "{tag}");
+    }
+}
+
 fn assert_catalog_guide_section(tool: &str, tag: &str, requires: &str, sentence: &str) {
     let answer = fetch(json!({"tools": [tool]}), None, Some("head")).unwrap();
     cortexkit_role_tool_provider::catalog::check_capability_guides(&answer).unwrap();

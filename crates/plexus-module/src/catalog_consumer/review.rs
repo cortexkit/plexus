@@ -254,6 +254,7 @@ mod tests {
             capability_tag: None,
             capability_title: None,
             capability_guide: None,
+            capability_summary: None,
         };
         let update = update_for(&install, None, Some(&next), None);
         assert_eq!(update["from_version"], "0.9.0");

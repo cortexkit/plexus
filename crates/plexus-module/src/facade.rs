@@ -1250,7 +1250,10 @@ impl FacadeArguments<'_> {
 #[cfg(test)]
 pub(crate) mod plugin_tests {
     use super::*;
-    use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
+    use cortexkit_role_tool_provider::{
+        catalog::{check_capability_guides, CatalogAnswer},
+        ops::TOOL_CATALOG,
+    };
     use plexus_core::storage::catalog_plugins::{
         InstallPicks, PluginCapability, PluginPackageAccess, ReviewedPlugin,
     };
@@ -1310,7 +1313,18 @@ pub(crate) mod plugin_tests {
             PluginPackageAccess {
                 capability: PluginCapability {
                     tag: tag.into(),
-                    title: "Capability title".into(),
+                    title: if rest_url.is_some() {
+                        "Alpha Documentation"
+                    } else {
+                        "Zeta Workspace Search"
+                    }
+                    .into(),
+                    summary: if rest_url.is_some() {
+                        "Finds reference pages in the Alpha documentation."
+                    } else {
+                        "Searches documents in a Zeta workspace."
+                    }
+                    .into(),
                     guide: guide.into(),
                 },
                 tool_names: BTreeSet::from([tool.into()]),
@@ -1527,6 +1541,52 @@ pub(crate) mod plugin_tests {
     }
 
     #[test]
+    fn catalog_keeps_legacy_plugin_tools_without_invalid_guides() {
+        let scratch = Scratch::database("plugin-tools-legacy-guides");
+        let store = Arc::new(
+            PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+                scratch.path().to_str().unwrap(),
+            ))
+            .unwrap(),
+        );
+        commit(
+            &store,
+            "install",
+            vec![plugin(Some("https://example.test"), "1.0.0", "Guide")],
+            &[],
+        );
+        let conn = rusqlite::Connection::open(scratch.path()).unwrap();
+        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let invalid_title = "ä".repeat(41);
+        let invalid_summary = "ä".repeat(121);
+        for (title, summary) in [
+            (Some("Alpha Documentation"), None),
+            (None, Some("Finds reference pages.")),
+            (Some("Alpha Documentation"), Some(invalid_summary.as_str())),
+            (Some(invalid_title.as_str()), Some("Finds reference pages.")),
+        ] {
+            conn.execute(
+                "UPDATE catalog_plugin_installs SET capability_title=?1, capability_summary=?2",
+                (title, summary),
+            )
+            .unwrap();
+            let state = module(runtime_for_test(Arc::clone(&store)));
+            let wire = call(
+                &state,
+                &routes,
+                TOOL_CATALOG,
+                json!({"preset":"head","params":{"tools":["plugin:alpha/v1"]}}),
+            );
+            let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
+            check_capability_guides(&answer).unwrap();
+            assert!(answer.capability_guides.is_empty());
+            assert_eq!(answer.tools.len(), 1);
+            assert_eq!(answer.tools[0].name, REST_TOOL);
+            assert_eq!(answer.tools[0].capabilities, ["plugin:alpha/v1"]);
+        }
+    }
+
+    #[test]
     fn catalog_tracks_installs_guides_and_retired_names_without_restart() {
         const REST: &str = "https://example.test";
         const ZETA: &str = "@cortexkit/plugin-zeta";
@@ -1572,6 +1632,24 @@ pub(crate) mod plugin_tests {
                 .map(|tool| tool["name"].as_str().unwrap())
                 .collect::<Vec<_>>(),
             ["web_search", REST_TOOL, MCP_TOOL]
+        );
+        let decoded: CatalogAnswer = serde_json::from_value(answer.clone()).unwrap();
+        check_capability_guides(&decoded).unwrap();
+        assert_eq!(
+            answer["capability_guides"]["plugin:alpha/v1"],
+            json!({
+                "title": "Alpha Documentation",
+                "summary": "Finds reference pages in the Alpha documentation.",
+                "guide": "Find a page by name.",
+            })
+        );
+        assert_eq!(
+            answer["capability_guides"]["plugin:zeta/v1"],
+            json!({
+                "title": "Zeta Workspace Search",
+                "summary": "Searches documents in a Zeta workspace.",
+                "guide": "Search the workspace.",
+            })
         );
         pinned_in("plugin-access-v1.3", "tools-catalog.json", &answer);
         assert_eq!(

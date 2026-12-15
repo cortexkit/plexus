@@ -1722,6 +1722,7 @@ mod plugin_tests {
         PluginCapability {
             tag: "plugin:alpha".into(),
             title: "Alpha tools".into(),
+            summary: "Finds pages in a workspace.".into(),
             guide: "Guide".into(),
         }
     }

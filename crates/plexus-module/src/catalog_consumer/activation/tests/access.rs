@@ -1433,6 +1433,48 @@ async fn same_closure_cannot_reassign_live_or_retired_tool_names() {
 }
 
 #[tokio::test]
+async fn backfill_restores_the_summary_from_the_pinned_package_once() {
+    let (scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let events = Events::default();
+    let mut activation = Activation::default();
+    Peer::new("install", &[&signed])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let package: Value = serde_json::from_slice(&signed.package).unwrap();
+    let summary = package["body"]["capability"]["summary"].as_str().unwrap();
+    let installed = store.catalog_plugin_installs().unwrap();
+    assert_eq!(installed[0].capability_summary.as_deref(), Some(summary));
+
+    rusqlite::Connection::open(scratch.path())
+        .unwrap()
+        .execute(
+            "UPDATE catalog_plugin_installs SET capability_summary=NULL",
+            [],
+        )
+        .unwrap();
+    let pins = [&signed];
+    let peer = Peer::new("install", &pins).active();
+    for refresh in [true, false] {
+        activation
+            .reconcile(
+                &store,
+                &peer,
+                |ids, changed| {
+                    assert!(ids.is_empty());
+                    assert_eq!(changed, refresh);
+                },
+                &events,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.catalog_plugin_installs().unwrap(), installed);
+        assert_eq!(peer.calls("catalog.read_blob"), 1);
+    }
+}
+
+#[tokio::test]
 async fn backfill_uses_signed_blobs_and_keeps_a_bad_legacy_install_out_of_tools() {
     let store = crate::test_support::open_memory_store("catalog-backfill");
     let old = one_action(NOTION, "search", None);
@@ -1486,6 +1528,10 @@ async fn backfill_uses_signed_blobs_and_keeps_a_bad_legacy_install_out_of_tools(
     assert_eq!(
         backfilled.capability_title.as_deref(),
         package["body"]["capability"]["title"].as_str()
+    );
+    assert_eq!(
+        backfilled.capability_summary.as_deref(),
+        package["body"]["capability"]["summary"].as_str()
     );
     assert_eq!(
         backfilled.capability_guide.as_deref(),

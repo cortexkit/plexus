@@ -2,7 +2,7 @@ use super::{store_failure, CatalogPeer, Claims, Refusal};
 use crate::blocking_section;
 use crate::catalog_consumer::{key_is_loaded, review_package, Package, ReviewedConnector};
 use plexus_core::diag;
-use plexus_core::storage::catalog_plugins::Install;
+use plexus_core::storage::catalog_plugins::{is_local_plugin, Install};
 use plexus_core::PlexusStore;
 use std::collections::BTreeSet;
 
@@ -19,7 +19,12 @@ impl Backfill {
     ) -> Result<bool, Refusal> {
         let installed =
             blocking_section(|| store.catalog_plugin_installs()).map_err(store_failure)?;
-        let legacy = installed.iter().filter(|row| row.capability_tag.is_none());
+        let legacy = installed.iter().filter(|row| {
+            !is_local_plugin(&row.package)
+                && (row.capability_tag.is_none()
+                    || row.capability_title.is_none()
+                    || row.capability_summary.is_none())
+        });
         let pins: BTreeSet<_> = legacy.clone().map(pin).collect();
         self.logged.retain(|entry| pins.contains(entry));
         if pins.is_empty() {
@@ -87,7 +92,13 @@ async fn review(
     .await?
     .ok_or_else(mismatch)?;
     let old = blocking_section(|| store.cached_manifest(&install.key)).map_err(store_failure)?;
-    if *old != reviewed.manifest.manifest || install.key_provider != reviewed.key_provider {
+    if *old != reviewed.manifest.manifest
+        || install.key_provider != reviewed.key_provider
+        || install
+            .capability_tag
+            .as_ref()
+            .is_some_and(|tag| *tag != reviewed.capability.tag)
+    {
         return Err(mismatch());
     }
     Ok(reviewed)

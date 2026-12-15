@@ -141,6 +141,7 @@ fn access(review_id: &str, drop_write: bool, agents: &[&str]) -> PluginPackageAc
         capability: PluginCapability {
             tag: "plugin:alpha".into(),
             title: "Alpha".into(),
+            summary: "Finds pages in a workspace.".into(),
             guide: "Guide".into(),
         },
         tool_names,
@@ -729,6 +730,56 @@ fn migration_71_keeps_a_v69_legacy_pair_and_backfill_leaves_its_grants_alone() {
 }
 
 #[test]
+fn migration_81_preserves_legacy_capabilities_and_is_idempotent() {
+    let path = Scratch::database("plugin-capability-summary-migrate");
+    let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+    let raw = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    let v80 = MIGRATIONS
+        .iter()
+        .position(|migration| migration.version == 80)
+        .unwrap();
+    raw.migrate("plexus", &MIGRATIONS[..=v80]).unwrap();
+    raw.with_conn_fenced(|conn| {
+        conn.execute_batch(
+            "INSERT INTO catalog_plugin_installs
+                (package,version,manifest_sha256,archive_sha256,key,connection_id,generation_id,
+                 capability_tag,capability_title,capability_guide)
+             VALUES ('@cortexkit/plugin-alpha','1.0','v1','archive','ck__alpha','plugin-ck__alpha','last',
+                     'plugin:alpha','Alpha','Guide');",
+        )
+    })
+    .unwrap();
+    raw.migrate("plexus", MIGRATIONS).unwrap();
+    drop(raw);
+
+    let store = PlexusStore::open(&descriptor).unwrap();
+    let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+    assert_eq!(install.capability_tag.as_deref(), Some("plugin:alpha"));
+    assert_eq!(install.capability_title.as_deref(), Some("Alpha"));
+    assert_eq!(install.capability_guide.as_deref(), Some("Guide"));
+    assert_eq!(install.capability_summary, None);
+
+    let capability = access("review", false, &[]).capability;
+    assert!(store
+        .backfill_catalog_plugin_capability(&install, &capability)
+        .unwrap());
+    assert!(!store
+        .backfill_catalog_plugin_capability(&install, &capability)
+        .unwrap());
+    drop(store);
+
+    let reopened = PlexusStore::open(&descriptor).unwrap();
+    let current = reopened.catalog_plugin_installs().unwrap().pop().unwrap();
+    assert_eq!(
+        current.capability_summary.as_deref(),
+        Some(capability.summary.as_str())
+    );
+    assert_eq!(current.capability_tag, install.capability_tag);
+    assert_eq!(current.capability_title, install.capability_title);
+    assert_eq!(current.capability_guide, install.capability_guide);
+}
+
+#[test]
 fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
     let f = Fixture::new();
     f.apply("install", "v1", false, &["A"]);
@@ -764,11 +815,11 @@ fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
         store.catalog_plugin_pick_offer("next-digest").unwrap(),
         Some(offer)
     );
+    let install = &store.catalog_plugin_installs().unwrap()[0];
+    assert_eq!(install.capability_guide.as_deref(), Some("Guide"));
     assert_eq!(
-        store.catalog_plugin_installs().unwrap()[0]
-            .capability_guide
-            .as_deref(),
-        Some("Guide")
+        install.capability_summary.as_deref(),
+        Some("Finds pages in a workspace.")
     );
     assert_eq!(
         store.catalog_plugin_access_state("A", PACKAGE).unwrap(),

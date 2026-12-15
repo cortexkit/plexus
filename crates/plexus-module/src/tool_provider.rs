@@ -6,7 +6,7 @@ use cortexkit_role_tool_provider::{
     catalog::{
         check_direct_param, check_flat_schema, check_modes, schema_digest, select_direct,
         select_tools, serves_call_mode, session_capabilities, CapabilityGuide, CatalogAnswer,
-        CatalogRequest, CatalogTool, GuideSection,
+        CatalogRequest, CatalogTool, GuideSection, MAX_GUIDE_BYTES,
     },
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
@@ -41,6 +41,7 @@ const PRESETS: [&str; 4] = ["head", "worker", "reader", "flow"];
 const WEB_SEARCH_TAG: &str = "web.search/v1";
 const CODE_SEARCH_TAG: &str = "code.search.public/v1";
 const LOCAL_CODE_SEARCH_TAG: &str = "code.search/v1";
+const MAX_CAPABILITY_GUIDES: usize = 32;
 
 // Tags describe the tool's contract, not the caller's authority. Keep the
 // mapping explicit so consumers can discover providers by capability.
@@ -306,7 +307,8 @@ impl PluginToolState {
 #[derive(Default)]
 pub(super) struct PluginSnapshot {
     tools: BTreeMap<String, PluginTool>,
-    guides: BTreeMap<String, String>,
+    guides: BTreeMap<String, CapabilityGuide>,
+    guide_limit_warned: OnceLock<()>,
     retired: BTreeSet<String>,
     connections: BTreeSet<String>,
     revoked_tools: BTreeMap<String, String>,
@@ -380,14 +382,17 @@ impl PluginSnapshot {
                     .revoked_connections
                     .insert(install.connection_id.clone());
             }
-            // A legacy install is still a plugin connection, but cannot
-            // advertise tools until catalog review has backfilled its guide.
-            if let (Some(tag), Some(guide)) = (&install.capability_tag, &install.capability_guide) {
+            // Older installs can lack a tag until package review backfills it.
+            // A tagged tool can still be advertised without a guide.
+            if let Some(tag) = &install.capability_tag {
                 if snapshot.add_install(store, &install, tag, is_revoked, &mut server_tools)? {
                     server_packages.insert(install.connection_id.clone(), install.package.clone());
                 }
-                if !is_revoked {
-                    snapshot.guides.insert(tag.clone(), guide.clone());
+                if is_revoked {
+                    continue;
+                }
+                if let Some(guide) = plugin_guide(&install, tag) {
+                    snapshot.guides.insert(tag.clone(), guide);
                 }
             }
         }
@@ -402,11 +407,7 @@ impl PluginSnapshot {
                     .filter(|tool| tool.advertised)
                     .map(|tool| tool.definition.clone()),
             );
-            let guides: Vec<_> = snapshot
-                .guides
-                .iter()
-                .map(|(tag, guide)| (tag, plexus_core::jcs::sha256_hex(guide.as_bytes())))
-                .collect();
+            let guides: Vec<_> = snapshot.guides.iter().collect();
             snapshot.generation = Some(
                 plexus_core::jcs_sha256(&json!({
                     "tools": wire_tools(&tools),
@@ -731,6 +732,27 @@ fn is_plugin_tag(name: &str) -> bool {
     name.starts_with("plugin:") && cortexkit_role_tool_provider::check_capability_tag(name).is_ok()
 }
 
+fn plugin_guide(install: &Install, tag: &str) -> Option<CapabilityGuide> {
+    let title = install.capability_title.as_deref()?;
+    let summary = install.capability_summary.as_deref()?;
+    let guide = install.capability_guide.as_deref().unwrap_or_default();
+    let valid_line = |text: &str, max_chars| {
+        !text.trim().is_empty()
+            && !text.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+            && text.chars().count() <= max_chars
+    };
+    if !is_plugin_tag(tag)
+        || !valid_line(title, 40)
+        || !valid_line(summary, 120)
+        || guide.len() > MAX_GUIDE_BYTES
+    {
+        return None;
+    }
+    let mut entry = CapabilityGuide::titled(title, summary);
+    entry.guide = guide.to_owned();
+    Some(entry)
+}
+
 fn select_with_plugin_tags(
     params: &Map<String, Value>,
     mut tools: Vec<CatalogTool>,
@@ -838,7 +860,7 @@ fn catalog_answer(
                 .iter()
                 .any(|tool| tool.capabilities.iter().any(|capability| capability == tag))
         };
-        let guides = CAPABILITY_GUIDES
+        let mut guides = CAPABILITY_GUIDES
             .into_iter()
             .filter(|(tag, ..)| selected(tag))
             .map(|(tag, guide, (requires, text))| {
@@ -853,10 +875,18 @@ fn catalog_answer(
                     .guides
                     .iter()
                     .filter(|(tag, _)| selected(tag))
-                    .map(|(tag, guide)| (tag.clone(), CapabilityGuide::new(guide))),
-            )
-            .collect();
-        answer = answer.with_capability_guides(guides);
+                    .map(|(tag, guide)| (tag.clone(), guide.clone())),
+            );
+        // The tool.catalog contract allows tagged tools without guides. Keep
+        // every selected tool even when there isn't room for every guide.
+        let served = guides.by_ref().take(MAX_CAPABILITY_GUIDES).collect();
+        let omitted = guides.count();
+        if omitted != 0 {
+            plugins.guide_limit_warned.get_or_init(|| {
+                plexus_core::diag!(warn catalog: "omitting {omitted} capability guides: catalog limit is {MAX_CAPABILITY_GUIDES}");
+            });
+        }
+        answer = answer.with_capability_guides(served);
     }
     if request.preset.is_none() {
         answer = answer.with_presets(PRESETS);
