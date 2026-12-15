@@ -25,6 +25,28 @@ const PENDING_NOTICE: &str = "(
     OR (o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL AND NOT EXISTS (
         SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=2)))";
 
+// Name each partial index to keep the planner from scanning published rows.
+// UNION counts a notice pending in both versions once, after excluding each
+// version's terminal failures. Include the rowid so distinct NULL keys
+// (allowed by SQLite's TEXT PRIMARY KEY) stay distinct.
+const PENDING_NOTICE_COUNT: &str = "SELECT COUNT(*) FROM (
+    SELECT o.event_key, o.rowid FROM event_outbox o INDEXED BY idx_event_outbox_pending_v1
+    WHERE o.published_at_ms IS NULL AND o.created_at_ms >= ?1 AND NOT EXISTS (
+        SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=1)
+    UNION
+    SELECT o.event_key, o.rowid FROM event_outbox o INDEXED BY idx_event_outbox_pending_v2
+    WHERE o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL
+      AND o.created_at_ms >= ?1 AND NOT EXISTS (
+        SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=2))";
+
+// SQLite's non-STRICT INTEGER column can also hold reals. Start the seek at
+// negative infinity so it includes every non-NULL timestamp, not just integers.
+const PENDING_NOTICE_BEGIN: f64 = f64::NEG_INFINITY;
+
+const OUTBOX_COUNTER_VALUE: &str = "SELECT value FROM event_outbox_counters WHERE name = ?1";
+const RELAY_DROP_COUNTERS: &str =
+    "SELECT name,value FROM event_outbox_counters WHERE name LIKE 'relay_drop_%' ORDER BY name";
+
 // SQLite does not reorder CROSS JOINs. Start with the small outbox and seek
 // matching events by key rather than scanning the retained trigger history.
 const OVERLAPPING_KEY_ROWS: &str = "SELECT COUNT(*) FROM event_outbox o
@@ -793,25 +815,20 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let count = |name: &str| -> rusqlite::Result<i64> {
                 Ok(conn
-                    .query_row(
-                        "SELECT value FROM event_outbox_counters WHERE name = ?1",
-                        [name],
-                        |r| r.get(0),
-                    )
+                    .query_row(OUTBOX_COUNTER_VALUE, [name], |r| r.get(0))
                     .optional()?
                     .unwrap_or(0))
             };
             Ok(OutboxHealth {
-                depth: conn.query_row(
-                    &format!("SELECT COUNT(*) FROM event_outbox o WHERE {PENDING_NOTICE}"),
-                    [],
-                    |r| r.get(0),
-                )?,
+                depth: conn
+                    .query_row(PENDING_NOTICE_COUNT, [PENDING_NOTICE_BEGIN], |r| r.get(0))?,
                 dropped_on_unsubscribe: count("dropped_on_unsubscribe")?,
                 dropped_on_delete: count("dropped_on_delete")?,
                 orphaned_markers: count("orphaned_markers")?,
-                relay_drops: conn.prepare("SELECT name,value FROM event_outbox_counters WHERE name LIKE 'relay_drop_%' ORDER BY name")?
-                    .query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?.collect::<rusqlite::Result<_>>()?,
+                relay_drops: conn
+                    .prepare(RELAY_DROP_COUNTERS)?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?,
                 repository_identity_changed: count("repository_identity_changed")?,
             })
         })
@@ -1240,6 +1257,10 @@ fn cache_entry(conn: &Connection, repo: &str) -> rusqlite::Result<Option<RepoIdC
     )
     .optional()
 }
+
+#[cfg(test)]
+#[path = "event_outbox_health_tests.rs"]
+mod health_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2249,7 +2270,7 @@ mod tests {
     }
 
     // File-backed like production, including for the ignored measurement.
-    fn store() -> PlexusStore {
+    pub(super) fn store() -> PlexusStore {
         PlexusStore::open(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
@@ -2366,7 +2387,7 @@ mod tests {
             .unwrap()
     }
 
-    fn count(store: &PlexusStore, table: &str) -> i64 {
+    pub(super) fn count(store: &PlexusStore, table: &str) -> i64 {
         store
             .inner
             .with_conn(|conn| {
@@ -3718,7 +3739,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn process_cpu_ms() -> Option<u128> {
+    pub(super) fn process_cpu_ms() -> Option<u128> {
         let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
         let rest = stat.rfind(')').map(|end| &stat[end + 1..])?;
         let fields: Vec<&str> = rest.split_whitespace().collect();
@@ -3728,7 +3749,7 @@ mod tests {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn process_cpu_ms() -> Option<u128> {
+    pub(super) fn process_cpu_ms() -> Option<u128> {
         None
     }
 
