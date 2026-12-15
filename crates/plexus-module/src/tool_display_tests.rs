@@ -457,6 +457,73 @@ fn drain_events(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> (us
 }
 
 #[test]
+fn tool_display_start_obeys_the_display_servers_advertised_limits() {
+    use test_support::{display_catalog, stub};
+
+    for (limit, expected) in [(None, 0), (Some(1), 0), (Some(MAX_RECORD_BYTES), 1)] {
+        let (peer, mut events) = stub(display_catalog(&["occipital"]));
+        if let Some(limit) = limit {
+            peer.serve_starts(limit);
+        }
+        write_start(
+            peer.as_ref(),
+            &DisplayDiscovery::default(),
+            &Principal::Direct,
+            code_start(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(
+            drain_events(&mut events),
+            (1, expected, expected),
+            "{limit:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn tool_display_skips_a_start_when_the_search_ends_during_discovery() {
+    use test_support::{display_catalog, stub};
+
+    let (peer, mut events) = stub(display_catalog(&["occipital"]));
+    peer.serve_starts(MAX_RECORD_BYTES);
+    let release = peer.block_catalogs();
+    let ended = Arc::new(AtomicBool::new(false));
+    let search = SearchStart(Arc::clone(&ended));
+    let start = tokio::task::spawn_blocking(move || {
+        write_start(
+            peer.as_ref(),
+            &DisplayDiscovery::default(),
+            &Principal::Direct,
+            code_start(),
+            &ended,
+        );
+    });
+    let event = tokio::time::timeout(Duration::from_secs(5), events.recv()).await;
+    assert!(matches!(event, Ok(Some(Event::Catalog))));
+    drop(search);
+    release.send(()).unwrap();
+    start.await.unwrap();
+    assert_eq!(drain_events(&mut events), (0, 0, 0));
+}
+
+fn code_start() -> DisplayWrite {
+    write_for_body(
+        json!({
+            "name": CODE_SEARCH_TOOL,
+            "call_key": "code-start",
+            "schema_pin": CODE_SEARCH_PIN,
+            "arguments": {"query":"  pub fn with_capacity  "},
+        })
+        .as_object()
+        .unwrap(),
+        &Principal::Direct,
+        DisplayKind::Start,
+        Map::new,
+    )
+    .unwrap()
+}
+
+#[test]
 fn tool_display_discovery_reuses_one_catalog_read_within_sixty_seconds() {
     use test_support::{display_catalog, stub};
 

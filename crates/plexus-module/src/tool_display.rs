@@ -1,24 +1,30 @@
 //! Search tool views and best-effort transcript records.
 //!
 //! Views carry the pinned input schema so a display server can still authorize
-//! a record after the tool leaves the current catalog. Writes run only after the
-//! search has produced its reply, on a detached task with their own deadlines.
+//! a record after the tool leaves the current catalog. Detached writes capture
+//! the query while the search runs and the outcome after it replies.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicBool, Ordering},
     sync::{Arc, Condvar, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use cortexkit_role_tool_display::{
-    schema::{validate_code, validate_plain_text, validate_record},
+    schema::{validate_code, validate_plain_text, validate_record, validate_start},
     validate_write, DisplayKind, DisplayLimits, DisplayWrite, FieldKind, RecordSchema,
-    DISPLAY_TOO_LARGE, DISPLAY_WRITE, DISPLAY_WRITER_UNVERIFIED, DISPLAY_WRITE_CONFLICT,
-    MAX_COMPLETION_BYTES, MAX_DETAIL_BYTES, MAX_RECORD_BYTES, TOOL_DISPLAY_CAPABILITY,
+    DESCRIBE_GROUP, DISPLAY_TOO_LARGE, DISPLAY_WRITE, DISPLAY_WRITER_UNVERIFIED,
+    DISPLAY_WRITE_CONFLICT, MAX_COMPLETION_BYTES, MAX_DETAIL_BYTES, MAX_RECORD_BYTES,
+    TOOL_DISPLAY_CAPABILITY,
 };
 use cortexkit_role_tool_provider::{
     errors,
-    views::{ViewEntry, ViewManifest, ViewTool, ViewsReply, ViewsRequest},
+    ops::ROLE_DESCRIBE,
+    views::{
+        Summary, SummaryCase, SummaryWhat, ViewEntry, ViewManifest, ViewTool, ViewsReply,
+        ViewsRequest,
+    },
 };
 use plexus_core::{
     github_identity::{catalog_entry_present, ModuleCallError},
@@ -36,6 +42,7 @@ use crate::{
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const DISCOVERY_TTL: Duration = Duration::from_secs(60);
+const QUERY_FIELD: &str = "query";
 type DiscoveryResult = Result<Option<String>, ModuleCallError>;
 
 fn log_skip(principal: Option<&Principal>, reason: &'static str) {
@@ -208,14 +215,14 @@ fn search_views() -> &'static BTreeMap<String, ViewManifest> {
         search_definitions()
             .into_iter()
             .map(|definition| {
-                let count = if definition.name == WEB_SEARCH_TOOL {
-                    "results"
+                let (count, verb, now) = if definition.name == WEB_SEARCH_TOOL {
+                    ("results", "Searched the web", "Searching the web")
                 } else {
-                    "matches"
+                    ("matches", "Searched code", "Searching code")
                 };
                 let mut fields = BTreeMap::from([
                     (count.to_owned(), FieldKind::Integer),
-                    ("query".to_owned(), FieldKind::Label),
+                    (QUERY_FIELD.to_owned(), FieldKind::Label),
                     ("refusal".to_owned(), FieldKind::Code),
                     ("retryable".to_owned(), FieldKind::Boolean),
                 ]);
@@ -223,8 +230,16 @@ fn search_views() -> &'static BTreeMap<String, ViewManifest> {
                     fields.insert("provider".to_owned(), FieldKind::Code);
                 }
                 let schema = RecordSchema::new(format!("plexus.{}", definition.name), 2, fields);
+                let mut case = SummaryCase::new(verb, now);
+                case.kind = Some("read".into());
+                case.what = Some(SummaryWhat::new(QUERY_FIELD, None));
+                let summary = Summary::new(vec![case]);
+                summary
+                    .validate_for(&schema)
+                    .expect("search summary fits record schema");
                 let view = ViewManifest::new(schema, Vec::new(), json!({}))
-                    .with_template_revision(1)
+                    .with_template_revision(2)
+                    .with_summary(summary)
                     .with_tool(ViewTool::new(&definition.name, definition.schema, 2));
                 let pin = view
                     .tool
@@ -392,6 +407,17 @@ fn write_for_call(
     served: &Value,
     duration: Duration,
 ) -> Option<DisplayWrite> {
+    write_for_body(object, attested_principal, DisplayKind::Record, || {
+        record_body(tool, produced, served, duration)
+    })
+}
+
+fn write_for_body(
+    object: &Map<String, Value>,
+    attested_principal: &Principal,
+    kind: DisplayKind,
+    make_body: impl FnOnce() -> Map<String, Value>,
+) -> Option<DisplayWrite> {
     let members = call_members(object);
     let Some(call_key) = members.get("call_key").filter(|value| !value.is_null()) else {
         log_skip_with_details(
@@ -438,20 +464,26 @@ fn write_for_call(
         log("no served search view matches the schema pin");
         return None;
     };
-    let mut body = record_body(tool, produced, served, duration);
+    let mut body = make_body();
     if let Some(label) = object
         .get("arguments")
-        .and_then(|arguments| arguments.get("query"))
+        .and_then(|arguments| arguments.get(QUERY_FIELD))
         .and_then(Value::as_str)
         .and_then(query_label)
     {
-        body.insert("query".to_owned(), Value::from(label));
+        body.insert(QUERY_FIELD.to_owned(), Value::from(label));
+    }
+    if kind == DisplayKind::Start {
+        if body.is_empty() || validate_start(&body, &view.record_schema).is_err() {
+            return None;
+        }
+        return Some(DisplayWrite::new(runner, call_key, kind, schema_pin, body));
     }
     if validate_record(&body, &view.record_schema).is_err() {
         log("record does not fit its view schema");
         return None;
     }
-    let write = DisplayWrite::new(runner, call_key, DisplayKind::Record, schema_pin, body);
+    let write = DisplayWrite::new(runner, call_key, kind, schema_pin, body);
     let limits = DisplayLimits::new(
         MAX_RECORD_BYTES,
         MAX_DETAIL_BYTES,
@@ -463,6 +495,32 @@ fn write_for_call(
         return None;
     }
     Some(write)
+}
+
+/// A pending start is no longer eligible once the search handler returns or unwinds.
+pub(super) struct SearchStart(Arc<AtomicBool>);
+
+impl Drop for SearchStart {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+pub(super) fn spawn_start(
+    object: &Map<String, Value>,
+    principal: &Principal,
+    state: &ModuleState,
+) -> Option<SearchStart> {
+    let peer = state.runtime.display_peer.clone()?;
+    let write = write_for_body(object, principal, DisplayKind::Start, Map::new)?;
+    let discovery = Arc::clone(&state.runtime.display_discovery);
+    let principal = principal.clone();
+    let ended = Arc::new(AtomicBool::new(false));
+    let running = SearchStart(Arc::clone(&ended));
+    tokio::task::spawn_blocking(move || {
+        write_start(peer.as_ref(), &discovery, &principal, write, &ended);
+    });
+    Some(running)
 }
 
 /// Start the record write without waiting for discovery, route opening or the
@@ -574,18 +632,72 @@ fn write_record(
     principal: &Principal,
     write: DisplayWrite,
 ) {
-    let log = |reason| log_skip(Some(principal), reason);
-    let module = match discovery.module(peer) {
-        Ok(module) => module,
-        Err(_) => {
-            log("module catalog unavailable");
-            return;
-        }
-    };
-    let Some(module) = module else {
-        log("no single tool-display module");
+    if let Some(module) = discover_module(peer, discovery, principal) {
+        send_write(peer, discovery, principal, &module, write, None);
+    }
+}
+
+fn write_start(
+    peer: &dyn DisplayPeer,
+    discovery: &DisplayDiscovery,
+    principal: &Principal,
+    write: DisplayWrite,
+    ended: &AtomicBool,
+) {
+    if ended.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(module) = discover_module(peer, discovery, principal) else {
         return;
     };
+    if ended.load(Ordering::Acquire) {
+        return;
+    }
+    let Ok(mut describe) = peer.call_tool(&module, ROLE_DESCRIBE, json!({}), WRITE_TIMEOUT) else {
+        return;
+    };
+    let Some(group) = describe
+        .as_object_mut()
+        .and_then(|body| body.remove(DESCRIBE_GROUP))
+    else {
+        return;
+    };
+    let Ok(limits) = serde_json::from_value::<DisplayLimits>(group) else {
+        return;
+    };
+    if limits.validate().is_ok() && validate_write(&write, &limits).is_ok() {
+        send_write(peer, discovery, principal, &module, write, Some(ended));
+    }
+}
+
+fn discover_module(
+    peer: &dyn DisplayPeer,
+    discovery: &DisplayDiscovery,
+    principal: &Principal,
+) -> Option<String> {
+    let log = |reason| log_skip(Some(principal), reason);
+    match discovery.module(peer) {
+        Ok(Some(module)) => Some(module),
+        Ok(None) => {
+            log("no single tool-display module");
+            None
+        }
+        Err(_) => {
+            log("module catalog unavailable");
+            None
+        }
+    }
+}
+
+fn send_write(
+    peer: &dyn DisplayPeer,
+    discovery: &DisplayDiscovery,
+    principal: &Principal,
+    module: &str,
+    write: DisplayWrite,
+    ended: Option<&AtomicBool>,
+) {
+    let log = |reason| log_skip(Some(principal), reason);
     let params = match serde_json::to_value(write) {
         Ok(params) => params,
         Err(_) => {
@@ -593,7 +705,12 @@ fn write_record(
             return;
         }
     };
-    let result = peer.call_tool(&module, DISPLAY_WRITE, params, WRITE_TIMEOUT);
+    // Discovery or role.describe may outlast the search. Once a write has
+    // begun, its arrival can race the end record, which readers prefer.
+    if ended.is_some_and(|ended| ended.load(Ordering::Acquire)) {
+        return;
+    }
+    let result = peer.call_tool(module, DISPLAY_WRITE, params, WRITE_TIMEOUT);
     if matches!(
         &result,
         Err(ModuleCallError::Refused { code, .. })
@@ -665,6 +782,7 @@ pub(crate) mod test_support {
         events: mpsc::UnboundedSender<Event>,
         behavior: Mutex<Behavior>,
         catalog_behavior: Mutex<CatalogBehavior>,
+        limits: Mutex<DisplayLimits>,
     }
 
     pub(crate) fn display_catalog(module_ids: &[&str]) -> Value {
@@ -690,12 +808,24 @@ pub(crate) mod test_support {
                 events,
                 behavior: Mutex::new(Behavior::Reply(json!({"result":"stored"}))),
                 catalog_behavior: Mutex::new(CatalogBehavior::Reply),
+                limits: Mutex::new(DisplayLimits::new(
+                    MAX_RECORD_BYTES,
+                    MAX_DETAIL_BYTES,
+                    MAX_COMPLETION_BYTES,
+                    1_000,
+                )),
             }),
             receiver,
         )
     }
 
     impl Stub {
+        pub(crate) fn serve_starts(&self, max_record_bytes: u64) {
+            let mut limits = self.limits.lock().unwrap();
+            limits.start = true;
+            limits.max_record_bytes = max_record_bytes;
+        }
+
         pub(crate) fn block_catalogs(&self) -> std::sync::mpsc::Sender<()> {
             let (release, wait) = std::sync::mpsc::channel();
             *self.catalog_behavior.lock().unwrap() = CatalogBehavior::Block(wait);
@@ -734,6 +864,9 @@ pub(crate) mod test_support {
             params: Value,
             _timeout: Duration,
         ) -> Result<Value, ModuleCallError> {
+            if operation == cortexkit_role_tool_provider::ops::ROLE_DESCRIBE {
+                return Ok(json!({"tool_display": &*self.limits.lock().unwrap()}));
+            }
             let _ = self.events.send(Event::Write {
                 module_id: module_id.to_owned(),
                 operation: operation.to_owned(),
@@ -757,51 +890,70 @@ pub(crate) mod test_support {
         }
     }
 
-    pub(crate) fn check_sample(filename: &str, actual: &Value) {
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/plexus-tool-views-v1");
-        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES").as_deref() == Ok("1") {
-            std::fs::create_dir_all(&directory).unwrap();
-            std::fs::write(
-                directory.join(filename),
-                serde_json::to_vec(actual).unwrap(),
-            )
-            .unwrap();
-            return;
-        }
+    fn sample_dir(version: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/plexus-tool-views-{version}"))
+    }
 
-        let mut expected: Value = serde_json::from_slice(
-            &std::fs::read(directory.join(filename)).expect("read committed display sample"),
-        )
-        .unwrap();
+    fn regenerate_v2(filename: &str, bytes: &[u8]) -> bool {
+        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES_V2").as_deref() != Ok("1") {
+            return false;
+        }
+        let directory = sample_dir("v2");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(filename), bytes).unwrap();
+        true
+    }
+
+    pub(crate) fn check_v2_bytes(filename: &str, bytes: &[u8]) {
+        if !regenerate_v2(filename, bytes) {
+            assert_eq!(
+                bytes,
+                std::fs::read(sample_dir("v2").join(filename)).unwrap(),
+                "{filename}"
+            );
+        }
+    }
+
+    fn compare_record(version: &str, filename: &str, actual: &Value) {
+        let bytes = std::fs::read(sample_dir(version).join(filename))
+            .expect("read committed display sample");
+        let mut expected: Value = serde_json::from_slice(&bytes).unwrap();
         if let Some(duration) = actual.pointer("/body/durationMs").and_then(Value::as_i64) {
             assert!(duration >= 0);
             expected["body"]["durationMs"] = Value::from(duration);
         }
-        assert_eq!(actual, &expected, "{filename}");
+        assert_eq!(actual, &expected, "{version}/{filename}");
+    }
 
-        if filename == "views.reply.json" {
-            let reply: ViewsReply = serde_json::from_value(actual.clone()).unwrap();
-            let request = ViewsRequest::new(reply.views.keys().cloned().collect());
-            reply.validate_writer_for(&request).unwrap();
+    pub(crate) fn check_sample(filename: &str, actual: &Value) {
+        assert_eq!(actual["kind"], "record");
+        compare_record("v1", filename, actual);
+        check_v2_record(filename, actual);
+    }
+
+    pub(crate) fn check_v2_record(filename: &str, actual: &Value) {
+        let write: DisplayWrite = serde_json::from_value(actual.clone()).unwrap();
+        let mut limits = DisplayLimits::new(
+            MAX_RECORD_BYTES,
+            MAX_DETAIL_BYTES,
+            MAX_COMPLETION_BYTES,
+            1_000,
+        );
+        limits.start = true;
+        validate_write(&write, &limits).unwrap();
+        let schema = &search_views()[&write.schema_pin].record_schema;
+        if write.kind == DisplayKind::Start {
+            validate_start(&write.body, schema).unwrap();
         } else {
-            let write: DisplayWrite = serde_json::from_value(actual.clone()).unwrap();
             assert_eq!(write.kind, DisplayKind::Record);
-            let limits = DisplayLimits::new(
-                MAX_RECORD_BYTES,
-                MAX_DETAIL_BYTES,
-                MAX_COMPLETION_BYTES,
-                1_000,
-            );
-            validate_write(&write, &limits).unwrap();
-            validate_record(
-                &write.body,
-                &search_views()[&write.schema_pin].record_schema,
-            )
-            .unwrap();
-            for field in ["repo", "path", "language", "include_domains"] {
-                assert!(!write.body.contains_key(field));
-            }
+            validate_record(&write.body, schema).unwrap();
+        }
+        for field in ["repo", "path", "language", "include_domains"] {
+            assert!(!write.body.contains_key(field));
+        }
+        if !regenerate_v2(filename, &serde_json::to_vec(actual).unwrap()) {
+            compare_record("v2", filename, actual);
         }
     }
 }
