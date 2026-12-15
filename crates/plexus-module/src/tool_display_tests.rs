@@ -218,10 +218,18 @@ fn tool_display_logs_skips_once_without_call_content() {
             .lines()
             .filter(|line| line.contains("search display write skipped:"))
             .collect();
-        assert_eq!(skips.len(), 5, "{stderr}");
+        assert_eq!(skips.len(), 7, "{stderr}");
         for (line, (principal, reason)) in skips.into_iter().zip([
             ("reserved:broca", "schema_pin is missing"),
             ("direct", "schema_pin is missing"),
+            (
+                "direct",
+                "call_key is missing call_key_present=false schema_pin_present=true origin_present=false",
+            ),
+            (
+                "reserved:broca",
+                "call_key is missing call_key_present=true schema_pin_present=false origin_present=true",
+            ),
             ("direct", "no served search view matches the schema pin"),
             ("direct", "display server refused the write"),
             ("reserved:broca", "display server refused the write"),
@@ -248,11 +256,13 @@ fn tool_display_logs_skips_once_without_call_content() {
             json!({"call_key":"private-null-pin","schema_pin":null}),
         ),
         (&Principal::Direct, json!({"call_key":"private-no-pin"})),
-        (&Principal::Direct, json!({"schema_pin":CODE_SEARCH_PIN})),
         (
-            &runner,
-            json!({"call_key":null,"schema_pin":CODE_SEARCH_PIN}),
+            &Principal::Direct,
+            json!({"schema_pin":"private-keyless-pin"}),
         ),
+        (&Principal::Direct, json!({"origin":null})),
+        (&runner, json!({"call_key":null,"origin":null})),
+        (&runner, json!({})),
         (
             &Principal::Direct,
             json!({"call_key":"private-key","schema_pin":"private-unknown-pin"}),
@@ -276,6 +286,68 @@ fn tool_display_logs_skips_once_without_call_content() {
     peer.refuse_writes("private-peer-code");
     let discovery = DisplayDiscovery::default();
     for principal in [&Principal::Direct, &runner] {
+        for key in ["private-first", "private-second"] {
+            write_record(peer.as_ref(), &discovery, principal, discovery_write(key));
+        }
+    }
+}
+
+#[test]
+fn tool_display_logs_unexpected_reply_once_per_principal_and_outcome() {
+    const TEST: &str =
+        "tool_display::tests::tool_display_logs_unexpected_reply_once_per_principal_and_outcome";
+    if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
+        let output = crate::bounded::child_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env("PLEXUS_LOG_STDERR_CHILD", "1"),
+            "display reply diagnostics child",
+        )
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("search display write unexpected reply:"))
+            .collect();
+        let expected = [
+            r#"principal=direct result="duplicate""#,
+            r#"principal=reserved:broca result="duplicate""#,
+            r#"principal=reserved:broca error_code="invalid_params""#,
+            "principal=reserved:broca result=<object>",
+            "principal=reserved:broca result=<redacted>",
+        ];
+        assert_eq!(lines.len(), expected.len(), "{stderr}");
+        for (line, outcome) in lines.into_iter().zip(expected) {
+            crate::test_logging::assert_diagnostic(
+                line,
+                cortexkit_log::ParsedLevel::Info,
+                "plexus.wire",
+                &format!("search display write unexpected reply: {outcome}"),
+            );
+        }
+        assert!(!stderr.contains("private-"), "{stderr}");
+        return;
+    }
+
+    crate::test_logging::init_child();
+    let runner = Principal::Reserved {
+        module_id: "broca".into(),
+    };
+    let (peer, _events) = test_support::stub(test_support::display_catalog(&["occipital"]));
+    let discovery = DisplayDiscovery::default();
+    for (principal, reply) in [
+        (&Principal::Direct, json!({"result":"stored"})),
+        (&Principal::Direct, json!({"result":"duplicate"})),
+        (&runner, json!({"result":"duplicate"})),
+        (
+            &runner,
+            json!({"error":{"code":"invalid_params","message":"private-message","detail":"private-detail"}}),
+        ),
+        (&runner, json!({"result":{"body":"private-body"}})),
+        (&runner, json!({"result":"private-result with spaces"})),
+    ] {
+        peer.reply_to_writes(reply);
         for key in ["private-first", "private-second"] {
             write_record(peer.as_ref(), &discovery, principal, discovery_write(key));
         }
