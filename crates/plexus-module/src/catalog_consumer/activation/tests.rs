@@ -289,6 +289,26 @@ async fn ready(
         .await
 }
 
+async fn active_empty(
+    activation: &mut Activation,
+    store: &PlexusStore,
+    id: &str,
+) -> Result<(), Refusal> {
+    let peer = |method, _: Value| match method {
+        INSTALL_GENERATION => {
+            Ok(json!({"active":generation(id, "active", 100, vec![]),"ready":[]}))
+        }
+        "catalog.read_blob" => Err(Refusal::new(
+            "catalog_read_failed",
+            "test peer has no matching blob",
+        )),
+        method => panic!("unexpected method: {method}"),
+    };
+    activation
+        .reconcile(store, &peer, |_, _| {}, &|_: &[PluginPairChange]| {})
+        .await
+}
+
 #[tokio::test]
 async fn ack_observes_committed_install_and_same_ready_generation_is_a_noop() {
     let (scratch, store) = fixture();
@@ -454,7 +474,7 @@ async fn version_bump_with_same_declared_schema_preserves_a_reviewed_vendor_pin(
 }
 
 #[tokio::test]
-async fn empty_ready_generation_deletes_connection_preserves_audit_and_acks() {
+async fn empty_active_generation_deletes_connection_and_preserves_audit() {
     let (_scratch, store) = fixture();
     let mut activation = Activation::default();
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
@@ -475,21 +495,19 @@ async fn empty_ready_generation_deletes_connection_preserves_audit_and_acks() {
             None,
         ))
         .unwrap();
-    ready(&mut activation, &store, "remove", None, || {
-        assert!(store.connection(OWNER, ID).unwrap().is_none());
-        assert!(store.catalog_plugin_installs().unwrap().is_empty());
-        assert!(store.manifest_is_retired(KEY).unwrap());
-        let audit = store.list_audit(OWNER).unwrap();
-        assert!(audit
-            .iter()
-            .any(|row| row.action.as_deref() == Some("before_removal")));
-        assert!(audit
-            .iter()
-            .any(|row| row.action.as_deref() == Some("delete_connection")));
-    })
-    .await
-    .unwrap();
-    assert_eq!(activation.acked.as_deref(), Some("remove"));
+    active_empty(&mut activation, &store, "remove")
+        .await
+        .unwrap();
+    assert!(store.connection(OWNER, ID).unwrap().is_none());
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+    assert!(store.manifest_is_retired(KEY).unwrap());
+    let audit = store.list_audit(OWNER).unwrap();
+    assert!(audit
+        .iter()
+        .any(|row| row.action.as_deref() == Some("before_removal")));
+    assert!(audit
+        .iter()
+        .any(|row| row.action.as_deref() == Some("delete_connection")));
 }
 
 #[tokio::test]
@@ -566,7 +584,7 @@ async fn only_the_same_package_reclaims_a_retired_plugin_manifest() {
     ready(&mut activation, &store, "install", Some(&original), || {})
         .await
         .unwrap();
-    ready(&mut activation, &store, "remove", None, || {})
+    active_empty(&mut activation, &store, "remove")
         .await
         .unwrap();
     assert!(store.manifest_is_retired(KEY).unwrap());
@@ -612,7 +630,7 @@ async fn activation_cannot_overwrite_another_plugins_live_or_retired_key() {
     .await
     .unwrap_err();
     assert!(error.detail.contains("already in use"));
-    ready(&mut activation, &store, "remove", None, || {})
+    active_empty(&mut activation, &store, "remove")
         .await
         .unwrap();
     assert!(store.manifest_is_retired(KEY).unwrap());
@@ -836,7 +854,7 @@ async fn oauth_default_binding_survives_reauth_disappearance_and_reconciler_rest
     reconcile.reconcile(&state, Some(&vault(vec![]))).unwrap();
     assert_binding(&state, "auth_required", None, Some(default));
     let mut activation = Activation::default();
-    ready(&mut activation, state.store(), "remove", None, || {})
+    active_empty(&mut activation, state.store(), "remove")
         .await
         .unwrap();
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);

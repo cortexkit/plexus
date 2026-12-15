@@ -12,6 +12,8 @@ const NOTION: &str = "@cortexkit/plugin-notion";
 struct Peer<'a> {
     signed: &'a [&'a Signed],
     generation: Value,
+    number: Option<u64>,
+    prior_active: Option<Value>,
     status: Result<Value, &'static str>,
     calls: Mutex<Vec<&'static str>>,
 }
@@ -26,9 +28,16 @@ impl<'a> Peer<'a> {
                 100,
                 signed.iter().map(|s| s.pin.clone()).collect(),
             ),
+            number: None,
+            prior_active: None,
             status: Err("card_not_found"),
             calls: Mutex::default(),
         }
+    }
+
+    fn active(mut self) -> Self {
+        self.generation["state"] = json!("active");
+        self
     }
 
     fn card(self, status: Result<Value, &'static str>) -> Self {
@@ -64,7 +73,13 @@ impl CatalogPeer for Peer<'_> {
     async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
         self.calls.lock().unwrap().push(method);
         let bytes = match method {
-            INSTALL_GENERATION => return Ok(json!({"active":null,"ready":[self.generation]})),
+            INSTALL_GENERATION => {
+                return Ok(if self.generation["state"] == "active" {
+                    json!({"generation":self.number,"active":self.generation,"ready":[]})
+                } else {
+                    json!({"generation":self.number,"active":self.prior_active,"ready":[self.generation]})
+                });
+            }
             ACK_ACTIVATION => {
                 assert_eq!(
                     params,
@@ -861,6 +876,7 @@ async fn transient_card_read_retries_without_apply_and_revoked_picks_stay_revoke
     );
 
     Peer::new("remove", &[])
+        .active()
         .apply(&mut activation, &restored, &events)
         .await
         .unwrap();
@@ -928,7 +944,207 @@ async fn upgrade_preserves_and_replaces_then_revokes_on_transport_change() {
 }
 
 #[tokio::test]
-async fn failed_removal_commit_is_unacked_and_recovery_publishes_once() {
+async fn ready_omission_preserves_access_until_the_same_generation_is_active() {
+    let (_scratch, store) = fixture();
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let linear = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let offer = stored_offer(&store, &check(&store, &[&linear], &fleet()).await);
+    let pins = [&linear];
+    let installed = Peer::new("install", &pins).card(Ok(approved(&offer.picks_digest, &[A, B])));
+    installed
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "granted"), event(B, "granted")]);
+    let connection = store.connection(OWNER, ID).unwrap().unwrap();
+    let installed = installed.active();
+    installed
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+
+    let notion = Signed::new(NOTION, "1.0.0", AuthMode::None);
+    let pins = [&notion];
+    let offer = stored_offer(&store, &check(&store, &pins, &fleet()).await);
+    let mut proposal = Peer::new("replace", &pins).review(
+        "replacement-review",
+        Ok(approved(&offer.picks_digest, &[A])),
+    );
+    proposal.number = Some(8);
+    proposal.prior_active = Some(installed.generation);
+    proposal
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(proposal.calls(ACK_ACTIVATION), 1);
+    assert_eq!(
+        store
+            .connection(OWNER, ID)
+            .unwrap()
+            .map(|row| row.generation),
+        Some(connection.generation),
+        "a ready omission must leave the existing connection unchanged"
+    );
+    assert!(!store.manifest_is_retired(KEY).unwrap());
+    assert_eq!(
+        store.granted_catalog_plugin_pairs().unwrap(),
+        [
+            (PACKAGE.into(), A.into()),
+            (PACKAGE.into(), B.into()),
+            (NOTION.into(), A.into())
+        ]
+        .into()
+    );
+    assert_eq!(
+        events.take(),
+        [json!({"agent_id":A,"package":NOTION,"state":"granted"})]
+    );
+
+    let mut promoted = proposal.active();
+    promoted.calls.get_mut().unwrap().clear();
+    promoted
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(*promoted.calls.lock().unwrap(), [INSTALL_GENERATION]);
+    assert!(store.connection(OWNER, ID).unwrap().is_none());
+    assert!(store.manifest_is_retired(KEY).unwrap());
+    assert_eq!(
+        store.granted_catalog_plugin_pairs().unwrap(),
+        [(NOTION.into(), A.into())].into()
+    );
+    assert_eq!(events.take(), [event(A, "none"), event(B, "none")]);
+    promoted
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert!(events.take().is_empty());
+}
+
+#[tokio::test]
+async fn ready_connectorless_update_retires_the_connection_only_on_promotion() {
+    let (_scratch, store) = fixture();
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    Peer::new("install", &[&signed])
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let connectorless = Signed::with_changes(
+        PACKAGE,
+        "2.0.0",
+        AuthMode::None,
+        serde_json::from_slice(&signed.connector).unwrap(),
+        |manifest| {
+            let body = manifest["body"].as_object_mut().unwrap();
+            body.remove("connector");
+            body.remove("capability");
+        },
+    );
+    let pins = [&connectorless];
+    let proposal = Peer::new("connectorless", &pins);
+    proposal
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(proposal.calls(ACK_ACTIVATION), 1);
+    assert!(store.connection(OWNER, ID).unwrap().is_some());
+    assert_eq!(store.catalog_plugin_installs().unwrap()[0].version, "1.0.0");
+
+    proposal
+        .active()
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert!(store.connection(OWNER, ID).unwrap().is_none());
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unreadable_install_state_never_retires_an_install() {
+    let (_scratch, store) = fixture();
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let offer = stored_offer(&store, &check(&store, &[&signed], &fleet()).await);
+    Peer::new("install", &[&signed])
+        .card(Ok(approved(&offer.picks_digest, &[A])))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    events.take();
+
+    for (field, invalid) in [("closure", json!({})), ("state", json!("unknown"))] {
+        let mut missing = Peer::new("remove", &[]).active();
+        missing.generation.as_object_mut().unwrap().remove(field);
+        for peer in [missing, {
+            let mut peer = Peer::new("remove", &[]).active();
+            peer.generation[field] = invalid;
+            peer
+        }] {
+            assert_eq!(
+                peer.apply(&mut activation, &store, &events)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "catalog_generation_invalid"
+            );
+        }
+    }
+    assert!(store.connection(OWNER, ID).unwrap().is_some());
+    assert_eq!(
+        store.granted_catalog_plugin_pairs().unwrap(),
+        [(PACKAGE.into(), A.into())].into()
+    );
+    assert!(events.take().is_empty());
+}
+
+#[tokio::test]
+async fn added_server_is_untouched_by_ready_and_active_omission() {
+    use plexus_core::storage::catalog_plugins::{
+        AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth,
+    };
+
+    let (_scratch, store) = fixture();
+    let AddMcpOutcome::Added(applied) = store
+        .add_mcp(
+            AddedMcpManifest::new("Team docs", "https://example.test/mcp", McpAuth::None).unwrap(),
+            None,
+            InstallPicks {
+                review_id: "added-test".into(),
+                agent_ids: [A.into()].into(),
+            },
+            |name| cortexkit_role_tool_provider::plugin_capability_tag(name, 1),
+        )
+        .unwrap()
+    else {
+        panic!("expected a new server");
+    };
+    let id = &applied.changed_connections[0];
+    let local = store.catalog_plugin_installs().unwrap();
+    assert!(local[0].package.starts_with("@local/"));
+    let connection = store.connection(OWNER, id).unwrap().unwrap();
+    let pairs = store.granted_catalog_plugin_pairs().unwrap();
+    assert_eq!(pairs, [(local[0].package.clone(), A.into())].into());
+
+    let mut activation = Activation::default();
+    let events = Events::default();
+    for peer in [Peer::new("empty", &[]), Peer::new("empty", &[]).active()] {
+        peer.apply(&mut activation, &store, &events).await.unwrap();
+        assert_eq!(store.catalog_plugin_installs().unwrap(), local);
+        assert_eq!(
+            store.connection(OWNER, id).unwrap().unwrap().generation,
+            connection.generation
+        );
+        assert_eq!(store.granted_catalog_plugin_pairs().unwrap(), pairs);
+        assert!(events.take().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn failed_active_removal_commit_recovers_and_publishes_once() {
     let (scratch, store) = fixture();
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
     let mut activation = Activation::default();
@@ -946,7 +1162,7 @@ async fn failed_removal_commit_is_unacked_and_recovery_publishes_once() {
         CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
         CREATE TRIGGER fail_removal_commit AFTER DELETE ON catalog_plugin_installs
             BEGIN INSERT INTO test_child VALUES (7); END;").unwrap();
-    let removal = Peer::new("removal", &[]);
+    let removal = Peer::new("removal", &[]).active();
     let error = removal
         .apply(&mut activation, &store, &events)
         .await
@@ -981,7 +1197,7 @@ async fn failed_removal_commit_is_unacked_and_recovery_publishes_once() {
         .apply(&mut Activation::default(), &reopened, &events)
         .await
         .unwrap();
-    assert_eq!(removal.calls(ACK_ACTIVATION), 1);
+    assert_eq!(removal.calls(ACK_ACTIVATION), 0);
     assert!(events.take().is_empty());
     assert!(reopened.connection(OWNER, ID).unwrap().is_none());
     assert_eq!(
@@ -1088,6 +1304,7 @@ async fn review_refuses_invalid_and_colliding_tools_and_capabilities() {
     assert_eq!(check(&store, &[&linear], &NoFleetLookup).await, reply);
     // Capabilities are not retired when their owning package is removed.
     Peer::new("transfer-tag", &[&linear])
+        .active()
         .apply(&mut activation, &store, &events)
         .await
         .unwrap();
@@ -1148,6 +1365,7 @@ async fn same_closure_cannot_reassign_live_or_retired_tool_names() {
             .is_empty());
     }
     Peer::new("remove-p", &[])
+        .active()
         .apply(&mut activation, &store, &events)
         .await
         .unwrap();
@@ -1185,8 +1403,9 @@ async fn backfill_uses_signed_blobs_and_keeps_a_bad_legacy_install_out_of_tools(
         .unwrap()
         .iter()
         .all(|install| install.capability_tag.is_none()));
-    let closure = [&old, &bad, &new];
-    let peer = Peer::new("next", &closure);
+    let blobs = [&old, &bad, &new];
+    let mut peer = Peer::new("next", &blobs);
+    peer.generation["closure"] = json!([new.pin]);
     let mut activation = Activation::default();
     let events = Events::default();
     activation

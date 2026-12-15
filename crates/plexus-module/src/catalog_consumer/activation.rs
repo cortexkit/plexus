@@ -11,7 +11,8 @@ use super::{
 use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
 use plexus_core::diag;
 use plexus_core::storage::catalog_plugins::{
-    CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin, OWNER,
+    is_local_plugin, CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
+    OWNER,
 };
 use plexus_core::PlexusStore;
 use serde::Deserialize;
@@ -137,7 +138,7 @@ impl TargetView {
             .flat_map(|generation| {
                 generation.pinned_status.iter().filter(|status| {
                     status.state == "revoked"
-                        && !plexus_core::storage::catalog_plugins::is_local_plugin(&status.name)
+                        && !is_local_plugin(&status.name)
                         && generation.closure.iter().any(|pin| {
                             pin.package.kind == "plugin"
                                 && pin.package.name == status.name
@@ -319,6 +320,8 @@ impl Activation {
                 self.install_generation = number.or(self.install_generation);
                 return Ok(());
             }
+            // The applied id only deduplicates pick reads. The same id may
+            // now be active, allowing apply to retire absent connections.
             let status = match generation.as_ref() {
                 Some(generation) if self.applied.as_ref() != Some(&generation.generation_id) => {
                     Some(picks::read_status(generation.card_id.as_deref(), peer).await?)
@@ -463,9 +466,19 @@ async fn apply(
             });
         }
     }
+    if !generation.is("active") {
+        // A proposal can add or update connections, but it cannot retire them.
+        // Keep both the install and its claims until an active view drops it.
+        unchanged.extend(
+            installed
+                .iter()
+                .filter(|row| !is_local_plugin(&row.package) && !access.contains_key(&row.package))
+                .map(|row| row.package.as_str()),
+        );
+    }
     blocking_section(|| {
         let mut claims = Claims::load(store, &installed, |row| {
-            plexus_core::storage::catalog_plugins::is_local_plugin(&row.package)
+            is_local_plugin(&row.package)
                 || unchanged.contains(row.package.as_str())
                 || access.contains_key(&row.package)
         })?;
