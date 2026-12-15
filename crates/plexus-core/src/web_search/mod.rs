@@ -324,6 +324,7 @@ struct CallAudit {
     search: facade::SearchAudit,
     chain: Option<chain::ChainAudit>,
     deadline: std::time::Instant,
+    wait_for_spending_card: bool,
     cancellation: Option<Arc<CardWaitCancellation>>,
     defer_handoff: bool,
 }
@@ -512,6 +513,7 @@ impl WebSearchService {
                 budget_attribution,
                 deadline: std::time::Instant::now()
                     + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS),
+                wait_for_spending_card: false,
                 cancellation: None,
                 defer_handoff: false,
             },
@@ -555,6 +557,7 @@ impl WebSearchService {
                 budget_attribution,
                 deadline: std::time::Instant::now()
                     + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS),
+                wait_for_spending_card: false,
                 cancellation: None,
                 defer_handoff: false,
             },
@@ -594,6 +597,7 @@ impl WebSearchService {
             ),
             chain: None,
             deadline: call.deadline,
+            wait_for_spending_card: call.wait_for_spending_card,
             cancellation: call.cancellation,
             defer_handoff: call.defer_handoff,
         };

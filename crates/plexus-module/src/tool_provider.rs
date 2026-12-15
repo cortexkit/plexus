@@ -784,6 +784,20 @@ fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
     })
 }
 
+pub(super) fn web_search_schema_pin() -> &'static str {
+    static PIN: OnceLock<String> = OnceLock::new();
+    PIN.get_or_init(|| {
+        facade_catalog()
+            .0
+            .iter()
+            .find(|tool| tool.name == WEB_SEARCH_TOOL)
+            .expect("the catalog serves web_search")
+            .schema_pin()
+            .encode()
+            .expect("the served web_search definition has a valid pin")
+    })
+}
+
 fn catalog_answer(
     request: &CatalogRequest,
     tools: Vec<CatalogTool>,

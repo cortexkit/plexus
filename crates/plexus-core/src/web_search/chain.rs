@@ -906,6 +906,7 @@ impl WebSearchService {
                                 &reservation.request_id,
                                 nanos,
                                 audit.budget_attribution.as_ref(),
+                                audit.wait_for_spending_card,
                             ),
                             _ => Ok(budget::Check::Allow(None)),
                         }

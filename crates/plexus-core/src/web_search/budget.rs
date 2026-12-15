@@ -68,6 +68,7 @@ impl CatalogBudgetPeer {
         attempt_id: &str,
         est_cost_nanos: u64,
         attribution: Option<&Attribution>,
+        wait_for_spending_card: bool,
     ) -> Result<Check<'_>, WebSearchRefusal> {
         let mut request = contract::VerdictRequest::new(
             format!("plexus:ws:{attempt_id}"),
@@ -78,7 +79,7 @@ impl CatalogBudgetPeer {
             request.agent_id.clone_from(&attribution.agent_id);
             request.project_id.clone_from(&attribution.project_id);
         }
-        let (owner, decision) = match self.call_verdict(&request, None) {
+        let (owner, decision) = match self.call_verdict(&request, None, wait_for_spending_card) {
             Ok(verdict) => verdict,
             Err(why) => {
                 if !self.outage.swap(true, Ordering::Relaxed) {
@@ -105,7 +106,7 @@ impl CatalogBudgetPeer {
     }
 
     pub(super) fn recheck(&self, card: &PricedCard) -> Result<Check<'_>, RecheckFailure> {
-        let (owner, decision) = self.call_verdict(&card.request, Some(&card.owner))?;
+        let (owner, decision) = self.call_verdict(&card.request, Some(&card.owner), true)?;
         match decision {
             Decision::Allow(hold_id) => Ok(Check::Allow(self.hold(
                 owner.module,
@@ -176,11 +177,12 @@ impl CatalogBudgetPeer {
         &self,
         request: &contract::VerdictRequest,
         card_owner: Option<&str>,
+        read_pending: bool,
     ) -> Result<(Discovery, Decision), VerdictFailure> {
         let (owner, reply) =
             self.call(route::request_body(contract::VERDICT, request), card_owner)?;
         let verdict = contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)?;
-        let decision = decision_from_verdict(verdict, owner.card_wait, card_owner.is_some(), |field, value| {
+        let decision = decision_from_verdict(verdict, owner.card_wait && read_pending, card_owner.is_some(), |field, value| {
             let first = self
                 .unknown_limits
                 .lock()

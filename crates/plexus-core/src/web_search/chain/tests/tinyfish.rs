@@ -361,6 +361,7 @@ fn capability_skip_before_dispatch_has_no_allowance_or_cooldown() {
         search: facade::SearchAudit::new(facade::SearchTool::Web, "direct", None, None, None),
         chain: None,
         deadline: Instant::now() + WEB_SEARCH_CHAIN_DEADLINE,
+        wait_for_spending_card: false,
         cancellation: None,
         defer_handoff: false,
     };

@@ -1097,6 +1097,19 @@ fn facade_tool_reply_inner(
             }})
         }
         (manifest::WEB_SEARCH_TOOL, _) => {
+            // A missing or malformed pin does not invalidate a search. It
+            // only means we cannot assume the runner's deadline covers a card
+            // wait. Exact equality with the encoded pin also checks its bounds.
+            let current_pin = object
+                .get(subc_protocol::tool_call::SCHEMA_PIN_FIELD)
+                .and_then(Value::as_str)
+                .is_some_and(|pin| pin == tool_provider::web_search_schema_pin());
+            // Automations cancels flow calls after 30 s even with the current
+            // pin. Cancelling a waiting call would withdraw the person's card.
+            let wait_for_spending_card = current_pin
+                && route_scope
+                    .as_ref()
+                    .is_none_or(|scope| scope.flow_id.is_none());
             // Pass every web-search argument to core's closed-schema validator;
             // undeclared identity-token fields were already refused at ingress.
             blocking_section(|| {
@@ -1121,6 +1134,7 @@ fn facade_tool_reply_inner(
                         federated_wait: Some((federated_held_reply, held_deadline)),
                         budget_attribution: budget_attribution.as_ref(),
                         deadline: held_deadline,
+                        wait_for_spending_card,
                         cancellation: budget.search_cancel.clone(),
                         defer_handoff: true,
                     },

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tool_display::WEB_SEARCH_PIN;
 use plexus_core::web_search::budget::CatalogBudgetPeer;
 use plexus_core::web_search::routing::{fake::FakeRouter, RouteRef, RoutingCallError, RoutingPeer};
 use std::collections::VecDeque;
@@ -239,8 +240,12 @@ impl Harness {
     }
 
     async fn start(&self, channel: u16, corr: u64, args: Value) -> mpsc::Receiver<Frame> {
-        self.start_call(channel, corr, json!({"name":"web_search","arguments":args}))
-            .await
+        self.start_call(
+            channel,
+            corr,
+            json!({"name":"web_search","schema_pin":WEB_SEARCH_PIN,"arguments":args}),
+        )
+        .await
     }
 
     async fn start_call(&self, channel: u16, corr: u64, body: Value) -> mpsc::Receiver<Frame> {
@@ -264,6 +269,18 @@ impl Harness {
     async fn search(&self, args: Value) -> Value {
         receive(
             self.start(CHANNEL, self.correlation.fetch_add(1, SeqCst), args)
+                .await,
+        )
+        .await
+    }
+
+    async fn search_with_pin(&self, args: Value, pin: Option<Value>) -> Value {
+        let mut body = json!({"name":"web_search","arguments":args});
+        if let Some(pin) = pin {
+            body["schema_pin"] = pin;
+        }
+        receive(
+            self.start_call(CHANNEL, self.correlation.fetch_add(1, SeqCst), body)
                 .await,
         )
         .await
@@ -414,7 +431,9 @@ async fn negotiated_pending(h: &Harness) -> Value {
         CHANNEL,
         EPOCH,
         42,
-        serde_json::to_vec(&json!({"name":"web_search","arguments":{"query":QUERY}})).unwrap(),
+        serde_json::to_vec(&json!({"name":"web_search","schema_pin":WEB_SEARCH_PIN,
+            "arguments":{"query":QUERY}}))
+        .unwrap(),
     )
     .unwrap();
     let (writer, receiver) = mpsc::channel(1);
@@ -673,11 +692,138 @@ async fn restart_withdraws_an_unhanded_card_and_failed_withdraw_is_retried() {
 async fn tracker_without_card_wait_keeps_the_legacy_refusal_bytes() {
     let h = Harness::new(false, []);
     let reply = h.search(json!({"query":QUERY})).await;
+    assert_legacy_pending_refusal(&h, reply);
+}
+
+fn assert_legacy_pending_refusal(h: &Harness, reply: Value) {
     let expected = br#"{"code":"spend_limit_reached","detail":{"card_id":"budget-71","limit":{"id":"example-project","limit_nanos":200000000,"period":"day","resets_at_ms":1900000300000,"scope":"project","spent_nanos":199000000}},"message":"the spending limit for web search was reached","retryable":true,"transmission":"not_sent"}"#;
     assert_eq!(serde_json::to_vec(&reply["error"]).unwrap(), expected);
     assert_eq!(h.tracker.verdicts().len(), 1);
     assert_eq!(h.tracker.time.load(SeqCst), 0);
     assert_eq!(h.fixture.requests(), 0);
+    assert!(h.rows().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_current_catalog_pin_waits_for_allow() {
+    let h = Harness::new(true, [Answer::Reply(PENDING), Answer::Reply(ALLOW)]);
+    let reply = h
+        .fixture
+        .send(
+            Principal::Direct,
+            json!({"name":"tool.catalog","arguments":{"preset":"head"}}),
+        )
+        .await;
+    let catalog: cortexkit_role_tool_provider::catalog::CatalogAnswer =
+        serde_json::from_value(reply).unwrap();
+    let tool = catalog
+        .tools
+        .iter()
+        .find(|t| t.name == "web_search")
+        .unwrap();
+    let pin = tool.schema_pin().encode().unwrap();
+    let reply = h
+        .search_with_pin(json!({"query":QUERY}), Some(json!(pin)))
+        .await;
+    assert_eq!(reply["result"]["backend"], "exa", "{reply}");
+    assert_eq!(h.fixture.requests(), 1);
+    assert_eq!(h.tracker.verdicts().len(), 2);
+    h.tracker.assert_same_request_and_paced();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_old_pin_refuses_immediately() {
+    let h = Harness::new(true, []);
+    let old = crate::tool_display::WEB_SEARCH_PIN.replace(":2", ":1");
+    let reply = h
+        .search_with_pin(json!({"query":QUERY}), Some(json!(old)))
+        .await;
+    assert_legacy_pending_refusal(&h, reply);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_missing_pin_refuses_immediately() {
+    let h = Harness::new(true, []);
+    let reply = h.search_with_pin(json!({"query":QUERY}), None).await;
+    assert_legacy_pending_refusal(&h, reply);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_flow_scope_with_current_pin_refuses_immediately() {
+    let h = Harness::new(true, []);
+    let reply = h
+        .fixture
+        .send_scoped(
+            basal(),
+            flow_stamp(),
+            json!({"name":"web_search","schema_pin":WEB_SEARCH_PIN,"arguments":{"query":QUERY}}),
+        )
+        .await;
+    assert_legacy_pending_refusal(&h, reply);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_malformed_pins_refuse_immediately() {
+    for pin in [
+        json!({"pin":WEB_SEARCH_PIN}),
+        json!("x".repeat(subc_protocol::tool_call::SCHEMA_PIN_MAX_LEN + 1)),
+        json!("not-a-pin"),
+    ] {
+        let h = Harness::new(true, []);
+        let reply = h.search_with_pin(json!({"query":QUERY}), Some(pin)).await;
+        assert_legacy_pending_refusal(&h, reply);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_unpinned_resume_reasks_once_and_stays_ready_on_pending() {
+    let h = Harness::new(true, []);
+    let pending = h.pending().await;
+    let id = resume_id(&pending);
+    let before = h.tracker.verdicts();
+    let now = h.tracker.time.load(SeqCst);
+    let resumed = h.search_with_pin(json!({"resume_id":id}), None).await;
+    assert_eq!(resumed, pending);
+    assert_eq!(
+        h.tracker.verdicts()[before.len()..],
+        [(now, before[0].1.clone())]
+    );
+    assert_eq!(h.tracker.time.load(SeqCst), now);
+    assert_eq!(h.rows(), [(id.to_owned(), "ready".into())]);
+    assert_eq!(h.fixture.requests(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_unpinned_resume_reasks_once_and_dispatches_on_allow() {
+    let h = Harness::new(true, []);
+    let pending = h.pending().await;
+    let id = resume_id(&pending);
+    let before = h.tracker.verdicts();
+    let now = h.tracker.time.load(SeqCst);
+    // A row can become ready before its next scheduled poll. An unpinned
+    // resume must re-ask immediately even in that case.
+    assert_eq!(
+        h.db()
+            .execute(
+                "UPDATE web_search_card_wait SET next_check_at_ms = ?1 WHERE resume_id = ?2",
+                rusqlite::params![NOW_MS + now as i64 + 2_000, id],
+            )
+            .unwrap(),
+        1
+    );
+    h.tracker
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Answer::Reply(ALLOW));
+    let resumed = h.search_with_pin(json!({"resume_id":id}), None).await;
+    assert_eq!(resumed["result"]["backend"], "exa", "{resumed}");
+    assert_eq!(
+        h.tracker.verdicts()[before.len()..],
+        [(now, before[0].1.clone())]
+    );
+    assert!(h.rows().is_empty());
+    assert_eq!(h.fixture.requests(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -747,19 +893,28 @@ async fn deadline_shortens_a_late_wait_and_an_allow_too_late_stays_resumable() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resume_start_and_end_records_name_only_the_stored_query() {
-    use crate::tool_display::{
-        test_support::{display_catalog, stub, Event},
-        WEB_SEARCH_PIN,
-    };
+async fn pending_and_resume_tool_display_samples() {
+    use crate::tool_display::test_support::{check_live_record, display_catalog, stub, Event};
+
+    async fn record_for(
+        events: &mut mpsc::UnboundedReceiver<Event>,
+        key: &str,
+        kind: &str,
+    ) -> Value {
+        loop {
+            if let Event::Write { params, .. } =
+                recv_within(events.recv(), Duration::from_secs(8), "card display record").await
+            {
+                if params["call_key"] == key && params["kind"] == kind {
+                    return params;
+                }
+            }
+        }
+    }
+
+    const ORIGINAL_KEY: &str = "sample-web-card-pending";
+    const RESUME_KEY: &str = "sample-web-card-resume";
     let mut h = Harness::new(true, []);
-    let pending = h.pending().await;
-    let gate = Arc::new(Gate::default());
-    h.tracker
-        .answers
-        .lock()
-        .unwrap()
-        .push_back(Answer::Park(gate.clone(), ALLOW));
     let (peer, mut events) = stub(display_catalog(&["occipital"]));
     peer.serve_starts(cortexkit_role_tool_display::MAX_RECORD_BYTES);
     let mut runtime = h.fixture.runtime();
@@ -768,38 +923,51 @@ async fn resume_start_and_end_records_name_only_the_stored_query() {
         runtime,
         health: Arc::new(crate::health::HealthState::new()),
     });
+    let pending = receive(
+        h.start_call(
+            CHANNEL,
+            20,
+            json!({"name":"web_search", "call_key":ORIGINAL_KEY, "schema_pin":WEB_SEARCH_PIN,
+                "arguments":{"query":format!(" {QUERY} "), "max_results":4}}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(code(&pending), "spend_approval_pending");
+    let original_end = record_for(&mut events, ORIGINAL_KEY, "record").await;
+    assert_eq!(original_end["body"]["outcome"], "error");
+    assert_eq!(original_end["body"]["refusal"], "spend_approval_pending");
+    assert!(!original_end.to_string().contains(resume_id(&pending)));
+    check_live_record("sample-web-card-pending-record.json", &original_end);
+
+    let gate = Arc::new(Gate::default());
+    h.tracker
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Answer::Park(gate.clone(), ALLOW));
     let response = h
         .start_call(
             CHANNEL,
             21,
-            json!({"name":"web_search", "call_key":"resume-display", "schema_pin":WEB_SEARCH_PIN,
-        "arguments":{"resume_id":resume_id(&pending)}}),
+            json!({"name":"web_search", "call_key":RESUME_KEY, "schema_pin":WEB_SEARCH_PIN,
+                "arguments":{"resume_id":resume_id(&pending)}}),
         )
         .await;
     tokio::time::timeout(Duration::from_secs(8), gate.entered.notified())
         .await
         .expect("resume is parked before dispatch");
-    let start = loop {
-        match recv_within(events.recv(), Duration::from_secs(8), "resume start record").await {
-            Event::Write { params, .. } => break params,
-            Event::Catalog | Event::Finished => (),
-        }
-    };
-    assert_eq!(start["kind"], "start");
+    let start = record_for(&mut events, RESUME_KEY, "start").await;
     assert_eq!(start["body"], json!({"query":QUERY}));
     assert_eq!(h.fixture.requests(), 0);
     gate.release();
+    check_live_record("sample-web-card-resume-start.json", &start);
     assert_eq!(receive(response).await["result"]["backend"], "exa");
-    let end = loop {
-        match recv_within(events.recv(), Duration::from_secs(8), "resume end record").await {
-            Event::Write { params, .. } => break params,
-            Event::Catalog | Event::Finished => (),
-        }
-    };
-    assert_eq!(end["kind"], "record");
+    let end = record_for(&mut events, RESUME_KEY, "record").await;
     assert_eq!(end["body"]["query"], QUERY);
-    assert_eq!(end["call_key"], start["call_key"]);
+    assert_eq!(end["body"]["outcome"], "success");
     assert!(!end.to_string().contains(resume_id(&pending)));
+    check_live_record("sample-web-card-resume-record.json", &end);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -63,6 +63,8 @@ pub struct SearchCall<'a> {
     pub federated_wait: Option<(bool, Instant)>,
     pub budget_attribution: Option<&'a budget::Attribution>,
     pub deadline: Instant,
+    /// The caller pinned a definition whose reply deadline covers the wait.
+    pub wait_for_spending_card: bool,
     pub cancellation: Option<Arc<CardWaitCancellation>>,
     /// Wire callers commit the handoff only once they can queue the reply.
     pub defer_handoff: bool,
@@ -363,9 +365,11 @@ impl WebSearchService {
         let token = audit.cancellation.clone().unwrap_or_default();
         let peer = self.budget_peer.as_ref();
         let store = engine.store();
+        let wait_cap = audit
+            .wait_for_spending_card
+            .then(|| wait_cutoff(audit.deadline));
         let mut settled = engine.park_for_consent(|| {
-            let result =
-                self.poll_search_card(&mut claim, peer, &token, audit.deadline, first_pending);
+            let result = self.poll_search_card(&mut claim, peer, &token, wait_cap, first_pending);
             // Stopping the card does not need a vendor work slot. Withdraw
             // before the wait hook tries to reacquire that slot for the reply.
             if matches!(result, Settlement::Cancelled) {
@@ -436,14 +440,13 @@ impl WebSearchService {
         claim: &mut ClaimedSearch,
         peer: Option<&'a budget::CatalogBudgetPeer>,
         token: &CardWaitCancellation,
-        deadline: Instant,
+        wait_cap: Option<Instant>,
         mut first_pending: Option<Instant>,
     ) -> Settlement<'a> {
         let Some(peer) = peer else {
             return Settlement::TrackerUnavailable;
         };
         let clock = &self.card_wait_clock;
-        let wait_cap = wait_cutoff(deadline);
         let mut next_poll = clock.now()
             + Duration::from_millis(
                 u64::try_from(claim.next_check_at_ms.saturating_sub(self.now_ms()))
@@ -453,18 +456,20 @@ impl WebSearchService {
         loop {
             // End the wait early if needed to leave time for a normal vendor
             // attempt; a shorter wait is still collectable by resume_id.
-            let until = first_pending.map_or(wait_cap, |at| wait_cap.min(at + CARD_WAIT));
-            clock.sleep(
-                token,
-                next_poll.min(until).saturating_duration_since(clock.now()),
-            );
+            let until = wait_cap.map(|cap| first_pending.map_or(cap, |at| cap.min(at + CARD_WAIT)));
+            if let Some(until) = until {
+                clock.sleep(
+                    token,
+                    next_poll.min(until).saturating_duration_since(clock.now()),
+                );
+            }
             if token.is_cancelled() {
                 return Settlement::Cancelled;
             }
             if self.now_ms() >= claim.expires_at_ms {
                 return Settlement::Refuse(spend_limit_reached(&claim.search.card));
             }
-            if clock.now() >= until {
+            if until.is_some_and(|until| clock.now() >= until) {
                 return Settlement::Pending;
             }
             let answer = peer.recheck(&claim.search.card);
@@ -475,6 +480,11 @@ impl WebSearchService {
                 Ok(budget::Check::Allow(hold)) => return Settlement::Allow(hold),
                 Ok(budget::Check::Pending(card)) => {
                     claim.search.card = *card;
+                    // A resume that cannot wait gets one verdict; the
+                    // caller can collect the same card again on a later call.
+                    if wait_cap.is_none() {
+                        return Settlement::Pending;
+                    }
                     first_pending.get_or_insert(now);
                 }
                 Err(budget::RecheckFailure::Refused(detail)) => {
