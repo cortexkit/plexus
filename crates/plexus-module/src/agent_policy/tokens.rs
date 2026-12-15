@@ -19,6 +19,7 @@ const MAX_SUFFIX_TEMPLATES: usize = 32;
 const MAX_LOGGED_AGENTS: usize = 256;
 const REFUSAL_LOG_WINDOW: Duration = Duration::from_secs(60);
 static WARN_AMBIGUOUS_SUFFIX: Once = Once::new();
+static WARN_GRANTS_ACTION_REQUIRED: Once = Once::new();
 
 #[derive(Default, Serialize)]
 pub(super) struct LegCounts {
@@ -178,16 +179,22 @@ impl Tokens {
         match peer.policy_token(identity, kind, resource, version, binding) {
             Ok(token) => {
                 require_current()?;
-                if token
+                let credential = token.credential;
+                if credential
                     .expires_at_ms
                     .is_none_or(|expiry| expiry <= plexus_core::now_ms())
                 {
                     return Err(BotCredentialDenial::Transient.into());
                 }
-                Ok(Some(token))
+                Ok(Some(credential))
             }
             Err(failure) => {
-                let denial = match failure.error {
+                if failure.is_grants_action_required() {
+                    WARN_GRANTS_ACTION_REQUIRED.call_once(|| {
+                        diag!(warn governance: "vault requires an action binding: code=action_required kind={kind:?}");
+                    });
+                }
+                let denial = match failure.error.failure {
                     Unsupported => {
                         require_current()?;
                         return Ok(None);
