@@ -173,7 +173,7 @@ impl Request {
         getrandom::fill(&mut nonce).map_err(|error| store_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
         if !self
-            .confirm(Method::AddMcp, &add_summary(&manifest, &labels))
+            .confirm(Method::AddMcp, "-", &[], &add_summary(&manifest, &labels))
             .await?
         {
             return Ok(json!({"outcome":"declined"}));
@@ -248,7 +248,15 @@ impl Request {
             "Remove the MCP server “{}” and revoke its permissions",
             target.name
         );
-        if !self.confirm(Method::RemoveMcp, &summary).await? {
+        if !self
+            .confirm(
+                Method::RemoveMcp,
+                &target.install.connection_id,
+                &[],
+                &summary,
+            )
+            .await?
+        {
             return Ok(json!({"outcome":"declined"}));
         }
         let applied = self

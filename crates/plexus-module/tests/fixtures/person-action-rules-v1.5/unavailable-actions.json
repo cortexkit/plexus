@@ -1,0 +1,218 @@
+{
+  "policies_list": {
+    "reply": {
+      "body": {
+        "policies": [
+          {
+            "action": "inspect",
+            "action_label": "inspect",
+            "default": "allow",
+            "in_force": "allow",
+            "label": "The connection setting allows calls to use “Test Mail” for inspect",
+            "setting": null,
+            "targets": [],
+            "title": "Inspect"
+          },
+          {
+            "action": "send",
+            "action_label": "send",
+            "available": false,
+            "default": "ask_first",
+            "in_force": "allow",
+            "label": "The connection setting allows calls to send mail to with “Test Mail”",
+            "setting": "allow",
+            "targets": [
+              "email"
+            ],
+            "title": "Send mail",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          },
+          {
+            "action": "*",
+            "action_label": "*",
+            "default": null,
+            "in_force": null,
+            "label": "the setting for actions without their own",
+            "setting": "allow",
+            "targets": [],
+            "title": "Actions without their own setting"
+          }
+        ],
+        "rules": [
+          {
+            "action": "navigate",
+            "action_label": "navigate",
+            "available": false,
+            "effect": "deny",
+            "holder": {
+              "kind": "any_local"
+            },
+            "id": "plxr_fixture_unavailable_deny",
+            "scope_label": "No Alfonso may navigate to example.test",
+            "target": {
+              "kind": "web.host",
+              "scope": "exact",
+              "value": "example.test"
+            },
+            "title": "Navigate",
+            "words": {
+              "does": "navigates",
+              "to": "navigate to"
+            }
+          }
+        ]
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "policies.list",
+      "params": {
+        "connection_id": "shared"
+      }
+    }
+  },
+  "policies_list_after_narrowing": {
+    "reply": {
+      "body": {
+        "policies": [
+          {
+            "action": "inspect",
+            "action_label": "inspect",
+            "default": "allow",
+            "in_force": "allow",
+            "label": "The connection setting allows calls to use “Test Mail” for inspect",
+            "setting": null,
+            "targets": [],
+            "title": "Inspect"
+          },
+          {
+            "action": "*",
+            "action_label": "*",
+            "default": null,
+            "in_force": null,
+            "label": "the setting for actions without their own",
+            "setting": "allow",
+            "targets": [],
+            "title": "Actions without their own setting"
+          }
+        ],
+        "rules": [
+          {
+            "action": "navigate",
+            "action_label": "navigate",
+            "available": false,
+            "effect": "deny",
+            "holder": {
+              "kind": "any_local"
+            },
+            "id": "plxr_fixture_unavailable_deny",
+            "scope_label": "No Alfonso may navigate to example.test",
+            "target": {
+              "kind": "web.host",
+              "scope": "exact",
+              "value": "example.test"
+            },
+            "title": "Navigate",
+            "words": {
+              "does": "navigates",
+              "to": "navigate to"
+            }
+          }
+        ]
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "policies.list",
+      "params": {
+        "connection_id": "shared"
+      }
+    }
+  },
+  "policies_set_ask_first": {
+    "reply": {
+      "body": {
+        "outcome": "set"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "ask_first"
+      }
+    }
+  },
+  "policies_set_unavailable": {
+    "reply": {
+      "body": {
+        "code": "action_unavailable",
+        "message": "This action is switched off in Service Connections, so it can't run; there is nothing to allow."
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow"
+      }
+    }
+  },
+  "rules_add_deny": {
+    "reply": {
+      "body": {
+        "outcome": "added",
+        "rule_id": "plxr_fixture_unavailable_deny"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "navigate",
+        "connection_id": "shared",
+        "effect": "deny",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "web.host",
+          "scope": "exact",
+          "value": "example.test"
+        }
+      }
+    }
+  },
+  "rules_add_unavailable": {
+    "reply": {
+      "body": {
+        "code": "action_unavailable",
+        "message": "This action is switched off in Service Connections, so it can't run; there is nothing to allow."
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "bob@example.test"
+        }
+      }
+    }
+  }
+}

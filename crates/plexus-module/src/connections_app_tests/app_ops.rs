@@ -5,6 +5,7 @@ mod audit_pairing;
 mod paired_owner;
 mod policy_rules;
 mod samples;
+mod unavailable_action;
 
 const ADD: &str = "rules.add";
 const LIST: &str = "policies.list";
@@ -516,10 +517,6 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     let mut rig = Rig::new();
     rig.bind(Some("alfonso-desktop")).await;
     seed_app(rig.state.store(), "direct", SHARED);
-    rig.state
-        .store()
-        .disable_catalog_action("direct", SHARED, "inspect")
-        .unwrap();
     assert_eq!(
         body(&rig.call(SET, policy("*", "block")).await),
         json!({"outcome":"set"})
@@ -565,6 +562,17 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     assert!(pick(&list, "inspect").get("words").is_none());
     assert!(send["label"].as_str().unwrap().contains("Test Mail"));
     assert_eq!(pick(&list, "inspect")["default"], "allow");
+
+    rig.state
+        .store()
+        .disable_catalog_action("direct", SHARED, "inspect")
+        .unwrap();
+    let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+    assert!(list["policies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["action"] != "inspect"));
 
     for answer in [
         Some(subc_protocol::error_codes::OPERATOR_DECLINED),

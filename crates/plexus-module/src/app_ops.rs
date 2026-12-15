@@ -113,6 +113,19 @@ fn unknown_action() -> ErrorBody {
     ErrorBody::new("unknown_action", "the connection does not have that action")
 }
 
+fn action_unavailable() -> ErrorBody {
+    ErrorBody::new(
+        "action_unavailable",
+        "This action is switched off in Service Connections, so it can't run; there is nothing to allow.",
+    )
+}
+
+fn action_available(action: &CatalogAction) -> bool {
+    // The catalog projects switched-off server tools as disabled and tools
+    // held for review as quarantined. Only active actions can run.
+    action.status == "active"
+}
+
 fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
     plexus_core::diag!(warn storage: "operator app store operation failed: {error}");
     ErrorBody::new(
@@ -309,26 +322,49 @@ impl Request {
         .await
     }
 
-    async fn confirm(&self, method: Method, summary: &str) -> Result<bool, ErrorBody> {
+    async fn confirm(
+        &self,
+        method: Method,
+        connection_id: &str,
+        actions: &[&str],
+        summary: &str,
+    ) -> Result<bool, ErrorBody> {
         let len = summary.chars().count();
-        if len > 200 {
-            return Err(check_unavailable(&format!(
+        let (outcome, result) = if len > 200 {
+            let error = check_unavailable(&format!(
                 "the confirmation summary is {len} characters; the computer accepts at most 200"
-            )));
-        }
-        match operator_confirmation::confirm(
-            method.name(),
-            summary,
-            self.route,
-            &self.writer,
-            &self.bindings.control_replies,
-        )
-        .await
-        {
-            Ok(()) => Ok(true),
-            Err(refusal) if refusal.code == "operator_confirmation_declined" => Ok(false),
-            Err(refusal) => Err(check_unavailable(&refusal.reason)),
-        }
+            ));
+            ("operator_confirmation_unavailable", Err(error))
+        } else {
+            match operator_confirmation::confirm(
+                method.name(),
+                summary,
+                self.route,
+                &self.writer,
+                &self.bindings.control_replies,
+            )
+            .await
+            {
+                Ok(()) => ("approved", Ok(true)),
+                Err(refusal) if refusal.code == "operator_confirmation_declined" => {
+                    ("declined", Ok(false))
+                }
+                Err(refusal) => (refusal.code, Err(check_unavailable(&refusal.reason))),
+            }
+        };
+        let action = match actions {
+            [] => "-".into(),
+            [name] => format!("{name:?}"),
+            names if names.len() <= 10 => format!("{names:?}"),
+            names => format!("{:?} +{} more", &names[..10], names.len() - 10),
+        };
+        // Log selectors only. Summaries and refusal details can include private
+        // holder or target information; Debug formatting escapes vendor names.
+        plexus_core::diag!(info wire:
+            "app confirmation method={} connection_id={connection_id:?} action={action} outcome={outcome}",
+            method.name()
+        );
+        result
     }
 
     async fn add_rule(&self, state: &ModuleState, params: AddRule) -> Result<Value, ErrorBody> {
@@ -336,7 +372,26 @@ impl Request {
             .store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
-                if matches!(params.effect, Effect::Allow)
+                let allow = matches!(params.effect, Effect::Allow);
+                let catalog = if params.action != "*" && (allow || manifest.tools.is_some()) {
+                    store
+                        .catalog_action(
+                            &connection.principal,
+                            &connection.connection_id,
+                            &params.action,
+                        )
+                        .map_err(|error| store_failure(&error))?
+                } else {
+                    None
+                };
+                if allow
+                    && catalog
+                        .as_ref()
+                        .is_some_and(|action| !action_available(action))
+                {
+                    return Err(action_unavailable());
+                }
+                if allow
                     && store
                         .destructive_tool_allow_forbidden(
                             &connection.principal,
@@ -347,35 +402,23 @@ impl Request {
                 {
                     return Err(destructive_tool_allow_forbidden());
                 }
-                let discovered = if manifest.tools.is_some() && params.action != "*" {
-                    store
-                        .catalog_action(
-                            &connection.principal,
-                            &connection.connection_id,
-                            &params.action,
-                        )
-                        .map_err(|error| store_failure(&error))?
-                        .is_some_and(|action| action.tool_label.is_some())
-                } else {
-                    false
-                };
+                let discovered = manifest.tools.is_some()
+                    && catalog
+                        .as_ref()
+                        .is_some_and(|action| action.tool_label.is_some());
                 let rule = params.rule(&manifest, discovered)?;
-                let phrase = if rule.effect == RuleEffect::Allow {
+                let phrase = if allow {
+                    if rule.action != "*" && catalog.is_none() {
+                        return Err(unknown_action());
+                    }
                     let display_name = store
                         .connection_name_with_account(&connection, Some(&manifest.name))
                         .map_err(|error| store_failure(&error))?;
-                    let title = if rule.target == RuleTarget::Action && rule.action != "*" {
-                        store
-                            .catalog_action(
-                                &connection.principal,
-                                &connection.connection_id,
-                                &rule.action,
-                            )
-                            .map_err(|error| store_failure(&error))?
+                    let title = if rule.target == RuleTarget::Action {
+                        catalog.as_ref().map_or(rule.action.as_str(), action_title)
                     } else {
-                        None
+                        &rule.action
                     };
-                    let title = title.as_ref().map_or(rule.action.as_str(), action_title);
                     Some(add_rule_phrase(&manifest, &display_name, &rule, title))
                 } else {
                     None
@@ -389,7 +432,10 @@ impl Request {
             );
             let holder = rule_check_holder(&rule.holder, &fleet).await;
             let summary = format!("Let {holder} {phrase} without asking");
-            if !self.confirm(Method::AddRule, &summary).await? {
+            if !self
+                .confirm(Method::AddRule, &connection, &[&rule.action], &summary)
+                .await?
+            {
                 return Ok(json!({"outcome":"declined"}));
             }
         }
@@ -454,9 +500,24 @@ impl Request {
             })
             .await?;
         let any = stored.get("*");
+        let allowed_by_rule: BTreeSet<_> = rules
+            .iter()
+            .map(|row| &row.rule().rule)
+            .filter(|rule| rule.effect == RuleEffect::Allow)
+            .map(|rule| rule.action.as_str())
+            .collect();
         let mut policies: Vec<_> = actions
             .iter()
-            .map(|action| policy_row(&manifest, action, stored.get(&action.name), any))
+            .filter_map(|action| {
+                let exact = stored.get(&action.name);
+                let available = action_available(action);
+                // Only an exact allow needs cleanup. Inherited settings and
+                // narrowing rules don't keep a switched-off action on the list.
+                (available
+                    || exact.is_some_and(|row| row.effect == "allow")
+                    || allowed_by_rule.contains(action.name.as_str()))
+                .then(|| policy_row(&manifest, action, exact, any, available))
+            })
             .collect();
         if let Some(any) = any {
             policies.push(PolicyRow {
@@ -469,6 +530,7 @@ impl Request {
                 default: None,
                 in_force: None,
                 label: "the setting for actions without their own".into(),
+                available: None,
             });
         }
         rules.sort_unstable_by(|a, b| rule_sort_key(a).cmp(&rule_sort_key(b)));
@@ -522,6 +584,9 @@ impl Request {
                             .catalog_action(owner, &params.connection_id, &params.action)
                             .map_err(|error| store_failure(&error))?
                             .ok_or_else(unknown_action)?;
+                        if !action_available(&action) {
+                            return Err(action_unavailable());
+                        }
                         action_title(&action).to_owned()
                     };
                     let unchanged = store
@@ -555,7 +620,15 @@ impl Request {
             let Some((manifest, summary)) = check else {
                 return Ok(json!({"outcome":"unchanged"}));
             };
-            if !self.confirm(Method::SetPolicy, &summary).await? {
+            if !self
+                .confirm(
+                    Method::SetPolicy,
+                    &params.connection_id,
+                    &[&params.action],
+                    &summary,
+                )
+                .await?
+            {
                 return Ok(json!({"outcome":"declined"}));
             }
             (params, Some(manifest))
@@ -886,6 +959,8 @@ struct PolicyRow<'a> {
     /// The `*` selector itself has no effective action policy.
     in_force: Option<&'static str>,
     label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available: Option<bool>,
 }
 
 fn policy_row<'a>(
@@ -893,6 +968,7 @@ fn policy_row<'a>(
     action: &'a CatalogAction,
     exact: Option<&'a PolicySummary>,
     wildcard: Option<&PolicySummary>,
+    available: bool,
 ) -> PolicyRow<'a> {
     let effective = exact
         .filter(|row| row.state != "expired")
@@ -936,6 +1012,7 @@ fn policy_row<'a>(
         default: Some(catalog_policy_effect(action, None, None)),
         in_force: Some(in_force),
         label: bounded_label(&label, 200).unwrap_or(label),
+        available: (!available).then_some(false),
     }
 }
 
@@ -980,10 +1057,8 @@ fn policy_rule_row(
         RuleHolder::Module => json!({"kind":"module"}),
         RuleHolder::Paired { .. } => json!({"kind":"paired","label":label}),
     };
-    let action_label = actions
-        .iter()
-        .find(|action| action.name == detail.action)
-        .map_or(detail.action.as_str(), action_title);
+    let action = actions.iter().find(|action| action.name == detail.action);
+    let action_label = action.map_or(detail.action.as_str(), action_title);
     let words = manifest
         .actions_baseline
         .iter()
@@ -1000,6 +1075,9 @@ fn policy_rule_row(
         "effect":if detail.effect == RuleEffect::Allow { "allow" } else { "deny" },
         "scope_label":scope_label,
     });
+    if detail.action != "*" && action.is_some_and(|action| !action_available(action)) {
+        value["available"] = json!(false);
+    }
     if let Some(words) = words {
         value["words"] = json!(words);
     }
