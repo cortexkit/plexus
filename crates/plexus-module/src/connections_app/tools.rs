@@ -123,7 +123,16 @@ impl Request {
                 Ok((params, summary))
             })
             .await?;
-        if !self.confirm(Method::ApproveTools, &summary).await? {
+        let names: Vec<_> = params.tools.iter().map(|tool| tool.name.as_str()).collect();
+        if !self
+            .confirm(
+                Method::ApproveTools,
+                &params.connection_id,
+                &names,
+                &summary,
+            )
+            .await?
+        {
             return Ok(json!({"outcome":"declined"}));
         }
         self.write(state.store(), Method::ApproveTools, move |store, _actor| {
@@ -177,7 +186,15 @@ impl Request {
                     Ok((params, summary))
                 })
                 .await?;
-            if !self.confirm(Method::SetTool, &summary).await? {
+            if !self
+                .confirm(
+                    Method::SetTool,
+                    &params.connection_id,
+                    &[&params.tool],
+                    &summary,
+                )
+                .await?
+            {
                 return Ok(json!({"outcome":"declined"}));
             }
             return self.write_tool(state, params).await;

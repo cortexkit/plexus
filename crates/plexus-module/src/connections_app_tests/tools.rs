@@ -251,10 +251,42 @@ async fn server_tools_changes_wake_the_overview_watch_without_adding_fields() {
 }
 
 #[tokio::test]
+async fn server_tool_held_or_switched_off_is_unavailable_for_permissions() {
+    let mut rig = Rig::new();
+    let _server = Server::new(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    let switch_off = json!({"connection_id":ID,"tool":"search","off":true});
+    assert_eq!(
+        rig.call(SET, switch_off).await.header.ty,
+        FrameType::Response
+    );
+
+    for action in ["remove", "search"] {
+        let reply = rig
+            .call(
+                "rules.add",
+                json!({"connection_id":ID,"action":action,"holder":{"kind":"any_local"},"effect":"allow"}),
+            )
+            .await;
+        refused(&reply, "action_unavailable");
+    }
+    let listed = rig.call("policies.list", json!({"connection_id":ID})).await;
+    assert_eq!(body(&listed)["policies"], json!([]));
+}
+
+#[tokio::test]
 async fn server_tools_app_refuses_destructive_allows_but_accepts_denies() {
     let mut rig = Rig::new();
     let _server = Server::new(rig.state.store());
     rig.bind(Some("alfonso-desktop")).await;
+    // Approve the held revision first so this exercises the destructive-tool
+    // restriction even when the tool is available.
+    let current = body(&rig.call(LIST, json!({"connection_id":ID})).await);
+    let params = json!({"connection_id":ID,"tools":[{"name":"remove","revision":current["tools"][0]["revision"]}]});
+    let (id, check, _) = begin_check(&mut rig, APPROVE, params).await;
+    let approved = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(body(&approved)["outcome"], "approved");
+
     let mut params = json!({"connection_id":ID,"action":"remove","holder":{"kind":"any_local"},"effect":"allow"});
     refused(
         &rig.call("rules.add", params.clone()).await,
