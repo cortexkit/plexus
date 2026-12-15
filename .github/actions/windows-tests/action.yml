@@ -26,7 +26,10 @@ runs:
         }
         $asset = "nats-server-v$version-windows-$natsArch"
         $archive = Join-Path $env:RUNNER_TEMP "$asset.zip"
-        Invoke-WebRequest "https://github.com/nats-io/nats-server/releases/download/v$version/$asset.zip" -OutFile $archive
+        # GitHub's release downloads sometimes answer 5xx for a moment; retry
+        # like the Linux installer's curl does. The digest check below still
+        # decides whether the bytes are right.
+        Invoke-WebRequest "https://github.com/nats-io/nats-server/releases/download/v$version/$asset.zip" -OutFile $archive -MaximumRetryCount 4 -RetryIntervalSec 10
         if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $digest) {
           throw "Unexpected checksum for $asset.zip"
         }
