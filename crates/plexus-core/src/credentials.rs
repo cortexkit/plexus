@@ -18,7 +18,7 @@ mod policy_token;
 pub use installation_repositories::{
     InstallationRepositories, InstallationRepositoriesFailure, InstallationRepository,
 };
-pub use policy_token::PolicyTokenFailure;
+pub use policy_token::{PolicyToken, PolicyTokenFailure, PolicyTokenMode, PolicyTokenRejection};
 
 use crate::fingerprint;
 
@@ -659,13 +659,13 @@ pub trait CkcredRoutePeer: Send + Sync {
         resource: &str,
         policy_version: i64,
         binding: Option<&crate::github::vocabulary::ActionBinding>,
-    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+    ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
         let mut params = policy_token::params(identity, kind, resource, policy_version);
         if binding.is_some() {
             policy_token::include_action(&mut params, binding, self.supports_policy_token_action());
         }
         self.call_with_refusal(policy_token::OPERATION, params)
-            .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))
+            .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable.into()))
             .and_then(|reply| policy_token::decode(WipingValue(reply)))
             .map_err(CredentialFailure::after_vault_read)
     }
@@ -1251,7 +1251,7 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         resource: &str,
         policy_version: i64,
         binding: Option<&crate::github::vocabulary::ActionBinding>,
-    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+    ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
         self.call_policy_token(
             policy_token::params(identity, kind, resource, policy_version),
             binding,

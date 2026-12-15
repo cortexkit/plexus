@@ -1013,6 +1013,64 @@ async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grants_paused_is_a_retryable_bot_read() {
+    let f = Fixture::new(true);
+    f.vault.set_token_reply(json!({"result":{"error":{
+        "code":"grant_paused", "class":"transient", "mode":"grants"
+    }}}));
+    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
+    assert_eq!(f.vault.calls(), [narrowed("github.issue.get", 1)]);
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grants_action_required_log_fixture() {
+    if !crate::tests::diagnostic_child() {
+        return;
+    }
+    let f = Fixture::new(true);
+    f.vault.set_token_reply(json!({"result":{"error":{
+        "code":"action_required", "class":"permanent", "mode":"grants"
+    }}}));
+    for path in ["issues/42", ""] {
+        let reply = f.read_root(path).await;
+        assert_eq!(
+            reply["error"],
+            json!({"code":"read_dispatch_failed","transmission":"not_sent","retryable":false,
+                "outcome":{"transmission":"not_sent","retryable":false,
+                    "code":"handle_credential_unresolvable{class: permanent}",
+                    "message":"GitHub read dispatch did not complete"}})
+        );
+    }
+    assert_eq!(
+        f.vault.calls(),
+        [
+            narrowed("github.issue.get", 1),
+            narrowed("github.repo.get", 1)
+        ]
+    );
+    assert!(f.transport.requests().is_empty());
+}
+
+#[test]
+fn grants_action_required_warns_once_and_keeps_permanent_read_refusal() {
+    let stderr = crate::tests::module_diagnostic_output(
+        "agent_policy::tests::token_tests::grants_action_required_log_fixture",
+    );
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("vault requires an action binding:"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{stderr}");
+    crate::test_logging::assert_diagnostic(
+        lines[0],
+        cortexkit_log::ParsedLevel::Warn,
+        "plexus.governance",
+        "vault requires an action binding: code=action_required kind=\"github.issue.get\"",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn narrowed_refusal_log_fixture() {
     if !crate::tests::diagnostic_child() {
         return;

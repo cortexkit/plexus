@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 
 pub(super) const OPERATION: &str = "credential.policy_token";
 pub(super) const ACTION_CAPABILITY: &str = "policy-token-action/v1";
+const ACTION_REQUIRED: &str = "action_required";
 
 pub(super) fn params(identity: &str, kind: &str, resource: &str, policy_version: i64) -> Value {
     json!({"identity":identity, "service":"github", "kind":kind, "resource":resource,
@@ -46,23 +47,86 @@ pub enum PolicyTokenFailure {
     InvalidReply,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PolicyTokenMode {
+    #[default]
+    Policy,
+    Grants,
+}
+
+impl PolicyTokenMode {
+    fn decode(member: Option<&Value>) -> Result<Self, PolicyTokenFailure> {
+        match member {
+            None => Ok(Self::Policy),
+            Some(value) => match value.as_str() {
+                Some("policy") => Ok(Self::Policy),
+                Some("grants") => Ok(Self::Grants),
+                _ => Err(PolicyTokenFailure::InvalidReply),
+            },
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct PolicyToken {
+    pub credential: ResolvedCredential,
+    pub mode: PolicyTokenMode,
+}
+
+#[derive(Clone, Copy)]
+pub struct PolicyTokenRejection {
+    pub failure: PolicyTokenFailure,
+    pub mode: PolicyTokenMode,
+}
+
+impl From<PolicyTokenFailure> for PolicyTokenRejection {
+    fn from(failure: PolicyTokenFailure) -> Self {
+        Self {
+            failure,
+            mode: PolicyTokenMode::default(),
+        }
+    }
+}
+
+impl std::fmt::Debug for PolicyTokenRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.failure.fmt(f)
+    }
+}
+
+impl CredentialFailure<PolicyTokenRejection> {
+    pub fn is_grants_action_required(&self) -> bool {
+        self.error.mode == PolicyTokenMode::Grants
+            && self.error.failure == PolicyTokenFailure::ScopeUnavailable
+            && self
+                .vault_refusal
+                .as_ref()
+                .and_then(|refusal| refusal.code.as_deref())
+                == Some(ACTION_REQUIRED)
+    }
+}
+
 fn unsupported(code: &str) -> bool {
     matches!(code, "unknown_method" | "unsupported_method")
 }
 
 pub(super) fn decode(
     reply: WipingValue,
-) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
     use PolicyTokenFailure::*;
     let body = &reply.0;
     if body.get("result").is_none() && body["code"].as_str().is_some_and(unsupported) {
-        return Err(Unsupported.into());
+        return Err(PolicyTokenRejection::from(Unsupported).into());
     }
     let result = body["result"].as_object().ok_or_else(|| {
-        CredentialFailure::from_vault(InvalidReply, VaultRefusal::from_error(body))
+        CredentialFailure::from_vault(InvalidReply.into(), VaultRefusal::from_error(body))
     })?;
     if let Some(error) = result.get("error") {
         let refusal = VaultRefusal::from_error(error);
+        let mode = match PolicyTokenMode::decode(error.get("mode")) {
+            Ok(mode) => mode,
+            Err(failure) => return Err(CredentialFailure::from_vault(failure.into(), refusal)),
+        };
         let failure = if result.len() == 1 {
             match (refusal.code.as_deref(), refusal.class.as_deref()) {
                 (Some("not_found"), Some("permanent")) => NotFound,
@@ -76,14 +140,39 @@ pub(super) fn decode(
                 (Some("github_unavailable" | "store_error"), Some("transient")) => Unavailable,
                 (Some("needs_reauth"), Some("auth_required")) => AuthRequired,
                 (Some("not_installed"), Some("permanent")) => NotInstalled,
+                (Some("grant_not_in_effect"), Some("permanent"))
+                    if mode == PolicyTokenMode::Grants =>
+                {
+                    NotFound
+                }
+                (Some("grant_paused"), Some("transient")) if mode == PolicyTokenMode::Grants => {
+                    Unavailable
+                }
+                (Some(ACTION_REQUIRED), Some("permanent")) if mode == PolicyTokenMode::Grants => {
+                    ScopeUnavailable
+                }
+                (Some("once_approval_unavailable"), Some("permanent"))
+                    if mode == PolicyTokenMode::Grants =>
+                {
+                    ApprovalRequired
+                }
                 _ => InvalidReply,
             }
         } else {
             InvalidReply
         };
-        return Err(CredentialFailure::from_vault(failure, refusal));
+        return Err(CredentialFailure::from_vault(
+            PolicyTokenRejection { failure, mode },
+            refusal,
+        ));
     }
-    if result.len() != 4
+    let mode_member = result.get("mode");
+    let mode = PolicyTokenMode::decode(mode_member).map_err(PolicyTokenRejection::from)?;
+    let invalid = PolicyTokenRejection {
+        failure: InvalidReply,
+        mode,
+    };
+    if result.len() != 4 + usize::from(mode_member.is_some())
         || !body["result"]["permissions"]
             .as_object()
             .is_some_and(|permissions| permissions.values().all(Value::is_string))
@@ -91,25 +180,22 @@ pub(super) fn decode(
             .as_array()
             .is_some_and(|repositories| repositories.iter().all(Value::is_string))
     {
-        return Err(InvalidReply.into());
+        return Err(invalid.into());
     }
     let token = body["result"]["token"]
         .as_str()
         .filter(|token| !token.is_empty())
-        .ok_or(InvalidReply)?;
-    let expiry = body["result"]["expires_at_ms"]
-        .as_i64()
-        .ok_or(InvalidReply)?;
+        .ok_or(invalid)?;
+    let expiry = body["result"]["expires_at_ms"].as_i64().ok_or(invalid)?;
     // The reply carries no version of the vault's `github_app:` record, so the
     // version slot is 0. Nothing reads it: plexus asks the vault again for every
     // GitHub request it sends (each step of a bot write, each pre-read) and keeps
     // no copy, so a replaced or revoked record is refused by the vault on the
     // next request.
-    Ok(ResolvedCredential::new(
-        token.as_bytes().to_vec(),
-        Some(expiry),
-        0,
-    ))
+    Ok(PolicyToken {
+        credential: ResolvedCredential::new(token.as_bytes().to_vec(), Some(expiry), 0),
+        mode,
+    })
 }
 
 impl SubcCkcredRoutePeer {
@@ -117,9 +203,11 @@ impl SubcCkcredRoutePeer {
         &self,
         mut params: Value,
         binding: Option<&ActionBinding>,
-    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+    ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
         use PolicyTokenFailure::{Unavailable, Unsupported};
-        let runtime = self.runtime.as_ref().ok_or(Unavailable)?;
+        let unavailable = PolicyTokenRejection::from(Unavailable);
+        let unsupported_reply = PolicyTokenRejection::from(Unsupported);
+        let runtime = self.runtime.as_ref().ok_or(unavailable)?;
         let consumer = self.consumer.clone();
         let target = self.target.clone();
         let identity = self.identity.clone();
@@ -144,48 +232,51 @@ impl SubcCkcredRoutePeer {
             };
             Ok((route, consumer, supported))
         })
-        .map_err(|_| Unavailable)?;
+        .map_err(|_| unavailable)?;
         if *self
             .unsupported_policy_token_route
             .lock()
-            .map_err(|_| Unavailable)?
+            .map_err(|_| unavailable)?
             == Some(route)
         {
-            return Err(Unsupported.into());
+            return Err(unsupported_reply.into());
         }
         include_action(&mut params, binding, supported);
         let body = serde_json::to_vec(&json!({"method": OPERATION, "params": params}))
-            .map_err(|_| Unavailable)?;
+            .map_err(|_| unavailable)?;
         let response = run_on(runtime, async move {
             Ok(
                 match consumer.request(&route, body, Default::default()).await {
                     Ok(bytes) => {
                         let bytes = Zeroizing::new(bytes);
                         serde_json::from_slice(&bytes)
-                            .map_err(|_| Unavailable.into())
+                            .map_err(|_| unavailable.into())
                             .and_then(|reply| decode(WipingValue(reply)))
                     }
                     Err(subc_client_rs::CallError::Module(error)) if unsupported(&error.code) => {
-                        Err(Unsupported.into())
+                        Err(unsupported_reply.into())
                     }
                     Err(subc_client_rs::CallError::Module(error)) => {
                         Err(CredentialFailure::from_vault(
-                            Unavailable,
+                            unavailable,
                             VaultRefusal {
                                 code: Some(error.code),
                                 class: None,
                             },
                         ))
                     }
-                    Err(_) => Err(Unavailable.into()),
+                    Err(_) => Err(unavailable.into()),
                 },
             )
         })
-        .map_err(|_| Unavailable)?;
+        .map_err(|_| unavailable)?;
         if matches!(
             response,
             Err(CredentialFailure {
-                error: Unsupported,
+                error: PolicyTokenRejection {
+                    failure: Unsupported,
+                    ..
+                },
                 ..
             })
         ) {
@@ -194,7 +285,7 @@ impl SubcCkcredRoutePeer {
             let mut previous = self
                 .unsupported_policy_token_route
                 .lock()
-                .map_err(|_| Unavailable)?;
+                .map_err(|_| unavailable)?;
             if *previous != Some(route) {
                 crate::diag!(warn transport: "vault does not serve credential.policy_token; using scoped credentials until the vault route reconnects");
                 *previous = Some(route);
@@ -270,15 +361,17 @@ mod tests {
                         case["params"]
                     );
                     let token = result.unwrap();
-                    assert!(token.payload() == b"fixture-token-3");
-                    assert_eq!(token.expires_at_ms, Some(4102444800000));
+                    assert_eq!(token.mode, PolicyTokenMode::Policy);
+                    assert!(token.credential.payload() == b"fixture-token-3");
+                    assert_eq!(token.credential.expires_at_ms, Some(4102444800000));
                     assert!(!format!("{token:?}").contains("fixture-token-3"));
                     continue;
                 }
                 "issue_record_replaced_during_mint" => {
                     let token = result.unwrap();
-                    assert_eq!(token.payload(), b"fixture-token-6");
-                    assert_eq!(token.expires_at_ms, Some(4102444800000));
+                    assert_eq!(token.mode, PolicyTokenMode::Policy);
+                    assert_eq!(token.credential.payload(), b"fixture-token-6");
+                    assert_eq!(token.credential.expires_at_ms, Some(4102444800000));
                     continue;
                 }
                 "issue_needs_reauth" | "issue_retired" => AuthRequired,
@@ -294,11 +387,92 @@ mod tests {
                 _ => panic!("unrecognized vector {name}"),
             };
             let failure = result.unwrap_err();
-            assert_eq!(failure.error, expected, "{name}");
+            assert_eq!(failure.error.failure, expected, "{name}");
+            assert_eq!(failure.error.mode, PolicyTokenMode::Policy, "{name}");
             let refusal = failure.vault_refusal.expect("vault refusal fields");
             let error = &case["body"]["result"]["error"];
             assert_eq!(refusal.code.as_deref(), error["code"].as_str(), "{name}");
             assert_eq!(refusal.class.as_deref(), error["class"].as_str(), "{name}");
+        }
+    }
+
+    #[test]
+    fn decodes_every_vendored_policy_token_mode_case() {
+        use PolicyTokenFailure::*;
+        use PolicyTokenMode::{Grants, Policy};
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/vault-policy-token-mode-v1/cases.json"
+        ))
+        .unwrap();
+        let cases = vectors["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 9);
+        for case in cases {
+            assert_eq!(case["method"], OPERATION);
+            let name = case["name"].as_str().unwrap();
+            let result = decode(WipingValue(case["body"].clone()));
+            let (mode, expected) = match name {
+                "policy_mint" | "grants_mint" => {
+                    let token = result.unwrap_or_else(|failure| panic!("{name}: {failure:?}"));
+                    let mode = if name == "policy_mint" {
+                        Policy
+                    } else {
+                        Grants
+                    };
+                    assert_eq!(token.mode, mode, "{name}");
+                    assert!(token.credential.payload() == b"fixture-token-1", "{name}");
+                    assert_eq!(
+                        token.credential.expires_at_ms,
+                        Some(4102444800000),
+                        "{name}"
+                    );
+                    continue;
+                }
+                "policy_without_version" => (Policy, VersionNotActive),
+                "policy_needs_reauth" => (Policy, AuthRequired),
+                "grants_not_in_effect" => (Grants, NotFound),
+                "grants_paused" => (Grants, Unavailable),
+                "grants_action_required" | "grants_scope_unavailable" => (Grants, ScopeUnavailable),
+                "grants_once_approval_unavailable" => (Grants, ApprovalRequired),
+                _ => panic!("unrecognized vector {name}"),
+            };
+            let failure = result.unwrap_err();
+            assert_eq!(failure.error.mode, mode, "{name}");
+            assert_eq!(failure.error.failure, expected, "{name}");
+            assert_eq!(
+                failure.is_grants_action_required(),
+                name == "grants_action_required",
+                "{name}"
+            );
+            let refusal = failure.vault_refusal.expect("vault refusal fields");
+            let error = &case["body"]["result"]["error"];
+            assert_eq!(refusal.code.as_deref(), error["code"].as_str(), "{name}");
+            assert_eq!(refusal.class.as_deref(), error["class"].as_str(), "{name}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_policy_token_modes() {
+        for mode in [json!("unknown"), json!(null), json!(42)] {
+            let mint = json!({"result": {
+                "token": "fixture-token",
+                "expires_at_ms": 4102444800000_i64,
+                "permissions": {},
+                "repositories": [],
+                "mode": mode,
+            }});
+            let refusal = json!({"result": {"error": {
+                "code": "policy_version_not_active",
+                "class": "permanent",
+                "mode": mode,
+            }}});
+            for reply in [mint, refusal] {
+                let failure = decode(WipingValue(reply)).unwrap_err();
+                assert_eq!(
+                    failure.error.failure,
+                    PolicyTokenFailure::InvalidReply,
+                    "{mode}"
+                );
+            }
         }
     }
 
@@ -324,7 +498,7 @@ mod tests {
         let reply =
             WipingValue(json!({"result":{"token":"canary-never-print-me", "expires_at_ms":"bad"}}));
         let failure = decode(reply).unwrap_err();
-        assert_eq!(failure.error, PolicyTokenFailure::InvalidReply);
+        assert_eq!(failure.error.failure, PolicyTokenFailure::InvalidReply);
         crate::diag!(warn transport: "policy token diagnostic control: {failure:?}");
     }
 }
