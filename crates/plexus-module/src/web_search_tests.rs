@@ -3393,9 +3393,6 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
         test_support::{display_catalog, stub, Event},
         WEB_SEARCH_PIN,
     };
-    use cortexkit_role_tool_provider::call::{
-        step_body, CallStep, SchemaPin, ToolCallRequest, ToolCallRequestExt,
-    };
     use std::time::Duration;
     use subc_protocol::{BindIdentity, RouteTarget};
 
@@ -3418,7 +3415,7 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
         target: RouteTarget::ToolProvider {
             module_id: DEFAULT_MODULE_ID.into(),
         },
-        identity: BindIdentity::new("broca", "worker"),
+        identity: BindIdentity::new("runner", "worker"),
         principal: Some(runner.clone()),
         scope: Some(crate::consent_test_support::worker_stamp(
             "worker-search",
@@ -3455,18 +3452,16 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
     assert_eq!(ack.header.ty, FrameType::Response);
     assert!(routes.binding(41, 1).unwrap().unwrap().reads_tool_result_v1);
 
-    let key = "lin_7f3a9c2e:42";
-    let request = ToolCallRequest::new(
-        manifest::WEB_SEARCH_TOOL,
-        json!({"query": "latest language developments"}),
-    )
-    .with_call_key(key)
-    .with_schema_pin(&SchemaPin::parse(WEB_SEARCH_PIN).unwrap());
-    let body = step_body(
-        serde_json::to_value(request).unwrap(),
-        &CallStep::new("msg_42", 0, vec![], vec![]),
-    )
-    .unwrap();
+    let key = "f93517018b878fa05008392f28a726c3:757";
+    let body = json!({
+        "arguments": {"query": "latest language developments"},
+        "call_key": key,
+        "name": "web_search",
+        "preset": "worker",
+        "schema_pin": WEB_SEARCH_PIN,
+        "step": {"done": [], "earlier": [0], "index": 1, "message_id": "m116"},
+        "tool_call_id": "call_search",
+    });
     handle_frame(
         frame(41, 1, 7, serde_json::to_vec(&body).unwrap()),
         &writer,

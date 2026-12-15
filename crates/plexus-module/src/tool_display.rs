@@ -39,16 +39,30 @@ const DISCOVERY_TTL: Duration = Duration::from_secs(60);
 type DiscoveryResult = Result<Option<String>, ModuleCallError>;
 
 fn log_skip(principal: Option<&Principal>, reason: &'static str) {
-    // Use only the attested route principal and a fixed reason, not the
-    // record's runner (which can come from origin) or a peer's error payload.
-    static LOGGED: Mutex<BTreeSet<(String, &'static str)>> = Mutex::new(BTreeSet::new());
+    log_skip_with_details(principal, reason, format_args!(""));
+}
+
+fn log_skip_with_details(
+    principal: Option<&Principal>,
+    reason: &'static str,
+    details: std::fmt::Arguments<'_>,
+) {
+    log_once(principal, reason, |principal| {
+        plexus_core::diag!(info wire: "search display write skipped: principal={principal} reason={reason}{details}");
+    });
+}
+
+fn log_once(principal: Option<&Principal>, outcome: &str, log: impl FnOnce(&str)) {
+    // Attribute the event to the attested route principal, not the record's
+    // runner, which can come from origin.
+    static LOGGED: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
     let principal = principal.map_or_else(|| "unbound".to_owned(), crate::principal::principal_key);
     let first = LOGGED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert((principal.clone(), reason));
+        .insert((principal.clone(), outcome.to_owned()));
     if first {
-        plexus_core::diag!(info wire: "search display write skipped: principal={principal} reason={reason}");
+        log(&principal);
     }
 }
 
@@ -379,7 +393,19 @@ fn write_for_call(
     duration: Duration,
 ) -> Option<DisplayWrite> {
     let members = call_members(object);
-    let call_key = members.get("call_key").filter(|value| !value.is_null())?;
+    let Some(call_key) = members.get("call_key").filter(|value| !value.is_null()) else {
+        log_skip_with_details(
+            Some(attested_principal),
+            "call_key is missing",
+            format_args!(
+                " call_key_present={} schema_pin_present={} origin_present={}",
+                object.contains_key("call_key"),
+                object.contains_key("schema_pin"),
+                object.contains_key("origin"),
+            ),
+        );
+        return None;
+    };
     let log = |reason| log_skip(Some(attested_principal), reason);
     let Some(schema_pin) = members.get("schema_pin").filter(|value| !value.is_null()) else {
         log("schema_pin is missing");
@@ -450,12 +476,6 @@ pub(crate) fn spawn_record(
     served: &Value,
     duration: Duration,
 ) {
-    if call_members(object)
-        .get("call_key")
-        .is_none_or(Value::is_null)
-    {
-        return;
-    }
     let principal = match route_bindings.binding(frame.header.channel, frame.header.epoch) {
         Ok(Some(binding)) => binding.principal,
         Ok(None) => {
@@ -510,6 +530,44 @@ fn display_module(modules: &Value) -> Option<String> {
     Some(first)
 }
 
+fn log_write_reply(principal: &Principal, reply: &Value) {
+    let result = reply.get("result");
+    if result.and_then(Value::as_str) == Some("stored") {
+        return;
+    }
+    let outcome = if let Some(code) = reply
+        .pointer("/error/code")
+        .or_else(|| reply.get("code"))
+        .and_then(Value::as_str)
+    {
+        format!("error_code={}", reply_label(code))
+    } else {
+        let label = match result {
+            Some(Value::String(value)) => reply_label(value),
+            Some(Value::Number(value)) => value.to_string(),
+            Some(Value::Bool(value)) => value.to_string(),
+            Some(Value::Null) => "null".into(),
+            Some(Value::Object(_)) => "<object>".into(),
+            Some(Value::Array(_)) => "<array>".into(),
+            None => "<missing>".into(),
+        };
+        format!("result={label}")
+    };
+    log_once(Some(principal), &outcome, |principal| {
+        plexus_core::diag!(info wire: "search display write unexpected reply: principal={principal} {outcome}");
+    });
+}
+
+fn reply_label(value: &str) -> String {
+    // Success dispositions and error codes are short identifiers, not free
+    // text. Do not copy arbitrary response strings into the module log.
+    if validate_code(value) && !redact_secret_shaped_words(value).1 {
+        format!("{value:?}")
+    } else {
+        "<redacted>".into()
+    }
+}
+
 fn write_record(
     peer: &dyn DisplayPeer,
     discovery: &DisplayDiscovery,
@@ -551,7 +609,7 @@ fn write_record(
         discovery.invalidate();
     }
     match result {
-        Ok(_) => {}
+        Ok(reply) => log_write_reply(principal, &reply),
         Err(ModuleCallError::Refused { code, .. }) => log(match code.as_str() {
             DISPLAY_WRITE_CONFLICT => "a different body is already stored",
             subc_protocol::error_codes::UNKNOWN_MODULE => "display module is unknown",
@@ -592,7 +650,7 @@ pub(crate) mod test_support {
     }
 
     enum Behavior {
-        Reply,
+        Reply(Value),
         Refused(String),
         Block(std::sync::mpsc::Receiver<()>),
     }
@@ -630,7 +688,7 @@ pub(crate) mod test_support {
             Arc::new(Stub {
                 modules,
                 events,
-                behavior: Mutex::new(Behavior::Reply),
+                behavior: Mutex::new(Behavior::Reply(json!({"result":"stored"}))),
                 catalog_behavior: Mutex::new(CatalogBehavior::Reply),
             }),
             receiver,
@@ -653,6 +711,10 @@ pub(crate) mod test_support {
         #[allow(dead_code)]
         pub(crate) fn refuse_writes(&self, code: &str) {
             *self.behavior.lock().unwrap() = Behavior::Refused(code.to_owned());
+        }
+
+        pub(crate) fn reply_to_writes(&self, reply: Value) {
+            *self.behavior.lock().unwrap() = Behavior::Reply(reply);
         }
     }
 
@@ -679,7 +741,7 @@ pub(crate) mod test_support {
             });
             let behavior = self.behavior.lock().unwrap();
             let result = match &*behavior {
-                Behavior::Reply => Ok(json!({"result":"stored"})),
+                Behavior::Reply(reply) => Ok(reply.clone()),
                 Behavior::Refused(code) => Err(ModuleCallError::Refused {
                     code: code.clone(),
                     message: "display refused the record".to_owned(),
