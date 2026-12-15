@@ -69,6 +69,13 @@ impl Run {
                 if *status == 204 {
                     return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into();
                 }
+                // A null fixture response records an empty vendor body: the
+                // stub sends zero bytes and the file pins `"response": null`.
+                // Production saw `body=""` on this 500, so the samples keep
+                // that shape instead of a JSON `null` body.
+                if value.is_null() {
+                    return format!("HTTP/1.1 {status} Reply\r\nContent-Length: 0\r\n{headers}Connection: close\r\n\r\n");
+                }
                 let body = value.to_string();
                 format!("HTTP/1.1 {status} Reply\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n{body}", body.len())
             },
@@ -1056,6 +1063,17 @@ fn reply_contract_cases() -> Vec<ReplyCase> {
     let mut unowned_stack = stack();
     unowned_stack["pull_requests"] = json!([pr(7), human_pr(8)]);
     vec![
+        (
+            "pr-create-vendor-500-outcome-unknown",
+            request(
+                "pr create",
+                json!({}),
+                json!({"title":"Add the thing", "base":"main", "head":"feature"}),
+            ),
+            // A null response records an empty vendor body; the harness sends
+            // zero bytes for null (see `Run::with_headers`).
+            vec![(500, Value::Null)],
+        ),
         pr_create_validation_reply_case("pr-create-refs-not-readable", "not all refs are readable"),
         pr_create_validation_reply_case(
             "pr-create-already-exists",
@@ -1370,6 +1388,21 @@ fn v22_reply_contract_files_match_the_facade() {
                 json!({"status":"completed", "result":{"id":THREAD,"resolved":true}})
             );
             vec![reads.pop().unwrap()]
+        } else if name == "pr-create-vendor-500-outcome-unknown" {
+            // A vendor 500 with an empty body leaves the write outcome
+            // unknown: the receipt keeps no outcome and a same-nonce retry
+            // replays without resending.
+            assert_eq!(
+                reply["result"],
+                json!({"status":"outcome_unknown"}),
+                "{name}: {reply}"
+            );
+            assert_eq!(reads.len(), 1, "{name}: {reply}");
+            assert_eq!(
+                reads[0]["request_line"], "POST /repos/org/repo/pulls HTTP/1.1",
+                "{name}: {reply}"
+            );
+            vec![reads.pop().unwrap()]
         } else {
             assert_eq!(reply["result"]["status"], "refused", "{name}: {reply}");
             covered.insert(
@@ -1385,6 +1418,40 @@ fn v22_reply_contract_files_match_the_facade() {
             }
         };
         let rendered = reply_contract_file(name, &request, Value::Array(reads), writes, &reply);
+        check_reply_contract_file(&directory, name, rendered, regenerate);
+    }
+    // The same vendor-500 request sent again with the same nonce replays
+    // the stored outcome without contacting GitHub again. The file records
+    // zero writes because the replay sent nothing; the test asserts the stub
+    // saw exactly the one POST from the first call.
+    {
+        let name = "pr-create-vendor-500-same-nonce-retry";
+        let retry_request = request(
+            "pr create",
+            json!({}),
+            json!({"title":"Add the thing", "base":"main", "head":"feature"}),
+        );
+        assert!(
+            names.insert(format!("{name}.json")),
+            "duplicate case {name}"
+        );
+        let run = Run::with_statuses(vec![(500, Value::Null)]);
+        let first = run.call(&retry_request);
+        assert_eq!(
+            first["result"],
+            json!({"status":"outcome_unknown"}),
+            "{name}: {first}"
+        );
+        let second = run.call(&retry_request);
+        assert_eq!(second["result"], first["result"], "{name}: {second}");
+        assert_eq!(run.wire().len(), 1, "{name}: replay must not resend");
+        assert_eq!(
+            run.wire()[0].0,
+            "POST /repos/org/repo/pulls HTTP/1.1",
+            "{name}"
+        );
+        run.server.join().unwrap();
+        let rendered = reply_contract_file(name, &retry_request, json!([]), Vec::new(), &second);
         check_reply_contract_file(&directory, name, rendered, regenerate);
     }
     for (name, request, reply) in approval_reply_contract_cases() {

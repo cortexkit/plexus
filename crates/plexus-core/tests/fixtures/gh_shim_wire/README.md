@@ -266,6 +266,19 @@ so a same-nonce retry can perform the read and write normally. Other failed
 pre-reads before any write also release the claim, retaining their diagnostic
 code. Successful reads that prove an ownership mismatch remain terminal.
 
+`pr-create-vendor-500-outcome-unknown.json` records a bot `pr create` whose
+stub GitHub answers `POST /repos/{o}/{r}/pulls` with HTTP 500 and an empty
+body. The transport maps any 500 to an unknown outcome, so the facade reply
+is `{"status": "outcome_unknown"}` with no outcome stored beyond the
+receipt state. `pr-create-vendor-500-same-nonce-retry.json` records the same
+request sent again with the same nonce: the receipt replays that outcome and
+the replay sends nothing, so the file records zero GitHub writes while the
+test asserts the stub saw exactly the one POST from the first call.
+
+A null `response` in these vendor-500 samples records an empty vendor body.
+The `v22` harness sends zero bytes when the fixture response is null, and the
+file pins `"response": null`; production saw `body=""` on this 500.
+
 `issue-create-pending-approval.json` records a bot with an agent `allow` but
 no connection-owner `allow`, so the catalog's ask-first default still applies.
 The only normalized field is the generated `action_request_id`, replaced with
