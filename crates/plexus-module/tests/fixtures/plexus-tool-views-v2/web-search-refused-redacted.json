@@ -1,0 +1,1 @@
+{"body":{"durationMs":0,"outcome":"error","query":"docs for [redacted]","refusal":"invalid_query","retryable":false},"call_key":"sample-web-refused-redacted","kind":"record","runner":{"kind":"direct"},"schema_pin":"tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"}

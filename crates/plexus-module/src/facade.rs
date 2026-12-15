@@ -692,6 +692,11 @@ fn facade_tool_reply_inner(
         principal_key: &principal_key,
         op,
     };
+    let _search_start = if crate::tool_display::has_search_view(name) {
+        crate::tool_display::spawn_start(object, &principal, state)
+    } else {
+        None
+    };
     let response = match (name, op) {
         (manifest::GITHUB_TOOL, Some("bindings.read_for_agent")) => {
             let agent_id = arguments.get("agent_id").and_then(Value::as_str);

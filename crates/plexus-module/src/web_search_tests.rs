@@ -3522,6 +3522,107 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
     assert_eq!(params["body"]["provider"], "exa");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_display_writes_the_query_before_search_dispatch() {
+    use crate::tool_display::{
+        test_support::{check_v2_record, display_catalog, stub, Event},
+        WEB_SEARCH_PIN,
+    };
+    use std::{sync::Mutex, time::Duration};
+
+    for (call_key, refusal) in [
+        ("sample-web-running-success", false),
+        ("sample-web-running-refused", true),
+    ] {
+        let query = "upcoming language conferences";
+        let mut fixture = Fixture::new(call_key);
+        if refusal {
+            fixture.transport.set_response(MockResponse::VendorError {
+                code: "http_400".into(),
+                message: "query refused by sample backend".into(),
+            });
+        }
+        let (entered, mut entry) = mpsc::channel(1);
+        let (release, wait) = std::sync::mpsc::channel();
+        let gate = Mutex::new(Some((entered, wait)));
+        fixture.web_search = Arc::new(
+            WebSearchService::with_clock(
+                Arc::new(ExaRestBackend),
+                Arc::new(move || {
+                    if let Some((entered, wait)) = gate.lock().unwrap().take() {
+                        entered.blocking_send(()).unwrap();
+                        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                    }
+                    NOW_MS
+                }),
+            )
+            .with_stored_order_router_for_test(),
+        );
+        let (peer, mut events) = stub(display_catalog(&["occipital"]));
+        peer.serve_starts(cortexkit_role_tool_display::MAX_RECORD_BYTES);
+        let mut runtime = fixture.runtime();
+        runtime.display_peer = Some(peer);
+        let transport = Arc::clone(&fixture.transport);
+        let call = tokio::spawn(async move {
+            fixture
+                .send_with_runtime(
+                    runtime,
+                    Principal::Direct,
+                    json!({
+                        "name": manifest::WEB_SEARCH_TOOL,
+                        "arguments": {"query": query},
+                        "call_key": call_key,
+                        "schema_pin": WEB_SEARCH_PIN,
+                    }),
+                )
+                .await
+        });
+
+        recv_within(entry.recv(), Duration::from_secs(5), "search entry").await;
+        assert!(matches!(
+            recv_within(events.recv(), Duration::from_secs(5), "start discovery").await,
+            Event::Catalog
+        ));
+        let Event::Write {
+            module_id,
+            operation,
+            params: start,
+        } = recv_within(events.recv(), Duration::from_secs(5), "start record").await
+        else {
+            panic!("expected a start write before dispatch");
+        };
+        assert!(transport.requests().is_empty(), "vendor must not have run");
+        assert_eq!(module_id, "occipital");
+        assert_eq!(operation, cortexkit_role_tool_display::DISPLAY_WRITE);
+        assert_eq!(start["kind"], "start");
+        assert_eq!(start["runner"], json!(Principal::Direct));
+        assert_eq!(start["call_key"], call_key);
+        assert_eq!(start["schema_pin"], WEB_SEARCH_PIN);
+        assert_eq!(start["body"], json!({"query": query}));
+
+        release.send(()).unwrap();
+        let reply = call.await.unwrap();
+        assert_eq!(reply["isError"], refusal, "{reply}");
+        let end = loop {
+            match recv_within(events.recv(), Duration::from_secs(5), "end record").await {
+                Event::Write { params, .. } => break params,
+                Event::Finished => (),
+                other => panic!("unexpected display event: {other:?}"),
+            }
+        };
+        assert_eq!(end["kind"], "record");
+        for field in ["runner", "call_key", "schema_pin"] {
+            assert_eq!(end[field], start[field]);
+        }
+        assert_eq!(end["body"]["query"], start["body"]["query"]);
+        if refusal {
+            assert_eq!(end["body"]["refusal"], "web_search_request_rejected");
+        }
+        check_v2_record(&format!("{call_key}-start.json"), &start);
+        check_v2_record(&format!("{call_key}-record.json"), &end);
+    }
+}
+
 async fn capture_web_display_write(fixture: &Fixture, call_key: &str, arguments: Value) -> Value {
     use crate::tool_display::test_support::{display_catalog, stub, Event};
 

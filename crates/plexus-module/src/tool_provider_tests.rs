@@ -350,6 +350,7 @@ async fn tool_display_views_serve_every_search_schema_pin() {
         String::from_utf8_lossy(&frame.body)
     );
     let answer: ViewsReply = serde_json::from_slice(&frame.body).unwrap();
+    let wire: Value = serde_json::from_slice(&frame.body).unwrap();
     answer.validate_writer_for(&request).unwrap();
     assert_eq!(answer.views.len(), pins.len());
     for (tool, pin) in [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL].into_iter().zip(pins) {
@@ -360,7 +361,22 @@ async fn tool_display_views_serve_every_search_schema_pin() {
         assert!(view.reads.is_empty());
         assert_eq!(view.record_schema.name, format!("plexus.{tool}"));
         assert_eq!(view.record_schema.revision, 2);
-        assert_eq!(view.template_revision, 1);
+        let (verb, now) = if tool == WEB_SEARCH_TOOL {
+            ("Searched the web", "Searching the web")
+        } else {
+            ("Searched code", "Searching code")
+        };
+        assert_eq!(
+            wire["views"][&pin]["summary"],
+            json!([{"verb":verb, "now":now, "kind":"read", "what":{"field":"query"}}]),
+            "{tool} summary words"
+        );
+        assert_eq!(view.template_revision, 2);
+        view.summary
+            .as_ref()
+            .expect("search view carries a summary")
+            .validate_for(&view.record_schema)
+            .unwrap();
         assert!(view.record_schema.completion_fields.is_empty());
         assert!(view.check_pin(&pin).unwrap());
         let fields = serde_json::to_value(&view.record_schema.fields).unwrap();
@@ -392,8 +408,17 @@ async fn tool_display_view_sample_matches_the_provider_route() {
     )
     .await;
     assert_eq!(frame.header.ty, subc_protocol::FrameType::Response);
-    let reply: Value = serde_json::from_slice(&frame.body).unwrap();
-    crate::tool_display::test_support::check_sample("views.reply.json", &reply);
+    let mut reply: Value = serde_json::from_slice(&frame.body).unwrap();
+    crate::tool_display::test_support::check_v2_bytes("views.reply.json", &frame.body);
+    for view in reply["views"].as_object_mut().unwrap().values_mut() {
+        view.as_object_mut().unwrap().remove("summary");
+        view["template_revision"] = json!(1);
+    }
+    let frozen: Value = serde_json::from_slice(include_bytes!(
+        "../tests/fixtures/plexus-tool-views-v1/views.reply.json"
+    ))
+    .unwrap();
+    assert_eq!(reply, frozen, "the pinned views otherwise remain unchanged");
 }
 
 #[tokio::test]
@@ -452,12 +477,12 @@ async fn tool_display_catalog_sample_matches_chat_views_request() {
         ),
         ("catalog.reply.json", frame.body),
     ] {
-        let path = directory.join(file);
-        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES").as_deref() == Ok("1") {
-            std::fs::write(path, bytes).unwrap();
-        } else {
-            assert_eq!(bytes, std::fs::read(path).unwrap(), "{file}");
-        }
+        assert_eq!(
+            bytes,
+            std::fs::read(directory.join(file)).unwrap(),
+            "{file}"
+        );
+        crate::tool_display::test_support::check_v2_bytes(file, &bytes);
     }
 }
 
@@ -1315,6 +1340,8 @@ async fn tool_catalog_route_refuses_unknown_or_unsupported_fields() {
 
 #[tokio::test]
 async fn role_describe_route_lists_required_ops_and_is_cacheable() {
+    use sha2::{Digest, Sha256};
+
     let first = send_metadata(
         subc_protocol::Principal::Direct,
         ops::ROLE_DESCRIBE,
@@ -1329,6 +1356,11 @@ async fn role_describe_route_lists_required_ops_and_is_cacheable() {
     .await;
     assert_eq!(first.header.ty, subc_protocol::FrameType::Response);
     assert_eq!(first.body, second.body);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&first.body)),
+        "ef52e8bfda58e8bed7609559780d5f3e2e249a8c091157f12ef95928a47809b8",
+        "role.describe bytes changed"
+    );
     let body = serde_json::from_slice(&first.body).unwrap();
     let description = cortexkit_role_tool_provider::describe::check_describe(&body).unwrap();
     assert!(description.major("tool-provider/v1").unwrap().holds_calls());
