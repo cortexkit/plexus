@@ -1023,6 +1023,61 @@ async fn ready_omission_preserves_access_until_the_same_generation_is_active() {
 }
 
 #[tokio::test]
+async fn active_omission_without_plexus_keeps_the_installed_plugin() {
+    replace_using_active_generation(Some(json!(["prefrontal", "zeta"])), true).await;
+    replace_using_active_generation(Some(json!([])), true).await;
+}
+
+#[tokio::test]
+async fn active_omission_with_plexus_retires_the_installed_plugin() {
+    replace_using_active_generation(Some(json!(["plexus", "prefrontal"])), false).await;
+}
+
+#[tokio::test]
+async fn active_omission_with_unrecorded_consumers_retires_the_installed_plugin() {
+    replace_using_active_generation(None, false).await;
+}
+
+async fn replace_using_active_generation(consumers: Option<Value>, should_keep: bool) {
+    let (_scratch, store) = fixture();
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let linear = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    Peer::new("install", &[&linear])
+        .active()
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    let original = store.connection(OWNER, ID).unwrap().unwrap();
+
+    let notion = Signed::new(NOTION, "1.0.0", AuthMode::None);
+    let pins = [&notion];
+    let mut replacement = Peer::new("replace", &pins).active();
+    if let Some(consumers) = consumers {
+        replacement.generation["consumers"] = consumers;
+    }
+    replacement
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        store
+            .connection(OWNER, ID)
+            .unwrap()
+            .map(|row| row.generation),
+        should_keep.then_some(original.generation),
+        "unexpected retirement decision for the omitted plugin"
+    );
+    assert_eq!(store.manifest_is_retired(KEY).unwrap(), !should_keep);
+    assert!(store
+        .catalog_plugin_installs()
+        .unwrap()
+        .iter()
+        .any(|row| row.package == NOTION));
+}
+
+#[tokio::test]
 async fn ready_connectorless_update_retires_the_connection_only_on_promotion() {
     let (_scratch, store) = fixture();
     let mut activation = Activation::default();

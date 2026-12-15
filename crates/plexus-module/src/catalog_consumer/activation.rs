@@ -15,7 +15,7 @@ use plexus_core::storage::catalog_plugins::{
     OWNER,
 };
 use plexus_core::PlexusStore;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -87,8 +87,17 @@ struct Generation {
     state: String,
     closure: Vec<Pin>,
     card_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_consumers")]
+    consumers: Option<Vec<String>>,
     #[serde(default)]
     pinned_status: Vec<PinnedStatus>,
+}
+
+fn deserialize_consumers<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    // Missing means unknown; a present member must be a list, not null.
+    Vec::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -192,6 +201,7 @@ struct Activation {
     applied: Option<String>,
     backfill: backfill::Backfill,
     blocked: BTreeSet<String>,
+    removal_skips_logged: BTreeSet<String>,
     revoked: RevokedPlugins,
     pending_revocations: Option<(String, RevokedPlugins)>,
 }
@@ -321,7 +331,7 @@ impl Activation {
                 return Ok(());
             }
             // The applied id only deduplicates pick reads. The same id may
-            // now be active, allowing apply to retire absent connections.
+            // now be active and eligible to retire absent connections.
             let status = match generation.as_ref() {
                 Some(generation) if self.applied.as_ref() != Some(&generation.generation_id) => {
                     Some(picks::read_status(generation.card_id.as_deref(), peer).await?)
@@ -335,7 +345,20 @@ impl Activation {
                 changed(Vec::new(), backfilled);
                 return Ok(());
             };
-            let applied = match apply(store, peer, &generation, status).await {
+            let active = generation.is("active");
+            let skip_active_removals = active
+                && generation.consumers.as_ref().is_some_and(|consumers| {
+                    !consumers.iter().any(|id| id == crate::DEFAULT_MODULE_ID)
+                });
+            let applied = match apply(
+                store,
+                peer,
+                &generation,
+                status,
+                active && !skip_active_removals,
+            )
+            .await
+            {
                 Ok(applied) => applied,
                 Err(error) => {
                     changed(Vec::new(), backfilled);
@@ -343,6 +366,14 @@ impl Activation {
                     return Err(error);
                 }
             };
+            if skip_active_removals
+                && self
+                    .removal_skips_logged
+                    .insert(generation.generation_id.clone())
+            {
+                let id = &generation.generation_id;
+                diag!(info catalog: "plugin removals skipped: generation {id} was built without plexus as a consumer");
+            }
             let refresh = backfilled || !applied.changed_connections.is_empty();
             changed(applied.changed_connections, refresh);
             self.publish_revocations(revoked, events);
@@ -412,6 +443,7 @@ async fn apply(
     peer: &impl CatalogPeer,
     generation: &Generation,
     status: Option<Result<serde_json::Value, &'static str>>,
+    retire_omitted: bool,
 ) -> Result<CatalogPluginApply, Refusal> {
     let installed = blocking_section(|| store.catalog_plugin_installs()).map_err(store_failure)?;
     let mut seen = BTreeSet::new();
@@ -466,9 +498,9 @@ async fn apply(
             });
         }
     }
-    if !generation.is("active") {
-        // A proposal can add or update connections, but it cannot retire them.
-        // Keep both the install and its claims until an active view drops it.
+    if !retire_omitted {
+        // Keep both the install and its claims unless an eligible active
+        // generation drops it. Proposals can still add or update connections.
         unchanged.extend(
             installed
                 .iter()

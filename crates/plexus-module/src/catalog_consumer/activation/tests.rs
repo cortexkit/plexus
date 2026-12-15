@@ -18,6 +18,69 @@ const KEY: &str = "cortexkit__linear";
 const ID: &str = "plugin-cortexkit__linear";
 
 #[tokio::test]
+async fn install_generation_consumers_decode_from_captured_replies() {
+    let vectors: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/entorhinal-catalog-install-consumers-v1/consumers.json"
+    ))
+    .unwrap();
+    let required = ["prefrontal".to_owned(), "zeta".to_owned()];
+    let required = Some(required.as_slice());
+    for (case, expected_active, expected_ready) in [
+        ("legacy", None, None),
+        ("ready", None, required),
+        ("active", required, None),
+    ] {
+        let vector = vectors
+            .iter()
+            .find(|vector| vector["case"] == case)
+            .unwrap();
+        let reply: Value = serde_json::from_str(vector["reply_bytes"].as_str().unwrap()).unwrap();
+        let view = target_view(&|method, params| {
+            assert_eq!(method, INSTALL_GENERATION);
+            assert_eq!(params, json!({}));
+            Ok(reply["result"].clone())
+        })
+        .await
+        .unwrap();
+
+        let active = view.active.as_ref().unwrap();
+        assert_eq!(active.consumers.as_deref(), expected_active, "{case}");
+        assert_eq!(view.ready.len(), usize::from(expected_ready.is_some()));
+        let selected = view.newest().unwrap().unwrap();
+        assert_eq!(
+            selected.consumers.as_deref(),
+            expected_ready.or(expected_active),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn install_generation_rejects_malformed_consumers() {
+    for consumers in [
+        json!(null),
+        json!("plexus"),
+        json!({}),
+        json!(["plexus", 1]),
+    ] {
+        let mut active = generation("active", "active", 100, vec![]);
+        let mut ready = generation("ready", "ready", 200, vec![]);
+        active["consumers"] = consumers.clone();
+        ready["consumers"] = consumers.clone();
+        for reply in [
+            json!({"active": active, "ready": []}),
+            json!({"active": null, "ready": [ready]}),
+        ] {
+            let result = target_view(&|_, _| Ok(reply.clone())).await;
+            assert!(
+                matches!(result, Err(error) if error.code == "catalog_generation_invalid"),
+                "accepted malformed consumers: {consumers}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn served_plugin_consumer_vectors_replay_over_the_real_management_client() {
     use crate::test_fixtures::entorhinal_wire::{accept_route, recv, send, EPOCH};
     use subc_protocol::FrameType;
