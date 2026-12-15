@@ -1,7 +1,6 @@
 use super::{chunk, json_text, linear, mcp_connector, signed_manifest, EmptyFleet, GUIDE, PLUGINS};
 use crate::catalog_consumer::{
-    blobs::CatalogPeer, connector_key, dispatch, parse_catalog_manifest, picks, Package, Refusal,
-    CHECK,
+    blobs::CatalogPeer, connector_key, dispatch, parse_catalog_manifest, picks, Refusal, CHECK,
 };
 use plexus_core::{
     jcs::{canonicalize, sha256_hex},
@@ -148,6 +147,11 @@ async fn check_with_fleet(
     review: Option<Value>,
     fleet: &impl picks::Fleet,
 ) -> Value {
+    let params = review_params(packages, review);
+    dispatch(CHECK, &params, &PackagesPeer(packages), store, fleet).await
+}
+
+fn review_params(packages: &[&SignedPackage], review: Option<Value>) -> Value {
     let mut params = json!({
         "plan_id":"plan-plugin-review-v2",
         "packages":packages.iter().map(|package| package.pin.clone()).collect::<Vec<_>>(),
@@ -155,7 +159,7 @@ async fn check_with_fleet(
     if let Some(review) = review {
         params["review"] = review;
     }
-    dispatch(CHECK, &params, &PackagesPeer(packages), store, fleet).await
+    params
 }
 
 fn install(store: &PlexusStore, package: &SignedPackage) {
@@ -486,6 +490,20 @@ async fn compact_reply_over_one_mib_of_canonical_json_is_refused_by_package() {
     assert!(canonicalize(&reply).unwrap().len() <= 1024 * 1024);
     assert_sample("review-too-large.json", &reply);
 
+    let mut present = SignedPackage::linear("@cortexkit/plugin-present", "1.0.0", AuthMode::None);
+    install(&store, &present);
+    present.pin["status"] = json!("present");
+    let params = review_params(&[&present, &package], Some(json!("compact/v2")));
+    let mixed = dispatch(
+        CHECK,
+        &params,
+        &PackagesPeer(&[&package]),
+        &store,
+        &EmptyFleet,
+    )
+    .await;
+    assert_eq!(mixed, reply);
+
     let legacy = check(&store, &[&package], Some(json!("future/review"))).await;
     assert_eq!(legacy["result"]["ok"], true);
     assert_eq!(legacy["result"].get("facts"), None);
@@ -500,28 +518,94 @@ async fn no_plugin_packages_still_checks_and_returns_an_empty_facts_list() {
     );
 }
 
+#[tokio::test]
+async fn present_plugin_does_not_change_added_plugin_review() {
+    let store = memory_store();
+    let mut present = SignedPackage::linear("@cortexkit/plugin-present", "1.0.0", AuthMode::Oauth);
+    install(&store, &present);
+    present.pin["status"] = json!("present");
+    let added = SignedPackage::linear("@cortexkit/plugin-added", "2.0.0", AuthMode::Oauth);
+
+    for mode in [None, Some(json!("compact/v2"))] {
+        let baseline = check_with_fleet(&store, &[&added], mode.clone(), &OneFleet).await;
+        assert_eq!(baseline["result"]["ok"], true, "{baseline}");
+        assert!(baseline["result"]["needs"].is_array(), "{baseline}");
+        assert!(baseline["result"]["card_picks"].is_array(), "{baseline}");
+
+        let params = review_params(&[&present, &added], mode.clone());
+        let mixed = dispatch(CHECK, &params, &PackagesPeer(&[&added]), &store, &OneFleet).await;
+        assert_eq!(mixed, baseline, "review mode: {mode:?}");
+    }
+}
+
+async fn assert_present_plugin_unknown(store: &PlexusStore, package: &SignedPackage) {
+    let params = review_params(&[package], Some(json!("compact/v2")));
+    let reply = dispatch(CHECK, &params, &PackagesPeer(&[]), store, &EmptyFleet).await;
+    super::assert_check_refusal(&reply, "present_package_unknown", "");
+    assert_eq!(
+        reply["result"]["refusals"][0]["package"],
+        package.pin["name"]
+    );
+}
+
+#[tokio::test]
+async fn present_plugin_refuses_mismatched_pin() {
+    let store = memory_store();
+    let mut package = SignedPackage::linear("@cortexkit/plugin-present", "1.0.0", AuthMode::Oauth);
+    install(&store, &package);
+    package.pin["status"] = json!("present");
+
+    for digest in ["manifest_sha256", "archive_sha256"] {
+        let installed_digest = package.pin[digest].clone();
+        package.pin[digest] = json!("0".repeat(64));
+        assert_present_plugin_unknown(&store, &package).await;
+        package.pin[digest] = installed_digest;
+    }
+}
+
+#[tokio::test]
+async fn present_plugin_refuses_unknown_install() {
+    let mut package = SignedPackage::linear("@cortexkit/plugin-missing", "1.0.0", AuthMode::Oauth);
+    package.pin["status"] = json!("present");
+
+    assert_present_plugin_unknown(&memory_store(), &package).await;
+}
+
+#[tokio::test]
+async fn present_plugin_alone_produces_an_empty_review() {
+    let store = memory_store();
+    let mut package = SignedPackage::linear("@cortexkit/plugin-present", "1.0.0", AuthMode::Oauth);
+    install(&store, &package);
+    package.pin["status"] = json!("present");
+
+    for mode in [None, Some(json!("compact/v2"))] {
+        let mut expected = json!({"result":{"card_section":"","ok":true}});
+        if mode.is_some() {
+            expected["result"]["facts"] = json!([]);
+        }
+        let params = review_params(&[&package], mode);
+        let reply = dispatch(CHECK, &params, &PackagesPeer(&[]), &store, &OneFleet).await;
+        assert_eq!(reply, expected);
+    }
+}
+
 #[test]
 fn canonical_review_size_limit_is_inclusive() {
-    let package = Package {
-        name: "@cortexkit/plugin-linear".into(),
-        kind: "plugin".into(),
-        manifest_sha256: String::new(),
-        archive_sha256: String::new(),
-    };
+    let package = "@cortexkit/plugin-linear";
     let mut reply = json!({"result":{"ok":true,"facts":[],"padding":""}});
     let overhead = canonicalize(&reply).unwrap().len();
     reply["result"]["padding"] = json!("x".repeat(1024 * 1024 - overhead));
     assert_eq!(canonicalize(&reply).unwrap().len(), 1024 * 1024);
     assert_eq!(
-        super::super::review::enforce_size_limit(reply.clone(), std::slice::from_ref(&package)),
+        super::super::review::enforce_size_limit(reply.clone(), &[package]),
         reply
     );
 
     reply["result"]["padding"] = json!("x".repeat(1024 * 1024 - overhead + 1));
     assert_eq!(canonicalize(&reply).unwrap().len(), 1024 * 1024 + 1);
     assert_eq!(
-        super::super::review::enforce_size_limit(reply, std::slice::from_ref(&package)),
-        json!({"error":{"code":"review_too_large","detail":{"packages":[package.name]}}})
+        super::super::review::enforce_size_limit(reply, &[package]),
+        json!({"error":{"code":"review_too_large","detail":{"packages":[package]}}})
     );
 }
 

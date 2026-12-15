@@ -120,7 +120,61 @@ struct Package {
 #[derive(Deserialize)]
 struct Check {
     plan_id: String,
-    packages: Vec<Package>,
+    packages: Vec<CheckPackage>,
+}
+
+#[derive(Deserialize)]
+struct CheckPackage {
+    #[serde(flatten)]
+    pin: Package,
+    #[serde(default)]
+    version: Value,
+    #[serde(default, deserialize_with = "decode_package_status")]
+    status: PackageStatus,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum PackageStatus {
+    #[default]
+    Added,
+    Present,
+    Invalid,
+}
+
+fn decode_package_status<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<PackageStatus, D::Error> {
+    Ok(
+        if Value::deserialize(deserializer)?.as_str() == Some("present") {
+            PackageStatus::Present
+        } else {
+            PackageStatus::Invalid
+        },
+    )
+}
+
+impl CheckPackage {
+    fn needs_review(&self, installed: &[Install]) -> Result<bool, Refusal> {
+        let pin = &self.pin;
+        refuse_local_scope(&pin.name)?;
+        if pin.kind != "plugin" {
+            return Ok(false);
+        }
+        if self.status == PackageStatus::Present {
+            if installed.iter().any(|row| {
+                row.package == pin.name
+                    && row.manifest_sha256 == pin.manifest_sha256
+                    && row.archive_sha256 == pin.archive_sha256
+            }) {
+                return Ok(false);
+            }
+            return Err(Refusal::new(
+                "present_package_unknown",
+                "no installed plugin matches the package name and both digests",
+            ));
+        }
+        Ok(true)
+    }
 }
 
 async fn dispatch(
@@ -136,59 +190,102 @@ async fn dispatch(
     let Ok(Check { plan_id, packages }) = serde_json::from_value(params.clone()) else {
         return tool_error("invalid_params", "expected plan_id and packages");
     };
+    if packages.iter().any(|p| p.status == PackageStatus::Invalid) {
+        return tool_error(
+            "invalid_params",
+            "package status must be \"present\" when provided",
+        );
+    }
     if plan_id.is_empty() {
         return tool_error("invalid_params", "plan_id must not be empty");
     }
     // Entorhinal has 20 seconds for the whole call; leave time for the response.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(19);
     let compact = params.get("review").and_then(Value::as_str) == Some("compact/v2");
-    let versions = params["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|package| package["version"].as_str().unwrap_or_default().to_owned())
+    check_packages(&packages, deadline, peer, store, fleet, compact).await
+}
+
+fn finish_check<'a>(
+    reply: Result<Value, Refusal>,
+    packages: impl Iterator<Item = &'a CheckPackage>,
+    compact: bool,
+) -> Value {
+    let names = packages
+        .filter(|package| package.pin.kind == "plugin")
+        .map(|package| package.pin.name.as_str())
         .collect::<Vec<_>>();
-    let reply =
-        match check_packages(&packages, &versions, deadline, peer, store, fleet, compact).await {
-            Ok(reply) => reply,
-            Err(error) => json!({"result":{"ok":false,"refusals":packages.iter()
-            .filter(|package| package.kind == "plugin")
-            .map(|package| error.entry(&package.name)).collect::<Vec<_>>()}}),
-        };
+    let reply = reply.unwrap_or_else(|error| {
+        let refusals = names
+            .iter()
+            .map(|name| error.entry(name))
+            .collect::<Vec<_>>();
+        json!({"result":{"ok":false,"refusals":refusals}})
+    });
     if compact {
-        review::enforce_size_limit(reply, &packages)
+        review::enforce_size_limit(reply, &names)
     } else {
         reply
     }
 }
 
+struct InstalledPlugins {
+    records: Vec<Install>,
+    claims: claims::Claims,
+}
+
 async fn check_packages(
-    packages: &[Package],
-    versions: &[String],
+    packages: &[CheckPackage],
+    deadline: tokio::time::Instant,
+    peer: &impl blobs::CatalogPeer,
+    store: &PlexusStore,
+    fleet: &impl picks::Fleet,
+    compact: bool,
+) -> Value {
+    let installed = blocking_section(|| {
+        let records = store
+            .catalog_plugin_installs()
+            .map_err(claims::store_read_failure)?;
+        let claims = claims::Claims::load(store, &records, |_| true)?;
+        Ok(InstalledPlugins { records, claims })
+    });
+    let installed = match installed {
+        Ok(installed) => installed,
+        Err(error) => return finish_check(Err(error), packages.iter(), compact),
+    };
+    let entries = packages
+        .iter()
+        .filter_map(|package| match package.needs_review(&installed.records) {
+            Ok(false) => None,
+            Ok(true) => Some((package, None)),
+            Err(error) => Some((package, Some(error))),
+        })
+        .collect::<Vec<_>>();
+    let reply = review_packages(&entries, installed, deadline, peer, store, fleet, compact).await;
+    finish_check(reply, entries.iter().map(|(package, _)| *package), compact)
+}
+
+async fn review_packages(
+    entries: &[(&CheckPackage, Option<Refusal>)],
+    InstalledPlugins {
+        records: installed,
+        mut claims,
+    }: InstalledPlugins,
     deadline: tokio::time::Instant,
     peer: &impl blobs::CatalogPeer,
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
     compact: bool,
 ) -> Result<Value, Refusal> {
-    let (installed, mut claims) = blocking_section(|| {
-        let installed = store
-            .catalog_plugin_installs()
-            .map_err(claims::store_read_failure)?;
-        let claims = claims::Claims::load(store, &installed, |_| true)?;
-        Ok((installed, claims))
-    })?;
     let mut sections = Vec::new();
     let mut needs = Vec::new();
     let mut refusals = Vec::new();
     let mut candidates = Vec::new();
     let mut facts = Vec::new();
-    for (package, version) in packages.iter().zip(versions) {
-        if let Err(refusal) = refuse_local_scope(&package.name) {
+    for (entry, refusal) in entries {
+        let package = &entry.pin;
+        let version = entry.version.as_str().unwrap_or_default();
+        if let Some(refusal) = refusal {
             refusals.push(refusal.entry(&package.name));
-            continue;
-        }
-        if package.kind != "plugin" {
             continue;
         }
         let result = if tokio::time::Instant::now() < deadline {

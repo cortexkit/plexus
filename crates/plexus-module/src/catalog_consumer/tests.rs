@@ -170,6 +170,49 @@ async fn catalog_check_refuses_local_scope_without_reading_blobs() {
 }
 
 #[tokio::test]
+async fn catalog_check_rejects_invalid_package_status() {
+    let mut params = plan_params(b"unused manifest");
+    params["packages"][0]["kind"] = json!("persona");
+    for bad_status in [json!("added"), Value::Null, json!(true), json!({})] {
+        params["packages"][0]["status"] = bad_status;
+        let reply = check_without_fleet(CHECK, &params, &|method: &'static str, _: Value| {
+            panic!("invalid status must not trigger {method}")
+        })
+        .await;
+        assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("status"));
+    }
+}
+
+#[tokio::test]
+async fn entorhinal_persona_present_dependency_has_an_empty_review() {
+    let exchanges = json_text(include_str!(
+        "../../tests/fixtures/catalog-present-deps-v1/persona-present-base.json"
+    ));
+    let check = exchanges
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|exchange| exchange["case"] == "check-child")
+        .unwrap();
+    let request = json_text(check["request"].as_str().unwrap());
+    assert_eq!(request["method"], CHECK);
+    let reply = check_without_fleet(
+        CHECK,
+        &request["params"],
+        &|method: &'static str, _: Value| panic!("a persona must not trigger {method}"),
+    )
+    .await;
+    assert_eq!(
+        reply,
+        json!({"result":{"card_section":"","facts":[],"ok":true}})
+    );
+}
+
+#[tokio::test]
 async fn server_listed_check_refuses_mode_mismatch_and_invalid_manifest() {
     let legacy = json_text(&linear("cortexkit__linear"));
     let mut server = legacy.clone();

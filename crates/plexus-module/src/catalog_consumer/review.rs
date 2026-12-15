@@ -223,16 +223,11 @@ fn row(change: &str, label: &str, before: Option<Value>, after: Option<Value>) -
     row
 }
 
-pub(super) fn enforce_size_limit(reply: Value, packages: &[Package]) -> Value {
+pub(super) fn enforce_size_limit(reply: Value, packages: &[&str]) -> Value {
     let canonical = jcs::canonicalize(&reply).expect("catalog check replies are canonicalizable");
     if canonical.len() <= MAX_REVIEW_BYTES {
         return reply;
     }
-    let packages = packages
-        .iter()
-        .filter(|package| package.kind == "plugin")
-        .map(|package| package.name.clone())
-        .collect::<Vec<_>>();
     json!({"error":{"code":"review_too_large","detail":{"packages":packages}}})
 }
 
