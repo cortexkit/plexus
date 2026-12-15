@@ -1,4 +1,7 @@
-use super::{chunk, json_text, linear, mcp_connector, signed_manifest, EmptyFleet, GUIDE, PLUGINS};
+use super::{
+    chunk, json_text, linear, mcp_connector, signed_manifest, with_plugin_fields, EmptyFleet,
+    GUIDE, PLUGINS,
+};
 use crate::catalog_consumer::{
     blobs::CatalogPeer, connector_key, dispatch, parse_catalog_manifest, picks, Refusal, CHECK,
 };
@@ -231,6 +234,46 @@ async fn new_reviewed_connector_has_explicit_counts_including_zero() {
     );
     assert_eq!(reply["result"].get("needs"), None);
     assert_sample("reviewed-zero.json", &reply);
+}
+
+#[tokio::test]
+async fn api_key_connector_pins_provider_need_with_explicit_counts() {
+    let name = "@cortexkit/plugin-api-key";
+    let mut connector = with_plugin_fields(
+        &include_str!("../../../../../catalog/exa.jsonc")
+            .replace("\"key\": \"exa\"", "\"key\": \"cortexkit__api_key\""),
+    );
+    // Exa has no writes, so it needs no write-enabling key. The shared helper
+    // adds Linear's placeholder; clear it to match the real connector file.
+    connector["resource_filters"]["write_enabling"] = json!([]);
+    let package = SignedPackage::new(
+        name,
+        "1.0.0",
+        connector,
+        json!({"method":"api_key","key_provider":"exa"}),
+    );
+
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply),
+        &json!({
+            "package":name,
+            "version":"1.0.0",
+            "connector":{
+                "name":"Exa",
+                "url":"https://mcp.exa.ai/mcp",
+                "tools":"reviewed",
+                "reads":2,
+                "writes":0,
+            },
+            "needs":[{"provider":"exa"}],
+            "update":null,
+            "warnings":[],
+            "choices":[],
+        })
+    );
+    assert_eq!(reply["result"]["needs"], json!([{"provider":"exa"}]));
+    assert_sample("api-key.json", &reply);
 }
 
 #[tokio::test]

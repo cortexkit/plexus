@@ -8,6 +8,10 @@ and guide bytes; no connector code is run.
 
 - `reviewed-zero.json`: a new reviewed plugin with explicit `reads` and
   `writes` counts, including zero writes.
+- `api-key.json`: the `@cortexkit/plugin-api-key` Exa check: a reviewed API-key
+  plugin with explicit `reads` and `writes` counts and a provider-only `needs`
+  entry (`exa`, no `resource`). The legacy reply without `review` lives at
+  `../catalog-consumer-plexus-check/plugin-check-api-key.json`.
 - `from-server-resource.json`: a new `from_server` plugin whose exact,
   unnormalized MCP address is both the connector URL and OAuth resource. Action
   counts are absent because the server has not been contacted.
