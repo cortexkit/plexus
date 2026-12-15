@@ -130,6 +130,10 @@ const TABLES: &[&str] = &[
 #[cfg(test)]
 pub(crate) const EXCLUDED_TABLES: &[(&str, &str)] = &[
     (
+        "web_search_card_wait",
+        "spending cards belong to searches on the source; a copied store cannot resume them",
+    ),
+    (
         "upgrade_card_withdrawals",
         "ordinary consent requests are scrubbed, so their cards expire on the consent peer without a withdrawal",
     ),

@@ -820,9 +820,12 @@ fn web_search_tool() -> Tool {
                     "description": "Only return pages published within this period.",
                     "enum": ["day", "week", "month", "year"],
                     "type": "string"
+                },
+                "resume_id": {
+                    "description": "Run a previously reviewed search. Send this on its own, without query or filters.",
+                    "type": "string"
                 }
             },
-            "required": ["query"],
             "type": "object"
         }),
     }

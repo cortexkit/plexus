@@ -1,6 +1,91 @@
 use serde_json::json;
 
+use super::CatalogBudgetPeer;
 use super::{contract, decision_from_verdict, Decision, WebSearchRefusal};
+use std::sync::Arc;
+
+macro_rules! vector {
+    ($name:literal) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/cortexkit-role-budget-0.1.7/budget-v1/",
+            $name,
+            ".json"
+        ))
+    };
+}
+
+fn result_body(vector: &[u8]) -> Vec<u8> {
+    let result: serde_json::Value = serde_json::from_slice(vector).unwrap();
+    serde_json::to_vec(&json!({"result": result})).unwrap()
+}
+
+#[test]
+fn capable_owner_pending_vectors_retain_the_budget_card_id() {
+    for body in [
+        vector!("verdict-pending").as_slice(),
+        vector!("verdict-pending-before-filing"),
+        vector!("verdict-pending-filed"),
+    ] {
+        let reply = result_body(body);
+        let peer = CatalogBudgetPeer::stand_in_for_test(
+            true,
+            Arc::new(move |request| {
+                let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+                assert_eq!(request["method"], contract::VERDICT);
+                assert_eq!(request["params"]["request_id"], "plexus:ws:attempt");
+                assert_eq!(request["params"]["kind"], "search");
+                assert_eq!(request["params"]["est_cost_nanos"], 500);
+                Some(reply.clone())
+            }),
+        );
+        let Ok(super::Check::Pending(card)) = peer.check("attempt", 500, None) else {
+            panic!("a declared card wait must keep the original request");
+        };
+        let expected: serde_json::Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(card.card_id, expected["card_id"]);
+        assert_eq!(json!(card.limit), expected["limit"]);
+    }
+}
+
+#[test]
+fn withdraw_uses_the_published_request_and_accepts_both_terminal_replies() {
+    for body in [
+        vector!("withdraw-withdrawn").as_slice(),
+        vector!("withdraw-unknown"),
+    ] {
+        let peer = CatalogBudgetPeer::stand_in_for_test(
+            true,
+            Arc::new(move |bytes| {
+                let request: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+                let params: serde_json::Value =
+                    serde_json::from_slice(vector!("withdraw-request")).unwrap();
+                assert_eq!(
+                    request,
+                    json!({"method": "budget.withdraw", "params": params})
+                );
+                Some(result_body(body))
+            }),
+        );
+        assert!(peer.withdraw("tracker", "example-search-request"));
+    }
+}
+
+#[test]
+fn pending_refusal_uses_the_published_detail_and_tells_the_caller_how_to_resume() {
+    let expected: serde_json::Value =
+        serde_json::from_slice(vector!("refusal-spend-approval-pending")).unwrap();
+    let detail = serde_json::from_value(expected["detail"].clone()).unwrap();
+    let wire = WebSearchRefusal::SpendApprovalPending(Box::new(detail)).to_wire();
+    assert_eq!(wire["error"]["code"], expected["code"]);
+    assert_eq!(wire["error"]["detail"], expected["detail"]);
+    assert_eq!(wire["error"]["retryable"], true);
+    assert_eq!(wire["error"]["transmission"], "not_sent");
+    assert!(wire["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains(r#"call web_search with {"resume_id":"example-resume"}"#));
+}
 
 macro_rules! reply {
     ($name:literal) => {
@@ -16,6 +101,8 @@ macro_rules! reply {
 fn verdict(body: &[u8]) -> Option<Decision> {
     decision_from_verdict(
         contract::decode_verdict_reply(body).ok()?,
+        false,
+        false,
         |field, value| panic!("unexpected limit {field} {value:?}"),
     )
 }

@@ -1,0 +1,43 @@
+# budget/v1 test vectors
+
+Each JSON file is a method params object, a reply body, or an ERROR body,
+without a transport envelope. Ids are invented. The files are compact JSON
+with one final newline; `SHA256SUMS` pins their exact bytes.
+
+| File | Meaning |
+| --- | --- |
+| `verdict-request.json` | `budget.verdict` with all attribution and hold members |
+| `verdict-extension-request.json` | `budget.verdict` extending a hold under a new request id |
+| `verdict-media-request.json` | A video request with `media.use: "alfonso"`, an estimate and a maximum cost |
+| `verdict-stack-media-request.json` | A stack speech request that ordinary limits still cover |
+| `verdict-allow-with-hold.json` | Permission with a hold id and expiry |
+| `verdict-allow.json` | Permission with no recorded hold |
+| `verdict-refuse.json` | The request would cross a limit |
+| `verdict-refuse-totals-unsynced.json` | The totals could not be checked for a limit |
+| `verdict-refuse-unknown-reason.json` | The owner sent a reason the reader does not recognise |
+| `verdict-pending.json` | A card is open; do not spend yet |
+| `verdict-pending-before-filing.json` | The owner has assigned a `card_id` but has not filed the card |
+| `verdict-pending-filed.json` | The same pending card after Approvals assigned its `elicitation_id` |
+| `verdict-ask-default-media.json` | The default card when no media rule covers the request |
+| `verdict-ask-workspace-video.json` | A workspace rule that asks for each video |
+| `verdict-ask-once-limit.json` | A card for a request that would cross a one-off amount rule |
+| `verdict-ask-filed.json` | An `ask` whose card has been filed with Approvals |
+| `verdict-declined-media.json` | The person declined the workspace rule's card |
+| `verdict-declined-filed.json` | The person declined the filed card from `verdict-ask-filed.json` |
+| `verdict-invalid-approval-on-allow.json` | Invalid verdict: `allow` must not name an Approvals card |
+| `verdict-invalid-elicitation-id.json` | Invalid verdict: the Approvals card id contains a space |
+| `release-request.json` | `budget.release` for a hold |
+| `release-released.json` | The hold was released |
+| `release-unknown.json` | The owner did not know the hold |
+| `withdraw-request.json` | `budget.withdraw` for a request whose card is open |
+| `withdraw-withdrawn.json` | The open card was withdrawn |
+| `withdraw-unknown.json` | No open card existed for that request |
+| `refusal-spend-limit-reached.json` | A spender's refusal with a limit and open card |
+| `refusal-spend-approval-pending.json` | A spender's refusal after a call waited on a still-open card, with its resume id |
+| `refusal-spend-limit-reached-totals-unsynced.json` | A spender's refusal relaying `limit.reason` |
+| `refusal-malformed.json` | The owner's refusal naming a malformed request member |
+| `refusal-malformed-media-on-model.json` | The owner rejected `media` on a model request |
+| `refusal-malformed-media-agent-id.json` | A request with `media.use: "alfonso"` was missing `agent_id` |
+| `refusal-malformed-media-hold-id.json` | A request with `media.use: "alfonso"` attempted to extend a hold |
+| `refusal-not-permitted.json` | The owner's refusal of a caller that is not admitted |
+| `refusal-unavailable.json` | The owner could not file the required approval card |

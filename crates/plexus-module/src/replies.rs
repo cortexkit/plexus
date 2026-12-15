@@ -239,8 +239,22 @@ pub(super) async fn send_tool_response(
     correlation: u64,
     body: Value,
 ) -> Result<(), ModuleError> {
-    let body = serde_json::to_vec(&body).map_err(ModuleError::Json)?;
-    let frame = Frame::build_with_version(
+    send(
+        writer,
+        tool_response_frame(version, channel, epoch, correlation, &body)?,
+    )
+    .await
+}
+
+pub(super) fn tool_response_frame(
+    version: u8,
+    channel: u16,
+    epoch: u32,
+    correlation: u64,
+    body: &Value,
+) -> Result<Frame, ModuleError> {
+    let body = serde_json::to_vec(body).map_err(ModuleError::Json)?;
+    Frame::build_with_version(
         version,
         FrameType::Response,
         Flags::new(false, Priority::Interactive, false),
@@ -249,8 +263,7 @@ pub(super) async fn send_tool_response(
         correlation,
         body,
     )
-    .map_err(|error| ModuleError::Message(error.to_string()))?;
-    send(writer, frame).await
+    .map_err(|error| ModuleError::Message(error.to_string()))
 }
 
 pub(super) async fn send_tool_error(
@@ -728,7 +741,8 @@ fn web_search_refusal_text(error: &Value) -> String {
             let field = web_search_text_field(error, "field").unwrap_or("an argument");
             format!("{head} the `{field}` argument is not valid. Correct it and search again.")
         }
-        "web_search_code_lookup" => format!("{head} {message}"),
+        "web_search_code_lookup" | "spend_approval_pending" => format!("{head} {message}"),
+        "invalid_request" if message.ends_with('.') => format!("{head} {message}"),
         "web_search_not_granted" => format!(
             "{head} plexus grants no web search backend to the calling module. An operator must grant it; retrying fails the same way until then."
         ),

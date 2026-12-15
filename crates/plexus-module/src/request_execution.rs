@@ -1,26 +1,93 @@
 //! Capacity held by a synchronous route request, separate from its admission.
+use plexus_core::web_search::{CardWaitCancellation, WEB_SEARCH_REPLY_MAX_MS};
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use std::time::Instant;
 
 pub(crate) struct RequestBudget {
     pub(crate) deadline: Instant,
+    pub(crate) search_cancel: Option<Arc<CardWaitCancellation>>,
     expired: std::sync::atomic::AtomicBool,
 }
 impl RequestBudget {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new() -> Arc<Self> {
         Self::until(Instant::now() + plexus_core::consent_card::HELD_CALL_BUDGET)
     }
     pub(crate) fn until(deadline: Instant) -> Arc<Self> {
         Arc::new(Self {
             deadline,
+            search_cancel: None,
             expired: std::sync::atomic::AtomicBool::new(false),
         })
     }
+
+    pub(crate) fn for_tool(started: Instant, web_search: bool) -> Arc<Self> {
+        if web_search {
+            Arc::new(Self {
+                deadline: started + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS),
+                search_cancel: Some(Arc::default()),
+                expired: std::sync::atomic::AtomicBool::new(false),
+            })
+        } else {
+            Self::until(started + plexus_core::consent_card::HELD_CALL_BUDGET)
+        }
+    }
     pub(crate) fn expired(&self) -> bool {
         self.expired.load(std::sync::atomic::Ordering::Relaxed) || Instant::now() >= self.deadline
+    }
+}
+
+type Coordinates = (u16, u32, u64);
+
+#[derive(Default)]
+pub(crate) struct SearchWaits(Mutex<HashMap<Coordinates, Arc<CardWaitCancellation>>>);
+
+pub(crate) struct SearchWaitRegistration {
+    waits: Arc<SearchWaits>,
+    key: Coordinates,
+    token: Arc<CardWaitCancellation>,
+}
+
+impl SearchWaits {
+    pub(crate) fn register(
+        self: &Arc<Self>,
+        key: Coordinates,
+        token: Arc<CardWaitCancellation>,
+    ) -> SearchWaitRegistration {
+        // Register before spawning the worker so a CANCEL that overtakes the
+        // blocking queue still reaches the correct wait. A caller can reuse a
+        // correlation as soon as its reply arrives, before the worker unwinds.
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, token.clone());
+        SearchWaitRegistration {
+            waits: self.clone(),
+            key,
+            token,
+        }
+    }
+
+    pub(crate) fn cancel(&self, key: Coordinates) {
+        if let Some(token) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            token.cancel();
+        }
+    }
+}
+
+impl Drop for SearchWaitRegistration {
+    fn drop(&mut self) {
+        let mut waits = self.waits.0.lock().unwrap_or_else(|e| e.into_inner());
+        if waits
+            .get(&self.key)
+            .is_some_and(|token| Arc::ptr_eq(token, &self.token))
+        {
+            waits.remove(&self.key);
+        }
     }
 }
 
@@ -102,5 +169,23 @@ impl plexus_core::governance::ConsentWaitHook for ConsentWaitCapacity {
                     .permit = permit;
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reused_correlation_survives_the_previous_workers_cleanup() {
+        let waits = Arc::new(SearchWaits::default());
+        let key = (1, 2, 3);
+        let old = waits.register(key, Arc::default());
+        let token = Arc::new(CardWaitCancellation::default());
+        let current = waits.register(key, token.clone());
+        drop(old);
+        assert!(Arc::ptr_eq(&waits.0.lock().unwrap()[&key], &token));
+        drop(current);
+        assert!(waits.0.lock().unwrap().is_empty());
     }
 }

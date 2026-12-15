@@ -1,0 +1,1 @@
+{"body":{"durationMs":6,"outcome":"error","provider":"exa","query":"upcoming language conferences","refusal":"web_search_request_rejected","retryable":false},"call_key":"sample-web-running-refused","kind":"record","runner":{"kind":"direct"},"schema_pin":"tp1:web_search:bb1cb93661317195944ef73b2ab7ac7a7821c50340ad1907e95ab9655e6729e1:2"}

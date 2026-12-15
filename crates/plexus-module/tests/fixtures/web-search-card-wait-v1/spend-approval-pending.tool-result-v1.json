@@ -1,0 +1,28 @@
+{
+  "content": [
+    {
+      "text": "web_search was refused (spend_approval_pending): The person was asked to approve this search's spending. Once they allow it, call web_search with {\"resume_id\":\"sample-resume-id\"} to run it; nothing runs until you do.",
+      "type": "text"
+    }
+  ],
+  "errorCode": "spend_approval_pending",
+  "isError": true,
+  "structuredContent": {
+    "code": "spend_approval_pending",
+    "detail": {
+      "card_id": "budget-71",
+      "limit": {
+        "id": "example-project",
+        "limit_nanos": 200000000,
+        "period": "day",
+        "resets_at_ms": 1900000300000,
+        "scope": "project",
+        "spent_nanos": 199000000
+      },
+      "resume_id": "sample-resume-id"
+    },
+    "message": "The person was asked to approve this search's spending. Once they allow it, call web_search with {\"resume_id\":\"sample-resume-id\"} to run it; nothing runs until you do.",
+    "retryable": true,
+    "transmission": "not_sent"
+  }
+}

@@ -19,6 +19,7 @@ pub(super) struct FacadeReply {
     // The size guard can suggest the version 2 event envelope without adding
     // metadata to a success reply.
     pub(super) event_v1_has_v2: bool,
+    pub(super) resumed_query: Option<String>,
 }
 
 /// Serve one facade tool call (a `{name, arguments}` request naming one of
@@ -35,6 +36,7 @@ pub(super) fn facade_tool_reply_with_budget(
     budget: Arc<request_execution::RequestBudget>,
 ) -> Result<FacadeReply, ModuleError> {
     let mut event_v1_has_v2 = false;
+    let mut resumed_query = None;
     let reply = facade_tool_reply_inner(
         frame,
         object,
@@ -42,11 +44,13 @@ pub(super) fn facade_tool_reply_with_budget(
         route_bindings,
         budget,
         &mut event_v1_has_v2,
+        &mut resumed_query,
     )?;
     if federated::is_admission_refusal(&reply) {
         return Ok(FacadeReply {
             body: reply,
             event_v1_has_v2,
+            resumed_query,
         });
     }
     let reply = if is_event_get_call(object) {
@@ -90,6 +94,7 @@ pub(super) fn facade_tool_reply_with_budget(
     Ok(FacadeReply {
         body: reply,
         event_v1_has_v2,
+        resumed_query,
     })
 }
 
@@ -171,6 +176,7 @@ fn facade_tool_reply_inner(
     route_bindings: &Arc<RouteBindings>,
     budget: Arc<request_execution::RequestBudget>,
     event_v1_has_v2: &mut bool,
+    resumed_query: &mut Option<String>,
 ) -> Result<Value, ModuleError> {
     let held_deadline = budget.deadline;
     let channel = frame.header.channel;
@@ -692,7 +698,9 @@ fn facade_tool_reply_inner(
         principal_key: &principal_key,
         op,
     };
-    let _search_start = if crate::tool_display::has_search_view(name) {
+    let mut search_start = if crate::tool_display::has_search_view(name)
+        && !(name == manifest::WEB_SEARCH_TOOL && arguments.contains_key("resume_id"))
+    {
         crate::tool_display::spawn_start(object, &principal, state)
     } else {
         None
@@ -1092,26 +1100,38 @@ fn facade_tool_reply_inner(
             // Pass every web-search argument to core's closed-schema validator;
             // undeclared identity-token fields were already refused at ingress.
             blocking_section(|| {
-                let outcome = if let Some(caller) = &federated_caller {
-                    state.runtime.web_search.search_federated_held(
-                        &state.runtime.engine,
-                        caller,
-                        arguments,
-                        route_scope.as_ref(),
-                        relay_origin.as_ref(),
-                        Some((federated_held_reply, held_deadline)),
-                        budget_attribution.as_ref(),
-                    )
-                } else {
-                    state.runtime.web_search.search_scoped(
-                        &state.runtime.engine,
-                        &principal_key,
-                        arguments,
-                        route_scope.as_ref(),
-                        relay_origin.as_ref(),
-                        budget_attribution.as_ref(),
-                    )
-                };
+                let home = state.runtime.connector_home.clone();
+                let guard_budget = budget.clone();
+                let engine = state
+                    .runtime
+                    .engine
+                    .clone()
+                    .with_connector_home_guard(Arc::new(move || {
+                        home.refusal()
+                            .or_else(|| guard_budget.expired().then(request_expired_reply))
+                    }));
+                let outcome = state.runtime.web_search.search_call(
+                    &engine,
+                    arguments,
+                    plexus_core::web_search::SearchCall {
+                        principal: &principal_key,
+                        scope: route_scope.as_ref(),
+                        relay_origin: relay_origin.as_ref(),
+                        federated: federated_caller.as_ref(),
+                        federated_wait: Some((federated_held_reply, held_deadline)),
+                        budget_attribution: budget_attribution.as_ref(),
+                        deadline: held_deadline,
+                        cancellation: budget.search_cancel.clone(),
+                        defer_handoff: true,
+                    },
+                    |query| {
+                        *resumed_query = Some(query.query.clone());
+                        let display =
+                            crate::tool_display::with_reviewed_query(object, &query.query);
+                        search_start =
+                            crate::tool_display::spawn_start(&display, &principal, state);
+                    },
+                );
                 match outcome {
                     Ok(response) => json!({"result": response}),
                     Err(refusal) => refusal.to_wire(),
@@ -1186,6 +1206,7 @@ fn facade_tool_reply_inner(
         }
         _ => json!({"error": {"code": "unknown_method", "message": "unknown plexus facade tool"}}),
     };
+    drop(search_start);
     Ok(response)
 }
 
@@ -1408,12 +1429,19 @@ pub(crate) mod plugin_tests {
     }
 
     fn pinned(name: &str, reply: &Value) {
-        let directory =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin-access-v1");
+        pinned_in("plugin-access-v1", name, reply);
+    }
+
+    fn pinned_in(version: &str, name: &str, reply: &Value) {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(version);
         let path = directory.join(name);
         let bytes = format!("{}\n", serde_json::to_string_pretty(reply).unwrap());
         if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() == Ok("1") {
-            std::fs::write(path, bytes).unwrap();
+            if std::fs::read_to_string(&path).as_ref().ok() != Some(&bytes) {
+                std::fs::write(path, bytes).unwrap();
+            }
         } else {
             let expected = std::fs::read_to_string(path).unwrap();
             assert_eq!(bytes, expected, "plugin access fixture {name}");
@@ -1531,7 +1559,7 @@ pub(crate) mod plugin_tests {
                 .collect::<Vec<_>>(),
             ["web_search", REST_TOOL, MCP_TOOL]
         );
-        pinned("tools-catalog.json", &answer);
+        pinned_in("plugin-access-v1.3", "tools-catalog.json", &answer);
         assert_eq!(
             catalog(name_only),
             without_tag,
@@ -1593,7 +1621,11 @@ pub(crate) mod plugin_tests {
             catalog(json!({"preset":"head", "params":{"tools":["plugin:alpha/v1","web_search"]}}));
         let search_only = catalog(json!({"preset":"head", "params":{"tools":["web_search"]}}));
         assert_eq!(retired_tag, search_only);
-        pinned("tools-retired-tag-catalog.json", &retired_tag);
+        pinned_in(
+            "plugin-access-v1.3",
+            "tools-retired-tag-catalog.json",
+            &retired_tag,
+        );
         assert_eq!(transport.requests().len(), 2);
         assert_eq!(call(&state, &routes, "never_a_tool", json!({})), unknown);
         refresh(

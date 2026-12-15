@@ -158,7 +158,7 @@ impl DisplayDiscovery {
 }
 #[cfg(test)]
 pub(crate) const WEB_SEARCH_PIN: &str =
-    "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2";
+    "tp1:web_search:bb1cb93661317195944ef73b2ab7ac7a7821c50340ad1907e95ab9655e6729e1:2";
 #[cfg(test)]
 pub(crate) const CODE_SEARCH_PIN: &str =
     "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2";
@@ -499,6 +499,14 @@ fn write_for_body(
 
 /// A pending start is no longer eligible once the search handler returns or unwinds.
 pub(super) struct SearchStart(Arc<AtomicBool>);
+
+/// Project the stored query only into the display record, not the call's
+/// actual arguments or anything returned to an unrecognized resume caller.
+pub(super) fn with_reviewed_query(object: &Map<String, Value>, query: &str) -> Map<String, Value> {
+    let mut display = object.clone();
+    display.insert("arguments".to_owned(), json!({"query": query}));
+    display
+}
 
 impl Drop for SearchStart {
     fn drop(&mut self) {
@@ -890,49 +898,48 @@ pub(crate) mod test_support {
         }
     }
 
-    fn sample_dir(version: &str) -> std::path::PathBuf {
+    fn sample_dir() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("tests/fixtures/plexus-tool-views-{version}"))
+            .join("tests/fixtures/plexus-tool-views-v2.1")
     }
 
-    fn regenerate_v2(filename: &str, bytes: &[u8]) -> bool {
-        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES_V2").as_deref() != Ok("1") {
+    fn regenerate_sample(filename: &str, bytes: &[u8]) -> bool {
+        if std::env::var("PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES_V2_1").as_deref() != Ok("1") {
             return false;
         }
-        let directory = sample_dir("v2");
+        let directory = sample_dir();
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join(filename), bytes).unwrap();
         true
     }
 
-    pub(crate) fn check_v2_bytes(filename: &str, bytes: &[u8]) {
-        if !regenerate_v2(filename, bytes) {
+    pub(crate) fn check_live_bytes(filename: &str, bytes: &[u8]) {
+        if !regenerate_sample(filename, bytes) {
             assert_eq!(
                 bytes,
-                std::fs::read(sample_dir("v2").join(filename)).unwrap(),
+                std::fs::read(sample_dir().join(filename)).unwrap(),
                 "{filename}"
             );
         }
     }
 
-    fn compare_record(version: &str, filename: &str, actual: &Value) {
-        let bytes = std::fs::read(sample_dir(version).join(filename))
-            .expect("read committed display sample");
+    fn compare_record(filename: &str, actual: &Value) {
+        let bytes =
+            std::fs::read(sample_dir().join(filename)).expect("read committed display sample");
         let mut expected: Value = serde_json::from_slice(&bytes).unwrap();
         if let Some(duration) = actual.pointer("/body/durationMs").and_then(Value::as_i64) {
             assert!(duration >= 0);
             expected["body"]["durationMs"] = Value::from(duration);
         }
-        assert_eq!(actual, &expected, "{version}/{filename}");
+        assert_eq!(actual, &expected, "{filename}");
     }
 
     pub(crate) fn check_sample(filename: &str, actual: &Value) {
         assert_eq!(actual["kind"], "record");
-        compare_record("v1", filename, actual);
-        check_v2_record(filename, actual);
+        check_live_record(filename, actual);
     }
 
-    pub(crate) fn check_v2_record(filename: &str, actual: &Value) {
+    pub(crate) fn check_live_record(filename: &str, actual: &Value) {
         let write: DisplayWrite = serde_json::from_value(actual.clone()).unwrap();
         let mut limits = DisplayLimits::new(
             MAX_RECORD_BYTES,
@@ -952,8 +959,8 @@ pub(crate) mod test_support {
         for field in ["repo", "path", "language", "include_domains"] {
             assert!(!write.body.contains_key(field));
         }
-        if !regenerate_v2(filename, &serde_json::to_vec(actual).unwrap()) {
-            compare_record("v2", filename, actual);
+        if !regenerate_sample(filename, &serde_json::to_vec(actual).unwrap()) {
+            compare_record(filename, actual);
         }
     }
 }

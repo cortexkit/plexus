@@ -243,6 +243,9 @@ mod ceiling_store;
 #[path = "store/web_search.rs"]
 pub mod web_search_store;
 
+#[path = "store/web_search_card_wait.rs"]
+pub(crate) mod web_search_card_wait;
+
 #[path = "store/web_search_auto.rs"]
 pub mod web_search_auto;
 

@@ -17,7 +17,9 @@ pub(crate) const MAX_INCLUDE_DOMAINS: usize = 20;
 const KNOWN_FIELDS: &[&str] = &["query", "max_results", "include_domains", "recency"];
 
 /// How recent a result's publication date must be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
+)]
 pub enum Recency {
     Day,
     Week,
@@ -59,7 +61,7 @@ impl Recency {
 }
 
 /// One validated search request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct WebSearchQuery {
     /// The query as the caller wrote it, with surrounding whitespace removed.
     pub query: String,

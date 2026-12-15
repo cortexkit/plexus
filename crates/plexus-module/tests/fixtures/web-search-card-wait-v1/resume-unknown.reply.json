@@ -1,0 +1,14 @@
+{
+  "content": [
+    {
+      "text": "web_search was refused (invalid_request): This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query.",
+      "type": "text"
+    }
+  ],
+  "error": {
+    "code": "invalid_request",
+    "message": "This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query."
+  },
+  "errorCode": "invalid_request",
+  "isError": true
+}

@@ -104,6 +104,9 @@ pub(super) fn spawn_background_tasks(
                         last_refresh_error = code;
                     }
                     if claim_state.runtime.connector_home.held() {
+                        if let Err(error) = blocking_section(|| claim_state.runtime.web_search.retry_spending_withdrawals(claim_state.store())) {
+                            plexus_core::diag!(warn wire: "could not retry search card withdrawals: {error}");
+                        }
                         if last_policy_backstop.elapsed() >= agent_policy::BACKSTOP_INTERVAL {
                             last_policy_backstop = tokio::time::Instant::now();
                             policy_maintenance.read.notify_one();

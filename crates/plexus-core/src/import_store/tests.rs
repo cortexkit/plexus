@@ -99,6 +99,27 @@ fn route_fact_reports_survive_store_cutover() {
 }
 
 #[test]
+fn waiting_searches_do_not_survive_store_copy() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    drop(source);
+    f.mutate_source(
+        "INSERT INTO web_search_card_wait VALUES
+          ('resume-source','caller','{}','tracker','request-source',1,86400001,2001,'ready');",
+    );
+    let report = f.import();
+    assert!(!report.iter().any(|row| row.table == "web_search_card_wait"));
+    assert_eq!(
+        scalar::<i64>(
+            &f.destination(),
+            "SELECT count(*) FROM web_search_card_wait"
+        ),
+        0
+    );
+}
+
+#[test]
 fn connector_home_generation_survives_store_cutover() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();

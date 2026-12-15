@@ -66,7 +66,7 @@ const ATTEMPT_OUTCOMES_GROUP: &str = "report_attempt_outcomes";
 
 /// One search route, identified by provider and model: the key of the search
 /// row in the model catalog module (Fusiform) that routing prices it from.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
 pub struct RouteRef {
     pub provider: String,
     pub model: String,
@@ -323,7 +323,7 @@ fn result_of(body: &Value) -> Option<&Value> {
 }
 
 /// What plexus learned from `role.describe` about a router that serves search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct DescribeFacts {
     /// The router reads `attempt_outcome` on reports (§16.6).
     pub attempt_outcomes: bool,
@@ -497,6 +497,13 @@ pub fn routing_provider(modules: &Value) -> Result<String, DiscoveryFailure> {
 }
 
 pub(crate) fn catalog_owner(modules: &Value, capability: &str) -> Result<String, DiscoveryFailure> {
+    catalog_owner_entry(modules, capability).map(|(module, _)| module.to_owned())
+}
+
+pub(crate) fn catalog_owner_entry<'a>(
+    modules: &'a Value,
+    capability: &str,
+) -> Result<(&'a str, &'a Value), DiscoveryFailure> {
     let mut found = modules
         .as_array()
         .into_iter()
@@ -513,10 +520,10 @@ pub(crate) fn catalog_owner(modules: &Value, capability: &str) -> Result<String,
                         .any(|value| value.as_str() == Some(capability))
                 })
         })
-        .filter_map(|entry| entry.get("module_id").and_then(Value::as_str))
-        .filter(|module| !module.is_empty());
+        .filter_map(|entry| Some((entry.get("module_id")?.as_str()?, entry)))
+        .filter(|(module, _)| !module.is_empty());
     match (found.next(), found.next()) {
-        (Some(module), None) => Ok(module.to_owned()),
+        (Some(owner), None) => Ok(owner),
         (None, _) => Err(DiscoveryFailure::None),
         (Some(_), Some(_)) => Err(DiscoveryFailure::Ambiguous),
     }

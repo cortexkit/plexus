@@ -23,6 +23,8 @@ const AGENT: &str = "agent_ws";
 /// allowance without the bucket refilling underneath it.
 const NOW_MS: i64 = 1_790_000_000_000;
 
+mod card_wait;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_lookup_refusals_are_audited_without_spending_rate_budget() {
     let fixture = Fixture::new("code-lookup-budget");
@@ -3525,7 +3527,7 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_display_writes_the_query_before_search_dispatch() {
     use crate::tool_display::{
-        test_support::{check_v2_record, display_catalog, stub, Event},
+        test_support::{check_live_record, display_catalog, stub, Event},
         WEB_SEARCH_PIN,
     };
     use std::{sync::Mutex, time::Duration};
@@ -3618,8 +3620,8 @@ async fn tool_display_writes_the_query_before_search_dispatch() {
         if refusal {
             assert_eq!(end["body"]["refusal"], "web_search_request_rejected");
         }
-        check_v2_record(&format!("{call_key}-start.json"), &start);
-        check_v2_record(&format!("{call_key}-record.json"), &end);
+        check_live_record(&format!("{call_key}-start.json"), &start);
+        check_live_record(&format!("{call_key}-record.json"), &end);
     }
 }
 

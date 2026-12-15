@@ -29,6 +29,7 @@ pub mod backend;
 pub mod budget;
 pub mod cache;
 pub mod capability;
+mod card_wait;
 mod chain;
 mod code_lookup;
 pub(crate) mod facade;
@@ -56,6 +57,7 @@ pub use backend::{
     TinyFishRestBackend, WebSearchBackend, WebSearchResult, ZaiMcpBackend, EXCERPT_MAX_CHARS,
 };
 pub use cache::{CacheKey, ResultCache, CACHE_CAPACITY, CACHE_TTL_MS};
+pub use card_wait::{CardWaitCancellation, SearchCall, WEB_SEARCH_REPLY_MAX_MS};
 pub use chain::{ProviderSkip, SkipReason, WEB_SEARCH_ATTEMPT_BOUND, WEB_SEARCH_CHAIN_DEADLINE};
 pub use limiter::{
     default_limits, CallerKey, RateLimiter, DEFAULT_PER_BACKEND_PER_MINUTE,
@@ -88,6 +90,11 @@ pub enum WebSearchRefusal {
     SpendLimitReached {
         detail: Option<Box<cortexkit_role_budget::SpendLimitReached>>,
     },
+    SpendApprovalPending(Box<cortexkit_role_budget::SpendApprovalPending>),
+    SpendCheckUnavailable,
+    InvalidArguments,
+    ResumeUnavailable,
+    Cancelled,
     /// The provider rejected this request; trying another account cannot repair it.
     RequestRejected {
         backend: String,
@@ -125,6 +132,14 @@ impl WebSearchRefusal {
             Self::RateLimited { .. } => "rate_limited",
             Self::BackendUnavailable { .. } | Self::RoutingUnavailable => "backend_unavailable",
             Self::SpendLimitReached { .. } => cortexkit_role_budget::SPEND_LIMIT_REACHED,
+            Self::SpendApprovalPending(_) => cortexkit_role_budget::SPEND_APPROVAL_PENDING,
+            Self::SpendCheckUnavailable => "spend_check_unavailable",
+            Self::InvalidArguments | Self::ResumeUnavailable => "invalid_request",
+            // For the daemon's route protocol (subc), tool-provider §4.4 says:
+            // “A provider may still send a terminal frame after CANCEL:
+            // its own reply can cross the CANCEL, or it may answer with a `cancelled`
+            // error, as the Rust and TypeScript subc clients do for a handler they cancel.”
+            Self::Cancelled => "cancelled",
             Self::RequestRejected { .. } => "web_search_request_rejected",
             Self::BackendQuarantined { .. } => "backend_quarantined",
             Self::BackendAmbiguous => "backend_ambiguous",
@@ -149,6 +164,11 @@ impl WebSearchRefusal {
                 "web search provider selection is unavailable right now; retry shortly"
             }
             Self::SpendLimitReached { .. } => "the spending limit for web search was reached",
+            Self::SpendApprovalPending(_) => "The person was asked to approve this search's spending.",
+            Self::SpendCheckUnavailable => "the spending check is unavailable; retry with the same resume_id",
+            Self::InvalidArguments => "web_search requires a query and optional search filters, or resume_id alone",
+            Self::ResumeUnavailable => "This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query.",
+            Self::Cancelled => "the spending approval wait was cancelled",
             Self::RequestRejected { .. } => "the web search provider rejected the request",
             Self::WebSearchUnavailable { .. } => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
             Self::BackendQuarantined { .. } => {
@@ -169,7 +189,15 @@ impl WebSearchRefusal {
         if let Self::Governance(denial) = self {
             return federated::denial_wire(denial);
         }
-        let mut error = json!({"code": self.code(), "message": self.message()});
+        let message = if let Self::SpendApprovalPending(detail) = self {
+            // Negotiated tool results show the model only the rendered message,
+            // not the structured detail. Include the exact runnable argument.
+            format!("{} Once they allow it, call web_search with {} to run it; nothing runs until you do.",
+                self.message(), json!({"resume_id": detail.resume_id}))
+        } else {
+            self.message().to_owned()
+        };
+        let mut error = json!({"code": self.code(), "message": message});
         match self {
             Self::Grant(refusal) => error["detail"] = json!(refusal.detail()),
             Self::RateLimited { retry_after_ms } => error["retry_after_ms"] = json!(retry_after_ms),
@@ -190,6 +218,16 @@ impl WebSearchRefusal {
                     }
                 }
             }
+            Self::SpendApprovalPending(detail) => {
+                error["detail"] = json!(detail);
+                error["retryable"] = json!(true);
+                error["transmission"] = json!("not_sent");
+            }
+            Self::SpendCheckUnavailable => {
+                error["retryable"] = json!(true);
+                error["transmission"] = json!("not_sent");
+            }
+            Self::Cancelled => error["transmission"] = json!("not_sent"),
             Self::InvalidQuery { field } => error["field"] = json!(field),
             Self::WebSearchUnavailable { providers } => error["detail"] = json!(providers),
             Self::Governance(_)
@@ -197,6 +235,8 @@ impl WebSearchRefusal {
             | Self::PolicyBlocked
             | Self::BackendAmbiguous
             | Self::CodeLookup
+            | Self::InvalidArguments
+            | Self::ResumeUnavailable
             | Self::PerCallApprovalUnsupported => {}
         }
         json!({"error": error})
@@ -262,6 +302,7 @@ pub struct WebSearchService {
     /// Without one, a search that needs a vendor is refused as retryable.
     router: Option<Arc<dyn routing::RoutingPeer>>,
     budget_peer: Option<budget::CatalogBudgetPeer>,
+    card_wait_clock: card_wait::WaitClock,
     /// The last `role.describe` answer that served search, with the clock
     /// time until which it is trusted.
     routing_describe: chain::RoutingDescribe,
@@ -282,6 +323,9 @@ struct CallAudit {
     budget_attribution: Option<budget::Attribution>,
     search: facade::SearchAudit,
     chain: Option<chain::ChainAudit>,
+    deadline: std::time::Instant,
+    cancellation: Option<Arc<CardWaitCancellation>>,
+    defer_handoff: bool,
 }
 
 impl WebSearchService {
@@ -300,6 +344,7 @@ impl WebSearchService {
             chain_cooldowns: Default::default(),
             router: None,
             budget_peer: None,
+            card_wait_clock: Default::default(),
             routing_describe: Default::default(),
             route_fact_publisher: None,
             routes_added_at_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
@@ -455,14 +500,22 @@ impl WebSearchService {
         relay_origin: Option<&RelayOrigin>,
         budget_attribution: Option<&budget::Attribution>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
-        self.search_with_authority(
+        self.search_call(
             engine,
-            caller,
             arguments,
-            scope,
-            relay_origin,
-            None,
-            budget_attribution,
+            SearchCall {
+                principal: caller,
+                scope,
+                relay_origin,
+                federated: None,
+                federated_wait: None,
+                budget_attribution,
+                deadline: std::time::Instant::now()
+                    + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS),
+                cancellation: None,
+                defer_handoff: false,
+            },
+            |_| {},
         )
     }
 
@@ -490,46 +543,61 @@ impl WebSearchService {
         wait: Option<(bool, std::time::Instant)>,
         budget_attribution: Option<&budget::Attribution>,
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
-        let mut authority =
-            federated::SearchAuthorization::new(caller, facade::SearchTool::Web, arguments)
-                .map_err(|denial| WebSearchRefusal::Governance(Box::new(denial)))?;
-        authority.wait = wait;
-        self.search_with_authority(
+        self.search_call(
             engine,
-            "reserved:callosum",
             arguments,
-            scope,
-            relay_origin,
-            Some(authority),
-            budget_attribution,
+            SearchCall {
+                principal: "reserved:callosum",
+                scope,
+                relay_origin,
+                federated: Some(caller),
+                federated_wait: wait,
+                budget_attribution,
+                deadline: std::time::Instant::now()
+                    + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS),
+                cancellation: None,
+                defer_handoff: false,
+            },
+            |_| {},
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn search_with_authority<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+    /// `on_resume` is called only after this stamped caller claims the row;
+    /// the module uses it to record the reviewed query in Chat Views.
+    pub fn search_call<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         &self,
         engine: &GovernanceEngine<C, T>,
-        caller: &str,
         arguments: &Map<String, Value>,
-        scope: Option<&CallScope>,
-        relay_origin: Option<&RelayOrigin>,
-        federated: Option<federated::SearchAuthorization>,
-        budget_attribution: Option<&budget::Attribution>,
+        call: SearchCall<'_>,
+        on_resume: impl FnOnce(&WebSearchQuery),
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
         let now_ms = (self.clock)();
+        let federated = call
+            .federated
+            .map(|caller| {
+                let mut authority =
+                    federated::SearchAuthorization::new(caller, facade::SearchTool::Web, arguments)
+                        .map_err(|denial| WebSearchRefusal::Governance(Box::new(denial)))?;
+                authority.wait = call.consent_deadline();
+                Ok(authority)
+            })
+            .transpose()?;
         let mut audit = CallAudit {
             federated,
-            budget_attribution: budget_attribution.cloned(),
+            budget_attribution: call.budget_attribution.cloned(),
             search: facade::SearchAudit::new(
                 facade::SearchTool::Web,
-                caller,
+                call.principal,
                 None,
-                scope,
-                relay_origin,
+                call.scope,
+                call.relay_origin,
             ),
             chain: None,
+            deadline: call.deadline,
+            cancellation: call.cancellation,
+            defer_handoff: call.defer_handoff,
         };
-        let outcome = self.run(engine, arguments, now_ms, &mut audit);
+        let outcome = self.run(engine, arguments, now_ms, &mut audit, on_resume);
         let recorded = self.write_audit(engine.store(), &audit, &outcome);
         match outcome {
             // A cache hit writes no engine rows, so its search row is the only
@@ -559,17 +627,31 @@ impl WebSearchService {
         arguments: &Map<String, Value>,
         now_ms: i64,
         audit: &mut CallAudit,
+        on_resume: impl FnOnce(&WebSearchQuery),
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
-        let query = WebSearchQuery::parse(arguments)?;
-        audit.search.record_query(&query.query);
-        audit.search.record_filters(query.audited_filters());
-
         let agent = resolve_call_agent(audit.search.scope.as_ref());
         audit.search.agent_id = if audit.federated.is_some() {
             None
         } else {
             agent.attributed.clone()
         };
+
+        if let Some(resume_id) = arguments.get("resume_id") {
+            let resume_id = resume_id
+                .as_str()
+                .filter(|id| cortexkit_role_budget::is_wire_id(id));
+            return match (arguments.len(), resume_id) {
+                (1, Some(resume_id)) => self.resume_search(engine, audit, resume_id, on_resume),
+                _ => Err(WebSearchRefusal::InvalidArguments),
+            };
+        }
+        if !arguments.contains_key("query") {
+            return Err(WebSearchRefusal::InvalidArguments);
+        }
+
+        let query = WebSearchQuery::parse(arguments)?;
+        audit.search.record_query(&query.query);
+        audit.search.record_filters(query.audited_filters());
 
         // Refuse before charging quota or reading old cached source-search results.
         if code_lookup::classify(&query).is_some() {

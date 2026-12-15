@@ -1,0 +1,1 @@
+{"code":"invalid_request","detail":{"field":"params.direct[0]"},"message":"tool name is not in params.tools"}

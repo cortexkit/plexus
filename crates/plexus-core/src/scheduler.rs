@@ -598,6 +598,9 @@ where
             return PassReport::default();
         }
         if housekeeping_due {
+            if let Err(error) = self.store.prune_search_cards(now_ms) {
+                crate::diag!(warn scheduler: "search card retention pass failed: {error}");
+            }
             if let Err(error) = crate::github_watch::housekeeping(&self.engine, now_ms, || {
                 self.stop_requested() || std::time::Instant::now() >= deadline
             }) {

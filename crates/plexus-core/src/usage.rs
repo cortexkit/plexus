@@ -111,7 +111,7 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// Only link a request that placed a hold, never the hold ID.
+    /// Link the budget request that allowed this use, never its hold ID.
     pub(crate) fn with_budget_request(mut self, budget_request_id: Option<&'a str>) -> Self {
         self.budget_request_id = budget_request_id;
         self

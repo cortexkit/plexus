@@ -360,6 +360,9 @@ fn capability_skip_before_dispatch_has_no_allowance_or_cooldown() {
         budget_attribution: None,
         search: facade::SearchAudit::new(facade::SearchTool::Web, "direct", None, None, None),
         chain: None,
+        deadline: Instant::now() + WEB_SEARCH_CHAIN_DEADLINE,
+        cancellation: None,
+        defer_handoff: false,
     };
     order(&engine, &["tinyfish"]);
     assert_eq!(

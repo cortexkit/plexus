@@ -10,7 +10,7 @@ use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::{runtime::Handle, sync::Notify, task::JoinHandle, time};
 
 use crate::github_identity::{read_catalog_for_discovery, SubcPrefrontalRoutePeer};
-use crate::web_search::routing::{catalog_owner, DiscoveryFailure};
+use crate::web_search::routing::{catalog_owner_entry, DiscoveryFailure};
 
 use super::TIMEOUT;
 
@@ -23,6 +23,7 @@ pub(super) enum VerdictFailure {
     OwnerAmbiguous,
     CatalogUnavailable,
     RouteNotReady,
+    CardWaitUnsupported,
     RouteOpen(Option<String>),
     Timeout,
     Refusal { code: String, field: Option<String> },
@@ -37,6 +38,9 @@ impl fmt::Display for VerdictFailure {
             Self::OwnerAmbiguous => f.write_str("multiple owners in the daemon catalog"),
             Self::CatalogUnavailable => f.write_str("daemon catalog unavailable"),
             Self::RouteNotReady => f.write_str("budget route not ready"),
+            Self::CardWaitUnsupported => {
+                f.write_str("budget owner no longer declares card waiting")
+            }
             Self::RouteOpen(code) => {
                 f.write_str("route-open failure")?;
                 if let Some(code) = code {
@@ -60,8 +64,14 @@ impl fmt::Display for VerdictFailure {
 
 #[derive(Clone)]
 struct Owner {
-    module: String,
+    discovery: Discovery,
     handle: RouteHandle,
+}
+
+#[derive(Clone)]
+pub(super) struct Discovery {
+    pub(super) module: String,
+    pub(super) card_wait: bool,
 }
 
 struct CatalogRoute {
@@ -109,15 +119,23 @@ impl WarmRoute {
         }
     }
 
-    pub(super) fn verdict(
+    pub(super) fn call(
         &self,
-        request: &contract::VerdictRequest,
-    ) -> Result<(String, contract::Verdict), VerdictFailure> {
+        body: Vec<u8>,
+        card_owner: Option<&str>,
+    ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
         let owner = self.catalog.cache().ready.clone()?;
+        if let Some(expected) = card_owner {
+            // A different budget owner cannot settle the card this owner filed.
+            if expected != owner.discovery.module {
+                return Err(VerdictFailure::OwnerAbsent);
+            }
+            if !owner.discovery.card_wait {
+                return Err(VerdictFailure::CardWaitUnsupported);
+            }
+        }
         let runtime = self.runtime.as_ref().ok_or(VerdictFailure::Transport)?;
         let handle = owner.handle;
-        let body = serde_json::to_vec(&json!({"method": contract::VERDICT, "params": request}))
-            .expect("a verdict request is a JSON object");
         let catalog = self.catalog.clone();
         let (send, receive) = mpsc::sync_channel(1);
         runtime.spawn(async move {
@@ -136,19 +154,21 @@ impl WarmRoute {
                 )
                 .await;
             let result = match answer {
-                Ok(reply) => {
-                    contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)
-                }
+                Ok(reply) => Ok(reply),
                 Err(error) => {
                     Err(catalog.request_failure(handle, error, started.elapsed() >= TIMEOUT))
                 }
             };
             let _ = send.send(result);
         });
-        let verdict =
-            wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
-        Ok((owner.module, verdict))
+        let reply = wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
+        Ok((owner.discovery, reply))
     }
+}
+
+pub(super) fn request_body(method: &str, params: &impl serde::Serialize) -> Vec<u8> {
+    serde_json::to_vec(&json!({"method": method, "params": params}))
+        .expect("budget params serialize to a JSON object")
 }
 
 impl Drop for WarmRoute {
@@ -248,21 +268,37 @@ impl CatalogRoute {
         }
     }
 
-    async fn read_catalog(&self) -> Option<(u64, Result<String, VerdictFailure>)> {
+    async fn read_catalog(&self) -> Option<(u64, Result<Discovery, VerdictFailure>)> {
         let (generation, modules) =
             read_catalog_for_discovery(&self.consumer, &self.connection_file, REFRESH_BOUND)
                 .await
                 .ok()?;
-        let owner = catalog_owner(&modules, contract::CONTRACT).map_err(|failure| match failure {
-            DiscoveryFailure::None => VerdictFailure::OwnerAbsent,
-            DiscoveryFailure::Ambiguous => VerdictFailure::OwnerAmbiguous,
-        });
+        let owner = catalog_owner_entry(&modules, contract::CONTRACT)
+            .map(|(module, entry)| Discovery {
+                module: module.to_owned(),
+                card_wait: entry
+                    .pointer("/capabilities/provides")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|provides| {
+                        provides.iter().any(|capability| {
+                            capability.as_str() == Some(contract::BUDGET_CARD_WAIT_CAPABILITY)
+                        })
+                    }),
+            })
+            .map_err(|failure| match failure {
+                DiscoveryFailure::None => VerdictFailure::OwnerAbsent,
+                DiscoveryFailure::Ambiguous => VerdictFailure::OwnerAmbiguous,
+            });
         Some((generation, owner))
     }
 
-    async fn warm(&self, identity: &BindIdentity, module: &str) -> Result<Owner, VerdictFailure> {
+    async fn warm(
+        &self,
+        identity: &BindIdentity,
+        discovery: &Discovery,
+    ) -> Result<Owner, VerdictFailure> {
         let target = RouteTarget::ManagementSurface {
-            module_id: module.to_owned(),
+            module_id: discovery.module.clone(),
         };
         self.consumer
             .open_route(
@@ -275,7 +311,7 @@ impl CatalogRoute {
             )
             .await
             .map(|handle| Owner {
-                module: module.to_owned(),
+                discovery: discovery.clone(),
                 handle,
             })
             .map_err(|error| {

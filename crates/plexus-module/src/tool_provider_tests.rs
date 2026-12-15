@@ -331,8 +331,7 @@ async fn tool_display_views_serve_every_search_schema_pin() {
     use cortexkit_role_tool_provider::views::{ViewEntry, ViewsReply, ViewsRequest};
 
     let pins = vec![
-        "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"
-            .to_owned(),
+        crate::tool_display::WEB_SEARCH_PIN.to_owned(),
         "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
             .to_owned(),
     ];
@@ -396,8 +395,7 @@ async fn tool_display_views_serve_every_search_schema_pin() {
 #[tokio::test]
 async fn tool_display_view_sample_matches_the_provider_route() {
     let request = cortexkit_role_tool_provider::views::ViewsRequest::new(vec![
-        "tp1:web_search:9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51:2"
-            .to_owned(),
+        crate::tool_display::WEB_SEARCH_PIN.to_owned(),
         "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
             .to_owned(),
     ]);
@@ -408,17 +406,7 @@ async fn tool_display_view_sample_matches_the_provider_route() {
     )
     .await;
     assert_eq!(frame.header.ty, subc_protocol::FrameType::Response);
-    let mut reply: Value = serde_json::from_slice(&frame.body).unwrap();
-    crate::tool_display::test_support::check_v2_bytes("views.reply.json", &frame.body);
-    for view in reply["views"].as_object_mut().unwrap().values_mut() {
-        view.as_object_mut().unwrap().remove("summary");
-        view["template_revision"] = json!(1);
-    }
-    let frozen: Value = serde_json::from_slice(include_bytes!(
-        "../tests/fixtures/plexus-tool-views-v1/views.reply.json"
-    ))
-    .unwrap();
-    assert_eq!(reply, frozen, "the pinned views otherwise remain unchanged");
+    crate::tool_display::test_support::check_live_bytes("views.reply.json", &frame.body);
 }
 
 #[tokio::test]
@@ -426,8 +414,6 @@ async fn tool_display_catalog_sample_matches_chat_views_request() {
     use subc_protocol::{FrameType, Principal};
 
     let request = json!({"name": ops::TOOL_CATALOG, "arguments": {}});
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/plexus-tool-views-v1");
     let chat_views = Principal::Reserved {
         module_id: "occipital".into(),
     };
@@ -457,6 +443,12 @@ async fn tool_display_catalog_sample_matches_chat_views_request() {
         json!({"generation":answer.generation, "catalog_digest":answer.catalog_digest})
     );
 
+    crate::tool_display::test_support::check_live_bytes(
+        "catalog.request.json",
+        &serde_json::to_vec(&request).unwrap(),
+    );
+    crate::tool_display::test_support::check_live_bytes("catalog.reply.json", &frame.body);
+
     let other = send_request(
         Principal::Reserved {
             module_id: "broca".into(),
@@ -467,23 +459,8 @@ async fn tool_display_catalog_sample_matches_chat_views_request() {
     assert_eq!(other.header.ty, FrameType::Response);
     assert_eq!(
         other.body,
-        include_bytes!("../tests/fixtures/tool-catalog-presets/no-preset.reply.json")
+        include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/presets/no-preset.reply.json")
     );
-
-    for (file, bytes) in [
-        (
-            "catalog.request.json",
-            serde_json::to_vec(&request).unwrap(),
-        ),
-        ("catalog.reply.json", frame.body),
-    ] {
-        assert_eq!(
-            bytes,
-            std::fs::read(directory.join(file)).unwrap(),
-            "{file}"
-        );
-        crate::tool_display::test_support::check_v2_bytes(file, &bytes);
-    }
 }
 
 #[test]
@@ -752,31 +729,37 @@ async fn catalog_preset_wire_vectors_match_reply() {
         (
             "flow.reply.json",
             Some("flow"),
-            include_bytes!("../tests/fixtures/tool-catalog-presets/flow.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/presets/flow.reply.json"),
         ),
         (
             "head.reply.json",
             Some("head"),
-            include_bytes!("../tests/fixtures/tool-catalog-presets/head.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/presets/head.reply.json"),
         ),
         (
             "no-preset.reply.json",
             None,
-            include_bytes!("../tests/fixtures/tool-catalog-presets/no-preset.reply.json"),
+            include_bytes!(
+                "../tests/fixtures/tool-catalog-call-key-v1.1/presets/no-preset.reply.json"
+            ),
         ),
         (
             "reader.reply.json",
             Some("reader"),
-            include_bytes!("../tests/fixtures/tool-catalog-presets/reader.reply.json"),
+            include_bytes!(
+                "../tests/fixtures/tool-catalog-call-key-v1.1/presets/reader.reply.json"
+            ),
         ),
         (
             "worker.reply.json",
             Some("worker"),
-            include_bytes!("../tests/fixtures/tool-catalog-presets/worker.reply.json"),
+            include_bytes!(
+                "../tests/fixtures/tool-catalog-call-key-v1.1/presets/worker.reply.json"
+            ),
         ),
     ];
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tool-catalog-presets");
+        .join("tests/fixtures/tool-catalog-call-key-v1.1/presets");
     let regenerate =
         std::env::var("PLEXUS_REGENERATE_CATALOG_PRESET_FIXTURES").as_deref() == Ok("1");
     let mut sums = String::new();
@@ -815,7 +798,7 @@ async fn catalog_preset_wire_vectors_match_reply() {
     } else {
         assert_eq!(
             sums,
-            include_str!("../tests/fixtures/tool-catalog-presets/SHA256SUMS")
+            include_str!("../tests/fixtures/tool-catalog-call-key-v1.1/presets/SHA256SUMS")
         );
     }
 }
@@ -868,8 +851,8 @@ async fn catalog_selection_wire_vectors_match_reply() {
             Some("params.tools[0]"),
         ),
     ];
-    let directory =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tool-catalog-selection");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tool-catalog-call-key-v1.1/selection");
     let regenerate =
         std::env::var("PLEXUS_REGENERATE_CATALOG_SELECTION_FIXTURES").as_deref() == Ok("1");
     let check_file = |filename: &str, bytes: &[u8]| {
@@ -939,25 +922,25 @@ fn catalog_core_wire_vectors_match_reply() {
         (
             "preflight-reader-search",
             include_bytes!("../tests/fixtures/tool-catalog/preflight-reader-search.request.json"),
-            include_bytes!("../tests/fixtures/tool-catalog/preflight-reader-search.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/core/preflight-reader-search.reply.json"),
             &[CODE_SEARCH_TOOL],
         ),
         (
             "preflight-worker-search",
             include_bytes!("../tests/fixtures/tool-catalog/preflight-worker-search.request.json"),
-            include_bytes!("../tests/fixtures/tool-catalog/preflight-worker-search.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/core/preflight-worker-search.reply.json"),
             &[WEB_SEARCH_TOOL, CODE_SEARCH_TOOL],
         ),
         (
             "plan-reader-search",
             include_bytes!("../tests/fixtures/tool-catalog/plan-reader-search.request.json"),
-            include_bytes!("../tests/fixtures/tool-catalog/plan-reader-search.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/core/plan-reader-search.reply.json"),
             &[CODE_SEARCH_TOOL],
         ),
         (
             "preflight-github",
             include_bytes!("../tests/fixtures/tool-catalog/preflight-github.request.json"),
-            include_bytes!("../tests/fixtures/tool-catalog/preflight-github.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/core/preflight-github.reply.json"),
             &[CODE_SEARCH_TOOL],
         ),
         (
@@ -966,14 +949,14 @@ fn catalog_core_wire_vectors_match_reply() {
                 "../tests/fixtures/tool-catalog/preflight-unknown-capability.request.json"
             ),
             include_bytes!(
-                "../tests/fixtures/tool-catalog/preflight-unknown-capability.reply.json"
+                "../tests/fixtures/tool-catalog-call-key-v1.1/core/preflight-unknown-capability.reply.json"
             ),
             &[CODE_SEARCH_TOOL],
         ),
         (
             "preflight-github-read",
             include_bytes!("../tests/fixtures/tool-catalog/preflight-github-read.request.json"),
-            include_bytes!("../tests/fixtures/tool-catalog/preflight-github-read.reply.json"),
+            include_bytes!("../tests/fixtures/tool-catalog-call-key-v1.1/core/preflight-github-read.reply.json"),
             &[CODE_SEARCH_TOOL],
         ),
     ];
@@ -988,7 +971,7 @@ fn catalog_core_wire_vectors_match_reply() {
         if std::env::var("PLEXUS_REGENERATE_CATALOG_FIXTURES").as_deref() == Ok("1") {
             if actual_bytes.as_slice() != *reply_bytes {
                 let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/tool-catalog")
+                    .join("tests/fixtures/tool-catalog-call-key-v1.1/core")
                     .join(format!("{name}.reply.json"));
                 std::fs::write(&path, &actual_bytes).unwrap();
                 println!("updated {}", path.display());

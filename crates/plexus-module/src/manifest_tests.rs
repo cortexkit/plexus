@@ -511,11 +511,14 @@ fn manifest_advertises_read_facades_watches_and_search() {
     );
     assert_eq!(tools[7].execution_mode, ExecutionMode::Mutating);
     assert_eq!(tools[10].execution_mode, ExecutionMode::Pure);
-    assert_eq!(
-        tools[10].schema["required"],
-        json!(["query"]),
-        "web_search takes flat arguments with only the query required"
+    let search_schema = &tools[10].schema;
+    assert!(
+        search_schema.get("required").is_none(),
+        "web_search validates the query/resume choice at runtime"
     );
+    for argument in ["query", "resume_id"] {
+        assert_eq!(search_schema["properties"][argument]["type"], "string");
+    }
     let events_schema = &tools[9].schema;
     assert!(
         events_schema["properties"]["op"]["enum"]
@@ -780,7 +783,7 @@ fn web_search_description_matches_core_fixture() {
 #[test]
 fn web_search_schema_matches_core_fixture_without_agent_assertion() {
     let expected: serde_json::Value = serde_json::from_str(include_str!(
-        "../tests/fixtures/core-web-search/schema.json"
+        "../tests/fixtures/web-search-card-wait-v1/schema.json"
     ))
     .unwrap();
     let schema = advertised_web_search().schema;
@@ -835,7 +838,7 @@ fn web_search_definition_jcs_digest_matches_core_contract() {
     let digest = format!("{:x}", Sha256::digest(&bytes));
     println!("web_search definition RFC 8785 SHA-256: {digest}");
     assert_eq!(
-        digest, "d67303ec0087bf41c3abd834f02c9b22ea3d9143e936de4b6e156c7a57e25a58",
+        digest, "f4d980947e34e5d362b66a7658c24b65464736cd19a3c6018a094d4542471aa8",
         "web_search model-facing definition digest must remain byte-identical"
     );
 }

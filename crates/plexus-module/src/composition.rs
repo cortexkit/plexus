@@ -197,6 +197,9 @@ impl ModuleRuntime {
         catalog_plugin_wakes.access_sink =
             OnceLock::from(crate::plugin_access::bus_sink(route_facts.clone()));
         let (web_search, usage_peer) = production_web_search(connection_file);
+        if let Err(error) = web_search.recover_spending_cards(&store) {
+            plexus_core::diag!(warn wire: "could not recover unsettled search cards: {error}");
+        }
         Self {
             federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: Some(connection_file.to_owned()),

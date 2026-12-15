@@ -1,0 +1,47 @@
+{
+  "content": [
+    {
+      "text": "2 web results:\n\n1. A Comprehensive Overview of Large Language Models\n   https://arxiv.org/pdf/2307.06435.pdf\n   Published 2023-11-16\n   Such requirements have limited their adoption...\n\n2. Search\n   https://exa.ai/docs/reference/search\n   Perform a search with an Exa prompt-engineered query and retrieve a list of relevant results. Optionally get contents.",
+      "type": "text"
+    }
+  ],
+  "isError": false,
+  "result": {
+    "backend": "exa",
+    "cached": false,
+    "results": [
+      {
+        "excerpt": "Such requirements have limited their adoption...",
+        "fetched_at": "2026-12-01T00:00:00.000Z",
+        "published_at": "2023-11-16T01:36:32.547Z",
+        "title": "A Comprehensive Overview of Large Language Models",
+        "url": "https://arxiv.org/pdf/2307.06435.pdf"
+      },
+      {
+        "excerpt": "Perform a search with an Exa prompt-engineered query and retrieve a list of relevant results. Optionally get contents.",
+        "fetched_at": "2026-12-01T00:00:00.000Z",
+        "title": "Search",
+        "url": "https://exa.ai/docs/reference/search"
+      }
+    ]
+  },
+  "structuredContent": {
+    "backend": "exa",
+    "cached": false,
+    "results": [
+      {
+        "excerpt": "Such requirements have limited their adoption...",
+        "fetched_at": "2026-12-01T00:00:00.000Z",
+        "published_at": "2023-11-16T01:36:32.547Z",
+        "title": "A Comprehensive Overview of Large Language Models",
+        "url": "https://arxiv.org/pdf/2307.06435.pdf"
+      },
+      {
+        "excerpt": "Perform a search with an Exa prompt-engineered query and retrieve a list of relevant results. Optionally get contents.",
+        "fetched_at": "2026-12-01T00:00:00.000Z",
+        "title": "Search",
+        "url": "https://exa.ai/docs/reference/search"
+      }
+    ]
+  }
+}

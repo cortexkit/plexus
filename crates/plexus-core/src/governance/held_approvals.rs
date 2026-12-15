@@ -17,6 +17,10 @@ where
         id: &str,
         deadline: std::time::Instant,
     ) -> Result<Value, crate::consent_card::ElicitationCallError> {
+        self.park_for_consent(|| cards.wait_until(scope, id, deadline))
+    }
+
+    pub(crate) fn park_for_consent<R>(&self, wait: impl FnOnce() -> R) -> R {
         struct Restore<'a>(Option<&'a dyn ConsentWaitHook>);
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
@@ -30,7 +34,7 @@ where
             hook.before_wait();
         }
         let _restore = Restore(hook);
-        cards.wait_until(scope, id, deadline)
+        wait()
     }
 
     /// Re-authorize an approved request in full and dispatch it through the

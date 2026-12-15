@@ -2,6 +2,16 @@
 
 use super::*;
 
+fn is_web_search_frame(frame: &Frame) -> bool {
+    #[derive(serde::Deserialize)]
+    struct ToolName<'a> {
+        #[serde(borrow)]
+        name: std::borrow::Cow<'a, str>,
+    }
+    serde_json::from_slice::<ToolName<'_>>(&frame.body)
+        .is_ok_and(|tool| tool.name == manifest::WEB_SEARCH_TOOL)
+}
+
 pub(super) async fn handle_frame(
     frame: Frame,
     writer: &mpsc::Sender<Frame>,
@@ -33,6 +43,11 @@ pub(super) async fn handle_frame(
         }
         FrameType::Cancel => {
             route_bindings.connections_watches.cancel(&frame);
+            route_bindings.search_waits.cancel((
+                frame.header.channel,
+                frame.header.epoch,
+                frame.header.corr,
+            ));
             Ok(true)
         }
         FrameType::Request if frame.header.channel == 0 => {
@@ -40,7 +55,7 @@ pub(super) async fn handle_frame(
             Ok(true)
         }
         FrameType::Request => {
-            let budget = request_execution::RequestBudget::new();
+            let started = std::time::Instant::now();
             let binding = route_bindings.binding(frame.header.channel, frame.header.epoch);
             let federated_route = matches!(&binding, Ok(Some(binding))
                 if federated::is_callosum(Some(&binding.principal)));
@@ -197,7 +212,16 @@ pub(super) async fn handle_frame(
                 return Ok(true);
             }
             let route_bindings = Arc::clone(route_bindings);
+            let budget = request_execution::RequestBudget::for_tool(
+                started,
+                app_request.is_none() && is_web_search_frame(&frame),
+            );
+            let search_registration = budget.search_cancel.as_ref().map(|token| {
+                let key = (frame.header.channel, frame.header.epoch, frame.header.corr);
+                route_bindings.search_waits.register(key, token.clone())
+            });
             tokio::spawn(async move {
+                let _search_registration = search_registration;
                 let _permit = permit;
                 let _principal_permit = principal_permit;
                 let coordinates = (
@@ -331,14 +355,11 @@ pub(super) async fn handle_tool_request(
     state: &Arc<ModuleState>,
     route_bindings: &Arc<RouteBindings>,
 ) -> Result<(), ModuleError> {
-    handle_tool_request_with_budget(
-        frame,
-        writer,
-        state,
-        route_bindings,
-        request_execution::RequestBudget::new(),
-    )
-    .await
+    let budget = request_execution::RequestBudget::for_tool(
+        std::time::Instant::now(),
+        is_web_search_frame(&frame),
+    );
+    handle_tool_request_with_budget(frame, writer, state, route_bindings, budget).await
 }
 
 pub(super) async fn handle_tool_request_with_budget(
@@ -657,6 +678,10 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     let facade_reply = blocking_section(|| {
         facade_tool_reply_with_budget(&frame, object, state, route_bindings, budget)
     })?;
+    let resumed_display = facade_reply
+        .resumed_query
+        .as_deref()
+        .map(|query| crate::tool_display::with_reviewed_query(object, query));
     let reply = facade_reply.body;
     let produced_search = search_started.as_ref().map(|_| reply.clone());
     if federated::is_admission_refusal(&reply) {
@@ -773,13 +798,43 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     if let (Some(started), Some(produced)) = (search_started, produced_search) {
         crate::tool_display::spawn_record(
             &frame,
-            object,
+            resumed_display.as_ref().unwrap_or(object),
             state,
             route_bindings,
             &produced,
             &reply,
             started.elapsed(),
         );
+    }
+    let pending = reply
+        .get("error")
+        .or_else(|| reply.get("structuredContent"));
+    if let Some(pending) = pending.filter(|error| {
+        tool == Some(manifest::WEB_SEARCH_TOOL) && error["code"] == "spend_approval_pending"
+    }) {
+        let resume_id = pending
+            .pointer("/detail/resume_id")
+            .and_then(Value::as_str)
+            .expect("a pending search reply carries a resume id");
+        let answer = tool_response_frame(frame.header.ver, channel, epoch, correlation, &reply)?;
+        // Until egress has room, a restart must recover the card as unhanded.
+        let permit = writer
+            .reserve()
+            .await
+            .map_err(|_| ModuleError::Message("egress channel closed".into()))?;
+        let handed_out = blocking_section(|| {
+            state
+                .runtime
+                .web_search
+                .hand_out_spending_card(state.store(), resume_id)
+        });
+        if !matches!(handed_out, Ok(true)) {
+            return Err(ModuleError::Message(
+                "could not hand out the reviewed search".into(),
+            ));
+        }
+        permit.send(answer);
+        return Ok(());
     }
     send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply).await
 }

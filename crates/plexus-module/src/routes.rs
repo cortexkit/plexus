@@ -43,6 +43,7 @@ pub struct RouteBindings {
     pub(super) in_flight: Arc<tokio::sync::Semaphore>,
     pub(super) blocking: Arc<tokio::sync::Semaphore>,
     pub(super) connections_watches: Arc<connections_app::Watches>,
+    pub(super) search_waits: Arc<request_execution::SearchWaits>,
     last_capacity_warning: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     principals: Arc<std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Semaphore>>>>,
 }
@@ -55,6 +56,7 @@ impl Default for RouteBindings {
             in_flight: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
             blocking: Arc::new(tokio::sync::Semaphore::new(MAX_BLOCKING_REQUESTS)),
             connections_watches: Arc::default(),
+            search_waits: Arc::default(),
             last_capacity_warning: Arc::default(),
             principals: Arc::default(),
         }

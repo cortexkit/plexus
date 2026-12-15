@@ -1549,6 +1549,24 @@ FROM missing_owner_policies;
 "#,
         ),
     },
+    Migration {
+        version: 80,
+        statements: r#"
+CREATE TABLE web_search_card_wait (
+    resume_id TEXT NOT NULL PRIMARY KEY,
+    caller TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    budget_owner TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    first_pending_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
+    next_check_at_ms INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('in_flight', 'ready', 'withdraw'))
+);
+CREATE INDEX web_search_card_wait_expiry ON web_search_card_wait(expires_at_ms);
+CREATE INDEX web_search_card_wait_state ON web_search_card_wait(state, next_check_at_ms);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

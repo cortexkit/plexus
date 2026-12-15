@@ -192,6 +192,13 @@ fn catalog_tools(definitions: &[Tool]) -> Vec<CatalogTool> {
                     cortexkit_role_tool_provider::result::ResultFormat::ToolResultV1,
                 );
             }
+            if definition.name == WEB_SEARCH_TOOL {
+                use cortexkit_role_tool_provider::catalog::{check_reply, Reply};
+                tool =
+                    tool.with_reply(Reply::new(plexus_core::web_search::WEB_SEARCH_REPLY_MAX_MS));
+                check_reply(&tool).expect("web_search declares a valid reply deadline");
+                check_flat_schema(&tool.input_schema).expect("web_search declares a flat schema");
+            }
             tool.description = definition.description.clone();
             tool
         })

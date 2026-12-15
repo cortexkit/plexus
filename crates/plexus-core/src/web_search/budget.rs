@@ -16,23 +16,49 @@ const TIMEOUT: Duration = Duration::from_millis(300);
 mod route;
 #[cfg(test)]
 mod tests;
-use route::{VerdictFailure, WarmRoute};
+use route::{Discovery, VerdictFailure, WarmRoute};
 
 pub use crate::usage::Attribution;
 
 pub struct CatalogBudgetPeer {
-    warm: WarmRoute,
-    route: Arc<SubcPrefrontalRoutePeer>,
+    endpoint: Endpoint,
     outage: AtomicBool,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
 }
 
+enum Endpoint {
+    Catalog {
+        warm: WarmRoute,
+        route: Arc<SubcPrefrontalRoutePeer>,
+    },
+    #[cfg(any(test, feature = "test-support"))]
+    StandIn {
+        card_wait: bool,
+        respond: BudgetStandIn,
+    },
+}
+
+/// A test-only Tracker that speaks raw budget/v1 frames.
+#[cfg(any(test, feature = "test-support"))]
+pub type BudgetStandIn = Arc<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
+
 impl CatalogBudgetPeer {
     pub fn new(route: Arc<SubcPrefrontalRoutePeer>) -> Self {
         Self {
-            warm: WarmRoute::start(&route),
-            route,
+            endpoint: Endpoint::Catalog {
+                warm: WarmRoute::start(&route),
+                route,
+            },
             outage: AtomicBool::new(false),
+            unknown_limits: Mutex::default(),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stand_in_for_test(card_wait: bool, respond: BudgetStandIn) -> Self {
+        Self {
+            endpoint: Endpoint::StandIn { card_wait, respond },
+            outage: AtomicBool::default(),
             unknown_limits: Mutex::default(),
         }
     }
@@ -42,7 +68,7 @@ impl CatalogBudgetPeer {
         attempt_id: &str,
         est_cost_nanos: u64,
         attribution: Option<&Attribution>,
-    ) -> Result<Option<Hold<'_>>, WebSearchRefusal> {
+    ) -> Result<Check<'_>, WebSearchRefusal> {
         let mut request = contract::VerdictRequest::new(
             format!("plexus:ws:{attempt_id}"),
             contract::Kind::Search,
@@ -52,35 +78,109 @@ impl CatalogBudgetPeer {
             request.agent_id.clone_from(&attribution.agent_id);
             request.project_id.clone_from(&attribution.project_id);
         }
-        let (owner, decision) = match self.call_verdict(&request) {
+        let (owner, decision) = match self.call_verdict(&request, None) {
             Ok(verdict) => verdict,
             Err(why) => {
                 if !self.outage.swap(true, Ordering::Relaxed) {
                     diag!(warn web_search: "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict ({why})");
                 }
-                return Ok(None);
+                return Ok(Check::Allow(None));
             }
         };
         if self.outage.swap(false, Ordering::Relaxed) {
             diag!(info web_search: "Spending Tracker recovered; paid web searches are receiving spend verdicts again");
         }
         match decision {
-            Decision::Allow(hold_id) => Ok(hold_id.map(|hold_id| Hold {
-                peer: self,
-                owner,
-                request_id: request.request_id,
-                hold_id,
-            })),
+            Decision::Allow(hold_id) => {
+                Ok(Check::Allow(self.hold(owner.module, &request, hold_id)))
+            }
             Decision::Refuse(detail) => Err(WebSearchRefusal::SpendLimitReached { detail }),
+            Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(PricedCard {
+                owner: owner.module,
+                request,
+                limit,
+                card_id,
+            }))),
         }
+    }
+
+    pub(super) fn recheck(&self, card: &PricedCard) -> Result<Check<'_>, RecheckFailure> {
+        let (owner, decision) = self.call_verdict(&card.request, Some(&card.owner))?;
+        match decision {
+            Decision::Allow(hold_id) => Ok(Check::Allow(self.hold(
+                owner.module,
+                &card.request,
+                hold_id,
+            ))),
+            Decision::Refuse(detail) => Err(RecheckFailure::Refused(detail)),
+            // A newly filed card cannot substitute for the one the caller reviewed.
+            Decision::Pending { card_id, .. } if card_id != card.card_id => {
+                Err(RecheckFailure::Refused(None))
+            }
+            Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(PricedCard {
+                limit,
+                card_id,
+                ..card.clone()
+            }))),
+        }
+    }
+
+    pub(super) fn withdraw(&self, owner: &str, request_id: &str) -> bool {
+        let body = route::request_body(
+            contract::WITHDRAW,
+            &contract::WithdrawRequest::new(request_id),
+        );
+        self.call(body, Some(owner))
+            .is_ok_and(|(_, reply)| contract::decode_withdraw_reply(&reply).is_ok())
+    }
+
+    fn call(
+        &self,
+        body: Vec<u8>,
+        card_owner: Option<&str>,
+    ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.call(body, card_owner),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { card_wait, respond } => {
+                if card_owner.is_some() && !*card_wait {
+                    return Err(VerdictFailure::CardWaitUnsupported);
+                }
+                let reply = respond(&body).ok_or(VerdictFailure::Transport)?;
+                Ok((
+                    Discovery {
+                        module: "tracker".into(),
+                        card_wait: *card_wait,
+                    },
+                    reply,
+                ))
+            }
+        }
+    }
+
+    fn hold(
+        &self,
+        owner: String,
+        request: &contract::VerdictRequest,
+        hold_id: Option<String>,
+    ) -> Option<Hold<'_>> {
+        hold_id.map(|hold_id| Hold {
+            peer: self,
+            owner,
+            request_id: request.request_id.clone(),
+            hold_id,
+        })
     }
 
     fn call_verdict(
         &self,
         request: &contract::VerdictRequest,
-    ) -> Result<(String, Decision), VerdictFailure> {
-        let (owner, verdict) = self.warm.verdict(request)?;
-        let decision = decision_from_verdict(verdict, |field, value| {
+        card_owner: Option<&str>,
+    ) -> Result<(Discovery, Decision), VerdictFailure> {
+        let (owner, reply) =
+            self.call(route::request_body(contract::VERDICT, request), card_owner)?;
+        let verdict = contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)?;
+        let decision = decision_from_verdict(verdict, owner.card_wait, card_owner.is_some(), |field, value| {
             let first = self
                 .unknown_limits
                 .lock()
@@ -95,14 +195,49 @@ impl CatalogBudgetPeer {
     }
 }
 
+pub(super) enum Check<'a> {
+    Allow(Option<Hold<'a>>),
+    Pending(Box<PricedCard>),
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub(super) struct PricedCard {
+    pub(super) owner: String,
+    pub(super) request: contract::VerdictRequest,
+    pub(super) limit: contract::SpendLimit,
+    pub(super) card_id: String,
+}
+
+pub(super) enum RecheckFailure {
+    Unavailable,
+    Unsupported,
+    Refused(Option<Box<contract::SpendLimitReached>>),
+}
+
+impl From<VerdictFailure> for RecheckFailure {
+    fn from(error: VerdictFailure) -> Self {
+        if matches!(error, VerdictFailure::CardWaitUnsupported) {
+            Self::Unsupported
+        } else {
+            Self::Unavailable
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Decision {
     Allow(Option<String>),
     Refuse(Option<Box<contract::SpendLimitReached>>),
+    Pending {
+        limit: contract::SpendLimit,
+        card_id: String,
+    },
 }
 
 fn decision_from_verdict(
     verdict: contract::Verdict,
+    card_wait: bool,
+    continuing: bool,
     mut unknown: impl FnMut(&'static str, &str),
 ) -> Option<Decision> {
     let (limit, card_id) = match verdict {
@@ -113,6 +248,9 @@ fn decision_from_verdict(
         } => {
             // The reason describes a final refusal, not a pending verdict.
             limit.reason = None;
+            if card_wait {
+                return Some(Decision::Pending { limit, card_id });
+            }
             (limit, Some(card_id))
         }
         _ => return None,
@@ -129,7 +267,7 @@ fn decision_from_verdict(
         unknown("period", period);
         unknown_limit = true;
     }
-    if unknown_limit {
+    if unknown_limit && !continuing {
         return Some(Decision::Refuse(None));
     }
 
@@ -153,15 +291,23 @@ impl Hold<'_> {
     pub(super) fn finish(self, transmission: TransmissionState) {
         // An unknown outcome might have spent the hold, just like a sent call.
         if transmission == TransmissionState::NotSent {
-            let params = serde_json::to_value(contract::ReleaseRequest::new(self.hold_id))
-                .expect("a hold id is a JSON string");
-            if let Ok(reply) = self.peer.route.call_module_raw(
-                &self.owner,
-                contract::RELEASE,
-                params,
-                None,
-                TIMEOUT,
-            ) {
+            let request = contract::ReleaseRequest::new(self.hold_id);
+            let reply = match &self.peer.endpoint {
+                Endpoint::Catalog { route, .. } => route
+                    .call_module_raw(
+                        &self.owner,
+                        contract::RELEASE,
+                        serde_json::to_value(&request).expect("a hold id is a JSON string"),
+                        None,
+                        TIMEOUT,
+                    )
+                    .ok(),
+                #[cfg(any(test, feature = "test-support"))]
+                Endpoint::StandIn { respond, .. } => {
+                    respond(&route::request_body(contract::RELEASE, &request))
+                }
+            };
+            if let Some(reply) = reply {
                 let _ = contract::decode_release_reply(&reply);
             }
         }
