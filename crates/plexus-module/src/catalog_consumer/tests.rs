@@ -554,6 +554,14 @@ async fn plugin_check_reply_fixtures_match_bytes() {
     )
     .to_string();
     let linear = linear("cortexkit__linear");
+    let mut api_key = with_plugin_fields(
+        &include_str!("../../../../catalog/exa.jsonc")
+            .replace("\"key\": \"exa\"", "\"key\": \"cortexkit__api_key\""),
+    );
+    // Exa has no writes, so it needs no write-enabling key. The shared helper
+    // adds Linear's placeholder; clear it to match the real connector file.
+    api_key["resource_filters"]["write_enabling"] = json!([]);
+    let api_key = api_key.to_string();
     let mcp = mcp_connector("cortexkit__mcp", "https://Mcp.example.com/team-a").to_string();
     let vectors = json_text(include_str!(
         "../../tests/fixtures/catalog-install-target-v1/connect-ref-resource.json"
@@ -586,6 +594,13 @@ async fn plugin_check_reply_fixtures_match_bytes() {
             json!({"method":"oauth","oauth_profile":"mcp"}),
             None,
             Some(json!([mcp_need])),
+        ),
+        (
+            "api-key",
+            &api_key,
+            json!({"method":"api_key","key_provider":"exa"}),
+            Some((2, 0)),
+            Some(json!([{"provider":"exa"}])),
         ),
     ] {
         let package = format!("@cortexkit/plugin-{name}");
