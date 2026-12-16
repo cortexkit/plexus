@@ -1576,8 +1576,10 @@ mod tests {
         assert!(store
             .set_catalog_plugin_credential(&install, Some("apikey:linear:work"))
             .unwrap());
+        // The era probe is the first request and carries the credential, so its
+        // 401 ends discovery before any legacy initialize is sent.
         let (base, vendor) = crate::test_http::FixedRequestServer::start(
-            2,
+            1,
             "plugin discovery",
             |_, _| {
                 "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
