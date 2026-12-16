@@ -712,6 +712,149 @@ async fn search_budget_verdict_controls_provider_key_reads() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn search_budget_skips_only_a_known_absent_tracker() {
+    let catalog = Scratch::directory("search-tracker-presence-catalog");
+    let (daemon, connection) = start_live_daemon_with_fixtures(
+        catalog.path().to_path_buf(),
+        NonceHandoff::Legacy,
+        &["striatum", "astrocyte"],
+    )
+    .await;
+    let _router = routing_peer(&connection, &daemon, Principal::Direct).await;
+    let tracker = budget_peer(&connection, &daemon, Principal::Direct).await;
+    let mut operator = connect_client(&connection).await;
+    wait_for_peer(&mut operator, "striatum").await;
+    wait_for_peer(&mut operator, "astrocyte").await;
+
+    let route = Arc::new(
+        SubcPrefrontalRoutePeer::connect_unbound(
+            &daemon.connection_file_path,
+            BindIdentity::new("plexus", "search-tracker-presence"),
+        )
+        .unwrap(),
+    );
+    let wire = wire::BudgetWire::start(&daemon.directory, &connection).await;
+    let service = || {
+        let budget_route = SubcPrefrontalRoutePeer::connect_unbound(
+            &wire.path,
+            BindIdentity::new("plexus", "search-tracker-presence-budget"),
+        )
+        .unwrap();
+        WebSearchService::exa()
+            .with_router(Arc::new(CatalogRoutingPeer::new(route.clone())))
+            .with_budget_peer(CatalogBudgetPeer::new(Arc::new(budget_route)))
+    };
+    let db = Scratch::database("search-tracker-presence-store");
+    let vendor = Arc::new(MockTransport::default());
+    vendor.set_response(MockResponse::Success(json!({
+        "results":[{"url":"https://example.com","title":"Local fixture result"}]
+    })));
+    let engine = GovernanceEngine::new(
+        Arc::new(search_store(db.path())),
+        Arc::new(CountingCredentials::default()),
+        vendor.clone(),
+    );
+
+    let search = |service: &WebSearchService, query| {
+        let args = json!({"query":query});
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let output = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || CapturedLog(output.clone()))
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(
+                !service
+                    .search(&engine, "direct", args.as_object().unwrap())
+                    .unwrap()
+                    .cached
+            );
+        });
+        let log = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        log
+    };
+    let pending = || {
+        let sql = rusqlite::Connection::open_with_flags(
+            db.path(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut query = sql
+            .prepare("SELECT producer_ref FROM usage_outbox")
+            .unwrap();
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    const OUTAGE: &str = "Spending Tracker unavailable; paid web searches";
+
+    wire.catalog_reply(wire::CatalogReply::Empty);
+    let searching = service();
+    assert_eq!(wire.counts(), (1, 1, 0));
+    let log = search(&searching, "no Tracker installed");
+    assert!(!log.contains("WARN"), "{log}");
+    assert!(
+        pending().is_empty(),
+        "usage from this search must never be reported"
+    );
+    assert!(tracker.calls("budget.verdict").is_empty());
+    assert_eq!(wire.counts(), (1, 1, 0), "use the cached catalog snapshot");
+    let request = vendor.requests().pop().unwrap();
+    assert!(engine
+        .store()
+        .list_audit("direct")
+        .unwrap()
+        .iter()
+        .any(|row| {
+            row.request_id.as_deref() == Some(request.request_id.as_str())
+                && row.gate.as_deref() == Some("dispatch")
+                && row.reason_code == "dispatched"
+                && row.decision == "allow"
+                && row.outcome.as_deref() == Some("completed")
+        }));
+
+    // Let the same service see a fresh snapshot after reconnecting its watch.
+    tracker.set_answer(Some(sample("verdict-refuse")));
+    wire.catalog_reply(wire::CatalogReply::Forward);
+    wire.disconnect();
+    wait_for_verdict(&searching, &engine, "after Tracker installation").await;
+    tracker.set_answer(Some(sample("verdict-allow-with-hold")));
+    let before = pending().len();
+    let verdicts = tracker.calls("budget.verdict").len();
+    search(&searching, "Tracker now installed");
+    assert_eq!(tracker.calls("budget.verdict").len(), verdicts + 1);
+    assert_eq!(pending().len(), before + 1);
+    assert!(!pending().contains(&request.request_id));
+
+    tracker.set_answer(None);
+    let before = pending().len();
+    let log = search(&searching, "installed Tracker times out");
+    assert!(
+        log.lines()
+            .any(|line| line.contains("WARN") && line.contains(OUTAGE)),
+        "{log}"
+    );
+    assert!(log.contains("budget.verdict timeout"), "{log}");
+    let log = search(&searching, "same Tracker outage");
+    assert!(!log.contains(OUTAGE), "{log}");
+    assert_eq!(pending().len(), before + 2);
+
+    drop(searching);
+    wire.catalog_reply(wire::CatalogReply::Unavailable);
+    wire.disconnect();
+    let unknown = service();
+    let before = pending().len();
+    let log = search(&unknown, "catalog state is unknown");
+    assert!(
+        log.lines()
+            .any(|line| line.contains("WARN") && line.contains(OUTAGE)),
+        "{log}"
+    );
+    assert!(log.contains("daemon catalog unavailable"), "{log}");
+    assert_eq!(pending().len(), before + 1);
+}
+
 async fn wait_for_verdict(
     service: &WebSearchService,
     engine: &GovernanceEngine<CountingCredentials, MockTransport>,
@@ -816,24 +959,10 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         let body = federated_body(search(&mut head, query).await);
         assert!(body.get("result").is_some(), "{body}");
     }
+    assert_eq!(warning_count(OUTAGE), 0, "no Tracker was installed");
+    assert_eq!(warning_count("holding pending usage reports for retry"), 0);
     let budget = budget_peer(&connection, &daemon, plexus.clone()).await;
     wait_for_peer(&mut operator, "astrocyte").await;
-    budget.wait_usage(2).await;
-    for (index, call) in budget.calls("spend.event.ingest").iter().enumerate() {
-        let reference = call["params"]["producer_ref"].as_str().unwrap();
-        budget.assert_usage_frame(
-            reference,
-            expected_usage(
-                reference,
-                "exa",
-                "search",
-                json!({"agent_id":"example-head"}),
-                None,
-                Some("observed"),
-            ),
-            &format!("search-no-owner-{}.request.json", index + 1),
-        );
-    }
 
     let spoof = federated_body(send_tool_request(&mut worker.0, worker.1, 4, manifest::WEB_SEARCH_TOOL,
         json!({"query":"identity from arguments", "agent_id":"not-stamped", "project_id":"not-stamped"})).await);
@@ -906,7 +1035,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
             "paid and allowed",
             "observed",
             10_000_000,
-            4,
+            2,
             "search-held.request.json",
         ),
         (
@@ -914,7 +1043,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
             "paid per result",
             "billed",
             15_000_000,
-            5,
+            3,
             "search-held-per-result.request.json",
         ),
     ] {
@@ -923,6 +1052,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         assert_eq!(body["result"]["cached"], false, "{body}");
         assert_eq!(body["result"]["results"].as_array().unwrap().len(), 1);
         budget.wait_usage(reports).await;
+        assert_eq!(budget.calls("spend.event.ingest").len(), reports);
         let verdict = budget.calls("budget.verdict").pop().unwrap();
         assert_eq!(verdict["params"]["est_cost_nanos"], estimate);
         let request_id = verdict["params"]["request_id"].as_str().unwrap();
@@ -955,13 +1085,8 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(budget.calls("budget.verdict").len(), count);
     router.set_answer(Some(serde_json::from_str(PRICE).unwrap()));
 
-    assert_eq!(
-        warning_count(OUTAGE),
-        1,
-        "absent and repeated calls are one outage"
-    );
-    assert_eq!(warning_count("owner absent from the daemon catalog"), 1);
-    assert_eq!(warning_count(RECOVERY), 1);
+    assert_eq!(warning_count(OUTAGE), 0);
+    assert_eq!(warning_count(RECOVERY), 0);
     budget.set_answer(None);
     for (index, query) in ["slow owner first", "slow owner second"]
         .into_iter()
@@ -982,8 +1107,8 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert!((count + 1..=count + 2).contains(&budget.calls("budget.verdict").len()));
     assert_eq!(
         warning_count(OUTAGE),
-        2,
-        "the next outage warns once after recovery"
+        1,
+        "an installed Tracker that never replies warns once"
     );
     assert_eq!(warning_count("budget.verdict timeout"), 1);
     assert_eq!(warning_count("unrecognized limit scope \"workspace\""), 1);
@@ -993,7 +1118,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let invoked = federated_body(send_tool_request(&mut worker.0, worker.1, 200,
         manifest::INVOKE_TOOL, json!({"op":"call","connection":exa,"action":"search","args":{"query":"invoke usage fixture"}})).await);
     assert!(invoked.get("result").is_some(), "{invoked}");
-    budget.wait_usage(8).await;
+    budget.wait_usage(6).await;
     let invokes = budget.calls("spend.event.ingest");
     let invoke = invokes
         .iter()
@@ -1017,7 +1142,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let body =
         federated_body(search(&mut head, "the owner can enforce limits after a timeout").await);
     assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
-    assert_eq!(warning_count(RECOVERY), 2);
+    assert_eq!(warning_count(RECOVERY), 1);
     for (reason, error, answer, expected_outages) in [
         (
             "budget.verdict refusal code=\"malformed\" field=\"est_cost_nanos\"",
@@ -1025,13 +1150,13 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
                 json!({"code":"malformed","message":"fixture refused verdict","detail":{"field":"est_cost_nanos"}}),
             ),
             None,
-            3,
+            2,
         ),
         (
             "budget.verdict reply decode failure",
             None,
             Some(json!({"wrong":"verdict response"})),
-            4,
+            3,
         ),
     ] {
         budget.set_refusal(error);
@@ -1051,20 +1176,19 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         assert_eq!(warning_count(RECOVERY), expected_outages);
     }
 
-    // Let the four unchecked searches report before replacing the stand-in,
-    // so the replacement only receives usage from the search made while absent.
-    budget.wait_usage(12).await;
+    // Let the four unchecked searches report before replacing the stand-in.
+    budget.wait_usage(10).await;
     let mut verdicts = budget.calls("budget.verdict");
     drop(budget);
     wait_for_peer_state(&mut operator, "astrocyte", false).await;
     let body = federated_body(search(&mut head, "running owner went away").await);
     assert!(body.get("result").is_some(), "{body}");
-    assert_eq!(warning_count(OUTAGE), 5);
+    assert_eq!(warning_count(OUTAGE), 3);
     let budget = budget_peer(&connection, &daemon, plexus).await;
-    budget.wait_usage(1).await;
+    wait_for_peer(&mut operator, "astrocyte").await;
     let body = federated_body(search(&mut head, "the owner returned").await);
     assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
-    assert_eq!(warning_count(RECOVERY), 5);
+    assert_eq!(warning_count(RECOVERY), 3);
 
     fs::write(read_log.with_extension("unavailable"), "").unwrap();
     budget.set_answer(Some(sample("verdict-allow-with-hold")));
@@ -1073,7 +1197,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let release = budget.calls("budget.release");
     assert_eq!(release.len(), 1);
     assert_eq!(release[0]["params"], sample("release-request"));
-    assert_eq!(budget.calls("spend.event.ingest").len(), 1);
+    assert!(budget.calls("spend.event.ingest").is_empty());
     budget.capture_last("budget.verdict", "budget.verdict.request.json");
     budget.capture_last("budget.release", "budget.release.request.json");
 

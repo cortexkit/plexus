@@ -83,6 +83,7 @@ struct CatalogRoute {
 
 struct RouteCache {
     ready: Result<Owner, VerdictFailure>,
+    tracker_installed: Option<bool>,
     retire: Option<RouteHandle>,
 }
 
@@ -100,6 +101,7 @@ impl WarmRoute {
             connection_file: connection_file.to_owned(),
             cache: Mutex::new(RouteCache {
                 ready: Err(VerdictFailure::CatalogUnavailable),
+                tracker_installed: None,
                 retire: None,
             }),
             rewarm: Notify::new(),
@@ -117,6 +119,10 @@ impl WarmRoute {
             runtime: runtime.cloned(),
             watcher,
         }
+    }
+
+    pub(super) fn tracker_absent(&self) -> bool {
+        self.catalog.cache().tracker_installed == Some(false)
     }
 
     pub(super) fn call(
@@ -192,7 +198,11 @@ impl CatalogRoute {
             let established = self.follow(&identity, &mut ready).await;
             // The watch ends on disconnect. Its next subscription takes a new
             // snapshot and opens a route on the reconnected transport.
-            self.cache().ready = Err(VerdictFailure::CatalogUnavailable);
+            {
+                let mut cache = self.cache();
+                cache.ready = Err(VerdictFailure::CatalogUnavailable);
+                cache.tracker_installed = None;
+            }
             signal_ready(&mut ready);
             if !established {
                 time::sleep(RETRY_DELAY).await;
@@ -256,6 +266,7 @@ impl CatalogRoute {
                     next = feed.next() => match next {
                         Ok(Some(change)) if snapshot.as_ref().is_some_and(|(seen, _)| change.generation <= *seen) => continue,
                         Ok(Some(_)) => {
+                            self.cache().tracker_installed = None;
                             snapshot = None;
                             break;
                         }
@@ -269,11 +280,13 @@ impl CatalogRoute {
     }
 
     async fn read_catalog(&self) -> Option<(u64, Result<Discovery, VerdictFailure>)> {
-        let (generation, modules) =
+        let catalog =
             read_catalog_for_discovery(&self.consumer, &self.connection_file, REFRESH_BOUND)
                 .await
                 .ok()?;
-        let owner = catalog_owner_entry(&modules, contract::CONTRACT)
+        // Installation comes from the snapshot, even if opening a route fails.
+        self.cache().tracker_installed = Some(catalog.tracker_installed);
+        let owner = catalog_owner_entry(&catalog.modules, contract::CONTRACT)
             .map(|(module, entry)| Discovery {
                 module: module.to_owned(),
                 card_wait: entry
@@ -289,7 +302,7 @@ impl CatalogRoute {
                 DiscoveryFailure::None => VerdictFailure::OwnerAbsent,
                 DiscoveryFailure::Ambiguous => VerdictFailure::OwnerAmbiguous,
             });
-        Some((generation, owner))
+        Some((catalog.generation, owner))
     }
 
     async fn warm(

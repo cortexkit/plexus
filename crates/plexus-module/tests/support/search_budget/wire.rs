@@ -14,6 +14,15 @@ struct Controls {
     open: AtomicUsize,
     refuse_open: AtomicBool,
     disconnect: Notify,
+    catalog: Mutex<CatalogReply>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum CatalogReply {
+    #[default]
+    Forward,
+    Empty,
+    Unavailable,
 }
 
 pub(super) struct BudgetWire {
@@ -66,6 +75,10 @@ impl BudgetWire {
     pub(super) fn refuse_opens(&self) {
         self.controls.refuse_open.store(true, Ordering::SeqCst);
     }
+
+    pub(super) fn catalog_reply(&self, reply: CatalogReply) {
+        *self.controls.catalog.lock().unwrap() = reply;
+    }
 }
 
 impl Drop for BudgetWire {
@@ -92,27 +105,57 @@ async fn forward(mut client: TcpStream, connection: &ConnectionInfo, controls: &
         while let Ok(Some(frame)) = read_frame(&mut client_read).await {
             if frame.header.ty == FrameType::Request && frame.header.channel == 0 {
                 let request: Value = serde_json::from_slice(&frame.body).unwrap();
-                match request["op"].as_str() {
+                let reply = match request["op"].as_str() {
                     Some("catalog.watch") => {
                         controls.watch.fetch_add(1, Ordering::SeqCst);
+                        None
                     }
                     Some("catalog.list") => {
                         controls.list.fetch_add(1, Ordering::SeqCst);
+                        match *controls.catalog.lock().unwrap() {
+                            CatalogReply::Forward => None,
+                            CatalogReply::Empty => Some((
+                                FrameType::Response,
+                                json!({
+                                    "op":"catalog.list", "generation":0, "modules":[], "subc_ops":[]
+                                }),
+                            )),
+                            CatalogReply::Unavailable => Some((
+                                FrameType::Error,
+                                json!({
+                                    "code":"unavailable", "message":"fixture refused catalog read"
+                                }),
+                            )),
+                        }
                     }
                     Some("route.open") => {
                         controls.open.fetch_add(1, Ordering::SeqCst);
-                        if controls.refuse_open.load(Ordering::SeqCst) {
-                            let reply = Frame::build_with_version(frame.header.ver, FrameType::Error,
-                                frame.header.flags, 0, 0, frame.header.corr,
-                                serde_json::to_vec(&json!({"code":"route_denied","message":"fixture refused route open"})).unwrap(),
-                            ).unwrap();
-                            write_frame(&mut *client_write.lock().await, &reply)
-                                .await
-                                .unwrap();
-                            continue;
-                        }
+                        controls.refuse_open.load(Ordering::SeqCst).then(|| {
+                            (
+                                FrameType::Error,
+                                json!({
+                                    "code":"route_denied", "message":"fixture refused route open"
+                                }),
+                            )
+                        })
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some((ty, body)) = reply {
+                    let reply = Frame::build_with_version(
+                        frame.header.ver,
+                        ty,
+                        frame.header.flags,
+                        0,
+                        0,
+                        frame.header.corr,
+                        serde_json::to_vec(&body).unwrap(),
+                    )
+                    .unwrap();
+                    write_frame(&mut *client_write.lock().await, &reply)
+                        .await
+                        .unwrap();
+                    continue;
                 }
             }
             if write_frame(&mut daemon_write, &frame).await.is_err() {

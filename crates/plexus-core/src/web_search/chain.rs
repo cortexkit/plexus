@@ -90,6 +90,7 @@ struct AllowanceHold<'a> {
 
 struct MeteredSearch<'a> {
     backend: &'a dyn WebSearchBackend,
+    budget: Option<&'a budget::CatalogBudgetPeer>,
     route: &'a RouteRef,
     prices_results: bool,
     occurred_at_ms: i64,
@@ -103,6 +104,13 @@ fn dispatch_paid<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     metering: MeteredSearch<'_>,
 ) -> DispatchOutcome {
     engine.dispatch_metered_search(reservation, &|response| {
+        // The Tracker may have appeared or disappeared during vendor dispatch.
+        if metering
+            .budget
+            .is_some_and(|budget| budget.tracker_absent())
+        {
+            return None;
+        }
         // Count what the vendor returned before filtering or capping results.
         let results =
             if response.transmission == TransmissionState::Sent && response.error_code.is_none() {
@@ -114,15 +122,17 @@ fn dispatch_paid<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             } else {
                 None
             };
-        crate::usage::Report::request(
-            &reservation.request_id,
-            &metering.route.provider,
-            &metering.route.model,
-            metering.occurred_at_ms,
-            metering.attribution,
+        Some(
+            crate::usage::Report::request(
+                &reservation.request_id,
+                &metering.route.provider,
+                &metering.route.model,
+                metering.occurred_at_ms,
+                metering.attribution,
+            )
+            .with_budget_request(metering.budget_request_id)
+            .with_result_count(results, metering.prices_results),
         )
-        .with_budget_request(metering.budget_request_id)
-        .with_result_count(results, metering.prices_results)
     })
 }
 
@@ -960,6 +970,7 @@ impl WebSearchService {
                         &reservation,
                         MeteredSearch {
                             backend: backend.as_ref(),
+                            budget: self.budget_peer.as_ref(),
                             route: &selection.route,
                             prices_results: selection.prices_results(),
                             occurred_at_ms: self.now_ms(),
@@ -1282,6 +1293,7 @@ impl WebSearchService {
                 &reservation,
                 MeteredSearch {
                     backend: backend.as_ref(),
+                    budget: self.budget_peer.as_ref(),
                     route: &stored.route,
                     prices_results: stored.prices_results,
                     occurred_at_ms: self.now_ms(),
