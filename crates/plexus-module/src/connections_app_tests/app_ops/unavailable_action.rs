@@ -252,19 +252,27 @@ async fn unavailable_action_samples() {
 fn check_sample(sample: Value) {
     use std::{fs, path::Path};
 
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/person-action-rules-v1.5");
+    // The person-action-rules samples share one folder and checksum list;
+    // readers pin a tag of that folder, so this file joins it there.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/person-action-rules-v1");
     let file = "unavailable-actions.json";
     let bytes = format!("{}\n", serde_json::to_string_pretty(&sample).unwrap());
-    let hash = plexus_core::jcs::sha256_hex(bytes.as_bytes());
-    let checksum = format!("{hash}  {file}\n");
+    let checksum = format!("{}  {file}", plexus_core::jcs::sha256_hex(bytes.as_bytes()));
+    let sums_path = root.join("SHA256SUMS");
     if std::env::var("PLEXUS_REGENERATE_UNAVAILABLE_ACTION_FIXTURE").as_deref() == Ok("1") {
         fs::write(root.join(file), &bytes).unwrap();
-        fs::write(root.join("SHA256SUMS"), &checksum).unwrap();
+        let prior = fs::read_to_string(&sums_path).unwrap();
+        let mut sums = prior
+            .lines()
+            .filter(|line| !line.ends_with(&format!("  {file}")))
+            .chain(std::iter::once(checksum.as_str()))
+            .collect::<Vec<_>>();
+        sums.sort_by_key(|line| line.split_once("  ").unwrap().1);
+        fs::write(&sums_path, format!("{}\n", sums.join("\n"))).unwrap();
     }
     assert_eq!(fs::read_to_string(root.join(file)).unwrap(), bytes);
-    assert_eq!(
-        fs::read_to_string(root.join("SHA256SUMS")).unwrap(),
-        checksum
-    );
+    assert!(fs::read_to_string(sums_path)
+        .unwrap()
+        .lines()
+        .any(|line| line == checksum));
 }
