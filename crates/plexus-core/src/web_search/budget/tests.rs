@@ -39,7 +39,13 @@ fn capable_owner_pending_vectors_retain_the_budget_card_id() {
                 Some(reply.clone())
             }),
         );
-        let Ok(super::Check::Pending(card)) = peer.check("attempt", 500, None, true) else {
+        let Ok(super::Check::Pending(card)) = peer.check(
+            "attempt",
+            500,
+            None,
+            true,
+            crate::usage::ChargeBasis::MeteredApi,
+        ) else {
             panic!("a declared card wait must keep the original request");
         };
         let expected: serde_json::Value = serde_json::from_slice(body).unwrap();

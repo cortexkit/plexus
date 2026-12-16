@@ -1,4 +1,4 @@
-//! Metered usage sent to the Spending Tracker. Plexus reports measurements, not prices.
+//! Usage sent to the Spending Tracker. Plexus reports measurements, not prices.
 
 use serde::Serialize;
 use subc_protocol::scope::{ScopeKind, ScopeStamp};
@@ -10,6 +10,14 @@ pub const INGEST: &str = "spend.event.ingest";
 
 // Match the Spending Tracker's billed keys: request.per_request and output.per_result.
 const MEASUREMENT_KEYS: [(&str, &str); 2] = [("request", "request"), ("output", "result")];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeBasis {
+    #[default]
+    MeteredApi,
+    SubscriptionIncluded,
+}
 
 /// Attribution only; not authority to borrow the caller's route scope.
 #[derive(Clone, Debug, Default, serde::Deserialize, PartialEq, Eq, Serialize)]
@@ -75,7 +83,8 @@ impl Measurement {
 pub(crate) struct Report<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     budget_request_id: Option<&'a str>,
-    charge_basis: &'static str,
+    // Remove this member once the Spending Tracker no longer requires it.
+    charge_basis: ChargeBasis,
     measurements: Vec<Measurement>,
     model: &'a str,
     occurred_at_ms: i64,
@@ -96,7 +105,7 @@ impl<'a> Report<'a> {
     ) -> Self {
         Self {
             budget_request_id: None,
-            charge_basis: "metered_api",
+            charge_basis: ChargeBasis::MeteredApi,
             measurements: vec![Measurement::new(
                 MEASUREMENT_KEYS[0],
                 1,
@@ -109,6 +118,11 @@ impl<'a> Report<'a> {
             producer_ref,
             provider,
         }
+    }
+
+    pub(crate) fn with_charge_basis(mut self, charge_basis: ChargeBasis) -> Self {
+        self.charge_basis = charge_basis;
+        self
     }
 
     /// Link the budget request that allowed this use, never its hold ID.

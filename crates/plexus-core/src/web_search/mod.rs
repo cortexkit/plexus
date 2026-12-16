@@ -39,16 +39,18 @@ pub mod providers;
 pub mod query;
 pub mod routing;
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::credentials::CredentialSource;
+use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
 use crate::governance::{AuthorizationRequest, Denial, GovernanceEngine, TransportOutcome};
 use crate::scope::{resolve_call_agent, CallScope};
 use crate::storage::{CatalogAction, ConnectionRecord, PlexusStore, RelayOrigin};
 use crate::transport::Transport;
+use crate::usage::ChargeBasis;
 
 pub use backend::{
     BraveRestBackend, DeepSeekRestBackend, ExaRestBackend, FirecrawlRestBackend, JinaRestBackend,
@@ -287,6 +289,20 @@ pub struct WebSearchResponse {
     pub cached: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeBasisSource {
+    Override,
+    Plan,
+    Method,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaultChargeMetadata {
+    pub basis: Option<ChargeBasis>,
+    pub source: Option<ChargeBasisSource>,
+}
+
 /// The long-lived web search state: compatibility backend, chain backends,
 /// rate limiter and result cache. One instance serves every caller of the module.
 pub struct WebSearchService {
@@ -302,6 +318,7 @@ pub struct WebSearchService {
     /// Without one, a search that needs a vendor is refused as retryable.
     router: Option<Arc<dyn routing::RoutingPeer>>,
     budget_peer: Option<budget::CatalogBudgetPeer>,
+    vault_charge_metadata: RwLock<BTreeMap<String, VaultChargeMetadata>>,
     withdrawal_outage: std::sync::atomic::AtomicBool,
     card_wait_clock: card_wait::WaitClock,
     /// The last `role.describe` answer that served search, with the clock
@@ -346,6 +363,7 @@ impl WebSearchService {
             chain_cooldowns: Default::default(),
             router: None,
             budget_peer: None,
+            vault_charge_metadata: Default::default(),
             withdrawal_outage: Default::default(),
             card_wait_clock: Default::default(),
             routing_describe: Default::default(),
@@ -375,6 +393,37 @@ impl WebSearchService {
     pub fn with_budget_peer(mut self, peer: budget::CatalogBudgetPeer) -> Self {
         self.budget_peer = Some(peer);
         self
+    }
+
+    /// Replace the previous scoped listing, not just the keys still present.
+    pub fn replace_vault_charge_metadata(
+        &self,
+        listed: impl IntoIterator<Item = (String, VaultChargeMetadata)>,
+    ) {
+        let by_fingerprint = listed
+            .into_iter()
+            .map(|(id, metadata)| {
+                (
+                    ConnectionCredentialBinding::Reference(id).fingerprint(),
+                    metadata,
+                )
+            })
+            .collect();
+        *self
+            .vault_charge_metadata
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = by_fingerprint;
+    }
+
+    fn charge_basis(&self, credential_fingerprint: &str) -> ChargeBasis {
+        // The vault omits an unknown basis. Treat it and keys outside the
+        // active auto-search listing as pay-per-use.
+        self.vault_charge_metadata
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(credential_fingerprint)
+            .and_then(|metadata| metadata.basis)
+            .unwrap_or_default()
     }
 
     /// Enable durable reports only when a body-capable drainer is installed.

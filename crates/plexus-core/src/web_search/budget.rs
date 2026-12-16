@@ -77,8 +77,10 @@ impl CatalogBudgetPeer {
         est_cost_nanos: u64,
         attribution: Option<&Attribution>,
         wait_for_spending_card: bool,
+        charge_basis: crate::usage::ChargeBasis,
     ) -> Result<Check<'_>, WebSearchRefusal> {
-        if self.tracker_absent() {
+        if self.tracker_absent() || charge_basis == crate::usage::ChargeBasis::SubscriptionIncluded
+        {
             return Ok(Check::Allow(None));
         }
         let mut request = contract::VerdictRequest::new(
