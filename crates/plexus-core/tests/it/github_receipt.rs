@@ -69,6 +69,7 @@ fn retry_effect(store: &PlexusStore, transport: &MockTransport, owner: &str, now
                 connection_id: "handle".into(),
                 action: "github.comment.add".into(),
                 args: json!({"body":"one"}),
+                input_schema: None,
                 credential_fingerprint: "test".into(),
             },
             &ResolvedCredential::anonymous(),

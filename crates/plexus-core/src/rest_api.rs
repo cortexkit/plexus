@@ -2037,6 +2037,7 @@ mod tests {
             connection_id: connection_id.to_string(),
             action: action.to_string(),
             args,
+            input_schema: None,
             credential_fingerprint: fingerprint(b"CANARY"),
         }
     }
@@ -2089,6 +2090,34 @@ mod tests {
             assert_eq!(response.response, Some(json!({"items": []})));
         }
         task.join().expect("both issue searches reached GitHub");
+    }
+
+    #[test]
+    fn rest_ignores_mcp_header_annotations_in_the_pinned_schema() {
+        let (endpoint, task) = start_server(1, |_index, received| {
+            assert_eq!(request_line(received), "POST /v1/search HTTP/1.1");
+            let (head, body) = received.split_once("\r\n\r\n").unwrap();
+            assert!(!head.to_ascii_lowercase().contains("mcp-param-region"));
+            assert_eq!(
+                serde_json::from_str::<Value>(body).unwrap(),
+                json!({"region":"west"})
+            );
+            http_response(200, r#"{"ok":true}"#)
+        });
+        let transport = RestTransport::new(config(
+            endpoint,
+            vec![("search", http_op(HttpMethod::Post, "/v1/search"))],
+        ));
+        let mut request = request("rest", "search", json!({"region":"west"}));
+        request.input_schema = Some(Arc::new(json!({"type":"object","properties":{
+            "region":{"type":"string","x-mcp-header":"Region"}
+        }})));
+        let reply = transport.dispatch(
+            request,
+            &ResolvedCredential::new(b"token".to_vec(), None, 1),
+        );
+        assert_eq!(reply.response, Some(json!({"ok":true})));
+        task.join().unwrap();
     }
 
     #[test]

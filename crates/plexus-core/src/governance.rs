@@ -2212,8 +2212,8 @@ where
                     .or_else(|| targeted_call.as_ref().map(|call| (call, None))),
                 reservation.target_rule_check.as_ref(),
             ) {
-                Ok(crate::storage::ReservationClaim::Claimed) => true,
-                Ok(crate::storage::ReservationClaim::Stale) => false,
+                Ok(crate::storage::ReservationClaim::Claimed(schema)) => Some(schema),
+                Ok(crate::storage::ReservationClaim::Stale) => None,
                 Ok(crate::storage::ReservationClaim::TargetDenied) => {
                     return self.refuse_before_transmit(
                         reservation,
@@ -2253,9 +2253,9 @@ where
                 }
             }
         } else {
-            false
+            None
         };
-        if !claimed {
+        let Some(input_schema) = claimed else {
             let expired = self.now_ms() >= reservation.expires_at_ms;
             let reason = if expired {
                 "reservation_expired"
@@ -2285,7 +2285,7 @@ where
                 .with_read_retryable(expired),
                 terminal,
             );
-        }
+        };
 
         // Every claimed reservation was prepared above; the refusal here only
         // keeps a future reordering from sending without a credential.
@@ -2315,6 +2315,7 @@ where
             connection_id: reservation.connection_id.clone(),
             action: reservation.action.clone(),
             args: reservation.args.clone(),
+            input_schema: Some(Arc::new(input_schema)),
             credential_fingerprint: reservation.credential_fingerprint.clone(),
         };
         if reservation.authority_baseline.is_some()

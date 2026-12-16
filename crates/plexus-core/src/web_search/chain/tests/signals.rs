@@ -138,6 +138,7 @@ fn declared_rest_success_cannot_emit_error_signals_and_serves_results() {
                 connection_id: "exa".into(),
                 action: "search".into(),
                 args: json!({"query":"weather report","numResults":5}),
+                input_schema: None,
                 credential_fingerprint: "fixture".into(),
             },
             &ResolvedCredential::new(b"test-credential".to_vec(), None, 7),

@@ -3,10 +3,10 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 use super::{
-    attempt_error, client_info, finish_rpc_reply, json_rpc_request, poisoned_lock_error,
-    reset_session, AttemptError, ConnectionEntry, HttpReply, McpCallError, McpRemoteConfig,
-    McpRemoteError, McpRemoteTransport, ResolvedCredential, RpcResult, MCP_PROTOCOL_VERSION,
-    MCP_PROTOCOL_VERSION_JUNE,
+    attempt_error, client_info, finish_rpc_reply, json_rpc_request, param_headers,
+    poisoned_lock_error, reset_session, AttemptError, ConnectionEntry, HttpReply, McpCallError,
+    McpRemoteConfig, McpRemoteError, McpRemoteTransport, ResolvedCredential, RpcResponse,
+    MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_JUNE,
 };
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{json, Value};
@@ -22,9 +22,9 @@ const MISSING_CLIENT_CAPABILITY: i64 = -32021;
 const UNSUPPORTED_VERSION: i64 = -32022;
 const METHOD_NOT_FOUND: i64 = -32601;
 
-pub(super) enum WireMode {
+pub(super) enum WireMode<'a> {
     Legacy,
-    Modern,
+    Modern(&'a HeaderMap),
     Probe,
 }
 
@@ -52,7 +52,8 @@ impl McpRemoteTransport {
         config: &McpRemoteConfig,
         body: Value,
         credential: &ResolvedCredential,
-    ) -> RpcResult {
+        input_schema: Option<&Value>,
+    ) -> Result<RpcResponse, McpCallError> {
         let cached = self
             .eras
             .entries
@@ -66,10 +67,17 @@ impl McpRemoteTransport {
             None => self.probe_era(connection, state, config, credential)?,
         };
         match era {
-            Era::Legacy(version) => {
-                self.rpc_with_reconnect(state, config, body, credential, version)
+            Era::Legacy(version) => self
+                .rpc_with_reconnect(state, config, body, credential, version)
+                .map(|(body, signal)| RpcResponse {
+                    body,
+                    signal,
+                    modern: false,
+                    mirrored: false,
+                }),
+            Era::Modern => {
+                self.modern_rpc(connection, state, config, body, credential, input_schema)
             }
-            Era::Modern => self.modern_rpc(connection, state, config, body, credential),
             Era::Incompatible => Err(before_call(McpRemoteError::UnsupportedProtocol)),
         }
     }
@@ -148,10 +156,18 @@ impl McpRemoteTransport {
         config: &McpRemoteConfig,
         mut body: Value,
         credential: &ResolvedCredential,
-    ) -> RpcResult {
+        input_schema: Option<&Value>,
+    ) -> Result<RpcResponse, McpCallError> {
         add_metadata(&mut body);
+        let headers = if let Some(schema) = input_schema.filter(|_| body["method"] == "tools/call")
+        {
+            param_headers::mirror(schema, &body["params"]["arguments"])
+                .map_err(|()| before_call(McpRemoteError::HeaderMirroring))?
+        } else {
+            HeaderMap::new()
+        };
         let reply = self
-            .post_json(state, config, &body, credential, WireMode::Modern)
+            .post_json(state, config, &body, credential, WireMode::Modern(&headers))
             .map_err(attempt_error)?;
         #[cfg(test)]
         if std::mem::take(&mut state.panic_after_send) {
@@ -159,10 +175,15 @@ impl McpRemoteTransport {
         }
 
         let code = error_code(&reply, &body["id"]);
+        if code == Some(HEADER_MISMATCH) {
+            // HeaderMismatch is a server response, not a local refusal. Do
+            // not re-list and replay a call under a different schema pin.
+            return Err(McpCallError::Remote(McpRemoteError::HeaderMismatch));
+        }
         let success = (200..300).contains(&reply.status);
         let result_type = reply.body.pointer("/result/resultType");
         let legacy_looking = match code {
-            Some(HEADER_MISMATCH | MISSING_CLIENT_CAPABILITY) => false,
+            Some(MISSING_CLIENT_CAPABILITY) => false,
             // A modern server returns HTTP 404 for an unknown method.
             Some(METHOD_NOT_FOUND) => success,
             _ => {
@@ -198,7 +219,12 @@ impl McpRemoteTransport {
                 _ => {}
             }
         }
-        finish_rpc_reply(reply, state, false)
+        finish_rpc_reply(reply, state, false).map(|(body, signal)| RpcResponse {
+            body,
+            signal,
+            modern: true,
+            mirrored: !headers.is_empty(),
+        })
     }
 }
 
@@ -230,7 +256,7 @@ pub(super) fn apply_headers(headers: &mut HeaderMap, body: &Value) -> Result<(),
         let name = body["params"]["name"]
             .as_str()
             .ok_or(AttemptError::Local(McpRemoteError::Configuration))?;
-        let encoded = encode_name(name);
+        let encoded = encode_header_value(name);
         headers.insert(
             "mcp-name",
             HeaderValue::from_str(&encoded).map_err(invalid)?,
@@ -239,7 +265,7 @@ pub(super) fn apply_headers(headers: &mut HeaderMap, body: &Value) -> Result<(),
     Ok(())
 }
 
-fn encode_name(name: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn encode_header_value(name: &str) -> std::borrow::Cow<'_, str> {
     // Streamable HTTP / Value Encoding: also encode literal strings that a
     // recipient would otherwise mistake for a Base64 sentinel.
     if name.trim_matches([' ', '\t']) == name
@@ -265,6 +291,10 @@ fn error_code(reply: &HttpReply, id: &Value) -> Option<i64> {
     }
     body["error"]["message"].as_str()?;
     body["error"]["code"].as_i64()
+}
+
+pub(super) fn reports_header_mismatch(body: &Value) -> bool {
+    body.pointer("/error/code").and_then(Value::as_i64) == Some(HEADER_MISMATCH)
 }
 
 fn legacy_http_status(reply: &HttpReply) -> bool {

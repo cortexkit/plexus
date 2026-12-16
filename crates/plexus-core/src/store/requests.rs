@@ -276,7 +276,7 @@ const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, acti
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReservationClaim {
     FederatedDenied,
-    Claimed,
+    Claimed(Value),
     Stale,
     TargetDenied,
 }
@@ -1219,8 +1219,8 @@ impl PlexusStore {
     }
 
     /// Atomically verifies a reservation's snapshot and claims it for dispatch.
-    /// A false result means the reservation was expired, invalidated, or stale;
-    /// stale/expired reserved rows are consumed so they cannot be replayed.
+    /// A successful claim returns the schema from the generation it verified.
+    /// Stale/expired reserved rows are consumed so they cannot be replayed.
     ///
     /// A reservation authorized under an ordinary approval also consumes that
     /// approval here, in the same transaction: the approval must still be
@@ -1448,7 +1448,18 @@ impl PlexusStore {
                     reservation.reservation_id.as_str(),
                 ),
             )?;
-            Ok(if valid { ReservationClaim::Claimed } else { ReservationClaim::Stale })
+            if !valid {
+                return Ok(ReservationClaim::Stale);
+            }
+            // Read the schema before releasing the writer fence so a concurrent
+            // catalog refresh cannot substitute a schema we did not authorize.
+            let schema = conn.query_row(
+                "SELECT schema_json FROM catalog_actions
+                 WHERE principal = ?1 AND connection_id = ?2 AND name = ?3",
+                (&reservation.principal, &reservation.connection_id, &reservation.action),
+                |row| parse_json_column(&row.get::<_, String>(0)?),
+            )?;
+            Ok(ReservationClaim::Claimed(schema))
         })
     }
 

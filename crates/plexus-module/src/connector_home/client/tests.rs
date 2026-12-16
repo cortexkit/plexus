@@ -688,6 +688,7 @@ fn dispatch_read(transport: &dyn Transport) -> plexus_core::TransportResponse {
             connection_id: "fixture".into(),
             action: "read".into(),
             args: json!({}),
+            input_schema: None,
             credential_fingerprint: String::new(),
         },
         &plexus_core::ResolvedCredential::anonymous(),

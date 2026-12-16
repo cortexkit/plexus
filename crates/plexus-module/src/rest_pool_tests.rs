@@ -164,6 +164,7 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
                     connection_id: "busy".into(),
                     action: "read".into(),
                     args: json!({}),
+                    input_schema: None,
                     credential_fingerprint: "anonymous".into(),
                 },
                 &plexus_core::ResolvedCredential::anonymous(),

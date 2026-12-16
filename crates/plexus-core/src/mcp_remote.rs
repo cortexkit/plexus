@@ -30,13 +30,14 @@ use crate::manifest::CredentialBinding;
 use crate::mcp_payload::tools_from_response;
 use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, json_rpc_request, tool_result_from_response,
-    tools_call_params, ToolPagesError,
+    tools_call_params, ToolPage, ToolPagesError,
 };
 use crate::transport::{
     Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
 };
 
 mod modern;
+mod param_headers;
 use modern::WireMode;
 
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -73,6 +74,8 @@ pub enum McpRemoteError {
     Timeout,
     OutcomeUnknown,
     Protocol,
+    HeaderMirroring,
+    HeaderMismatch,
     UnsupportedProtocol,
     AuthRejected,
     Throttled(Duration),
@@ -103,6 +106,10 @@ impl fmt::Display for McpRemoteError {
             Self::Timeout => formatter.write_str("MCP request timed out"),
             Self::OutcomeUnknown => formatter.write_str("MCP vendor response was not definitive"),
             Self::Protocol => formatter.write_str("MCP response was invalid"),
+            Self::HeaderMirroring => {
+                formatter.write_str("MCP parameter headers could not be built")
+            }
+            Self::HeaderMismatch => formatter.write_str("MCP server rejected the request headers"),
             Self::UnsupportedProtocol => {
                 formatter.write_str("MCP negotiated an unsupported protocol version")
             }
@@ -624,8 +631,18 @@ impl McpRemoteTransport {
                     &config,
                     body,
                     credential,
+                    None,
                 )
-                .map(|(response, _)| response)
+                .map(|reply| {
+                    if reply.modern {
+                        ToolPage {
+                            response: reply.body,
+                            keep: valid_param_headers,
+                        }
+                    } else {
+                        ToolPage::unfiltered(reply.body)
+                    }
+                })
                 .map_err(McpCallError::into_remote)
             })
             .map_err(|error| match error {
@@ -833,7 +850,7 @@ impl McpRemoteTransport {
         config: &McpRemoteConfig,
         body: &Value,
         credential: &ResolvedCredential,
-        mode: WireMode,
+        mode: WireMode<'_>,
     ) -> Result<HttpReply, AttemptError> {
         // A short throttle from an earlier response is waited out; a long one
         // refuses this request rather than parking the thread, and the
@@ -861,6 +878,17 @@ impl McpRemoteTransport {
             );
         } else {
             modern::apply_headers(&mut headers, body)?;
+        }
+        if let WireMode::Modern(params) = &mode {
+            for (name, value) in *params {
+                // A tool definition cannot replace a configured credential.
+                if headers.contains_key(name) {
+                    return Err(AttemptError::Local(McpRemoteError::HeaderMirroring));
+                }
+                headers
+                    .try_insert(name.clone(), value.clone())
+                    .map_err(|_| AttemptError::Local(McpRemoteError::HeaderMirroring))?;
+            }
         }
         let deadline = Instant::now()
             .checked_add(config.request_timeout)
@@ -1052,6 +1080,7 @@ impl Transport for McpRemoteTransport {
                 &config,
                 body,
                 credential,
+                request.input_schema.as_deref(),
             )
         }));
         let outcome = match outcome {
@@ -1069,8 +1098,13 @@ impl Transport for McpRemoteTransport {
             }
         };
         match outcome {
-            Ok((response, signal)) => {
-                let Ok(result) = tool_result_from_response(response) else {
+            Ok(RpcResponse {
+                body,
+                signal,
+                mirrored,
+                ..
+            }) => {
+                let Ok(result) = tool_result_from_response(body) else {
                     eprintln!(warn transport: "MCP vendor response was invalid");
                     return TransportResponse::unknown_with_error("mcp_protocol_error");
                 };
@@ -1107,11 +1141,15 @@ impl Transport for McpRemoteTransport {
                     // MCP tool failures carry vendor-specific details in content blocks. Keep
                     // those details in the operator log, but return a fixed caller-facing
                     // error so callers can match `mcp_tool_error` without vendor prose.
-                    eprintln!(warn transport:
-                        "vendor tool error on {}: {}",
-                        request.action,
-                        crate::http_support::bounded_text_for_log(&error_text, 4096)
-                    );
+                    if mirrored {
+                        diag!(warn transport: "vendor tool error on {}", request.action);
+                    } else {
+                        eprintln!(warn transport:
+                            "vendor tool error on {}: {}",
+                            request.action,
+                            crate::http_support::bounded_text_for_log(&error_text, 4096)
+                        );
+                    }
                     return TransportResponse::vendor_error("mcp_tool_error")
                         .with_error_signal(signal);
                 }
@@ -1170,6 +1208,12 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
             McpRemoteError::Connection => TransportResponse::transient_not_sent(),
             McpRemoteError::PoisonedLock => poisoned_lock_response(),
             McpRemoteError::Protocol => TransportResponse::unknown_with_error("mcp_protocol_error"),
+            McpRemoteError::HeaderMirroring => {
+                TransportResponse::vendor_error("mcp_header_mirroring_failed").not_sent()
+            }
+            McpRemoteError::HeaderMismatch => {
+                TransportResponse::vendor_error("mcp_header_mismatch")
+            }
             McpRemoteError::OutcomeUnknown => TransportResponse::unknown(),
             McpRemoteError::AuthRejected => TransportResponse {
                 transmission: TransmissionState::Sent,
@@ -1217,6 +1261,16 @@ pub struct DiscoveredAction {
     pub input_schema: Value,
     /// Raw MCP annotations. Only `tools: from_server` uses them to label tools.
     pub annotations: Option<serde_json::Map<String, Value>>,
+}
+
+fn valid_param_headers(action: &DiscoveredAction) -> bool {
+    match param_headers::validate(&action.input_schema) {
+        Ok(()) => true,
+        Err(reason) => {
+            diag!(warn transport: "excluding MCP tool {:?}: {reason}", action.name);
+            false
+        }
+    }
 }
 
 impl fmt::Debug for DiscoveredAction {
@@ -1346,7 +1400,7 @@ fn decode_response(
     expected_id: Option<&Value>,
     responder: Option<SseResponder<'_>>,
     signals: &[crate::manifest::ErrorSignalRule],
-    mode: WireMode,
+    mode: WireMode<'_>,
 ) -> Result<HttpReply, AttemptError> {
     let status = response.status().as_u16();
     let path = response.url().path().to_owned();
@@ -1374,7 +1428,8 @@ fn decode_response(
         });
     }
     let headers = response.headers().clone();
-    if (300..400).contains(&status) {
+    let mirrored = matches!(mode, WireMode::Modern(params) if !params.is_empty());
+    if (300..400).contains(&status) && !mirrored {
         // A redirect the policy declined: another origin, a status that would
         // turn this POST into a GET, or too many hops. The agent sees only the
         // status; where it pointed is for the operator.
@@ -1423,6 +1478,11 @@ fn decode_response(
     }
     let text = body.text;
     if !success {
+        let parsed = (!body.truncated)
+            .then(|| serde_json::from_str::<Value>(&text).ok())
+            .flatten();
+        let header_mismatch = matches!(mode, WireMode::Modern(_))
+            && parsed.as_ref().is_some_and(modern::reports_header_mismatch);
         if let Some(delay) = retry_after {
             eprintln!(warn transport: "MCP vendor throttle: status={status} path={path} retry_after_ms={}", duration_ms(delay));
         } else if !(matches!(mode, WireMode::Probe) && matches!(status, 400 | 404 | 405)) {
@@ -1433,13 +1493,14 @@ fn decode_response(
                 &reqwest::Method::POST,
                 &path,
                 status,
-                &text,
+                if mirrored || header_mismatch {
+                    ""
+                } else {
+                    &text
+                },
                 None,
             );
         }
-        let parsed = (!body.truncated)
-            .then(|| serde_json::from_str::<Value>(&text).ok())
-            .flatten();
         return Ok(HttpReply {
             error_signal: crate::error_signals::evaluate(
                 signals,
@@ -1655,6 +1716,13 @@ fn read_matching_sse_response(
 }
 
 type RpcResult = Result<(Value, Option<crate::manifest::ErrorSignal>), McpCallError>;
+
+struct RpcResponse {
+    body: Value,
+    signal: Option<crate::manifest::ErrorSignal>,
+    modern: bool,
+    mirrored: bool,
+}
 
 fn finish_rpc_reply(reply: HttpReply, state: &mut ConnectionEntry, before_call: bool) -> RpcResult {
     let signal = reply.error_signal;

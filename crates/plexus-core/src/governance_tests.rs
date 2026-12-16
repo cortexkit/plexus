@@ -698,6 +698,84 @@ fn waiting_scope_precheck_does_not_reserve_or_audit_again() {
 }
 
 #[test]
+fn dispatch_passes_the_claimed_schema_and_refuses_a_catalog_refresh() {
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct SchemaRecorder(Mutex<Vec<Option<Arc<Value>>>>);
+
+    impl crate::transport::Transport for SchemaRecorder {
+        fn dispatch(&self, request: TransportRequest, _: &ResolvedCredential) -> TransportResponse {
+            self.0.lock().unwrap().push(request.input_schema);
+            TransportResponse::success(serde_json::json!({"ok":true}))
+        }
+    }
+
+    let fixture = ordinary_test_engine();
+    let transport = Arc::new(SchemaRecorder::default());
+    let engine = GovernanceEngine::new(
+        fixture.store().clone(),
+        fixture.credential_source.clone(),
+        transport.clone(),
+    )
+    .with_governance_seams(fixture.seams.unwrap());
+    let store = engine.store();
+    let make_action = |schema: Value| CatalogActionInput {
+        connection_id: "connection".into(),
+        principal: "direct".into(),
+        name: "write_item".into(),
+        title: None,
+        schema_hash: jcs::jcs_sha256(&schema).unwrap(),
+        schema,
+        risk: "write".into(),
+        severity: "S2".into(),
+        ask_first: false,
+        status: "active".into(),
+        quarantine_reason: None,
+        reconciliation: None,
+    };
+    let original = serde_json::json!({"type":"object","additionalProperties":true});
+    store
+        .upsert_catalog_action(&make_action(original.clone()))
+        .unwrap();
+    let first = engine.authorize(ordinary_request()).unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&first).transmission,
+        TransmissionState::Sent
+    );
+    let second = engine.authorize(ordinary_request()).unwrap();
+    // The catalog refresh leaves the action active. The dispatch reservation
+    // claim must detect the generation change even without quarantine.
+    store
+        .refresh_catalog_action(make_action(
+            serde_json::json!({"type":"object","properties":{
+                "repo":{"type":"string","x-mcp-header":"Repository"}
+            }}),
+        ))
+        .unwrap();
+    let refreshed = store
+        .catalog_action("direct", "connection", "write_item")
+        .unwrap()
+        .unwrap();
+    assert_eq!(refreshed.status, "active");
+    assert_ne!(refreshed.generation, second.snapshot.catalog_action);
+    assert_eq!(
+        store
+            .reservation("direct", &second.reservation_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        "reserved"
+    );
+    let outcome = engine.revalidate_and_dispatch(&second);
+    assert!(
+        matches!(outcome.outcome, TransportOutcome::NotSent { ref code, .. }
+        if code == "aborted_stale_authorization")
+    );
+    assert_eq!(*transport.0.lock().unwrap(), [Some(Arc::new(original))]);
+}
+
+#[test]
 fn missing_connection_or_action_invalidates_claim_without_store_error() {
     for table in ["connections", "catalog_actions"] {
         let scratch = crate::test_scratch::Scratch::file("claim-missing-row", "store.db");

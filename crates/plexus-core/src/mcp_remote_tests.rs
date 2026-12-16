@@ -220,6 +220,7 @@ pub(super) fn request(connection_id: &str, action: &str) -> TransportRequest {
         connection_id: connection_id.to_string(),
         action: action.to_string(),
         args: json!({"value": "ordinary"}),
+        input_schema: None,
         credential_fingerprint: "fp".to_string(),
     }
 }
