@@ -223,7 +223,7 @@ async fn app_stamp_is_required_and_only_the_daemon_bind_counts() {
             (OVERVIEW, json!({})),
             (
                 connections_app::SIGN_IN_SCOPES,
-                json!({"provider":"google"}),
+                json!({"provider":"google-workspace"}),
             ),
             (WATCH, json!({"digest":"stale"})),
             (LIMIT, json!({"provider":"brave","limit":5})),

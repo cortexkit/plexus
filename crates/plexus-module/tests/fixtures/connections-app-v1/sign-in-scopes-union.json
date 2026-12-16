@@ -17,7 +17,7 @@
           ]
         }
       ],
-      "provider": "google",
+      "provider": "google-workspace",
       "scopes": [
         "https://www.googleapis.com/auth/documents.readonly",
         "https://www.googleapis.com/auth/drive.file",
@@ -29,7 +29,7 @@
   "request": {
     "method": "connections.sign_in_scopes",
     "params": {
-      "provider": "google"
+      "provider": "google-workspace"
     }
   }
 }

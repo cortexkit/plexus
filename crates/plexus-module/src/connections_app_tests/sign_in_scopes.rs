@@ -30,15 +30,19 @@ fn plugin(package: &str, key: &str, provider: &str, scopes: &[&str]) -> Reviewed
     }
 }
 
+// The vault's provider id for Google's MCP servers. `google` is a different
+// sign-in (Gemini CLI), so the samples must never name it for Workspace.
+const WORKSPACE: &str = "google-workspace";
+
 pub(super) async fn capture() -> [(&'static str, Value); 3] {
     let mut rig = Rig::new();
     rig.bind(Some("alfonso-desktop")).await;
-    let params = json!({"provider":"google"});
+    let params = json!({"provider":WORKSPACE});
     let empty = rig.call(SIGN_IN_SCOPES, params.clone()).await;
     assert_eq!(empty.header.ty, FrameType::Response);
     assert_eq!(
         body(&empty),
-        json!({"provider":"google","scopes":[],"packages":[]})
+        json!({"provider":WORKSPACE,"scopes":[],"packages":[]})
     );
 
     rig.state
@@ -49,13 +53,13 @@ pub(super) async fn capture() -> [(&'static str, Value); 3] {
                 plugin(
                     DRIVE_PLUGIN,
                     "cortexkit__google_drive",
-                    "google",
+                    WORKSPACE,
                     &[DRIVE, FILE],
                 ),
                 plugin(
                     DOCS_PLUGIN,
                     "cortexkit__google_docs",
-                    "google",
+                    WORKSPACE,
                     &[DRIVE, DOCS],
                 ),
                 plugin(
@@ -73,7 +77,7 @@ pub(super) async fn capture() -> [(&'static str, Value); 3] {
     assert_eq!(
         body(&union),
         json!({
-            "provider":"google",
+            "provider":WORKSPACE,
             "scopes":[DOCS, FILE, DRIVE],
             "packages":[
                 {"package":DOCS_PLUGIN,"scopes":[DOCS, DRIVE]},

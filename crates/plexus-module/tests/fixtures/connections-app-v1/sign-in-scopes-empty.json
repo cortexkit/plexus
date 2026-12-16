@@ -2,7 +2,7 @@
   "reply": {
     "body": {
       "packages": [],
-      "provider": "google",
+      "provider": "google-workspace",
       "scopes": []
     },
     "type": "Response"
@@ -10,7 +10,7 @@
   "request": {
     "method": "connections.sign_in_scopes",
     "params": {
-      "provider": "google"
+      "provider": "google-workspace"
     }
   }
 }
