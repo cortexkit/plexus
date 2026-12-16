@@ -525,12 +525,19 @@ async fn reviewed_action_update_samples_include_titles_and_preserved_access() {
     assert_eq!(actions[0]["name"], "search_issues");
     assert_eq!(actions[1]["name"], "get_issue");
     actions[0]["risk"] = json!("write");
+    actions[0]["ask_first"] = json!(true);
+    actions[0]["input_schema"] =
+        json!({"type":"object", "properties":{"url":{"type":"string"}}, "required":["url"]});
+    actions[0]["targets"] = json!([{"pointer":"/url", "kind":"web.host"}]);
+    actions[0]["words"] = json!({"to":"search issues at", "does":"searches issues"});
     actions.remove(1);
     actions.push(json!({
-        "name":"archive_issue",
-        "risk":"write",
-        "input_schema":{"type":"object","properties":{"issue_id":{"type":"string"}}},
-        "words":{"to":"archive an issue", "does":"archives an issue"},
+        "name":"send_email",
+        "risk":"destructive",
+        "ask_first":true,
+        "input_schema":{"type":"object","properties":{"to":{"type":"string"}},"required":["to"]},
+        "targets":[{"pointer":"/to", "kind":"email"}],
+        "words":{"to":"send mail to", "does":"sends mail"},
     }));
     let next = SignedPackage::new(name, "2.0.0", connector, json!({"method":"none"}));
     let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
@@ -539,15 +546,15 @@ async fn reviewed_action_update_samples_include_titles_and_preserved_access() {
         only_fact(&reply)["update"],
         json!({
             "from_version":"1.0.0", "keeps_access":false, "rows":[
-                {"change":"added", "label":"archive_issue", "after":{
-                    "risk":"write", "ask_first":false, "targets":[], "title":"Archive an issue"
-                }},
                 {"change":"removed", "label":"get_issue", "before":{
                     "risk":"read", "ask_first":false, "targets":[], "title":"Read an issue"
                 }},
                 {"change":"changed", "label":"search_issues", "before":{
                     "risk":"read", "ask_first":false, "targets":[]
-                }, "after":{"risk":"write", "ask_first":false, "targets":[]}},
+                }, "after":{"risk":"write", "ask_first":true, "targets":["web.host"], "title":"Search issues at"}},
+                {"change":"added", "label":"send_email", "after":{
+                    "risk":"destructive", "ask_first":true, "targets":["email"], "title":"Send mail"
+                }},
             ]
         })
     );
