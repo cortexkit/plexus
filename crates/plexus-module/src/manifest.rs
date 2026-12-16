@@ -563,22 +563,23 @@ pub fn build_with_launch_nonce_source(
     .role_declarations(plexus_core::web_search::routing::role_declarations(
         &plexus_core::web_search::routing::table_routes(),
     ))
-    // What Callosum's phone may call, in Callosum's own declaration shape:
-    // version 1 with the plugin list and grant operations plus the
-    // Connections overview and the operator-app reads and writes the phone
-    // admits. Revoke is absent on purpose: the phone revokes through
-    // Cingulate's permissions.revoke, so every revoke follows the shared
-    // permission model instead of a second per-plugin path. Production phones
-    // can review and approve held tools. Only desktops can subscribe to
-    // connection overview changes or add and remove servers.
+    // Connected Devices uses the audience to forward calls and reads display
+    // text only from phone entries. Phones can list plugins and read the
+    // overview, policies and audit. When the daemon verifies a production
+    // phone build, they can also grant plugin access, change rules and policies,
+    // and review or change tools waiting for approval. Paired desktops can
+    // list, grant and revoke plugin access on another computer.
+    // Phones revoke through Cingulate's permissions.revoke so they use the
+    // shared permission model instead of a second per-plugin path.
     .provider_declarations(Some(
         subc_protocol::provider_declarations::ProviderDeclarations::from([(
             "callosum".to_owned(),
             serde_json::json!({
                 "version": 1,
                 "phone_operations": [
-                    {"surface": "management", "name": crate::plugin_access::LIST, "audience": ["phone"]},
-                    {"surface": "management", "name": crate::plugin_access::GRANT, "audience": ["phone"]},
+                    {"surface": "management", "name": crate::plugin_access::LIST, "audience": ["phone", "app"]},
+                    {"surface": "management", "name": crate::plugin_access::GRANT, "audience": ["phone", "app"]},
+                    {"surface": "management", "name": crate::plugin_access::REVOKE, "audience": ["app"]},
                     {"surface": "management", "name": crate::connections_app::OVERVIEW, "audience": ["phone"]},
                     {"surface": "management", "name": crate::app_ops::Method::ListPolicies.name(), "audience": ["phone"]},
                     {"surface": "management", "name": crate::app_ops::Method::ListAudit.name(), "audience": ["phone"]},

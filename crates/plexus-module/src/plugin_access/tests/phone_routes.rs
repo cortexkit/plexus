@@ -239,14 +239,11 @@ async fn phone_harness_and_scope_class_must_agree() {
     }
 }
 
-/// The Callosum declaration names exactly what a phone route admits: the
-/// plugin list, Connections overview and policy and audit reads are open to
-/// any phone; plugin grants, operator-app writes and tool revision review
-/// require production proof. Phone revokes go through Cingulate's
-/// permissions.revoke. Only desktops can subscribe to connection overview
-/// changes or add and remove servers.
+/// Connected Devices forwards plugin list and grant for phones and paired
+/// desktops, but forwards plugin revoke only for paired desktops. Phones
+/// revoke through Cingulate's permissions.revoke instead.
 #[tokio::test]
-async fn declared_phone_operations_equal_admitted_phone_operations() {
+async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
     let store = Arc::new(test_support::open_memory_store("phone-declared-operations"));
     install(&store, "v1", true);
     let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
@@ -254,19 +251,32 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         serde_json::to_value(manifest::build(DEFAULT_MODULE_ID)).expect("manifest serializes");
     let declared = &wire["provider_declarations"]["callosum"];
     assert_eq!(declared["version"], json!(1));
-    let mut declared_names: Vec<&str> = declared["phone_operations"]
+    let operations = declared["phone_operations"]
         .as_array()
-        .expect("callosum declares phone_operations as a list")
-        .iter()
-        .map(|operation| {
-            assert_eq!(operation["surface"], "management");
-            assert_eq!(operation["audience"], json!(["phone"]));
-            operation["name"]
-                .as_str()
-                .expect("phone operation has a name")
-        })
-        .collect();
-    declared_names.sort_unstable();
+        .expect("callosum declares phone_operations as a list");
+    let mut declared_phone = Vec::new();
+    let mut declared_app = Vec::new();
+    for operation in operations {
+        assert_eq!(operation["surface"], "management");
+        let name = operation["name"].as_str().expect("operation has a name");
+        let expected = match name {
+            LIST | GRANT => json!(["phone", "app"]),
+            REVOKE => json!(["app"]),
+            _ => json!(["phone"]),
+        };
+        let audience = &operation["audience"];
+        assert_eq!(*audience, expected, "{name}");
+        let audience = audience.as_array().unwrap();
+        if audience.iter().any(|entry| entry == "phone") {
+            declared_phone.push(name);
+        }
+        if audience.iter().any(|entry| entry == "app") {
+            declared_app.push(name);
+        }
+    }
+    declared_app.sort_unstable();
+    assert_eq!(declared_app, [GRANT, LIST, REVOKE]);
+    declared_phone.sort_unstable();
     // The approved phone surface, spelled with the same constants the
     // admission functions match on so a rename cannot drift.
     let mut approved: Vec<&str> = vec![
@@ -282,7 +292,7 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         crate::app_ops::Method::SetTool.name(),
     ];
     approved.sort_unstable();
-    assert_eq!(declared_names, approved);
+    assert_eq!(declared_phone, approved);
 
     // Every candidate the phone could reach, admitted through the same
     // functions that gate the live routes: the plugin switch, the
@@ -360,5 +370,5 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         }
     }
     union.sort_unstable();
-    assert_eq!(declared_names, union);
+    assert_eq!(declared_phone, union);
 }
