@@ -4013,8 +4013,32 @@ fn read_handle_store_failure_is_not_repository_unbound() {
 
 #[test]
 fn read_page_bound_is_distinct_from_invalid_response() {
-    let (_scratch, _, engine, transport, _) =
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
+
+    struct RejectScopedRead;
+    impl HandleCredentialProvider for RejectScopedRead {
+        fn prepare(
+            &self,
+            _: &str,
+            _: i64,
+            reference: &str,
+        ) -> Result<ResolvedCredential, &'static str> {
+            panic!("page-bound read requested a broad credential: {reference}")
+        }
+        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+    }
+
+    let (_scratch, store, engine, transport, _) =
         setup("read-page-bound", &[("github.issue_comments.list", "read")]);
+    let mut engine = engine.with_governance_seams(Arc::new(GithubGovernanceSeams {
+        store,
+        credential_provider: Some(Arc::new(RejectScopedRead)),
+    }));
+    engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ResolvedCredential::new(
+        b"narrowed-page-read".to_vec(),
+        None,
+        1,
+    ))));
     transport.set_response(MockResponse::Success(json!((0..100)
         .map(|id| json!({"id":id}))
         .collect::<Vec<_>>())));
@@ -4032,6 +4056,11 @@ fn read_page_bound_is_distinct_from_invalid_response() {
         plexus_core::github::reads::ReadError::PageBound,
         "bounded reads must retain the page-bound failure"
     );
+    let headers = transport.authorization_headers();
+    assert!(!headers.is_empty());
+    assert!(headers
+        .iter()
+        .all(|header| header == b"Bearer narrowed-page-read"));
 }
 
 #[test]
