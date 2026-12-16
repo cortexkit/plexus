@@ -1,0 +1,43 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-vercel",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Check Vercel projects, deployments and logs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "8d1f3cd3f5f68ea7154f9aa19b42c3c777798e63bb1b559405f6bbf028b28017",
+      "bytes": 811
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "7521b8cb91bd86d353735264644dbc2118b776864b1e172e02c8070b331be14f",
+      "bytes": 271
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "mcp"
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.vercel/v1",
+      "title": "Vercel",
+      "summary": "Check Vercel projects, deployments and logs.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

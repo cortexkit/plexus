@@ -1,0 +1,43 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-supabase",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Manage Supabase projects, databases and edge functions.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "4e83b4eee9bfa2e89684432d8e08bbba4540947cc52d5aee998ae088571b7ba6",
+      "bytes": 830
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "2e788263c0ff445ee6669fac5e36e0526b072826b3e5eb1a71a0e9bb7cad01a0",
+      "bytes": 274
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "mcp"
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.supabase/v1",
+      "title": "Supabase",
+      "summary": "Manage Supabase projects, databases and edge functions.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-stripe",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Look up and manage customers, payments, invoices and products in Stripe.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "4a9f7c04c4ba3e702d1414b20a30e4aa4fbcb433bf5c0ba609fff76b6003b596",
+      "bytes": 823
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "ed0a757c636c6d4e447904496577d0741fb7dfb5b8d6593b5ad40de4cb396244",
+      "bytes": 296
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "mcp"
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.stripe/v1",
+      "title": "Stripe",
+      "summary": "Look up and manage customers, payments, invoices and products in Stripe.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Stripe
+
+Stripe holds customers, payments, invoices, and products for a business.
+
+The tools come from Stripe itself and may change. Tools that change data ask the person for approval first.
+
+Prefer reading and test mode before making live changes, and double-check amounts and customers first.

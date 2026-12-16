@@ -1,0 +1,43 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-atlassian",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Search and update Jira issues and Confluence pages.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "ec24428c7ce9c008ed8be3bbdbdb9dd8ca6fa0d9e685e4f244cf93509b1378ab",
+      "bytes": 830
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "1317d7b23dab59bda8065db965bb30bf7937fbba86d64dd5fd054fb81c2c9efd",
+      "bytes": 327
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "mcp"
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.atlassian/v1",
+      "title": "Atlassian",
+      "summary": "Search and update Jira issues and Confluence pages.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

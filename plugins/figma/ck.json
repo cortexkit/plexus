@@ -1,0 +1,43 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-figma",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Read Figma designs, components and variables to build from them.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "3a3dc31c2b4d5e56796d4ba83a3a39c4097f5dd061185579b268b190e0dc0292",
+      "bytes": 813
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "8f20f550ada50e4efde9e8558e5faf088a054b1df3d8aac03b9b4142a3a231ce",
+      "bytes": 297
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "mcp"
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.figma/v1",
+      "title": "Figma",
+      "summary": "Read Figma designs, components and variables to build from them.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

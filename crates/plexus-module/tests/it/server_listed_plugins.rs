@@ -28,9 +28,48 @@ async fn linear_package_passes_catalog_consumer_check() {
     check_package("linear", "Linear", "https://mcp.linear.app/mcp").await;
 }
 
+#[tokio::test]
+async fn atlassian_package_passes_catalog_consumer_check() {
+    check_package("atlassian", "Atlassian", "https://mcp.atlassian.com/v2/mcp").await;
+}
+
+#[tokio::test]
+async fn figma_package_passes_catalog_consumer_check() {
+    check_package("figma", "Figma", "https://mcp.figma.com/mcp").await;
+}
+
+#[tokio::test]
+async fn canva_package_passes_catalog_consumer_check() {
+    check_package("canva", "Canva", "https://mcp.canva.com/mcp").await;
+}
+
+#[tokio::test]
+async fn stripe_package_passes_catalog_consumer_check() {
+    check_package("stripe", "Stripe", "https://mcp.stripe.com/").await;
+}
+
+#[tokio::test]
+async fn supabase_package_passes_catalog_consumer_check() {
+    check_package("supabase", "Supabase", "https://mcp.supabase.com/mcp").await;
+}
+
+#[tokio::test]
+async fn vercel_package_passes_catalog_consumer_check() {
+    check_package("vercel", "Vercel", "https://mcp.vercel.com/").await;
+}
+
 #[test]
 fn connector_manifests_pass_standalone_catalog_ingest() {
-    for plugin in ["notion", "linear"] {
+    for plugin in [
+        "notion",
+        "linear",
+        "atlassian",
+        "figma",
+        "canva",
+        "stripe",
+        "supabase",
+        "vercel",
+    ] {
         let scratch = Scratch::directory("server-listed-plugin-connector");
         // The CLI selects .jsonc files; copy the package member without changing its bytes.
         fs::copy(
