@@ -118,8 +118,10 @@ fn recorded_with_setup_delay(
 ) -> Recorded {
     let reply = fixtures()[record].clone();
     let calls = if record == "unauthorized" { 2 } else { 1 };
-    // Auth rejection initializes a second session before the one permitted resend.
-    let expected = if calls == 2 { 6 } else { 3 };
+    // One era probe first (this stub is a legacy server, so the transport
+    // falls back to initialize). Auth rejection then initializes a second
+    // session before the one permitted resend.
+    let expected = if calls == 2 { 7 } else { 4 };
     let requests = Arc::new(Mutex::new(Vec::new()));
     let captured = requests.clone();
     let (endpoint, server) = crate::test_http::FixedRequestServer::start(
@@ -130,6 +132,9 @@ fn recorded_with_setup_delay(
             let input: Value =
                 serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             let (status, body, headers) = match input["method"].as_str().unwrap() {
+            // A session-based legacy server rejects the stateless probe with a
+            // 400 that carries no recognized modern error.
+            "server/discover" => (400, "missing session".to_string(), ""),
             "initialize" => (200, json!({"jsonrpc":"2.0","id":input["id"],"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"zai-fixture","version":"1"}}}).to_string(), ""),
             "notifications/initialized" => (202, String::new(), ""),
             "tools/call" => {
@@ -201,7 +206,8 @@ fn mcp_fixture_waits_for_durable_preparation_before_session_initialization() {
         crate::bounded::WAIT + std::time::Duration::from_millis(500),
     );
     assert!(record.result.is_ok(), "{:?}", record.result);
-    assert_eq!(record.requests.len(), 3);
+    // The era probe, then initialize, initialized and the call.
+    assert_eq!(record.requests.len(), 4);
 }
 
 #[test]
