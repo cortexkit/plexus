@@ -511,6 +511,69 @@ async fn preserving_update_has_typed_action_removals_and_checked_no_difference_h
 }
 
 #[tokio::test]
+async fn reviewed_action_update_samples_include_titles_and_preserved_access() {
+    let name = "@cortexkit/plugin-linear";
+    let base = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    let mut connector: Value = serde_json::from_slice(&base.connector).unwrap();
+    connector["actions_baseline"][1]["words"] =
+        json!({"to":"read an issue", "does":"reads an issue"});
+    let old = SignedPackage::new(name, "1.0.0", connector.clone(), json!({"method":"none"}));
+    let store = memory_store();
+    install(&store, &old);
+
+    let actions = connector["actions_baseline"].as_array_mut().unwrap();
+    assert_eq!(actions[0]["name"], "search_issues");
+    assert_eq!(actions[1]["name"], "get_issue");
+    actions[0]["risk"] = json!("write");
+    actions.remove(1);
+    actions.push(json!({
+        "name":"archive_issue",
+        "risk":"write",
+        "input_schema":{"type":"object","properties":{"issue_id":{"type":"string"}}},
+        "words":{"to":"archive an issue", "does":"archives an issue"},
+    }));
+    let next = SignedPackage::new(name, "2.0.0", connector, json!({"method":"none"}));
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    assert_eq!(only_fact(&reply)["connector"]["tools"], "reviewed");
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({
+            "from_version":"1.0.0", "keeps_access":false, "rows":[
+                {"change":"added", "label":"archive_issue", "after":{
+                    "risk":"write", "ask_first":false, "targets":[], "title":"Archive an issue"
+                }},
+                {"change":"removed", "label":"get_issue", "before":{
+                    "risk":"read", "ask_first":false, "targets":[], "title":"Read an issue"
+                }},
+                {"change":"changed", "label":"search_issues", "before":{
+                    "risk":"read", "ask_first":false, "targets":[]
+                }, "after":{"risk":"write", "ask_first":false, "targets":[]}},
+            ]
+        })
+    );
+    assert_sample("update-action-rows.json", &reply);
+
+    let mut narrower: Value = serde_json::from_slice(&old.connector).unwrap();
+    narrower["actions_baseline"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    let next = SignedPackage::new(name, "2.0.0", narrower, json!({"method":"none"}));
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({
+            "from_version":"1.0.0", "keeps_access":true, "rows":[
+                {"change":"removed", "label":"get_issue", "before":{
+                    "risk":"read", "ask_first":false, "targets":[], "title":"Read an issue"
+                }}
+            ]
+        })
+    );
+    assert_sample("update-action-rows-keeps-access.json", &reply);
+}
+
+#[tokio::test]
 async fn url_update_revokes_access_and_reports_both_exact_addresses() {
     let name = "@cortexkit/plugin-linear";
     let store = memory_store();

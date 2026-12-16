@@ -1081,6 +1081,16 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                 "actions_baseline names must be non-empty and unique".to_string(),
             ));
         }
+        // Fixed install-review row labels must not be confused with action names.
+        if matches!(
+            action.name.as_str(),
+            "connector" | "url" | "tools" | "sign_in"
+        ) {
+            return Err(ManifestError::InvalidField(format!(
+                "action name '{}' is reserved for install-review rows",
+                action.name
+            )));
+        }
         // This reviewed denylist catches known credential-returning tools, not
         // arbitrary vendor output. New actions still require a human secret review.
         if credential_returning_tool(&action.name) {
@@ -1917,6 +1927,24 @@ mod tests {
             value["actions_baseline"][0]["name"] = serde_json::json!(name);
             assert!(ingest_value(value).is_err(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn install_review_subjects_are_reserved_action_names() {
+        for name in ["connector", "url", "tools", "sign_in"] {
+            let mut value = rest_manifest_value();
+            value["actions_baseline"][0]["name"] = serde_json::json!(name);
+            match ingest_value(value) {
+                Err(ManifestError::InvalidField(message)) => assert_eq!(
+                    message,
+                    format!("action name '{name}' is reserved for install-review rows")
+                ),
+                result => panic!("expected reserved-name error for {name}: {result:?}"),
+            }
+        }
+        let mut value = rest_manifest_value();
+        value["actions_baseline"][0]["name"] = serde_json::json!("url_get");
+        assert!(ingest_value(value).is_ok());
     }
 
     #[test]
