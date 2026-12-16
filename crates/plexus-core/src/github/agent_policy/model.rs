@@ -32,6 +32,17 @@ impl AgentPolicy {
         }
         Ok(policy)
     }
+
+    pub fn is_github_agent_read(&self, kind: &str) -> bool {
+        self.rule_sets.github.as_ref().is_some_and(|rules| {
+            rules.kinds.iter().any(|entry| {
+                entry.kind == kind
+                    && entry.class == Class::Read
+                    && entry.approval == Approval::None
+                    && matches!(entry.identity, Identity::Agent)
+            })
+        })
+    }
 }
 
 pub(crate) fn lower_hex(value: &str, len: usize) -> bool {

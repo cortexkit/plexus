@@ -6,6 +6,52 @@ use crate::credentials::VaultRefusal;
 
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_KEYS: usize = 256;
+const HANDLE_READ_WINDOW: Duration = Duration::from_secs(3600);
+
+#[derive(Default)]
+pub(crate) struct HandleReadRefusalLog(Mutex<HashMap<String, Instant>>);
+
+impl HandleReadRefusalLog {
+    pub(crate) fn log(&self, handle: &str, action: &str, failure: super::BotCredentialFailure) {
+        let should_log = Self::record(
+            &mut self.0.lock().unwrap_or_else(|p| p.into_inner()),
+            handle,
+            Instant::now(),
+        );
+        if should_log {
+            let reason = failure.error.code();
+            let code = failure
+                .vault_refusal
+                .as_ref()
+                .and_then(|r| r.code.as_deref());
+            let class = failure
+                .vault_refusal
+                .as_ref()
+                .and_then(|r| r.class.as_deref());
+            crate::diag!(warn transport:
+                "GitHub handle read credential refused: handle={handle} action={action} reason={reason} vault_code={code:?} vault_class={class:?}");
+        }
+    }
+
+    fn record(last: &mut HashMap<String, Instant>, handle: &str, now: Instant) -> bool {
+        if let Some(time) = last.get_mut(handle) {
+            if now.duration_since(*time) < HANDLE_READ_WINDOW {
+                return false;
+            }
+            *time = now;
+            return true;
+        }
+        if last.len() == MAX_KEYS {
+            last.retain(|_, time| now.duration_since(*time) < HANDLE_READ_WINDOW);
+        }
+        // Dropping a live entry would let the same handle log again too early.
+        if last.len() == MAX_KEYS {
+            return false;
+        }
+        last.insert(handle.to_owned(), now);
+        true
+    }
+}
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(crate) enum VaultKeyPath {
@@ -101,6 +147,30 @@ impl VaultRefusalLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handle_read_refusals_are_limited_per_handle_per_hour() {
+        let mut last = HashMap::new();
+        let start = Instant::now();
+        let just_before = start + HANDLE_READ_WINDOW - Duration::from_secs(1);
+        assert!(HandleReadRefusalLog::record(&mut last, "app", start));
+        assert!(!HandleReadRefusalLog::record(&mut last, "app", just_before));
+        assert!(HandleReadRefusalLog::record(
+            &mut last,
+            "other",
+            just_before
+        ));
+        assert!(HandleReadRefusalLog::record(
+            &mut last,
+            "app",
+            start + HANDLE_READ_WINDOW
+        ));
+        assert!(!HandleReadRefusalLog::record(
+            &mut last,
+            "other",
+            start + HANDLE_READ_WINDOW
+        ));
+    }
 
     fn key(repository: &str, path: VaultKeyPath) -> Key {
         key_with_kind(repository, path, None)

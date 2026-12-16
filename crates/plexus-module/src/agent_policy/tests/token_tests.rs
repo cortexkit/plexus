@@ -2,7 +2,10 @@ use super::*;
 use crate::github_react_tests::{runtime_with_actions_and_provider, send, stamp, AGENT};
 use plexus_core::credentials::CkcredCredentialSource;
 use plexus_core::github::credential::HandleCredentialPreparer;
-use plexus_core::{MockResponse, MockTransport};
+use plexus_core::{
+    ActorSource, MockResponse, MockTransport, PollCycle, Poller, TriggerEvent,
+    ACTOR_TIMELINE_ACTION, AUTHORITY_POLL,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const REPO: &str = "org/repo";
@@ -331,6 +334,177 @@ fn draft_timeline_narrows_as_a_named_catalog_leg() {
     let status = health(&f.state);
     assert_eq!(status["token_legs"], json!({"narrowed":1,"broad":0}));
     assert_eq!(status["broad_suffix_legs"], json!({}));
+}
+
+fn poll_actor_timeline(f: &Fixture) -> TriggerEvent {
+    use plexus_core::{CatalogActionInput, GrantInput};
+
+    const OWNER: &str = "operator";
+    const FEED: &str = "poll_fixture_issues";
+    const COMMENTS: &str = "poll_fixture_comments";
+    const CONNECTION: &str = "poll-fixture";
+    let store = f.state.store();
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version":1,"key":"poll_fixture","name":"Poll Fixture",
+        "description":"Issue feed and comments for polling tests",
+        "reuse_path":"mcp_direct","reuse_rationale":"in-process poll fixture",
+        "tier":"S2","transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},
+        "auth":{"mode":"none"},"credential_bindings":[],
+        "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
+        "actions_baseline":[
+            {"name":FEED,"risk":"read","poll":{"item_kind":"issue","cursor_kind":"sync_token"}},
+            {"name":COMMENTS,"risk":"read"}
+        ],
+        "defaults":{"ask_first_risk":[],"rate_limit":{"calls_per_min":30}},"availability":"ga"
+    }))
+    .unwrap();
+    store
+        .upsert_manifest(plexus_core::storage::CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
+    store
+        .insert_connection(OWNER, CONNECTION, "poll_fixture", "active", &json!({}))
+        .unwrap();
+    for (name, args) in [
+        (
+            FEED,
+            json!({"owner":{"type":"string"},"repo":{"type":"string"},"sync_token":{"type":"string"}}),
+        ),
+        (
+            COMMENTS,
+            json!({"owner":{},"repo":{},"method":{},"issue_number":{},"perPage":{}}),
+        ),
+    ] {
+        let schema = json!({"type":"object","properties":args});
+        store
+            .upsert_catalog_action(&CatalogActionInput {
+                principal: OWNER.into(),
+                connection_id: CONNECTION.into(),
+                name: name.into(),
+                title: None,
+                schema_hash: plexus_core::jcs_sha256(&schema).unwrap(),
+                schema,
+                risk: "read".into(),
+                severity: "S2".into(),
+                ask_first: false,
+                status: "active".into(),
+                quarantine_reason: None,
+                reconciliation: None,
+            })
+            .unwrap();
+    }
+    for (connection, actions) in [
+        (CONNECTION, vec![FEED.into(), COMMENTS.into()]),
+        ("conn-react", vec![ACTOR_TIMELINE_ACTION.into()]),
+    ] {
+        store
+            .insert_grant(&GrantInput {
+                grant_id: format!("poll-{connection}"),
+                principal: OWNER.into(),
+                connection_id: connection.into(),
+                grantee_principal: OWNER.into(),
+                risk_ceiling: "read".into(),
+                action_selectors: actions,
+                authority_kind: AUTHORITY_POLL.into(),
+                expires_at: Some(i64::MAX / 2),
+            })
+            .unwrap();
+    }
+    let subscription = store
+        .subscribe_with_cursor_state(
+            OWNER,
+            CONNECTION,
+            FEED,
+            30,
+            &json!({}),
+            &json!({"owner":"org","repo":"repo"}),
+        )
+        .unwrap()
+        .unwrap()
+        .subscription_id;
+    store
+        .set_subscription_actor_source(
+            OWNER,
+            &subscription,
+            Some(&ActorSource {
+                connection_id: CONNECTION.into(),
+                action: COMMENTS.into(),
+                methods: vec!["get_comments".into()],
+            }),
+        )
+        .unwrap();
+    f.transport
+        .set_response_for_method(COMMENTS, "get_comments", MockResponse::Success(json!([])));
+    f.transport.set_response_for_method(ACTOR_TIMELINE_ACTION, "", MockResponse::Success(json!([
+        {"actor":{"login":"timeline-reviewer"},"event":"labeled","created_at":"2026-08-20T12:01:00Z"}
+    ])));
+    let poller = Poller::new(f.state.runtime.engine.clone());
+    for (title, token) in [("before", "one"), ("after", "two")] {
+        f.transport.set_response_for_method(
+            FEED,
+            "",
+            MockResponse::Success(json!({
+                "items":[{"id":"issue-17","number":17,"title":title}],"next_cursor":token
+            })),
+        );
+        let result = poller.poll_once(OWNER, &subscription);
+        assert!(
+            matches!(result, PollCycle::Completed { inserted: 1, .. }),
+            "{result:?}"
+        );
+        if title == "before" {
+            // Put the previous observation before the timeline event without
+            // relying on the clock at which the test happens to run.
+            rusqlite::Connection::open(f.scratch.path()).unwrap().execute(
+                "UPDATE trigger_events SET activity_at_ms=1787227200500 WHERE subscription_id=?1",
+                [&subscription],
+            ).unwrap();
+            assert!(f.vault.calls().is_empty());
+        }
+    }
+    store
+        .list_events(OWNER, None, Some(&subscription))
+        .unwrap()
+        .into_iter()
+        .find(|event| event.payload["title"] == "after")
+        .unwrap()
+}
+
+#[test]
+fn poll_actor_timeline_uses_only_the_narrowed_handle_token() {
+    let f = issue_search_fixture();
+    let event = poll_actor_timeline(&f);
+    assert_eq!(f.vault.calls(), [narrowed(ACTOR_TIMELINE_ACTION, 6)]);
+    assert_eq!(event.actor_logins, Some(vec!["timeline-reviewer".into()]));
+    let timeline = f
+        .transport
+        .requests()
+        .into_iter()
+        .find(|request| request.action == ACTOR_TIMELINE_ACTION)
+        .unwrap();
+    assert_eq!(
+        timeline.args,
+        json!({"owner":"org","repo":"repo","issue_number":17,"page":1,"per_page":100})
+    );
+}
+
+#[test]
+fn poll_actor_timeline_uncovered_kind_never_reads_a_credential() {
+    let f = Fixture::new(true);
+    let event = poll_actor_timeline(&f);
+    assert_eq!(f.vault.calls(), []);
+    assert!(!f
+        .transport
+        .requests()
+        .iter()
+        .any(|request| request.action == ACTOR_TIMELINE_ACTION));
+    assert_eq!(event.actor_logins, None);
+    assert!(event.actor_unknown.is_some());
+    let rows = f.state.store().list_audit("operator").unwrap();
+    assert!(rows.iter().any(|row| {
+        row.action.as_deref() == Some(ACTOR_TIMELINE_ACTION)
+            && row.outcome.as_deref() == Some("not_sent")
+            && row.reason_code == "handle_credential_unresolvable{class: transient}"
+    }));
 }
 
 fn issue_edit() -> Value {

@@ -9,7 +9,9 @@ use crate::credentials::{
 };
 
 mod refusal_log;
-pub(crate) use refusal_log::{VaultKeyPath, VaultRefusalLog};
+pub(crate) use refusal_log::{HandleReadRefusalLog, VaultKeyPath, VaultRefusalLog};
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 const EXPIRY_MARGIN_MS: i64 = 60_000;
 
@@ -114,6 +116,17 @@ pub trait HandleCredentialProvider: Send + Sync {
 /// Selects a policy token for a governed bot leg. `None` leaves the existing
 /// scoped credential path in charge; an error must never fetch a broad token.
 pub trait GithubPolicyTokens: Send + Sync {
+    /// Mint for an ordinary handle read. This path requires an applied policy
+    /// and never gives the caller permission to use a broad credential.
+    fn prepare_handle_read(
+        &self,
+        agent: &str,
+        identity: &str,
+        action: &str,
+        repository: &str,
+        args: &serde_json::Value,
+    ) -> Result<ResolvedCredential, BotCredentialFailure>;
+
     fn prepare(
         &self,
         agent: &str,

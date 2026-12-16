@@ -612,8 +612,12 @@ fn later_permanent_refusal_reports_durable_legs() {
 
 #[test]
 fn ordinary_search_refuses_raw_query_and_builds_bound_query() {
-    let (_scratch, _, engine, transport, _) =
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
+    let (_scratch, _, mut engine, transport, _) =
         setup("bound-search", &[("github.issue.search", "read")]);
+    engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(
+        ResolvedCredential::anonymous(),
+    )));
     for field in ["q", "query"] {
         let mut args = json!({"repositories":["org/repo"],"terms":"bug"});
         args[field] = json!("repo:elsewhere/private");

@@ -755,7 +755,13 @@ fn pr_review_without_a_posting_event_refuses_before_any_vendor_call() {
 /// real route principal.
 #[test]
 fn prefrontal_reads_through_an_imported_handle() {
-    let fixture = imported("closure-prefrontal-read", INVENTORY_WRITES);
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
+    let mut fixture = imported("closure-prefrontal-read", INVENTORY_WRITES);
+    fixture
+        .engine
+        .set_github_policy_tokens(Arc::new(FixedHandleReadToken(
+            plexus_core::ResolvedCredential::anonymous(),
+        )));
     // `since` is not an argument of the issue read, so it is dropped rather
     // than sent, and the routing `repository` never reaches the vendor.
     let issue = plexus_core::github::reads::read(
