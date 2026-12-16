@@ -152,10 +152,10 @@ impl WatchError {
     pub fn message(&self) -> &'static str {
         match self {
             Self::InvalidRequest => "Expected ensure or end, an owner/name repository and kind, a positive number only for issues and pull requests, and a future expiry for ensure (at most 30 days for an outside watch).",
-            Self::AgentIdentityRequired => "GitHub watches require reserved:basal on an agent-stamped flow route.",
+            Self::AgentIdentityRequired => "GitHub watches require reserved:basal on a Fonso-stamped flow route.",
             Self::RepositoryNotPublic => "The GitHub repository is private, missing, or not confirmed public.",
             Self::ItemNotFound => "The GitHub item was not found.",
-            Self::Limit => "Outside GitHub watches are limited to 5 per agent and 25 overall.",
+            Self::Limit => "Outside GitHub watches are limited to 5 per Fonso and 25 overall.",
             Self::GrantMissing => "Basal needs the read-only poll grants for this GitHub watch.",
             Self::StoreFailure => "The GitHub watch store could not be accessed.",
             Self::ReadFailed { item: true, .. } => "GitHub refused the item read; the item may not exist, or GitHub failed. Check the repository and number, then retry.",

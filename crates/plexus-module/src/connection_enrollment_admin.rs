@@ -266,7 +266,7 @@ fn plan_write(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Resu
     if grantees.is_empty() {
         return Err(refusal(
             "grantees_required",
-            "name each agent that may use the connection with --grantee",
+            "name each Fonso that may use the connection with --grantee",
         ));
     }
     let invoke_actions = match request.invoke_actions {

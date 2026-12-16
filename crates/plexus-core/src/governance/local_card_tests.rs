@@ -218,7 +218,7 @@ fn card_option_ids_effects_labels_and_complete_preview() {
     assert_eq!(option_ids(&body), ["approve", "always_action", "deny"]);
     assert_eq!(
         body["options"][1]["label"],
-        "Always allow an Alfonso (agent-a) to do this"
+        "Always allow a Fonso (agent-a) to do this"
     );
     let mut scope = agent_scope("agent-a", false);
     scope.owner = "reserved:prefrontal".into();
@@ -236,7 +236,7 @@ fn scope_answer_commits_one_agent_rule_before_dispatch() {
     let row = request_row(&engine, &id);
     assert_eq!(
         last_card(&cards)["options"][2]["label"],
-        "Always allow an Alfonso (agent-a) to send to anyone at aab.com"
+        "Always allow a Fonso (agent-a) to send to anyone at aab.com"
     );
     let before = generation(&engine);
     assert_eq!(
@@ -456,7 +456,7 @@ fn browser_host_scope_names_the_registered_domain_and_its_subdomains() {
     );
     assert_eq!(
         body["options"][2]["label"],
-        "Always allow an Alfonso (agent-a) to navigate to aab.com and its subdomains"
+        "Always allow a Fonso (agent-a) to navigate to aab.com and its subdomains"
     );
     held(&engine, agent_call(&["https://localhost/x"]));
     assert_eq!(
@@ -489,11 +489,11 @@ fn fleet_name_is_cleaned_and_used_without_changing_the_holder() {
     assert_eq!(recorded[0].rule.target, RuleTarget::Action);
     assert_eq!(
         RuleHolder::AnyLocal.local_label(None).as_deref(),
-        Some("any Alfonso")
+        Some("any Fonso")
     );
     assert_eq!(
         RuleHolder::Module.local_label(None).as_deref(),
-        Some("calls made without an Alfonso")
+        Some("calls made without a Fonso")
     );
 }
 

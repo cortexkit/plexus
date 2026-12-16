@@ -388,7 +388,7 @@ search action within the connection's read ceiling, not a wildcard grant or a
 grant on the old Tavily/Firecrawl MCP app. `grant` applies immediately; it has no
 `--apply` flag. The action is active with its reviewed schema. Record grant IDs
 for rollback. A successful
-`direct` probe proves only `direct`'s authority, not an agent's or module's.
+`direct` probe proves only `direct`'s authority, not a Fonso's or module's.
 
 For Z.AI, compare the discovered tool schema with the pinned query/count field
 selection and fixtures. Stop if the vendor shape cannot be mapped. If an

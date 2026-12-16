@@ -142,7 +142,7 @@ commands:
   remove-policy  remove a policy (idempotent)
   review-action  show the pinned and current schema, with property-level diff
   repin-action   re-pin one action after reviewing its current schema
-  handle-grant   add write abilities, poll reads, or agent-bot reads to imported
+  handle-grant   add write abilities, poll reads, or Fonso bot reads to imported
                  GitHub handles
   handle-unbind  remove one repository from a GitHub handle
   handle-bind    bind more repositories to one imported GitHub handle
@@ -156,7 +156,7 @@ commands:
                  connect a web search provider and grant its callers under one
                  confirmation (preview by default)
   add-write-connection
-                 enroll a write-capable connection and the authority its agents
+                 enroll a write-capable connection and the authority its Fonsos
                  use under one confirmation (preview by default)
   add-poll-connection
                  enroll a polled connection and its event consumers under one
@@ -191,7 +191,7 @@ preview or --apply. Inspect list-grants/list-policies before changing authority.
 Transport exit 2 means no daemon connection was made; exit 3 means the outcome
 is unknown after submission. Inspect state before retrying an exit-3 operation.
 
-    Omit --agent for the module-only (SQL NULL) key, not all agents.
+    Omit --agent for the module-only (SQL NULL) key, not all Fonsos.
     Email addresses are trimmed and lowercased. Phone identifiers are only trimmed.
     Add/remove previews and applied changes are audited. Approval never adds an entry.
 
@@ -266,7 +266,7 @@ repin-action --connection <id> --action <name> --expected-hash <hash>
 handle-grant (--handle <app_handle_id> | --all-handles) --actions a,b,c --carrier <principal>
              --effect allow|ask_first|block [--apply]
     Adds the listed writes, plus every read and leg they imply, to the handle's
-    connection ceiling, its agent's grants and the named module's grant (e.g.
+    connection ceiling, its Fonso's grants and the named module's grant (e.g.
     reserved:aft), with policies at the given effect. Without --apply this is a
     dry run that prints the plan and writes nothing. Remove authority with
     revoke-grant and remove-policy. The default kind is invoke. --all-handles
@@ -284,13 +284,13 @@ handle-grant --handle <app_handle_id> --actions a,b --kind poll [--apply]
 
 handle-grant (--handle <app_handle_id> | --all-handles) --kind read
              --carrier <principal> --actions a,b [--apply]
-    Adds exactly the listed agent-bot reads to the handle ceiling and carrier's
+    Adds exactly the listed Fonso bot reads to the handle ceiling and carrier's
     module grant (e.g. reserved:aft), creating the grant if needed. Accepted:
     github.repo.get, github.search.code, github.search.issues,
     github.actions.job.get, github.actions.job_log. Both job actions are needed
     for a bot job log read. Missing catalog rows are seeded from the reviewed
     manifest with AddMissing semantics; disabled/quarantined rows stay refused.
-    No agent grants or policies change. --all-handles selects enabled handles
+    No Fonso grants or policies change. --all-handles selects enabled handles
     only. Preview writes nothing; --apply uses one operator confirmation and
     one audited transaction for all selected handles. Rerunning is a no-op.
 
@@ -298,7 +298,7 @@ handle-unbind --handle <app_handle_id> --repo <owner/name> [--apply]
   Preview by default; removing the last repository is allowed. Grants and policies stay.
 
 handle-bind --handle <app_handle_id> --repositories owner/a,owner/b [--apply]
-    Binds the listed repositories to the handle, so its agent's writes reach
+    Binds the listed repositories to the handle, so its Fonso's writes reach
     them. Each must share the handle's owner, be bound to no other handle, and
     be listed by the handle's own installation. All are bound or none is.
     Without --apply this is a dry run that prints the plan and writes nothing.
@@ -320,7 +320,7 @@ delete-connection --connection <id> [--apply]
     delete and writes nothing.
 
 set-web-search-limit --backend <name> --per-caller <n> --per-backend <n> [--apply]
-    Sets how many web_search calls one caller (a principal, plus its agent
+    Sets how many web_search calls one caller (a principal, plus its Fonso
     when the call carries one) and all callers together may make per minute
     through a backend from the provider name table. --backend grep_app sets
     the same limits for code_search calls. Without a stored row the limits
@@ -417,7 +417,7 @@ onboard-github-bot --inventory <file> --actions a,b --carrier <principal>
     github-grant-import.v1 JSON file holding exactly the one handle. The
     handle's installation is listed on GitHub once, while planning, even for
     a preview; nothing is sent to GitHub after the confirmation. Binding a
-    repository the active AFT gh shim manifest does not map to the same agent
+    repository the active AFT gh shim manifest does not map to the same Fonso
     makes the shim refuse every governed bot write, so an applied run that
     binds any repository requires --shim-manifest-maps-repo, your statement
     that the active manifest already maps them, and the confirmation repeats
@@ -786,7 +786,7 @@ macro_rules! command {
 
 const COMMANDS: &[CommandSpec] = &[
     command!("connector-home", "Manage the connector home role", [], ["status" => "Read the live connector home role"]),
-    command!("agent-policy", "Manage the agent policy gate", [], ["preview" => "Preview the agent policy gate", "enable" => "Enable the agent policy gate", "disable" => "Disable the agent policy gate"]),
+    command!("agent-policy", "Manage the Fonso policy gate", [], ["preview" => "Preview the Fonso policy gate", "enable" => "Enable the Fonso policy gate", "disable" => "Disable the Fonso policy gate"]),
     command!(
         "import-store",
         "Import an old store offline",
@@ -1034,7 +1034,7 @@ fn option_description(flag: &str) -> &'static str {
         "--read-actions" => "Comma-separated read actions",
         "--poll-actions" => "Comma-separated poll actions",
         "--shim-manifest-maps-repo" => "Assert that the shim manifest maps repositories",
-        "--agent" => "Agent id (omit for the module-only key)",
+        "--agent" => "Fonso id (omit for the module-only key)",
         _ => "",
     }
 }
@@ -1977,7 +1977,7 @@ fn composite_lines(result: &Value) -> Vec<String> {
     }
     if let Some(handle) = result["app_handle_id"].as_str() {
         lines.push(format!(
-            "handle:     {handle} ({}) for agent {}",
+            "handle:     {handle} ({}) for Fonso {}",
             text(&result["handle"]),
             text(&result["agent_id"])
         ));

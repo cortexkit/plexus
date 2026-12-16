@@ -4,7 +4,7 @@ The GitHub facade (`github.bot_request`) combines repository binding, authorizat
 
 ## Identity (gate G1)
 
-- Require the daemon route scope to name an agent and allow it to act as that agent (`delegates` and `owner_authorized`). Resolve only that agent's bound bot.
+- Require the daemon route scope to name a Fonso and allow it to act as that Fonso (`delegates` and `owner_authorized`). Resolve only that Fonso's bound bot.
 - A missing or non-delegating scope refuses `delegating_scope_required`. A bot write never falls back to a default identity.
 - Signed agent tokens and the signing-key lookup are retired. `assertion` and `agent_assertion` are undeclared arguments, refused by field name before any handler runs.
 
@@ -26,7 +26,7 @@ Both fields are required, the handle is a string, and the generation is a
 non-negative integer. Other keys and malformed values refuse `invalid_request`
 with the offending `expect` field named and `transmission: not_sent`.
 
-After selecting the agent's handle and checking its repository binding, the facade
+After selecting the Fonso's handle and checking its repository binding, the facade
 first checks for a terminal nonce replay. For a new or resumable write, the expectation
 is compared at authority-baseline capture: the handle must match G2's selected
 handle, and the generation must match the baseline's `repo_binding_generation`,
@@ -73,7 +73,7 @@ existing behavior except for the additive route-refusal role.
 
 - `GithubGovernanceSeams` holds `Arc<PlexusStore>` and the scoped credential provider. The daemon installs it in its governance engine.
 - The production `facade_only` is `catalog::facade_only_from_stored_manifest`. Seen markers use `github.bot_request`, not ordinary invoke. Both AFT and Prefrontal carry stamp-only bot writes.
-- Facade audit rows record the stamped agent and resolved `app_handle_id`, NULL before resolution. The token-only claimed bot login is no longer written; its additive audit column remains NULL.
+- Facade audit rows record the stamped Fonso and resolved `app_handle_id`, NULL before resolution. The token-only claimed bot login is no longer written; its additive audit column remains NULL.
 - Recheck the daemon scope before each write. Flows require the Basal carrier and `flow_id`; an ask-first policy refuses `consent_unavailable` without claiming a receipt or parking an approval.
 - Deploy the identity-token cutover in a restart window; there is no compatibility mode.
 - Log the principal the vault route opened as on every credential refusal. A read that arrives as `direct` is refused `not_found`, byte-identical to a missing record.

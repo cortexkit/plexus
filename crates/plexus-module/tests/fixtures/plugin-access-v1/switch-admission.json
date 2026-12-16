@@ -26,7 +26,7 @@
   "fleet_unavailable": {
     "error": {
       "code": "fleet_unavailable",
-      "message": "could not read the Alfonso fleet"
+      "message": "could not read the Fonso fleet"
     }
   },
   "missing": {
@@ -60,7 +60,7 @@
   "unknown_agent": {
     "error": {
       "code": "unknown_agent",
-      "message": "the Alfonso is not in the fleet"
+      "message": "the Fonso is not in the fleet"
     }
   }
 }

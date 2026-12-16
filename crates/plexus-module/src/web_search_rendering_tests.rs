@@ -177,7 +177,7 @@ fn refusals_name_their_code_and_what_to_do() {
     );
     assert_eq!(
         refused(json!({"code": "agent_not_granted", "message": "x"})),
-        "web_search was refused (agent_not_granted): plexus holds no web search grant for this agent. An operator must grant it; retrying fails the same way until then."
+        "web_search was refused (agent_not_granted): plexus holds no web search grant for this Fonso. An operator must grant it; retrying fails the same way until then."
     );
 }
 

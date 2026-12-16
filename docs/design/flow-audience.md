@@ -1,12 +1,12 @@
 # Flow repository visibility
 
-## Agent-owned flows
+## Fonso-owned flows
 
 For `reserved:basal` routes with both `flow_id` and `agent_id`, `github_read`
 issue reads (`github.issue.get`, `github.issue_comments.list`, and
 `github.issue.search`) use the same enabled-bot repository visibility rule as CI
 reads. `scope::basal_flow_read_agent` selects these routes, as it does for
-`events_get`. Every named repository must currently belong to that agent's bot;
+`events_get`. Every named repository must currently belong to that Fonso's bot;
 search cannot combine an owned repository with another bot's repository.
 The shared read check runs before connection resolution, grants or reservations
 and rechecks each page before authorization and dispatch. A repository outside
@@ -15,11 +15,11 @@ Visibility does not confer authority: allowed repositories still pass every
 existing grant and policy check, with scope used for attribution only.
 
 This fence does not apply to non-flow callers or routes carried by other
-modules, even when they have an agent stamp. Agentless global flows continue to
-use Basal's grants on any bound repository. Agentless workspace flows retain
+modules, even when they have a Fonso stamp. Global flows without a Fonso continue to
+use Basal's grants on any bound repository. Workspace flows without a Fonso retain
 the audience rules below, including the free-text search refusal.
 
-## Agentless flow audience
+## Flow audience without a Fonso
 
 Only `reserved:basal` routes stamped with `flow_id` and no `agent_id` consult
 `prefrontal-core`'s `flow.audience`. The lookup uses Plexus's own unscoped
@@ -28,8 +28,8 @@ borrowing any authority from the flow's scope. Successes are
 cached in memory by flow ID for less than 30 seconds measured from lookup start;
 refusals are never cached. Core's opaque revision travels with the cached answer.
 Unconfigured routes, timeouts, unknown reply shapes and core failures refuse
-before connector authorization or dispatch. An agent audience requires an agent
-stamp and refuses an agentless call.
+before connector authorization or dispatch. A Fonso audience requires a Fonso
+stamp and refuses a call without one.
 
 Workspace reach is an additional pre-dispatch fence, never a substitute for
 Basal's existing grants. Excluded repositories refuse before the grant checks;
@@ -55,9 +55,9 @@ global binding generation even when visibility removes rows. Bindings are
 lowercase, sorted by repository and limited to enabled handles whose
 connections have active module invoke grants for the caller.
 
-An agent-stamped Basal flow sees only that agent's bindings. An agentless
-workspace flow receives the intersection with its existing repository audience
-instead of a wholesale refusal; an agentless global flow or ordinary module
+A Fonso-stamped Basal flow sees only that Fonso's bindings. A workspace
+flow without a Fonso receives the intersection with its existing repository audience
+instead of a wholesale refusal; a global flow without a Fonso or ordinary module
 caller sees all module-granted enabled bindings. This action writes one audit
 row but never contacts GitHub, reserves a read budget or requires connector home.
 The byte-exact Basal example is in
@@ -103,10 +103,9 @@ and `requests` refuse because they can expose stored repository selectors
 without a resolvable target. Other management operations keep their existing
 principal/direct-only checks.
 
-`grants.would_ask` accepts a flow ID but no repository. It checks the agentless
-flow's audience once per request (using the same bounded cache), returning each
-item as `no` on audience refusal or agent-audience mismatch. Otherwise it predicts
-only grants and policy, as for agent-stamped flows. Repository reach is checked
+`grants.would_ask` accepts a flow ID but no repository. It checks the audience of the flow without a Fonso once per request (using the same bounded cache), returning each
+item as `no` on audience refusal or Fonso-audience mismatch. Otherwise it predicts
+only grants and policy, as for Fonso-stamped flows. Repository reach is checked
 on the real call; an allowed workspace repository agrees with this prediction.
 
 Prefrontal's published v1 conformance vectors are vendored byte-for-byte in

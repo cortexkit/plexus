@@ -10,13 +10,13 @@
   "comment_author": null,
   "comment_excerpt": null,
   "comment_url": null,
-  "event_key": "5650e71861369ba5b69b1cc2cce91c793df2439810e164966dd56034a5484033",
+  "event_key": "8d49fba2c11100f437bcf7096f1390143a7787ac8d8837ba99790b4a6a52e21a",
   "kind": "issue",
   "number": 7,
-  "observed_at": "2026-11-27T23:58:06.170Z",
+  "observed_at": "2026-12-16T18:50:08.146Z",
   "repo": "outside/repo",
   "state": "open",
   "title": "watched",
-  "updated_at": "2026-11-27T23:58:06.161Z",
+  "updated_at": "2026-12-16T18:50:08.129Z",
   "url": "https://github.com/outside/repo/issues/7"
 }

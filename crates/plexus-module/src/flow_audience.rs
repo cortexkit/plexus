@@ -236,7 +236,7 @@ impl FlowAudiences {
         let answer = self.lookup(flow_id)?;
         if matches!(answer.audience, Audience::Agent { .. }) {
             return Err(json!({"error":{"code":"flow_audience_mismatch",
-                "message":"agent-audience flow requires an agent stamp", "transmission":"not_sent"}}));
+                "message":"Fonso-audience flow requires a Fonso stamp", "transmission":"not_sent"}}));
         }
         Ok(answer.audience)
     }

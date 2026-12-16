@@ -1,8 +1,8 @@
 # Target rules
 
-Target rules let a person decide where an Alfonso can act through a service
+Target rules let a person decide where a Fonso can act through a service
 connection. For example, an approval card can offer to always allow one
-Alfonso to send mail to `alex@example.com`. The rule does not grant access to
+Fonso to send mail to `alex@example.com`. The rule does not grant access to
 the connection. Plexus still checks the caller's grants, connection policy,
 resource filters and other governance requirements.
 
@@ -42,14 +42,14 @@ can have only Bcc recipients, for example.
 
 Plexus matches live rules for the connection owner, action and caller. The
 daemon supplies the caller identity; tool arguments cannot choose it. Rules
-can cover a named local Alfonso, any local Alfonso, a call without an Alfonso,
-or a specific paired caller. A rule for any local Alfonso does not cover paired
+can cover a named local Fonso, any local Fonso, a call without a Fonso,
+or a specific paired caller. A rule for any local Fonso does not cover paired
 callers or calls that use only the carrying module's authority.
 
 1. A `block` policy refuses the call even if it already has an approval.
 2. Plexus selects the most specific applicable rule for each target: exact
    address or host before domain before whole action, then a named action before
-   `*`, then a specific holder before any local Alfonso. A deny wins a tie.
+   `*`, then a specific holder before any local Fonso. A deny wins a tie.
    If any winning rule is a deny, the call is refused.
 3. If every target has a winning allow, the rules satisfy consent under either
    `allow` or `ask_first`. An email domain matches only that domain; a web domain
@@ -67,7 +67,7 @@ a new block or a winning deny.
 ## What the card offers
 
 Approving once sends only the call shown on the card and saves no standing rule.
-Declining once also saves no rule. When a local Alfonso's call needs approval,
+Declining once also saves no rule. When a local Fonso's call needs approval,
 the card can offer to remember the exact uncovered destinations, or to allow
 a targetless action. If all uncovered destinations share one eligible domain
 of the same kind, the card can also offer that wider scope. Known public email
@@ -85,7 +85,7 @@ lists or message text.
 ## Managing and backing up rules
 
 The Service Connections app can add a rule through `rules.add` for a named
-Alfonso or any local Alfonso. The app supplies the connection, action, holder
+Fonso or any local Fonso. The app supplies the connection, action, holder
 and `allow` or `deny` effect. With a target, it supplies the kind, `exact` or
 `domain` scope, and value; without one, the rule covers the action itself.
 `policies.list` and `policies.set` read and change connection policy; `audit.list`

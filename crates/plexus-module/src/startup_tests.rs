@@ -108,12 +108,12 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     }
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
-        "27923169f9cafa9cd7aa41e0989430d39edcda2cc15ee3a4869ae10b9472bf7e",
-        "only grant-revoke/v1, tool-views/v1, the connection tool and MCP operations, the sign-in scopes query, the revoke confirmation declarations, hosts_third_party_code, the plugin switch descriptions, the Callosum phone and app declarations, the web_search resume schema, and removal of the archive admin operations may change HELLO outside build provenance"
+        "a07556b9c68ea7ed26612b6f68bacacd99aeec23854886014caf89ed9526f375",
+        "registration HELLO bytes after removing the documented compatibility additions changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "f61ea58aeeb5bd91d48af2e1294a4ee024995b2b2ea24d2145fd048f471cfd4f",
+        "8834ef73091042204c7b1b9942a3901fdf49d23273b85573077e795100a4cbdf",
         "registration HELLO bytes outside build provenance changed"
     );
 }

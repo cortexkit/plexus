@@ -557,7 +557,7 @@ async fn wildcard_action_rule_samples() {
     let (id, check, prompt) = begin_check(&mut rig, ADD, params.clone()).await;
     assert_eq!(
         prompt["summary"],
-        "Let any Alfonso use Test Mail (work) for all actions without asking"
+        "Let any Fonso use Test Mail (work) for all actions without asking"
     );
     let reply = answer_check(&mut rig, id, &check, None).await;
     let mut added = sample_frame(&reply);

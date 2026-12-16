@@ -104,7 +104,7 @@ pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
     PublishedEvent {
         name: PLUGIN_ACCESS_CHANGED,
         headers: &["agent", "package"],
-        summary: "An Alfonso's access to an installed plugin changed.",
+        summary: "A Fonso's access to an installed plugin changed.",
     },
 ];
 

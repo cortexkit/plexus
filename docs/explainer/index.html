@@ -125,10 +125,10 @@
 <section class="page show" id="overview">
   <div class="eyebrow">Connector substrate</div>
   <h1>PLEXUS</h1>
-  <p class="lead">One governed door between agents and every outside service. Connectors are reviewed <b>data</b>, not code.</p>
+  <p class="lead">One governed door between Fonsos and every outside service. Connectors are reviewed <b>data</b>, not code.</p>
 
   <div class="callout">
-    <b>The problem it exists for.</b> An agent is a language model. If it calls GitHub directly with your token,
+    <b>The problem it exists for.</b> A Fonso is a language model. If it calls GitHub directly with your token,
     then any confused reasoning or injected instruction can close issues, push commits, or comment as you.
     Plexus puts a gate in front of every outside call: what may be called, by whom, at what risk, with which
     credential, and with an audit row for each one.
@@ -148,10 +148,10 @@
 
   <h2>What is not negotiable</h2>
   <ul>
-    <li><b>Credentials never enter a tool argument.</b> An agent cannot pass a secret to plexus; credential material
+    <li><b>Credentials never enter a tool argument.</b> A Fonso cannot pass a secret to plexus; credential material
       arrives only through an out-of-band operator ceremony. The guard is asserted at the wire, not just in a unit test.</li>
     <li><b>Authority only narrows.</b> Four links, each a subset of the last. Overreach is refused, never clamped.</li>
-    <li><b>Every dispatch is mediated.</b> There is no path from an agent to a vendor that skips the governance pipeline.</li>
+    <li><b>Every dispatch is mediated.</b> There is no path from a Fonso to a vendor that skips the governance pipeline.</li>
     <li><b>Fail closed.</b> Missing grant, unknown action, unverified principal, unreachable decision plane — all refuse.</li>
   </ul>
 
@@ -206,7 +206,7 @@
   <h2>Four kinds of authority, deliberately separate</h2>
   <table>
     <tr><th class="mono">kind</th><th>authorizes</th><th>notes</th></tr>
-    <tr><td class="mono">invoke</td><td>An agent calling an action now, in a visible conversation.</td><td class="dim">Cannot poll.</td></tr>
+    <tr><td class="mono">invoke</td><td>A Fonso calling an action now, in a visible conversation.</td><td class="dim">Cannot poll.</td></tr>
     <tr><td class="mono">poll</td><td>A background watch reading on a timer, unattended.</td><td class="dim">Cannot invoke.</td></tr>
     <tr><td class="mono">connection_admin</td><td>Reconfiguring or revoking a connection.</td><td class="dim">Cannot read vendor data.</td></tr>
     <tr><td class="mono">events_consume</td><td>Another principal reading and acking a connection's collected events.</td><td class="dim">Cross-principal; grants no polling.</td></tr>
@@ -214,15 +214,15 @@
 
   <h2>Where privileged operations live</h2>
   <p>Ticket issuance and grant minting sit on a <b>ManagementSurface</b> role, structurally unreachable from the MCP
-  gateway that serves agents. The handler additionally requires <code>Principal::Direct</code>, because the daemon
+  gateway that serves Fonsos. The handler additionally requires <code>Principal::Direct</code>, because the daemon
   applies no principal check to management targets — so that check is load-bearing against other supervised modules,
   not decoration.</p>
 
   <div class="callout hot">
     <b>Honest limit.</b> <code>Principal::Direct</code> means "any code running as this user", which is provenance
-    rather than authorization. An agent with shell access can already read the vault handles at <code>0600</code> and
+    rather than authorization. A Fonso with shell access can already read the vault handles at <code>0600</code> and
     act at a vendor without minting anything. An approval ceremony would not close this, so plexus does not ship
-    one: while an agent can act as the operator directly, an approval gate would only be theatre. See
+    one: while a Fonso can act as the operator directly, an approval gate would only be theatre. See
     <a data-jump="status">Built &amp; limits</a>.
   </div>
 </section>
@@ -279,11 +279,11 @@
 
 <!-- ─────────────────────────── SURFACE ─────────────────────────── -->
 <section class="page" id="surface">
-  <div class="eyebrow">5 agent tools · 4 operator ops</div>
+  <div class="eyebrow">5 Fonso tools · 4 operator ops</div>
   <h1>The tool surface</h1>
-  <p class="lead">Deliberately small. Five tools an agent can see, and four operations only an operator can reach.</p>
+  <p class="lead">Deliberately small. Five tools a Fonso can see, and four operations only an operator can reach.</p>
 
-  <h2>Agent-facing facade</h2>
+  <h2>Fonso-facing facade</h2>
   <table>
     <tr><th class="mono">tool</th><th class="mono">ops</th><th>what it is for</th></tr>
     <tr><td class="mono">catalog</td><td class="mono">apps · list · inspect</td><td>Discover connectable vendors and the actions available on a connection.</td></tr>
@@ -339,7 +339,7 @@
   convention.</p>
 
   <div class="callout ok">
-    <b>What plexus provides that a shell does not.</b> An agent with bash can reach GitHub directly, so plexus is not
+    <b>What plexus provides that a shell does not.</b> A Fonso with bash can reach GitHub directly, so plexus is not
     a containment boundary on this host. What it provides is <b>custody and accountability</b>: every governed call is
     journaled with arguments hashed, per-action risk gates apply, ask-first parks a human decision, and unattended
     polling works when nobody is in session. The containment boundary is the machine, and honesty about that is why
@@ -417,7 +417,7 @@
     <li><b>The reachable action set is fixed at registration</b> and refused again at runtime, so reading a
       registration tells you everything a probe can touch without reading its script.</li>
     <li><b>A probe returns a value, never a message.</b> The return is a declared scalar or flat struct, validated on
-      <i>every run</i>. This closes an injection path: a probe's output flows into another agent's instruction
+      <i>every run</i>. This closes an injection path: a probe's output flows into another Fonso's instruction
       channel, and free prose there would let an authored script write instructions.</li>
     <li><b>A malformed return never retires the watch.</b> It reports a reason code and leaves the subscription
       active, because a buggy script silently killing the watch it serves is the failure the feature exists to prevent.</li>
@@ -445,7 +445,7 @@
     <li><b>Operator ceremony</b> — tickets, grants, revocation, and a grants listing for the app to render.</li>
     <li><b>Trigger fleet</b> — five cursor strategies and cross-principal event consumption.</li>
     <li><b>Probe sandbox and registration</b> — QuickJS-in-WASM, proven end to end against a live vendor.</li>
-    <li><b>Agent identity seam</b> — resolves an asserted agent to a GitHub identity, refusing rather than substituting.</li>
+    <li><b>Fonso identity seam</b> — resolves an asserted Fonso to a GitHub identity, refusing rather than substituting.</li>
     <li><b>Conformance harness</b> — per-connector fixtures, wire traces, live drift, shipped-manifest ingest tests.</li>
   </ul>
 

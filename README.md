@@ -5,7 +5,7 @@
 > Breaking changes will happen between versions, including changes to its settings,
 > stored data and interfaces. Pin an exact version if you depend on it.
 
-plexus is the connectors plane for CortexKit. It gives agents structured,
+plexus is the connectors plane for CortexKit. It gives Fonsos structured,
 credentialed access to external services such as GitHub, Linear, Notion, Exa
 and Google Calendar, without ever handing them a credential. It runs as
 `ck-plexus`, a module supervised by the
@@ -19,7 +19,7 @@ severity, and any required approval, writes an audit row, and only then
 resolves the credential from the [claustrum](https://github.com/cortexkit/claustrum)
 vault and dispatches. plexus also polls subscribed vendors for events, runs
 author-supplied probe scripts in a QuickJS/WASI sandbox, and serves the GitHub
-writes of agents' GitHub App bots.
+writes of Fonsos' GitHub App bots.
 
 Structured interfaces come first. Driving a GUI is the job of a separate
 computer and browser plane, for services with no structured interface.
@@ -173,7 +173,7 @@ block. The module entry itself is subconscious's format and is documented in
 that repository; plexus does not yet document a complete entry.
 
 Plexus resolves credentials through the `claustrum` vault. When a workflow with
-no agent of its own calls plexus, plexus asks `basal`, which approves workflows,
+no Fonso of its own calls plexus, plexus asks `basal`, which approves workflows,
 which workspace or projects that workflow serves (its audience) and limits the
 workflow to those repositories. If that route is unavailable, the lookup fails
 closed.
@@ -190,7 +190,7 @@ target/debug/ck-plexus-admin --help
 target/debug/ck-plexus-admin list-grants --subc <connection file>
 ```
 
-An operator intent that takes several steps, each giving agents more access,
+An operator intent that takes several steps, each giving Fonsos more access,
 costs one operator confirmation when it runs as one composite command. Each previews by default
 (writing nothing and contacting no vendor beyond what planning reads), refuses
 before asking if anything in its plan is wrong, asks once with a summary naming

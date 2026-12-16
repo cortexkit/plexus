@@ -272,7 +272,7 @@ fn apply_agent(
             let json = encode(&grant.selectors)?;
             let generation = target
                 .next_grant_generation
-                .ok_or_else(|| refusal("agent grant generation overflow"))?;
+                .ok_or_else(|| refusal("Fonso grant generation overflow"))?;
             conn.execute(
                 "INSERT INTO grants (grant_id,principal,connection_id,grantee_principal,risk_ceiling,
                     action_selectors,authority_kind,expires_at,generation,created_at_ms,agent_id)

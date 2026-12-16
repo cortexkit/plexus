@@ -3,7 +3,7 @@
     "case": "ensure_outside",
     "reply": {
       "result": {
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "outside/repo",
@@ -13,7 +13,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -52,7 +52,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "fleet/repo"
@@ -73,7 +73,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1798588686161,
+        "expires_at_ms": 1800211808129,
         "kind": "issue",
         "number": 7,
         "repository": "outside/repo"
@@ -86,7 +86,7 @@
     "reply": {
       "error": {
         "code": "agent_identity_required",
-        "message": "GitHub watches require reserved:basal on an agent-stamped flow route.",
+        "message": "GitHub watches require reserved:basal on a Fonso-stamped flow route.",
         "retryable": false,
         "transmission": "not_sent"
       }
@@ -94,7 +94,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -115,7 +115,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -136,7 +136,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -157,7 +157,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -170,7 +170,7 @@
     "reply": {
       "error": {
         "code": "outside_watch_limit",
-        "message": "Outside GitHub watches are limited to 5 per agent and 25 overall.",
+        "message": "Outside GitHub watches are limited to 5 per Fonso and 25 overall.",
         "retryable": false,
         "transmission": "not_sent"
       }
@@ -178,7 +178,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -199,7 +199,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"
@@ -223,7 +223,7 @@
     "request": {
       "arguments": {
         "action": "ensure",
-        "expires_at_ms": 1795910286161,
+        "expires_at_ms": 1797533408129,
         "kind": "issue",
         "number": 7,
         "repository": "Outside/Repo"

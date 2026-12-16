@@ -264,7 +264,7 @@ pub(crate) fn preview(state: &ModuleState) -> Result<ApplyPlan, Value> {
         .map_err(|error| {
             crate::wire::store_failure(
                 "agent policy preview",
-                "the agent policy plan could not be read",
+                "the Fonso policy plan could not be read",
                 &error,
             )
         })
@@ -284,7 +284,7 @@ pub(crate) fn set_enabled(state: &ModuleState, enabled: bool) -> Value {
         }
         Err(error) => crate::wire::store_failure(
             "agent policy switch",
-            "the agent policy switch could not be stored",
+            "the Fonso policy switch could not be stored",
             &error,
         ),
     }

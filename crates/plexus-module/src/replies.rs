@@ -126,7 +126,7 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
             response["error"]["transmission"] = json!("not_sent");
         }
         response["error"]["message"] = json!(
-            "governance denied the connector operation. Ask for access on this Alfonso's page."
+            "governance denied the connector operation. Ask for access on this Fonso's page."
         );
     }
     // Include the ID of the request waiting for approval in the error response
@@ -747,7 +747,7 @@ fn web_search_refusal_text(error: &Value) -> String {
             "{head} plexus grants no web search backend to the calling module. An operator must grant it; retrying fails the same way until then."
         ),
         "agent_not_granted" => format!(
-            "{head} plexus holds no web search grant for this agent. An operator must grant it; retrying fails the same way until then."
+            "{head} plexus holds no web search grant for this Fonso. An operator must grant it; retrying fails the same way until then."
         ),
         "backend_unavailable" => {
             format!("{head} {backend} is unavailable right now. Retry in a little while.")

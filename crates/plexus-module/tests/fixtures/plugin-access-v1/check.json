@@ -11,7 +11,7 @@
       "refusals": [
         {
           "package": "@cortexkit/plugin-linear",
-          "reason": "fleet_unavailable: could not read the Alfonso fleet"
+          "reason": "fleet_unavailable: could not read the Fonso fleet"
         }
       ]
     }
@@ -23,7 +23,7 @@
           {
             "key": "alfonsos",
             "kind": "alfonso",
-            "label": "Which Alfonsos may use Linear issues?",
+            "label": "Which Fonsos may use Linear issues?",
             "max": 3,
             "min": 0,
             "options": [
@@ -45,7 +45,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
       "ok": true,
-      "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe"
+      "picks_digest": "abdccf8b28bef759ee77a4570a21cb1d916bcaabe024652a02ea6621a8107a10"
     }
   },
   "two_candidates": {
@@ -67,7 +67,7 @@
           {
             "key": "alfonsos",
             "kind": "alfonso",
-            "label": "Which Alfonsos may use Linear issues?",
+            "label": "Which Fonsos may use Linear issues?",
             "max": 3,
             "min": 0,
             "options": [
@@ -89,7 +89,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3\n\nLinear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
       "ok": true,
-      "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe"
+      "picks_digest": "abdccf8b28bef759ee77a4570a21cb1d916bcaabe024652a02ea6621a8107a10"
     }
   },
   "upgrade_preserving": {
@@ -99,7 +99,7 @@
           {
             "key": "alfonsos",
             "kind": "alfonso",
-            "label": "Which other Alfonsos may use Linear issues? Alfonsos with access keep it.",
+            "label": "Which other Fonsos may use Linear issues? Fonsos with access keep it.",
             "max": 3,
             "min": 0,
             "options": [
@@ -121,7 +121,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\nReads 2 · Changes 2",
       "ok": true,
-      "picks_digest": "b32b11b932c3fd10684cd73253cd03da235ab6c3af5ed0a9893aa0560e9349c6"
+      "picks_digest": "c4fd7d31176e756bf4e883b25b056fd8eae777fb57e7ecbf7be948caa54b0a93"
     }
   },
   "upgrade_revoking": {
@@ -131,7 +131,7 @@
           {
             "key": "alfonsos",
             "kind": "alfonso",
-            "label": "Which Alfonsos may use Linear issues after this update? Access ends for anyone not picked.",
+            "label": "Which Fonsos may use Linear issues after this update? Access ends for anyone not picked.",
             "max": 3,
             "min": 0,
             "options": [
@@ -153,7 +153,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
       "ok": true,
-      "picks_digest": "4b5f79cf996e667e31181065672effa020ba5fce820dc8e7fa586a386720caf6"
+      "picks_digest": "09f527e654fc42c1f2d7f9bcee2f631bcf59a8431db5f012172a70b8d06e3e7e"
     }
   }
 }

@@ -1242,7 +1242,7 @@ pub(crate) mod tests {
             store.clone(),
             FixtureFleet(Err(catalog_consumer::Refusal {
                 code: "fleet_unavailable",
-                detail: "could not read the Alfonso fleet".into(),
+                detail: "could not read the Fonso fleet".into(),
             })),
         );
         let direct = bind(&offline, Principal::Direct, CallMode::Classic, None).await;

@@ -612,7 +612,7 @@ impl Request {
                         } else {
                             String::new()
                         };
-                        let summary = format!("Let Alfonsos {phrase}{with} without asking");
+                        let summary = format!("Let Fonsos {phrase}{with} without asking");
                         (params, Some((manifest, summary)))
                     })
                 })
@@ -790,7 +790,7 @@ impl AddRule {
                 RuleHolder::Agent(agent_id.clone())
             }
             Holder::Agent { .. } => {
-                return Err(invalid("an agent holder requires a valid agent id"))
+                return Err(invalid("a Fonso holder requires a valid Fonso id"))
             }
             Holder::AnyLocal {} => RuleHolder::AnyLocal,
         };
@@ -850,8 +850,8 @@ pub(super) async fn rule_check_holder(
             .await
             .get(id)
             .and_then(|label| bounded_label(label, 200))
-            .unwrap_or_else(|| format!("the Alfonso {id}")),
-        _ => "any Alfonso".to_owned(),
+            .unwrap_or_else(|| format!("the Fonso {id}")),
+        _ => "any Fonso".to_owned(),
     }
 }
 
@@ -989,7 +989,7 @@ fn policy_row<'a>(
         format!("use “{vendor}” for {action_label}")
     };
     let label = match in_force {
-        "ask_first" => format!("Ask first before letting an Alfonso {phrase}"),
+        "ask_first" => format!("Ask first before letting a Fonso {phrase}"),
         "block" => format!("The connection setting blocks calls to {phrase}"),
         _ => format!("The connection setting allows calls to {phrase}"),
     };

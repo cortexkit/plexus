@@ -81,7 +81,7 @@ PLEXUS_REGENERATE_APP_OPS_FIXTURES=1 cargo test --locked -p plexus-module --lib 
 
 `permissions-list.json` captures five rows from the permissions list handler:
 an exact address, a domain, an action rule, a deny, and an allow that covers any
-local agent (shown as “any Alfonso”). The test fleet names the individual agent
+local Fonso (shown as “any Fonso”). The test fleet names the individual Fonso
 ALF. The test uses fixed UTC dates and replaces the random rule IDs with named
 placeholders; labels and other fields come from the handler unchanged.
 The flat `permissions/v1` wire row serializes the subject label (`subject.label`)
@@ -123,7 +123,7 @@ consistently everywhere the same id appears, and `granted_at_ms` is set to
 `audit_list` entry uses. All other fields come from the
 handlers unchanged. The revoke's `operator.confirm` summary names the rule
 without its id; it renders the agent holder by id (`Agent-a ...`) while both
-lists show the display name (`An Alfonso (agent-a) ...`).
+lists show the display name (`A Fonso (agent-a) ...`).
 
 Regenerate on Linux with:
 
@@ -133,7 +133,7 @@ PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --
 
 `wildcard-action-rule.json` records one whole-action `*` allow rule through the
 real handlers: the `rules.add` check carries the confirmation text
-(`Let any Alfonso use Test Mail (work) for all actions without asking`), the
+(`Let any Fonso use Test Mail (work) for all actions without asking`), the
 `policies.list` rule row reads `All actions` for its `title`, and the
 Permissions row reads `Test Mail (work): All actions` for its `subject_label`.
 The generated rule id is replaced with `plxr_fixture_wildcard` everywhere it

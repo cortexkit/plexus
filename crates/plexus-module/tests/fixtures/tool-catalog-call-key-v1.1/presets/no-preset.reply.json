@@ -1,1 +1,1 @@
-{"catalog_digest":"sha256:7c3458c2a1d594e70f3cce310c5edf9611f830a700a0da9e24cba654cbcc9d17","generation":"sha256:4f71ae39b02d195cbddd299d560f123184cba1f9305c94416f2c0b6542989fea","presets":["head","worker","reader","flow"],"tools":[]}
+{"catalog_digest":"sha256:16bd6f5468af031a0694a88d5a16d9f7508ff31d0b1c18632f9c9cf12ebd1cf3","generation":"sha256:5ea41fcf6313f1dced07f301acb6d2c6106435cead4b7f81a47c80885226533a","presets":["head","worker","reader","flow"],"tools":[]}

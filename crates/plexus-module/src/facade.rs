@@ -1807,7 +1807,7 @@ pub(crate) mod plugin_tests {
         assert!(refusal["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("Ask for access on this Alfonso's page."));
+            .contains("Ask for access on this Fonso's page."));
         assert!(transport.requests().is_empty());
         pinned("tools-unpicked.json", &refusal);
     }

@@ -30,7 +30,7 @@ pub(crate) trait Fleet: Sync {
                 .into_iter()
                 .find(|agent| agent.id == agent_id)
                 .map(|agent| agent.label)
-                .ok_or_else(|| Refusal::new("unknown_agent", "the Alfonso is not in the fleet"))
+                .ok_or_else(|| Refusal::new("unknown_agent", "the Fonso is not in the fleet"))
         }
     }
 }
@@ -119,7 +119,7 @@ mod card_fleet_tests {
 }
 
 pub(super) fn fleet_unavailable() -> Refusal {
-    Refusal::new("fleet_unavailable", "could not read the Alfonso fleet")
+    Refusal::new("fleet_unavailable", "could not read the Fonso fleet")
 }
 
 #[derive(Deserialize)]
@@ -162,7 +162,7 @@ pub(crate) async fn picked_names(
         .iter()
         .map(|id| {
             agents.get(id).cloned().ok_or_else(|| {
-                Refusal::new("unknown_agent", "an Alfonso in picks is not in the fleet")
+                Refusal::new("unknown_agent", "a Fonso in picks is not in the fleet")
             })
         })
         .collect()
@@ -276,7 +276,7 @@ pub(super) async fn offer(
     if agents.len() > MAX_CARD_OPTIONS {
         return Err(Refusal::new(
             "card_picks_too_many_options",
-            "the Alfonso fleet exceeds the 500-option limit for an install card",
+            "the Fonso fleet exceeds the 500-option limit for an install card",
         ));
     }
     let option_ids: BTreeSet<_> = agents.iter().map(|option| option.id.clone()).collect();
@@ -295,12 +295,12 @@ pub(super) async fn offer(
             &prior.scopes,
             &connector.scopes,
         ) {
-            format!("Which other Alfonsos may use {title}? Alfonsos with access keep it.")
+            format!("Which other Fonsos may use {title}? Fonsos with access keep it.")
         } else {
-            format!("Which Alfonsos may use {title} after this update? Access ends for anyone not picked.")
+            format!("Which Fonsos may use {title} after this update? Access ends for anyone not picked.")
         }
     } else {
-        format!("Which Alfonsos may use {title}?")
+        format!("Which Fonsos may use {title}?")
     };
     let options = pick_options(&agents);
     let card_picks = json!({"sections":[{
@@ -321,7 +321,7 @@ pub(super) async fn offer(
     if !saved {
         return Err(Refusal::new(
             "card_picks_digest_collision",
-            "these Alfonso choices are already bound to another package or manifest",
+            "these Fonso choices are already bound to another package or manifest",
         ));
     }
     Ok(Some(Offer { card_picks, digest }))
@@ -387,10 +387,10 @@ pub(super) fn approved(
         ));
     }
     let Some(agent_ids) = selections(&status) else {
-        return Ok(Err("invalid Alfonso selections"));
+        return Ok(Err("invalid Fonso selections"));
     };
     if !agent_ids.is_subset(&offer.option_ids) {
-        return Ok(Err("Alfonso selection was not offered"));
+        return Ok(Err("Fonso selection was not offered"));
     }
     Ok(Ok((
         offer.package,
