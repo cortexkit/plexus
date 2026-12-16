@@ -486,7 +486,7 @@ async fn review_package(
     let ingested = review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)?;
     // Review and activation share the card's sign-in and transport checks.
     let mut card = render_card(&ingested.manifest)?;
-    review::append_card_scopes(&mut card, &connector.scopes);
+    review::append_card_scopes(&mut card, connector.oauth_profile, &connector.scopes);
     let tool_names = claims::tool_names(&package.name, &ingested.manifest)?;
     Ok(Some(ReviewedConnector {
         manifest: ingested,

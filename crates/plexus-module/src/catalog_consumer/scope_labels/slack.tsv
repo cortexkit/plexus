@@ -1,0 +1,37 @@
+# Slack MCP user-token scopes and what they grant:
+# https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes
+# https://docs.slack.dev/reference/scopes/
+canvases:read	Read canvases you can access
+canvases:write	Create, edit, and delete canvases as you
+channels:history	Read messages in your public channels
+channels:read	See public channel details
+channels:write	Create and manage your public channels
+chat:write	Send messages as you
+emoji:read	See custom emoji in your workspace
+files:read	Read files shared in your Slack conversations
+files:write	Upload, edit, and delete files as you
+groups:history	Read messages in your private channels
+groups:read	See details of your private channels
+groups:write	Create and manage your private channels
+im:history	Read your direct messages
+im:read	See details of your direct conversations
+im:write	Start direct conversations as you
+lists:read	See lists you can access
+lists:write	Create, edit, and delete lists as you
+mpim:history	Read your group direct messages
+mpim:read	See details of your group direct conversations
+mpim:write	Start group direct conversations as you
+pins:read	See pinned items in your conversations
+pins:write	Pin and unpin messages and files as you
+reactions:read	See emoji reactions in your conversations
+reactions:write	Add and change your emoji reactions
+search:read.files	Search files in your workspace
+search:read.im	Search your direct messages
+search:read.mpim	Search your group direct messages
+search:read.private	Search your private channels
+search:read.public	Search public channels you can access
+search:read.users	Search for people in your workspace
+todos:read	See your to-dos
+todos:write	Create and update your to-dos
+users:read	See people in your workspace
+users:read.email	See email addresses of people in your workspace

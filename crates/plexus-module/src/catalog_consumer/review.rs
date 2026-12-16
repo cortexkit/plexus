@@ -11,11 +11,20 @@ use std::sync::OnceLock;
 
 const MAX_REVIEW_BYTES: usize = 1024 * 1024;
 
-fn scope_label(scope: &str) -> Option<&'static str> {
-    static LABELS: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
-    LABELS
+fn scope_label(profile: Option<&str>, scope: &str) -> Option<&'static str> {
+    static GOOGLE_WORKSPACE: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
+    static SLACK: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
+    let (labels, source) = match profile {
+        Some("google-workspace") => (
+            &GOOGLE_WORKSPACE,
+            include_str!("scope_labels/google-workspace.tsv"),
+        ),
+        Some("slack") => (&SLACK, include_str!("scope_labels/slack.tsv")),
+        _ => return None,
+    };
+    labels
         .get_or_init(|| {
-            include_str!("google_scope_labels.tsv")
+            source
                 .lines()
                 .filter(|line| !line.is_empty() && !line.starts_with('#'))
                 .map(|line| {
@@ -28,31 +37,41 @@ fn scope_label(scope: &str) -> Option<&'static str> {
         .copied()
 }
 
-fn scope_facts<'a>(scopes: impl IntoIterator<Item = &'a String>) -> Vec<Value> {
+fn scope_facts<'a>(
+    profile: Option<&str>,
+    scopes: impl IntoIterator<Item = &'a String>,
+) -> Vec<Value> {
     scopes
         .into_iter()
-        .map(|scope| json!({"scope":scope,"label":scope_label(scope)}))
+        .map(|scope| json!({"scope":scope,"label":scope_label(profile, scope)}))
         .collect()
 }
 
-pub(super) fn append_card_scopes(card: &mut String, scopes: &BTreeSet<String>) {
+pub(super) fn append_card_scopes(
+    card: &mut String,
+    profile: Option<&str>,
+    scopes: &BTreeSet<String>,
+) {
     if !scopes.is_empty() {
         let labels = scopes
             .iter()
-            .map(|scope| scope_label(scope).unwrap_or(scope))
+            .map(|scope| scope_label(profile, scope).unwrap_or(scope))
             .collect::<Vec<_>>();
         card.push_str("\nSign-in access: ");
         card.push_str(&labels.join("; "));
     }
 }
 
-pub(super) fn sign_in_need(manifest: &AppManifest, key_provider: Option<&str>) -> Option<Value> {
-    let provider = manifest
+fn oauth_profile(manifest: &AppManifest) -> Option<&str> {
+    manifest
         .auth
         .oauth
         .as_ref()
         .map(|oauth| oauth.profile_id.as_str())
-        .or(key_provider)?;
+}
+
+pub(super) fn sign_in_need(manifest: &AppManifest, key_provider: Option<&str>) -> Option<Value> {
+    let provider = oauth_profile(manifest).or(key_provider)?;
     Some(match manifest.mcp_oauth_resource() {
         Some(resource) => json!({"provider":provider,"resource":resource}),
         None => json!({"provider":provider}),
@@ -80,7 +99,7 @@ pub(super) fn fact(
     });
     let mut fact = connector_fact(manifest);
     if !connector.scopes.is_empty() {
-        fact["scopes"] = json!(scope_facts(&connector.scopes));
+        fact["scopes"] = json!(scope_facts(oauth_profile(manifest), &connector.scopes));
     }
     package_fact(package, version, Some(fact), needs, update)
 }
@@ -191,8 +210,14 @@ fn update_for(
         "rows":rows,
     });
     if &install.scopes != next_scopes {
-        update["added_scopes"] = json!(scope_facts(next_scopes.difference(&install.scopes)));
-        update["removed_scopes"] = json!(scope_facts(install.scopes.difference(next_scopes)));
+        update["added_scopes"] = json!(scope_facts(
+            next.and_then(oauth_profile),
+            next_scopes.difference(&install.scopes),
+        ));
+        update["removed_scopes"] = json!(scope_facts(
+            old.and_then(oauth_profile),
+            install.scopes.difference(next_scopes),
+        ));
     }
     update
 }
