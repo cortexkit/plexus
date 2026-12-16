@@ -52,12 +52,23 @@ pub(super) fn runtime_with_actions(
     carrier: &str,
     actions: &[&str],
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
-    runtime_with_actions_and_provider(
+    let (mut state, transport, scratch) = runtime_with_actions_and_provider(
         label,
         carrier,
         actions,
         crate::consent_test_support::anonymous_handle_credentials(),
-    )
+    );
+    set_fixture_policy_tokens(&mut Arc::get_mut(&mut state).unwrap().runtime);
+    (state, transport, scratch)
+}
+
+fn set_fixture_policy_tokens(runtime: &mut ModuleRuntime) {
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
+    runtime
+        .engine
+        .set_github_policy_tokens(Arc::new(FixedHandleReadToken(
+            plexus_core::ResolvedCredential::anonymous(),
+        )));
 }
 
 pub(super) fn runtime_with_actions_and_provider(
@@ -170,7 +181,10 @@ fn runtime_with_carrier(
             .unwrap();
     }
     let transport = Arc::new(MockTransport::default());
-    let runtime = bot_runtime(store, transport.clone(), provider, carrier);
+    let mut runtime = bot_runtime(store, transport.clone(), provider, carrier);
+    if built_in_carrier {
+        set_fixture_policy_tokens(&mut runtime);
+    }
     (
         Arc::new(ModuleState {
             health: Arc::new(health::HealthState::new()),
@@ -220,6 +234,21 @@ pub(super) async fn send(
     name: &str,
     arguments: Value,
 ) -> Vec<u8> {
+    send_github_request(
+        state,
+        carrier,
+        scope,
+        json!({"name": name, "arguments": arguments}),
+    )
+    .await
+}
+
+pub(super) async fn send_github_request(
+    state: &Arc<ModuleState>,
+    carrier: &str,
+    scope: Option<ScopeStamp>,
+    request: Value,
+) -> Vec<u8> {
     let frame = Frame::build_with_version(
         PROTOCOL_VERSION,
         FrameType::Request,
@@ -227,7 +256,7 @@ pub(super) async fn send(
         41,
         1,
         99,
-        serde_json::to_vec(&json!({"name": name, "arguments": arguments})).unwrap(),
+        serde_json::to_vec(&request).unwrap(),
     )
     .unwrap();
     let routes = Arc::new(RouteBindings::new());

@@ -8,16 +8,8 @@ const READY_QUERY: &str = "mutation($pullRequestId: ID!) { markPullRequestReadyF
 const DRAFT_QUERY: &str = "mutation($pullRequestId: ID!) { convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) { pullRequest { url number isDraft } } }";
 const URL: &str = "https://github.com/org/repo/pull/7";
 
-struct BotToken;
-impl HandleCredentialProvider for BotToken {
-    fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::new(
-            b"bot-token-canary".to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+fn ready_token() -> ResolvedCredential {
+    ResolvedCredential::new(b"bot-token-canary".to_vec(), None, 1)
 }
 
 fn request(undo: bool) -> Value {
@@ -54,13 +46,13 @@ struct ReadyRun {
 
 impl ReadyRun {
     fn new(label: &str, responses: Vec<Value>) -> Self {
-        Self::with_token(label, responses, Arc::new(BotToken))
+        Self::with_token(label, responses, || Ok(ready_token()))
     }
 
     fn with_token(
         label: &str,
         responses: Vec<Value>,
-        token: Arc<dyn HandleCredentialProvider>,
+        token: impl Fn() -> Result<ResolvedCredential, BotCredentialDenial> + Send + Sync + 'static,
     ) -> Self {
         let (scratch, store, _, _, scope) = setup(
             label,
@@ -103,8 +95,9 @@ impl ReadyRun {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(token),
+            credential_provider: None,
         }))
+        .with_test_github_policy_tokens(ScriptedPolicyToken(token))
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         Self {
             _scratch: scratch,
@@ -155,37 +148,20 @@ impl ReadyRun {
 
 #[test]
 fn pr_ready_fixture_waits_for_credential_preparation_before_each_http_leg() {
-    struct DelayedToken {
-        delayed_leg: usize,
-        calls: AtomicUsize,
-    }
-    impl HandleCredentialProvider for DelayedToken {
-        fn prepare(
-            &self,
-            handle: &str,
-            generation: i64,
-            reference: &str,
-        ) -> Result<ResolvedCredential, &'static str> {
-            if self.calls.fetch_add(1, Ordering::SeqCst) == self.delayed_leg {
-                // Model a slow vault reply without consuming CPU. It exceeds
-                // the former two-second accept deadline, so
-                // the fixture must keep listening during credential preparation.
-                std::thread::sleep(crate::bounded::WAIT + Duration::from_millis(500));
-            }
-            BotToken.prepare(handle, generation, reference)
-        }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-    }
     let mut failures = Vec::new();
     for delayed_leg in [0, 1] {
-        let token = Arc::new(DelayedToken {
-            delayed_leg,
-            calls: AtomicUsize::new(0),
-        });
+        let calls = AtomicUsize::new(0);
         let run = ReadyRun::with_token(
             "pr-ready-slow-credential",
             vec![pull(true), mutation(false, false)],
-            token,
+            move || {
+                if calls.fetch_add(1, Ordering::SeqCst) == delayed_leg {
+                    // Outlast the listener's ordinary wait to ensure that
+                    // it keeps listening during slow credential preparation.
+                    std::thread::sleep(crate::bounded::WAIT + Duration::from_millis(500));
+                }
+                Ok(ready_token())
+            },
         );
         let reply = run.call_raw(&request(false), "slow-credential");
         let received = run.sent.lock().unwrap().len();
@@ -201,24 +177,15 @@ fn pr_ready_fixture_waits_for_credential_preparation_before_each_http_leg() {
 
 #[test]
 fn connector_home_loss_during_bot_token_preparation_skips_the_write_leg() {
-    struct LoseHomeOnWrite(Arc<AtomicUsize>);
-    impl HandleCredentialProvider for LoseHomeOnWrite {
-        fn prepare(
-            &self,
-            handle: &str,
-            generation: i64,
-            reference: &str,
-        ) -> Result<ResolvedCredential, &'static str> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            BotToken.prepare(handle, generation, reference)
-        }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-    }
     let calls = Arc::new(AtomicUsize::new(0));
+    let mints = calls.clone();
     let mut run = ReadyRun::with_token(
         "pr-ready-home-loss",
         vec![pull(true), mutation(false, false)],
-        Arc::new(LoseHomeOnWrite(calls.clone())),
+        move || {
+            mints.fetch_add(1, Ordering::SeqCst);
+            Ok(ready_token())
+        },
     );
     run.engine = run
         .engine

@@ -103,6 +103,7 @@ impl Run {
             store: store.clone(),
             credential_provider: Some(Arc::new(Token)),
         }))
+        .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         Self {
             store,

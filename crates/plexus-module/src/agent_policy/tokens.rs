@@ -2,10 +2,9 @@ use super::{ActivePolicy, Snapshot};
 use crate::{composition::ModuleRuntime, health::HealthState};
 use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure, PolicyTokenMode};
 use plexus_core::diag;
-use plexus_core::github::agent_policy::{repo_get_suffix_template, SuffixMatch};
+use plexus_core::github::agent_policy::SuffixMatch;
 use plexus_core::github::credential::{
-    BotCredentialDenial, BotCredentialFailure, BroadSuffix, GithubPolicyTokens, RepoGetFailure,
-    RepoGetToken,
+    BotCredentialDenial, BotCredentialFailure, GithubPolicyTokens, RepoGetFailure,
 };
 use plexus_core::github::vocabulary::{self, ActionBinding};
 use plexus_core::storage::github_bot_grants::RoutingMode;
@@ -16,45 +15,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
-const MAX_SUFFIX_TEMPLATES: usize = 32;
 const MAX_LOGGED_AGENTS: usize = 256;
 const REFUSAL_LOG_WINDOW: Duration = Duration::from_secs(60);
-static WARN_AMBIGUOUS_SUFFIX: Once = Once::new();
 static WARN_GRANTS_ACTION_REQUIRED: Once = Once::new();
 
 #[derive(Default, Serialize)]
 pub(super) struct LegCounts {
     narrowed: u64,
+    // Keep the health field for readers of the existing leg counts.
     broad: u64,
-}
-
-#[derive(Default)]
-pub(super) struct SuffixLegCounts {
-    pub(super) templates: BTreeMap<String, TemplateCount>,
-    pub(super) overflow: u64,
-}
-
-#[derive(Default, Serialize)]
-#[serde(transparent)]
-pub(super) struct TemplateCount {
-    count: u64,
-    #[serde(skip)]
-    logged_unmatched: bool,
-}
-
-impl SuffixLegCounts {
-    fn record(&mut self, template: &str, unmatched: bool) -> bool {
-        let count = if let Some(count) = self.templates.get_mut(template) {
-            count
-        } else if self.templates.len() < MAX_SUFFIX_TEMPLATES {
-            self.templates.entry(template.into()).or_default()
-        } else {
-            self.overflow = self.overflow.saturating_add(1);
-            return false;
-        };
-        count.count = count.count.saturating_add(1);
-        unmatched && !std::mem::replace(&mut count.logged_unmatched, true)
-    }
 }
 
 pub(crate) fn configure_tokens(runtime: &mut ModuleRuntime, health: &Arc<HealthState>) {
@@ -130,28 +99,23 @@ impl Tokens {
             })
     }
 
-    fn allow_broad_without_policy(
+    fn unserved_kind(
         &self,
         agent: &str,
         reason: &str,
-        unserved_by: Option<&ActivePolicy>,
-    ) -> Result<(), BotCredentialFailure> {
-        // After a restart the vault may report no active policy, but the
-        // agent's policy-derived permissions are still applied in the store.
-        if let Some((version, sha256)) = self.applied_version(agent, TokenUse::Bot(None))? {
-            self.refuse_policy(agent, reason);
-            // Only the applied policy can definitively rule out a kind. A
-            // missing or mismatched snapshot may catch up on the next refresh.
-            let denial = if unserved_by.is_some_and(|active| {
-                active.policy.version == version && active.policy_sha256 == sha256
-            }) {
-                BotCredentialDenial::KindNotServed
-            } else {
-                BotCredentialDenial::Transient
-            };
-            return Err(denial.into());
+        active: &ActivePolicy,
+    ) -> BotCredentialFailure {
+        self.refuse_policy(agent, reason);
+        // Only the applied policy can definitively rule out a kind. An
+        // unapplied or mismatched policy may catch up on the next refresh.
+        match self.applied_version(agent, TokenUse::Bot(None)) {
+            Ok(Some((version, sha256)))
+                if active.policy.version == version && active.policy_sha256 == sha256 =>
+            {
+                BotCredentialDenial::KindNotServed.into()
+            }
+            _ => BotCredentialDenial::Transient.into(),
         }
-        Ok(())
     }
 
     fn prepare_selected(
@@ -162,7 +126,7 @@ impl Tokens {
         repository: &str,
         selected: (RoutingMode, &ActivePolicy),
         usage: TokenUse<'_>,
-    ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
         let (mode, active) = selected;
         let version = active.policy.version;
         let matches_active = |(applied_version, sha256): (i64, String)| {
@@ -170,7 +134,10 @@ impl Tokens {
         };
         if mode == RoutingMode::Policy {
             let Some(applied) = self.applied_version(agent, usage)? else {
-                return Ok(None);
+                if matches!(usage, TokenUse::Bot(_)) {
+                    self.refuse_policy(agent, "loaded agent policy is not applied");
+                }
+                return Err(BotCredentialDenial::Transient.into());
             };
             if !matches_active(applied) {
                 self.policy_unavailable(
@@ -241,7 +208,7 @@ impl Tokens {
                 {
                     return Err(BotCredentialDenial::Transient.into());
                 }
-                Ok(Some(credential))
+                Ok(credential)
             }
             Err(failure) => {
                 if matches!(usage, TokenUse::Bot(_)) && failure.is_grants_action_required() {
@@ -258,9 +225,8 @@ impl Tokens {
                                 "vault did not serve a grants-mode token",
                                 usage,
                             );
-                            return Err(failure.map_error(|_| BotCredentialDenial::Transient));
                         }
-                        return Ok(None);
+                        BotCredentialDenial::Transient
                     }
                     VersionNotActive => {
                         self.health.agent_policy_wakes.read.notify_one();
@@ -339,8 +305,7 @@ impl GithubPolicyTokens for Tokens {
             repository,
             (mode, &active),
             TokenUse::HandleRead,
-        )?
-        .ok_or_else(|| Transient.into())
+        )
     }
 
     fn prepare(
@@ -350,7 +315,7 @@ impl GithubPolicyTokens for Tokens {
         kind: &str,
         repository: &str,
         binding: Option<&ActionBinding>,
-    ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
         let mode = self.store.github_bot_routing_mode();
         if mode == RoutingMode::Fenced {
             self.refuse_policy(agent, "waiting for the vault bot grants view");
@@ -375,13 +340,14 @@ impl GithubPolicyTokens for Tokens {
                 Err(BotCredentialDenial::KindNotServed.into())
             }
             None if mode == RoutingMode::Grants => Err(BotCredentialDenial::Transient.into()),
-            other => {
-                self.allow_broad_without_policy(
-                    agent,
-                    "no loaded agent policy serves this kind",
-                    other.as_ref().map(|(active, _)| active.as_ref()),
-                )?;
-                Ok(None)
+            Some((active, false)) => Err(self.unserved_kind(
+                agent,
+                "loaded agent policy does not serve this kind",
+                &active,
+            )),
+            None => {
+                self.refuse_policy(agent, "agent policy not loaded");
+                Err(BotCredentialDenial::Transient.into())
             }
         }
     }
@@ -413,7 +379,7 @@ impl GithubPolicyTokens for Tokens {
         repository: &str,
         args: &Value,
         binding: Option<&ActionBinding>,
-    ) -> Result<RepoGetToken, RepoGetFailure> {
+    ) -> Result<ResolvedCredential, RepoGetFailure> {
         let mode = self.store.github_bot_routing_mode();
         let transient = || RepoGetFailure::new(BotCredentialDenial::Transient.into(), None);
         if mode == RoutingMode::Fenced {
@@ -422,7 +388,7 @@ impl GithubPolicyTokens for Tokens {
         }
         let unsupported =
             || RepoGetFailure::new(BotCredentialDenial::ActionDigestUnsupported.into(), None);
-        let (active, catalog, kind, unmatched) = {
+        let (active, kind) = {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {
                 if mode == RoutingMode::Grants {
@@ -432,38 +398,20 @@ impl GithubPolicyTokens for Tokens {
                     return Err(unsupported());
                 }
                 drop(snapshot);
-                self.allow_broad_without_policy(agent, "agent policy not loaded", None)?;
-                let catalog = self.store.cached_manifest(super::GITHUB_CATALOG).ok();
-                return Ok(RepoGetToken::Broad(BroadSuffix {
-                    template: repo_get_suffix_template(
-                        catalog.as_ref().map_or(&[], |c| &c.actions_baseline),
-                        None,
-                        args,
-                    ),
-                    unmatched: true,
-                }));
+                self.refuse_policy(agent, "agent policy not loaded");
+                return Err(transient());
             };
-            let (kind, unmatched) = match checked
+            let kind = match checked
                 .active
                 .policy
                 .match_repo_get_suffix(repository, args)
             {
-                SuffixMatch::Unique(kind) => (
-                    Some((kind.to_owned(), checked.github.serves_kind(kind))),
-                    false,
-                ),
-                SuffixMatch::None => (None, true),
-                SuffixMatch::Ambiguous => {
-                    WARN_AMBIGUOUS_SUFFIX.call_once(|| diag!(warn governance: "multiple agent policy kinds match a GitHub repo.get suffix; using the scoped installation token"));
-                    (None, false)
+                SuffixMatch::Unique(kind) => {
+                    Some((kind.to_owned(), checked.github.serves_kind(kind)))
                 }
+                SuffixMatch::None | SuffixMatch::Ambiguous => None,
             };
-            (
-                Arc::clone(&checked.active),
-                Arc::clone(&checked.catalog),
-                kind,
-                unmatched,
-            )
+            (Arc::clone(&checked.active), kind)
         };
         if binding.is_some_and(|binding| {
             !matches!(&kind, Some((kind, true)) if binding.action() == kind && binding.covers(kind))
@@ -475,88 +423,31 @@ impl GithubPolicyTokens for Tokens {
         // report it with a vault refusal and never log path segments.
         if let Some((kind, served)) = kind {
             if served {
-                match self.prepare_selected(
-                    agent,
-                    identity,
-                    &kind,
-                    repository,
-                    (mode, &active),
-                    TokenUse::Bot(binding),
-                ) {
-                    Ok(Some(token)) => return Ok(RepoGetToken::Narrowed(token)),
-                    Ok(None) => {}
-                    Err(failure) => {
-                        return Err(RepoGetFailure::new(failure, Some(kind)));
-                    }
-                }
+                return self
+                    .prepare_selected(
+                        agent,
+                        identity,
+                        &kind,
+                        repository,
+                        (mode, &active),
+                        TokenUse::Bot(binding),
+                    )
+                    .map_err(|failure| RepoGetFailure::new(failure, Some(kind)));
             } else if mode == RoutingMode::Policy {
-                self.allow_broad_without_policy(
-                    agent,
-                    "loaded agent policy does not serve this suffix kind",
-                    Some(&active),
-                )?;
+                return Err(self
+                    .unserved_kind(
+                        agent,
+                        "loaded agent policy does not serve this suffix kind",
+                        &active,
+                    )
+                    .into());
             }
         }
-        if binding.is_some() {
-            return Err(unsupported());
-        }
-        if mode == RoutingMode::Grants {
-            return Err(RepoGetFailure::new(
-                BotCredentialDenial::KindNotServed.into(),
-                None,
-            ));
-        }
-        Ok(RepoGetToken::Broad(BroadSuffix {
-            template: repo_get_suffix_template(
-                &catalog.actions_baseline,
-                Some(&active.policy),
-                args,
-            ),
-            unmatched,
-        }))
+        Err(BotCredentialFailure::from(BotCredentialDenial::KindNotServed).into())
     }
 
-    fn record_leg(&self, narrowed: bool, broad_suffix: Option<BroadSuffix>) {
-        let mut snapshot = self.snapshot();
-        let counts = &mut snapshot.token_legs;
-        let count = if narrowed {
-            &mut counts.narrowed
-        } else {
-            &mut counts.broad
-        };
+    fn record_leg(&self) {
+        let count = &mut self.snapshot().token_legs.narrowed;
         *count = count.saturating_add(1);
-        if let Some(BroadSuffix {
-            template,
-            unmatched,
-        }) = broad_suffix
-        {
-            let log = snapshot.broad_suffix_legs.record(&template, unmatched);
-            drop(snapshot);
-            if log {
-                diag!(info governance: "unmatched GitHub repo.get suffix: {template}");
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn suffix_telemetry_counts_overflow_without_forgetting_tracked_templates() {
-        let mut counts = SuffixLegCounts::default();
-        assert!(!counts.record("issues/{}", false));
-        assert!(counts.record("issues/{}", true));
-        assert!(!counts.record("issues/{}", true));
-        for index in 1..32 {
-            assert!(counts.record(&"{}/".repeat(index), true));
-        }
-        assert!(!counts.record("commits/{}", true));
-        assert!(!counts.record("issues/{}", true));
-        assert!(!counts.record("commits/{}", true));
-        assert_eq!(counts.templates.len(), 32);
-        assert_eq!(counts.overflow, 2);
-        assert_eq!(counts.templates["issues/{}"].count, 4);
     }
 }

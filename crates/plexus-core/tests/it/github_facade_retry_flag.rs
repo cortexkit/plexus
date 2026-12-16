@@ -98,6 +98,11 @@ fn setup(label: &str, actions: &[(&str, &str)]) -> Setup {
         transport.clone(),
     )
     .with_governance_seams(Arc::new(seams))
+    .with_test_github_policy_tokens(
+        plexus_core::github::credential::test_support::FixedHandleReadToken(
+            plexus_core::ResolvedCredential::anonymous(),
+        ),
+    )
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     (scratch, store, engine, transport, scope)
 }

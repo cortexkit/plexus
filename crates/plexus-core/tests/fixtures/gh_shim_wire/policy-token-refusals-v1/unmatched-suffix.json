@@ -1,0 +1,34 @@
+{
+  "name": "unmatched-suffix",
+  "reply": {
+    "content": [
+      {
+        "text": "read_dispatch_failed",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "read_dispatch_failed",
+      "outcome": {
+        "code": "handle_credential_unresolvable{class: transient}",
+        "message": "GitHub read dispatch did not complete",
+        "retryable": false,
+        "transmission": "not_sent"
+      },
+      "retryable": false,
+      "transmission": "not_sent"
+    },
+    "isError": true
+  },
+  "request": {
+    "method": "github.read.bulk",
+    "params": {
+      "action": "github.repo.get",
+      "args": {
+        "path": "branches/main/protection",
+        "query": {}
+      },
+      "repository": "org/repo"
+    }
+  }
+}

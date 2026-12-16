@@ -3,10 +3,8 @@
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 #[path = "../support/scope.rs"]
 mod scope_support;
-use plexus_core::credentials::{
-    CkcredCredentialSource, CkcredRouteError, CkcredRoutePeer, ResolvedCredential,
-};
-use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
+use plexus_core::credentials::ResolvedCredential;
+use plexus_core::github::credential::{test_support::ScriptedPolicyToken, BotCredentialDenial};
 use plexus_core::github::facade::bot_request_scoped;
 use plexus_core::governance::GovernanceEngine;
 use plexus_core::scope::CallScope;
@@ -114,8 +112,8 @@ impl Transport for RecordingGithub {
     }
 }
 struct Token(Arc<RecordingGithub>);
-impl HandleCredentialProvider for Token {
-    fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
+impl Token {
+    fn prepare(&self) -> Result<ResolvedCredential, BotCredentialDenial> {
         self.0
             .credential
             .lock()
@@ -126,37 +124,11 @@ impl HandleCredentialProvider for Token {
             .credential_failure
             .load(std::sync::atomic::Ordering::SeqCst)
         {
-            return Err("credential_missing");
+            return Err(BotCredentialDenial::Permanent);
         }
         Ok(ResolvedCredential::anonymous())
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
 }
-
-/// The vault's end of the `credential.get_scoped` route, answering with the
-/// reply it currently holds.
-struct Vault(Mutex<Value>);
-impl CkcredRoutePeer for Vault {
-    fn call(&self, operation: &str, _: Value) -> Result<Value, CkcredRouteError> {
-        assert_eq!(operation, "credential.get_scoped");
-        Ok(self.0.lock().unwrap().clone())
-    }
-}
-
-fn vault_error(class: &str) -> Value {
-    json!({"result": {"error": {"code": "vault_says_no", "class": class}}})
-}
-
-fn vault_token(credential_id: &str) -> Value {
-    json!({"result": {
-        "payload": b"installation.token",
-        "expires_at_ms": NOW + 3_600_000,
-        "record_version": 1,
-        "credential_id": credential_id,
-    }})
-}
-
-const NOW: i64 = 1_700_000_100_000;
 
 type Engine = GovernanceEngine<plexus_core::credentials::StubCredentialSource, RecordingGithub>;
 // Fields drop in declaration order: the scratch guard is last so the store
@@ -172,26 +144,22 @@ struct Fixture {
 }
 impl Fixture {
     fn new(actions: &[(&str, &str)]) -> Self {
-        Self::with_provider(actions, |github| Arc::new(Token(github)))
+        Self::with_mint(actions, |github| move || Token(github.clone()).prepare())
     }
-    /// The facade stack over the real `HandleCredentialPreparer`, reading from
-    /// a vault that answers every `credential.get_scoped` with `reply`.
-    fn with_vault(actions: &[(&str, &str)], reply: Value) -> Self {
-        Self::with_shared_vault(actions, Arc::new(Vault(Mutex::new(reply))))
-    }
-    /// As `with_vault`, keeping the vault so a test can change its answer.
-    fn with_shared_vault(actions: &[(&str, &str)], vault: Arc<Vault>) -> Self {
-        Self::with_provider(actions, |_| {
-            Arc::new(HandleCredentialPreparer::new(
-                CkcredCredentialSource::new(vault),
-                Arc::new(|| NOW),
-            ))
+    /// Returns the chosen result at the policy-token seam so the test can
+    /// change the mint outcome without changing the receipt or connection.
+    fn with_mint_answer(
+        actions: &[(&str, &str)],
+        answer: Arc<Mutex<Result<(), BotCredentialDenial>>>,
+    ) -> Self {
+        Self::with_mint(actions, |_| {
+            move || (*answer.lock().unwrap()).map(|()| ResolvedCredential::anonymous())
         })
     }
-    fn with_provider(
-        actions: &[(&str, &str)],
-        provider: impl FnOnce(Arc<RecordingGithub>) -> Arc<dyn HandleCredentialProvider>,
-    ) -> Self {
+    fn with_mint<F>(actions: &[(&str, &str)], mint: impl FnOnce(Arc<RecordingGithub>) -> F) -> Self
+    where
+        F: Fn() -> Result<ResolvedCredential, BotCredentialDenial> + Send + Sync + 'static,
+    {
         let scratch = plexus_core::test_scratch::Scratch::database("github-acceptance");
         let path = scratch.path().to_path_buf();
         let store = Arc::new(
@@ -263,8 +231,9 @@ impl Fixture {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(provider(github.clone())),
+            credential_provider: None,
         }))
+        .with_test_github_policy_tokens(ScriptedPolicyToken(mint(github.clone())))
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         Self {
             now: plexus_core::now_ms(),
@@ -1180,39 +1149,37 @@ fn unresolvable_credential_and_definitive_vendor_refusals_are_sticky() {
     }
 }
 
-/// The gh shim retries only transient failures, so the facade code must carry
-/// the class the vault itself reported: `auth_required` (a person must repair
-/// the App) and `permanent` (a plexus setup fault) have to reach the agent.
+/// The `gh` command shim retries only transient failures, so the policy-token refusal
+/// class must reach the facade, along with whether the nonce can be retried.
 #[test]
-fn vault_failure_class_reaches_the_facade_refusal_code() {
-    for (label, code, class, expected) in [
+fn policy_token_failure_class_reaches_the_facade_refusal_code() {
+    for (label, denial, expected, retry_same_nonce) in [
         (
             "vault-transient",
-            "vault_locked",
-            "transient",
+            BotCredentialDenial::Transient,
             "handle_credential_unresolvable{class: transient}",
+            true,
         ),
         (
             "vault-auth-required",
-            "installation_ambiguous",
-            "auth_required",
+            BotCredentialDenial::AuthRequired,
             "handle_credential_unresolvable{class: auth_required}",
+            false,
         ),
         (
             "vault-permanent",
-            "not_found",
-            "permanent",
+            BotCredentialDenial::Permanent,
             "handle_credential_unresolvable{class: permanent}",
+            false,
         ),
     ] {
-        let f = Fixture::with_vault(
+        let f = Fixture::with_mint_answer(
             &[("add_issue_comment", "write")],
-            json!({"result": {"error": {"code": code, "class": class}}}),
+            Arc::new(Mutex::new(Err(denial))),
         );
         let reply = f.request(&comment(), label);
         // Only the transient class releases the claim for a same-nonce retry;
         // auth_required and permanent finish the receipt as refused.
-        let retry_same_nonce = class == "transient";
         assert_eq!(
             reply["result"],
             json!({"status":"refused","refusal_code":expected, "retry_same_nonce":retry_same_nonce}),
@@ -1222,40 +1189,13 @@ fn vault_failure_class_reaches_the_facade_refusal_code() {
     }
 }
 
-/// A successful vault read that resolved a different credential is refused by
-/// plexus itself; retrying the same read cannot change that, so it is permanent.
-#[test]
-fn vault_resolving_a_different_credential_is_a_permanent_refusal() {
-    let reply_for = vault_token;
-    // Control: the same reply naming the handle's own credential is accepted,
-    // so the refusal below comes from the id mismatch alone.
-    let matching = Fixture::with_vault(
-        &[("add_issue_comment", "write")],
-        reply_for("github_app:app-fixture"),
-    );
-    let accepted = matching.request(&comment(), "vault-match");
-    assert_eq!(accepted["result"]["status"], "completed", "{accepted}");
-
-    let f = Fixture::with_vault(
-        &[("add_issue_comment", "write")],
-        reply_for("github_app:someone-else"),
-    );
-    let reply = f.request(&comment(), "vault-mismatch");
-    assert_eq!(
-        reply["result"],
-        json!({"status":"refused","refusal_code":"handle_credential_unresolvable{class: permanent}", "retry_same_nonce":false}),
-        "{reply}"
-    );
-    f.github.zero_contacts();
-}
-
 /// A transient vault failure is not the command's outcome: nothing reached
 /// GitHub, so a retry with the same nonce must run again once the vault
 /// recovers, and write exactly once.
 #[test]
 fn transient_credential_refusal_is_released_for_a_same_nonce_retry() {
-    let vault = Arc::new(Vault(Mutex::new(vault_error("transient"))));
-    let f = Fixture::with_shared_vault(&[("add_issue_comment", "write")], vault.clone());
+    let answer = Arc::new(Mutex::new(Err(BotCredentialDenial::Transient)));
+    let f = Fixture::with_mint_answer(&[("add_issue_comment", "write")], answer.clone());
     let first = f.request(&comment(), "retry-transient");
     assert_eq!(
         first["result"],
@@ -1263,7 +1203,7 @@ fn transient_credential_refusal_is_released_for_a_same_nonce_retry() {
         "{first}"
     );
     f.github.zero_contacts();
-    *vault.0.lock().unwrap() = vault_token("github_app:app-fixture");
+    *answer.lock().unwrap() = Ok(());
     let retry = f.request(&comment(), "retry-transient");
     assert_eq!(retry["result"]["status"], "completed", "{retry}");
     assert_eq!(f.github.actions(), ["add_issue_comment"]);
@@ -1283,15 +1223,15 @@ fn transient_credential_refusal_is_released_for_a_same_nonce_retry() {
 /// GitHub, even after the vault recovers.
 #[test]
 fn auth_required_credential_refusal_stays_sticky_for_a_same_nonce_retry() {
-    let vault = Arc::new(Vault(Mutex::new(vault_error("auth_required"))));
-    let f = Fixture::with_shared_vault(&[("add_issue_comment", "write")], vault.clone());
+    let answer = Arc::new(Mutex::new(Err(BotCredentialDenial::AuthRequired)));
+    let f = Fixture::with_mint_answer(&[("add_issue_comment", "write")], answer.clone());
     let first = f.request(&comment(), "retry-auth");
     assert_eq!(
         first["result"],
         json!({"status":"refused","refusal_code":"handle_credential_unresolvable{class: auth_required}", "retry_same_nonce":false}),
         "{first}"
     );
-    *vault.0.lock().unwrap() = vault_token("github_app:app-fixture");
+    *answer.lock().unwrap() = Ok(());
     let retry = f.request(&comment(), "retry-auth");
     assert_eq!(retry["result"], first["result"]);
     f.github.zero_contacts();

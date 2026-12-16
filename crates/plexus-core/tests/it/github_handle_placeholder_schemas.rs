@@ -186,6 +186,11 @@ impl Fixture {
             store: store.clone(),
             credential_provider: Some(Arc::new(Token)),
         }))
+        .with_test_github_policy_tokens(
+            plexus_core::github::credential::test_support::FixedHandleReadToken(
+                ResolvedCredential::anonymous(),
+            ),
+        )
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         Self {
             _scratch: scratch,

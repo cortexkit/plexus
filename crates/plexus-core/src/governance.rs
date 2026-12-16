@@ -32,7 +32,7 @@ use crate::decision_plane::{
 };
 use crate::fingerprint;
 use crate::github::credential::{
-    BotCredentialDenial, BotCredentialFailure, HandleReadRefusalLog, VaultKeyPath, VaultRefusalLog,
+    BotCredentialDenial, BotCredentialFailure, HandleReadRefusalLog, VaultRefusalLog,
 };
 use crate::jcs;
 use crate::manifest::{Risk, Tier};
@@ -1537,16 +1537,6 @@ pub trait GovernanceSeams: Send + Sync {
         Err(crate::github::credential::UNRESOLVABLE_PERMANENT)
     }
 
-    fn prepare_bot_handle_credential(
-        &self,
-        connection: &ConnectionRecord,
-        handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, BotCredentialFailure> {
-        Ok(self
-            .prepare_handle_credential(connection, handle)
-            .map_err(BotCredentialDenial::from_legacy_code)?)
-    }
-
     fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {}
 }
 
@@ -1698,6 +1688,16 @@ where
         tokens: Arc<dyn crate::github::credential::GithubPolicyTokens>,
     ) {
         self.github_policy_tokens = Some(tokens);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn with_test_github_policy_tokens(
+        mut self,
+        tokens: impl crate::github::credential::GithubPolicyTokens + 'static,
+    ) -> Self {
+        self.set_github_policy_tokens(Arc::new(tokens));
+        self
     }
 
     pub fn gmail_mailbox(&self) -> Result<String, &'static str> {
@@ -2177,7 +2177,7 @@ where
             self.abandon_unsent_reservation(reservation);
         }
         let prepared = if claimable {
-            match self.prepare_dispatch_credential(reservation) {
+            match self.prepare_dispatch_credential(reservation, github_leg.is_some()) {
                 Ok(prepared) => Some(prepared),
                 Err(outcome) => return *outcome,
             }
@@ -2383,11 +2383,20 @@ where
             }
             None => None,
         };
-        let mut narrowed = false;
-        let mut broad_suffix = None;
         let strict_handle_read = github_leg.is_none() && reservation.risk == Risk::Read;
-        let credential = match (handle_authority.as_ref(), handle.as_ref()) {
-            (Some(authority), _) if strict_handle_read => {
+        let credential = match (handle_authority.as_ref(), handle.as_ref(), github_leg) {
+            (Some(authority), _, Some(leg)) => {
+                match self.prepare_github_bot_leg(reservation, authority, leg) {
+                    Ok(token) => token,
+                    Err(failure) => {
+                        self.abandon_marked_transmit(reservation);
+                        return self
+                            .deny_before_transmit(reservation, failure.error.code().into())
+                            .with_read_retryable(failure.error.read_retryable());
+                    }
+                }
+            }
+            (Some(authority), _, None) if strict_handle_read => {
                 match self.prepare_non_bot_handle_read(reservation, &connection, authority) {
                     Ok(token) => token,
                     Err(failure) => {
@@ -2404,117 +2413,29 @@ where
                     }
                 }
             }
-            (Some(authority), _) => {
-                let mut key_path = VaultKeyPath::Broad;
-                // The narrowed policy kind for the vault refusal log. Broad
-                // failures carry no kind and log as `-`.
-                let mut policy_kind: Option<String> = None;
-                let mut prepare = || -> Result<_, BotCredentialFailure> {
-                    if let (
-                        Some(tokens),
-                        Some(GithubBotLeg {
-                            agent,
-                            repository,
-                            binding,
-                            ..
-                        }),
-                    ) = (&self.github_policy_tokens, github_leg)
-                    {
-                        key_path = VaultKeyPath::Narrowed;
-                        let suffix = reservation.action == "github.repo.get"
-                            && reservation
-                                .args
-                                .get("path")
-                                .is_some_and(|path| path.as_str() != Some(""));
-                        let identity = std::str::from_utf8(&authority.credential_reference)
-                            .map_err(|_| BotCredentialDenial::Permanent)?;
-                        let token = if suffix {
-                            use crate::github::credential::RepoGetToken;
-                            // The repo.get kind itself covers only the root;
-                            // select a suffix kind on the policy being minted.
-                            // A vault refusal carries its kind so the log can
-                            // name which read was refused without path segments.
-                            match tokens.prepare_repo_get_suffix(
-                                agent,
-                                identity,
-                                repository,
-                                &reservation.args,
-                                binding,
-                            ) {
-                                Ok(RepoGetToken::Narrowed(token)) => Some(token),
-                                Ok(RepoGetToken::Broad(suffix)) => {
-                                    broad_suffix = Some(suffix);
-                                    None
-                                }
-                                Err(error) => {
-                                    policy_kind = error.policy_kind;
-                                    return Err(error.failure);
-                                }
-                            }
-                        } else {
-                            let kind = if reservation.action == "github.issue.search" {
-                                crate::github::reads::ISSUE_SEARCH_KIND
-                            } else {
-                                &reservation.action
-                            };
-                            policy_kind = Some(kind.to_owned());
-                            match tokens.prepare(agent, identity, kind, repository, binding)? {
-                                Some(token) => Some(token),
-                                None => {
-                                    policy_kind = None;
-                                    None
-                                }
-                            }
-                        };
-                        if let Some(token) = token {
-                            narrowed = true;
-                            return Ok(token);
-                        }
-                    }
-                    key_path = VaultKeyPath::Broad;
-                    policy_kind = None;
-                    let seams = self.seams.as_ref().expect("handle came from seams");
-                    if github_leg.is_some() {
-                        seams.prepare_bot_handle_credential(&connection, authority)
-                    } else {
-                        Ok(seams
-                            .prepare_handle_credential(&connection, authority)
-                            .map_err(BotCredentialDenial::from_legacy_code)?)
-                    }
-                };
-                match prepare() {
+            (Some(authority), _, None) => {
+                let seams = self.seams.as_ref().expect("handle came from seams");
+                match seams.prepare_handle_credential(&connection, authority) {
                     Ok(token) => token,
-                    Err(failure) => {
-                        // The vault does not log these refusals at INFO, and
-                        // the caller and audit only see the Plexus refusal.
-                        // Preserve the vault's reason for operators without
-                        // adding it to the caller's reply.
-                        if let (Some(leg), Some(refusal)) = (github_leg, failure.vault_refusal) {
-                            self.github_vault_refusals.log(
-                                leg.handle,
-                                &reservation.action,
-                                policy_kind.as_deref(),
-                                leg.repository,
-                                key_path,
-                                refusal,
-                            );
-                        }
+                    Err(code) => {
                         self.abandon_marked_transmit(reservation);
                         return self
-                            .deny_before_transmit(reservation, failure.error.code().into())
-                            .with_read_retryable(failure.error.read_retryable());
+                            .deny_before_transmit(reservation, code.into())
+                            .with_read_retryable(
+                                code == crate::github::credential::UNRESOLVABLE_TRANSIENT,
+                            );
                     }
                 }
             }
             // Losing an App authority row during preparation must not turn an
             // authenticated App call into an anonymous vendor request.
-            (None, None) if app_credential => {
+            (None, _, _) if app_credential || github_leg.is_some() => {
                 self.abandon_marked_transmit(reservation);
                 return self.deny_before_transmit(reservation, "credential_missing".into());
             }
-            (None, None) => ResolvedCredential::anonymous(),
+            (None, None, _) => ResolvedCredential::anonymous(),
             // Fetched from the vault before the claim (see above).
-            (None, Some(_)) => match vault_credential {
+            (None, Some(_), _) => match vault_credential {
                 Some(credential) => credential,
                 None => return self.deny_before_transmit(reservation, "credential_missing".into()),
             },
@@ -2523,20 +2444,17 @@ where
             self.abandon_marked_transmit(reservation);
             return outcome;
         }
-        if github_leg.is_some() && handle_authority.is_some() {
-            use crate::storage::github_bot_grants::RoutingMode;
-            let mode = self.store.github_bot_routing_mode();
-            // A legacy token can finish preparing while the vault reader
-            // switches modes. Don't send it after grants become authoritative.
-            if mode == RoutingMode::Fenced || (mode == RoutingMode::Grants && !narrowed) {
-                self.abandon_marked_transmit(reservation);
-                return self
-                    .deny_before_transmit(
-                        reservation,
-                        crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),
-                    )
-                    .with_read_retryable(true);
-            }
+        if github_leg.is_some()
+            && self.store.github_bot_routing_mode()
+                == crate::storage::github_bot_grants::RoutingMode::Fenced
+        {
+            self.abandon_marked_transmit(reservation);
+            return self
+                .deny_before_transmit(
+                    reservation,
+                    crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),
+                )
+                .with_read_retryable(true);
         }
         // GitHub bot writes prepare their installation token after marking
         // the write receipt, without consuming an approval. If this machine
@@ -2555,12 +2473,9 @@ where
             self.abandon_marked_transmit(reservation);
             return self.deny_before_transmit(reservation, crate::scope::SCOPE_ENDED.into());
         }
-        if github_leg.is_some() && handle_authority.is_some() {
+        if github_leg.is_some() {
             if let Some(tokens) = &self.github_policy_tokens {
-                if !narrowed {
-                    diag!(info governance: "{}", crate::github::credential::broad_leg_line(&reservation.action, broad_suffix.as_ref()));
-                }
-                tokens.record_leg(narrowed, broad_suffix);
+                tokens.record_leg();
             }
         }
         let occurred_at_ms = self.now_ms();

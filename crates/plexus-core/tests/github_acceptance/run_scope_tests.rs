@@ -155,27 +155,27 @@ fn run_expiring_during_second_credential_preparation_stops_second_write() {
         prepares: AtomicUsize,
         deadline: i64,
     }
-    impl HandleCredentialProvider for AdvanceOnSecondPrepare {
-        fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
+    impl AdvanceOnSecondPrepare {
+        fn prepare(&self) -> Result<ResolvedCredential, BotCredentialDenial> {
             if self.prepares.fetch_add(1, Ordering::SeqCst) == 1 {
                 self.clock.store(self.deadline, Ordering::SeqCst);
             }
             Ok(ResolvedCredential::anonymous())
         }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
     }
 
     let now = plexus_core::now_ms();
     let deadline = now + 60_000;
     let clock = Arc::new(AtomicI64::new(now));
-    let mut f = Fixture::with_provider(
+    let mut f = Fixture::with_mint(
         &[("add_issue_comment", "write"), ("close_issue", "write")],
         |_| {
-            Arc::new(AdvanceOnSecondPrepare {
+            let mint = AdvanceOnSecondPrepare {
                 clock: clock.clone(),
                 prepares: AtomicUsize::new(0),
                 deadline,
-            })
+            };
+            move || mint.prepare()
         },
     );
     let reader = install(&mut f);

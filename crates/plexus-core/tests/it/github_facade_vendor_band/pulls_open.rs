@@ -36,8 +36,9 @@ fn pulls_open_wire_uses_fixed_query_and_bound_bot_token() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(super::review_threads::ReviewToken)),
+        credential_provider: None,
     }))
+    .with_test_github_policy_tokens(FixedHandleReadToken(super::review_threads::review_token()))
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let result = plexus_core::github::reads::bot::read(
         &engine,

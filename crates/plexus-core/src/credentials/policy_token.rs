@@ -233,72 +233,104 @@ impl SubcCkcredRoutePeer {
             Ok((route, consumer, supported))
         })
         .map_err(|_| unavailable)?;
-        if *self
-            .unsupported_policy_token_route
-            .lock()
-            .map_err(|_| unavailable)?
-            == Some(route)
-        {
-            return Err(unsupported_reply.into());
-        }
-        include_action(&mut params, binding, supported);
-        let body = serde_json::to_vec(&json!({"method": OPERATION, "params": params}))
-            .map_err(|_| unavailable)?;
-        let response = run_on(runtime, async move {
-            Ok(
-                match consumer.request(&route, body, Default::default()).await {
-                    Ok(bytes) => {
-                        let bytes = Zeroizing::new(bytes);
-                        serde_json::from_slice(&bytes)
-                            .map_err(|_| unavailable.into())
-                            .and_then(|reply| decode(WipingValue(reply)))
-                    }
-                    Err(subc_client_rs::CallError::Module(error)) if unsupported(&error.code) => {
-                        Err(unsupported_reply.into())
-                    }
-                    Err(subc_client_rs::CallError::Module(error)) => {
-                        Err(CredentialFailure::from_vault(
-                            unavailable,
-                            VaultRefusal {
-                                code: Some(error.code),
-                                class: None,
-                            },
-                        ))
-                    }
-                    Err(_) => Err(unavailable.into()),
-                },
-            )
-        })
-        .map_err(|_| unavailable)?;
-        if matches!(
-            response,
-            Err(CredentialFailure {
-                error: PolicyTokenRejection {
-                    failure: Unsupported,
-                    ..
-                },
-                ..
-            })
-        ) {
-            // The route handle changes when the vault reconnects; only this
-            // connection is allowed to fall back without probing again.
-            let mut previous = self
-                .unsupported_policy_token_route
-                .lock()
+        request_unless_unsupported(&self.unsupported_policy_token_route, route, || {
+            include_action(&mut params, binding, supported);
+            let body = serde_json::to_vec(&json!({"method": OPERATION, "params": params}))
                 .map_err(|_| unavailable)?;
-            if *previous != Some(route) {
-                crate::diag!(warn transport: "vault does not serve credential.policy_token; using scoped credentials until the vault route reconnects");
-                *previous = Some(route);
-            }
-        }
-        response
+            run_on(runtime, async move {
+                Ok(
+                    match consumer.request(&route, body, Default::default()).await {
+                        Ok(bytes) => {
+                            let bytes = Zeroizing::new(bytes);
+                            serde_json::from_slice(&bytes)
+                                .map_err(|_| unavailable.into())
+                                .and_then(|reply| decode(WipingValue(reply)))
+                        }
+                        Err(subc_client_rs::CallError::Module(error))
+                            if unsupported(&error.code) =>
+                        {
+                            Err(unsupported_reply.into())
+                        }
+                        Err(subc_client_rs::CallError::Module(error)) => {
+                            Err(CredentialFailure::from_vault(
+                                unavailable,
+                                VaultRefusal {
+                                    code: Some(error.code),
+                                    class: None,
+                                },
+                            ))
+                        }
+                        Err(_) => Err(unavailable.into()),
+                    },
+                )
+            })
+            .map_err(|_| unavailable)?
+        })
     }
+}
+
+fn request_unless_unsupported<R: Copy + Eq>(
+    unsupported_route: &std::sync::Mutex<Option<R>>,
+    route: R,
+    request: impl FnOnce() -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>>,
+) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
+    let unavailable = PolicyTokenRejection::from(PolicyTokenFailure::Unavailable);
+    let unsupported = PolicyTokenRejection::from(PolicyTokenFailure::Unsupported);
+    if *unsupported_route.lock().map_err(|_| unavailable)? == Some(route) {
+        return Err(unsupported.into());
+    }
+    let response = request();
+    if matches!(
+        response,
+        Err(CredentialFailure {
+            error: PolicyTokenRejection {
+                failure: PolicyTokenFailure::Unsupported,
+                ..
+            },
+            ..
+        })
+    ) {
+        // The base method has no capability advertisement. Remember the
+        // probe's answer until the vault reconnects with a new route.
+        let mut previous = unsupported_route.lock().map_err(|_| unavailable)?;
+        if *previous != Some(route) {
+            crate::diag!(warn transport: "vault does not serve credential.policy_token; refusing policy token requests until the vault route reconnects");
+            *previous = Some(route);
+        }
+    }
+    response
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_known_unsupported_route_does_not_repeat_the_policy_token_probe() {
+        let cached = std::sync::Mutex::new(None);
+        let request = || decode(WipingValue(json!({"code":"unknown_method"})));
+        let first = request_unless_unsupported(&cached, 1, request).unwrap_err();
+        assert_eq!(first.error.failure, PolicyTokenFailure::Unsupported);
+
+        let cached_failure = request_unless_unsupported(&cached, 1, || {
+            panic!("must not send a credential request after the route answers unsupported")
+        })
+        .unwrap_err();
+        assert_eq!(
+            cached_failure.error.failure,
+            PolicyTokenFailure::Unsupported
+        );
+
+        let mut sent = false;
+        let failure = request_unless_unsupported(&cached, 2, || {
+            sent = true;
+            request()
+        })
+        .unwrap_err();
+        assert!(sent);
+        assert_eq!(failure.error.failure, PolicyTokenFailure::Unsupported);
+    }
 
     #[test]
     fn action_pair_matches_published_sample_only_for_the_advertising_vault() {

@@ -105,7 +105,16 @@ impl Fixture {
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store,
             credential_provider: Some(credentials.clone()),
-        }));
+        }))
+        .with_test_github_policy_tokens(
+            plexus_core::github::credential::test_support::ScriptedPolicyToken({
+                let credentials = credentials.clone();
+                move || {
+                    credentials.0.fetch_add(1, Ordering::SeqCst);
+                    Ok(plexus_core::ResolvedCredential::anonymous())
+                }
+            }),
+        );
         runtime.set_federated_callers_enabled_for_test(true);
         Self {
             state,

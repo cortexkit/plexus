@@ -98,6 +98,7 @@ where
     pub(super) fn prepare_dispatch_credential(
         &self,
         reservation: &Reservation,
+        github_bot: bool,
     ) -> Result<PreparedCredential, Box<DispatchOutcome>> {
         let refuse = |denial: CredentialDenial| {
             self.abandon_unsent_reservation(reservation);
@@ -149,7 +150,7 @@ where
         // belongs to the mailbox this connection was set up for, composes the
         // message itself, and on a 401 reports the exact credential version it
         // was served so the vault refreshes the right login.
-        if connection.app_key == "gmail" && reservation.action == "gmail.send" {
+        if !github_bot && connection.app_key == "gmail" && reservation.action == "gmail.send" {
             let request = TransportRequest {
                 request_id: reservation.request_id.clone(),
                 connection_id: reservation.connection_id.clone(),
@@ -195,6 +196,11 @@ where
             });
         }
         let material = self.credential_material(&connection).map_err(refuse)?;
+        // A bot whose App handle was removed cannot use the connection's
+        // regular vault binding in its place.
+        if github_bot && !matches!(material, CredentialMaterial::GithubApp) {
+            return Err(refuse(CredentialDenial::Missing));
+        }
         let vault_credential = match &material {
             CredentialMaterial::Bound(handle) => {
                 match handle.resolve(self.credential_source.as_ref()) {
@@ -476,6 +482,61 @@ where
                 Err(CredentialDenial::StoreUnavailable)
             }
         }
+    }
+
+    pub(super) fn prepare_github_bot_leg(
+        &self,
+        reservation: &Reservation,
+        handle: &HandleAuthority,
+        leg: GithubBotLeg<'_>,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        let tokens = self
+            .github_policy_tokens
+            .as_ref()
+            .ok_or(BotCredentialDenial::Transient)?;
+        let identity = std::str::from_utf8(&handle.credential_reference)
+            .map_err(|_| BotCredentialDenial::Permanent)?;
+        let suffix = reservation.action == "github.repo.get"
+            && reservation
+                .args
+                .get("path")
+                .is_some_and(|path| path.as_str() != Some(""));
+        let result = if suffix {
+            // The root kind does not cover suffixes. The vault refusal logs
+            // the selected policy kind, not the concrete request path.
+            tokens.prepare_repo_get_suffix(
+                leg.agent,
+                identity,
+                leg.repository,
+                &reservation.args,
+                leg.binding,
+            )
+        } else {
+            let kind = if reservation.action == "github.issue.search" {
+                crate::github::reads::ISSUE_SEARCH_KIND
+            } else {
+                &reservation.action
+            };
+            tokens
+                .prepare(leg.agent, identity, kind, leg.repository, leg.binding)
+                .map_err(|failure| {
+                    crate::github::credential::RepoGetFailure::new(failure, Some(kind.to_owned()))
+                })
+        };
+        result.map_err(|error| {
+            // Keep the vault's reason for operators without adding it to
+            // the caller's reply.
+            if let Some(refusal) = &error.failure.vault_refusal {
+                self.github_vault_refusals.log(
+                    leg.handle,
+                    &reservation.action,
+                    error.policy_kind.as_deref(),
+                    leg.repository,
+                    refusal,
+                );
+            }
+            error.failure
+        })
     }
 
     pub(super) fn prepare_non_bot_handle_read(

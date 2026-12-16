@@ -1,0 +1,34 @@
+{
+  "name": "policy-not-applied",
+  "reply": {
+    "content": [
+      {
+        "text": "read_dispatch_failed",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "read_dispatch_failed",
+      "outcome": {
+        "code": "handle_credential_unresolvable{class: transient}",
+        "message": "GitHub read dispatch did not complete",
+        "retryable": true,
+        "transmission": "not_sent"
+      },
+      "retryable": true,
+      "transmission": "not_sent"
+    },
+    "isError": true
+  },
+  "request": {
+    "method": "github.read.bulk",
+    "params": {
+      "action": "github.repo.get",
+      "args": {
+        "path": "",
+        "query": {}
+      },
+      "repository": "org/repo"
+    }
+  }
+}

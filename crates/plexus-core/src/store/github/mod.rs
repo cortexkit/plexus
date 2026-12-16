@@ -2,9 +2,7 @@
 
 use super::PlexusStore;
 use crate::credentials::ResolvedCredential;
-use crate::github::credential::{
-    BotCredentialDenial, BotCredentialFailure, HandleCredentialProvider,
-};
+use crate::github::credential::{BotCredentialDenial, HandleCredentialProvider};
 use crate::github::receipt::{
     has_uncertain_effect, lease_expires_at, Claim, Effect, Receipt, RETENTION_MS,
 };
@@ -582,15 +580,6 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
             .credential_request(connection, handle)
             .map_err(BotCredentialDenial::code)?;
         provider.prepare(&app_handle_id, handle.credential_generation, reference)
-    }
-
-    fn prepare_bot_handle_credential(
-        &self,
-        connection: &ConnectionRecord,
-        handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, BotCredentialFailure> {
-        let (provider, app_handle_id, reference) = self.credential_request(connection, handle)?;
-        provider.prepare_bot_leg(&app_handle_id, handle.credential_generation, reference)
     }
 
     fn handle_auth_failure(&self, connection: &ConnectionRecord, handle: &HandleAuthority) {

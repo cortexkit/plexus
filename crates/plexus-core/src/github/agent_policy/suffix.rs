@@ -1,8 +1,6 @@
 use super::model::{lower_hex, AgentPolicy, Class, Constraints, Request, RestRequest, MAX_INTEGER};
 use crate::github::reads::bot::relative_path;
-use crate::manifest::ActionBaseline;
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
 
 const REPO_PREFIX: &str = "/repos/{owner}/{repo}/";
 
@@ -223,81 +221,4 @@ fn segment_matches(template: &str, part: &str) -> bool {
         "{name}" => part.len() <= 255,
         literal => !literal.contains(['{', '}']) && literal == part,
     }
-}
-
-/// Build a health label using only literal route words from the loaded catalog
-/// and active policy. Never include repository coordinates or query data.
-pub fn repo_get_suffix_template(
-    catalog: &[ActionBaseline],
-    policy: Option<&AgentPolicy>,
-    args: &Value,
-) -> String {
-    let catalog_paths = catalog
-        .iter()
-        .filter_map(|action| Some(action.http.as_ref()?.path.as_str()));
-    let policy_paths = policy
-        .and_then(|policy| policy.rule_sets.github.as_ref())
-        .into_iter()
-        .flat_map(|rules| &rules.kinds)
-        .flat_map(|kind| &kind.requests)
-        .filter_map(|request| match request {
-            Request::Rest(rest) => Some(rest.path.as_str()),
-            Request::Graphql(_) => None,
-        });
-    let path = args
-        .get("path")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("");
-    let parts: Vec<_> = path.split('/').collect();
-    let decoded: Vec<_> = parts.iter().map(|part| decode_segment(part)).collect();
-    let mut dynamic = vec![false; parts.len()];
-    let mut literals = BTreeSet::new();
-    for path in catalog_paths.chain(policy_paths) {
-        literals.extend(path.split('/').filter(|word| {
-            !word.is_empty()
-                && word
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'_')
-        }));
-        let Some(suffix) = path.strip_prefix(REPO_PREFIX) else {
-            continue;
-        };
-        for (index, (segment, part)) in suffix.split('/').zip(&decoded).enumerate() {
-            if tail(segment) {
-                dynamic[index..].fill(true);
-                break;
-            }
-            if segment.starts_with('{') && segment.ends_with('}') {
-                dynamic[index] = true;
-            }
-            let segment = match segment {
-                "{issue_number}" | "{pull_number}" | "{stack_number}" => "{number}",
-                "{comment_id}" | "{job_id}" => "{id}",
-                "{label}" => "{name}",
-                segment => segment,
-            };
-            // Only a matching prefix can identify later parameter positions.
-            if !part
-                .as_deref()
-                .is_some_and(|part| segment_matches(segment, part))
-            {
-                break;
-            }
-        }
-    }
-    parts
-        .into_iter()
-        .zip(dynamic)
-        .map(|(part, dynamic)| {
-            if !dynamic && literals.contains(part) {
-                part
-            } else {
-                "{}"
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }

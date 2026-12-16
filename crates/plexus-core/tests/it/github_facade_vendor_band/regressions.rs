@@ -49,6 +49,7 @@ fn stack_pre_reads_stop_when_the_first_slow_read_exhausts_the_claim_lease() {
             store: store.clone(),
             credential_provider: Some(Arc::new(Token)),
         }))
+        .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         let now = plexus_core::now_ms();
         let request = json!({"action":"api:POST:/repos/*/*/stacks", "repository":"org/repo", "target":{}, "body":{"pull_requests":[7,8,9,10]}});
@@ -393,6 +394,7 @@ fn transient_governance_denial_between_legs_keeps_nonce_retryable() {
         store: store.clone(),
         credential_provider: Some(Arc::new(Token)),
     }))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request =
         json!({"verb":"issue close","repository":"org/repo","number":42,"comment":"once"});

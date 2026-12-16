@@ -1,6 +1,8 @@
 use crate::facade_rows;
 use crate::scope_support::{delegating_scope, LiveScopeReader};
 use plexus_core::credentials::ResolvedCredential;
+use plexus_core::github::credential::test_support::{FixedHandleReadToken, ScriptedPolicyToken};
+use plexus_core::github::credential::BotCredentialDenial;
 use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github::facade::bot_request_scoped;
 use plexus_core::governance::GovernanceEngine;
@@ -20,6 +22,10 @@ mod review_threads;
 mod v22;
 
 struct Token;
+fn policy_token() -> FixedHandleReadToken {
+    FixedHandleReadToken(ResolvedCredential::anonymous())
+}
+
 impl HandleCredentialProvider for Token {
     fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
         Ok(ResolvedCredential::anonymous())
@@ -130,6 +136,7 @@ fn setup_as(label: &str, actions: &[(&str, &str)], module: &str, scope: CallScop
         transport.clone(),
     )
     .with_governance_seams(Arc::new(seams))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     (scratch, store, engine, transport, scope)
 }
@@ -677,6 +684,7 @@ fn g9_policy_movement_after_get_stops_the_write() {
         store: store.clone(),
         credential_provider: Some(Arc::new(Token)),
     }))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request = json!({"action":"issue edit","repository":"org/repo","target":{"number":"42"},"body":{"title":"changed"}});
     let now = plexus_core::now_ms();
@@ -755,6 +763,7 @@ fn edit_last_paginates_then_gets_own_comment_before_patch() {
             store: store.clone(),
             credential_provider: Some(Arc::new(Token)),
         }))
+        .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request = json!({"action":"issue comment","repository":"org/repo","target":{"number":"42"},
         "edit_last":true,"body":{"body":"replacement"}});
@@ -809,6 +818,7 @@ fn swept_uncertain_facade_effect_records_argument_free_disposition_with_original
         store: store.clone(),
         credential_provider: Some(Arc::new(Token)),
     }))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request = json!({"action":"issue reaction","repository":"org/repo","target":{"number":"42"},"body":{"reaction":"eyes"}});
     let now = plexus_core::now_ms();
@@ -897,6 +907,7 @@ fn swept_receipt_with_future_reconciliation_class_never_queues_empty_args() {
         store: store.clone(),
         credential_provider: Some(Arc::new(Token)),
     }))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request = json!({"action":"issue reaction","repository":"org/repo","target":{"number":"42"},"body":{"reaction":"eyes"}});
     let now = plexus_core::now_ms();
@@ -1043,6 +1054,7 @@ fn missing_handle_credential_is_reported_at_the_kind_specific_gate() {
             store: store.clone(),
             credential_provider: None,
         }))
+        .with_test_github_policy_tokens(ScriptedPolicyToken(|| Err(BotCredentialDenial::Permanent)))
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         let now = plexus_core::now_ms();
         let result = bot_request_scoped(
@@ -1565,6 +1577,7 @@ fn expired_retry_records_unknown_disposition_before_any_sweep_and_never_resends(
         store: store.clone(),
         credential_provider: Some(Arc::new(Token)),
     }))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request = json!({"action":"issue reaction","repository":"org/repo","target":{"number":"42"},"body":{"reaction":"eyes"}});
     let now = plexus_core::now_ms();
@@ -1935,7 +1948,8 @@ fn g9_after_last_read_matrix_blocks_each_branch_before_mutation() {
             .with_governance_seams(Arc::new(GithubGovernanceSeams {
                 store: store.clone(),
                 credential_provider: Some(Arc::new(Token)),
-            }));
+            }))
+            .with_test_github_policy_tokens(policy_token());
             let now = plexus_core::now_ms();
             let result = bot_request_scoped(
                 &store,
@@ -2780,6 +2794,7 @@ fn validation_facade_reply(label: &str, status: u16, body: &str) -> Value {
             store: store.clone(),
             credential_provider: Some(Arc::new(Token)),
         }))
+        .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request = json!({"action":"issue reaction","repository":"org/repo","target":{"number":"42"},"body":{"reaction":"eyes"}});
     let now = plexus_core::now_ms();
@@ -3306,6 +3321,13 @@ mod scoped {
             store: store.clone(),
             credential_provider: Some(token.clone()),
         }))
+        .with_test_github_policy_tokens(ScriptedPolicyToken({
+            let token = token.clone();
+            move || {
+                *token.0.lock().unwrap() += 1;
+                Ok(ResolvedCredential::anonymous())
+            }
+        }))
         .with_scope_reader(Arc::clone(&reader) as Arc<dyn ScopeReader>);
         let db = Connection::open(scratch.path()).unwrap();
         db.execute(
@@ -3651,6 +3673,7 @@ fn handle_unbind_after_authorization_stops_dispatch() {
         store: store.clone(),
         credential_provider: Some(Arc::new(Token)),
     }))
+    .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let now = plexus_core::now_ms();
     let result = bot_request_scoped(
@@ -3676,21 +3699,20 @@ fn handle_unbind_after_authorization_stops_dispatch() {
     );
 }
 
-/// A handle credential provider that refuses one chosen preparation (counted
+/// A policy token mint that refuses one chosen preparation (counted
 /// from 1) as transient and serves every other.
 struct TransientOnce {
     calls: std::sync::atomic::AtomicUsize,
     fail_at: usize,
 }
-impl HandleCredentialProvider for TransientOnce {
-    fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
+impl TransientOnce {
+    fn prepare(&self) -> Result<ResolvedCredential, BotCredentialDenial> {
         let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if call == self.fail_at {
-            return Err(plexus_core::github::credential::UNRESOLVABLE_TRANSIENT);
+            return Err(BotCredentialDenial::Transient);
         }
         Ok(ResolvedCredential::anonymous())
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
 }
 
 /// Close an issue with a comment: the comment, then the close. The close's credential preparation fails once as transient, after
@@ -3728,12 +3750,15 @@ fn close_after_a_transient_second_leg_with_generation_failure(
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        // Credential preparation runs before each write: posting the comment
-        // is the first call, and changing the issue state is the second.
-        credential_provider: Some(Arc::new(TransientOnce {
+        credential_provider: None,
+    }))
+    // Posting the comment mints first; changing the issue state mints second.
+    .with_test_github_policy_tokens(ScriptedPolicyToken({
+        let token = TransientOnce {
             calls: std::sync::atomic::AtomicUsize::new(0),
             fail_at: 2,
-        })),
+        };
+        move || token.prepare()
     }))
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     let request =

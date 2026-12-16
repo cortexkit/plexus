@@ -5,17 +5,8 @@ use std::sync::Mutex;
 const ACTION: &str = "github.pr.review_threads";
 const QUERY: &str = "query($owner: String!, $repo: String!, $pr: Int!, $after: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $after) { nodes { id isResolved isOutdated path line comments(first: 1) { nodes { author { login __typename } body url } } } pageInfo { hasNextPage endCursor } } } } }";
 
-pub(super) struct ReviewToken;
-impl ReviewToken {
-    fn credential() -> ResolvedCredential {
-        ResolvedCredential::new(b"review-bot-canary".to_vec(), None, 1)
-    }
-}
-impl HandleCredentialProvider for ReviewToken {
-    fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-        Ok(Self::credential())
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+pub(super) fn review_token() -> ResolvedCredential {
+    ResolvedCredential::new(b"review-bot-canary".to_vec(), None, 1)
 }
 
 #[test]
@@ -55,7 +46,7 @@ fn review_threads_wire_uses_only_fixed_query_and_bound_app_token_on_every_page()
         credential_provider: None,
     }))
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
-    engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ReviewToken::credential())));
+    engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(review_token())));
     let reply = plexus_core::github::reads::read_scoped(
         &engine,
         plexus_core::github::AFT_PRINCIPAL,
