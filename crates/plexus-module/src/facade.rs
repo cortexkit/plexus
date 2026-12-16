@@ -1308,6 +1308,7 @@ pub(crate) mod plugin_tests {
                 manifest_sha256: format!("{package}:{revision}"),
                 archive_sha256: "archive".into(),
                 key_provider: None,
+                scopes: Default::default(),
                 manifest,
             },
             PluginPackageAccess {

@@ -1146,7 +1146,7 @@ mod seeded_rehearsal_tests {
             String::from_utf8_lossy(&output.stderr)
         );
         for expected in [
-            "schema version: 78 -> 83",
+            "schema version: 78 -> 84",
             "changed as declared by migration 79",
             "tables with row drift: 0",
             "second migration run: unchanged",

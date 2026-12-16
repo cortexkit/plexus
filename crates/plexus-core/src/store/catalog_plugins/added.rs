@@ -199,6 +199,7 @@ impl PlexusStore {
                 manifest_sha256: manifest.content_hash.clone(),
                 archive_sha256: String::new(),
                 key_provider: None,
+                scopes: Default::default(),
                 manifest,
             };
             let id = install_on_conn(conn, &picks.review_id, &local, None)?

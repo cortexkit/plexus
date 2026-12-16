@@ -32,7 +32,7 @@ fn json_text(text: &str) -> Value {
 async fn published_plugin_cases_pass_through_check() {
     let vectors = json_text(PLUGINS);
     let cases = vectors["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 42);
+    assert_eq!(cases.len(), 62);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let text = case["manifest_text"].as_str().unwrap();

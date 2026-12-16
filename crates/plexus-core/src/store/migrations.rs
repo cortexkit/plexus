@@ -2,6 +2,13 @@
 
 use super::*;
 
+pub(super) const PLUGIN_OAUTH_SCOPES_MIGRATION: Migration = Migration {
+    version: 84,
+    // The scopes belong to the verified package, not the connector file.
+    // Existing installs did not declare scopes and therefore need no backfill.
+    statements: "ALTER TABLE catalog_plugin_installs ADD COLUMN oauth_scopes TEXT;",
+};
+
 /// The connector schema, beginning with the complete fresh-store schema.
 ///
 /// The base schema is numbered 23 because migration versions are schema
@@ -1595,6 +1602,7 @@ DROP TRIGGER scrub_gmail_terminal_text;
 ALTER TABLE action_requests DROP COLUMN terminal_args_snapshot;
 "#,
     },
+    PLUGIN_OAUTH_SCOPES_MIGRATION,
 ];
 
 /// Shared with offline store import, whose destination is migrated before

@@ -414,7 +414,9 @@ fn schema_83_drops_gmail_storage_without_changing_request_rows() {
         request_snapshot(conn)
     }).unwrap();
 
-    let migrated = store.migrate("plexus", MIGRATIONS).unwrap();
+    // Stop at 83 so later migrations don't change what this test counts.
+    let through_83 = &MIGRATIONS[..=MIGRATIONS.iter().position(|m| m.version == 83).unwrap()];
+    let migrated = store.migrate("plexus", through_83).unwrap();
     assert_eq!((migrated.recorded, migrated.applied), (83, 1));
     store.with_conn(|conn| {
         let retired: u32 = conn.query_row(

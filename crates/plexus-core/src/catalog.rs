@@ -1266,6 +1266,7 @@ mod tests {
                 manifest_sha256: manifest.content_hash.clone(),
                 archive_sha256: version.into(),
                 key_provider: None,
+                scopes: Default::default(),
                 manifest,
             }
         };
@@ -1565,6 +1566,7 @@ mod tests {
                     manifest_sha256: "01".repeat(32),
                     archive_sha256: "02".repeat(32),
                     key_provider: Some("linear".into()),
+                    scopes: Default::default(),
                     manifest,
                 }],
                 &BTreeSet::new(),

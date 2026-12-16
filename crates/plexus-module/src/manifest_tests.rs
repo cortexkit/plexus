@@ -1030,6 +1030,7 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::plugin_access::GRANT,
             crate::plugin_access::REVOKE,
             "connections.overview",
+            "connections.sign_in_scopes",
             "connections.watch",
             "search.set_monthly_limit",
             "connections.tools",

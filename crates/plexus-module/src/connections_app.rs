@@ -3,8 +3,10 @@
 use super::*;
 use plexus_core::{jcs::jcs_sha256, web_search::providers::provider_named};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 pub(super) const OVERVIEW: &str = "connections.overview";
+pub(super) const SIGN_IN_SCOPES: &str = "connections.sign_in_scopes";
 pub(super) const WATCH: &str = "connections.watch";
 pub(super) const LIMIT: &str = "search.set_monthly_limit";
 
@@ -12,11 +14,11 @@ mod watches;
 pub(super) use watches::Watches;
 
 pub(super) fn is_method(method: &str) -> bool {
-    matches!(method, OVERVIEW | WATCH | LIMIT)
+    matches!(method, OVERVIEW | SIGN_IN_SCOPES | WATCH | LIMIT)
 }
 
 pub(super) fn admitted(method: &str, binding: &RouteBinding) -> bool {
-    binding.connections_app || (method == OVERVIEW && binding.phone_route)
+    binding.connections_app || (matches!(method, OVERVIEW | SIGN_IN_SCOPES) && binding.phone_route)
 }
 
 #[derive(Deserialize)]
@@ -29,6 +31,12 @@ struct Envelope {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OverviewParams {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignInScopesParams {
+    provider: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,6 +91,30 @@ pub(super) fn execute(
             let mut reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
             reply["digest"] = json!(digest(&reply, facts.server_tools_fingerprint.as_deref())?);
             Ok(reply)
+        }
+        SIGN_IN_SCOPES => {
+            if envelope
+                .params
+                .get("provider")
+                .and_then(Value::as_str)
+                .is_none()
+            {
+                return Err(
+                    ErrorBody::new("invalid_request", "provider must be a string")
+                        .with_detail(json!({"field":"provider"})),
+                );
+            }
+            let SignInScopesParams { provider } = decode(envelope.params)?;
+            let by_package = state
+                .store()
+                .catalog_plugin_sign_in_scopes(&provider)
+                .map_err(|error| store_failure(&error))?;
+            let scopes = by_package.values().flatten().collect::<BTreeSet<_>>();
+            let packages = by_package
+                .iter()
+                .map(|(package, scopes)| json!({"package":package,"scopes":scopes}))
+                .collect::<Vec<_>>();
+            Ok(json!({"provider":provider,"scopes":scopes,"packages":packages}))
         }
         LIMIT => {
             let LimitParams { provider, limit } = decode(envelope.params)?;

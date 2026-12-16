@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "body": {
+      "code": "invalid_request",
+      "detail": {
+        "field": "provider"
+      },
+      "message": "provider must be a string"
+    },
+    "type": "Error"
+  },
+  "request": {
+    "method": "connections.sign_in_scopes",
+    "params": {}
+  }
+}

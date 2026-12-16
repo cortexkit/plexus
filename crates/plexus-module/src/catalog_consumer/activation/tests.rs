@@ -17,6 +17,15 @@ const PACKAGE: &str = "@cortexkit/plugin-linear";
 const KEY: &str = "cortexkit__linear";
 const ID: &str = "plugin-cortexkit__linear";
 
+pub(in crate::catalog_consumer) async fn apply_pins_for_test(
+    store: &PlexusStore,
+    peer: &impl CatalogPeer,
+    pins: Vec<Value>,
+) {
+    let generation = serde_json::from_value(generation("installed", "active", 100, pins)).unwrap();
+    apply(store, peer, &generation, None, true).await.unwrap();
+}
+
 #[tokio::test]
 async fn install_generation_consumers_decode_from_captured_replies() {
     let vectors: Vec<Value> = serde_json::from_str(include_str!(
@@ -676,6 +685,7 @@ async fn activation_cannot_overwrite_another_plugins_live_or_retired_key() {
                 manifest_sha256: "01".repeat(32),
                 archive_sha256: "02".repeat(32),
                 key_provider: None,
+                scopes: Default::default(),
                 manifest: parse_catalog_manifest(&linear(KEY)).unwrap(),
             }],
             &BTreeSet::new(),

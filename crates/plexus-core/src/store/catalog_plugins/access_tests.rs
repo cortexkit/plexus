@@ -128,6 +128,7 @@ fn reviewed(package: &str, key: &str, digest: &str, drop_write: bool) -> Reviewe
         manifest_sha256: digest.into(),
         archive_sha256: "archive".into(),
         key_provider: None,
+        scopes: Default::default(),
         manifest,
     }
 }
@@ -173,6 +174,96 @@ fn server_access(review: &str, picks: &[&str]) -> PluginPackageAccess {
     let mut access = access(review, false, picks);
     access.tool_names.clear();
     access
+}
+
+#[test]
+fn scope_migration_keeps_legacy_install_with_no_scopes() {
+    let path = Scratch::database("plugin-oauth-scopes-migration");
+    let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+    let db = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    let version = crate::storage::migrations_store::PLUGIN_OAUTH_SCOPES_MIGRATION.version;
+    let index = MIGRATIONS
+        .iter()
+        .position(|m| m.version == version)
+        .unwrap();
+    db.migrate("plexus", &MIGRATIONS[..index]).unwrap();
+    db.with_conn_fenced(|conn| {
+        conn.execute(
+            "INSERT INTO catalog_plugin_installs
+             (package, version, manifest_sha256, archive_sha256, key, connection_id, generation_id)
+             VALUES (?1, '1.0.0', 'manifest', 'archive', 'ck__alpha', ?2, 'generation')",
+            (PACKAGE, CONNECTION),
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        db.migrate("plexus", &MIGRATIONS[..=index]).unwrap().applied,
+        1
+    );
+    assert_eq!(
+        db.migrate("plexus", &MIGRATIONS[..=index]).unwrap().applied,
+        0
+    );
+    db.with_read(|conn| {
+        assert!(conn.query_row(
+            "SELECT oauth_scopes IS NULL FROM catalog_plugin_installs WHERE package=?1",
+            [PACKAGE],
+            |row| row.get::<_, bool>(0),
+        )?);
+        let install = install_for_package(conn, PACKAGE)?.unwrap();
+        assert_eq!(install.manifest_sha256, "manifest");
+        assert!(install.scopes.is_empty());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn widening_oauth_scopes_revokes_existing_grants_but_narrowing_keeps_them() {
+    let f = Fixture::new();
+    let plugin = |digest, scopes: &[&str]| {
+        let mut plugin = server_listed(digest, json!([]));
+        let mut manifest = plugin.manifest.json;
+        manifest["auth"] = json!({"mode":"oauth","oauth":{"profile_id":"google"}});
+        manifest["credential_bindings"] = json!([{
+            "placement":"header","key":"Authorization","prefix":"Bearer ","ref_role":"primary","required":true,
+        }]);
+        plugin.manifest = ingest_value(manifest).unwrap();
+        plugin.scopes = scopes.iter().map(|scope| (*scope).into()).collect();
+        plugin
+    };
+    f.apply_reviewed(
+        "install",
+        plugin("v1", &["write", "read"]),
+        server_access("install", &["A"]),
+    );
+    let grants = f.invokes();
+    assert_eq!(grants.len(), 2);
+    assert_eq!(
+        f.store.sql_for_test(|conn| conn.query_row(
+            "SELECT oauth_scopes FROM catalog_plugin_installs WHERE package=?1",
+            [PACKAGE],
+            |row| row.get::<_, String>(0)
+        )),
+        r#"["read","write"]"#,
+    );
+
+    for (generation, scopes) in [("same", &["read", "write"][..]), ("narrow", &["read"][..])] {
+        let result = f.apply_reviewed(
+            generation,
+            plugin(generation, scopes),
+            server_access(generation, &[]),
+        );
+        assert!(result.pair_changes.is_empty());
+        assert_eq!(f.state("A"), PluginAccessState::Granted);
+    }
+    let wide = f.apply_reviewed(
+        "wide",
+        plugin("wide", &["read", "write"]),
+        server_access("wide", &[]),
+    );
+    assert_eq!(wide.pair_changes, [change("A", PluginAccessState::None)]);
+    assert!(f.invokes().is_empty());
 }
 
 #[test]

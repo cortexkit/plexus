@@ -7,8 +7,44 @@ use plexus_core::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 const MAX_REVIEW_BYTES: usize = 1024 * 1024;
+
+fn scope_label(scope: &str) -> Option<&'static str> {
+    static LABELS: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
+    LABELS
+        .get_or_init(|| {
+            include_str!("google_scope_labels.tsv")
+                .lines()
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .map(|line| {
+                    line.split_once('\t')
+                        .expect("scope and label separated by tab")
+                })
+                .collect()
+        })
+        .get(scope)
+        .copied()
+}
+
+fn scope_facts<'a>(scopes: impl IntoIterator<Item = &'a String>) -> Vec<Value> {
+    scopes
+        .into_iter()
+        .map(|scope| json!({"scope":scope,"label":scope_label(scope)}))
+        .collect()
+}
+
+pub(super) fn append_card_scopes(card: &mut String, scopes: &BTreeSet<String>) {
+    if !scopes.is_empty() {
+        let labels = scopes
+            .iter()
+            .map(|scope| scope_label(scope).unwrap_or(scope))
+            .collect::<Vec<_>>();
+        card.push_str("\nSign-in access: ");
+        card.push_str(&labels.join("; "));
+    }
+}
 
 pub(super) fn sign_in_need(manifest: &AppManifest, key_provider: Option<&str>) -> Option<Value> {
     let provider = manifest
@@ -39,15 +75,14 @@ pub(super) fn fact(
             Some(old),
             Some(manifest),
             connector.key_provider.as_deref(),
+            &connector.scopes,
         )
     });
-    package_fact(
-        package,
-        version,
-        Some(connector_fact(manifest)),
-        needs,
-        update,
-    )
+    let mut fact = connector_fact(manifest);
+    if !connector.scopes.is_empty() {
+        fact["scopes"] = json!(scope_facts(&connector.scopes));
+    }
+    package_fact(package, version, Some(fact), needs, update)
 }
 
 pub(super) fn without_connector_fact(
@@ -55,7 +90,8 @@ pub(super) fn without_connector_fact(
     version: &str,
     prior: Option<(&Install, &AppManifest)>,
 ) -> Value {
-    let update = prior.map(|(install, old)| update_for(install, Some(old), None, None));
+    let update =
+        prior.map(|(install, old)| update_for(install, Some(old), None, None, &BTreeSet::new()));
     package_fact(package, version, None, Vec::new(), update)
 }
 
@@ -97,6 +133,7 @@ fn update_for(
     old: Option<&AppManifest>,
     next: Option<&AppManifest>,
     next_key_provider: Option<&str>,
+    next_scopes: &BTreeSet<String>,
 ) -> Value {
     let mut rows = Vec::new();
     match (old, next) {
@@ -143,14 +180,21 @@ fn update_for(
             next,
             install.key_provider.as_deref(),
             next_key_provider,
+            &install.scopes,
+            next_scopes,
         ),
         _ => false,
     };
-    json!({
+    let mut update = json!({
         "from_version":install.version,
         "keeps_access":keeps_access,
         "rows":rows,
-    })
+    });
+    if &install.scopes != next_scopes {
+        update["added_scopes"] = json!(scope_facts(next_scopes.difference(&install.scopes)));
+        update["removed_scopes"] = json!(scope_facts(install.scopes.difference(next_scopes)));
+    }
+    update
 }
 
 fn tool_listing(manifest: &AppManifest) -> &'static str {
@@ -250,13 +294,14 @@ mod tests {
             connection_id: "old-connection".into(),
             generation_id: "old-generation".into(),
             key_provider: None,
+            scopes: Default::default(),
             credential_id: None,
             capability_tag: None,
             capability_title: None,
             capability_guide: None,
             capability_summary: None,
         };
-        let update = update_for(&install, None, Some(&next), None);
+        let update = update_for(&install, None, Some(&next), None, &BTreeSet::new());
         assert_eq!(update["from_version"], "0.9.0");
         assert_eq!(update["keeps_access"], false);
         let rows = update["rows"].as_array().unwrap();
@@ -315,6 +360,9 @@ mod tests {
         let mut rows = Vec::new();
         action_rows(Some(&old), Some(&next), &mut rows);
         assert_eq!(rows, Vec::<Value>::new());
-        assert!(!preserves_plugin_authority(&old, &next, None, None));
+        let scopes = BTreeSet::new();
+        assert!(!preserves_plugin_authority(
+            &old, &next, None, None, &scopes, &scopes
+        ));
     }
 }
