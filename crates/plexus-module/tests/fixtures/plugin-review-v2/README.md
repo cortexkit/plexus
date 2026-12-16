@@ -30,6 +30,8 @@ and guide bytes; no connector code is run.
 - `update-keeps-access.json`: an update where existing Fonsos keep access,
   with a removed-action row. The test also checks an unchanged installed version and
   requires `rows: []`.
+- `update-action-rows.json`: a reviewed update with added, changed, and removed action rows, including titles.
+- `update-action-rows-keeps-access.json`: a narrower reviewed update removing a titled action while keeping access.
 - `update-url.json`: an update to the exact server address. It has
   `keeps_access: false` and a `changed` row labelled `url` with both addresses.
 
@@ -71,8 +73,9 @@ a closed set:
 | `sign_in` | added, removed, changed | `{provider, resource?}`; `resource` only for the general MCP sign-in |
 | any other value | added, removed, changed | an action name: `{risk, ask_first, targets, title?}`, where `targets` lists target kinds and `title` appears only with reviewed wording |
 
-Server-listed plugins produce no action rows: a change to their tools is
-approved as a held tool revision, not in the install review.
+A server-listed plugin's tools changing on the server is approved as a held tool
+revision, not in the install review. Action rows still appear for a server-listed
+plugin when its package's reviewed overrides (`actions_baseline`) change.
 
 Regenerate the replies from the repository root:
 
