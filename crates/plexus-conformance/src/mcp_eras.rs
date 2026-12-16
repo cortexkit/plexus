@@ -112,12 +112,22 @@ fn credential() -> ResolvedCredential {
 }
 
 fn call(transport: &McpRemoteTransport, name: &str) -> TransportResponse {
+    call_with_schema(transport, name, json!({"value":"ordinary"}), None)
+}
+
+fn call_with_schema(
+    transport: &McpRemoteTransport,
+    name: &str,
+    args: Value,
+    schema: Option<Value>,
+) -> TransportResponse {
     transport.dispatch(
         TransportRequest {
             request_id: "case".into(),
             connection_id: "connection".into(),
             action: name.into(),
-            args: json!({"value":"ordinary"}),
+            args,
+            input_schema: schema.map(Arc::new),
             credential_fingerprint: "test".into(),
         },
         &credential(),
@@ -228,15 +238,166 @@ fn modern_only_paginates_and_calls_with_exact_stateless_metadata() {
 }
 
 #[test]
+fn modern_mirrors_a_string_from_the_listed_schema_without_changing_arguments() {
+    let vendor = Vendor::start(|_, request| match request.method() {
+        "tools/list" => request.result(json!({"resultType":"complete", "tools":[{
+            "name":"search", "inputSchema":{"type":"object", "properties":{
+                "value":{"type":"string","x-mcp-header":"Region"}
+            }}
+        }]})),
+        _ => modern_reply(request),
+    });
+    let transport = McpRemoteTransport::default();
+    let tools = transport
+        .discover(&vendor.connection(), &credential())
+        .unwrap();
+    let args = json!({"value":"us-west1"});
+    let reply = call_with_schema(
+        &transport,
+        "search",
+        args.clone(),
+        Some(tools[0].input_schema.clone()),
+    );
+    assert_eq!(reply.response, Some(json!({"ok":true})));
+    vendor.assert_methods(&["server/discover", "tools/list", "tools/call"]);
+    let requests = vendor.requests.lock().unwrap();
+    assert_eq!(requests[0].header("mcp-param-region"), None);
+    assert_eq!(requests[1].header("mcp-param-region"), None);
+    assert_eq!(requests[2].header("mcp-param-region"), Some("us-west1"));
+    assert_eq!(requests[2].body["params"]["arguments"], args);
+}
+
+#[test]
+fn modern_mirrors_nested_and_encoded_arguments_at_the_exact_path() {
+    let vendor = Vendor::start(|_, request| modern_reply(request));
+    let transport = McpRemoteTransport::default();
+    transport.register_connection(vendor.connection());
+    let schema = json!({"type":"object","properties":{
+        "scope/region":{"type":"object","properties":{
+            "~region":{"type":"string","x-mcp-header":"Region"},
+            "count":{"type":"integer","x-mcp-header":"Count"},
+            "enabled":{"type":"boolean","x-mcp-header":"Enabled"}
+        }},
+        "absent":{"type":"string","x-mcp-header":"Absent"},
+        "empty":{"type":"boolean","x-mcp-header":"Null"}
+    }});
+    let args = json!({"~region":"wrong path", "scope/region":{
+        "~region":"Hello, 世界", "count":-7, "enabled":false
+    }, "empty":null});
+    let reply = call_with_schema(&transport, "search", args, Some(schema));
+    assert_eq!(reply.response, Some(json!({"ok":true})));
+    vendor.assert_methods(&["server/discover", "tools/call"]);
+    let requests = vendor.requests.lock().unwrap();
+    assert_eq!(
+        requests[1].header("mcp-param-region"),
+        Some("=?base64?SGVsbG8sIOS4lueVjA==?=")
+    );
+    assert_eq!(requests[1].header("mcp-param-count"), Some("-7"));
+    assert_eq!(requests[1].header("mcp-param-enabled"), Some("false"));
+    assert_eq!(requests[1].header("mcp-param-absent"), None);
+    assert_eq!(requests[1].header("mcp-param-null"), None);
+}
+
+#[test]
+fn modern_refuses_unmirrorable_arguments_without_sending_the_call() {
+    let vendor = Vendor::start(|_, request| modern_reply(request));
+    let transport = McpRemoteTransport::default();
+    transport
+        .discover(&vendor.connection(), &credential())
+        .unwrap();
+    let schema = json!({"type":"object","properties":{
+        "region":{"type":"string","x-mcp-header":"Region"},
+        "value":{"type":"integer","x-mcp-header":"Value"}
+    }});
+    for bad in [json!(9007199254740992i64), json!("PRIVATE_CANARY")] {
+        let reply = call_with_schema(
+            &transport,
+            "search",
+            json!({"region":"west","value":bad}),
+            Some(schema.clone()),
+        );
+        assert_eq!(reply.transmission, TransmissionState::NotSent);
+        assert_eq!(
+            reply.error_code.as_deref(),
+            Some("mcp_header_mirroring_failed")
+        );
+        assert_eq!(reply.retryability, Retryability::Terminal);
+        assert!(!format!("{reply:?}").contains("PRIVATE_CANARY"));
+    }
+    vendor.assert_methods(&["server/discover", "tools/list", "tools/list"]);
+}
+
+#[test]
+fn modern_discovery_excludes_only_tools_with_invalid_header_declarations() {
+    let vendor = Vendor::start(|_, request| match request.method() {
+        "tools/list" => request.result(json!({"resultType":"complete", "tools":[
+            {"name":"broken", "inputSchema":{"type":"object", "properties":{
+                "count":{"type":"number","x-mcp-header":"Count"}
+            }}},
+            {"name":"search", "inputSchema":{"type":"object", "properties":{
+                "count":{"type":"integer","x-mcp-header":"Count"}
+            }}}
+        ]})),
+        _ => modern_reply(request),
+    });
+    let transport = McpRemoteTransport::default();
+    let tools = transport
+        .discover(&vendor.connection(), &credential())
+        .unwrap();
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        ["search"]
+    );
+}
+
+#[test]
+fn modern_header_mismatch_is_sanitized_without_refresh_or_replay() {
+    let vendor = Vendor::start(|_, request| match request.method() {
+        "tools/call" => request.error(400, -32020, Value::Null),
+        _ => modern_reply(request),
+    });
+    let transport = McpRemoteTransport::default();
+    transport.register_connection(vendor.connection());
+    let reply = call_with_schema(
+        &transport,
+        "search",
+        json!({"value":"PRIVATE_CANARY"}),
+        Some(json!({
+            "type":"object","properties":{"value":{"type":"string","x-mcp-header":"Value"}}
+        })),
+    );
+    assert_eq!(reply.transmission, TransmissionState::Sent);
+    assert_eq!(reply.error_code.as_deref(), Some("mcp_header_mismatch"));
+    assert_eq!(reply.retryability, Retryability::Terminal);
+    assert!(!format!("{reply:?}").contains("PRIVATE_CANARY"));
+    vendor.assert_methods(&["server/discover", "tools/call"]);
+}
+
+#[test]
 fn session_legacy_wire_is_unchanged_after_the_probe() {
-    let vendor = Vendor::start(|_, request| legacy_reply(request, true));
+    let vendor = Vendor::start(|_, request| match request.method() {
+        "tools/list" => request.result(json!({"tools":[{"name":"search", "inputSchema": {
+            "type":"object", "properties": {"value":{"type":"string","x-mcp-header":"Value"},
+                                                 "broken":{"type":"number","x-mcp-header":"Broken"}}
+        }}]})),
+        _ => legacy_reply(request, true),
+    });
     let transport = McpRemoteTransport::default();
     let tools = transport
         .discover(&vendor.connection(), &credential())
         .unwrap();
     assert_eq!(tools[0].name, "search");
     assert_eq!(
-        call(&transport, "search").response,
+        call_with_schema(
+            &transport,
+            "search",
+            json!({"value":"ordinary"}),
+            Some(tools[0].input_schema.clone())
+        )
+        .response,
         Some(json!({"ok":true}))
     );
     vendor.assert_methods(&[
@@ -277,6 +438,10 @@ fn session_legacy_wire_is_unchanged_after_the_probe() {
         assert_eq!(request.header("content-type"), Some("application/json"));
         assert_eq!(request.header("mcp-method"), None);
         assert_eq!(request.header("mcp-name"), None);
+        assert!(request
+            .headers
+            .keys()
+            .all(|name| !name.starts_with("mcp-param-")));
     }
 }
 

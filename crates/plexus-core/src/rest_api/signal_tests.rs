@@ -36,6 +36,7 @@ fn dispatch_with_content_length(
             connection_id: "fixture".into(),
             action: "search".into(),
             args: json!({"q":"weather report"}),
+            input_schema: None,
             credential_fingerprint: "fixture".into(),
         },
         &ResolvedCredential::new(b"fixture".to_vec(), None, 0),

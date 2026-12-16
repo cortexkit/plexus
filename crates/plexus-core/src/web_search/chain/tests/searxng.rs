@@ -587,6 +587,7 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
                 &transport,
                 TransportRequest {
                     request_id: "diagnostic-request".into(),
+                    input_schema: None,
                     credential_fingerprint: "test".into(),
                     connection_id: CONNECTION.into(),
                     action: "search".into(),

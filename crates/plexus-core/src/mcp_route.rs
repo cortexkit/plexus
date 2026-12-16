@@ -136,7 +136,9 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
                 .peer
                 .call(adapter_request(server.clone(), "tools/list", params))?
             {
-                McpRouteFrame::Success { payload, .. } => Ok(payload),
+                McpRouteFrame::Success { payload, .. } => {
+                    Ok(crate::mcp_payload::ToolPage::unfiltered(payload))
+                }
                 _ => Err(McpRouteError::Transport),
             }
         })
@@ -666,6 +668,7 @@ mod tests {
             connection_id: "local".to_string(),
             action: "list_issues".to_string(),
             args: json!({"owner": "cortexkit"}),
+            input_schema: None,
             credential_fingerprint: "unused".to_string(),
         }
     }

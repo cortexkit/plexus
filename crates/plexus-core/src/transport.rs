@@ -83,6 +83,8 @@ pub struct TransportRequest {
     pub connection_id: String,
     pub action: String,
     pub args: Value,
+    /// Input schema pinned at authorization, for transports that need it on the wire.
+    pub input_schema: Option<Arc<Value>>,
     pub credential_fingerprint: String,
 }
 
@@ -514,6 +516,7 @@ mod tests {
                 connection_id: "conn".to_string(),
                 action: "call".to_string(),
                 args: args.clone(),
+                input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
             },
             &credential,
@@ -541,6 +544,7 @@ mod tests {
                 connection_id: "conn".to_string(),
                 action: "call".to_string(),
                 args: serde_json::json!({"token": "CANARY"}),
+                input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
             },
             &credential,
@@ -578,6 +582,7 @@ mod tests {
                     "auth": {"token": "NESTED_CANARY"},
                     "items": [{"api_key": "ARRAY_CANARY"}],
                 }),
+                input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
             },
             &credential,
@@ -626,6 +631,7 @@ mod tests {
                 connection_id: "conn".to_string(),
                 action: "call".to_string(),
                 args,
+                input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
             },
             &ResolvedCredential::anonymous(),

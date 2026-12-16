@@ -126,6 +126,7 @@ async fn the_spawned_scheduler_sweeps_the_transport_pools() {
                 connection_id: "pooled".to_string(),
                 action: "read_tool".to_string(),
                 args: json!({}),
+                input_schema: None,
                 credential_fingerprint: "fp".to_string(),
             },
             &plexus_core::ResolvedCredential::new(b"unused".to_vec(), None, 1),

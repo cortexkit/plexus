@@ -24,6 +24,7 @@ fn request(id: &str, args: Value) -> TransportRequest {
         connection_id: "mail".into(),
         action: "gmail.send".into(),
         args,
+        input_schema: None,
         credential_fingerprint: String::new(),
     }
 }

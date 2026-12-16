@@ -1213,6 +1213,7 @@ async fn an_onboarded_handle_serves_its_first_write_without_a_restart() {
                 connection_id: connection_id.clone(),
                 action: "create_issue".to_string(),
                 args: json!({"owner": "org", "repo": "one", "title": "hello"}),
+                input_schema: None,
                 credential_fingerprint: "test".to_string(),
             },
             &credential,

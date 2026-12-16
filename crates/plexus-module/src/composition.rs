@@ -704,6 +704,7 @@ mod tests {
                 connection_id: "local".to_string(),
                 action: "read".to_string(),
                 args: json!({}),
+                input_schema: None,
                 credential_fingerprint: "unused".to_string(),
             },
             &plexus_core::ResolvedCredential::anonymous(),

@@ -57,6 +57,7 @@ fn dispatch_action(
             connection_id: "fixture".into(),
             action,
             args: json!({}),
+            input_schema: None,
             credential_fingerprint: "fixture".into(),
         },
         &ResolvedCredential::new(b"fixture".to_vec(), None, 0),

@@ -156,6 +156,7 @@ where
                 connection_id: reservation.connection_id.clone(),
                 action: reservation.action.clone(),
                 args: reservation.args.clone(),
+                input_schema: None,
                 credential_fingerprint: reservation.credential_fingerprint.clone(),
             };
             let prepared = match self.gmail.as_ref() {

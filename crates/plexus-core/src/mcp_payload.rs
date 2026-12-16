@@ -33,20 +33,38 @@ pub(crate) enum ToolPagesError<E> {
     Action(McpRemoteError),
 }
 
+pub(crate) struct ToolPage {
+    pub response: Value,
+    pub keep: fn(&DiscoveredAction) -> bool,
+}
+
+impl ToolPage {
+    pub(crate) fn unfiltered(response: Value) -> Self {
+        Self {
+            response,
+            keep: |_| true,
+        }
+    }
+}
+
 /// Walk `tools/list` pages through `fetch`, which sends one request with the
 /// given params and returns the JSON-RPC response, until a page has no next
 /// cursor. The size, tool-count and page limits and the duplicate checks are
 /// the same for every MCP transport.
 pub(crate) fn collect_tool_pages<E>(
-    mut fetch: impl FnMut(Value) -> Result<Value, E>,
+    mut fetch: impl FnMut(Value) -> Result<ToolPage, E>,
 ) -> Result<Vec<DiscoveredAction>, ToolPagesError<E>> {
     let mut actions = Vec::new();
     let mut params = tools_list_params();
     let mut cursors = HashSet::new();
     let mut names = HashSet::new();
     let mut bytes = 0usize;
+    let mut tool_count = 0;
     for _ in 0..MAX_TOOL_PAGES {
-        let page = fetch(params).map_err(ToolPagesError::Fetch)?;
+        let ToolPage {
+            response: page,
+            keep,
+        } = fetch(params).map_err(ToolPagesError::Fetch)?;
         bytes = bytes.saturating_add(
             serde_json::to_vec(&page)
                 .map_err(|_| ToolPagesError::Protocol)?
@@ -57,13 +75,18 @@ pub(crate) fn collect_tool_pages<E>(
         }
         for tool in tools_from_response(&page).map_err(|_| ToolPagesError::Protocol)? {
             let action = DiscoveredAction::from_value(tool).map_err(ToolPagesError::Action)?;
-            if !names.insert(action.name.clone()) {
+            let keep_action = keep(&action);
+            if keep_action && !names.insert(action.name.clone()) {
                 return Err(ToolPagesError::Protocol);
             }
-            if actions.len() >= MAX_DISCOVERED_TOOLS {
+            // Excluded tools still count against the response budget.
+            tool_count += 1;
+            if tool_count > MAX_DISCOVERED_TOOLS {
                 return Err(ToolPagesError::TooLarge);
             }
-            actions.push(action);
+            if keep_action {
+                actions.push(action);
+            }
         }
         match next_tool_cursor(&page, &mut cursors).map_err(|_| ToolPagesError::Protocol)? {
             None => return Ok(actions),
@@ -167,7 +190,10 @@ mod tests {
         let mut pages = pages.into_iter();
         let result = collect_tool_pages(|params| {
             sent.push(params);
-            pages.next().ok_or("no more pages")
+            pages
+                .next()
+                .map(ToolPage::unfiltered)
+                .ok_or("no more pages")
         })
         .map(|actions| actions.into_iter().map(|action| action.name).collect());
         (result, sent)

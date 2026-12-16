@@ -14,6 +14,7 @@ fn request() -> TransportRequest {
         connection_id: "safety".into(),
         action: "write_tool".into(),
         args: json!({}),
+        input_schema: None,
         credential_fingerprint: String::new(),
     }
 }

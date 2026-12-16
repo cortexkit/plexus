@@ -16,6 +16,7 @@ fn request(action: &str, args: Value) -> TransportRequest {
         connection_id: "bounds".into(),
         action: action.into(),
         args,
+        input_schema: None,
         credential_fingerprint: String::new(),
     }
 }
