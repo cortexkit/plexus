@@ -388,16 +388,16 @@ async fn review_packages(
             .await
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))
             {
-                Ok(Some((card_picks, digest))) => {
+                Ok(Some(offer)) => {
                     if compact {
                         let fact = facts
                             .iter_mut()
                             .find(|fact| fact["package"] == package.name)
                             .expect("every candidate has a compact review fact");
-                        fact["choices"] = card_picks.clone();
+                        fact["choices"] = offer.choices;
                     }
-                    reply["result"]["card_picks"] = card_picks;
-                    reply["result"]["picks_digest"] = json!(digest);
+                    reply["result"]["card_picks"] = offer.card_picks;
+                    reply["result"]["picks_digest"] = json!(offer.digest);
                 }
                 Ok(None) => {}
                 Err(error) => {

@@ -2,7 +2,7 @@
   "approved": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -39,7 +39,7 @@
   "declined": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "state": "declined"
       }
     },
@@ -48,7 +48,7 @@
   "digest_mismatch": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:22c27ca9719a79c7f3fa03a16dbdb4a33cc2aa9f537d244426065a1b5b73601c",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -64,7 +64,7 @@
   "duplicates": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -87,7 +87,7 @@
   "expired": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -107,7 +107,7 @@
   "outsider": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -124,7 +124,7 @@
   "unchanged_package": {
     "card_status": {
       "result": {
-        "picks_digest": "sha256:9420fa44daf91511d77c9e80c82e2d6dc6deb9d77842dde981e7c68ade75bdd3",
+        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
         "selections": {
           "plexus": {
             "alfonsos": [

@@ -604,8 +604,54 @@ async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noo
 }
 
 #[tokio::test]
+async fn identical_picks_cannot_rebind_another_packages_approval() {
+    let first = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let other = Signed::new(NOTION, "1.0.0", AuthMode::None);
+    let store = crate::test_support::open_memory_store("catalog-plugin-pick-collision");
+    let separate = crate::test_support::open_memory_store("catalog-plugin-other-pick");
+
+    let first_reply = check(&store, &[&first], &fleet()).await;
+    let other_reply = check(&separate, &[&other], &fleet()).await;
+    assert_eq!(
+        first_reply["result"]["card_picks"],
+        other_reply["result"]["card_picks"]
+    );
+    let digest = stored_offer(&store, &first_reply).picks_digest;
+    assert_eq!(other_reply["result"]["picks_digest"], digest);
+
+    let refused = check(&store, &[&other], &fleet()).await;
+    assert_eq!(refused["result"]["ok"], false, "{refused}");
+    assert_eq!(refused["result"]["refusals"][0]["reason"],
+        "card_picks_digest_collision: these Alfonso choices are already bound to another package or manifest");
+
+    let status = approved(&digest, &[A]);
+    let events = Events::default();
+    let mut activation = Activation::default();
+    Peer::new("first-package", &[&first])
+        .card(Ok(status.clone()))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "granted")]);
+    assert!(store.catalog_plugin_pick_offer(&digest).unwrap().is_none());
+    assert_eq!(check(&store, &[&other], &fleet()).await, refused);
+
+    Peer::new("other-package", &[&other])
+        .card(Ok(status))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert!(events.take().is_empty());
+    assert_eq!(
+        store.catalog_plugin_access_state(A, NOTION).unwrap(),
+        PluginAccessState::None
+    );
+}
+
+#[tokio::test]
 async fn activation_pins_card_decisions_and_ordered_pair_changes() {
     let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let different_manifest = Signed::new(PACKAGE, "1.1.0", AuthMode::None);
     let mut fixture = serde_json::Map::new();
     for (case, expected) in [
         ("approved", vec![event(A, "granted"), event(B, "granted")]),
@@ -622,7 +668,12 @@ async fn activation_pins_card_decisions_and_ordered_pair_changes() {
         let store = crate::test_support::open_memory_store(case);
         let mut activation = Activation::default();
         let events = Events::default();
-        let mut offer = stored_offer(&store, &check(&store, &[&signed], &fleet()).await);
+        let offered = if case == "digest_mismatch" {
+            &different_manifest
+        } else {
+            &signed
+        };
+        let mut offer = stored_offer(&store, &check(&store, &[offered], &fleet()).await);
         if case == "expired" {
             offer.created_at_ms = now_ms() - 8 * 24 * 60 * 60 * 1000;
             store.save_catalog_plugin_pick_offer(&offer).unwrap();
@@ -639,15 +690,6 @@ async fn activation_pins_card_decisions_and_ordered_pair_changes() {
             "approved" => Ok(approved(digest, &[B, A])),
             "duplicates" => Ok(approved(digest, &[A, A])),
             "outsider" => Ok(approved(digest, &[A, "agent_not_offered"])),
-            "digest_mismatch" => {
-                offer.manifest_sha256 = "10".repeat(32);
-                let old_picks = check(&store, &[&signed], &fleet()).await;
-                offer.picks_digest = plexus_core::jcs_sha256(&json!({"package":PACKAGE,
-                    "manifest_sha256":offer.manifest_sha256,"card_picks":old_picks["result"]["card_picks"]})).unwrap();
-                let status = approved(&offer.picks_digest, &[A]);
-                store.save_catalog_plugin_pick_offer(&offer).unwrap();
-                Ok(status)
-            }
             "unknown_digest" => Ok(approved(&"0".repeat(64), &[A])),
             "declined" => Ok(json!({"state":"declined","picks_digest":digest})),
             "card_not_found" => Err("card_not_found"),
@@ -965,6 +1007,13 @@ async fn ready_omission_preserves_access_until_the_same_generation_is_active() {
         .unwrap();
 
     let notion = Signed::new(NOTION, "1.0.0", AuthMode::None);
+    let notion = Signed::with_changes(
+        NOTION,
+        "1.0.0",
+        AuthMode::None,
+        serde_json::from_slice(&notion.connector).unwrap(),
+        |package| package["body"]["capability"]["title"] = json!("Notion pages"),
+    );
     let pins = [&notion];
     let offer = stored_offer(&store, &check(&store, &pins, &fleet()).await);
     let mut proposal = Peer::new("replace", &pins).review(

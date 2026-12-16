@@ -780,6 +780,40 @@ fn migration_81_preserves_legacy_capabilities_and_is_idempotent() {
 }
 
 #[test]
+fn pick_digest_rebinds_only_after_expiry() {
+    let f = Fixture::new();
+    let mut offer = PluginPickOffer {
+        picks_digest: "shared-digest".into(),
+        package: PACKAGE.into(),
+        manifest_sha256: "v1".into(),
+        option_ids: BTreeSet::from(["A".into()]),
+        created_at_ms: now_ms(),
+    };
+    assert!(f.store.save_catalog_plugin_pick_offer(&offer).unwrap());
+    let replacement = PluginPickOffer {
+        manifest_sha256: "v2".into(),
+        picks_digest: offer.picks_digest.clone(),
+        package: offer.package.clone(),
+        option_ids: offer.option_ids.clone(),
+        created_at_ms: offer.created_at_ms,
+    };
+    assert!(!f
+        .store
+        .save_catalog_plugin_pick_offer(&replacement)
+        .unwrap());
+    offer.created_at_ms -= super::PICK_OFFER_LIFETIME_MS + 1;
+    assert!(f.store.save_catalog_plugin_pick_offer(&offer).unwrap());
+    assert!(f
+        .store
+        .save_catalog_plugin_pick_offer(&replacement)
+        .unwrap());
+    assert_eq!(
+        f.store.catalog_plugin_pick_offer("shared-digest").unwrap(),
+        Some(replacement)
+    );
+}
+
+#[test]
 fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
     let f = Fixture::new();
     f.apply("install", "v1", false, &["A"]);

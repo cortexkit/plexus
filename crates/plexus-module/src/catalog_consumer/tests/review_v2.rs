@@ -476,24 +476,86 @@ struct OneFleet;
 
 impl picks::Fleet for OneFleet {
     async fn identity(&self) -> Result<Value, Refusal> {
-        Ok(json!({"agents":[{"agentId":"agent-one","displayName":"Ada"}]}))
+        Ok(json!({"agents":[{"agentId":"agent_0000000000000001","displayName":"Ada"}]}))
     }
 }
 
 #[tokio::test]
-async fn existing_required_choices_are_also_typed_on_their_package_fact() {
-    let package = SignedPackage::linear("@cortexkit/plugin-linear", "1.0.0", AuthMode::None);
-    let reply = check_with_fleet(
+async fn compact_linear_install_offers_alfonso_pick_sections() {
+    let package = SignedPackage::linear("@cortexkit/plugin-linear", "1.0.0", AuthMode::Oauth);
+    let mut params = review_params(&[&package], Some(json!("compact/v2")));
+    params["connect_ref"] = json!("11111111111111111111111111111111");
+    let reply = dispatch(
+        CHECK,
+        &params,
+        &PackagesPeer(&[&package]),
         &memory_store(),
-        &[&package],
-        Some(json!("compact/v2")),
         &OneFleet,
     )
     .await;
-    let choices = reply["result"]["card_picks"].clone();
-    assert_eq!(choices.as_array().unwrap().len(), 1);
-    assert_eq!(only_fact(&reply)["choices"], choices);
+    let choices = json!({"sections":[{
+        "key":"alfonsos",
+        "kind":"alfonso",
+        "label":"Which Alfonsos may use Linear issues?",
+        "min":0,
+        "max":1,
+        "options":[{"id":"agent_0000000000000001","label":"Ada"}],
+    }]});
+    assert_eq!(reply["result"]["card_picks"], choices);
+    assert_eq!(
+        only_fact(&reply)["choices"],
+        json!([{
+            "id":"alfonsos","label":"Which Alfonsos may use Linear issues?","min":0,
+            "options":[{"id":"agent_0000000000000001","label":"Ada"}],
+        }])
+    );
     assert_eq!(only_fact(&reply)["warnings"], json!([]));
+    let digest = sha256_hex(&canonicalize(&choices).unwrap());
+    assert_eq!(reply["result"]["picks_digest"], digest);
+    assert_sample("linear-with-picks.json", &reply);
+}
+
+#[tokio::test]
+async fn compact_install_refuses_more_than_500_alfonso_options() {
+    struct FleetOfSize(usize);
+
+    impl picks::Fleet for FleetOfSize {
+        async fn identity(&self) -> Result<Value, Refusal> {
+            let agents: Vec<_> = (0..self.0)
+                .map(|i| json!({"agentId":format!("agent_{i:016x}"),"displayName":format!("Alfonso {i}")}))
+                .collect();
+            Ok(json!({"agents":agents}))
+        }
+    }
+
+    let package = SignedPackage::linear("@cortexkit/plugin-linear", "1.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    let accepted = check_with_fleet(
+        &store,
+        &[&package],
+        Some(json!("compact/v2")),
+        &FleetOfSize(500),
+    )
+    .await;
+    assert_eq!(accepted["result"]["ok"], true, "{accepted}");
+    let section = &accepted["result"]["card_picks"]["sections"][0];
+    assert_eq!(section["max"], 500);
+    assert_eq!(section["options"].as_array().unwrap().len(), 500);
+
+    let refused = check_with_fleet(
+        &store,
+        &[&package],
+        Some(json!("compact/v2")),
+        &FleetOfSize(501),
+    )
+    .await;
+    super::assert_check_refusal(&refused, "card_picks_too_many_options", "");
+    assert_eq!(
+        refused["result"]["refusals"][0]["package"],
+        package.pin["name"]
+    );
+    assert_eq!(refused["result"].get("card_picks"), None);
+    assert_eq!(refused["result"].get("picks_digest"), None);
 }
 
 #[tokio::test]
@@ -573,7 +635,10 @@ async fn present_plugin_does_not_change_added_plugin_review() {
         let baseline = check_with_fleet(&store, &[&added], mode.clone(), &OneFleet).await;
         assert_eq!(baseline["result"]["ok"], true, "{baseline}");
         assert!(baseline["result"]["needs"].is_array(), "{baseline}");
-        assert!(baseline["result"]["card_picks"].is_array(), "{baseline}");
+        assert!(
+            baseline["result"]["card_picks"]["sections"].is_array(),
+            "{baseline}"
+        );
 
         let params = review_params(&[&present, &added], mode.clone());
         let mixed = dispatch(CHECK, &params, &PackagesPeer(&[&added]), &store, &OneFleet).await;

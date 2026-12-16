@@ -1,10 +1,11 @@
 use super::{blobs::CatalogPeer, Package, Refusal, ReviewedConnector};
 use crate::blocking_section;
 use futures_util::{stream::FuturesUnordered, StreamExt};
+use plexus_core::jcs::{canonicalize, sha256_hex};
 use plexus_core::storage::catalog_plugins::{
     preserves_plugin_authority, Install, InstallPicks, PluginPickOffer,
 };
-use plexus_core::{jcs_sha256, now_ms, PlexusStore, SubcPrefrontalRoutePeer};
+use plexus_core::{now_ms, PlexusStore, SubcPrefrontalRoutePeer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,9 @@ use subc_protocol::BindIdentity;
 
 const FLEET_IDENTITY: &str = "agent.fleet_identity";
 pub(super) const CARD_STATUS: &str = "catalog.card_status";
+const ALFONSOS: &str = "alfonsos";
+const MAX_CARD_OPTIONS: usize = 500;
+const MAX_CARD_LABEL_BYTES: usize = 200;
 
 pub(crate) trait Fleet: Sync {
     fn identity(&self) -> impl Future<Output = Result<Value, Refusal>> + Send;
@@ -157,16 +161,50 @@ pub(crate) async fn picked_names(
         .collect()
 }
 
+pub(super) struct Offer {
+    pub card_picks: Value,
+    pub choices: Value,
+    pub digest: String,
+}
+
+fn pick_label(label: &str) -> String {
+    let mut label = super::card_label(label.trim());
+    let mut end = label.len().min(MAX_CARD_LABEL_BYTES);
+    while !label.is_char_boundary(end) {
+        end -= 1;
+    }
+    label.truncate(end);
+    label.truncate(label.trim_end().len());
+    label
+}
+
+fn pick_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'.' | b'-')
+        })
+}
+
 pub(super) async fn offer(
     package: &Package,
     connector: &ReviewedConnector,
     prior: Option<&Install>,
     store: &PlexusStore,
     fleet: &impl Fleet,
-) -> Result<Option<(Value, String)>, Refusal> {
+) -> Result<Option<Offer>, Refusal> {
     let FleetIdentity { mut agents } = decode_fleet(fleet.identity().await?)?;
     if agents.is_empty() {
         return Ok(None);
+    }
+    if agents.len() > MAX_CARD_OPTIONS {
+        return Err(Refusal::new(
+            "card_picks_too_many_options",
+            "the Alfonso fleet exceeds the 500-option limit for an install card",
+        ));
+    }
+    let option_ids: BTreeSet<_> = agents.iter().map(|option| option.id.clone()).collect();
+    if option_ids.len() != agents.len() || !option_ids.iter().all(|id| pick_id(id)) {
+        return Err(fleet_unavailable());
     }
     agents.sort_by(|a, b| (&a.label, &a.id).cmp(&(&b.label, &b.id)));
     let title = &connector.capability.title;
@@ -186,21 +224,42 @@ pub(super) async fn offer(
     } else {
         format!("Which Alfonsos may use {title}?")
     };
-    let card_picks = json!([{"id":"alfonsos","label":label,"min":0,"options":agents}]);
-    let digest = jcs_sha256(&json!({"package":package.name,
-        "manifest_sha256":package.manifest_sha256,"card_picks":card_picks}))
-    .map_err(|_| fleet_unavailable())?;
-    blocking_section(|| {
+    // Compact plugin facts have their own legacy choices layout.
+    let choices = json!([{"id":ALFONSOS,"label":label,"min":0,"options":agents}]);
+    let options: Vec<_> = agents
+        .iter()
+        .map(|option| {
+            let label = pick_label(&option.label);
+            let label = if label.is_empty() { &option.id } else { &label };
+            json!({"id":option.id,"label":label})
+        })
+        .collect();
+    let card_picks = json!({"sections":[{
+        "key":ALFONSOS,"kind":"alfonso","label":pick_label(&label),
+        "min":0,"max":options.len(),"options":options,
+    }]});
+    let digest = sha256_hex(&canonicalize(&card_picks).map_err(|_| fleet_unavailable())?);
+    let saved = blocking_section(|| {
         store.save_catalog_plugin_pick_offer(&PluginPickOffer {
             picks_digest: digest.clone(),
             package: package.name.clone(),
             manifest_sha256: package.manifest_sha256.clone(),
-            option_ids: agents.into_iter().map(|option| option.id).collect(),
+            option_ids,
             created_at_ms: now_ms(),
         })
     })
     .map_err(super::claims::store_read_failure)?;
-    Ok(Some((card_picks, digest)))
+    if !saved {
+        return Err(Refusal::new(
+            "card_picks_digest_collision",
+            "these Alfonso choices are already bound to another package or manifest",
+        ));
+    }
+    Ok(Some(Offer {
+        card_picks,
+        choices,
+        digest,
+    }))
 }
 
 pub(super) async fn read_status(
@@ -236,7 +295,7 @@ pub(super) async fn read_status(
 }
 
 fn selections(status: &Value) -> Option<BTreeSet<String>> {
-    let ids = status["selections"]["plexus"]["alfonsos"].as_array()?;
+    let ids = status["selections"]["plexus"][ALFONSOS].as_array()?;
     ids.iter()
         .map(|id| id.as_str().map(str::to_owned))
         .collect()

@@ -8,6 +8,8 @@ and guide bytes; no connector code is run.
 
 - `reviewed-zero.json`: a new reviewed plugin with explicit `reads` and
   `writes` counts, including zero writes.
+- `linear-with-picks.json`: a Linear install check with an Alfonso pick section,
+  its canonical digest, and the unchanged compact fact choices array.
 - `api-key.json`: the `@cortexkit/plugin-api-key` Exa check: a reviewed API-key
   plugin with explicit `reads` and `writes` counts and a provider-only `needs`
   entry (`exa`, no `resource`). The legacy reply without `review` lives at

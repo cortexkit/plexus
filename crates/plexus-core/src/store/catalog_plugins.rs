@@ -82,6 +82,8 @@ pub struct PluginPickOffer {
 }
 
 const PICK_OFFER_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+// Live offers have options. An empty array reserves a consumed digest without allowing approval.
+const CONSUMED_PICK_OPTIONS: &str = "[]";
 
 const INSTALL_COLUMNS: &str = "package, version, manifest_sha256, archive_sha256, key,
     connection_id, generation_id, key_provider, credential_id,
@@ -203,17 +205,23 @@ impl PlexusStore {
     pub fn save_catalog_plugin_pick_offer(
         &self,
         offer: &PluginPickOffer,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             let options = serde_json::to_string(&offer.option_ids)
                 .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
-            conn.execute(
+            let affected = conn.execute(
                 "INSERT INTO catalog_plugin_pick_offers (picks_digest, package, manifest_sha256, option_ids, created_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(picks_digest) DO UPDATE SET created_at_ms=excluded.created_at_ms",
-                params![offer.picks_digest, offer.package, offer.manifest_sha256, options, offer.created_at_ms],
+                 ON CONFLICT(picks_digest) DO UPDATE SET package=excluded.package,
+                   manifest_sha256=excluded.manifest_sha256, option_ids=excluded.option_ids,
+                   created_at_ms=excluded.created_at_ms
+                 WHERE catalog_plugin_pick_offers.created_at_ms < ?6
+                    OR (catalog_plugin_pick_offers.package=excluded.package
+                    AND catalog_plugin_pick_offers.manifest_sha256=excluded.manifest_sha256)",
+                params![offer.picks_digest, offer.package, offer.manifest_sha256, options,
+                    offer.created_at_ms, now_ms() - PICK_OFFER_LIFETIME_MS],
             )?;
-            Ok(())
+            Ok(affected != 0)
         })
     }
 
@@ -224,8 +232,8 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             conn.query_row(
                 "SELECT package, manifest_sha256, option_ids, created_at_ms FROM catalog_plugin_pick_offers
-                 WHERE picks_digest=?1 AND created_at_ms>=?2",
-                (digest, now_ms() - PICK_OFFER_LIFETIME_MS), |row| Ok(PluginPickOffer {
+                 WHERE picks_digest=?1 AND created_at_ms>=?2 AND option_ids!=?3",
+                (digest, now_ms() - PICK_OFFER_LIFETIME_MS, CONSUMED_PICK_OPTIONS), |row| Ok(PluginPickOffer {
                     picks_digest: digest.into(),
                     package: row.get(0)?,
                     manifest_sha256: row.get(1)?,
@@ -384,8 +392,8 @@ impl PlexusStore {
             }
             for package in packages.values() {
                 conn.execute(
-                    "DELETE FROM catalog_plugin_pick_offers WHERE package=?1",
-                    [package],
+                    "UPDATE catalog_plugin_pick_offers SET option_ids=?2 WHERE package=?1",
+                    (package, CONSUMED_PICK_OPTIONS),
                 )?;
             }
             if !packages.is_empty() {
