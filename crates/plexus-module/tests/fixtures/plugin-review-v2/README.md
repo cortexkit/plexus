@@ -11,9 +11,9 @@ and guide bytes; no connector code is run.
 - `linear-with-picks.json`: a Linear install check with an Alfonso pick section,
   its canonical digest, and an empty compact fact choices array.
 - `published-linear-with-picks.json`: the check for the published `plugins/linear/`
-  package bytes. The install card offers two Alfonso agents to select and lists
-  `https://mcp.linear.app/mcp` as the MCP sign-in resource. Linear lists its tools
-  after sign-in.
+  package bytes. The install card distinguishes two Alfonso agents named Ada by
+  their workspaces. The MCP sign-in resource is `https://mcp.linear.app/mcp`.
+  Linear lists its tools after sign-in.
 - `api-key.json`: the `@cortexkit/plugin-api-key` Exa check: a reviewed API-key
   plugin with explicit `reads` and `writes` counts and a provider-only `needs`
   entry (`exa`, no `resource`). The legacy reply without `review` lives at

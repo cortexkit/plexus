@@ -533,8 +533,10 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
     impl picks::Fleet for TwoFleet {
         async fn identity(&self) -> Result<Value, Refusal> {
             Ok(json!({"agents":[
-                {"agentId":"agent_0000000000000002","displayName":"Grace"},
-                {"agentId":"agent_0000000000000001","displayName":"Ada"},
+                {"agentId":"agent_0000000000000002","displayName":"Ada",
+                    "workspace":{"id":"planning","name":"Planning"}},
+                {"agentId":"agent_0000000000000001","displayName":"Ada",
+                    "workspace":{"id":"engineering","name":"Engineering"}},
             ]}))
         }
     }
@@ -551,8 +553,8 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
     .await;
     let fact = only_fact(&reply);
     let options = json!([
-        {"id":"agent_0000000000000001","label":"Ada"},
-        {"id":"agent_0000000000000002","label":"Grace"},
+        {"id":"agent_0000000000000001","label":"Ada (Engineering)"},
+        {"id":"agent_0000000000000002","label":"Ada (Planning)"},
     ]);
     assert_eq!(
         reply["result"]["card_picks"],
@@ -565,6 +567,58 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
     assert_eq!(reply["result"]["needs"], needs);
     assert_eq!(fact["needs"], needs);
     assert_sample("published-linear-with-picks.json", &reply);
+}
+
+#[tokio::test]
+async fn compact_install_disambiguates_alfonso_labels_before_sorting_and_hashing() {
+    struct CollisionFleet;
+
+    impl picks::Fleet for CollisionFleet {
+        async fn identity(&self) -> Result<Value, Refusal> {
+            let long = "漢".repeat(80);
+            Ok(json!({"agents":[
+                {"agentId":"agent_05","displayName":"Sam","workspace":{"id":"sam-2","name":"Shared"}},
+                {"agentId":"agent_01","displayName":"Ada","workspace":{"id":"z","name":"Zulu"},
+                    "project":{"id":"p","name":"Ignored"}},
+                {"agentId":"agent_02","displayName":"Ada","workspace":{"id":"a","name":"Alpha"}},
+                {"agentId":"agent_03","displayName":"Ada","project":{"id":"p","name":"Planning","extra":true}},
+                {"agentId":"agent_04","displayName":"Sam","workspace":{"id":"sam-1","name":"Shared"}},
+                {"agentId":"agent_06","displayName":"Zoe","workspace":{"id":"z","name":"Zulu"}},
+                {"agentId":"agent_07","displayName":long},
+                {"agentId":"agent_08","displayName":long},
+                {"agentId":"agent_09","displayName":"Sam (agent_04)"},
+            ]}))
+        }
+    }
+
+    let package = SignedPackage::linear("@cortexkit/plugin-linear", "1.0.0", AuthMode::Oauth);
+    let reply = check_with_fleet(
+        &memory_store(),
+        &[&package],
+        Some(json!("compact/v2")),
+        &CollisionFleet,
+    )
+    .await;
+    let card_picks = &reply["result"]["card_picks"];
+    let long_prefix = "漢".repeat(63);
+    assert_eq!(
+        card_picks["sections"][0]["options"],
+        json!([
+            {"id":"agent_02","label":"Ada (Alpha)"},
+            {"id":"agent_03","label":"Ada (Planning)"},
+            {"id":"agent_01","label":"Ada (Zulu)"},
+            {"id":"agent_04","label":"Sam (agent_04)"},
+            {"id":"agent_09","label":"Sam (agent_04) (agent_09)"},
+            {"id":"agent_05","label":"Sam (agent_05)"},
+            {"id":"agent_06","label":"Zoe"},
+            {"id":"agent_07","label":format!("{long_prefix} (agent_07)")},
+            {"id":"agent_08","label":format!("{long_prefix} (agent_08)")},
+        ])
+    );
+    assert_eq!(
+        reply["result"]["picks_digest"],
+        sha256_hex(&canonicalize(card_picks).unwrap())
+    );
 }
 
 #[tokio::test]

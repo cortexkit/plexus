@@ -2,7 +2,7 @@
   "approved": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -39,7 +39,7 @@
   "declined": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "state": "declined"
       }
     },
@@ -48,7 +48,7 @@
   "digest_mismatch": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -64,7 +64,7 @@
   "duplicates": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -87,7 +87,7 @@
   "expired": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -107,7 +107,7 @@
   "outsider": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "selections": {
           "plexus": {
             "alfonsos": [
@@ -124,7 +124,7 @@
   "unchanged_package": {
     "card_status": {
       "result": {
-        "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67",
+        "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe",
         "selections": {
           "plexus": {
             "alfonsos": [

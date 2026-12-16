@@ -28,12 +28,12 @@
             "min": 0,
             "options": [
               {
-                "id": "agent_0000000000000001",
-                "label": "Ada"
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
               },
               {
-                "id": "agent_0000000000000002",
-                "label": "Ada"
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
               },
               {
                 "id": "agent_0000000000000003",
@@ -45,7 +45,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
       "ok": true,
-      "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67"
+      "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe"
     }
   },
   "two_candidates": {
@@ -72,12 +72,12 @@
             "min": 0,
             "options": [
               {
-                "id": "agent_0000000000000001",
-                "label": "Ada"
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
               },
               {
-                "id": "agent_0000000000000002",
-                "label": "Ada"
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
               },
               {
                 "id": "agent_0000000000000003",
@@ -89,7 +89,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3\n\nLinear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
       "ok": true,
-      "picks_digest": "357366e57f8cf38fabc9894e6a73aedd4d4039ecd6d3d58055bee59c5e9c7a67"
+      "picks_digest": "df493eef736c4ea2facc52c33bc66f4c3ef7450ef4a0ddc937ae9aa1808b64fe"
     }
   },
   "upgrade_preserving": {
@@ -104,12 +104,12 @@
             "min": 0,
             "options": [
               {
-                "id": "agent_0000000000000001",
-                "label": "Ada"
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
               },
               {
-                "id": "agent_0000000000000002",
-                "label": "Ada"
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
               },
               {
                 "id": "agent_0000000000000003",
@@ -121,7 +121,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\nReads 2 · Changes 2",
       "ok": true,
-      "picks_digest": "570d3f74ad3856362c5987ec9148f727f663d1e54468cec3e056c7000c4f53a2"
+      "picks_digest": "b32b11b932c3fd10684cd73253cd03da235ab6c3af5ed0a9893aa0560e9349c6"
     }
   },
   "upgrade_revoking": {
@@ -136,12 +136,12 @@
             "min": 0,
             "options": [
               {
-                "id": "agent_0000000000000001",
-                "label": "Ada"
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
               },
               {
-                "id": "agent_0000000000000002",
-                "label": "Ada"
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
               },
               {
                 "id": "agent_0000000000000003",
@@ -153,7 +153,7 @@
       },
       "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\n- search_issues (read)\n- get_issue (read)\n- create_issue (write; asks first)\n- comment_issue (write; asks first)\n- update_issue_status (write; asks first)\nReads 2 · Changes 3",
       "ok": true,
-      "picks_digest": "a4dfc48f42feb3f57009d75c12d8e47a0bc62d6f91a6e90d1246dd2452921fab"
+      "picks_digest": "4b5f79cf996e667e31181065672effa020ba5fce820dc8e7fa586a386720caf6"
     }
   }
 }

@@ -133,6 +133,13 @@ struct OptionLabel {
     id: String,
     #[serde(rename(deserialize = "displayName"))]
     label: String,
+    workspace: Option<FleetPlacement>,
+    project: Option<FleetPlacement>,
+}
+
+#[derive(Deserialize)]
+struct FleetPlacement {
+    name: String,
 }
 
 fn decode_fleet(value: Value) -> Result<FleetIdentity, Refusal> {
@@ -167,14 +174,85 @@ pub(super) struct Offer {
 }
 
 fn pick_label(label: &str) -> String {
-    let mut label = super::card_label(label.trim());
-    let mut end = label.len().min(MAX_CARD_LABEL_BYTES);
+    bounded_label(&super::card_label(label.trim()), MAX_CARD_LABEL_BYTES).to_owned()
+}
+
+fn bounded_label(label: &str, max_bytes: usize) -> &str {
+    let mut end = label.len().min(max_bytes);
     while !label.is_char_boundary(end) {
         end -= 1;
     }
-    label.truncate(end);
-    label.truncate(label.trim_end().len());
-    label
+    label[..end].trim_end()
+}
+
+fn qualify_label(label: &str, suffix: &str) -> String {
+    let suffix = super::card_label(suffix.trim());
+    let budget = MAX_CARD_LABEL_BYTES - " ()".len();
+    let first_char_bytes = label.chars().next().map_or(0, char::len_utf8);
+    let suffix = bounded_label(&suffix, budget - first_char_bytes);
+    let label = bounded_label(label, budget - suffix.len());
+    format!("{label} ({suffix})")
+}
+
+fn duplicate_labels<'a>(labels: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    labels.filter(|label| !seen.insert(*label)).collect()
+}
+
+fn pick_options(agents: &[OptionLabel]) -> Vec<Value> {
+    let labels: Vec<_> = agents
+        .iter()
+        .map(|agent| {
+            let label = pick_label(&agent.label);
+            if label.is_empty() {
+                agent.id.clone()
+            } else {
+                label
+            }
+        })
+        .collect();
+    let duplicates = duplicate_labels(labels.iter().map(String::as_str));
+    let mut options: Vec<_> = agents
+        .iter()
+        .zip(&labels)
+        .map(|(agent, label)| {
+            let label = if duplicates.contains(label.as_str()) {
+                let suffix = agent
+                    .workspace
+                    .as_ref()
+                    .or(agent.project.as_ref())
+                    .map(|placement| placement.name.as_str())
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(&agent.id);
+                qualify_label(label, suffix)
+            } else {
+                label.clone()
+            };
+            (label, agent.id.as_str())
+        })
+        .collect();
+
+    // A literal name can match a qualified label. Keep checking until the
+    // remaining labels are distinct; labels ending in their agent IDs are unique.
+    loop {
+        let duplicates = duplicate_labels(options.iter().map(|(label, _)| label.as_str()));
+        if duplicates.is_empty() {
+            break;
+        }
+        let collisions: Vec<_> = options
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (label, _))| duplicates.contains(label.as_str()).then_some(i))
+            .collect();
+        for i in collisions {
+            options[i].0 = qualify_label(&labels[i], options[i].1);
+        }
+    }
+    options.sort_unstable();
+    options
+        .into_iter()
+        .map(|(label, id)| json!({"id":id,"label":label}))
+        .collect()
 }
 
 fn pick_id(id: &str) -> bool {
@@ -191,7 +269,7 @@ pub(super) async fn offer(
     store: &PlexusStore,
     fleet: &impl Fleet,
 ) -> Result<Option<Offer>, Refusal> {
-    let FleetIdentity { mut agents } = decode_fleet(fleet.identity().await?)?;
+    let FleetIdentity { agents } = decode_fleet(fleet.identity().await?)?;
     if agents.is_empty() {
         return Ok(None);
     }
@@ -205,7 +283,6 @@ pub(super) async fn offer(
     if option_ids.len() != agents.len() || !option_ids.iter().all(|id| pick_id(id)) {
         return Err(fleet_unavailable());
     }
-    agents.sort_by(|a, b| (&a.label, &a.id).cmp(&(&b.label, &b.id)));
     let title = &connector.capability.title;
     let label = if let Some(prior) = prior {
         let old = blocking_section(|| store.cached_manifest(&prior.key))
@@ -223,14 +300,7 @@ pub(super) async fn offer(
     } else {
         format!("Which Alfonsos may use {title}?")
     };
-    let options: Vec<_> = agents
-        .iter()
-        .map(|option| {
-            let label = pick_label(&option.label);
-            let label = if label.is_empty() { &option.id } else { &label };
-            json!({"id":option.id,"label":label})
-        })
-        .collect();
+    let options = pick_options(&agents);
     let card_picks = json!({"sections":[{
         "key":ALFONSOS,"kind":"alfonso","label":pick_label(&label),
         "min":0,"max":options.len(),"options":options,
