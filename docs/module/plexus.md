@@ -4,7 +4,7 @@ Service Connections (module id `plexus`) lets your Fonsos use outside services, 
 
 ## What it does
 
-- **Web and code search for Fonsos.** Fonsos search the public web through the search providers you have connected (for example Exa, Brave, Tavily or Kagi), and search public code on GitHub. AI Model Routing picks which connected provider answers each search.
+- **Web and GitHub code search for Fonsos.** Fonsos use `web_search` to search the public web through the providers you have connected (for example Exa, Brave, Tavily or Kagi), and `github_code_search` to search public code on GitHub. AI Model Routing picks which connected provider answers each web search.
 - **One GitHub bot per Fonso.** Each Fonso can have its own GitHub App bot. Through Service Connections the bot comments, opens and updates pull requests, closes issues, adds reactions and reads CI results, only on the repositories you bound to that Fonso and only within the permissions you approved.
 - **Outside services as tools.** Each connected service offers a reviewed list of actions. A Fonso can call only the actions you granted it.
 - **Events from GitHub.** Service Connections watches your repositories (through the CortexKit webhook relay, with polling as a backup) and publishes issue, pull request and CI events that Automations and Fonsos act on.

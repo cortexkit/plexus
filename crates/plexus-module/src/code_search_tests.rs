@@ -363,7 +363,7 @@ async fn agent_assertion_is_refused_without_dispatch() {
         .await;
     assert_eq!(
         reply["errorCode"], "argument_undeclared",
-        "code_search must reject agent_assertion as an undeclared argument"
+        "github_code_search must reject agent_assertion as an undeclared argument"
     );
     assert!(reply["content"][0]["text"]
         .as_str()

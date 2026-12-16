@@ -121,7 +121,7 @@ where
                 if binding.action == "web_search" {
                     "Web search"
                 } else {
-                    "Code search"
+                    crate::code_search::DISPLAY_LABEL
                 },
                 &binding.action,
                 None,

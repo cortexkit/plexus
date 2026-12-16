@@ -54,7 +54,7 @@ impl PlexusStore {
         Ok(row.map(|(peer, scope, effect, subject, app)| {
             let subject = match subject.as_str() {
                 "web_search" => "Web search".into(),
-                "code_search" => "Code search".into(),
+                "code_search" => crate::code_search::DISPLAY_LABEL.into(),
                 _ => app.map_or(subject, |app| {
                     crate::consent_card::service_label(self, &app)
                 }),
@@ -165,7 +165,10 @@ impl Row {
         let (subject, scope): (String, String) = match (self.owner.as_str(), self.subject.as_str())
         {
             ("", "web_search") => ("Web search".into(), "search the web".into()),
-            ("", "code_search") => ("Code search".into(), "search public code".into()),
+            ("", "code_search") => (
+                crate::code_search::DISPLAY_LABEL.into(),
+                "search public code".into(),
+            ),
             _ => {
                 let connection =
                     store

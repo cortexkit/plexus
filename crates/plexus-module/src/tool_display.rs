@@ -161,7 +161,7 @@ pub(crate) const WEB_SEARCH_PIN: &str =
     "tp1:web_search:bb1cb93661317195944ef73b2ab7ac7a7821c50340ad1907e95ab9655e6729e1:2";
 #[cfg(test)]
 pub(crate) const CODE_SEARCH_PIN: &str =
-    "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2";
+    "tp1:github_code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2";
 
 /// The unscoped catalog and tool-provider calls a display writer needs.
 pub(crate) trait DisplayPeer: Send + Sync {

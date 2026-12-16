@@ -481,7 +481,10 @@ impl ListedRow {
         };
         let (subject, scope) = match row.capability {
             SearchCapability::Web => ("Web search", "Can search the web."),
-            SearchCapability::Code => ("Code search", "Can search public code on GitHub."),
+            SearchCapability::Code => (
+                crate::code_search::DISPLAY_LABEL,
+                "Can search public code on GitHub.",
+            ),
         };
         let mut wire = json!({
             "id": row.id,
@@ -1829,7 +1832,7 @@ mod plugin_tests {
             },
             {
                 "id": "plx_7088dcd2fb8edd65f70b1979", "holder": {"kind":"module", "module_id":"reader"},
-                "module": "plexus", "subject_label": "Code search", "scope": "code_search",
+                "module": "plexus", "subject_label": "GitHub code search", "scope": "code_search",
                 "scope_label": "Can search public code on GitHub.", "granted_at_ms": 6,
             },
         ]);

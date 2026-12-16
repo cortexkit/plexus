@@ -305,7 +305,7 @@ async fn allowance_requires_direct_management_and_explicit_apply() {
     assert!(changes(&fixture, "set_web_search_allowance").is_empty());
 }
 
-/// code_search charges the grep_app row of the limits table, so the limit op
+/// `github_code_search` charges the grep_app row of the limits table, so the limit op
 /// must accept it; the allowance op stays web-search only. An
 /// applied change reports and audits the row the write itself replaced.
 #[tokio::test]
@@ -321,7 +321,7 @@ async fn code_search_limits_are_settable_and_report_the_replaced_row() {
     .await;
     assert_eq!(
         dry["result"]["outcome"], "would_set",
-        "the code_search backend's limits must be settable: {dry}"
+        "the github_code_search backend's limits must be settable: {dry}"
     );
     for (per_caller, per_backend, previous, source) in [
         (

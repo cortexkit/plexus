@@ -185,7 +185,7 @@ fn refusals_name_their_code_and_what_to_do() {
 fn code_lookup_refusal_renders_the_source_search_alternatives() {
     assert_eq!(
         rendered(plexus_core::web_search::WebSearchRefusal::CodeLookup.to_wire()),
-        "web_search was refused (web_search_code_lookup): web_search doesn't look up source code. For public repositories use code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."
+        "web_search was refused (web_search_code_lookup): web_search doesn't look up source code. For public repositories use github_code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."
     );
 }
 
@@ -370,6 +370,6 @@ fn search_replies_have_the_exact_tool_result_v1_shape() {
             "isError": true,
             "errorCode": "rate_limited",
         }),
-        "a code_search refusal must be a bare tool-result/v1 body"
+        "a github_code_search refusal must be a bare tool-result/v1 body"
     );
 }

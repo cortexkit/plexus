@@ -40,9 +40,9 @@ pub const EVENTS_TOOL: &str = "events";
 /// Vendor-neutral web search, served by whichever backend plexus governs.
 pub const WEB_SEARCH_TOOL: &str = "web_search";
 /// Literal code search over public GitHub repositories, backed by grep.app.
-pub const CODE_SEARCH_TOOL: &str = "code_search";
+pub const CODE_SEARCH_TOOL: &str = plexus_core::code_search::TOOL_NAME;
 /// The capability tag the Prefrontal session planner uses to discover
-/// code_search, matching by capability rather than module or tool name.
+/// public GitHub code search, matching by capability rather than module or tool name.
 /// Plexus publishes it in the tool-provider role's tool.catalog metadata reply.
 pub const CODE_SEARCH_CAPABILITY: &str = "plexus:code.search/v1";
 /// The tool-provider role's request for withdrawing a held call by its
@@ -760,7 +760,7 @@ fn events_tool() -> Tool {
     }
 }
 
-const CODE_SEARCH_DESCRIPTION: &str = "Search literal code patterns across about a million public GitHub repositories. Searches the default branch only. It cannot search private repositories, a pinned version or tag, or docs.rs. Read those from disk instead. Use query \"pub fn with_capacity\" with language [\"Rust\"], or query \"func NewReader(\" with repo \"golang/go\". Replies include repository, path and numbered lines. Caps are 20 file matches, 100 lines per file and 32 KiB of text.";
+const CODE_SEARCH_DESCRIPTION: &str = "Search GitHub for literal code patterns across about a million public repositories. Searches the default branch only. It cannot search private repositories, a pinned version or tag, or docs.rs. Read those from disk instead. Use query \"pub fn with_capacity\" with language [\"Rust\"], or query \"func NewReader(\" with repo \"golang/go\". Replies include repository, path and numbered lines. Caps are 20 file matches, 100 lines per file and 32 KiB of text.";
 
 fn code_search_tool() -> Tool {
     Tool {

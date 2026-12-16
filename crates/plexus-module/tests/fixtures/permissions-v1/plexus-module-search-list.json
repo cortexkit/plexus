@@ -77,7 +77,7 @@
         "module": "plexus",
         "scope": "code_search",
         "scope_label": "Can search public code on GitHub.",
-        "subject_label": "Code search"
+        "subject_label": "GitHub code search"
       },
       {
         "granted_at_ms": 1000,

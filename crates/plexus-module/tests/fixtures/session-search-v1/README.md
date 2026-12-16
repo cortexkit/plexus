@@ -27,7 +27,7 @@ Session scope (one scope, `session-search` epoch 1, synced by `prefrontal`):
 | `02-thalamus-web-search.reply.json` | 2 | same search carried by `reserved:thalamus-harness` is allowed |
 | `02-thalamus-budget-verdict.request.json` | 2 | spend check carries `project_id`, no `agent_id` |
 | `02-thalamus-usage.request.json` | 2 | usage report owner carries `project_id`, no `agent_id` |
-| `03-code-search.reply.json` | 3 | `code_search` from the session scope (carried by `reserved:broca`) is allowed |
+| `03-code-search.reply.json` | 3 | `github_code_search` from the session scope (carried by `reserved:broca`) is allowed |
 | `04-control-refused.reply.json` | 4 | same scope carried by `reserved:aft` (no search grant) is refused with the existing `web_search_not_granted` refusal; it never reaches the spend check and reports no usage |
 
 Notes:

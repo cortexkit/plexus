@@ -661,7 +661,7 @@ fn code_search_manifest_is_pure() {
             .unwrap()
             .execution_mode,
         ExecutionMode::Pure,
-        "code_search must advertise the retry-safe Pure execution mode"
+        "github_code_search must advertise the retry-safe Pure execution mode"
     );
 }
 

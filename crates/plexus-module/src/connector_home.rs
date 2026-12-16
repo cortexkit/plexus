@@ -422,7 +422,7 @@ pub const TOOL_EFFECTS: &[(&str, ToolEffect)] = &[
     ("invoke", ToolEffect::Always),
     ("web_search", ToolEffect::Always),
     // Calls grep.app, a public backend outside this machine.
-    ("code_search", ToolEffect::Always),
+    (crate::manifest::CODE_SEARCH_TOOL, ToolEffect::Always),
     // Both bindings.read and bindings.read_for_agent only inspect the store.
     ("github", ToolEffect::Ops(&["bot_request"])),
     ("github_read", ToolEffect::Except(&["github.bindings.list"])),

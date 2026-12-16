@@ -96,7 +96,7 @@ state, epoch and holder name where known, and `transmission: not_sent`:
 | Scheduler pass | Polls, write reconciliation, receipt sweeps, waiting approvals, repository ownership reconciliation, retired Fonso sweep, health probes, transport pool sweeps |
 | `invoke.call` | Catalog freshness/discovery, authorization/reservation, vendor dispatch |
 | `github.bot_request` | Receipt reservation, ownership pre-reads, governed write legs |
-| `web_search`, `code_search` | Backend/cache/rate-limiter admission, public search |
+| `web_search`, `github_code_search` | Backend/cache/rate-limiter admission, public search |
 | `requests.approve` | Approval decision and execution |
 | Consent answer task | Feed polling, approval execution, settlement, feed acknowledgment |
 | `github_read` | Governed vendor reads; `github.bindings.list` only reads Plexus's store and is exempt |
