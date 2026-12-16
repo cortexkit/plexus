@@ -882,6 +882,7 @@ async fn top_level_forked_from_keeps_the_same_card_section() {
         pin: forked_pin,
         manifest: forked_bytes,
         connector: baseline.connector.clone(),
+        guide: baseline.guide,
     };
 
     // Each check runs against a fresh store so the forked review cannot reuse
