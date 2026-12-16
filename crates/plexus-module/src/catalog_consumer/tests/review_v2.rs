@@ -861,3 +861,48 @@ async fn connectorless_plugin_has_a_null_connector_fact_and_connector_removal_ro
     assert_eq!(connector["before"]["tools"], "reviewed");
     assert!(connector.get("after").is_none());
 }
+
+#[tokio::test]
+async fn top_level_forked_from_keeps_the_same_card_section() {
+    // Amendment 14 adds an optional attribution-only `forked_from` member at
+    // the top level of ck.json. The install check only reads `body`, so a
+    // package carrying it must review exactly like the same package without it.
+    let name = "@cortexkit/plugin-linear-fork";
+    let baseline = SignedPackage::linear(name, "1.0.0", AuthMode::Oauth);
+    let mut forked_manifest: Value = serde_json::from_slice(&baseline.manifest).unwrap();
+    forked_manifest["forked_from"] =
+        json!({"name": "@cortexkit/plugin-linear", "version": "1.0.0"});
+    let forked_bytes = serde_json::to_vec(&forked_manifest).unwrap();
+    // The pin digest is recomputed over the exact bytes the peer serves, so
+    // the fixture stays internally consistent: the manifest digest matches the
+    // served manifest while the file digests are untouched.
+    let mut forked_pin = baseline.pin.clone();
+    forked_pin["manifest_sha256"] = json!(sha256_hex(&forked_bytes));
+    let forked = SignedPackage {
+        pin: forked_pin,
+        manifest: forked_bytes,
+        connector: baseline.connector.clone(),
+    };
+
+    // Each check runs against a fresh store so the forked review cannot reuse
+    // any state from the baseline review.
+    let baseline_reply = check(&memory_store(), &[&baseline], None).await;
+    assert_eq!(
+        baseline_reply["result"]["ok"],
+        json!(true),
+        "{baseline_reply}"
+    );
+    assert!(
+        !baseline_reply["result"]["card_section"]
+            .as_str()
+            .unwrap()
+            .is_empty(),
+        "{baseline_reply}"
+    );
+    let forked_reply = check(&memory_store(), &[&forked], None).await;
+    assert_eq!(forked_reply["result"]["ok"], json!(true), "{forked_reply}");
+    assert_eq!(
+        forked_reply["result"]["card_section"], baseline_reply["result"]["card_section"],
+        "{forked_reply}"
+    );
+}
