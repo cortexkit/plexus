@@ -1,6 +1,6 @@
 //! Reconcile scoped vault listings into search connections and attested App handles.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +8,8 @@ use plexus_core::credentials::CkcredRoutePeer;
 use plexus_core::diag;
 use plexus_core::storage::web_search_auto::SearchKey;
 use plexus_core::web_search::providers::provider_for_vault_service;
+use plexus_core::web_search::VaultChargeMetadata;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -26,12 +28,27 @@ fn unknown_method(reply: &Value) -> bool {
         .any(|path| reply.pointer(path).and_then(Value::as_str) == Some("unknown_method"))
 }
 
-fn active_keys(reply: &Value) -> Result<BTreeSet<SearchKey>, ()> {
+fn charge_metadata(row: &Value) -> Result<VaultChargeMetadata, ()> {
+    Ok(VaultChargeMetadata {
+        basis: row
+            .get("charge_basis")
+            .map(Deserialize::deserialize)
+            .transpose()
+            .map_err(|_| ())?,
+        source: row
+            .get("charge_basis_source")
+            .map(Deserialize::deserialize)
+            .transpose()
+            .map_err(|_| ())?,
+    })
+}
+
+fn active_keys(reply: &Value) -> Result<BTreeMap<SearchKey, VaultChargeMetadata>, ()> {
     let rows = reply
         .pointer("/result/credentials")
         .and_then(Value::as_array)
         .ok_or(())?;
-    let mut keys = BTreeSet::new();
+    let mut keys = BTreeMap::new();
     for row in rows {
         // Presence distinguishes an older vault from an unmapped service.
         // A current vault can legitimately return a null provider.
@@ -63,12 +80,15 @@ fn active_keys(reply: &Value) -> Result<BTreeSet<SearchKey>, ()> {
             .as_u64()
             .filter(|version| *version > 0 && *version <= i64::MAX as u64)
             .ok_or(())?;
-        keys.insert(SearchKey {
-            provider: provider.name.into(),
-            credential_id: id.into(),
-            incarnation: incarnation.into(),
-            record_version: version,
-        });
+        keys.insert(
+            SearchKey {
+                provider: provider.name.into(),
+                credential_id: id.into(),
+                incarnation: incarnation.into(),
+                record_version: version,
+            },
+            charge_metadata(row)?,
+        );
     }
     Ok(keys)
 }
@@ -177,11 +197,18 @@ impl Reconciler {
         let active = match active_keys(reply) {
             Ok(active) => active,
             Err(()) => {
+                // An unsupported listing cannot confirm that any key is still plan-covered.
+                state.runtime.web_search.replace_vault_charge_metadata([]);
                 self.unsupported();
                 return Ok(());
             }
         };
-        self.retries.retain(|key, _| active.contains(key));
+        state.runtime.web_search.replace_vault_charge_metadata(
+            active
+                .iter()
+                .map(|(key, metadata)| (key.credential_id.clone(), *metadata)),
+        );
+        self.retries.retain(|key, _| active.contains_key(key));
         let store = state.store();
         let recorded = store.auto_search_connections(OWNER)?;
         for row in &recorded {
@@ -193,7 +220,7 @@ impl Reconciler {
                 .as_ref()
                 .is_some_and(|connection| connection.status == "revoked")
                 || (connection.is_none() && row.appended_at_ms.is_some());
-            let removed = !active.contains(&row.key);
+            let removed = !active.contains_key(&row.key);
             if (removed || person_revoked) && state.runtime.connector_home.held() {
                 if let Some(id) = store.revoke_auto_search_connection(
                     OWNER,
@@ -206,7 +233,7 @@ impl Reconciler {
             }
         }
         let recorded = store.auto_search_connections(OWNER)?;
-        for key in &active {
+        for key in active.keys() {
             let prior = recorded.iter().find(|row| row.key == *key);
             if prior.is_some_and(|row| row.revoked_at_ms.is_some() || row.appended_at_ms.is_some())
             {

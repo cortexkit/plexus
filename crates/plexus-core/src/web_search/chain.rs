@@ -92,6 +92,7 @@ struct MeteredSearch<'a> {
     backend: &'a dyn WebSearchBackend,
     budget: Option<&'a budget::CatalogBudgetPeer>,
     route: &'a RouteRef,
+    charge_basis: ChargeBasis,
     prices_results: bool,
     occurred_at_ms: i64,
     attribution: Option<&'a budget::Attribution>,
@@ -130,6 +131,7 @@ fn dispatch_paid<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 metering.occurred_at_ms,
                 metering.attribution,
             )
+            .with_charge_basis(metering.charge_basis)
             .with_budget_request(metering.budget_request_id)
             .with_result_count(results, metering.prices_results),
         )
@@ -904,8 +906,9 @@ impl WebSearchService {
                     SkipReason::for_refusal(&self.refusal_for_denial(caller, &denial))
                 })?;
                 audit.search.request_id = Some(reservation.request_id.clone());
-                // Authorization has not read the provider key. The spend check
-                // runs before dispatch and must stop the walk on a refusal.
+                // Authorization pins the vault reference without reading the key.
+                // Check spending for that reference before dispatch reads it.
+                let charge_basis = self.charge_basis(&reservation.credential_fingerprint);
                 let mut paid = false;
                 let budget_hold = match selection
                     .estimate_nanos(allowance_left, prepared.query.max_results)
@@ -917,6 +920,7 @@ impl WebSearchService {
                                 nanos,
                                 audit.budget_attribution.as_ref(),
                                 audit.wait_for_spending_card,
+                                charge_basis,
                             ),
                             _ => Ok(budget::Check::Allow(None)),
                         }
@@ -972,6 +976,7 @@ impl WebSearchService {
                             backend: backend.as_ref(),
                             budget: self.budget_peer.as_ref(),
                             route: &selection.route,
+                            charge_basis,
                             prices_results: selection.prices_results(),
                             occurred_at_ms: self.now_ms(),
                             attribution: audit.budget_attribution.as_ref(),
@@ -1295,6 +1300,8 @@ impl WebSearchService {
                     backend: backend.as_ref(),
                     budget: self.budget_peer.as_ref(),
                     route: &stored.route,
+                    // Settle the filed card as usual, but report the key's current basis.
+                    charge_basis: self.charge_basis(&reservation.credential_fingerprint),
                     prices_results: stored.prices_results,
                     occurred_at_ms: self.now_ms(),
                     attribution: Some(&attribution),

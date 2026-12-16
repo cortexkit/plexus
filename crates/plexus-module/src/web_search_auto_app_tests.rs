@@ -6,6 +6,7 @@ use plexus_core::github::{
     control::{self, InstallationReader, Inventory, InventoryHandle},
     credential::HandleCredentialProvider,
 };
+use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
 const SLUG: &str = "attested-vector";

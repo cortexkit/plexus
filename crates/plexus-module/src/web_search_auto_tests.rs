@@ -1,7 +1,15 @@
 use super::*;
 use base64::Engine;
 use plexus_core::credentials::{CkcredRouteError, CkcredWatch};
-use plexus_core::{GrantMintRequest, PlexusStore};
+use plexus_core::test_scratch::Scratch;
+use plexus_core::usage::ChargeBasis;
+use plexus_core::web_search::budget::CatalogBudgetPeer;
+use plexus_core::web_search::routing::{fake::FakeRouter, RouteRef, RoutingCallError, RoutingPeer};
+use plexus_core::web_search::{ChargeBasisSource, WebSearchService};
+use plexus_core::{
+    GovernanceEngine, GrantMintRequest, MockResponse, MockTransport, PlexusStore,
+    StubCredentialSource,
+};
 use sha2::{Digest, Sha256};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -48,6 +56,98 @@ fn scoped_app_metadata_replays_vault_app_identity() {
     );
 }
 
+fn vault_charge_cases() -> Value {
+    let bytes = include_bytes!("../tests/fixtures/vault-charge-basis-v1/scoped.json");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "c3cf1ede52ed84f2cbd71a24f703d23d7af9a81d1f8783d6570ebf59f4acbaca"
+    );
+    serde_json::from_slice(bytes).unwrap()
+}
+
+#[test]
+fn scoped_charge_metadata_replays_vault_listing_and_digest_wakes() {
+    use ChargeBasis::{MeteredApi, SubscriptionIncluded};
+    use ChargeBasisSource::{Method, Override, Plan};
+
+    let sample = vault_charge_cases();
+    for (name, expected) in [
+        (
+            "no_copy",
+            [None, None, None, None, Some((MeteredApi, Override)), None],
+        ),
+        (
+            "saved_copy",
+            [
+                None,
+                Some((SubscriptionIncluded, Method)),
+                Some((SubscriptionIncluded, Method)),
+                Some((SubscriptionIncluded, Method)),
+                Some((MeteredApi, Override)),
+                Some((SubscriptionIncluded, Plan)),
+            ],
+        ),
+    ] {
+        let rows = sample[name]["result"]["credentials"].as_array().unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for (row, expected) in rows.iter().zip(expected) {
+            let metadata = charge_metadata(row).unwrap();
+            assert_eq!(
+                metadata.basis,
+                expected.map(|(basis, _)| basis),
+                "{}",
+                row["id"]
+            );
+            assert_eq!(
+                metadata.source,
+                expected.map(|(_, source)| source),
+                "{}",
+                row["id"]
+            );
+        }
+    }
+    let mut previous_view = None;
+    for (index, name) in [
+        "watch_before_copy",
+        "watch_after_copy",
+        "watch_at_expiry",
+        "watch_after_clear",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = &sample[name];
+        assert_eq!(event["kind"], "changed");
+        assert_eq!(event["seq"], index + 1);
+        assert!(event["view"].is_string());
+        assert_ne!(previous_view, event["view"].as_str());
+        previous_view = event["view"].as_str();
+        assert_eq!(event["keys"], sample["watch_before_copy"]["keys"]);
+        assert!(event.get("charge_basis").is_none());
+        assert!(event.get("charge_basis_source").is_none());
+    }
+    assert_eq!(
+        sample["watch_before_copy"]["view"],
+        sample["no_copy"]["result"]["view"]
+    );
+    assert_eq!(
+        sample["watch_after_copy"]["view"],
+        sample["saved_copy"]["result"]["view"]
+    );
+}
+
+#[test]
+fn scoped_search_keys_refuse_unknown_basis_and_source() {
+    for (member, value) in [
+        ("charge_basis", "unknown"),
+        ("charge_basis_source", "future_source"),
+    ] {
+        let mut reply = only("exa");
+        reply["result"]["credentials"][0][member] = json!(value);
+        assert!(active_keys(&reply).is_err(), "accepted {member}={value}");
+    }
+}
+
 fn vault_case(name: &str) -> Value {
     let bytes = include_bytes!("../../plexus-core/tests/fixtures/vault-wire/list-scoped-v2.json");
     assert_eq!(
@@ -90,6 +190,10 @@ fn fixture(seed_callers: bool) -> Arc<ModuleState> {
         "search-auto-{}",
         NEXT.fetch_add(1, Ordering::Relaxed)
     )));
+    fixture_with_store(store, seed_callers)
+}
+
+fn fixture_with_store(store: Arc<PlexusStore>, seed_callers: bool) -> Arc<ModuleState> {
     for provider in plexus_core::web_search::providers::PROVIDER_NAMES {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -626,7 +730,7 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
     let mut reply = only("exa");
     reply["result"]["credentials"][0]["provider"] = json!("zai");
     reply["result"]["credentials"][0]["id"] = json!("apikey:zai");
-    let key = active_keys(&reply).unwrap().into_iter().next().unwrap();
+    let key = active_keys(&reply).unwrap().into_keys().next().unwrap();
     let vendor = RejectingVendor::start();
     let failing = with_endpoint(&state, &vendor.url);
     let mut reconciler = Reconciler::default();
@@ -715,6 +819,144 @@ async fn until(predicate: impl Fn() -> bool) {
     })
     .await
     .expect("search watch condition deadline");
+}
+
+struct PricedExa(FakeRouter);
+
+impl RoutingPeer for PricedExa {
+    fn call(
+        &self,
+        method: &str,
+        params: Value,
+        scope: Option<&plexus_core::scope::CallScope>,
+        timeout: Duration,
+    ) -> Result<Value, RoutingCallError> {
+        let mut reply = self.0.call(method, params, scope, timeout)?;
+        if method == "route.select" {
+            reply["result"]["price"] =
+                json!({"basis":"metered","rates":{"request.per_request":{"rate":0.01}}});
+        }
+        Ok(reply)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_search_checks_and_reports_the_basis_from_the_latest_vault_listing() {
+    let db = Scratch::database("search-charge-basis");
+    let store = Arc::new(
+        PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+            db.path().to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let initial = fixture_with_store(store.clone(), true);
+    let mut listing = only("exa");
+    let row = &mut listing["result"]["credentials"][0];
+    row["charge_basis"] = json!("metered_api");
+    row["charge_basis_source"] = json!("override");
+    let vault = Arc::new(MockVault {
+        reply: Mutex::new(listing),
+        calls: AtomicUsize::new(0),
+        watches: Mutex::new(Vec::new()),
+    });
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = calls.clone();
+    let service = WebSearchService::exa()
+        .with_stored_order_router_for_test()
+        .with_router(Arc::new(PricedExa(FakeRouter::ranked(vec![RouteRef::new("exa", "search")]))))
+        .with_budget_peer(CatalogBudgetPeer::stand_in_for_test(false, Arc::new(move |bytes| {
+            captured.lock().unwrap().push(serde_json::from_slice::<Value>(bytes).unwrap());
+            let allow: Value = serde_json::from_slice(include_bytes!(
+                "../../plexus-core/tests/fixtures/cortexkit-role-budget-0.1.7/budget-v1/verdict-allow.json"
+            )).unwrap();
+            Some(serde_json::to_vec(&json!({"result": allow})).unwrap())
+        })));
+    let mut runtime = crate::runtime_for_test(store.clone());
+    runtime.vault_peer = Some(vault.clone());
+    runtime.web_search = Arc::new(service);
+    let state = Arc::new(ModuleState {
+        runtime,
+        health: initial.health.clone(),
+    });
+    let vendor = Arc::new(MockTransport::default());
+    vendor.set_response(MockResponse::Success(json!({
+        "results":[{"url":"https://example.com","title":"Local fixture result"}]
+    })));
+    let credentials = Arc::new(StubCredentialSource::default());
+    credentials.set_success(b"apikey:exa", b"fixture-key".to_vec(), None, 1);
+    let engine = GovernanceEngine::new(store.clone(), credentials, vendor.clone());
+
+    let sample = vault_charge_cases();
+    let (stop, receiver) = mpsc::channel(1);
+    let task = spawn(state.clone(), receiver);
+    until(|| !vault.watches.lock().unwrap().is_empty()).await;
+    let sender = vault.watches.lock().unwrap()[0].clone();
+    sender
+        .send(sample["watch_before_copy"].clone())
+        .await
+        .unwrap();
+    until(|| {
+        store
+            .auto_search_connections(OWNER)
+            .unwrap()
+            .iter()
+            .any(|row| row.appended_at_ms.is_some())
+    })
+    .await;
+
+    let search = |query, dispatched, verdicts, basis| {
+        let args = json!({"query":query});
+        let result = state
+            .runtime
+            .web_search
+            .search(&engine, "reserved:broca", args.as_object().unwrap())
+            .unwrap();
+        assert_eq!(result.backend, "exa");
+        assert!(!result.cached);
+        let requests = vendor.requests();
+        assert_eq!(requests.len(), dispatched);
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls.len(),
+            verdicts,
+            "Tracker calls for {basis}: {calls:?}"
+        );
+        assert!(calls.iter().all(|call| call["method"] == "budget.verdict"));
+        let sql = rusqlite::Connection::open(db.path()).unwrap();
+        let params: String = sql
+            .query_row(
+                "SELECT params_json FROM usage_outbox WHERE producer_ref = ?1",
+                [&requests.last().unwrap().request_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let report: Value = serde_json::from_str(&params).unwrap();
+        assert_eq!(report["charge_basis"], basis);
+    };
+    search("library opening hours", 1, 1, "metered_api");
+
+    {
+        let mut listing = vault.reply.lock().unwrap();
+        let row = &mut listing["result"]["credentials"][0];
+        row["charge_basis"] = json!("subscription_included");
+        row["charge_basis_source"] = json!("plan");
+    }
+    sender
+        .send(sample["watch_after_copy"].clone())
+        .await
+        .unwrap();
+    // Closing on a terminal frame proves the preceding wake finished reconciling.
+    sender.send(vault_case("watch_revoked")).await.unwrap();
+    until(|| sender.is_closed()).await;
+    assert_eq!(vault.calls.load(Ordering::SeqCst), 2);
+    search("museum opening hours", 2, 1, "subscription_included");
+
+    Reconciler::default()
+        .reconcile(&state, &only("exa"), 0, true)
+        .unwrap();
+    search("community centre opening hours", 3, 2, "metered_api");
+    stop.send(()).await.unwrap();
+    task.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
