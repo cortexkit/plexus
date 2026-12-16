@@ -3296,14 +3296,22 @@ async fn vault_route_fixture() {
         } else if !roles
             && matches!(
                 request["method"].as_str(),
-                Some("auth.watch_scoped" | "manifest.watch" | "policy.active" | "policy.watch")
+                Some(
+                    "auth.watch_scoped"
+                        | "manifest.watch"
+                        | "policy.active"
+                        | "policy.watch"
+                        | "bot_grants.active"
+                        | "bot_grants.watch"
+                )
             )
         {
-            // Plexus reads three vault feeds in the background as soon as it
+            // Plexus reads four vault feeds in the background as soon as it
             // holds the connector role: stored search keys
             // (`auth.watch_scoped`), one-tap manifest versions
-            // (`manifest.watch`), and the signed agent policy
-            // (`policy.active`, then `policy.watch`). Whether any request lands
+            // (`manifest.watch`), the signed agent policy (`policy.active`,
+            // then `policy.watch`), and the bot grants view
+            // (`bot_grants.active`, then `bot_grants.watch`). Whether any request lands
             // before a test ends depends on timing. This fixture models only
             // scoped reads, so it answers them all the way a vault without
             // them does, which leaves those features dormant.
