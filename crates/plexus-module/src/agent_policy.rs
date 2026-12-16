@@ -3,11 +3,13 @@
 use crate::{blocking_section, ModuleState};
 use plexus_core::credentials::{CkcredRoutePeer, CkcredWatch};
 use plexus_core::diag;
+use plexus_core::github::agent_policy::bot_grants;
 use plexus_core::github::agent_policy::{
     check_github, read_active, ActivePolicy, ApplyPlan, CheckedGitHub, PolicyRollout, ReadFailure,
     WatchNotice,
 };
 use plexus_core::manifest::AppManifest;
+use plexus_core::storage::github_bot_grants::RoutingMode;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -92,6 +94,7 @@ pub(crate) struct Snapshot {
     apply: Option<Value>,
     apply_failed: bool,
     logged_conflicts: BTreeSet<String>,
+    grants_apply_error: Option<String>,
     token_legs: tokens::LegCounts,
     broad_suffix_legs: tokens::SuffixLegCounts,
     pub(crate) imports: ImportStatus,
@@ -312,6 +315,7 @@ fn update_apply(state: &ModuleState, apply: bool) {
         Ok(mut plan) => {
             if let Some(checked) = checked.filter(|_| {
                 apply
+                    && state.store().github_bot_routing_mode() == RoutingMode::Policy
                     && current
                     && plan.enabled
                     && plan.has_eligible_agents()
@@ -412,25 +416,60 @@ fn read_catalog(state: &ModuleState) -> Option<Arc<AppManifest>> {
     state.store().cached_manifest(GITHUB_CATALOG).ok()
 }
 
+#[cfg(test)]
 fn refresh(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> bool {
+    refresh_modes(state, peer).0
+}
+
+fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool) {
     if !state.runtime.connector_home.held() {
-        return false;
+        return (false, false);
     }
     let reply = read_active(peer);
     let supported = !matches!(reply, Err(ReadFailure::Unsupported));
+    let grants = bot_grants::read_active(peer);
+    let grants_supported = !matches!(grants, Err(ReadFailure::Unsupported));
     if state.runtime.connector_home.held() {
         let catalog = read_catalog(state);
         if state.runtime.connector_home.held() {
-            state
-                .health
-                .agent_policy
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .observe(reply, catalog.as_ref());
+            let policy = {
+                let mut snapshot = state
+                    .health
+                    .agent_policy
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                snapshot.observe(reply, catalog.as_ref());
+                snapshot
+                    .checked
+                    .as_ref()
+                    .map(|checked| Arc::clone(&checked.active))
+            };
+            if let Ok(grants) = grants {
+                let held = || state.runtime.connector_home.held();
+                let error = match state.store().observe_github_bot_grants(
+                    &grants,
+                    policy.as_ref().map(|active| &active.policy),
+                    held,
+                ) {
+                    Ok(result) => result.err(),
+                    Err(error) => Some(error.to_string()),
+                };
+                let mut snapshot = state
+                    .health
+                    .agent_policy
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if error != snapshot.grants_apply_error {
+                    if let Some(error) = &error {
+                        diag!(warn governance: "could not reconcile vault bot grants: {error}");
+                    }
+                    snapshot.grants_apply_error = error;
+                }
+            }
             update_apply(state, true);
         }
     }
-    supported
+    (supported, grants_supported)
 }
 
 fn recheck_catalog(state: &ModuleState) -> bool {
@@ -462,13 +501,17 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
     };
     let mut claim = state.runtime.connector_home.decisions();
     let mut watch: Option<CkcredWatch> = None;
+    let mut grants_watch: Option<CkcredWatch> = None;
     let mut next_watch_attempt = Instant::now();
+    let mut next_grants_watch_attempt = Instant::now();
     let mut was_home = false;
     let mut subscribe = false;
+    let mut subscribe_grants = false;
 
     loop {
         if !state.runtime.connector_home.held() {
             watch = None;
+            grants_watch = None;
             was_home = false;
             tokio::select! {
                 _ = stop.recv() => return,
@@ -480,17 +523,19 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
             continue;
         }
         if !was_home {
-            subscribe = blocking_section(|| refresh(&state, peer));
+            (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
             was_home = true;
             next_watch_attempt = Instant::now();
+            next_grants_watch_attempt = next_watch_attempt;
         }
         tokio::select! {
             biased;
             _ = stop.recv() => return,
             changed = claim.changed() => if changed.is_err() { return; },
             _ = wakes.read.notified() => {
-                subscribe = blocking_section(|| refresh(&state, peer));
+                (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
                 if !subscribe { watch = None; }
+                if !subscribe_grants { grants_watch = None; }
             },
             _ = wakes.catalog.notified() => {
                 if blocking_section(|| recheck_catalog(&state)) {
@@ -510,8 +555,9 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
                     Some(Ok(_)) => {
                         // The notice is a wakeup, not a policy source. Re-read
                         // even on the opening snapshot or a repeated version.
-                        subscribe = blocking_section(|| refresh(&state, peer));
+                        (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
                         if !subscribe { watch = None; }
+                        if !subscribe_grants { grants_watch = None; }
                     }
                     Some(Err(ReadFailure::Unsupported)) => {
                         // Keep polling policy.active at the backstop in case
@@ -522,10 +568,36 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
                     Some(Err(ReadFailure::Unreadable)) | None => watch = None,
                 }
             },
+            event = async {
+                match grants_watch.as_mut() {
+                    Some(watch) => watch.events.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match event.map(bot_grants::WatchNotice::decode) {
+                    Some(Ok(_)) => {
+                        // The watch carries mode and generation but not bindings.
+                        (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
+                        if !subscribe { watch = None; }
+                        if !subscribe_grants { grants_watch = None; }
+                    }
+                    Some(Err(ReadFailure::Unsupported)) => {
+                        grants_watch = None;
+                        subscribe_grants = false;
+                    }
+                    Some(Err(ReadFailure::Unreadable)) | None => grants_watch = None,
+                }
+            },
             _ = tokio::time::sleep_until(next_watch_attempt), if subscribe && watch.is_none() => {
                 next_watch_attempt = Instant::now() + WATCH_RETRY;
                 if state.runtime.connector_home.held() {
                     watch = blocking_section(|| peer.watch_policy()).ok();
+                }
+            },
+            _ = tokio::time::sleep_until(next_grants_watch_attempt), if subscribe_grants && grants_watch.is_none() => {
+                next_grants_watch_attempt = Instant::now() + WATCH_RETRY;
+                if state.runtime.connector_home.held() {
+                    grants_watch = blocking_section(|| peer.watch_bot_grants()).ok();
                 }
             },
         }

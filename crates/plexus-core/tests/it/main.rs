@@ -7,6 +7,7 @@ mod scratch_store;
 #[path = "../support/system_manifest.rs"]
 mod system_manifest;
 
+mod bot_grants;
 mod call_withdrawal;
 mod ceremony;
 mod gh_route_request_contract;

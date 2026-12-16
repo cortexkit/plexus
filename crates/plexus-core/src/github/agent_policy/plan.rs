@@ -1,6 +1,9 @@
 //! Compute the GitHub policy diff without reading or changing the store.
 
-use super::{model::Class, ActivePolicy, CheckedGitHub};
+use super::{
+    model::{Binding, Class},
+    ActivePolicy, CheckedGitHub,
+};
 use crate::github::{
     canonical_repository, control::invoke_selectors, facade::effects::primary_action,
 };
@@ -120,11 +123,18 @@ impl AgentChange {
     }
 }
 
-pub(crate) fn derive(
-    checked: Option<(&ActivePolicy, &CheckedGitHub)>,
-    store: &StoreView,
-    now: i64,
-) -> ApplyPlan {
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    Policy(Option<(&'a ActivePolicy, &'a CheckedGitHub)>),
+    Grants(&'a [Binding]),
+    Rollback(&'a [Binding]),
+}
+
+pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPlan {
+    let checked = match source {
+        Source::Policy(checked) => checked,
+        _ => None,
+    };
     let mut plan = ApplyPlan {
         enabled: store.enabled,
         applied_version: store.applied.values().map(|row| row.version).max(),
@@ -133,43 +143,56 @@ pub(crate) fn derive(
         agents: Vec::new(),
         unchanged_agents: 0,
     };
-    let Some((active, checked)) = checked else {
-        return plan;
+    let selectors;
+    let writes;
+    let (bindings, wanted) = match source {
+        Source::Policy(None) => return plan,
+        Source::Policy(Some((active, checked))) => {
+            let Some(rules) = &active.policy.rule_sets.github else {
+                return plan;
+            };
+            selectors = invoke_selectors(
+                checked
+                    .served
+                    .iter()
+                    .filter_map(|action| primary_action(action)),
+            )
+            .into_iter()
+            .filter(|action| checked.served_kinds.contains(*action))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+            writes = selectors
+                .iter()
+                .filter(|name| !name.starts_with("github."))
+                .collect::<Vec<_>>();
+            plan.module_layer = rules
+                .kinds
+                .iter()
+                .filter(|kind| {
+                    kind.class == Class::Read
+                        && checked.served_kinds.contains(&kind.kind)
+                        && !selectors.contains(&kind.kind)
+                })
+                .map(|kind| kind.kind.clone())
+                .collect();
+            plan.module_layer.sort_unstable();
+            (
+                active.policy.bindings.as_slice(),
+                Some(Wanted {
+                    selectors: &selectors,
+                    writes: &writes,
+                    version: active.policy.version,
+                    now,
+                }),
+            )
+        }
+        Source::Grants(bindings) | Source::Rollback(bindings) => (bindings, None),
     };
-    let version = active.policy.version;
-    let Some(rules) = &active.policy.rule_sets.github else {
-        return plan;
-    };
-    let selectors: BTreeSet<_> = invoke_selectors(
-        checked
-            .served
-            .iter()
-            .filter_map(|action| primary_action(action)),
-    )
-    .into_iter()
-    .filter(|action| checked.served_kinds.contains(*action))
-    .map(str::to_owned)
-    .collect();
-    let writes: Vec<_> = selectors
-        .iter()
-        .filter(|name| !name.starts_with("github."))
-        .collect();
-    plan.module_layer = rules
-        .kinds
-        .iter()
-        .filter(|kind| {
-            kind.class == Class::Read
-                && checked.served_kinds.contains(&kind.kind)
-                && !selectors.contains(&kind.kind)
-        })
-        .map(|kind| kind.kind.clone())
-        .collect();
-    plan.module_layer.sort_unstable();
 
     let mut agents = BTreeMap::<_, Vec<_>>::new();
     let mut identities = BTreeMap::<_, BTreeSet<_>>::new();
     let mut resources = BTreeMap::<_, BTreeSet<_>>::new();
-    for binding in &active.policy.bindings {
+    for binding in bindings {
         agents.entry(&binding.agent).or_default().push(binding);
         identities
             .entry(&binding.identity)
@@ -184,15 +207,22 @@ pub(crate) fn derive(
     }
     let older = plan
         .applied_version
-        .is_some_and(|applied| version < applied);
-    let changed_bytes = store.applied.values().any(|row| {
-        row.version == version
-            && (row.sha256 != active.policy_sha256
-                || row.manifest_version != active.manifest_version)
+        .zip(plan.version)
+        .is_some_and(|(applied, version)| version < applied);
+    let changed_bytes = checked.is_some_and(|(active, _)| {
+        store.applied.values().any(|row| {
+            row.version == active.policy.version
+                && (row.sha256 != active.policy_sha256
+                    || row.manifest_version != active.manifest_version)
+        })
     });
     for (agent, bindings) in agents {
         let previous = store.applied.get(agent);
-        if older || previous.is_some_and(|row| version <= row.version) {
+        if older
+            || previous
+                .zip(plan.version)
+                .is_some_and(|(row, version)| version <= row.version)
+        {
             plan.unchanged_agents += 1;
             continue;
         }
@@ -262,11 +292,9 @@ pub(crate) fn derive(
             } else if resources[repo].len() != 1 {
                 conflict("duplicate_policy_repository", Some(repo.clone()), None);
             }
-            if let Some(other) = store
-                .bindings
-                .get(repo)
-                .filter(|id| Some(*id) != row.handle.as_ref())
-            {
+            if let Some(other) = store.bindings.get(repo).filter(|id| {
+                Some(*id) != row.handle.as_ref() && !matches!(source, Source::Rollback(_))
+            }) {
                 conflict(
                     "repository_bound_to_another_handle",
                     Some(repo.clone()),
@@ -283,18 +311,12 @@ pub(crate) fn derive(
             });
         }
         if let Some(handle) = enabled.filter(|_| row.conflicts.is_empty()) {
-            plan_agent(
-                &mut row,
-                store,
-                handle,
-                desired,
-                &Wanted {
-                    selectors: &selectors,
-                    writes: &writes,
-                    version,
-                    now,
-                },
-            );
+            plan_bindings(&mut row, store, handle, &desired);
+            if let Some(wanted) = &wanted {
+                plan_agent(&mut row, store, handle, wanted);
+            } else if matches!(source, Source::Rollback(_)) && !store.enabled {
+                row.add_repos.clear();
+            }
         }
         if !row.changed() {
             plan.unchanged_agents += 1;
@@ -311,12 +333,11 @@ struct Wanted<'a> {
     now: i64,
 }
 
-fn plan_agent(
+fn plan_bindings(
     row: &mut AgentChange,
     store: &StoreView,
     handle: &GithubHandle,
-    desired: BTreeSet<String>,
-    wanted: &Wanted<'_>,
+    desired: &BTreeSet<String>,
 ) {
     let current: BTreeSet<_> = store
         .bindings
@@ -325,7 +346,15 @@ fn plan_agent(
         .map(|(repo, _)| repo.clone())
         .collect();
     row.add_repos = desired.difference(&current).cloned().collect();
-    row.remove_repos = current.difference(&desired).cloned().collect();
+    row.remove_repos = current.difference(desired).cloned().collect();
+}
+
+fn plan_agent(
+    row: &mut AgentChange,
+    store: &StoreView,
+    handle: &GithubHandle,
+    wanted: &Wanted<'_>,
+) {
     let applies_here = |grant: &StoredGrant| {
         grant.principal == handle.connection_principal && grant.connection == handle.connection_id
     };

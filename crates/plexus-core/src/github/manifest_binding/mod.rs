@@ -8,13 +8,13 @@ use crate::{
     credentials::{CkcredRoutePeer, InstallationRepositoriesFailure},
     github::control::InstallationReader,
     storage::{
-        github_bot_reads_store::BotReadAdmission, github_manifest_binding::BindingRecord,
-        github_store::GithubHandle, PlexusStore,
+        github_bot_grants::RoutingMode, github_bot_reads_store::BotReadAdmission,
+        github_manifest_binding::BindingRecord, github_store::GithubHandle, PlexusStore,
     },
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use wire::{ActiveStatus, Failure, Notice, Proposal, Remedy};
+use wire::{ActiveStatus, Failure, GrantsProposal, Notice, Proposal, Remedy};
 
 pub const DISCOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
@@ -148,7 +148,12 @@ impl From<&str> for InstallationFailure {
 
 impl ApprovalPass<'_> {
     fn admitted(&self) -> bool {
-        !self.progress.stopped && (self.held)()
+        (self.held)()
+            && match self.store.github_bot_routing_mode() {
+                RoutingMode::Policy => !self.progress.stopped,
+                RoutingMode::Fenced => false,
+                RoutingMode::Grants => true,
+            }
     }
 
     fn log_once(&mut self, key: String, message: &str) {
@@ -409,6 +414,11 @@ impl ApprovalPass<'_> {
     }
 
     pub fn discover(&mut self, now: i64) -> Result<(), String> {
+        match self.store.github_bot_routing_mode() {
+            RoutingMode::Grants => return self.discover_grants(now),
+            RoutingMode::Fenced => return Ok(()),
+            RoutingMode::Policy => {}
+        }
         if !self.admitted() {
             return Ok(());
         }
@@ -584,6 +594,7 @@ impl ApprovalPass<'_> {
                         if record.card_id.is_none()
                             && record.state != "card_conflict"
                             && self.admitted()
+                            && self.store.github_bot_routing_mode() == RoutingMode::Policy
                         {
                             let filed = self.cards.manifest_binding_card(CardRequest::File {
                                 handle: &handle,
@@ -656,6 +667,122 @@ impl ApprovalPass<'_> {
             }
         }
         self.follow_ready(now)
+    }
+
+    fn discover_grants(&mut self, now: i64) -> Result<(), String> {
+        let home = self.held;
+        let store = self.store;
+        let held = || home() && store.github_bot_routing_mode() == RoutingMode::Grants;
+        if !held() {
+            return Ok(());
+        }
+        for handle in self
+            .store
+            .github_manifest_handles()
+            .map_err(|_| "store_error")?
+        {
+            let installation = match self.installation(&handle, now) {
+                Ok(Some(repositories)) => repositories,
+                Ok(None) => continue,
+                Err(error) => {
+                    crate::diag!(warn governance: "manifest binding: {}", error.code());
+                    continue;
+                }
+            };
+            if !held() {
+                break;
+            }
+            self.store
+                .observe_github_manifest_installation(&handle, &installation)
+                .map_err(|_| "store_error")?;
+            let records = self
+                .store
+                .github_manifest_bindings()
+                .map_err(|_| "store_error")?;
+            let slug = handle
+                .credential_reference
+                .strip_prefix("github_app:")
+                .filter(|s| !s.is_empty())
+                .ok_or("app_slug_missing")?;
+            for repository in installation {
+                if !held() {
+                    return Ok(());
+                }
+                if self
+                    .store
+                    .github_manifest_repository_handle(&repository)
+                    .map_err(|_| "store_error")?
+                    .as_deref()
+                    == Some(&handle.app_handle_id)
+                {
+                    continue;
+                }
+                let mut record = records
+                    .iter()
+                    .find(|r| r.app_handle_id == handle.app_handle_id && r.repository == repository)
+                    .cloned()
+                    .unwrap_or_else(|| BindingRecord::observed(&handle, &repository));
+                let reply = self
+                    .vault
+                    .manifest_call(
+                        "manifest.propose_binding",
+                        json!({
+                            "agent_id": handle.agent_id,
+                            "app_id": handle.app_id,
+                            "app_slug": slug,
+                            "repo": repository,
+                        }),
+                    )
+                    .map_err(|_| Failure::Transport("vault_unavailable".into()))
+                    .and_then(GrantsProposal::decode);
+                if !held() {
+                    return Ok(());
+                }
+                let previous = record.clone();
+                record.proposal_id = None;
+                record.card_id = None;
+                record.manifest_version = None;
+                record.manifest_sha256 = None;
+                record.statement_b64url = None;
+                record.expires_at_ms = None;
+                record.card_approved = false;
+                let event = match reply {
+                    Ok(GrantsProposal::Pending {
+                        proposal_id,
+                        card_id,
+                        ..
+                    }) => {
+                        record.proposal_id = Some(proposal_id);
+                        record.card_id = card_id;
+                        record.state = "pending".into();
+                        Some("github_manifest_proposed".to_owned())
+                    }
+                    Ok(GrantsProposal::AlreadyBound) => {
+                        record.state = "awaiting_active".into();
+                        None
+                    }
+                    Err(Failure::Domain(refusal)) => {
+                        record.state = "observed".into();
+                        Some(match refusal.code.as_str() {
+                            "holder_not_bound" => "github_manifest_proposal_refused:holder_not_bound",
+                            "bound_to_other_agent" => "github_manifest_proposal_refused:bound_to_other_agent",
+                            "repository_pending_other_agent" => "github_manifest_proposal_refused:repository_pending_other_agent",
+                            _ => "github_manifest_proposal_refused",
+                        }.to_owned())
+                    }
+                    Err(error) => {
+                        crate::diag!(warn governance: "manifest binding: {}", error.code());
+                        continue;
+                    }
+                };
+                if record != previous || record.revision == -1 || record.state == "observed" {
+                    self.store
+                        .save_github_grants_proposal(&record, event.as_deref())
+                        .map_err(|_| "store_error")?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn reset_withdrawn_card(&mut self, record: &mut BindingRecord) -> Result<(), String> {
@@ -762,7 +889,7 @@ impl ApprovalPass<'_> {
     }
 
     pub fn notice(&mut self, value: Value, now: i64) -> Result<(), String> {
-        if !self.admitted() {
+        if !self.admitted() || self.store.github_bot_routing_mode() != RoutingMode::Policy {
             return Ok(());
         }
         let notice = match Notice::decode(value.clone()) {
@@ -812,7 +939,7 @@ impl ApprovalPass<'_> {
     }
 
     pub fn follow_ready(&mut self, now: i64) -> Result<(), String> {
-        if !self.admitted() {
+        if !self.admitted() || self.store.github_bot_routing_mode() != RoutingMode::Policy {
             return Ok(());
         }
         let policy_binds = self

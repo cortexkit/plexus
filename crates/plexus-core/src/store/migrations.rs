@@ -1571,6 +1571,17 @@ CREATE INDEX web_search_card_wait_state ON web_search_card_wait(state, next_chec
         version: 81,
         statements: "ALTER TABLE catalog_plugin_installs ADD COLUMN capability_summary TEXT;",
     },
+    Migration {
+        version: 82,
+        statements: r#"
+CREATE TABLE github_bot_grants_observation (
+    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+    mode TEXT NOT NULL CHECK(mode IN ('policy', 'grants')),
+    generation INTEGER,
+    CHECK((mode = 'policy') = (generation IS NULL))
+);
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

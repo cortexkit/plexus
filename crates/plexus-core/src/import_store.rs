@@ -64,6 +64,9 @@ const TABLES: &[&str] = &[
     // Keep the switch and each agent's recorded policy version across cutover.
     "policy_apply_switch",
     "policy_applied",
+    // Imported bot bindings must wait for a successful bot_grants.active read,
+    // just like bindings restored from a database backup.
+    "github_bot_grants_observation",
     // One-tap repository proposals and cards for the approving device (phone or
     // desktop). Without them the new store would propose again and file a second
     // card from a session that cannot claim the first, so the owner's answer would
@@ -572,6 +575,7 @@ fn identity(table: &str, row: &Record) -> String {
         "github_app_handle" | "github_attested_probe" => vec!["app_handle_id"],
         "github_repo_binding" => vec!["repository"],
         "github_bot_package_decision" => vec!["agent_id"],
+        "github_bot_grants_observation" => vec![],
         "github_manifest_binding" => vec!["app_handle_id", "repository"],
         "github_bot_receipt" => vec!["agent_id", "request_nonce"],
         "pending_write_reconciliations" | "write_reconciliation_results" => {

@@ -148,7 +148,27 @@ impl PlexusStore {
         record: &BindingRecord,
         event: Option<&str>,
     ) -> Result<bool, StoreError> {
+        self.save_github_binding_proposal(record, event, false)
+    }
+
+    pub(crate) fn save_github_grants_proposal(
+        &self,
+        record: &BindingRecord,
+        event: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        self.save_github_binding_proposal(record, event, true)
+    }
+
+    fn save_github_binding_proposal(
+        &self,
+        record: &BindingRecord,
+        event: Option<&str>,
+        grants: bool,
+    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            if super::github_bot_grants::last_seen_grants(conn)? != grants {
+                return Ok(false);
+            }
             let changed = if record.revision == -1 {
                 conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved)
                     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,0,?11
@@ -160,6 +180,7 @@ impl PlexusStore {
                 params![record.app_handle_id,record.repository,record.revision,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.agent_id,record.card_approved])? == 1 };
             if changed {
                 if let Some(event) = event { audit(conn, record, event)?; }
+                if grants { close_grants_bound(conn)?; }
             }
             Ok(changed)
         })
@@ -196,6 +217,35 @@ pub(super) fn finish_bind(conn: &Connection, record: &BindingRecord) -> rusqlite
         return Err(rusqlite::Error::QueryReturnedNoRows);
     }
     audit(conn, record, "github_manifest_bound")
+}
+
+pub(super) fn close_grants_bound(conn: &Connection) -> rusqlite::Result<()> {
+    let mut query = conn.prepare(
+        "SELECT m.app_handle_id,m.repository,m.agent_id,m.proposal_id,m.manifest_version,
+                m.manifest_sha256,m.statement_b64url,m.expires_at_ms,m.state,m.card_id,
+                m.present,m.revision,m.card_approved
+         FROM github_manifest_binding m JOIN github_repo_binding b USING (app_handle_id,repository)
+         WHERE m.present=1 AND m.state IN ('pending','awaiting_active') AND m.manifest_version IS NULL",
+    )?;
+    let records = query
+        .query_map([], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for record in records {
+        conn.execute(
+            "UPDATE github_manifest_binding SET state='bound',revision=revision+1
+                      WHERE app_handle_id=?1 AND repository=?2",
+            params![record.app_handle_id, record.repository],
+        )?;
+        audit(conn, &record, "github_manifest_bound")?;
+    }
+    Ok(())
+}
+
+pub(super) fn reset_grants_proposals(conn: &Connection) -> rusqlite::Result<()> {
+    // Vault card IDs must never be treated as our own card IDs after rollback.
+    conn.execute("UPDATE github_manifest_binding SET state='observed',proposal_id=NULL,card_id=NULL,revision=revision+1
+                  WHERE manifest_version IS NULL AND state IN ('pending','awaiting_active','bound')", [])?;
+    Ok(())
 }
 
 #[cfg(test)]

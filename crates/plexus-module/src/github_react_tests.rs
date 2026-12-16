@@ -170,6 +170,23 @@ fn runtime_with_carrier(
             .unwrap();
     }
     let transport = Arc::new(MockTransport::default());
+    let runtime = bot_runtime(store, transport.clone(), provider, carrier);
+    (
+        Arc::new(ModuleState {
+            health: Arc::new(health::HealthState::new()),
+            runtime,
+        }),
+        transport,
+        path,
+    )
+}
+
+pub(super) fn bot_runtime(
+    store: Arc<PlexusStore>,
+    transport: Arc<MockTransport>,
+    provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
+    carrier: &str,
+) -> ModuleRuntime {
     let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
         store.clone(),
         Arc::new(StubCredentialSource::default()),
@@ -191,14 +208,7 @@ fn runtime_with_carrier(
     .with_scope_reader(crate::consent_test_support::live_reader(
         CallScope::from_stamp(&stamp(true, carrier == "basal")),
     ));
-    (
-        Arc::new(ModuleState {
-            health: Arc::new(health::HealthState::new()),
-            runtime,
-        }),
-        transport,
-        path,
-    )
+    runtime
 }
 
 /// Send one tool call on a route bound with `carrier` and `scope`, and return

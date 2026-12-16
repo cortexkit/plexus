@@ -105,6 +105,14 @@ impl CkcredRoutePeer for TokenVault {
     fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {
         self.active.watch_policy()
     }
+
+    fn bot_grants_active(&self) -> Result<Value, CkcredRouteError> {
+        self.active.bot_grants_active()
+    }
+
+    fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
+        self.active.watch_bot_grants()
+    }
 }
 
 struct Fixture {
@@ -237,6 +245,160 @@ impl Fixture {
         .await
         .expect("credential refusal should wake the policy reader");
     }
+}
+
+fn grants_view(generation: u64, repositories: &[&str]) -> Value {
+    let bindings = if repositories.is_empty() {
+        json!([])
+    } else {
+        json!([{"service":"github","agent":AGENT,"identity":IDENTITY,"resources":repositories}])
+    };
+    json!({"result":{"mode":"grants","generation":generation,"bindings":bindings}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation() {
+    let f = Fixture::new(false);
+    let v = &f.vault.active;
+    *v.grants_view.lock().unwrap() =
+        Some(json!({"result":{"mode":"policy","generation":null,"bindings":null}}));
+    let (stop, rx) = mpsc::channel(1);
+    let worker = spawn(
+        f.state.clone(),
+        rx,
+        f.state.health.agent_policy_wakes.clone(),
+    );
+    until(|| !v.grants_watches.lock().unwrap().is_empty()).await;
+    let watch = v.grants_watches.lock().unwrap()[0].clone();
+    let store = f.state.store();
+    let start = store.github_repo_binding_generation().unwrap();
+    assert!(store.github_handle_for_repo(REPO).unwrap().is_some());
+    let reads = v.grants_reads.load(Ordering::SeqCst);
+    *v.grants_view.lock().unwrap() = Some(grants_view(7, &[SECOND_REPO]));
+    watch.send(json!({"mode":"grants","generation":1,"kind":"changed","epoch":"00000000000000000000000000000000","seq":2})).await.unwrap();
+    until(|| store.github_handle_for_repo(SECOND_REPO).unwrap().is_some()).await;
+    assert_eq!(v.grants_reads.load(Ordering::SeqCst), reads + 1);
+    assert!(store.github_handle_for_repo(REPO).unwrap().is_none());
+    assert_eq!(store.github_repo_binding_generation().unwrap(), start + 2);
+    assert_eq!(store.github_policy_applied_version(AGENT).unwrap(), None);
+
+    *v.grants_view.lock().unwrap() = Some(grants_view(8, &[]));
+    watch.send(json!({"mode":"grants","generation":8,"kind":"changed","epoch":"00000000000000000000000000000000","seq":3})).await.unwrap();
+    until(|| store.github_handle_for_repo(SECOND_REPO).unwrap().is_none()).await;
+    assert_eq!(store.github_repo_binding_generation().unwrap(), start + 3);
+    assert_eq!(v.grants_reads.load(Ordering::SeqCst), reads + 2);
+    stop.send(()).await.unwrap();
+    worker.await.unwrap();
+}
+
+async fn grants_comment(f: &Fixture, nonce: &str) -> Value {
+    f.send(
+        "github",
+        write_arguments(nonce, comment(), Some(&json!(COMMENT_DIGEST))),
+    )
+    .await
+}
+
+fn grants_token(f: &Fixture) {
+    f.vault.action_capability.store(true, Ordering::SeqCst);
+    let mut reply = vector("issue_none_kind");
+    reply["result"]["mode"] = json!("grants");
+    f.vault.set_token_reply(reply);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_absent_from_frozen_policy_mints_grants_tokens_for_covered_legs() {
+    let f = Fixture::with_policy(false, ready(1));
+    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
+    assert!(refresh(&f.state, f.vault.as_ref()));
+    assert_eq!(
+        f.state
+            .store()
+            .github_policy_applied_version(AGENT)
+            .unwrap(),
+        None
+    );
+    grants_token(&f);
+    // A null policy reply does not replace the frozen rule sets with an empty set.
+    f.vault.active.reply(no_policy());
+    assert!(refresh(&f.state, f.vault.as_ref()));
+    let reply = grants_comment(&f, "grants-only-agent").await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let calls = f.vault.calls();
+    assert_eq!(
+        calls,
+        [(
+            "credential.policy_token".into(),
+            json!({
+                "identity": IDENTITY, "service": "github", "kind": "add_issue_comment", "resource": REPO,
+                "policy_version": 1, "action": "comment", "action_digest": COMMENT_DIGEST,
+            })
+        )]
+    );
+    assert_eq!(f.transport.requests().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_grants_startup_fence_refuses_read_and_write_until_a_successful_read() {
+    let f = Fixture::with_policy(false, draft_policy());
+    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
+    assert!(refresh(&f.state, f.vault.as_ref()));
+
+    let Fixture {
+        state,
+        transport,
+        vault,
+        scratch,
+    } = f;
+    drop(state);
+    let provider = Arc::new(HandleCredentialPreparer::new(
+        CkcredCredentialSource::new(vault.clone()),
+        Arc::new(plexus_core::now_ms),
+    ));
+    let mut descriptor = plexus_core::storage::plexus_store_descriptor(scratch.to_str().unwrap());
+    descriptor.storage_namespace = "github-react-policy-token".into();
+    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    assert!(
+        store.github_handle_for_repo(REPO).unwrap().is_some(),
+        "the stale binding survived restart"
+    );
+    let mut runtime =
+        crate::github_react_tests::bot_runtime(store, transport.clone(), provider, "aft");
+    runtime.vault_peer = Some(vault.clone());
+    let health = Arc::new(crate::health::HealthState::new());
+    configure_tokens(&mut runtime, &health);
+    let f = Fixture {
+        state: Arc::new(ModuleState { runtime, health }),
+        transport,
+        vault,
+        scratch,
+    };
+
+    *f.vault.active.grants_view.lock().unwrap() = None;
+    *f.vault.active.reply.lock().unwrap() = Err(CkcredRouteError::NotSent);
+    refresh(&f.state, f.vault.as_ref());
+    let reply = grants_comment(&f, "wait-for-view").await;
+    assert_eq!(
+        reply["result"]["refusal_code"], "handle_credential_unresolvable{class: transient}",
+        "{reply}"
+    );
+    assert_eq!(reply["result"]["retry_same_nonce"], true);
+    assert_transient_code_read_refusal(
+        f.send("github_read", read_arguments("", REPO_DIGEST)).await,
+        true,
+    );
+    assert!(f.vault.calls().is_empty());
+    assert!(f.transport.requests().is_empty());
+
+    grants_token(&f);
+    f.vault.active.reply(draft_policy());
+    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
+    refresh(&f.state, f.vault.as_ref());
+    let reply = grants_comment(&f, "wait-for-view").await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let reply = f.send("github_read", read_arguments("", REPO_DIGEST)).await;
+    assert_eq!(reply["result"]["status"], 200, "{reply}");
+    assert_eq!(f.transport.requests().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

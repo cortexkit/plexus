@@ -544,6 +544,17 @@ fn prepare_for_identity<'a, C: CredentialSource + ?Sized, T: Transport + ?Sized>
         .map(crate::github::canonical_repository)
         .filter(|name| resolver::split_repository(name).is_ok())
         .ok_or(BotReadError::RepositoryNotVisible)?;
+    if engine.store().github_bot_routing_mode()
+        == crate::storage::github_bot_grants::RoutingMode::Fenced
+    {
+        return Err(BotReadError::Dispatch(ReadDispatchFailure {
+            outcome: crate::governance::TransportOutcome::NotSent {
+                code: crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),
+                message: "GitHub read dispatch did not complete".into(),
+            },
+            not_sent_retryable: true,
+        }));
+    }
     let handle = visible_handle(engine.store(), &identity, &repository)?;
     Ok(BotCall {
         engine,

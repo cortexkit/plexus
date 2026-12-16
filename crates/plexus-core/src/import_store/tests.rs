@@ -5,6 +5,30 @@ const LEGACY_HASH: &str = "sha256:0c7b15c538e300d7538923c11a6c3bf905197b3d664986
 const CREDENTIAL: &[u8] = b"plexus:vault-reference:v1\0apikey:fixture";
 
 #[test]
+fn bot_grants_startup_fence_survives_store_import() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    drop(source);
+    f.mutate_source("INSERT INTO github_bot_grants_observation VALUES (1,'grants',32)");
+    let report = f.import();
+    let carried = report
+        .iter()
+        .find(|row| row.table == "github_bot_grants_observation")
+        .unwrap();
+    assert_eq!((carried.read, carried.carried, carried.scrubbed), (1, 1, 0));
+    let dest = f.destination();
+    let (mode, generation): (String, i64) = dest
+        .query_row(
+            "SELECT mode,generation FROM github_bot_grants_observation WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((mode.as_str(), generation), ("grants", 32));
+}
+
+#[test]
 fn manifest_card_approval_survives_import_and_defaults_false_on_old_stores() {
     let before_approval = MIGRATIONS.iter().position(|m| m.version == 77).unwrap();
     for approved in [false, true] {
@@ -1072,6 +1096,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "github_repo_binding"
             | "policy_apply_switch"
             | "policy_applied"
+            | "github_bot_grants_observation"
             | "github_manifest_binding"
             | "github_bot_receipt"
             | "pending_write_reconciliations"

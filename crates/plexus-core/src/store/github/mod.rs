@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 mod attested_probe;
 mod invoke_grant;
-mod policy_apply;
+pub(super) mod policy_apply;
 mod read_grant;
 pub use read_grant::GithubHandleReadGrant;
 
@@ -285,7 +285,7 @@ fn bind_repo_on_conn(
     Ok(())
 }
 
-fn rewrite_filters(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<()> {
+pub(super) fn rewrite_filters(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<()> {
     rewrite_filters_with_generation(conn, handle, true)
 }
 
@@ -1274,6 +1274,10 @@ impl PlexusStore {
 }
 
 impl crate::github::facade::gates::GateStore for PlexusStore {
+    fn bot_bindings_fenced(&self) -> bool {
+        self.github_bot_routing_mode() == super::github_bot_grants::RoutingMode::Fenced
+    }
+
     fn handle(&self, id: &str) -> Result<Option<crate::github::facade::gates::Handle>, String> {
         self.inner
             .with_read(|conn| {
@@ -2563,7 +2567,8 @@ impl PlexusStore {
             .collect();
         let result = self.inner.with_overview_write(|tx| {
             // The switch may have flipped after the watcher's installation read.
-            if manifest.is_some() && policy_apply::enabled_on_conn(tx)? {
+            if manifest.is_some() && (policy_apply::enabled_on_conn(tx)?
+                || super::github_bot_grants::last_seen_grants(tx)?) {
                 return Ok((json!({"deferred_to_policy": true}), false));
             }
             // A refusal rolls the transaction back through an error and leaves

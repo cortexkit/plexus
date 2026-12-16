@@ -652,6 +652,14 @@ pub trait CkcredRoutePeer: Send + Sync {
         self.call("policy.active", serde_json::json!({}))
     }
 
+    fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
+        Err(CkcredRouteError::Transport)
+    }
+
+    fn bot_grants_active(&self) -> Result<serde_json::Value, CkcredRouteError> {
+        Err(CkcredRouteError::Transport)
+    }
+
     fn policy_token(
         &self,
         identity: &str,
@@ -1064,6 +1072,8 @@ fn map_ckcred_error(error: &serde_json::Value) -> CredentialError {
 /// credential seam waits for tasks there without retaining credential bytes.
 pub struct SubcCkcredRoutePeer {
     consumer: std::sync::Arc<subc_client_rs::SubcConsumer>,
+    connection_file: std::path::PathBuf,
+    bot_grants_consumer: std::sync::Arc<tokio::sync::OnceCell<subc_client_rs::SubcConsumer>>,
     target: subc_protocol::RouteTarget,
     identity: subc_protocol::BindIdentity,
     unsupported_policy_token_route: Mutex<Option<subc_client_rs::RouteHandle>>,
@@ -1111,9 +1121,10 @@ impl SubcCkcredRoutePeer {
             .map(std::sync::Arc::new)
             .map_err(|_| CkcredRouteError::Transport)?;
         let connection_file = connection_file.to_path_buf();
+        let consumer_file = connection_file.clone();
         let connected = run_on(&runtime, async move {
             subc_client_rs::SubcConsumer::connect(
-                &connection_file,
+                &consumer_file,
                 subc_client_rs::ConsumerOptions::default(),
             )
             .await
@@ -1133,6 +1144,8 @@ impl SubcCkcredRoutePeer {
         Ok(Self {
             runtime: Some(runtime),
             consumer: std::sync::Arc::new(consumer),
+            connection_file,
+            bot_grants_consumer: Default::default(),
             // The vault registers ManagementSurface only: a ToolProvider target
             // is refused by the daemon at route.open (verified live: the
             // role-match check rejects before any body is sent).
@@ -1151,7 +1164,22 @@ impl SubcCkcredRoutePeer {
         let consumer = self.consumer.clone();
         let target = self.target.clone();
         let identity = self.identity.clone();
+        let bot_grants_consumer = self.bot_grants_consumer.clone();
+        let connection_file = self.connection_file.clone();
         let mut subscription = run_on(runtime, async move {
+            // The vault has one watch per route. Use a separate consumer's
+            // route so opening bot_grants.watch cannot replace policy.watch.
+            let consumer = if operation == "bot_grants.watch" {
+                bot_grants_consumer
+                    .get_or_try_init(|| async {
+                        subc_client_rs::SubcConsumer::connect(&connection_file, Default::default())
+                            .await
+                            .map_err(|_| CkcredRouteError::NotSent)
+                    })
+                    .await?
+            } else {
+                consumer.as_ref()
+            };
             consumer
                 .subscribe(
                     target,
@@ -1242,6 +1270,18 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
 
     fn policy_active(&self) -> Result<serde_json::Value, CkcredRouteError> {
         self.call_preserving_refusal("policy.active", serde_json::json!({}), Default::default())
+    }
+
+    fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
+        self.watch_operation("bot_grants.watch")
+    }
+
+    fn bot_grants_active(&self) -> Result<serde_json::Value, CkcredRouteError> {
+        self.call_preserving_refusal(
+            "bot_grants.active",
+            serde_json::json!({}),
+            Default::default(),
+        )
     }
 
     fn policy_token(

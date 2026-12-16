@@ -1,6 +1,6 @@
 use super::{rewrite_filters_with_generation, GithubHandle, PlexusStore};
 use crate::github::agent_policy::{
-    plan::{self, Applied, StoreView, StoredGrant, StoredPolicy},
+    plan::{self, Applied, Source, StoreView, StoredGrant, StoredPolicy},
     ActivePolicy, AgentChange, ApplyPlan, CheckedGitHub, PolicyConflict,
 };
 use crate::grant_journal::{self, Revocation};
@@ -17,7 +17,7 @@ impl PlexusStore {
         checked: Option<Checked<'_>>,
     ) -> Result<ApplyPlan, StoreError> {
         self.inner.with_read(|conn| {
-            let mut plan = plan::derive(checked, &read_view(conn)?, now_ms());
+            let mut plan = plan::derive(Source::Policy(checked), &read_view(conn)?, now_ms());
             self.refuse_revoked_ids(conn, &mut plan)?;
             Ok(plan)
         })
@@ -65,8 +65,12 @@ impl PlexusStore {
         let (remaining, bindings_changed) = self.inner.with_overview_write(|conn| {
             let now = now_ms();
             let before = read_view(conn)?;
-            let mut plan = plan::derive(Some(checked), &before, now);
-            if !plan.enabled || !connector_home() || !plan.has_eligible_agents() {
+            let mut plan = plan::derive(Source::Policy(Some(checked)), &before, now);
+            if !plan.enabled
+                || !connector_home()
+                || !plan.has_eligible_agents()
+                || crate::storage::github_bot_grants::last_seen_grants(conn)?
+            {
                 return Ok((plan, false));
             }
             self.refuse_revoked_ids(conn, &mut plan)?;
@@ -100,7 +104,7 @@ impl PlexusStore {
             if !connector_home() {
                 return Err(refusal("connector home lost during policy apply"));
             }
-            let mut remaining = plan::derive(Some(checked), &read_view(conn)?, now);
+            let mut remaining = plan::derive(Source::Policy(Some(checked)), &read_view(conn)?, now);
             self.refuse_revoked_ids(conn, &mut remaining)?;
             Ok((remaining, bindings_changed))
         })?;
@@ -167,7 +171,7 @@ pub(super) fn enabled_on_conn(conn: &Connection) -> rusqlite::Result<bool> {
         .unwrap_or_default())
 }
 
-fn read_view(conn: &Connection) -> rusqlite::Result<StoreView> {
+pub(in crate::storage) fn read_view(conn: &Connection) -> rusqlite::Result<StoreView> {
     let enabled = enabled_on_conn(conn)?;
     let applied = conn.prepare("SELECT agent,policy_version,policy_sha256,manifest_version,grant_ids FROM policy_applied WHERE service='github'")?
         .query_map([], |row| Ok((row.get(0)?, Applied {
@@ -277,21 +281,15 @@ fn apply_agent(
             )?;
         }
     }
-    for repo in &row.remove_repos {
-        conn.execute(
-            "DELETE FROM github_repo_binding WHERE repository=?1 AND app_handle_id=?2",
-            params![repo, handle],
-        )?;
-    }
-    for repo in &row.add_repos {
-        conn.execute(
-            "INSERT INTO github_repo_binding(repository,app_handle_id) VALUES (?1,?2)",
-            params![repo, handle],
-        )?;
-    }
     if !row.add_repos.is_empty() || !row.remove_repos.is_empty() {
         // Both changed filters and a widened ceiling invalidate old authority.
         // Doing both together is still only one new connection generation.
+        for repo in &row.remove_repos {
+            unbind_repository(conn, repo, handle)?;
+        }
+        for repo in &row.add_repos {
+            bind_repository(conn, repo, handle)?;
+        }
         rewrite_filters_with_generation(conn, handle, !ceiling_changed)?;
     }
     for action in &row.allow_policies {
@@ -328,6 +326,30 @@ fn apply_agent(
            policy_sha256=excluded.policy_sha256,manifest_version=excluded.manifest_version,
            grant_ids=excluded.grant_ids,applied_at_ms=excluded.applied_at_ms",
         params![row.agent, active.policy.version, active.policy_sha256, active.manifest_version, encode(&grant_ids)?, now],
+    )?;
+    Ok(())
+}
+
+pub(in crate::storage) fn unbind_repository(
+    conn: &Connection,
+    repo: &str,
+    handle: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM github_repo_binding WHERE repository=?1 AND app_handle_id=?2",
+        params![repo, handle],
+    )?;
+    Ok(())
+}
+
+pub(in crate::storage) fn bind_repository(
+    conn: &Connection,
+    repo: &str,
+    handle: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO github_repo_binding(repository,app_handle_id) VALUES (?1,?2)",
+        params![repo, handle],
     )?;
     Ok(())
 }

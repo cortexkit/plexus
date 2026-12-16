@@ -2500,6 +2500,21 @@ where
             self.abandon_marked_transmit(reservation);
             return outcome;
         }
+        if github_leg.is_some() && handle_authority.is_some() {
+            use crate::storage::github_bot_grants::RoutingMode;
+            let mode = self.store.github_bot_routing_mode();
+            // A legacy token can finish preparing while the vault reader
+            // switches modes. Don't send it after grants become authoritative.
+            if mode == RoutingMode::Fenced || (mode == RoutingMode::Grants && !narrowed) {
+                self.abandon_marked_transmit(reservation);
+                return self
+                    .deny_before_transmit(
+                        reservation,
+                        crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),
+                    )
+                    .with_read_retryable(true);
+            }
+        }
         // GitHub bot writes prepare their installation token after marking
         // the write receipt, without consuming an approval. If this machine
         // lost the connector-home role meanwhile, clear that mark and send

@@ -3,9 +3,20 @@
 //! and repository binds until this computer holds the role again.
 
 use crate::{blocking_section, ModuleState};
-use plexus_core::github::manifest_binding::{ApprovalPass, Progress, DISCOVERY_INTERVAL};
+use plexus_core::github::manifest_binding::{
+    ApprovalPass, BindingCards, CardReply, CardRequest, Progress, DISCOVERY_INTERVAL,
+};
+use plexus_core::storage::github_bot_grants::RoutingMode;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
+
+struct NoCards;
+
+impl BindingCards for NoCards {
+    fn manifest_binding_card(&self, _: CardRequest<'_>) -> Result<CardReply, String> {
+        Ok(CardReply::KindNotAvailable)
+    }
+}
 
 pub(crate) fn spawn(
     state: Arc<ModuleState>,
@@ -23,10 +34,9 @@ fn spawn_every(
         let Some(peer) = state.runtime.vault_peer.as_ref() else {
             return;
         };
-        let Some(cards) = state.runtime.engine.consent_card_client() else {
-            return;
-        };
+        let cards = state.runtime.engine.consent_card_client();
         let mut progress = Progress::default();
+        let mut last_mode = None;
         let mut watch: Option<plexus_core::credentials::CkcredWatch> = None;
         let mut last_discovery = None;
         let mut last_watch_attempt = None;
@@ -68,6 +78,17 @@ fn spawn_every(
                 continue;
             }
             blocking_section(|| {
+                let mode = state.store().github_bot_routing_mode();
+                if last_mode != Some(mode) {
+                    last_mode = Some(mode);
+                    progress = Progress::default();
+                    last_discovery = None;
+                    last_watch_attempt = None;
+                    watch = None;
+                }
+                if mode == RoutingMode::Fenced || (mode == RoutingMode::Policy && cards.is_none()) {
+                    return;
+                }
                 let Some(reader) = crate::github_control_reader(&state) else {
                     return;
                 };
@@ -76,12 +97,12 @@ fn spawn_every(
                 let mut pass = ApprovalPass {
                     store: state.store(),
                     vault: peer.as_ref(),
-                    cards,
+                    cards: cards.map_or(&NoCards as &dyn BindingCards, |cards| cards),
                     reader: reader.as_ref(),
                     held: &held,
                     progress: &mut progress,
                 };
-                let result = if let Some(event) = event {
+                let result = if let Some(event) = event.filter(|_| mode == RoutingMode::Policy) {
                     pass.notice(event, now)
                 } else if due(last_discovery, now, DISCOVERY_INTERVAL) {
                     last_discovery = Some(now);
@@ -95,7 +116,8 @@ fn spawn_every(
                 if progress.stopped() {
                     watch = None;
                 }
-                if !progress.stopped()
+                if mode == RoutingMode::Policy
+                    && !progress.stopped()
                     && watch.is_none()
                     && held()
                     && due(last_watch_attempt, now, Duration::from_secs(30))

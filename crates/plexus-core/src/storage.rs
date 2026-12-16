@@ -252,6 +252,9 @@ pub mod web_search_auto;
 #[path = "store/github/mod.rs"]
 pub mod github_store;
 
+#[path = "store/github_bot_grants.rs"]
+pub mod github_bot_grants;
+
 #[path = "store/github_bot_reads.rs"]
 pub mod github_bot_reads_store;
 
@@ -320,6 +323,7 @@ pub struct PlexusStore {
     outbox_ready: tokio::sync::Notify,
     pub(crate) usage_outbox: usage_outbox::Wake,
     github_bot_binding_changed: tokio::sync::Notify,
+    github_bot_routing: std::sync::RwLock<github_bot_grants::RoutingMode>,
     /// Resume removal of outbox markers whose trigger event is gone; restart on open.
     orphan_sweep_after: std::sync::Mutex<Option<String>>,
     /// Run values from recent `workflow_run` webhooks, for later job webhooks.
@@ -526,6 +530,13 @@ impl PlexusStore {
                 &invalid.join(", "),
             )));
         }
+        let github_bot_routing = store.with_read(|conn| {
+            Ok(if github_bot_grants::last_seen_grants(conn)? {
+                github_bot_grants::RoutingMode::Fenced
+            } else {
+                github_bot_grants::RoutingMode::Policy
+            })
+        })?;
         Ok(Self {
             inner: store,
             grant_journal,
@@ -533,6 +544,7 @@ impl PlexusStore {
             outbox_ready: tokio::sync::Notify::new(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
+            github_bot_routing: std::sync::RwLock::new(github_bot_routing),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),
             manifest_cache: Default::default(),

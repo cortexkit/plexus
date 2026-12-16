@@ -7,6 +7,7 @@ use std::{
     sync::{atomic::Ordering, Mutex},
 };
 
+mod bot_grants;
 mod policy_pairing;
 mod settlement;
 

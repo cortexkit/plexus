@@ -135,6 +135,50 @@ pub struct Proposal {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GrantsProposal {
+    Pending {
+        proposal_id: String,
+        grant_id: String,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        card_id: Option<String>,
+    },
+    AlreadyBound,
+}
+
+impl GrantsProposal {
+    pub fn decode(value: Value) -> Result<Self, Failure> {
+        if !value.as_object().is_some_and(|outer| outer.len() == 1)
+            || value.get("result").is_some_and(|result| {
+                !result.is_object()
+                    || (result.get("error").is_some()
+                        && result.as_object().is_some_and(|fields| fields.len() != 1))
+            })
+        {
+            return Err(Failure::InvalidReply);
+        }
+        let reply = response(value)?;
+        if let Self::Pending {
+            proposal_id,
+            grant_id,
+            card_id,
+        } = &reply
+        {
+            if proposal_id.len() != 26
+                || !proposal_id
+                    .bytes()
+                    .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
+                || !crate::github::agent_policy::valid_grant_id(grant_id)
+                || card_id.as_ref().is_some_and(String::is_empty)
+            {
+                return Err(Failure::InvalidReply);
+            }
+        }
+        Ok(reply)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Statement {
     pub v: String,

@@ -45,6 +45,9 @@ struct Vault {
     reply: Mutex<Result<Value, CkcredRouteError>>,
     calls: AtomicUsize,
     watches: Mutex<Vec<mpsc::Sender<Value>>>,
+    grants_view: Mutex<Option<Value>>,
+    grants_reads: AtomicUsize,
+    grants_watches: Mutex<Vec<mpsc::Sender<Value>>>,
 }
 
 impl Vault {
@@ -53,6 +56,9 @@ impl Vault {
             reply: Mutex::new(Ok(reply)),
             calls: AtomicUsize::new(0),
             watches: Mutex::default(),
+            grants_view: Mutex::default(),
+            grants_reads: AtomicUsize::new(0),
+            grants_watches: Mutex::default(),
         }
     }
 
@@ -76,6 +82,21 @@ impl CkcredRoutePeer for Vault {
     fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {
         let (tx, rx) = mpsc::channel(16);
         self.watches.lock().unwrap().push(tx);
+        Ok(CkcredWatch::from_events(rx))
+    }
+
+    fn bot_grants_active(&self) -> Result<Value, CkcredRouteError> {
+        self.grants_reads.fetch_add(1, Ordering::SeqCst);
+        self.grants_view
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(CkcredRouteError::NotSent)
+    }
+
+    fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
+        let (tx, rx) = mpsc::channel(16);
+        self.grants_watches.lock().unwrap().push(tx);
         Ok(CkcredWatch::from_events(rx))
     }
 }

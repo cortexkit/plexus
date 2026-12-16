@@ -29,6 +29,10 @@ pub struct Authority {
 
 /// The implementation must return store errors rather than treating them as missing grants.
 pub trait GateStore {
+    fn bot_bindings_fenced(&self) -> bool {
+        false
+    }
+
     fn grant_cause(
         &self,
         _handle: &Handle,
@@ -375,6 +379,9 @@ pub(super) fn run_scoped_mode(
             return reply.refuse("G3", "invalid_request");
         }
     };
+    if store.bot_bindings_fenced() {
+        return reply.refuse("G5", crate::github::credential::UNRESOLVABLE_TRANSIENT);
+    }
     let handle = match store.handle_for_agent(agent) {
         Ok(Some(row)) => row,
         Ok(None) => return reply.refuse_g2("agent_handle_unknown"),

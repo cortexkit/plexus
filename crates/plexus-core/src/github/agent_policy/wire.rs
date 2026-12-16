@@ -145,7 +145,7 @@ impl WatchNotice {
     }
 }
 
-fn refuse(value: &Value) -> Result<(), ReadFailure> {
+pub(super) fn refuse(value: &Value) -> Result<(), ReadFailure> {
     for path in ["/code", "/error", "/result/error"] {
         if let Some(error) = value.pointer(path) {
             let code = error.as_str().or_else(|| error["code"].as_str());

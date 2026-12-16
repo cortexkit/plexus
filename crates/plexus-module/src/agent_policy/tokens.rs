@@ -1,6 +1,6 @@
 use super::{ActivePolicy, Snapshot};
 use crate::{composition::ModuleRuntime, health::HealthState};
-use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure};
+use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure, PolicyTokenMode};
 use plexus_core::diag;
 use plexus_core::github::agent_policy::{repo_get_suffix_template, SuffixMatch};
 use plexus_core::github::credential::{
@@ -8,6 +8,7 @@ use plexus_core::github::credential::{
     RepoGetToken,
 };
 use plexus_core::github::vocabulary::{self, ActionBinding};
+use plexus_core::storage::github_bot_grants::RoutingMode;
 use plexus_core::{PlexusStore, ResolvedCredential};
 use serde::Serialize;
 use serde_json::Value;
@@ -140,19 +141,22 @@ impl Tokens {
         identity: &str,
         kind: &str,
         repository: &str,
-        active: &ActivePolicy,
+        selected: (RoutingMode, &ActivePolicy),
         binding: Option<&ActionBinding>,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
+        let (mode, active) = selected;
         let version = active.policy.version;
         let matches_active = |(applied_version, sha256): (i64, String)| {
             applied_version == version && sha256 == active.policy_sha256
         };
-        let Some(applied) = self.applied_version(agent)? else {
-            return Ok(None);
-        };
-        if !matches_active(applied) {
-            self.refuse_policy(agent, "loaded agent policy does not match applied policy");
-            return Err(BotCredentialDenial::Transient.into());
+        if mode == RoutingMode::Policy {
+            let Some(applied) = self.applied_version(agent)? else {
+                return Ok(None);
+            };
+            if !matches_active(applied) {
+                self.refuse_policy(agent, "loaded agent policy does not match applied policy");
+                return Err(BotCredentialDenial::Transient.into());
+            }
         }
         // Minting may wait on GitHub. Do not use its answer if the
         // checked policy or the applied row moved during that wait.
@@ -160,13 +164,17 @@ impl Tokens {
             let current = self.snapshot().checked.as_ref().is_some_and(|c| {
                 c.active.policy_sha256 == active.policy_sha256 && c.github.serves_kind(kind)
             });
-            if !current || !self.applied_version(agent)?.is_some_and(matches_active) {
+            if !current
+                || self.store.github_bot_routing_mode() != mode
+                || (mode == RoutingMode::Policy
+                    && !self.applied_version(agent)?.is_some_and(matches_active))
+            {
                 self.refuse_policy(agent, "agent policy changed during credential preparation");
                 return Err(BotCredentialDenial::Transient.into());
             }
             Ok(())
         };
-        let resource = if kind == "node_repository" {
+        let resource = if kind == "node_repository" && mode == RoutingMode::Policy {
             "binding"
         } else {
             repository
@@ -179,6 +187,13 @@ impl Tokens {
         match peer.policy_token(identity, kind, resource, version, binding) {
             Ok(token) => {
                 require_current()?;
+                if mode == RoutingMode::Grants && token.mode != PolicyTokenMode::Grants {
+                    self.refuse_policy(
+                        agent,
+                        "vault token mode changed during credential preparation",
+                    );
+                    return Err(BotCredentialDenial::Transient.into());
+                }
                 let credential = token.credential;
                 if credential
                     .expires_at_ms
@@ -197,6 +212,10 @@ impl Tokens {
                 let denial = match failure.error.failure {
                     Unsupported => {
                         require_current()?;
+                        if mode == RoutingMode::Grants {
+                            self.refuse_policy(agent, "vault did not serve a grants-mode token");
+                            return Err(failure.map_error(|_| BotCredentialDenial::Transient));
+                        }
                         return Ok(None);
                     }
                     VersionNotActive => {
@@ -231,6 +250,11 @@ impl GithubPolicyTokens for Tokens {
         repository: &str,
         binding: Option<&ActionBinding>,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
+        let mode = self.store.github_bot_routing_mode();
+        if mode == RoutingMode::Fenced {
+            self.refuse_policy(agent, "waiting for the vault bot grants view");
+            return Err(BotCredentialDenial::Transient.into());
+        }
         let checked = self.snapshot().checked.as_ref().map(|checked| {
             (
                 Arc::clone(&checked.active),
@@ -239,8 +263,12 @@ impl GithubPolicyTokens for Tokens {
         });
         match checked {
             Some((active, true)) => {
-                self.prepare_selected(agent, identity, kind, repository, &active, binding)
+                self.prepare_selected(agent, identity, kind, repository, (mode, &active), binding)
             }
+            Some((_, false)) if mode == RoutingMode::Grants => {
+                Err(BotCredentialDenial::KindNotServed.into())
+            }
+            None if mode == RoutingMode::Grants => Err(BotCredentialDenial::Transient.into()),
             other => {
                 self.allow_broad_without_policy(
                     agent,
@@ -280,11 +308,20 @@ impl GithubPolicyTokens for Tokens {
         args: &Value,
         binding: Option<&ActionBinding>,
     ) -> Result<RepoGetToken, RepoGetFailure> {
+        let mode = self.store.github_bot_routing_mode();
+        let transient = || RepoGetFailure::new(BotCredentialDenial::Transient.into(), None);
+        if mode == RoutingMode::Fenced {
+            self.refuse_policy(agent, "waiting for the vault bot grants view");
+            return Err(transient());
+        }
         let unsupported =
             || RepoGetFailure::new(BotCredentialDenial::ActionDigestUnsupported.into(), None);
         let (active, catalog, kind, unmatched) = {
             let snapshot = self.snapshot();
             let Some(checked) = &snapshot.checked else {
+                if mode == RoutingMode::Grants {
+                    return Err(transient());
+                }
                 if binding.is_some() {
                     return Err(unsupported());
                 }
@@ -332,14 +369,21 @@ impl GithubPolicyTokens for Tokens {
         // report it with a vault refusal and never log path segments.
         if let Some((kind, served)) = kind {
             if served {
-                match self.prepare_selected(agent, identity, &kind, repository, &active, binding) {
+                match self.prepare_selected(
+                    agent,
+                    identity,
+                    &kind,
+                    repository,
+                    (mode, &active),
+                    binding,
+                ) {
                     Ok(Some(token)) => return Ok(RepoGetToken::Narrowed(token)),
                     Ok(None) => {}
                     Err(failure) => {
                         return Err(RepoGetFailure::new(failure, Some(kind)));
                     }
                 }
-            } else {
+            } else if mode == RoutingMode::Policy {
                 self.allow_broad_without_policy(
                     agent,
                     "loaded agent policy does not serve this suffix kind",
@@ -349,6 +393,12 @@ impl GithubPolicyTokens for Tokens {
         }
         if binding.is_some() {
             return Err(unsupported());
+        }
+        if mode == RoutingMode::Grants {
+            return Err(RepoGetFailure::new(
+                BotCredentialDenial::KindNotServed.into(),
+                None,
+            ));
         }
         Ok(RepoGetToken::Broad(BroadSuffix {
             template: repo_get_suffix_template(
