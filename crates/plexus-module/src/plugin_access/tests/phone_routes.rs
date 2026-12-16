@@ -18,7 +18,7 @@ async fn bind_sample(state: &Arc<ModuleState>, mut bind: Value) -> (Arc<RouteBin
 }
 
 #[tokio::test]
-async fn sampled_phone_routes_expose_only_the_plugin_switch() {
+async fn sampled_phone_routes_keep_the_plugin_switch_limits() {
     let store = Arc::new(test_support::open_memory_store("phone-plugin-switch"));
     install(&store, "v1", true);
     let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
@@ -28,6 +28,9 @@ async fn sampled_phone_routes_expose_only_the_plugin_switch() {
 
     for sample in samples() {
         let name = sample["case"].as_str().unwrap();
+        if name == "app" {
+            continue;
+        }
         let (routes, reply) = bind_sample(&state, sample["binds"][0].clone()).await;
         assert_eq!(
             reply.header.ty,
@@ -53,11 +56,17 @@ async fn sampled_phone_routes_expose_only_the_plugin_switch() {
             assert_ne!(discovery, refused);
             assert!(discovery.get("result").is_some(), "{discovery}");
             assert_eq!(listed, refused);
-        } else if name == "app" {
-            // A paired app cannot reach the phone's plugin switch: the app
-            // route serves only the connections app surface.
-            assert_eq!(discovery, refused);
-            assert_eq!(listed, refused);
+            let mut agent_bind = sample["binds"][0].clone();
+            agent_bind["scope"]["attributes"]["federated"]["remote_claim"] =
+                json!(subc_protocol::scope::RemoteClaim::agent(A));
+            let (agent_routes, reply) = bind_sample(&state, agent_bind).await;
+            assert_eq!(reply.header.ty, FrameType::Response);
+            for request in [list_request.clone(), request(GRANT, A), request(REVOKE, A)] {
+                assert_eq!(
+                    Call::on_wire(&state, &agent_routes, request).reply().await,
+                    refused
+                );
+            }
         } else {
             assert_eq!(discovery, refused);
             assert_eq!(
@@ -128,6 +137,75 @@ async fn sampled_phone_routes_expose_only_the_plugin_switch() {
 }
 
 #[tokio::test]
+async fn paired_app_can_list_grant_and_revoke() {
+    let store = Arc::new(test_support::open_memory_store("paired-app-plugin-switch"));
+    install(&store, "v1", true);
+    let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+    let app = samples()
+        .into_iter()
+        .find(|sample| sample["case"] == "app")
+        .unwrap();
+    let (routes, reply) = bind_sample(&state, app["binds"][0].clone()).await;
+    assert_eq!(reply.header.ty, FrameType::Response);
+    assert!(routes.binding(17, 3).unwrap().unwrap().peer_build.is_none());
+
+    let call = |body| Call::on_wire(&state, &routes, body);
+    let list_request = json!({"method":LIST,"params":{"agent_id":A}});
+    let listed = call(list_request.clone()).reply().await;
+    assert_eq!(
+        listed,
+        json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
+    );
+    for request in [app["call"].clone(), request(GET, A)] {
+        assert_eq!(call(request).reply().await, federated::caller_not_allowed());
+    }
+
+    let grant_request = request(GRANT, A);
+    let mut grant = call(grant_request.clone());
+    let prompt = grant.prompt(GRANT, "Let Ada use Notion workspace").await;
+    assert_eq!(
+        store.catalog_plugin_access_state(A, PACKAGE).unwrap(),
+        PluginAccessState::None
+    );
+    grant.answer(prompt, None);
+    let granted = grant.reply().await;
+    assert_eq!(granted, json!({"result":{"state":"granted"}}));
+    assert_eq!(
+        call(list_request.clone()).reply().await["result"]["plugins"][0]["state"],
+        "granted"
+    );
+
+    let revoke_request = request(REVOKE, A);
+    let mut revoke = call(revoke_request.clone());
+    let prompt = revoke
+        .prompt(REVOKE, "Stop Ada using Notion workspace")
+        .await;
+    assert_eq!(
+        store.catalog_plugin_access_state(A, PACKAGE).unwrap(),
+        PluginAccessState::Granted
+    );
+    revoke.answer(prompt, None);
+    let revoked = revoke.reply().await;
+    assert_eq!(revoked, json!({"result":{"state":"none"}}));
+    assert_eq!(call(list_request).reply().await, listed);
+    assert_eq!(call(revoke_request.clone()).reply().await, revoked);
+    crate::test_fixtures::check_captured_samples(
+        "plugin-access-v1.4",
+        "PLEXUS_REGENERATE_PAIRED_PLUGIN_ACCESS_FIXTURES",
+        vec![
+            (
+                "paired-grant.json",
+                json!({"request":grant_request,"reply":granted}),
+            ),
+            (
+                "paired-revoke.json",
+                json!({"request":revoke_request,"reply":revoked}),
+            ),
+        ],
+    );
+}
+
+#[tokio::test]
 async fn phone_harness_and_scope_class_must_agree() {
     let store = Arc::new(test_support::open_memory_store(
         "phone-route-contradictions",
@@ -162,13 +240,11 @@ async fn phone_harness_and_scope_class_must_agree() {
 }
 
 /// The Callosum declaration names exactly what a phone route admits: the
-/// plugin list is open, while granting and the operator-app writes need the
-/// production release proof (a production peer_build); the Connections
-/// overview and the policy and audit reads are open to any phone route.
-/// Revoke stays out of both,
-/// because the phone revokes through Cingulate's permissions.revoke under
-/// the shared permission model. Watch and the tools operations stay out
-/// too: Service Connections does not admit them from a phone route.
+/// plugin list, Connections overview and policy and audit reads are open to
+/// any phone; plugin grants, operator-app writes and tool revision review
+/// require production proof. Phone revokes go through Cingulate's
+/// permissions.revoke. Only desktops can subscribe to connection overview
+/// changes or add and remove servers.
 #[tokio::test]
 async fn declared_phone_operations_equal_admitted_phone_operations() {
     let store = Arc::new(test_support::open_memory_store("phone-declared-operations"));
@@ -201,6 +277,9 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         crate::app_ops::Method::ListAudit.name(),
         crate::app_ops::Method::AddRule.name(),
         crate::app_ops::Method::SetPolicy.name(),
+        crate::app_ops::Method::ListTools.name(),
+        crate::app_ops::Method::ApproveTools.name(),
+        crate::app_ops::Method::SetTool.name(),
     ];
     approved.sort_unstable();
     assert_eq!(declared_names, approved);
@@ -222,6 +301,8 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         crate::app_ops::Method::ListTools,
         crate::app_ops::Method::ApproveTools,
         crate::app_ops::Method::SetTool,
+        crate::app_ops::Method::AddMcp,
+        crate::app_ops::Method::RemoveMcp,
     ];
     let mut admitted_by_case: Vec<(String, Vec<&str>)> = Vec::new();
     for case in ["phone_production", "phone_no_proof"] {
@@ -259,8 +340,7 @@ async fn declared_phone_operations_equal_admitted_phone_operations() {
         .iter()
         .find(|(case, _)| case == "phone_no_proof")
         .expect("proof-less phone case ran");
-    // Reads are open to any phone route; writes need the production proof.
-    // Spelled with the same constants, so a renamed operation cannot drift.
+    // The following reads are open even without production proof.
     let mut open_to_any_phone = vec![
         LIST,
         crate::connections_app::OVERVIEW,

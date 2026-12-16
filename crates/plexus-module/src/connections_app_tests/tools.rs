@@ -129,19 +129,11 @@ pub(super) async fn capture() -> Vec<(&'static str, Value)> {
 }
 
 #[tokio::test]
-async fn server_tools_require_a_live_app_and_presence_only_for_widening() {
+async fn desktop_server_tools_require_the_app_stamp_and_presence_only_for_widening() {
     let mut rig = Rig::new();
     let server = Server::new(rig.state.store());
     let params = json!({"connection_id":ID});
     rig.bind(None).await;
-    refused(&rig.call(LIST, params.clone()).await, "caller_not_allowed");
-    assert_eq!(
-        rig.bind_wire(phone_bind(Some("production")))
-            .await
-            .header
-            .ty,
-        FrameType::Response
-    );
     refused(&rig.call(LIST, params.clone()).await, "caller_not_allowed");
     assert_eq!(
         rig.bind_wire(paired_bind("fed-app", "app")).await.header.ty,
@@ -204,6 +196,135 @@ async fn server_tools_require_a_live_app_and_presence_only_for_widening() {
     assert_eq!(
         list["tools"][0]["status"], "held",
         "re-enabling cannot clear the hold"
+    );
+}
+
+#[tokio::test]
+async fn production_phone_can_review_and_change_server_tools() {
+    let mut rig = Rig::new();
+    let server = Server::new(rig.state.store());
+    let bind = phone_bind(Some("production"));
+    assert_eq!(
+        rig.bind_wire(bind.clone()).await.header.ty,
+        FrameType::Response
+    );
+    let capture = |method, params, reply: &Frame| {
+        let mut sample = sample(method, params, reply);
+        sample["bind"] = bind.clone();
+        sample
+    };
+
+    let list_params = json!({"connection_id":ID});
+    let list = rig.call(LIST, list_params.clone()).await;
+    assert_eq!(list.header.ty, FrameType::Response, "{}", body(&list));
+    let held = &body(&list)["tools"][0];
+    assert_eq!(held["name"], "remove");
+    assert_eq!(held["status"], "held");
+    let stale = json!({"connection_id":ID,"tools":[{"name":"remove","revision":held["revision"]}]});
+    let (id, check, _) = begin_check(&mut rig, APPROVE, stale.clone()).await;
+    assert_eq!(
+        answer_check(&mut rig, id, &check, None).await.header.ty,
+        FrameType::Response
+    );
+    let pinned = rig.call(LIST, list_params.clone()).await;
+    assert_eq!(pinned.header.ty, FrameType::Response);
+    assert_eq!(body(&pinned)["tools"][0]["status"], "active");
+    assert_eq!(body(&pinned)["tools"][0]["revision"], held["revision"]);
+
+    server.refresh(Some(true));
+    let seen = rig.call(LIST, list_params.clone()).await;
+    assert_eq!(seen.header.ty, FrameType::Response);
+    let changed = &body(&seen)["tools"][0];
+    assert_eq!(changed["name"], "remove");
+    assert_eq!(changed["status"], "held");
+    assert_eq!(changed["held_reason"], "tool_changed_requires_approval");
+    let revision = &changed["revision"];
+    assert_ne!(*revision, held["revision"]);
+    let stale_reply = rig.call(APPROVE, stale.clone()).await;
+    refused(&stale_reply, "tool_revision_changed");
+
+    let approve = json!({"connection_id":ID,"tools":[{"name":"remove","revision":revision}]});
+    let (id, check, _) = begin_check(&mut rig, APPROVE, approve.clone()).await;
+    let approved = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(approved.header.ty, FrameType::Response);
+    assert_eq!(
+        body(&approved),
+        json!({"outcome":"approved","tools":["remove"]})
+    );
+
+    let off = json!({"connection_id":ID,"tool":"remove","off":true});
+    assert_eq!(rig.call(SET, off).await.header.ty, FrameType::Response);
+    let set = json!({"connection_id":ID,"tool":"remove","off":false,"revision":revision});
+    let (id, check, _) = begin_check(&mut rig, SET, set.clone()).await;
+    let updated = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(updated.header.ty, FrameType::Response);
+    assert_eq!(body(&updated), json!({"outcome":"updated","tool":"remove"}));
+    for method in [crate::app_ops::ADD_MCP, crate::app_ops::REMOVE_MCP] {
+        refused(&rig.call(method, json!({})).await, "caller_not_allowed");
+    }
+
+    let mut federated_agent = paired_bind("fed-computer", "computer");
+    federated_agent["scope"]["attributes"]["federated"]["remote_claim"] =
+        json!(subc_protocol::scope::RemoteClaim::agent("remote-agent"));
+    for unadmitted in [local_bind(None), federated_agent, phone_bind(None)] {
+        assert_eq!(
+            rig.bind_wire(unadmitted).await.header.ty,
+            FrameType::Response
+        );
+        refused(
+            &rig.call(LIST, list_params.clone()).await,
+            "caller_not_allowed",
+        );
+        refused(
+            &rig.call(APPROVE, approve.clone()).await,
+            "caller_not_allowed",
+        );
+        refused(&rig.call(SET, set.clone()).await, "caller_not_allowed");
+    }
+    let development = phone_bind(Some("development"));
+    assert_eq!(
+        rig.bind_wire(development.clone()).await.header.ty,
+        FrameType::Response
+    );
+    refused(
+        &rig.call(LIST, list_params.clone()).await,
+        "caller_not_allowed",
+    );
+    let capture_refusal = |method: &str, params: Value, frame: &Frame| {
+        refused(frame, "caller_not_allowed");
+        let mut sample = sample(method, params, frame);
+        sample["bind"] = development.clone();
+        sample
+    };
+    let dev_approve = rig.call(APPROVE, approve.clone()).await;
+    let dev_set = rig.call(SET, set.clone()).await;
+    crate::test_fixtures::check_captured_samples(
+        "connections-app-v1.10",
+        "PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES",
+        vec![
+            (
+                "phone-tools-pinned.json",
+                capture(LIST, list_params.clone(), &pinned),
+            ),
+            ("phone-tools-held.json", capture(LIST, list_params, &seen)),
+            (
+                "phone-tools-stale-revision.json",
+                capture(APPROVE, stale, &stale_reply),
+            ),
+            (
+                "phone-tools-approve.json",
+                capture(APPROVE, approve.clone(), &approved),
+            ),
+            ("phone-tools-set.json", capture(SET, set.clone(), &updated)),
+            (
+                "development-phone-tools-approve.json",
+                capture_refusal(APPROVE, approve, &dev_approve),
+            ),
+            (
+                "development-phone-tools-set.json",
+                capture_refusal(SET, set, &dev_set),
+            ),
+        ],
     );
 }
 

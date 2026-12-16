@@ -850,7 +850,8 @@ async fn capture_admission() -> Value {
     assert_eq!(limit.header.ty, FrameType::Response);
     assert_eq!(body(&limit)["limit"], 5);
     let plugin_access = rig.call(crate::plugin_access::GRANT, json!({})).await;
-    assert_eq!(body(&plugin_access)["error"]["code"], "caller_not_allowed");
+    assert_eq!(body(&plugin_access)["error"]["code"], "invalid_request");
+    assert_eq!(body(&plugin_access)["error"]["field"], "agent_id");
     let mut malformed_harness = app.clone();
     malformed_harness["identity"]["harness"] = json!(format!("fed-app:{}", "A".repeat(32)));
     refused(&rig.bind_wire(malformed_harness).await, "principal_denied");

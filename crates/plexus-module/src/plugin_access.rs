@@ -34,8 +34,17 @@ pub(super) fn phone_has_production_proof(binding: &RouteBinding) -> bool {
         && binding.peer_build.as_deref() == Some(subc_protocol::BUILD_CLASS_PRODUCTION)
 }
 
+pub(super) fn paired_app_serves(binding: &RouteBinding, method: Option<&str>) -> bool {
+    // A person can approve plugin access from a paired desktop, even when
+    // the computer that hosts the plugin has no desktop app of its own.
+    binding.connections_app
+        && federated::is_callosum(Some(&binding.principal))
+        && matches!(method, Some(LIST | GRANT | REVOKE))
+}
+
 pub(super) fn admits_grant(binding: &RouteBinding) -> bool {
     phone_serves(binding, Some(GRANT))
+        || paired_app_serves(binding, Some(GRANT))
         || (matches!(binding.principal, Principal::Direct)
             && binding.mode == CallMode::Classic
             && binding.scope.is_none()
@@ -136,7 +145,9 @@ pub(super) async fn run(
         Ok(target) => target,
         Err(reply) => return Ok(reply),
     };
-    if matches!(binding.principal, Principal::Direct) && !binding.phone_route {
+    if (matches!(binding.principal, Principal::Direct) && !binding.phone_route)
+        || paired_app_serves(binding, Some(REVOKE))
+    {
         let title =
             match blocking_section(|| state.store().catalog_plugin_revoke_title(agent_id, package))
             {
@@ -164,18 +175,20 @@ fn prepare<'a>(
     let admitted = if binding.phone_route {
         phone_serves(binding, Some(method))
     } else {
-        binding.mode == CallMode::Classic
-            && binding.federated_caller.is_none()
-            && match &binding.principal {
-                Principal::Direct => {
-                    matches!(method, GET | LIST | REVOKE) && binding.scope.is_none()
-                }
-                Principal::Reserved { module_id } if module_id == "prefrontal" => !binding
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some()),
-                _ => false,
-            }
+        paired_app_serves(binding, Some(method))
+            || (binding.mode == CallMode::Classic
+                && binding.federated_caller.is_none()
+                && match &binding.principal {
+                    Principal::Direct => {
+                        matches!(method, GET | LIST | REVOKE) && binding.scope.is_none()
+                    }
+                    Principal::Reserved { module_id } if module_id == "prefrontal" => {
+                        !binding.scope.as_ref().is_some_and(|scope| {
+                            scope.flow_id.is_some() || scope.acting_agent().is_some()
+                        })
+                    }
+                    _ => false,
+                })
     };
     if !admitted {
         return Err(tool_error(

@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "result": {
+      "state": "granted"
+    }
+  },
+  "request": {
+    "method": "plugin_access.grant",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "package": "@cortexkit/plugin-notion"
+    }
+  }
+}

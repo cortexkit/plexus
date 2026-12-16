@@ -76,17 +76,17 @@ impl Method {
     }
 
     pub(super) fn admitted(self, binding: &RouteBinding) -> bool {
+        // A person can review held revisions from their phone too. Keep server
+        // management itself on desktop and require the phone's production proof.
         binding.connections_app
             || match self {
                 Self::ListPolicies | Self::ListAudit => binding.phone_route,
-                Self::AddRule | Self::SetPolicy => {
-                    plugin_access::phone_has_production_proof(binding)
-                }
-                Self::ListTools
+                Self::AddRule
+                | Self::SetPolicy
+                | Self::ListTools
                 | Self::ApproveTools
-                | Self::SetTool
-                | Self::AddMcp
-                | Self::RemoveMcp => false,
+                | Self::SetTool => plugin_access::phone_has_production_proof(binding),
+                Self::AddMcp | Self::RemoveMcp => false,
             }
     }
 }

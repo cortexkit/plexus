@@ -1,0 +1,75 @@
+{
+  "bind": {
+    "epoch": 3,
+    "identity": {
+      "harness": "fed-phone:5eb94746bbabfdb0835f9ea91fe36f6c",
+      "project_root": "/",
+      "session": "fed-peer-scripted"
+    },
+    "op": "route.bind",
+    "peer_build": "production",
+    "principal": {
+      "kind": "reserved",
+      "module_id": "callosum"
+    },
+    "route_channel": 17,
+    "scope": {
+      "attributes": {
+        "federated": {
+          "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+          "peer_class": "phone",
+          "peer_fingerprint": "5eb94746bbabfdb0835f9ea91fe36f6c",
+          "peer_name": "scripted-peer"
+        }
+      },
+      "kind": "federated",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "owner_authorized": false,
+      "ref": "fed-base:5eb94746bbabfdb0835f9ea91fe36f6c:00000000-0000-4000-8000-000000000001:0",
+      "scope_epoch": 2
+    },
+    "target": {
+      "kind": "management_surface",
+      "module_id": "plexus"
+    }
+  },
+  "reply": {
+    "body": {
+      "tools": [
+        {
+          "description": "Remove an item in the demo service",
+          "held_reason": "tool_changed_requires_approval",
+          "label": "destructive",
+          "label_source": "server",
+          "name": "remove",
+          "revision": "sha256:34834127689321590533c4a2c96e8b25c3bb95fec9edcd155c2b44c850bc60f4",
+          "status": "held",
+          "tags": [
+            "external"
+          ],
+          "title": "Remove an item"
+        },
+        {
+          "description": "Search in the demo service",
+          "label": "read",
+          "label_source": "server",
+          "name": "search",
+          "revision": "sha256:13fe1bdecf631f942820d952468984d89a59427301ba6f0519b9ab48b3482b26",
+          "status": "active",
+          "tags": [],
+          "title": "Search"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.tools",
+    "params": {
+      "connection_id": "server-demo"
+    }
+  }
+}

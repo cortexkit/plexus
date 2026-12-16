@@ -361,8 +361,9 @@ pub(super) async fn handle_control_request(
                 // Only the daemon's top-level proof counts, never identity.build_class.
                 (None, peer.and_then(|peer| peer.peer_build))
             } else if federated_app {
-                // App routes serve only the connections app surface; they never
-                // carry the computer authority used by connector consent.
+                // Paired apps act for the person, not a remote agent. They do
+                // not get the agent identity a paired computer uses to request
+                // consent for a connector action.
                 (None, None)
             } else {
                 let caller = scope

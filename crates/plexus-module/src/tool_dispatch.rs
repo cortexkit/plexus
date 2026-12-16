@@ -128,12 +128,9 @@ pub(super) async fn handle_frame(
                 let object = body.as_ref().and_then(Value::as_object);
                 if !object.is_some_and(|object| {
                     if binding.connections_app {
-                        false
+                        plugin_access::paired_app_serves(&binding, method)
                     } else if binding.phone_route {
-                        plugin_access::phone_serves(
-                            &binding,
-                            object.get("method").and_then(Value::as_str),
-                        )
+                        plugin_access::phone_serves(&binding, method)
                     } else {
                         federated::serves(object, binding.federated_caller.as_ref())
                     }

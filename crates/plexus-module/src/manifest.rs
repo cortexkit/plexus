@@ -366,9 +366,9 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: plexus_core::permissions::LIST_METHOD.to_string(), kind: ManagementOperationKind::Query, description: Some("List each agent's standing GitHub bot permissions for the operator's permissions page; reserved:cingulate and Direct only".to_string()) },
                 ManagementOperation { name: plexus_core::permissions::REVOKE_METHOD.to_string(), kind: ManagementOperationKind::Mutate, description: Some("Revoke one listed GitHub bot permission; reserved:cingulate and Direct only".to_string()) },
                 ManagementOperation { name: crate::plugin_access::GET.into(), kind: ManagementOperationKind::Query, description: Some("Read an Alfonso's access to an installed plugin; reserved:prefrontal and Direct only".into()) },
-                ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List an Alfonso's access to every installed plugin, sorted by package; reserved:prefrontal and Direct only".into()) },
-                ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let an Alfonso use an installed plugin after operator confirmation; Direct only".into()) },
-                ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke an Alfonso's access to an installed plugin; reserved:prefrontal and Direct only".into()) },
+                ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List an Alfonso's access to every installed plugin, sorted by package; available to Prefrontal, the local operator, paired desktops and phones".into()) },
+                ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let an Alfonso use an installed plugin after operator confirmation; available to the local operator, paired desktops and production phones".into()) },
+                ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke an Alfonso's access to an installed plugin; available to Prefrontal, the local operator and paired desktops".into()) },
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::WATCH.into(), kind: ManagementOperationKind::Query, description: Some("Watch for connection overview changes for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::LIMIT.into(), kind: ManagementOperationKind::Mutate, description: Some("Set or clear a search provider's monthly limit for the operator app".into()) },
@@ -568,9 +568,9 @@ pub fn build_with_launch_nonce_source(
     // Connections overview and the operator-app reads and writes the phone
     // admits. Revoke is absent on purpose: the phone revokes through
     // Cingulate's permissions.revoke, so every revoke follows the shared
-    // permission model instead of a second per-plugin path. Watch and the
-    // tools operations stay out too: Service Connections does not admit
-    // them from a phone route.
+    // permission model instead of a second per-plugin path. Production phones
+    // can review and approve held tools. Only desktops can subscribe to
+    // connection overview changes or add and remove servers.
     .provider_declarations(Some(
         subc_protocol::provider_declarations::ProviderDeclarations::from([(
             "callosum".to_owned(),
@@ -584,6 +584,9 @@ pub fn build_with_launch_nonce_source(
                     {"surface": "management", "name": crate::app_ops::Method::ListAudit.name(), "audience": ["phone"]},
                     {"surface": "management", "name": crate::app_ops::Method::AddRule.name(), "audience": ["phone"]},
                     {"surface": "management", "name": crate::app_ops::Method::SetPolicy.name(), "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::ListTools.name(), "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::ApproveTools.name(), "audience": ["phone"]},
+                    {"surface": "management", "name": crate::app_ops::Method::SetTool.name(), "audience": ["phone"]},
                 ],
             })
             .as_object()
