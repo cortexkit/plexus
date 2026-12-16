@@ -9,7 +9,7 @@ and guide bytes; no connector code is run.
 - `reviewed-zero.json`: a new reviewed plugin with explicit `reads` and
   `writes` counts, including zero writes.
 - `linear-with-picks.json`: a Linear install check with an Alfonso pick section,
-  its canonical digest, and the unchanged compact fact choices array.
+  its canonical digest, and an empty compact fact choices array.
 - `published-linear-with-picks.json`: the check for the published `plugins/linear/`
   package bytes. The install card offers two Alfonso agents to select and lists
   `https://mcp.linear.app/mcp` as the MCP sign-in resource. Linear lists its tools
@@ -45,9 +45,10 @@ create action rows.
   accepted.
 
 Every accepted compact/v2 check has one fact per requested plugin, including a
-null connector for a package that adds no service connection. A refused check
-keeps the existing refusal reply and has no `facts` member; each refusal already
-names its package.
+null connector for a package that adds no service connection. Facts always have
+an empty `choices` array; install-card picks appear only under `card_picks`.
+A refused check keeps the existing refusal reply and has no `facts` member;
+each refusal already names its package.
 
 Regenerate the replies from the repository root:
 

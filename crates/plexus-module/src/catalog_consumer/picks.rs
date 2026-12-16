@@ -6,7 +6,7 @@ use plexus_core::storage::catalog_plugins::{
     preserves_plugin_authority, Install, InstallPicks, PluginPickOffer,
 };
 use plexus_core::{now_ms, PlexusStore, SubcPrefrontalRoutePeer};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -127,7 +127,7 @@ struct FleetIdentity {
     agents: Vec<OptionLabel>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct OptionLabel {
     #[serde(rename(deserialize = "agentId"))]
     id: String,
@@ -163,7 +163,6 @@ pub(crate) async fn picked_names(
 
 pub(super) struct Offer {
     pub card_picks: Value,
-    pub choices: Value,
     pub digest: String,
 }
 
@@ -224,8 +223,6 @@ pub(super) async fn offer(
     } else {
         format!("Which Alfonsos may use {title}?")
     };
-    // Compact plugin facts have their own legacy choices layout.
-    let choices = json!([{"id":ALFONSOS,"label":label,"min":0,"options":agents}]);
     let options: Vec<_> = agents
         .iter()
         .map(|option| {
@@ -255,11 +252,7 @@ pub(super) async fn offer(
             "these Alfonso choices are already bound to another package or manifest",
         ));
     }
-    Ok(Some(Offer {
-        card_picks,
-        choices,
-        digest,
-    }))
+    Ok(Some(Offer { card_picks, digest }))
 }
 
 pub(super) async fn read_status(

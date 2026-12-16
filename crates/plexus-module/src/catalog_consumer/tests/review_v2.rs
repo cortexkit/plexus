@@ -496,7 +496,7 @@ async fn compact_linear_install_offers_alfonso_pick_sections() {
         &OneFleet,
     )
     .await;
-    let choices = json!({"sections":[{
+    let card_picks = json!({"sections":[{
         "key":"alfonsos",
         "kind":"alfonso",
         "label":"Which Alfonsos may use Linear issues?",
@@ -504,16 +504,10 @@ async fn compact_linear_install_offers_alfonso_pick_sections() {
         "max":1,
         "options":[{"id":"agent_0000000000000001","label":"Ada"}],
     }]});
-    assert_eq!(reply["result"]["card_picks"], choices);
-    assert_eq!(
-        only_fact(&reply)["choices"],
-        json!([{
-            "id":"alfonsos","label":"Which Alfonsos may use Linear issues?","min":0,
-            "options":[{"id":"agent_0000000000000001","label":"Ada"}],
-        }])
-    );
+    assert_eq!(reply["result"]["card_picks"], card_picks);
+    assert_eq!(only_fact(&reply)["choices"], json!([]));
     assert_eq!(only_fact(&reply)["warnings"], json!([]));
-    let digest = sha256_hex(&canonicalize(&choices).unwrap());
+    let digest = sha256_hex(&canonicalize(&card_picks).unwrap());
     assert_eq!(reply["result"]["picks_digest"], digest);
     assert_sample("linear-with-picks.json", &reply);
 }
@@ -565,11 +559,7 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
         json!({"sections":[{"key":"alfonsos","kind":"alfonso",
             "label":"Which Alfonsos may use Linear?","min":0,"max":2,"options":options}]})
     );
-    assert_eq!(
-        fact["choices"],
-        json!([{"id":"alfonsos","label":"Which Alfonsos may use Linear?",
-            "min":0,"options":options}])
-    );
+    assert_eq!(fact["choices"], json!([]));
     assert_eq!(fact["connector"]["tools"], "from_server");
     let needs = json!([{"provider":"mcp","resource":"https://mcp.linear.app/mcp"}]);
     assert_eq!(reply["result"]["needs"], needs);
