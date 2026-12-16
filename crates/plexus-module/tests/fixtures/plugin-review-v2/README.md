@@ -8,10 +8,10 @@ and guide bytes; no connector code is run.
 
 - `reviewed-zero.json`: a new reviewed plugin with explicit `reads` and
   `writes` counts, including zero writes.
-- `linear-with-picks.json`: a Linear install check with an Alfonso pick section,
+- `linear-with-picks.json`: a Linear install check with a Fonso pick section,
   its canonical digest, and an empty compact fact choices array.
 - `published-linear-with-picks.json`: the check for the published `plugins/linear/`
-  package bytes. The install card distinguishes two Alfonso agents named Ada by
+  package bytes. The install card distinguishes two Fonsos named Ada by
   their workspaces. The MCP sign-in resource is `https://mcp.linear.app/mcp`.
   Linear lists its tools after sign-in.
 - `api-key.json`: the `@cortexkit/plugin-api-key` Exa check: a reviewed API-key
@@ -23,7 +23,7 @@ and guide bytes; no connector code is run.
   counts are absent because the server has not been contacted.
 - `same-provider-resources.json`: two plugins on provider `mcp`, in request
   order, with distinct resources.
-- `update-keeps-access.json`: an update where existing Alfonsos keep access,
+- `update-keeps-access.json`: an update where existing Fonsos keep access,
   with a removed-action row. The test also checks an unchanged installed version and
   requires `rows: []`.
 - `update-url.json`: an update to the exact server address. It has

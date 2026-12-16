@@ -12,7 +12,7 @@ not the version-qualified transport id. The manifest declares this v2-only heade
 beside the per-event filter labels.
 
 Both versions of `github_issue_changed` and `github_pr_changed` declare the
-`agent` filter header. It names the agent whose enabled bot handle the repository
+`agent` filter header. It names the Fonso whose enabled bot handle the repository
 was bound to when Plexus first stored the event. Migration 70 adds the nullable
 binding snapshot to the outbox without backfilling existing rows. The notice omits
 the header for those rows and for events stored without an enabled binding. It is routing
@@ -113,7 +113,7 @@ and it does not change any event key.
 | `state` | string | Lowercase state |
 | `url` | string | HTML URL; derived from repo and number when absent |
 | `author` | string | Author login only |
-| `author_is_agent_bot` | boolean | Whether the item was authored by the GitHub bot of the agent named in the notice. Null when there was no enabled binding. |
+| `author_is_agent_bot` | boolean | Whether the item was authored by the GitHub bot of the Fonso named in the notice. Null when there was no enabled binding. |
 | `updated_at` | string | Source update timestamp |
 | `actor_logins` | array of strings | Actors found by existing enrichment |
 | `actor_unknown` | object | Existing structured unknown-actor reason |

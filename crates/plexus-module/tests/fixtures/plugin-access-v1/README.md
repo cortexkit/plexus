@@ -19,7 +19,7 @@ To regenerate the tool replies, run
 
 `list.json` pins the list replies: no installs, two installs with one granted,
 a Direct revoke of that grant, and the refusal for a list that names a package.
-`list-two-grants.json` pins two grants for one Alfonso and plugin collapsing to
+`list-two-grants.json` pins two grants for one Fonso and plugin collapsing to
 one `permission_id` that `permissions.revoke` uses to remove both grants. The
 plugin stays listed with `state: "none"` and no `permission_id` after the revoke.
 A list row has a `permission_id` only when there is a matching Permissions row.

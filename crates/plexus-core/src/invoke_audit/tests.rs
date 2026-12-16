@@ -80,7 +80,7 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
             &module.action_label[..],
             &module.holder_name[..]
         ),
-        ("deleted", "send", "calls made without an Alfonso")
+        ("deleted", "send", "calls made without a Fonso")
     );
     assert_eq!(
         serde_json::to_value(&module.targets).unwrap(),
@@ -138,7 +138,7 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
         },
     );
     assert_eq!(result.entries.len(), 1);
-    assert_eq!(result.entries[0].holder_name, "an Alfonso (agent-1)");
+    assert_eq!(result.entries[0].holder_name, "a Fonso (agent-1)");
     assert!(page(
         &store,
         InvokeAuditFilter {

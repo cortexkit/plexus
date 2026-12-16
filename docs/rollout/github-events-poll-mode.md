@@ -172,7 +172,7 @@ The connection is owned by principal **`direct`**. `direct` is the identity
 the daemon gives a plain operator client. `ck-plexus-admin` connects this way,
 and so does the `facade_call` example used below. A ticket belongs to the
 principal that issues it, and so does the connection made from it. So `direct`
-owns `conn-github-actions` and the poll subscriptions on it, not an agent or a
+owns `conn-github-actions` and the poll subscriptions on it, not a Fonso or a
 reserved module. The `--actions` list sets the connection's ceiling to the four
 reviewed reads. Every later grant on this connection is bounded by that
 ceiling, so no other GitHub Actions call can gain authority through it.
@@ -491,14 +491,14 @@ requires `event_name` and returns `event_not_visible` for missing **and**
 invisible keys. Older designs had a separate `event_not_found` code; the daemon
 does not return it.
 
-Visibility depends on the kind of flow. For an agent-owned flow, the daemon
-takes the owner agent's ID from the flow route. It returns the event only if
-the event's repository is bound to that agent's enabled GitHub App handle. The
-owner agent is the `agent_id` Prefrontal recorded when it installed the flow.
-Find that agent's handle in the live store with
-`SELECT app_handle_id, status FROM github_app_handle WHERE agent_id = '<owner agent id>';`.
+Visibility depends on the kind of flow. For a Fonso-owned flow, the daemon
+takes the owner Fonso's ID from the flow route. It returns the event only if
+the event's repository is bound to that Fonso's enabled GitHub App handle. The
+owner Fonso is the `agent_id` Prefrontal recorded when it installed the flow.
+Find that Fonso's handle in the live store with
+`SELECT app_handle_id, status FROM github_app_handle WHERE agent_id = '<owner Fonso id>';`.
 Before binding, make sure AFT's signed `gh` shim manifest already maps the
-scratch repo to that same agent, and that this manifest version is active. The
+scratch repo to that same Fonso, and that this manifest version is active. The
 shim compares plexus's repository bindings with its manifest on every bot
 write. If they disagree, it refuses every bot write for every repository in the
 fleet until they match, and nothing resends the refused writes. So the order is:
@@ -507,7 +507,7 @@ AFT activates it, and only then you bind. Then bind the scratch repo to the
 handle with
 `ck-plexus-admin handle-bind --subc "$SUBC" --handle <app_handle_id> --repositories "$SCRATCH_REPO" --apply`.
 The repo must share the handle's owner and be listed by the handle's
-installation. If the owner agent has no handle yet, onboard its bot with
+installation. If the owner Fonso has no handle yet, onboard its bot with
 `ck-plexus-admin onboard-github-bot --subc "$SUBC" --inventory <file>
 --repositories "$SCRATCH_REPO" --actions <writes> --carrier reserved:aft
 --effect allow --shim-manifest-maps-repo --apply` after the same manifest

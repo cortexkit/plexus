@@ -39,7 +39,7 @@ Oversized and rate-limited stubs never publish. They make existing watches for
 the repository due now; an absent repository conservatively makes the whole
 watch set due. An overflow marker reports GitHub deliveries dropped for an
 installation. These markers and installation-bound frames with null
-repositories make all repository watches due. Agent bot App installations are
+repositories make all repository watches due. Fonso bot App installations are
 not the relay App's installations, and there is no authoritative installation
 mapping in the store: a learned subset could miss repositories that never sent
 a webhook. Installation-bound repository lists instead match names
@@ -90,7 +90,7 @@ not per-watch scheduler queries.
 
 The read-only management operation is `relay.status`, invoked as
 `{"method":"relay.status","params":{}}` on an authenticated operator route
-bound as the `direct` principal, not as an agent or module. Its result is
+bound as the `direct` principal, not as a Fonso or module. Its result is
 `{"sources":[{"source":"github","state":"no_credential","last_event_at":null,"message":"Plexus has no relay credential for GitHub. Use Connect GitHub."}]}`
 on a poll-only boot. It does not read or return the credential.
 

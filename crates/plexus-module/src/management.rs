@@ -180,7 +180,7 @@ pub(super) async fn handle_management_request(
             epoch,
             correlation,
             "invalid_request",
-            "agent policy management operations take no arguments",
+            "Fonso policy management operations take no arguments",
         )
         .await;
     }
@@ -193,8 +193,8 @@ pub(super) async fn handle_management_request(
             }
         };
         operator_confirmation::should_prompt(state, true).then(|| match plan.version {
-            Some(version) => format!("enable signed GitHub agent policies, starting with version {version} and continuing with newer versions"),
-            None => "enable automatic changes from signed GitHub agent policies when available".into(),
+            Some(version) => format!("enable signed GitHub Fonso policies, starting with version {version} and continuing with newer versions"),
+            None => "enable automatic changes from signed GitHub Fonso policies when available".into(),
         })
     } else if bulk_invoke_grant {
         let mut preview = params.clone();

@@ -216,7 +216,7 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
         let (id, check, request) = begin_check(&mut rig, ADD, params.clone()).await;
         assert_eq!(
             request["summary"],
-            "Let any Alfonso send mail to bob@aab.com with Test Mail without asking"
+            "Let any Fonso send mail to bob@aab.com with Test Mail without asking"
         );
         let reply = answer_check(&mut rig, id, &check, Some(code)).await;
         if code == subc_protocol::error_codes::OPERATOR_DECLINED {
@@ -255,7 +255,7 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
     .await;
     assert_eq!(
         request["summary"],
-        "Let any Alfonso send mail to anyone at aab.com with Test Mail without asking"
+        "Let any Fonso send mail to anyone at aab.com with Test Mail without asking"
     );
     let goodbye =
         Frame::build(FrameType::Goodbye, wire::control_flags(), 17, 3, 0, vec![]).unwrap();
@@ -424,7 +424,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
     .await;
     assert_eq!(
         request["summary"],
-        "Let any Alfonso use Test Mail with aab.com and its subdomains without asking"
+        "Let any Fonso use Test Mail with aab.com and its subdomains without asking"
     );
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
@@ -440,13 +440,25 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
     attach_work_account(rig.state.store());
 
     for (action, summary) in [
-        (SEND, "Let Alfonsos send mail with Test Mail (work) without asking"),
-        ("inspect", "Let Alfonsos use Test Mail (work) for Inspect without asking"),
-        ("*", "Let Alfonsos use Test Mail (work) for actions without their own setting without asking"),
+        (
+            SEND,
+            "Let Fonsos send mail with Test Mail (work) without asking",
+        ),
+        (
+            "inspect",
+            "Let Fonsos use Test Mail (work) for Inspect without asking",
+        ),
+        (
+            "*",
+            "Let Fonsos use Test Mail (work) for actions without their own setting without asking",
+        ),
     ] {
         let (id, check, request) = begin_check(&mut rig, SET, policy(action, "allow")).await;
         assert_eq!(request["summary"], summary);
-        assert_eq!(body(&answer_check(&mut rig, id, &check, None).await)["outcome"], "set");
+        assert_eq!(
+            body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
+            "set"
+        );
     }
 
     let whole_action = json!({
@@ -454,9 +466,9 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
         "holder": {"kind": "agent", "agent_id": "agent-a"},
     });
     for (params, summary) in [
-        (whole_action, "Let the Alfonso agent-a use Test Mail (work) for Send without asking"),
+        (whole_action, "Let the Fonso agent-a use Test Mail (work) for Send without asking"),
         (add_params("navigate", "web.host", "domain", "AAB.COM", "allow"),
-         "Let any Alfonso navigate to aab.com and its subdomains with Test Mail (work) without asking"),
+         "Let any Fonso navigate to aab.com and its subdomains with Test Mail (work) without asking"),
     ] {
         let (id, check, request) = begin_check(&mut rig, ADD, params).await;
         assert_eq!(request["summary"], summary);
@@ -478,7 +490,7 @@ async fn whole_action_wildcard_rule_check_reads_all_actions() {
     let (id, check, request) = begin_check(&mut rig, ADD, params).await;
     assert_eq!(
         request["summary"],
-        "Let any Alfonso use Test Mail (work) for all actions without asking"
+        "Let any Fonso use Test Mail (work) for all actions without asking"
     );
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
@@ -678,7 +690,7 @@ async fn apps_ignore_non_operator_data_even_when_connection_ids_collide() {
         let params = json!({"connection_id":SHARED,"agent_id":"agent-a","limit":1});
         let first = body(&rig.call(AUDIT, params.clone()).await);
         assert_eq!(first["entries"][0]["targets"][0]["value"], "direct-new");
-        assert_eq!(first["entries"][0]["holder_name"], "an Alfonso (agent-a)");
+        assert_eq!(first["entries"][0]["holder_name"], "a Fonso (agent-a)");
         let mut params = params;
         params["cursor"] = first["next_cursor"].clone();
         let second = body(&rig.call(AUDIT, params).await);

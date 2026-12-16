@@ -305,7 +305,7 @@ impl InvokeAuditRows {
                         .local_label(names.agents.get(&id).map(String::as_str))
                         .expect("local holder label")
                 }
-                Holder::Module => "calls made without an Alfonso".into(),
+                Holder::Module => "calls made without a Fonso".into(),
                 Holder::Paired(key) => bounded(
                     key.as_ref()
                         .and_then(|key| names.pairings.get(key))

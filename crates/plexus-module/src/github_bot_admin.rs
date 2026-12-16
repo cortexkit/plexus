@@ -175,7 +175,7 @@ fn plan(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Result<Pla
                 return Err(refusal(
                     "github_handle_mismatch",
                     format!(
-                        "handle {} is already imported with a different agent, app, installation, credential or status; nothing was changed",
+                        "handle {} is already imported with a different Fonso, app, installation, credential or status; nothing was changed",
                         diagnostic(&id)
                     ),
                 ));
@@ -282,7 +282,7 @@ fn plan(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Result<Pla
         return Err(refusal(
             "shim_manifest_unconfirmed",
             format!(
-                "binding {} changes what AFT's gh shim checks; confirm the active shim manifest maps them to agent {} with --shim-manifest-maps-repo; nothing was changed",
+                "binding {} changes what AFT's gh shim checks; confirm the active shim manifest maps them to Fonso {} with --shim-manifest-maps-repo; nothing was changed",
                 prompt_list(&newly_bound),
                 prompt_label(&handle.agent_id)
             ),
@@ -398,7 +398,7 @@ impl Composite for Plan {
         }
         let render = |parts: &[String]| {
             format!(
-                "onboard bot {handle} for agent {agent}: {}",
+                "onboard bot {handle} for Fonso {agent}: {}",
                 parts.join("; ")
             )
         };

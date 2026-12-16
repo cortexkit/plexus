@@ -70,7 +70,7 @@ pub(crate) async fn agent_name(state: &crate::ModuleState, agent_id: &str) -> St
 pub(crate) fn plugin_revoke_summary(agent: &str, plugin: &str) -> String {
     format!(
         "Stop {} using {}",
-        label(agent, 60, "this Alfonso"),
+        label(agent, 60, "this Fonso"),
         label(plugin, 100, "this plugin")
     )
 }

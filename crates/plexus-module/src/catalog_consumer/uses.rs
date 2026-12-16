@@ -327,7 +327,7 @@ impl Reporter {
                     if active.len() == 1 {
                         return Err(error(
                             "use_sync_too_large",
-                            "one Alfonso has more than 256 plugin uses",
+                            "one Fonso has more than 256 plugin uses",
                         ));
                     }
                     Self::push_pages(&mut self.jobs, &uses);

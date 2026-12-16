@@ -11,7 +11,7 @@
               "agent_id": "agent-a",
               "kind": "agent"
             },
-            "holder_name": "an Alfonso (agent-a)",
+            "holder_name": "a Fonso (agent-a)",
             "journal_id": 6,
             "outcome": "no outcome recorded",
             "outcome_code": null,
@@ -54,7 +54,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Alfonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -83,7 +83,7 @@
     "body": {
       "code": "operator_confirmation_unavailable",
       "detail": {
-        "reason": "the confirmation summary is 313 characters; the computer accepts at most 200"
+        "reason": "the confirmation summary is 311 characters; the computer accepts at most 200"
       },
       "message": "the computer could not check this change"
     },
@@ -96,7 +96,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Alfonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -283,7 +283,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture",
-            "scope_label": "Any Alfonso may send mail to bob@aab.com",
+            "scope_label": "Any Fonso may send mail to bob@aab.com",
             "target": {
               "kind": "email",
               "scope": "exact",
@@ -303,7 +303,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_deny",
-            "scope_label": "No Alfonso may send mail to denied@aab.com",
+            "scope_label": "No Fonso may send mail to denied@aab.com",
             "target": {
               "kind": "email",
               "scope": "exact",
@@ -349,7 +349,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Alfonsos send mail with Test Mail (work) without asking"
+      "summary": "Let Fonsos send mail with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -373,7 +373,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Alfonsos send mail with Test Mail (work) without asking"
+      "summary": "Let Fonsos send mail with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -397,7 +397,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Alfonsos send mail with Test Mail (work) without asking"
+      "summary": "Let Fonsos send mail with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -453,7 +453,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Alfonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -511,7 +511,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Alfonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {

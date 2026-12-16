@@ -92,7 +92,7 @@ async fn permissions_list_rule_samples() {
     assert_eq!(
         fleet.0.load(Ordering::Relaxed),
         1,
-        "look up the same Alfonso only once"
+        "look up the same Fonso only once"
     );
     let listed = reply["result"]["grants"].as_array().unwrap();
     assert_eq!(listed.len(), rows.len());

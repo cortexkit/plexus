@@ -9,12 +9,12 @@
               "granted_at_ms": 1767484800000,
               "holder": {
                 "kind": "any",
-                "label": "any Alfonso"
+                "label": "any Fonso"
               },
               "id": "plxr_fixture_join_any_local",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "No Alfonso may send mail to join-any@aab.com",
+              "scope_label": "No Fonso may send mail to join-any@aab.com",
               "subject_label": "Test Mail (work): Send mail"
             }
           ]
@@ -39,12 +39,12 @@
               "holder": {
                 "agent_id": "agent-a",
                 "kind": "agent",
-                "label": "an Alfonso (agent-a)"
+                "label": "a Fonso (agent-a)"
               },
               "id": "plxr_fixture_join_agent",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "An Alfonso (agent-a) may not send mail to join-agent@aab.com",
+              "scope_label": "A Fonso (agent-a) may not send mail to join-agent@aab.com",
               "subject_label": "Test Mail (work): Send mail"
             },
             {
@@ -52,12 +52,12 @@
               "granted_at_ms": 1767484800000,
               "holder": {
                 "kind": "any",
-                "label": "any Alfonso"
+                "label": "any Fonso"
               },
               "id": "plxr_fixture_join_any_local",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "No Alfonso may send mail to join-any@aab.com",
+              "scope_label": "No Fonso may send mail to join-any@aab.com",
               "subject_label": "Test Mail (work): Send mail"
             }
           ]
@@ -113,7 +113,7 @@
             "action_label": "navigate",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting an Alfonso navigate to with “Test Mail”",
+            "label": "Ask first before letting a Fonso navigate to with “Test Mail”",
             "setting": null,
             "targets": [
               "web.host"
@@ -129,7 +129,7 @@
             "action_label": "send",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting an Alfonso send mail to with “Test Mail”",
+            "label": "Ask first before letting a Fonso send mail to with “Test Mail”",
             "setting": null,
             "targets": [
               "email"
@@ -150,7 +150,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_join_any_local",
-            "scope_label": "No Alfonso may send mail to join-any@aab.com",
+            "scope_label": "No Fonso may send mail to join-any@aab.com",
             "target": {
               "kind": "email",
               "scope": "exact",
@@ -192,7 +192,7 @@
             "action_label": "navigate",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting an Alfonso navigate to with “Test Mail”",
+            "label": "Ask first before letting a Fonso navigate to with “Test Mail”",
             "setting": null,
             "targets": [
               "web.host"
@@ -208,7 +208,7 @@
             "action_label": "send",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting an Alfonso send mail to with “Test Mail”",
+            "label": "Ask first before letting a Fonso send mail to with “Test Mail”",
             "setting": null,
             "targets": [
               "email"
@@ -230,7 +230,7 @@
               "kind": "agent"
             },
             "id": "plxr_fixture_join_agent",
-            "scope_label": "An Alfonso (agent-a) may not send mail to join-agent@aab.com",
+            "scope_label": "A Fonso (agent-a) may not send mail to join-agent@aab.com",
             "target": {
               "kind": "email",
               "scope": "exact",
@@ -250,7 +250,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_join_any_local",
-            "scope_label": "No Alfonso may send mail to join-any@aab.com",
+            "scope_label": "No Fonso may send mail to join-any@aab.com",
             "target": {
               "kind": "email",
               "scope": "exact",

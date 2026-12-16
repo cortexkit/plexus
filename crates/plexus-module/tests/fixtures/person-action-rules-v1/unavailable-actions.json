@@ -51,7 +51,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_unavailable_deny",
-            "scope_label": "No Alfonso may navigate to example.test",
+            "scope_label": "No Fonso may navigate to example.test",
             "target": {
               "kind": "web.host",
               "scope": "exact",
@@ -109,7 +109,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_unavailable_deny",
-            "scope_label": "No Alfonso may navigate to example.test",
+            "scope_label": "No Fonso may navigate to example.test",
             "target": {
               "kind": "web.host",
               "scope": "exact",

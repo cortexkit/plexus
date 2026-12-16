@@ -1,6 +1,6 @@
 # `plexus:github.watch/v1` wire samples
 
-`vectors.json` records tool calls and their legacy `result` or `error` replies from the Plexus flow handler with a mock GitHub transport. The carrier is `reserved:basal`, flow `flow-a`, stamped with `agent-x`; the `agent_identity_required` sample omits the agent stamp. The samples are independent examples; the expiry and event observation time are captured from the generating run, not values to reuse at deployment. `event-v2.json` is the body of a `github_issue_changed` event produced and marked published by the outside subscription. Consumers should use the same v2 event decoder as for fleet issues.
+`vectors.json` records tool calls and their legacy `result` or `error` replies from the Plexus flow handler with a mock GitHub transport. The carrier is `reserved:basal`, flow `flow-a`, stamped with `agent-x`; the `agent_identity_required` sample omits the Fonso stamp. The samples are independent examples; the expiry and event observation time are captured from the generating run, not values to reuse at deployment. `event-v2.json` is the body of a `github_issue_changed` event produced and marked published by the outside subscription. Consumers should use the same v2 event decoder as for fleet issues.
 
 `ensure` needs a future expiry in Unix milliseconds. A fleet subscription of the requested kind returns `existing` with a null expiry; an outside watch returns the stored expiry (at most 30 days out on creation). Release watches omit `number` in the request and return it as null. `end` only removes the caller's own outside watch.
 
@@ -8,7 +8,7 @@ The `item_not_found` sample injects an explicit HTTP 404. That code requires a d
 
 ## Deploy authority
 
-On the operator route, use `ck-plexus-admin grant --subc "$SUBC" --connection <connection> --grantee reserved:basal --kind poll --risk read --actions <comma-separated-selectors>` for each row below. The grants name the module, not an agent, and carry no write authority:
+On the operator route, use `ck-plexus-admin grant --subc "$SUBC" --connection <connection> --grantee reserved:basal --kind poll --risk read --actions <comma-separated-selectors>` for each row below. The grants name the module, not a Fonso, and carry no write authority:
 
 | Connection | Exact action selectors |
 | --- | --- |

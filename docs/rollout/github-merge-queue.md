@@ -21,7 +21,7 @@ queries and transport variables, are refused by name. The fixed reviewed
 GraphQL documents never send `jump`.
 
 One fixed PR read supplies the node id, author, head SHA, state and queue state.
-Only the acting agent's bound repository bot's own open PRs are eligible.
+Only the acting Fonso's bound repository bot's own open PRs are eligible.
 Ownership refusals use `pr_edit_not_own` and the same explanatory message as
 `pr edit`. Closed or merged PRs return `pull_request_not_open`; enqueue with a
 changed head returns `pull_request_head_moved` with expected and actual SHAs,
@@ -78,4 +78,4 @@ operator-only `github GraphQL permission refusal` line containing
 `X-Accepted-GitHub-Permissions`, when present, alongside the facade's existing
 GraphQL error line. HTTP 401/403 already include that header in the REST vendor
 error line. No response-header plumbing was added: logging at the transport
-boundary keeps the header out of vendor bodies, agent replies and receipts.
+boundary keeps the header out of vendor bodies, Fonso replies and receipts.

@@ -13,7 +13,7 @@ pub fn for_event(name: &str, version: u8) -> Option<Value> {
         (GITHUB_PR_REVIEW_SUBMITTED, 1) => review(false),
         (GITHUB_PR_REVIEW_COMMENT_CREATED, 1) => review(true),
         (PLUGIN_ACCESS_CHANGED, 1) => Object::default().require([
-            ("agent_id", field("string", "The Alfonso's id.")),
+            ("agent_id", field("string", "The Fonso's id.")),
             (
                 "package",
                 field("string", "The installed plugin's package name."),
@@ -181,7 +181,7 @@ fn conversation(body: Object, item: &str) -> Object {
     ])
     .allow([
         ("comment_excerpt", nullable("string", "First nonblank line of the identified comment, limited to 280 UTF-8 bytes. Always written since the 2026-11-25 change; absent on some older stored events.")),
-        ("author_is_agent_bot", nullable("boolean", "Whether the issue or pull request was authored by the GitHub bot of the agent named in the notice. Null when no enabled binding existed at insertion; absent on older stored events.")),
+        ("author_is_agent_bot", nullable("boolean", "Whether the issue or pull request was authored by the GitHub bot of the Fonso named in the notice. Null when no enabled binding existed at insertion; absent on older stored events.")),
     ])
 }
 

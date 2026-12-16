@@ -25,8 +25,8 @@
       ]
     }
   },
-  "catalog_digest": "sha256:d9982ca4a54ee8653131ca81c42a45f68fe280c61235d9fc44d561fd494ecf7c",
-  "generation": "sha256:e1569a94c0c3a40d08787078a7cfbaaa4a33a0ec5211cc7c59611dbac96cdd88",
+  "catalog_digest": "sha256:4ee39fda52fa6b44baae826348977902138f9d0e3d3ed38fee5cd8c689afa2a6",
+  "generation": "sha256:2adde7b1983c20550d13262fc2aaa13bbcb6c7ef8826b0a7c41851812d356690",
   "tools": [
     {
       "capabilities": [

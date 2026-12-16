@@ -166,7 +166,7 @@ fn paging_keeps_each_users_replacement_whole() {
     );
 }
 
-/// Entorhinal's recorded `plexus` sync for an Alfonso held on another
+/// Entorhinal's recorded `plexus` sync for a Fonso held on another
 /// computer: plexus's body must be exactly that request apart from the
 /// per-attempt `request_key` the sender adds.
 #[test]

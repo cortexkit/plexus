@@ -92,7 +92,7 @@ async fn check_paired_route(bind: Value, actor: &str) {
         .engine
         .authorize(request)
         .unwrap_or_else(|denial| {
-            panic!("a local Alfonso should pass the ask-first gate with this rule: {denial:?}")
+            panic!("a local Fonso should pass the ask-first gate with this rule: {denial:?}")
         });
     let audit = body(
         &rig.call(AUDIT, json!({"connection_id":SHARED,"agent_id":"agent-a"}))

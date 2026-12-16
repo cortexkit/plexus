@@ -623,7 +623,7 @@ async fn identical_picks_cannot_rebind_another_packages_approval() {
     let refused = check(&store, &[&other], &fleet()).await;
     assert_eq!(refused["result"]["ok"], false, "{refused}");
     assert_eq!(refused["result"]["refusals"][0]["reason"],
-        "card_picks_digest_collision: these Alfonso choices are already bound to another package or manifest");
+        "card_picks_digest_collision: these Fonso choices are already bound to another package or manifest");
 
     let status = approved(&digest, &[A]);
     let events = Events::default();

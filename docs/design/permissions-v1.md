@@ -1,4 +1,4 @@
-# permissions/v1: the operator's view of agent GitHub bot grants
+# permissions/v1: the operator's view of Fonso GitHub bot grants
 
 Cingulate serves the operator one permissions page (phone and desktop) that
 lists every standing grant across modules and can revoke any of them. Plexus
@@ -13,22 +13,22 @@ Both operations are route operations sent as `{method, params}`, like
 ## What is listed
 
 Only agent-layer grants: `grants` rows with an `agent_id`, while they are live
-(`now < expires_at`). These are the per-agent GitHub bot grants a handle import
+(`now < expires_at`). These are the per-Fonso GitHub bot grants a handle import
 or handle grant mints. Two things are not listed, by the operator's ruling
 (cingulate `docs/design.md`, item 10), because neither is a grant an operator
-gave an agent:
+gave a Fonso:
 
 - module-layer grants (`agent_id IS NULL`): the carrier ceilings held for aft,
   prefrontal-core, basal, broca and direct. A ceiling decides whether a whole
   module may act through plexus at all. A page revoke takes one tap and raises
-  no prompt, and revoking a ceiling would cut off that module for every agent
+  no prompt, and revoking a ceiling would cut off that module for every Fonso
   (for example all of aft's GitHub access, or every Basal flow), so ceilings
   belong in a settings surface with an explicit confirmation;
 - policies (`allow`, `ask_first`, `block`). A policy decides whether an action
   that a grant already allows runs, asks first or is blocked; it gives no
   authority of its own, so there is nothing for the page to revoke.
 
-An agent's grants on one bot connection fold into capability rows. The rows are
+A Fonso's grants on one bot connection fold into capability rows. The rows are
 the same for every bot and never depend on when grants were minted. Plexus's
 `scope` vocabulary includes these three GitHub bot tokens:
 
@@ -40,7 +40,7 @@ the same for every bot and never depend on when grants were minted. Plexus's
 
 Federated permissions add `read` and `write` to the vocabulary. Their
 subject is a connection in the operator's `direct` namespace, or `web_search`
-or `code_search` (both `read`). They are separate from local agent and module
+or `code_search` (both `read`). They are separate from local Fonso and module
 grants, appear only in an unfiltered list, and carry a `federated` holder with
 no local `agent_id`. A denial carries `effect: "deny"`; an allow, like every
 local row, omits `effect`. The listed `card_ref` and `granted_at_ms` are from
@@ -52,7 +52,7 @@ list naming `create_issue` beside a comment action) is in every row it touches,
 and revoking any of them removes the whole grant: a grant row cannot be split,
 and keeping it would keep authority the operator asked to end.
 
-Row fields: `id` is `plx_` plus 24 hex digits of a SHA-256 over the agent id,
+Row fields: `id` is `plx_` plus 24 hex digits of a SHA-256 over the Fonso id,
 the connection id and the scope, so a row keeps its id for as long as any of its
 grants is live. `agent_id`, `holder: {kind: "agent", agent_id}`,
 `module: "plexus"`, `subject_label`, `scope`, `scope_label` (one plain sentence,

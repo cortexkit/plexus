@@ -1019,7 +1019,7 @@ impl RuleRow {
             .unwrap_or_default();
         let sentence_holder = uppercase_first(holder);
         let subject = match (&rule.holder, rule.effect) {
-            (RuleHolder::AnyLocal, RuleEffect::Deny) => "No Alfonso may".into(),
+            (RuleHolder::AnyLocal, RuleEffect::Deny) => "No Fonso may".into(),
             (_, effect) => {
                 let name =
                     bounded_label(&sentence_holder, 48).unwrap_or_else(|| "This caller".into());

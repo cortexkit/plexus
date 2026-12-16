@@ -49,24 +49,24 @@
         "granted_at_ms": 1765324800000,
         "holder": {
           "kind": "any",
-          "label": "any Alfonso"
+          "label": "any Fonso"
         },
         "id": "plxr_fixture_deny",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Alfonso may send mail to x@y.com",
+        "scope_label": "No Fonso may send mail to x@y.com",
         "subject_label": "Test Mail (work): Send mail"
       },
       {
         "granted_at_ms": 1765324800000,
         "holder": {
           "kind": "any",
-          "label": "any Alfonso"
+          "label": "any Fonso"
         },
         "id": "plxr_fixture_any_alfonso",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Alfonso may send mail to anyone at aab.com",
+        "scope_label": "Any Fonso may send mail to anyone at aab.com",
         "subject_label": "Test Mail (work): Send mail"
       }
     ]

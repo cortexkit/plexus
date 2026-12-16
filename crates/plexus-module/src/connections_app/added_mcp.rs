@@ -97,7 +97,7 @@ fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
     let address = bounded_label(address, 72).unwrap_or_default();
     let mut summary = format!("Add the MCP server “{}” ({address})", manifest.name());
     if labels.is_empty() {
-        summary.push_str(" with no Alfonsos selected");
+        summary.push_str(" with no Fonsos selected");
     } else {
         let names = labels
             .iter()
@@ -109,7 +109,7 @@ fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
             summary.push_str(" for ");
             summary.push_str(&list);
         } else {
-            summary.push_str(&format!(" for {} Alfonsos", labels.len()));
+            summary.push_str(&format!(" for {} Fonsos", labels.len()));
         }
     }
     summary

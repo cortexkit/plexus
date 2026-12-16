@@ -41,12 +41,12 @@ impl RuleHolder {
                 .and_then(|label| bounded_label(label, 200))
                 .unwrap_or_else(|| {
                     format!(
-                        "an Alfonso ({})",
+                        "a Fonso ({})",
                         bounded_label(id, 186).unwrap_or_else(|| "unknown".into())
                     )
                 }),
-            Self::AnyLocal => "any Alfonso".into(),
-            Self::Module => "calls made without an Alfonso".into(),
+            Self::AnyLocal => "any Fonso".into(),
+            Self::Module => "calls made without a Fonso".into(),
             Self::Paired { .. } => return None,
         })
     }

@@ -615,15 +615,15 @@ pub(super) fn facade_events_set_deliver_to(
                 }
                 plexus_core::AgentLookup::Unknown => json!({"error": {
                     "code": "deliver_to_unknown_agent",
-                    "message": "deliver_to does not name a known agent",
+                    "message": "deliver_to does not name a known Fonso",
                 }}),
                 plexus_core::AgentLookup::Retired => json!({"error": {
                     "code": "deliver_to_agent_retired",
-                    "message": "deliver_to names a retired agent",
+                    "message": "deliver_to names a retired Fonso",
                 }}),
                 plexus_core::AgentLookup::Unavailable => json!({"error": {
                     "code": "agent_registry_unavailable",
-                    "message": "agent registry is unavailable; retry later",
+                    "message": "Fonso registry is unavailable; retry later",
                 }}),
             },
             None => match state.store().set_subscription_deliver_to(

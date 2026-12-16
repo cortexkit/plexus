@@ -8,12 +8,12 @@
               "granted_at_ms": 1767484800000,
               "holder": {
                 "kind": "any",
-                "label": "any Alfonso"
+                "label": "any Fonso"
               },
               "id": "plxr_fixture_wildcard",
               "module": "plexus",
               "scope": "action_rule",
-              "scope_label": "Any Alfonso may use “Test Mail” for any action",
+              "scope_label": "Any Fonso may use “Test Mail” for any action",
               "subject_label": "Test Mail (work): All actions"
             }
           ]
@@ -45,7 +45,7 @@
             "action_label": "navigate",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting an Alfonso navigate to with “Test Mail”",
+            "label": "Ask first before letting a Fonso navigate to with “Test Mail”",
             "setting": null,
             "targets": [
               "web.host"
@@ -61,7 +61,7 @@
             "action_label": "send",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting an Alfonso send mail to with “Test Mail”",
+            "label": "Ask first before letting a Fonso send mail to with “Test Mail”",
             "setting": null,
             "targets": [
               "email"
@@ -82,7 +82,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_wildcard",
-            "scope_label": "Any Alfonso may use “Test Mail” for any action",
+            "scope_label": "Any Fonso may use “Test Mail” for any action",
             "title": "All actions"
           }
         ]
@@ -103,7 +103,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Alfonso use Test Mail (work) for all actions without asking"
+      "summary": "Let any Fonso use Test Mail (work) for all actions without asking"
     },
     "reply": {
       "body": {

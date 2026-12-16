@@ -599,7 +599,7 @@ async fn compact_linear_install_offers_alfonso_pick_sections() {
     let card_picks = json!({"sections":[{
         "key":"alfonsos",
         "kind":"alfonso",
-        "label":"Which Alfonsos may use Linear issues?",
+        "label":"Which Fonsos may use Linear issues?",
         "min":0,
         "max":1,
         "options":[{"id":"agent_0000000000000001","label":"Ada"}],
@@ -659,7 +659,7 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
     assert_eq!(
         reply["result"]["card_picks"],
         json!({"sections":[{"key":"alfonsos","kind":"alfonso",
-            "label":"Which Alfonsos may use Linear?","min":0,"max":2,"options":options}]})
+            "label":"Which Fonsos may use Linear?","min":0,"max":2,"options":options}]})
     );
     assert_eq!(fact["choices"], json!([]));
     assert_eq!(fact["connector"]["tools"], "from_server");

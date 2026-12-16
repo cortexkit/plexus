@@ -93,7 +93,7 @@ state, epoch and holder name where known, and `transmission: not_sent`:
 
 | Entry point | Effects behind the gate |
 | --- | --- |
-| Scheduler pass | Polls, write reconciliation, receipt sweeps, waiting approvals, repository ownership reconciliation, retired-agent sweep, health probes, transport pool sweeps |
+| Scheduler pass | Polls, write reconciliation, receipt sweeps, waiting approvals, repository ownership reconciliation, retired Fonso sweep, health probes, transport pool sweeps |
 | `invoke.call` | Catalog freshness/discovery, authorization/reservation, vendor dispatch |
 | `github.bot_request` | Receipt reservation, ownership pre-reads, governed write legs |
 | `web_search`, `code_search` | Backend/cache/rate-limiter admission, public search |
