@@ -1,6 +1,8 @@
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::credentials::{ResolvedCredential, StubCredentialSource};
-use plexus_core::github::credential::HandleCredentialProvider;
+use plexus_core::github::credential::{
+    test_support::FixedHandleReadToken, HandleCredentialProvider,
+};
 use plexus_core::github::reads::{read, ReadError};
 use plexus_core::governance::{Denial, GovernanceEngine, ResolverDenial};
 use plexus_core::storage::github_store::{GithubGovernanceSeams, GithubHandle, GithubImportRow};
@@ -10,6 +12,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 const PRINCIPAL: &str = plexus_core::github::PREFRONTAL_PRINCIPAL;
+const NARROWED_READ: &[u8] = b"narrowed-handle-read";
 
 #[derive(Default)]
 struct Wire {
@@ -17,8 +20,17 @@ struct Wire {
     requests: Mutex<Vec<TransportRequest>>,
 }
 impl Transport for Wire {
-    fn dispatch(&self, request: TransportRequest, _: &ResolvedCredential) -> TransportResponse {
-        self.events.lock().unwrap().push("github".into());
+    fn dispatch(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+    ) -> TransportResponse {
+        let event = if credential.payload() == NARROWED_READ {
+            "github:narrowed"
+        } else {
+            "github"
+        };
+        self.events.lock().unwrap().push(event.into());
         let answer = match request.action.as_str() {
             "github.issue.get" => json!({"number":7}),
             "github.issue.search" => json!({"items":[
@@ -38,8 +50,16 @@ impl Transport for Wire {
     }
 }
 impl HandleCredentialProvider for Wire {
-    fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-        self.events.lock().unwrap().push("vault".into());
+    fn prepare(
+        &self,
+        _: &str,
+        _: i64,
+        reference: &str,
+    ) -> Result<ResolvedCredential, &'static str> {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("scoped:{reference}"));
         Ok(ResolvedCredential::anonymous())
     }
     fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
@@ -100,7 +120,7 @@ fn setup() -> (
             .unwrap();
     }
     let wire = Arc::new(Wire::default());
-    let engine = GovernanceEngine::new(
+    let mut engine = GovernanceEngine::new(
         store.clone(),
         Arc::new(StubCredentialSource::default()),
         wire.clone(),
@@ -109,11 +129,16 @@ fn setup() -> (
         store: store.clone(),
         credential_provider: Some(wire.clone()),
     }));
+    engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ResolvedCredential::new(
+        NARROWED_READ.to_vec(),
+        None,
+        1,
+    ))));
     (store, engine, wire)
 }
 
 #[test]
-fn prefrontal_reads_use_bound_handle_and_cold_scoped_credential() {
+fn prefrontal_reads_use_bound_handle_and_narrowed_token() {
     let (store, engine, wire) = setup();
     assert!(wire.events.lock().unwrap().is_empty());
     assert_eq!(
@@ -127,7 +152,7 @@ fn prefrontal_reads_use_bound_handle_and_cold_scoped_credential() {
         .unwrap()["number"],
         7
     );
-    assert_eq!(*wire.events.lock().unwrap(), ["vault", "github"]);
+    assert_eq!(*wire.events.lock().unwrap(), ["github:narrowed"]);
     let request = &wire.requests.lock().unwrap()[0];
     assert_eq!(request.connection_id, "github-handle-x");
     assert_eq!(request.args["owner"], "o");
@@ -241,6 +266,10 @@ fn comments_list_walks_all_pages() {
     )
     .unwrap();
     assert_eq!(answer.as_array().unwrap().len(), 101);
+    assert_eq!(
+        *wire.events.lock().unwrap(),
+        ["github:narrowed", "github:narrowed"]
+    );
     let requests = wire.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].args["page"], 1);

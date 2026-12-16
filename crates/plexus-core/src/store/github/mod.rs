@@ -552,17 +552,20 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
             .with_read(|conn| {
                 conn.query_row(
                 "SELECT app_handle_generation, credential_generation, status, credential_reference,
+                    app_handle_id, agent_id,
                     (SELECT generation FROM github_repo_binding_generation WHERE singleton=1)
                  FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
                 params![connection.principal, connection.connection_id], |row| {
                     let status: String = row.get(2)?;
                     let reference: String = row.get(3)?;
                     Ok(HandleAuthority {
+                        app_handle_id: row.get(4)?,
+                        agent_id: row.get(5)?,
                         app_handle_generation: row.get(0)?,
                         credential_generation: row.get(1)?,
                         enabled: status == "enabled",
                         credential_reference: reference.into_bytes(),
-                        repo_binding_generation: row.get(4)?,
+                        repo_binding_generation: row.get(6)?,
                     })
                 },
             ).optional()

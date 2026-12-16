@@ -6,19 +6,21 @@ const ACTION: &str = "github.pr.review_threads";
 const QUERY: &str = "query($owner: String!, $repo: String!, $pr: Int!, $after: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $after) { nodes { id isResolved isOutdated path line comments(first: 1) { nodes { author { login __typename } body url } } } pageInfo { hasNextPage endCursor } } } } }";
 
 pub(super) struct ReviewToken;
+impl ReviewToken {
+    fn credential() -> ResolvedCredential {
+        ResolvedCredential::new(b"review-bot-canary".to_vec(), None, 1)
+    }
+}
 impl HandleCredentialProvider for ReviewToken {
     fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::new(
-            b"review-bot-canary".to_vec(),
-            None,
-            1,
-        ))
+        Ok(Self::credential())
     }
     fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
 }
 
 #[test]
 fn review_threads_wire_uses_only_fixed_query_and_bound_app_token_on_every_page() {
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
     let (_scratch, store, _, _, scope) = setup("review-threads-wire", &[(ACTION, "read")]);
     let captured = Arc::new(Mutex::new(Vec::new()));
     let sent = captured.clone();
@@ -43,16 +45,17 @@ fn review_threads_wire_uses_only_fixed_query_and_bound_app_token_on_every_page()
                 .map(|action| (action.name, action.http.unwrap()))
                 .collect(),
         );
-    let engine = GovernanceEngine::new(
+    let mut engine = GovernanceEngine::new(
         store.clone(),
         Arc::new(plexus_core::credentials::StubCredentialSource::default()),
         Arc::new(RestTransport::new(config)),
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store,
-        credential_provider: Some(Arc::new(ReviewToken)),
+        credential_provider: None,
     }))
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
+    engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ReviewToken::credential())));
     let reply = plexus_core::github::reads::read_scoped(
         &engine,
         plexus_core::github::AFT_PRINCIPAL,

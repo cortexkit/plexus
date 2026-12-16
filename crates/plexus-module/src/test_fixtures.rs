@@ -3,7 +3,9 @@
 use super::{
     health, MockTransport, ModuleRuntime, ModuleState, PlexusStore, Scratch, StubCredentialSource,
 };
-use plexus_core::github::credential::HandleCredentialProvider;
+use plexus_core::github::credential::{
+    test_support::FixedHandleReadToken, HandleCredentialProvider,
+};
 use plexus_core::storage::github_store::{GithubGovernanceSeams, GithubHandle, GithubImportRow};
 use plexus_core::{ingest_value, MockResponse, CATALOG_PRINCIPAL};
 use serde_json::json;
@@ -188,6 +190,11 @@ pub(super) fn imported_runtime_with_provider(
             store: store.clone(),
             credential_provider: Some(provider),
         }));
+    runtime
+        .engine
+        .set_github_policy_tokens(Arc::new(FixedHandleReadToken(
+            plexus_core::ResolvedCredential::anonymous(),
+        )));
     (
         Arc::new(ModuleState {
             health: Arc::new(health::HealthState::new()),

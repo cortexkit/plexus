@@ -88,6 +88,27 @@ pub fn check<'a>(
     check_versions(VERSIONS.iter(), action, digest, kinds)
 }
 
+/// Internal handle reads have no caller-supplied digest. Use the vocabulary's
+/// own action entry for that kind; a different action covering it is not authority.
+pub fn internal_read_binding(kind: &str) -> Option<ActionBinding> {
+    exact_kind_binding(VERSIONS.iter().rev(), kind)
+}
+
+fn exact_kind_binding<'v>(
+    newest_first: impl IntoIterator<Item = &'v Vocabulary>,
+    kind: &str,
+) -> Option<ActionBinding> {
+    newest_first
+        .into_iter()
+        .flat_map(|release| &release.actions)
+        .find(|entry| entry.id == kind && entry.definition.contains(kind))
+        .map(|entry| ActionBinding {
+            action: entry.id.clone(),
+            digest: entry.definition_digest.clone(),
+            kinds: entry.definition.clone(),
+        })
+}
+
 /// A suffix's active policy kind must also be the unique match under the
 /// released definition, not merely have the same name as a released kind.
 pub fn check_suffix(
@@ -192,6 +213,38 @@ mod tests {
     use super::*;
 
     const V1_COMMENT: &str = "050bff41fb2c09da3e0554b5d32d0de0c3b865a568cfaea81eba4a20d079619c";
+
+    #[test]
+    fn internal_reads_use_their_own_pinned_action_not_an_alias() {
+        const TIMELINE: &str = "github.issue_timeline.list";
+        const DIGEST: &str = "aeabe3beee7581ebae14e88f4c932bc9b8e36191840c4c57548ddaf17e39cbf2";
+        for release in VERSIONS.iter() {
+            let binding = exact_kind_binding([release], TIMELINE).unwrap();
+            assert_eq!(binding.action(), TIMELINE);
+            assert_eq!(binding.digest(), DIGEST);
+            assert!(binding.covers(TIMELINE));
+            // The vocabulary covers this kind under `comment`, not an action
+            // with the kind's name. Do not borrow the other action's authority.
+            assert!(
+                check_versions([release], "comment", V1_COMMENT, ["add_issue_comment"]).is_ok()
+            );
+            assert!(exact_kind_binding([release], "add_issue_comment").is_none());
+        }
+        let next = Vocabulary {
+            kinds: vec![],
+            actions: vec![Definition {
+                id: TIMELINE.into(),
+                definition_digest: "f".repeat(64),
+                definition: BTreeSet::from([TIMELINE.into()]),
+            }],
+        };
+        let newest = exact_kind_binding(
+            std::iter::once(&next).chain(VERSIONS.iter().rev()),
+            TIMELINE,
+        )
+        .unwrap();
+        assert_eq!(newest.digest(), next.actions[0].definition_digest);
+    }
 
     #[test]
     fn carried_versions_validate_their_own_kind_sets() {
