@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "body": {
+      "packages": [],
+      "provider": "google",
+      "scopes": []
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.sign_in_scopes",
+    "params": {
+      "provider": "google"
+    }
+  }
+}

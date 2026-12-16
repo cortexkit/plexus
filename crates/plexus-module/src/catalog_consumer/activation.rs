@@ -494,6 +494,7 @@ async fn apply(
                 manifest_sha256: package.manifest_sha256.clone(),
                 archive_sha256: package.archive_sha256.clone(),
                 key_provider: connector.key_provider,
+                scopes: connector.scopes,
                 manifest: connector.manifest,
             });
         }
@@ -688,4 +689,4 @@ pub(crate) fn discover_added(state: &ModuleState, id: &str) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::catalog_consumer) mod tests;

@@ -1,0 +1,41 @@
+# Workspace MCP setup and permissions:
+# https://developers.google.com/workspace/guides/configure-mcp-servers
+# https://developers.google.com/identity/protocols/oauth2/scopes
+# https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/gmail.compose	Manage your drafts and send email
+https://www.googleapis.com/auth/gmail.modify	Read and change your email, and send email
+https://www.googleapis.com/auth/gmail.readonly	Read your email
+https://www.googleapis.com/auth/gmail.settings.basic	See and change your email settings and filters
+# https://developers.google.com/workspace/drive/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/drive.file	Create, see, edit, and delete files you use with this app
+https://www.googleapis.com/auth/drive.readonly	See and download all your stored files
+# https://developers.google.com/workspace/docs/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/documents	Create, see, edit, and delete your documents
+https://www.googleapis.com/auth/documents.readonly	Read your documents
+# https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/spreadsheets	Create, see, edit, and delete your spreadsheets
+https://www.googleapis.com/auth/spreadsheets.readonly	Read your spreadsheets
+# https://developers.google.com/workspace/slides/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/presentations	Create, see, edit, and delete your presentations
+https://www.googleapis.com/auth/presentations.readonly	See your presentations
+# https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/calendar.calendarlist.readonly	See your list of calendars
+https://www.googleapis.com/auth/calendar.events.freebusy	See when you're free or busy on calendars you can access
+https://www.googleapis.com/auth/calendar.events.readonly	See your calendar events
+https://www.googleapis.com/auth/calendar.events	See and edit your calendar events
+# https://developers.google.com/workspace/chat/api/guides/configure-mcp-server
+https://www.googleapis.com/auth/chat.memberships	See and change who is in your chats and groups
+https://www.googleapis.com/auth/chat.memberships.readonly	See who is in your chats and groups
+https://www.googleapis.com/auth/chat.messages.create	Write and send chat messages
+https://www.googleapis.com/auth/chat.messages.readonly	Read your chat messages and see reactions
+https://www.googleapis.com/auth/chat.spaces	Create chats and groups, and see or change their settings
+https://www.googleapis.com/auth/chat.spaces.readonly	See your chats and groups
+https://www.googleapis.com/auth/chat.users.readstate	See and change where you left off reading your chats
+https://www.googleapis.com/auth/chat.users.spacesettings	See and change your chat group settings
+# https://developers.google.com/workspace/tasks/guides/configure-mcp-server
+https://www.googleapis.com/auth/tasks	Create, edit, organize, and delete your tasks
+https://www.googleapis.com/auth/tasks.readonly	See your tasks
+# https://developers.google.com/people/v1/configure-mcp-server
+https://www.googleapis.com/auth/contacts.readonly	See and download your contacts
+https://www.googleapis.com/auth/directory.readonly	See and download your organization's directory
+https://www.googleapis.com/auth/userinfo.profile	See your personal and public profile information

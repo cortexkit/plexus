@@ -83,6 +83,21 @@ impl SignedPackage {
         )
     }
 
+    fn google_mail(version: &str, scopes: &[&str]) -> Self {
+        let name = "@cortexkit/plugin-google-mail";
+        let mut connector = mcp_connector(
+            &connector_key(name).unwrap(),
+            "https://gmailmcp.googleapis.com/mcp",
+        );
+        connector["name"] = json!("Google Mail");
+        connector["auth"]["oauth"]["profile_id"] = json!("google");
+        let mut auth = json!({"method":"oauth","oauth_profile":"google"});
+        if !scopes.is_empty() {
+            auth["scopes"] = json!(scopes);
+        }
+        Self::new(name, version, connector, auth)
+    }
+
     fn without_connector(name: &str, version: &str) -> Self {
         let vectors = json_text(PLUGINS);
         let mut package = json_text(vectors["cases"][3]["manifest_text"].as_str().unwrap());
@@ -177,6 +192,7 @@ fn install(store: &PlexusStore, package: &SignedPackage) {
         manifest_sha256: package.pin["manifest_sha256"].as_str().unwrap().into(),
         archive_sha256: package.pin["archive_sha256"].as_str().unwrap().into(),
         key_provider: None,
+        scopes: Default::default(),
         manifest,
     };
     store
@@ -202,6 +218,90 @@ fn only_fact(reply: &Value) -> &Value {
     let facts = reply["result"]["facts"].as_array().unwrap();
     assert_eq!(facts.len(), 1, "{reply}");
     &facts[0]
+}
+
+#[tokio::test]
+async fn oauth_scope_review_samples() {
+    use crate::catalog_consumer::activation::tests::apply_pins_for_test;
+
+    const READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
+    const COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+    const UNKNOWN: &str = "mail.example/metadata";
+    let read = json!({"scope":READ,"label":"Read your email"});
+    let compose = json!({"scope":COMPOSE,"label":"Manage your drafts and send email"});
+    let unknown = json!({"scope":UNKNOWN,"label":null});
+
+    let store = memory_store();
+    let first = SignedPackage::google_mail("1.0.0", &[UNKNOWN, READ]);
+    let reply = check(&store, &[&first], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["connector"]["scopes"],
+        json!([read, unknown])
+    );
+    assert_eq!(only_fact(&reply)["update"], Value::Null);
+    assert!(reply["result"]["card_section"]
+        .as_str()
+        .unwrap()
+        .ends_with("Sign-in access: Read your email; mail.example/metadata"));
+    assert_sample("scopes-first-install.json", &reply);
+    apply_pins_for_test(&store, &PackagesPeer(&[&first]), vec![first.pin.clone()]).await;
+
+    let widened = SignedPackage::google_mail("2.0.0", &[READ, UNKNOWN, COMPOSE]);
+    let narrowed = SignedPackage::google_mail("2.0.0", &[READ]);
+    let no_scopes = SignedPackage::google_mail("2.0.0", &[]);
+    let no_connector =
+        SignedPackage::without_connector(first.pin["name"].as_str().unwrap(), "2.0.0");
+    for (sample, package, added, removed, keeps_access, scopes) in [
+        (
+            "scopes-widened.json",
+            &widened,
+            json!([compose]),
+            json!([]),
+            false,
+            Some(json!([compose, read, unknown])),
+        ),
+        (
+            "scopes-narrowed.json",
+            &narrowed,
+            json!([]),
+            json!([unknown]),
+            true,
+            Some(json!([read])),
+        ),
+        (
+            "scopes-dropped.json",
+            &no_scopes,
+            json!([]),
+            json!([read, unknown]),
+            true,
+            None,
+        ),
+        (
+            "scopes-connector-dropped.json",
+            &no_connector,
+            json!([]),
+            json!([read, unknown]),
+            false,
+            None,
+        ),
+    ] {
+        let reply = check(&store, &[package], Some(json!("compact/v2"))).await;
+        let fact = only_fact(&reply);
+        assert_eq!(fact["connector"].get("scopes"), scopes.as_ref(), "{sample}");
+        assert_eq!(fact["connector"].is_null(), package.connector.is_empty());
+        let update = &fact["update"];
+        assert_eq!(update["added_scopes"], added, "{sample}");
+        assert_eq!(update["removed_scopes"], removed, "{sample}");
+        assert_eq!(update["keeps_access"], keeps_access, "{sample}");
+        assert_sample(sample, &reply);
+    }
+
+    let reordered = SignedPackage::google_mail("2.0.0", &[READ, UNKNOWN]);
+    let reply = check(&store, &[&reordered], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({"from_version":"1.0.0","keeps_access":true,"rows":[]})
+    );
 }
 
 #[tokio::test]

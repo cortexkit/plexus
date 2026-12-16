@@ -6,6 +6,7 @@ use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
 mod added_mcp;
 mod app_ops;
+mod sign_in_scopes;
 mod tools;
 
 /// Readers pin this folder by its manifest, so a sample missing from
@@ -220,6 +221,10 @@ async fn app_stamp_is_required_and_only_the_daemon_bind_counts() {
         rig.bind(app).await;
         for (method, params) in [
             (OVERVIEW, json!({})),
+            (
+                connections_app::SIGN_IN_SCOPES,
+                json!({"provider":"google"}),
+            ),
             (WATCH, json!({"digest":"stale"})),
             (LIMIT, json!({"provider":"brave","limit":5})),
         ] {
@@ -391,6 +396,7 @@ fn seed(store: &PlexusStore) {
                 manifest_sha256: "manifest".into(),
                 archive_sha256: "archive".into(),
                 key_provider: None,
+                scopes: Default::default(),
                 manifest,
             }],
             &Default::default(),
@@ -454,6 +460,7 @@ fn seed_server_listed(store: &PlexusStore) {
                 manifest_sha256: "mcp-manifest".into(),
                 archive_sha256: "mcp-archive".into(),
                 key_provider: None,
+                scopes: Default::default(),
                 manifest,
             }],
             &["@cortexkit/plugin-linear"].into_iter().collect(),
@@ -529,6 +536,7 @@ fn seed_two_mcp_server_listed(store: &PlexusStore) {
                     manifest_sha256: "team-a-manifest".into(),
                     archive_sha256: "team-a-archive".into(),
                     key_provider: None,
+                    scopes: Default::default(),
                     manifest: manifest("ck__mcp_team_a", "Team A", TEAM_A),
                 },
                 plexus_core::storage::catalog_plugins::ReviewedPlugin {
@@ -537,6 +545,7 @@ fn seed_two_mcp_server_listed(store: &PlexusStore) {
                     manifest_sha256: "team-b-manifest".into(),
                     archive_sha256: "team-b-archive".into(),
                     key_provider: None,
+                    scopes: Default::default(),
                     manifest: manifest("ck__mcp_team_b", "Team B", TEAM_B),
                 },
             ],
@@ -890,6 +899,7 @@ async fn connections_app_samples() {
     ];
     samples.extend(tools::capture().await);
     samples.extend(added_mcp::capture().await);
+    samples.extend(sign_in_scopes::capture().await);
     crate::test_fixtures::check_captured_samples(
         "connections-app-v1",
         "PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES",

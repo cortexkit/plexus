@@ -30,6 +30,7 @@ pub struct Install {
     pub connection_id: String,
     pub generation_id: String,
     pub key_provider: Option<String>,
+    pub scopes: BTreeSet<String>,
     pub credential_id: Option<String>,
     pub capability_tag: Option<String>,
     pub capability_title: Option<String>,
@@ -43,6 +44,7 @@ pub struct ReviewedPlugin {
     pub manifest_sha256: String,
     pub archive_sha256: String,
     pub key_provider: Option<String>,
+    pub scopes: BTreeSet<String>,
     pub manifest: IngestedManifest,
 }
 
@@ -87,7 +89,7 @@ const CONSUMED_PICK_OPTIONS: &str = "[]";
 
 const INSTALL_COLUMNS: &str = "package, version, manifest_sha256, archive_sha256, key,
     connection_id, generation_id, key_provider, credential_id,
-    capability_tag, capability_title, capability_guide, capability_summary";
+    capability_tag, capability_title, capability_guide, capability_summary, oauth_scopes";
 
 fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
     Ok(Install {
@@ -99,12 +101,20 @@ fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
         connection_id: row.get(5)?,
         generation_id: row.get(6)?,
         key_provider: row.get(7)?,
+        scopes: map_scopes(row.get(13)?)?,
         credential_id: row.get(8)?,
         capability_tag: row.get(9)?,
         capability_title: row.get(10)?,
         capability_guide: row.get(11)?,
         capability_summary: row.get(12)?,
     })
+}
+
+fn map_scopes(json: Option<String>) -> rusqlite::Result<BTreeSet<String>> {
+    json.as_deref()
+        .map(parse_json_column)
+        .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 pub(crate) fn installs_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Install>> {
@@ -141,11 +151,14 @@ pub fn preserves_plugin_authority(
     next: &AppManifest,
     prior_key_provider: Option<&str>,
     next_key_provider: Option<&str>,
+    prior_scopes: &BTreeSet<String>,
+    next_scopes: &BTreeSet<String>,
 ) -> bool {
     prior.tier == next.tier
         && prior.transport == next.transport
         && prior.auth == next.auth
         && prior_key_provider == next_key_provider
+        && next_scopes.is_subset(prior_scopes)
         && prior.defaults == next.defaults
         && prior.tools == next.tools
         && next
@@ -176,6 +189,26 @@ impl PlexusStore {
 
     pub fn catalog_plugin_installs(&self) -> Result<Vec<Install>, StoreError> {
         self.inner.with_read(installs_on_conn)
+    }
+
+    pub fn catalog_plugin_sign_in_scopes(
+        &self,
+        provider: &str,
+    ) -> Result<BTreeMap<String, BTreeSet<String>>, StoreError> {
+        self.inner.with_read(|conn| {
+            // Install review verifies this profile against the signed package's profile.
+            let mut query = conn.prepare(
+                "SELECT i.package, i.oauth_scopes FROM catalog_plugin_installs i
+                 JOIN app_manifests m ON m.principal=?1 AND m.key=i.key AND m.plugin_package=i.package
+                 WHERE i.package NOT GLOB '@local/*'
+                   AND json_extract(m.manifest_json, '$.auth.mode')='oauth'
+                   AND json_extract(m.manifest_json, '$.auth.oauth.profile_id')=?2",
+            )?;
+            let rows = query.query_map((CATALOG_PRINCIPAL, provider), |row| {
+                Ok((row.get(0)?, map_scopes(row.get(1)?)?))
+            })?;
+            rows.collect()
+        })
     }
 
     pub fn catalog_plugin_retired_tool_names(
@@ -344,6 +377,8 @@ impl PlexusStore {
                         next,
                         prior.key_provider.as_deref(),
                         plugin.key_provider.as_deref(),
+                        &prior.scopes,
+                        &plugin.scopes,
                     );
                     plan.upgrade(
                         &guard,
@@ -744,12 +779,17 @@ fn install_on_conn(
             previous_manifest.as_ref(),
         )?;
     }
+    let scopes = (!plugin.scopes.is_empty())
+        .then(|| serde_json::to_string(&plugin.scopes))
+        .transpose()
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
     conn.execute(
-        "INSERT INTO catalog_plugin_installs (package, version, manifest_sha256, archive_sha256, key, connection_id, generation_id, key_provider)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO catalog_plugin_installs (package, version, manifest_sha256, archive_sha256, key, connection_id, generation_id, key_provider, oauth_scopes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(package) DO UPDATE SET version=excluded.version, manifest_sha256=excluded.manifest_sha256,
-             archive_sha256=excluded.archive_sha256, generation_id=excluded.generation_id, key_provider=excluded.key_provider",
-        params![plugin.package, plugin.version, plugin.manifest_sha256, plugin.archive_sha256, key, connection_id, generation, plugin.key_provider],
+             archive_sha256=excluded.archive_sha256, generation_id=excluded.generation_id,
+             key_provider=excluded.key_provider, oauth_scopes=excluded.oauth_scopes",
+        params![plugin.package, plugin.version, plugin.manifest_sha256, plugin.archive_sha256, key, connection_id, generation, plugin.key_provider, scopes],
     )?;
     Ok(Some(connection_id))
 }

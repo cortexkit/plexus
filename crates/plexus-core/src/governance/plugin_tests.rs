@@ -81,6 +81,7 @@ impl Fixture {
                     manifest_sha256: "manifest".into(),
                     archive_sha256: "archive".into(),
                     key_provider: None,
+                    scopes: Default::default(),
                     manifest,
                 }],
                 &BTreeSet::new(),

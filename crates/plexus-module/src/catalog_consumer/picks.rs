@@ -292,6 +292,8 @@ pub(super) async fn offer(
             &connector.manifest.manifest,
             prior.key_provider.as_deref(),
             connector.key_provider.as_deref(),
+            &prior.scopes,
+            &connector.scopes,
         ) {
             format!("Which other Alfonsos may use {title}? Alfonsos with access keep it.")
         } else {

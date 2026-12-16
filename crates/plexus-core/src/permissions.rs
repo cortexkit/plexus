@@ -1714,6 +1714,7 @@ mod plugin_tests {
             manifest_sha256: digest.into(),
             archive_sha256: "archive".into(),
             key_provider: None,
+            scopes: Default::default(),
             manifest,
         }
     }

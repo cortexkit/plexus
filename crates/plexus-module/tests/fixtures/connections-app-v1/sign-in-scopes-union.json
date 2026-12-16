@@ -1,0 +1,35 @@
+{
+  "reply": {
+    "body": {
+      "packages": [
+        {
+          "package": "@cortexkit/plugin-google-docs",
+          "scopes": [
+            "https://www.googleapis.com/auth/documents.readonly",
+            "https://www.googleapis.com/auth/drive.readonly"
+          ]
+        },
+        {
+          "package": "@cortexkit/plugin-google-drive",
+          "scopes": [
+            "https://www.googleapis.com/auth/drive.file",
+            "https://www.googleapis.com/auth/drive.readonly"
+          ]
+        }
+      ],
+      "provider": "google",
+      "scopes": [
+        "https://www.googleapis.com/auth/documents.readonly",
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/drive.readonly"
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.sign_in_scopes",
+    "params": {
+      "provider": "google"
+    }
+  }
+}

@@ -1537,6 +1537,7 @@ async fn backfill_uses_signed_blobs_and_keeps_a_bad_legacy_install_out_of_tools(
             manifest_sha256: signed.pin["manifest_sha256"].as_str().unwrap().into(),
             archive_sha256: signed.pin["archive_sha256"].as_str().unwrap().into(),
             key_provider: None,
+            scopes: Default::default(),
             manifest: parse_catalog_manifest(std::str::from_utf8(&signed.connector).unwrap())
                 .unwrap(),
         })

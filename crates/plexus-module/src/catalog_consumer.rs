@@ -432,6 +432,7 @@ fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, 
 struct ReviewedConnector {
     manifest: IngestedManifest,
     key_provider: Option<String>,
+    scopes: BTreeSet<String>,
     card: String,
     capability: PluginCapability,
     tool_names: BTreeSet<String>,
@@ -484,11 +485,13 @@ async fn review_package(
     })?;
     let ingested = review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)?;
     // Review and activation share the card's sign-in and transport checks.
-    let card = render_card(&ingested.manifest)?;
+    let mut card = render_card(&ingested.manifest)?;
+    review::append_card_scopes(&mut card, &connector.scopes);
     let tool_names = claims::tool_names(&package.name, &ingested.manifest)?;
     Ok(Some(ReviewedConnector {
         manifest: ingested,
         key_provider: connector.key_provider.map(str::to_owned),
+        scopes: connector.scopes,
         card,
         capability: PluginCapability {
             tag: connector.capability.tag.into(),

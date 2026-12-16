@@ -183,8 +183,10 @@ mod tests {
     fn migration_82_is_forward_and_idempotent_and_preserves_a_startup_fence() {
         let scratch = crate::test_scratch::Scratch::database("bot-grants-migration");
         let descriptor = super::super::plexus_store_descriptor(scratch.to_str().unwrap());
-        let migrations = super::super::MIGRATIONS;
-        let previous = &migrations[..migrations.iter().position(|m| m.version == 82).unwrap()];
+        let all = super::super::MIGRATIONS;
+        let index = all.iter().position(|m| m.version == 82).unwrap();
+        let previous = &all[..index];
+        let migrations = &all[..=index];
         let legacy = cortexkit_store::open_sqlite(&descriptor).unwrap();
         legacy.migrate("plexus", previous).unwrap();
         let applied = legacy.migrate("plexus", migrations).unwrap();

@@ -12,6 +12,7 @@ pub(super) struct Connector<'a> {
     pub(super) manifest: File<'a>,
     pub(super) auth: AuthMode,
     pub(super) oauth_profile: Option<&'a str>,
+    pub(super) scopes: BTreeSet<String>,
     pub(super) key_provider: Option<&'a str>,
     pub(super) actions: Actions,
     pub(super) capability: Capability<'a>,
@@ -77,9 +78,11 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
     let auth = object(
         connector.get("auth").unwrap_or(&Value::Null),
         "body.connector.auth",
-        &["method", "oauth_profile", "key_provider"],
+        &["method", "oauth_profile", "key_provider", "scopes"],
     )?;
-    let method = match auth.get("method").and_then(Value::as_str) {
+    let method = auth.get("method").and_then(Value::as_str);
+    let scopes = oauth_scopes(method, auth.get("scopes"))?;
+    let method = match method {
         Some("oauth") => AuthMode::Oauth,
         Some("api_key") => AuthMode::ApiKey,
         Some("none") => AuthMode::None,
@@ -192,6 +195,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
         manifest: file,
         auth: method,
         oauth_profile,
+        scopes,
         key_provider,
         actions,
         capability: Capability {
@@ -201,6 +205,49 @@ pub(super) fn parse(manifest: &Value) -> Result<Option<Connector<'_>>, Refusal> 
             guide,
         },
     }))
+}
+
+fn oauth_scopes(method: Option<&str>, scopes: Option<&Value>) -> Result<BTreeSet<String>, Refusal> {
+    const FIELD: &str = "body.connector.auth.scopes";
+    let Some(scopes) = scopes else {
+        return Ok(BTreeSet::new());
+    };
+    if method != Some("oauth") {
+        return Err(invalid(FIELD, "allowed only for oauth"));
+    }
+    let scopes = scopes
+        .as_array()
+        .filter(|scopes| !scopes.is_empty())
+        .ok_or_else(|| invalid(FIELD, "expected a non-empty array"))?;
+    if scopes.len() > 64 {
+        return Err(invalid(FIELD, "exceeds 64 entries"));
+    }
+
+    // A malformed token takes precedence over duplicates anywhere in the array.
+    let mut set = BTreeSet::new();
+    let mut duplicate = None;
+    for (index, scope) in scopes.iter().enumerate() {
+        let scope = scope
+            .as_str()
+            .filter(|s| {
+                (1..=256).contains(&s.len())
+                    && s.bytes()
+                        .all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
+            })
+            .ok_or_else(|| {
+                invalid(
+                    &format!("{FIELD}[{index}]"),
+                    "expected a 1-256 byte OAuth scope token",
+                )
+            })?;
+        if !set.insert(scope) && duplicate.is_none() {
+            duplicate = Some(index);
+        }
+    }
+    if let Some(index) = duplicate {
+        return Err(invalid(&format!("{FIELD}[{index}]"), "duplicate scope"));
+    }
+    Ok(set.into_iter().map(str::to_owned).collect())
 }
 
 fn object<'a>(

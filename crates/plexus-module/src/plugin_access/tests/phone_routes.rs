@@ -277,6 +277,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         GRANT,
         LIST,
         crate::connections_app::OVERVIEW,
+        crate::connections_app::SIGN_IN_SCOPES,
         crate::app_ops::Method::ListPolicies.name(),
         crate::app_ops::Method::ListAudit.name(),
         crate::app_ops::Method::AddRule.name(),
@@ -294,6 +295,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
     let plugin_methods = [GET, LIST, GRANT, REVOKE];
     let connections_methods = [
         crate::connections_app::OVERVIEW,
+        crate::connections_app::SIGN_IN_SCOPES,
         crate::connections_app::WATCH,
         crate::connections_app::LIMIT,
     ];
@@ -348,6 +350,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
     let mut open_to_any_phone = vec![
         LIST,
         crate::connections_app::OVERVIEW,
+        crate::connections_app::SIGN_IN_SCOPES,
         crate::app_ops::Method::ListPolicies.name(),
         crate::app_ops::Method::ListAudit.name(),
     ];

@@ -590,6 +590,7 @@ pub(crate) mod tests {
             manifest_sha256: version.into(),
             archive_sha256: "archive".into(),
             key_provider: None,
+            scopes: Default::default(),
             manifest,
         };
         if with_metadata {
