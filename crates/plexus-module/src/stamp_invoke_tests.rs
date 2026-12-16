@@ -129,6 +129,7 @@ async fn invoke(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bot_request_module_entry_dispatches_through_governed_transport() {
     use plexus_core::credentials::CredentialSource;
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
     use plexus_core::governance::GovernanceEngine;
     use plexus_core::storage::github_store::{GithubGovernanceSeams, GithubHandle};
     use plexus_core::transport::Transport;
@@ -206,8 +207,11 @@ async fn bot_request_module_entry_dispatches_through_governed_transport() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(crate::consent_test_support::anonymous_handle_credentials()),
-    }));
+        credential_provider: None,
+    }))
+    .with_test_github_policy_tokens(FixedHandleReadToken(
+        plexus_core::ResolvedCredential::anonymous(),
+    ));
     let stamp = subc_protocol::scope::ScopeStamp::new(
         Principal::Reserved {
             module_id: "prefrontal".into(),
