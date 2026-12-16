@@ -1,4 +1,4 @@
-use super::*;
+use super::{tests::start_legacy_wire, *};
 use std::thread;
 
 fn reply(status: u16, headers: &str, body: Value) -> String {
@@ -20,28 +20,27 @@ fn request() -> TransportRequest {
 
 #[test]
 fn rejected_initialized_notification_discards_the_provisional_session() {
-    let (endpoint, server) =
-        crate::test_http::FixedRequestServer::start(5, "session", |index, wire| {
-            let message = rpc(wire);
-            match index {
-                0 => reply(
-                    200,
-                    "Mcp-Session-Id: stale\r\n",
-                    json!({"id":message["id"],"result":{}}),
-                ),
-                1 => reply(403, "", Value::Null),
-                2 => {
-                    assert_eq!(message["method"], "initialize");
-                    assert!(
-                        !wire.to_ascii_lowercase().contains("mcp-session-id:"),
-                        "fresh initialize must not replay the refused session"
-                    );
-                    reply(200, "", json!({"id":message["id"],"result":{}}))
-                }
-                3 => reply(202, "", Value::Null),
-                _ => reply(200, "", json!({"id":message["id"],"result":{"ok":true}})),
+    let (endpoint, server) = start_legacy_wire(5, "session", |index, wire| {
+        let message = rpc(wire);
+        match index {
+            0 => reply(
+                200,
+                "Mcp-Session-Id: stale\r\n",
+                json!({"id":message["id"],"result":{}}),
+            ),
+            1 => reply(403, "", Value::Null),
+            2 => {
+                assert_eq!(message["method"], "initialize");
+                assert!(
+                    !wire.to_ascii_lowercase().contains("mcp-session-id:"),
+                    "fresh initialize must not replay the refused session"
+                );
+                reply(200, "", json!({"id":message["id"],"result":{}}))
             }
-        });
+            3 => reply(202, "", Value::Null),
+            _ => reply(200, "", json!({"id":message["id"],"result":{"ok":true}})),
+        }
+    });
     let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
     assert_eq!(
         transport
@@ -59,18 +58,17 @@ fn rejected_initialized_notification_discards_the_provisional_session() {
 #[test]
 fn accepted_but_invalid_tool_replies_remain_outcome_unknown() {
     for result in [json!({"isError":"true","content":[]}), Value::Null] {
-        let (endpoint, server) =
-            crate::test_http::FixedRequestServer::start(3, "invalid-result", move |index, wire| {
-                let message = rpc(wire);
-                match index {
-                    0 => reply(200, "", json!({"id":message["id"],"result":{}})),
-                    1 => reply(202, "", Value::Null),
-                    _ if result.is_null() => {
-                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
-                    }
-                    _ => reply(200, "", json!({"id":message["id"],"result":result})),
+        let (endpoint, server) = start_legacy_wire(3, "invalid-result", move |index, wire| {
+            let message = rpc(wire);
+            match index {
+                0 => reply(200, "", json!({"id":message["id"],"result":{}})),
+                1 => reply(202, "", Value::Null),
+                _ if result.is_null() => {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
                 }
-            });
+                _ => reply(200, "", json!({"id":message["id"],"result":result})),
+            }
+        });
         let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
         let answer = transport.dispatch(request(), &ResolvedCredential::anonymous());
         server.join().unwrap();
@@ -90,15 +88,14 @@ fn mcp_throttles_and_gateway_statuses_keep_their_safe_posture() {
         (429, "", true),
         (502, "", false),
     ] {
-        let (endpoint, server) =
-            crate::test_http::FixedRequestServer::start(3, "statuses", move |index, wire| {
-                let message = rpc(wire);
-                match index {
-                    0 => reply(200, "", json!({"id":message["id"],"result":{}})),
-                    1 => reply(202, "", Value::Null),
-                    _ => reply(status, headers, Value::Null),
-                }
-            });
+        let (endpoint, server) = start_legacy_wire(3, "statuses", move |index, wire| {
+            let message = rpc(wire);
+            match index {
+                0 => reply(200, "", json!({"id":message["id"],"result":{}})),
+                1 => reply(202, "", Value::Null),
+                _ => reply(status, headers, Value::Null),
+            }
+        });
         let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
         let answer = transport.dispatch(request(), &ResolvedCredential::anonymous());
         server.join().unwrap();
@@ -119,15 +116,14 @@ fn mcp_throttles_and_gateway_statuses_keep_their_safe_posture() {
 
 #[test]
 fn mcp_tool_503_retains_backoff_without_making_the_write_retryable() {
-    let (endpoint, server) =
-        crate::test_http::FixedRequestServer::start(3, "gateway-backoff", |index, wire| {
-            let message = rpc(wire);
-            match index {
-                0 => reply(200, "", json!({"id":message["id"],"result":{}})),
-                1 => reply(202, "", Value::Null),
-                _ => reply(503, "Retry-After: 60\r\n", Value::Null),
-            }
-        });
+    let (endpoint, server) = start_legacy_wire(3, "gateway-backoff", |index, wire| {
+        let message = rpc(wire);
+        match index {
+            0 => reply(200, "", json!({"id":message["id"],"result":{}})),
+            1 => reply(202, "", Value::Null),
+            _ => reply(503, "Retry-After: 60\r\n", Value::Null),
+        }
+    });
     let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
     let answer = transport.dispatch(request(), &ResolvedCredential::anonymous());
     assert_eq!(answer.transmission, TransmissionState::OutcomeUnknown);
@@ -144,23 +140,19 @@ fn mcp_tool_503_retains_backoff_without_making_the_write_retryable() {
 
 #[test]
 fn discovery_rejects_duplicate_names() {
-    let (endpoint, server) = crate::test_http::FixedRequestServer::start(
-        3,
-        "duplicates",
-        |index, wire| {
-            let message = rpc(wire);
-            let result = if index == 0 {
-                json!({})
-            } else {
-                json!({"tools":[{"name":"read","inputSchema":{}},{"name":"read","inputSchema":{"type":"string"}}]})
-            };
-            reply(
-                if index == 1 { 202 } else { 200 },
-                "",
-                json!({"id":message["id"],"result":result}),
-            )
-        },
-    );
+    let (endpoint, server) = start_legacy_wire(3, "duplicates", |index, wire| {
+        let message = rpc(wire);
+        let result = if index == 0 {
+            json!({})
+        } else {
+            json!({"tools":[{"name":"read","inputSchema":{}},{"name":"read","inputSchema":{"type":"string"}}]})
+        };
+        reply(
+            if index == 1 { 202 } else { 200 },
+            "",
+            json!({"id":message["id"],"result":result}),
+        )
+    });
     let connection = McpConnection::new("duplicates", endpoint);
     let transport = McpRemoteTransport::default();
     let result = transport.discover(&connection, &ResolvedCredential::anonymous());
@@ -174,24 +166,20 @@ fn discovery_rejects_duplicate_names() {
 
 #[test]
 fn discovery_has_an_aggregate_response_budget() {
-    let (endpoint, server) = crate::test_http::FixedRequestServer::start(
-        4,
-        "aggregate",
-        |index, wire| {
-            let message = rpc(wire);
-            let result = match index {
-                0 | 1 => json!({}),
-                _ => {
-                    json!({"tools":[{"name":format!("tool-{index}"),"description":"x".repeat(9*1024*1024),"inputSchema":{}}],"nextCursor":if index==2 { json!("next") } else { Value::Null }})
-                }
-            };
-            reply(
-                if index == 1 { 202 } else { 200 },
-                "",
-                json!({"id":message["id"],"result":result}),
-            )
-        },
-    );
+    let (endpoint, server) = start_legacy_wire(4, "aggregate", |index, wire| {
+        let message = rpc(wire);
+        let result = match index {
+            0 | 1 => json!({}),
+            _ => {
+                json!({"tools":[{"name":format!("tool-{index}"),"description":"x".repeat(9*1024*1024),"inputSchema":{}}],"nextCursor":if index==2 { json!("next") } else { Value::Null }})
+            }
+        };
+        reply(
+            if index == 1 { 202 } else { 200 },
+            "",
+            json!({"id":message["id"],"result":result}),
+        )
+    });
     let transport = McpRemoteTransport::default();
     let result = transport.discover(
         &McpConnection::new("aggregate", endpoint),
@@ -207,7 +195,7 @@ fn discovery_has_an_aggregate_response_budget() {
 
 #[test]
 fn discovery_panic_is_contained_without_poisoning_the_connection() {
-    let (endpoint, server) = crate::test_http::FixedRequestServer::start(1, "panic", |_, wire| {
+    let (endpoint, server) = start_legacy_wire(1, "panic", |_, wire| {
         reply(200, "", json!({"id":rpc(wire)["id"],"result":{"tools":[]}}))
     });
     let config = McpRemoteConfig::new(endpoint);
@@ -309,6 +297,13 @@ fn cr_only_sse_requests_receive_an_error_before_the_tool_result() {
                 }
             }
         };
+        let mut probe = accept();
+        let message = rpc(&crate::test_http::read_mock_request(&mut probe, "SSE probe").unwrap());
+        assert_eq!(message["method"], "server/discover");
+        probe
+            .write_all(reply(400, "", Value::Null).as_bytes())
+            .unwrap();
+        drop(probe);
         for index in 0..2 {
             let mut stream = accept();
             let message =
@@ -381,17 +376,13 @@ fn sse_body_failures_have_an_operator_cause_and_path() {
     if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_some() {
         use crate::test_logging as logging;
         logging::init_child();
-        let (endpoint, server) = crate::test_http::FixedRequestServer::start(
-            3,
-            "SSE diagnostic",
-            |index, wire| {
-                match index {
+        let (endpoint, server) = start_legacy_wire(3, "SSE diagnostic", |index, wire| {
+            match index {
                 0 => reply(200,"",json!({"id":rpc(wire)["id"],"result":{}})),
                 1 => reply(202,"",Value::Null),
                 _ => "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\nConnection: close\r\n\r\n: ping\n\n".into(),
             }
-            },
-        );
+        });
         let answer = McpRemoteTransport::new(McpRemoteConfig::new(endpoint))
             .dispatch(request(), &ResolvedCredential::anonymous());
         server.join().unwrap();

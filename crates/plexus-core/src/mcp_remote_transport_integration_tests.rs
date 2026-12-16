@@ -1,4 +1,6 @@
-use super::tests::{config, notification_response, request, response, start_server};
+use super::tests::{
+    config, notification_response, request, response, start_legacy_wire, start_server,
+};
 use super::*;
 use crate::test_scratch::Scratch;
 use crate::CredentialSource;
@@ -99,6 +101,9 @@ fn rpc_error_vendor(error: Value) -> (String, Arc<AtomicU64>, crate::test_http::
     let observed = Arc::clone(&calls);
     let vendor = crate::test_http::KeepAliveServer::start(Duration::from_secs(2), move |wire| {
         let rpc: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+        if rpc["method"] == "server/discover" {
+            return response(400, "", "").replace("Connection: close\r\n", "");
+        }
         if rpc["method"] == "notifications/initialized" {
             return notification_response().replace("Connection: close\r\n", "");
         }
@@ -237,20 +242,25 @@ fn sse_matching_answer_finishes_without_waiting_for_stream_eof() {
     use std::io::Write;
     let (release, wait) = std::sync::mpsc::channel::<()>();
     // The shared fixture bounds every accept and read, so a client that
-    // sends fewer than three requests fails at join instead of hanging.
+    // sends fewer than four requests fails at join instead of hanging.
     let (base, server) = crate::test_http::FixedRequestServer::start_writing(
-        3,
+        4,
         "MCP SSE",
         Duration::from_secs(6),
         move |index, wire, socket| {
             let body: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
             if index == 0 {
+                assert_eq!(body["method"], "server/discover");
+                let _ = socket.write_all(response(400, "", "").as_bytes());
+                return;
+            }
+            if index == 1 {
                 let _ = socket.write_all(
                     response(200, &json!({"id":body["id"],"result":{}}).to_string(), "").as_bytes(),
                 );
                 return;
             }
-            if index == 1 {
+            if index == 2 {
                 let _ = socket.write_all(notification_response().as_bytes());
                 return;
             }
@@ -345,23 +355,22 @@ fn initialize_and_notification_refusals_are_not_tool_failures() {
 
 #[test]
 fn json_response_id_must_match_the_posted_tool_call() {
-    let (base, task) =
-        crate::test_http::FixedRequestServer::start(3, "MCP mismatched id", |index, wire| {
-            if index == 1 {
-                return notification_response();
-            }
-            let body: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
-            let id = if index == 0 {
-                body["id"].clone()
-            } else {
-                json!(99999)
-            };
-            response(
-                200,
-                &json!({"jsonrpc":"2.0", "id":id, "result":{"ok":true}}).to_string(),
-                "",
-            )
-        });
+    let (base, task) = start_legacy_wire(3, "MCP mismatched id", |index, wire| {
+        if index == 1 {
+            return notification_response();
+        }
+        let body: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let id = if index == 0 {
+            body["id"].clone()
+        } else {
+            json!(99999)
+        };
+        response(
+            200,
+            &json!({"jsonrpc":"2.0", "id":id, "result":{"ok":true}}).to_string(),
+            "",
+        )
+    });
     let result = McpRemoteTransport::new(config(format!("{base}/mcp"))).dispatch(
         request("mismatch", "write_tool"),
         &ResolvedCredential::anonymous(),
@@ -1266,7 +1275,7 @@ fn dispatch_against_hang_up(query: &str) -> String {
         request("hang-up", "read_tool"),
         &ResolvedCredential::new(b"credential".to_vec(), None, 1),
     );
-    // The connection closed during initialize, before any tools/call was
+    // The connection closed during discovery, before any tools/call was
     // posted. Keep the diagnostic category, but do not claim a tool was sent.
     assert_eq!(
         (result.transmission, result.error_code.as_deref()),
@@ -1555,15 +1564,16 @@ fn a_reconnect_does_not_carry_the_stale_session() {
 /// against the idle timeout production actually uses.
 #[test]
 fn the_sweep_evicts_an_idle_entry_and_spares_a_leased_one() {
-    let (seen, task) = start_server(2, |_, _| {
-        response(200, r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#, "")
-    });
-    let config = config(seen);
+    let vendor = keep_alive_mcp_vendor();
+    let config = config(format!("http://{}/mcp", vendor.address()));
     let idle_timeout = config.idle_timeout;
     let transport = McpRemoteTransport::new(config);
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
 
-    let _ = transport.dispatch(request("pooled", "read_tool"), &credential);
+    assert!(transport
+        .dispatch(request("pooled", "read_tool"), &credential)
+        .response
+        .is_some());
     assert_eq!(
         transport.connection_count(),
         1,
@@ -1582,7 +1592,10 @@ fn the_sweep_evicts_an_idle_entry_and_spares_a_leased_one() {
 
     // A leased entry is exempt even when its idle deadline has passed,
     // because a lease means a vendor call is using the client right now.
-    let _ = transport.dispatch(request("leased", "read_tool"), &credential);
+    assert!(transport
+        .dispatch(request("leased", "read_tool"), &credential)
+        .response
+        .is_some());
     let lease = transport
         .lease_for_test("leased")
         .expect("lease pooled entry");
@@ -1594,8 +1607,6 @@ fn the_sweep_evicts_an_idle_entry_and_spares_a_leased_one() {
     );
     assert_eq!(transport.connection_count(), 1);
     drop(lease);
-
-    task.join().expect("sweep server exits");
 }
 
 /// The mock vendor's keep-alive timeout in the pooled-connection tests.
@@ -1609,7 +1620,9 @@ const IDLE_GAP: Duration = Duration::from_millis(1300);
 fn keep_alive_mcp_vendor() -> crate::test_http::KeepAliveServer {
     crate::test_http::KeepAliveServer::start(VENDOR_KEEP_ALIVE, |request| {
         let rpc: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        let (status, body) = if request.contains("notifications/initialized") {
+        let (status, body) = if rpc["method"] == "server/discover" {
+            ("400 Bad Request", String::new())
+        } else if request.contains("notifications/initialized") {
             ("202 Accepted", String::new())
         } else if request.contains("\"initialize\"") {
             (
@@ -1662,7 +1675,7 @@ fn two_calls_across_an_idle_gap(
 /// production has with `POOLED_CONNECTION_IDLE_LIMIT`.
 ///
 /// Asserted as a connection-count delta across the second call rather than
-/// an absolute count: the first call is three requests, and the client is
+/// an absolute count: the first call includes setup requests, and the client is
 /// free to open more than one connection for them.
 ///
 /// `a_connection_reused_past_the_vendor_keep_alive_fails_as_production_did`

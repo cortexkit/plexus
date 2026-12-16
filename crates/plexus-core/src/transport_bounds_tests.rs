@@ -204,10 +204,13 @@ fn trickle(mcp: bool) -> (String, std::thread::JoinHandle<()>) {
                     crate::test_http::configure_blocking_io(&socket, Duration::from_secs(2))
                         .expect("configure trickle test socket");
                     let wire = crate::test_http::read_mock_request(&mut socket, "trickle").unwrap();
-                    if mcp && index < 2 {
+                    if mcp && index < 3 {
                         let rpc: Value =
                             serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
                         let reply = if index == 0 {
+                            assert_eq!(rpc["method"], "server/discover");
+                            response(400, "", "")
+                        } else if index == 1 {
                             response(
                                 200,
                                 "",

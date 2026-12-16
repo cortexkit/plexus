@@ -19,6 +19,8 @@ pub mod drift;
 pub mod evidence;
 pub mod fixture;
 mod http_wire;
+#[cfg(test)]
+mod mcp_eras;
 pub mod rest_stub_server;
 pub mod runner;
 pub mod stub_server;

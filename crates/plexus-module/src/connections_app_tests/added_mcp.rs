@@ -759,7 +759,7 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
         let hits = Arc::new(AtomicUsize::new(0));
         let seen = hits.clone();
         let (url, vendor) = crate::test_http::FixedRequestServer::start(
-            3,
+            4,
             "added MCP",
             move |_, request| {
                 seen.fetch_add(1, Ordering::SeqCst);
@@ -772,7 +772,8 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
                 assert!(!head.to_ascii_lowercase().contains("authorization:"));
                 let body: Value = serde_json::from_str(body).unwrap();
                 let result = match body["method"].as_str().unwrap() {
-                "initialize" => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
+                 "server/discover" => return "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+                 "initialize" => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
                 "notifications/initialized" => return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
                 "tools/list" => json!({"tools":[
                     {"name":"read-docs","title":"Read docs","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},

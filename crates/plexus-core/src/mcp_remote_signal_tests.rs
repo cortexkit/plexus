@@ -23,13 +23,14 @@ fn dispatch_action(
     let manifest = ingest_value(manifest).unwrap().manifest;
     let headers = headers.to_owned();
     let (endpoint, server) = crate::test_http::FixedRequestServer::start_with_deadline(
-        3,
+        4,
         "mcp-signals",
         Duration::from_secs(30),
         move |_, received| {
             let rpc: Value =
                 serde_json::from_str(received.split_once("\r\n\r\n").unwrap().1).unwrap();
             let (status, body, headers) = match rpc["method"].as_str().unwrap() {
+                "server/discover" => (400, String::new(), ""),
                 "initialize" => (
                     200,
                     json!({"jsonrpc":"2.0","id":rpc["id"],"result":{}}).to_string(),
