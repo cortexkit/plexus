@@ -240,24 +240,6 @@ fn insert_action_request_on_conn(
             row.usage_owner_json,
         ],
     )?;
-    // Approval dispatch and exact-argument re-calls need plaintext while the
-    // request is pending. Precompute only the terminal copy; the status trigger
-    // swaps it in atomically for every terminal path, including withdrawal and
-    // expiry. Gmail is the only archived-text action; other actions keep their
-    // existing snapshot contract.
-    if row.action == "gmail.send" {
-        let mut terminal: Value =
-            serde_json::from_str(&row.snapshot).expect("serialized arguments");
-        for field in ["subject", "body"] {
-            if let Some(text) = terminal.get(field).and_then(Value::as_str) {
-                terminal[field] = Value::String(format!(
-                    "sha256:{}",
-                    hex::encode(sha2::Sha256::digest(text.as_bytes()))
-                ));
-            }
-        }
-        conn.execute("UPDATE action_requests SET terminal_args_snapshot=?1 WHERE principal=?2 AND request_id=?3", rusqlite::params![terminal.to_string(),row.principal,row.request_id])?;
-    }
     Ok(())
 }
 

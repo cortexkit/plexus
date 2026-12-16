@@ -478,7 +478,7 @@ fn ordinary_invokes_of_each_facade_action_refuse_before_contact_or_reservation()
 fn target_declaration_upgrade_refuses_old_gmail_before_reingest() {
     let (path, store) = super::scratch_store::open("gmail-target-upgrade");
     let store = Arc::new(store);
-    let source = include_str!("../../../../catalog/gmail.jsonc");
+    let source = include_str!("../fixtures/reviewed-gmail.jsonc");
     let clean = subc_jsonc::jsonc_to_json(source).unwrap();
     let current: Value = serde_json::from_str(&clean).unwrap();
     let mut legacy = current.clone();

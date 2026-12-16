@@ -17,7 +17,6 @@ use queued_store::{open_sqlite, SqliteStore};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::Digest;
 
 use crate::actor_attribution::{served_actor_fields, ActorAttribution, ActorUnknown};
 use crate::manifest::{AppManifest, CursorKind, PollShape, Risk};
@@ -233,9 +232,6 @@ mod recipients_store;
 mod rule_journal_tests;
 #[path = "store/target_rules.rs"]
 pub mod target_rules;
-
-#[path = "store/sent_text.rs"]
-pub mod sent_text_store;
 
 #[path = "store/ceiling.rs"]
 mod ceiling_store;

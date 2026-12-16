@@ -1548,7 +1548,6 @@ where
     store: Arc<PlexusStore>,
     credential_source: Arc<C>,
     transport: Arc<T>,
-    gmail: Option<Arc<crate::gmail::GmailBackend>>,
     github_policy_tokens: Option<Arc<dyn crate::github::credential::GithubPolicyTokens>>,
     github_vault_refusals: Arc<VaultRefusalLog>,
     handle_read_refusals: Arc<HandleReadRefusalLog>,
@@ -1611,7 +1610,6 @@ where
             store: Arc::clone(&self.store),
             credential_source: Arc::clone(&self.credential_source),
             transport: Arc::clone(&self.transport),
-            gmail: self.gmail.clone(),
             github_policy_tokens: self.github_policy_tokens.clone(),
             github_vault_refusals: Arc::clone(&self.github_vault_refusals),
             handle_read_refusals: Arc::clone(&self.handle_read_refusals),
@@ -1640,7 +1638,6 @@ where
             store,
             credential_source,
             transport,
-            gmail: None,
             github_policy_tokens: None,
             github_vault_refusals: Arc::default(),
             handle_read_refusals: Arc::default(),
@@ -1656,11 +1653,6 @@ where
             freshness_check: None,
             now_ms: Arc::new(crate::storage::now_ms),
         }
-    }
-
-    pub fn with_gmail_backend(mut self, backend: Arc<crate::gmail::GmailBackend>) -> Self {
-        self.gmail = Some(backend);
-        self
     }
 
     pub fn with_grant_revoke_gate(
@@ -1698,29 +1690,6 @@ where
     ) -> Self {
         self.set_github_policy_tokens(Arc::new(tokens));
         self
-    }
-
-    pub fn gmail_mailbox(&self) -> Result<String, &'static str> {
-        self.gmail
-            .as_ref()
-            .ok_or("gmail_vault_unavailable")?
-            .mailbox()
-    }
-
-    pub fn read_sent_text(
-        &self,
-        owner: &str,
-        row_id: &str,
-    ) -> Result<zeroize::Zeroizing<Vec<u8>>, &'static str> {
-        match self.gmail.as_ref() {
-            Some(backend) => backend.read_sent_text(&self.store, owner, row_id, self.now_ms()),
-            None => {
-                self.store
-                    .audit_sent_text_read(owner, row_id, "vault_unavailable")
-                    .map_err(|_| "store_failure")?;
-                Err("gmail_vault_unavailable")
-            }
-        }
     }
 
     /// Judge every expiry on `now_ms` instead of the real wall clock, so a
@@ -2196,7 +2165,7 @@ where
         }
         let claimed = if claimable {
             // Only the machine that holds the connector-home role (the one
-            // computer allowed to act on vendors) may send. Vault or Gmail
+            // computer allowed to act on vendors) may send. Credential
             // preparation can outlast that hold, so check again before the
             // claim consumes the approval.
             if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
@@ -2324,7 +2293,6 @@ where
             connection,
             material,
             vault_credential,
-            gmail,
         }) = prepared
         else {
             return self.deny_before_transmit(reservation, "credential_missing".into());
@@ -2479,20 +2447,8 @@ where
             }
         }
         let occurred_at_ms = self.now_ms();
-        let credential_used = handle.is_some() || app_credential || gmail.is_some();
-        let response = if connection.app_key == "gmail" && reservation.action == "gmail.send" {
-            match (&self.gmail, gmail) {
-                (Some(backend), Some(prepared)) => backend.send_prepared(
-                    &self.store,
-                    &reservation.principal,
-                    request,
-                    self.transport.as_ref(),
-                    || self.now_ms(),
-                    prepared,
-                ),
-                _ => crate::gmail::refusal("gmail_vault_unavailable", true),
-            }
-        } else if reservation.origin == RequestOrigin::Facade {
+        let credential_used = handle.is_some() || app_credential;
+        let response = if reservation.origin == RequestOrigin::Facade {
             self.transport.dispatch_github_facade(request, &credential)
         } else {
             self.transport.dispatch(request, &credential)
@@ -2999,7 +2955,6 @@ enum CredentialMaterial {
 /// Read by dispatch before it claims a reservation; see
 /// `prepare_dispatch_credential`.
 struct PreparedCredential {
-    gmail: Option<crate::gmail::PreparedGmail>,
     connection: ConnectionRecord,
     material: CredentialMaterial,
     /// The secret for `CredentialMaterial::Bound`, fetched from the vault;

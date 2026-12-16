@@ -112,9 +112,6 @@ const TABLES: &[&str] = &[
     "reservations",
     "binding_tickets",
     "audit_journal",
-    "gmail_accounts",
-    "sent_text",
-    "sent_text_settings",
     // Paired computers' standing permissions and denials, and their open cards.
     // The person's answers are authority and must survive the move.
     "federated_rows",
@@ -414,10 +411,6 @@ fn copy_store(
             "consent_call_keys" => " WHERE request_id IN (SELECT request_id FROM action_requests WHERE reconciliation_status IS NOT NULL)",
             _ => "",
         };
-        if table == "sent_text_settings" {
-            tx.execute("DELETE FROM sent_text_settings", [])
-                .map_err(|e| e.to_string())?;
-        }
         // A revoke compares times from this computer. An old computer's fast
         // clock must not make a moved grant look newer than a revoke here.
         let grant_time = match table {
@@ -435,6 +428,11 @@ fn copy_store(
         let legacy_project_source =
             table == "trigger_subscriptions" && !columns.iter().any(|c| c == "project_source");
         let mut insert_columns = columns.clone();
+        // Schema 58 through 82 stored a second argument snapshot for Gmail.
+        // Keep the request and its primary snapshot without copying that column.
+        if table == "action_requests" {
+            insert_columns.retain(|column| column != "terminal_args_snapshot");
+        }
         if legacy_project_source {
             insert_columns.push("project_source".into());
         }
@@ -557,9 +555,6 @@ fn identity(table: &str, row: &Record) -> String {
         "catalog_actions" => vec!["principal", "connection_id", "name"],
         "connection_tool_choices" => vec!["principal", "connection_id", "action"],
         "connections" => vec!["principal", "connection_id"],
-        "gmail_accounts" => vec!["principal", "connection_id"],
-        "sent_text" => vec!["row_id"],
-        "sent_text_settings" => vec![],
         "web_search_auto_connections" => {
             vec!["principal", "provider", "credential_id", "incarnation"]
         }

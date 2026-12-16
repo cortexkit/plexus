@@ -59,9 +59,7 @@ pub(super) fn bot_connection_on_conn(
 /// fails when a table gains a `connection_id` column without being listed
 /// here or among those exceptions.
 pub(crate) const CONNECTION_KEYED_TABLES: &[(&str, &str)] = &[
-    ("gmail_accounts", "principal=?1 AND connection_id=?2"),
     ("connection_labels", "principal=?1 AND connection_id=?2"),
-    ("sent_text", "principal=?1 AND connection_id=?2"),
     (
         "probe_subscriptions",
         "subscription_id IN (SELECT subscription_id FROM trigger_subscriptions

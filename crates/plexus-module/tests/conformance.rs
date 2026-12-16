@@ -2796,13 +2796,7 @@ async fn every_shipped_manifest_is_reachable_through_the_operator_ceremony() {
                 .arg("--actions")
                 .arg("*");
             if !credential_free {
-                command
-                    .arg("--credential-id")
-                    .arg(if invoked_app == "gmail" {
-                        "oauth:gmail"
-                    } else {
-                        "test:operator_totality"
-                    });
+                command.arg("--credential-id").arg("test:operator_totality");
             }
             if invoked_app == "searxng_rest" {
                 command
@@ -3349,11 +3343,7 @@ async fn vault_route_fixture() {
                         {
                             json!({"error":{"code":"not_found","message":"test key unavailable"}})
                         } else {
-                            let mut result = json!({"credential_id": request["params"]["credential_id"], "payload": b"test-vendor-token".to_vec(), "record_version": 1});
-                            if request["params"]["credential_id"] == "oauth:gmail" {
-                                result["account_id"] = json!("owner@example.com");
-                            }
-                            json!({"result":result})
+                            json!({"result":{"credential_id":request["params"]["credential_id"],"payload":b"test-vendor-token".to_vec(),"record_version":1}})
                         }
                     }
                 }

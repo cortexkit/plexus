@@ -383,6 +383,60 @@ fn migration_41_adds_nullable_flow_columns_without_changing_rows() {
 }
 
 #[test]
+fn schema_83_drops_gmail_storage_without_changing_request_rows() {
+    let path = Scratch::database("remove-gmail-schema");
+    let descriptor = plexus_store_descriptor(path.path().to_string_lossy().into_owned());
+    let store = open_sqlite(&descriptor).unwrap();
+    let before_removal = MIGRATIONS.iter().position(|m| m.version == 82).unwrap();
+    assert_eq!(
+        store
+            .migrate("plexus", &MIGRATIONS[..=before_removal])
+            .unwrap()
+            .recorded,
+        82
+    );
+    let request_snapshot = |conn: &Connection| {
+        conn.query_row(
+            "SELECT json_array(request_id, principal, connection_id, action, args_snapshot,
+                               args_hash, schema_hash, requester, status, expires_at, created_at_ms)
+             FROM action_requests WHERE request_id='keep'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+    };
+    let original = store.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO action_requests
+                (request_id, principal, connection_id, action, args_snapshot, args_hash,
+                 schema_hash, requester, status, expires_at, created_at_ms, terminal_args_snapshot)
+             VALUES ('keep','direct','c','issue.create','{}','args','schema','direct','pending',200,100,'column-to-drop');"
+        )?;
+        request_snapshot(conn)
+    }).unwrap();
+
+    let migrated = store.migrate("plexus", MIGRATIONS).unwrap();
+    assert_eq!((migrated.recorded, migrated.applied), (83, 1));
+    store.with_conn(|conn| {
+        let retired: u32 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master
+             WHERE name IN ('gmail_accounts', 'sent_text', 'sent_text_settings',
+                            'sent_text_expiry', 'scrub_gmail_terminal_text')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(retired, 0);
+        let old_column: u32 = conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('action_requests') WHERE name='terminal_args_snapshot'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(old_column, 0);
+        assert_eq!(request_snapshot(conn)?, original);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn a_generation_23_store_migrates_to_24_without_losing_other_tables() {
     assert_eq!(
         MIGRATIONS.len(),

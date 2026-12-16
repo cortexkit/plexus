@@ -268,9 +268,11 @@ mod tests {
     }
 
     fn gmail() -> AppManifest {
-        super::super::parse_catalog_manifest(include_str!("../../../../catalog/gmail.jsonc"))
-            .unwrap()
-            .manifest
+        super::super::parse_catalog_manifest(include_str!(
+            "../../../plexus-core/tests/fixtures/reviewed-gmail.jsonc"
+        ))
+        .unwrap()
+        .manifest
     }
 
     #[test]
