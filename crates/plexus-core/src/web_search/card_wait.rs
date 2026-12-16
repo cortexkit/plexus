@@ -13,6 +13,7 @@ use crate::transport::{TransmissionState, Transport};
 use cortexkit_role_budget as contract;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,9 @@ const DISPATCH_MARGIN: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(2);
 const POLL_MS: i64 = 2_000;
 const CARD_LIFETIME_MS: i64 = 24 * 60 * 60 * 1_000;
+
+#[cfg(test)]
+mod tests;
 
 /// Route-local cancellation of the synchronous card wait. Checking the flag
 /// under the same lock as the timed sleep prevents a missed CANCEL wakeup.
@@ -161,7 +165,7 @@ pub(super) fn dispatch_fits(deadline: Instant, now: Instant) -> bool {
     deadline.saturating_duration_since(now) >= super::WEB_SEARCH_ATTEMPT_BOUND
 }
 
-pub(super) fn spend_limit_reached(card: &budget::PricedCard) -> WebSearchRefusal {
+fn spend_limit_reached(card: &budget::PricedCard) -> WebSearchRefusal {
     let mut detail = contract::SpendLimitReached::new(card.limit.clone());
     detail.card_id = Some(card.card_id.clone());
     WebSearchRefusal::SpendLimitReached {
@@ -212,12 +216,14 @@ impl ClaimedSearch {
         }
     }
 
-    fn withdraw(&self, store: &PlexusStore, peer: Option<&budget::CatalogBudgetPeer>, now_ms: i64) {
-        if let Err(error) =
-            store.abandon_search_card(&self.resume_id, now_ms.saturating_add(30_000))
-        {
+    fn queue_withdrawal(&self, store: &PlexusStore, retry_at_ms: i64) {
+        if let Err(error) = store.abandon_search_card(&self.resume_id, retry_at_ms) {
             diag!(warn web_search: "cannot queue withdrawal of a search card: {error}");
         }
+    }
+
+    fn withdraw(&self, store: &PlexusStore, peer: Option<&budget::CatalogBudgetPeer>, now_ms: i64) {
+        self.queue_withdrawal(store, now_ms.saturating_add(30_000));
         let card = &self.search.card;
         if peer.is_some_and(|peer| peer.withdraw(&card.owner, &card.request.request_id)) {
             self.forget(store);
@@ -228,10 +234,17 @@ impl ClaimedSearch {
 enum Settlement<'a> {
     Allow(Option<budget::Hold<'a>>),
     Pending,
+    Expired,
     Refuse(WebSearchRefusal),
     TrackerUnavailable,
     Unsupported,
     Cancelled,
+}
+
+pub(super) enum ReviewedDispatch {
+    Served(WebSearchResponse),
+    NotEnoughTime,
+    Expired,
 }
 
 impl WebSearchService {
@@ -266,8 +279,17 @@ impl WebSearchService {
             for row in store.pending_search_card_withdrawals(8, self.now_ms())? {
                 if peer.withdraw(&row.owner, &row.request_id) {
                     store.remove_search_card(&row.resume_id)?;
+                    if self.withdrawal_outage.swap(false, Ordering::Relaxed) {
+                        diag!(info web_search: "Spending Tracker is accepting search card withdrawals again");
+                    }
                 } else {
                     store.defer_search_card_withdrawal(&row.resume_id, self.now_ms())?;
+                    if !self.withdrawal_outage.load(Ordering::Relaxed) {
+                        let waiting = store.count_search_card_withdrawals()?;
+                        if !self.withdrawal_outage.swap(true, Ordering::Relaxed) {
+                            diag!(warn web_search: "Spending Tracker did not accept a search card withdrawal; {waiting} withdrawal(s) waiting for retry");
+                        }
+                    }
                 }
             }
         }
@@ -389,7 +411,7 @@ impl WebSearchService {
                 if let Some(hold) = hold {
                     hold.finish(TransmissionState::NotSent);
                 }
-                claim.forget(store);
+                claim.queue_withdrawal(store, self.now_ms());
                 Err(spend_limit_reached(&claim.search.card))
             }
             Settlement::Allow(hold)
@@ -412,14 +434,28 @@ impl WebSearchService {
                     claim.expires_at_ms,
                 );
                 match result {
-                    Ok(None) => Err(claim.pending(store, audit.defer_handoff)),
-                    result => {
+                    Ok(ReviewedDispatch::NotEnoughTime) => {
+                        Err(claim.pending(store, audit.defer_handoff))
+                    }
+                    Ok(ReviewedDispatch::Expired) => {
+                        claim.queue_withdrawal(store, self.now_ms());
+                        Err(spend_limit_reached(&claim.search.card))
+                    }
+                    Ok(ReviewedDispatch::Served(response)) => {
                         claim.forget(store);
-                        result.map(|response| response.expect("dispatch ran"))
+                        Ok(response)
+                    }
+                    Err(refusal) => {
+                        claim.forget(store);
+                        Err(refusal)
                     }
                 }
             }
             Settlement::Pending => Err(claim.pending(store, audit.defer_handoff)),
+            Settlement::Expired => {
+                claim.queue_withdrawal(store, self.now_ms());
+                Err(spend_limit_reached(&claim.search.card))
+            }
             Settlement::TrackerUnavailable => {
                 Err(claim.ready(store, WebSearchRefusal::SpendCheckUnavailable, true))
             }
@@ -467,7 +503,7 @@ impl WebSearchService {
                 return Settlement::Cancelled;
             }
             if self.now_ms() >= claim.expires_at_ms {
-                return Settlement::Refuse(spend_limit_reached(&claim.search.card));
+                return Settlement::Expired;
             }
             if until.is_some_and(|until| clock.now() >= until) {
                 return Settlement::Pending;

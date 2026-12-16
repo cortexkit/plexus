@@ -164,12 +164,70 @@ impl PlexusStore {
         })
     }
 
+    pub(crate) fn count_search_card_withdrawals(&self) -> Result<i64, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM web_search_card_wait WHERE state = 'withdraw'",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub(crate) fn prune_search_cards(&self, now_ms: i64) -> Result<usize, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            // A live claim may already be sending. Its owner settles it, or
+            // startup recovers it after a crash. Keep queued retries intact.
             conn.execute(
-                "DELETE FROM web_search_card_wait WHERE expires_at_ms <= ?1",
+                "UPDATE web_search_card_wait
+                 SET state = 'withdraw', payload = '', caller = '', next_check_at_ms = ?1
+                 WHERE state = 'ready' AND expires_at_ms <= ?1",
                 [now_ms],
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiry_preserves_a_live_claim_until_restart_recovery() {
+        let path = crate::test_scratch::Scratch::database("search-card-live-claim");
+        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            path.to_string_lossy(),
+        ))
+        .unwrap();
+        let row = WaitingSearchRow {
+            resume_id: "wsr-claim".into(),
+            caller: "caller".into(),
+            payload: "reviewed search".into(),
+            budget_owner: "tracker".into(),
+            request_id: "request".into(),
+            first_pending_at_ms: 10,
+            expires_at_ms: 20,
+            next_check_at_ms: 19,
+        };
+        store.insert_search_card(&row).unwrap();
+        assert!(store.hand_out_search_card(&row.resume_id).unwrap());
+        assert_eq!(
+            store
+                .claim_search_card(&row.resume_id, "caller", 19)
+                .unwrap(),
+            Some((row.payload, 20, 19))
+        );
+
+        assert_eq!(store.prune_search_cards(20).unwrap(), 0);
+        assert!(store
+            .pending_search_card_withdrawals(8, 20)
+            .unwrap()
+            .is_empty());
+
+        store.recover_search_cards().unwrap();
+        let queued = store.pending_search_card_withdrawals(8, 20).unwrap();
+        assert_eq!(queued.len(), 1, "the claim must still exist for recovery");
+        assert_eq!(queued[0].resume_id, row.resume_id);
+        assert_eq!(queued[0].request_id, row.request_id);
     }
 }

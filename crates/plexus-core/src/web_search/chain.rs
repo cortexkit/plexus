@@ -1,7 +1,7 @@
 //! Provider admission for every web search: plexus finds the providers that
 //! could serve, routing chooses one, and plexus dispatches it.
 
-use super::card_wait::StoredSearch;
+use super::card_wait::{ReviewedDispatch, StoredSearch};
 use super::routing::{self, RouteRef, RoutingPeer};
 use super::*;
 use crate::governance::{DispatchOutcome, Reservation};
@@ -1087,8 +1087,8 @@ impl WebSearchService {
         })
     }
 
-    /// Run the approved request without routing or a cache read. `Ok(None)`
-    /// means authorization left too little time for a full vendor attempt.
+    /// Run the approved request without routing or a cache read. Distinguish
+    /// expiry from a short deadline so the caller can withdraw an expired card.
     pub(super) fn dispatch_reviewed_search<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         &self,
         engine: &GovernanceEngine<C, T>,
@@ -1097,7 +1097,7 @@ impl WebSearchService {
         budget_hold: Option<budget::Hold<'_>>,
         resume: bool,
         expires_at_ms: i64,
-    ) -> Result<Option<WebSearchResponse>, WebSearchRefusal> {
+    ) -> Result<ReviewedDispatch, WebSearchRefusal> {
         let store = engine.store();
         let name = &stored.provider;
         let caller = &audit.search.caller.clone();
@@ -1207,10 +1207,10 @@ impl WebSearchService {
                 request = authority.bind(request);
             }
             if !self.reviewed_dispatch_fits(audit.deadline) {
-                return Ok(None);
+                return Ok(ReviewedDispatch::NotEnoughTime);
             }
             if self.now_ms() >= expires_at_ms {
-                return Err(card_wait::spend_limit_reached(&stored.card));
+                return Ok(ReviewedDispatch::Expired);
             }
             audit.search.resolved(&connection, &action);
             audit.search.new_attempt();
@@ -1262,7 +1262,7 @@ impl WebSearchService {
                     "spend_approval_pending",
                     "not enough time remains to send the approved search",
                 );
-                return Ok(None);
+                return Ok(ReviewedDispatch::NotEnoughTime);
             }
             let budget_request = &stored.card.request;
             if self.now_ms() >= expires_at_ms {
@@ -1271,7 +1271,7 @@ impl WebSearchService {
                     "spend_limit_reached",
                     "the reviewed search expired before dispatch",
                 );
-                return Err(card_wait::spend_limit_reached(&stored.card));
+                return Ok(ReviewedDispatch::Expired);
             }
             let attribution = budget::Attribution {
                 agent_id: budget_request.agent_id.clone(),
@@ -1330,7 +1330,7 @@ impl WebSearchService {
                             self.now_ms(),
                         );
                     }
-                    Ok(Some(WebSearchResponse {
+                    Ok(ReviewedDispatch::Served(WebSearchResponse {
                         results,
                         backend: name.clone(),
                         cached: false,

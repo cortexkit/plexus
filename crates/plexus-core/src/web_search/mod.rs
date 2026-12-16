@@ -302,6 +302,7 @@ pub struct WebSearchService {
     /// Without one, a search that needs a vendor is refused as retryable.
     router: Option<Arc<dyn routing::RoutingPeer>>,
     budget_peer: Option<budget::CatalogBudgetPeer>,
+    withdrawal_outage: std::sync::atomic::AtomicBool,
     card_wait_clock: card_wait::WaitClock,
     /// The last `role.describe` answer that served search, with the clock
     /// time until which it is trusted.
@@ -345,6 +346,7 @@ impl WebSearchService {
             chain_cooldowns: Default::default(),
             router: None,
             budget_peer: None,
+            withdrawal_outage: Default::default(),
             card_wait_clock: Default::default(),
             routing_describe: Default::default(),
             route_fact_publisher: None,
