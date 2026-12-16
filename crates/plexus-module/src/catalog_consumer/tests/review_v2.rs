@@ -529,7 +529,7 @@ async fn reviewed_action_update_samples_include_titles_and_preserved_access() {
     actions[0]["input_schema"] =
         json!({"type":"object", "properties":{"url":{"type":"string"}}, "required":["url"]});
     actions[0]["targets"] = json!([{"pointer":"/url", "kind":"web.host"}]);
-    actions[0]["words"] = json!({"to":"search issues at", "does":"searches issues"});
+    actions[0]["words"] = json!({"to":"send issue searches to", "does":"sends issue searches"});
     actions.remove(1);
     actions.push(json!({
         "name":"send_email",
@@ -551,7 +551,7 @@ async fn reviewed_action_update_samples_include_titles_and_preserved_access() {
                 }},
                 {"change":"changed", "label":"search_issues", "before":{
                     "risk":"read", "ask_first":false, "targets":[]
-                }, "after":{"risk":"write", "ask_first":true, "targets":["web.host"], "title":"Search issues at"}},
+                }, "after":{"risk":"write", "ask_first":true, "targets":["web.host"], "title":"Send issue searches"}},
                 {"change":"added", "label":"send_email", "after":{
                     "risk":"destructive", "ask_first":true, "targets":["email"], "title":"Send mail"
                 }},
