@@ -388,7 +388,7 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
 
     crate::test_support::assert_loopback_is_not_proxied();
     let (url, vendor) = crate::test_http::FixedRequestServer::start(
-        5,
+        6,
         "server-listed plugin",
         |index, request| {
             assert!(request.starts_with("POST /mcp HTTP/1.1"), "{request}");
@@ -396,9 +396,10 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
                 serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             let method = body["method"].as_str().unwrap();
             let result = match (index, method) {
-            (0, "initialize") => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
-            (1, "notifications/initialized") => return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
-            (2 | 4, "tools/list") => {
+             (0, "server/discover") => return "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+             (1, "initialize") => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
+             (2, "notifications/initialized") => return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+             (3 | 5, "tools/list") => {
                 let tool = |name, annotations| json!({"name":name,"inputSchema":{"type":"object"},"annotations":annotations});
                 let mut tools = vec![
                     tool("find-page", json!({"readOnlyHint":true})),
@@ -406,12 +407,12 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
                     tool("remove", json!({"destructiveHint":true})),
                     tool("hidden", json!({"readOnlyHint":true})),
                 ];
-                if index == 4 {
+                 if index == 5 {
                     tools.push(tool("later", json!({"readOnlyHint":true})));
                 }
                 json!({"tools":tools})
             }
-            (3, "tools/call") => {
+             (4, "tools/call") => {
                 assert_eq!(body["params"]["name"], "find-page");
                 json!({"content":[{"type":"text","text":"found"}]})
             }

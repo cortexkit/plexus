@@ -129,6 +129,26 @@ fn catalog_app_key_is_carried_into_mcp_connection_config() {
 
 use std::net::TcpListener;
 
+pub(super) fn start_legacy_wire<F>(
+    requests: usize,
+    label: &'static str,
+    handler: F,
+) -> (String, crate::test_http::FixedRequestServer)
+where
+    F: Fn(usize, &str) -> String + Send + 'static,
+{
+    crate::test_http::FixedRequestServer::start(requests + 1, label, move |index, wire| {
+        // Keep the scripted legacy exchange intact after the discovery probe.
+        if index == 0 {
+            let request: Value =
+                serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(request["method"], "server/discover");
+            return response(400, "", "");
+        }
+        handler(index - 1, wire)
+    })
+}
+
 pub(super) fn start_server<F>(
     requests: usize,
     handler: F,
@@ -136,40 +156,39 @@ pub(super) fn start_server<F>(
 where
     F: Fn(usize, &str) -> String + Send + 'static,
 {
-    let (base, task) =
-        crate::test_http::FixedRequestServer::start(requests, "MCP", move |index, wire| {
-            let reply = handler(index, wire);
-            // Canned JSON fixtures describe the result, not the request counter.
-            // Echo the actual RPC id just as a conforming server does. Protocol
-            // mismatch tests use FixedRequestServer directly, without this helper.
-            let Some((headers, body)) = reply.split_once("\r\n\r\n") else {
-                return reply;
-            };
-            if !headers.contains("Content-Type: application/json") {
-                return reply;
-            }
-            let Some(request) = wire
-                .split_once("\r\n\r\n")
-                .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
-            else {
-                return reply;
-            };
-            let Ok(mut envelope) = serde_json::from_str::<Value>(body) else {
-                return reply;
-            };
-            if request.get("id").is_none()
-                || (!envelope.get("result").is_some() && !envelope.get("error").is_some())
-            {
-                return reply;
-            }
-            envelope["id"] = request["id"].clone();
-            let encoded = envelope.to_string();
-            let headers = headers.replace(
-                &format!("Content-Length: {}", body.len()),
-                &format!("Content-Length: {}", encoded.len()),
-            );
-            format!("{headers}\r\n\r\n{encoded}")
-        });
+    let (base, task) = start_legacy_wire(requests, "MCP", move |index, wire| {
+        let reply = handler(index, wire);
+        // Canned JSON fixtures describe the result, not the request counter.
+        // Echo the actual RPC id just as a conforming server does. Protocol
+        // mismatch tests use FixedRequestServer directly, without this helper.
+        let Some((headers, body)) = reply.split_once("\r\n\r\n") else {
+            return reply;
+        };
+        if !headers.contains("Content-Type: application/json") {
+            return reply;
+        }
+        let Some(request) = wire
+            .split_once("\r\n\r\n")
+            .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+        else {
+            return reply;
+        };
+        let Ok(mut envelope) = serde_json::from_str::<Value>(body) else {
+            return reply;
+        };
+        if request.get("id").is_none()
+            || (!envelope.get("result").is_some() && !envelope.get("error").is_some())
+        {
+            return reply;
+        }
+        envelope["id"] = request["id"].clone();
+        let encoded = envelope.to_string();
+        let headers = headers.replace(
+            &format!("Content-Length: {}", body.len()),
+            &format!("Content-Length: {}", encoded.len()),
+        );
+        format!("{headers}\r\n\r\n{encoded}")
+    });
     (format!("{base}/mcp"), task)
 }
 

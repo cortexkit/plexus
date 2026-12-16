@@ -36,6 +36,9 @@ use crate::transport::{
     Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
 };
 
+mod modern;
+use modern::WireMode;
+
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const MCP_PROTOCOL_VERSION_JUNE: &str = "2025-06-18";
 pub(crate) const MAX_TOOL_PAGES: usize = 100;
@@ -389,6 +392,7 @@ pub struct McpRemoteTransport {
     default_config: McpRemoteConfig,
     configs: Arc<Mutex<HashMap<String, McpRemoteConfig>>>,
     entries: Arc<Mutex<HashMap<String, Arc<PooledEntry>>>>,
+    eras: Arc<modern::EraCache>,
     next_request_id: Arc<AtomicU64>,
     /// How many times a panic was recovered from: a dispatch that panicked
     /// while holding its connection, or a poisoned entry the sweep evicted.
@@ -415,6 +419,7 @@ impl McpRemoteTransport {
             default_config,
             configs: Arc::new(Mutex::new(HashMap::new())),
             entries: Arc::new(Mutex::new(HashMap::new())),
+            eras: Arc::default(),
             next_request_id: Arc::new(AtomicU64::new(1)),
             panic_recoveries: Arc::new(AtomicU64::new(0)),
             clock: TransportClock::real(),
@@ -613,9 +618,15 @@ impl McpRemoteTransport {
                     "tools/list",
                     params,
                 );
-                self.rpc_with_reconnect(&mut state, &config, body, credential)
-                    .map(|(response, _)| response)
-                    .map_err(McpCallError::into_remote)
+                self.rpc(
+                    &connection.connection_id,
+                    &mut state,
+                    &config,
+                    body,
+                    credential,
+                )
+                .map(|(response, _)| response)
+                .map_err(McpCallError::into_remote)
             })
             .map_err(|error| match error {
                 ToolPagesError::Fetch(error) | ToolPagesError::Action(error) => error,
@@ -716,27 +727,29 @@ impl McpRemoteTransport {
         state: &mut ConnectionEntry,
         config: &McpRemoteConfig,
         credential: &ResolvedCredential,
+        version: &'static str,
     ) -> Result<Option<HttpReply>, AttemptError> {
         if state.initialized {
             return Ok(None);
         }
         reset_session(state);
+        state.protocol_version = version;
         let initialize = json!({
             "jsonrpc": "2.0",
             "id": self.next_request_id.fetch_add(1, Ordering::Relaxed),
             "method": "initialize",
             "params": {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": version,
                 "capabilities": {},
-                "clientInfo": {"name": "ck-plexus", "version": env!("CARGO_PKG_VERSION")}
+                "clientInfo": client_info()
             }
         });
-        let reply = self.post_json(state, config, &initialize, credential)?;
+        let reply = self.post_json(state, config, &initialize, credential, WireMode::Legacy)?;
         if !is_successful_rpc(&reply) {
             return Ok(Some(reply));
         }
         state.protocol_version = match reply.body["result"].get("protocolVersion") {
-            None => MCP_PROTOCOL_VERSION,
+            None => version,
             Some(Value::String(version)) if version == MCP_PROTOCOL_VERSION => MCP_PROTOCOL_VERSION,
             Some(Value::String(version)) if version == MCP_PROTOCOL_VERSION_JUNE => {
                 MCP_PROTOCOL_VERSION_JUNE
@@ -782,10 +795,13 @@ impl McpRemoteTransport {
         config: &McpRemoteConfig,
         body: Value,
         credential: &ResolvedCredential,
+        version: &'static str,
     ) -> Result<(Value, Option<crate::manifest::ErrorSignal>), McpCallError> {
         let mut retry = true;
         loop {
-            let initialized_reply = match self.ensure_initialized(state, config, credential) {
+            let initialized_reply = match self
+                .ensure_initialized(state, config, credential, version)
+            {
                 Ok(Some(reply)) => Some(reply),
                 Ok(None) => None,
                 Err(error) => return Err(McpCallError::BeforeCall(Box::new(attempt_error(error)))),
@@ -793,7 +809,7 @@ impl McpRemoteTransport {
             let before_call = initialized_reply.is_some();
             let reply = match initialized_reply {
                 Some(reply) => reply,
-                None => match self.post_json(state, config, &body, credential) {
+                None => match self.post_json(state, config, &body, credential, WireMode::Legacy) {
                     Ok(reply) => reply,
                     Err(error) => return Err(attempt_error(error)),
                 },
@@ -807,21 +823,7 @@ impl McpRemoteTransport {
                 reset_session(state);
                 continue;
             }
-            let signal = reply.error_signal;
-            return classify_reply(reply, state, before_call)
-                .map(|value| (value, signal))
-                .map_err(|error| {
-                    let error = McpCallError::Remote(error);
-                    let error = match signal {
-                        Some(signal) => McpCallError::Signaled(signal, Box::new(error)),
-                        None => error,
-                    };
-                    if before_call {
-                        McpCallError::BeforeCall(Box::new(error))
-                    } else {
-                        error
-                    }
-                });
+            return finish_rpc_reply(reply, state, before_call);
         }
     }
 
@@ -831,6 +833,7 @@ impl McpRemoteTransport {
         config: &McpRemoteConfig,
         body: &Value,
         credential: &ResolvedCredential,
+        mode: WireMode,
     ) -> Result<HttpReply, AttemptError> {
         // A short throttle from an earlier response is waited out; a long one
         // refuses this request rather than parking the thread, and the
@@ -844,11 +847,21 @@ impl McpRemoteTransport {
                 )))
             }
         }
-        let mut headers = request_headers(config, credential, state.session_id.as_deref())?;
-        headers.insert(
-            "mcp-protocol-version",
-            HeaderValue::from_static(state.protocol_version),
-        );
+        let legacy = matches!(mode, WireMode::Legacy);
+        let session_id = if legacy {
+            state.session_id.as_deref()
+        } else {
+            None
+        };
+        let mut headers = request_headers(config, credential, session_id)?;
+        if legacy {
+            headers.insert(
+                "mcp-protocol-version",
+                HeaderValue::from_static(state.protocol_version),
+            );
+        } else {
+            modern::apply_headers(&mut headers, body)?;
+        }
         let deadline = Instant::now()
             .checked_add(config.request_timeout)
             .unwrap_or_else(Instant::now);
@@ -862,13 +875,13 @@ impl McpRemoteTransport {
         })?;
         let deadline = leg.deadline(deadline);
         let response = self.send_leg(builder, deadline, &config.endpoint)?;
-        let responder = SseResponder {
+        let responder = legacy.then_some(SseResponder {
             client: &state.client,
             endpoint: &config.endpoint,
             headers,
             deadline,
             transport: self,
-        };
+        });
         let signals = if body.get("method").and_then(Value::as_str) == Some("tools/call") {
             body.pointer("/params/name")
                 .and_then(Value::as_str)
@@ -878,8 +891,8 @@ impl McpRemoteTransport {
         } else {
             &[]
         };
-        let mut reply = decode_response(response, body.get("id"), Some(responder), signals)?;
-        reply.sent_session = state.session_id.is_some();
+        let mut reply = decode_response(response, body.get("id"), responder, signals, mode)?;
+        reply.sent_session = session_id.is_some();
         Ok(reply)
     }
 
@@ -921,7 +934,7 @@ impl McpRemoteTransport {
         if (200..300).contains(&status) {
             return Ok(None);
         }
-        let mut reply = decode_response(response, None, None, &[])?;
+        let mut reply = decode_response(response, None, None, &[], WireMode::Legacy)?;
         reply.sent_session = state.session_id.is_some();
         Ok(Some(reply))
     }
@@ -977,6 +990,10 @@ fn request_headers(
     Ok(headers)
 }
 
+fn client_info() -> Value {
+    json!({"name": "ck-plexus", "version": env!("CARGO_PKG_VERSION")})
+}
+
 impl Default for McpRemoteTransport {
     fn default() -> Self {
         Self::build(McpRemoteConfig::default())
@@ -1029,7 +1046,13 @@ impl Transport for McpRemoteTransport {
         // tells the caller the outcome is unknown: the request may have been
         // sent.
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            self.rpc_with_reconnect(&mut state, &config, body, credential)
+            self.rpc(
+                &request.connection_id,
+                &mut state,
+                &config,
+                body,
+                credential,
+            )
         }));
         let outcome = match outcome {
             Ok(outcome) => outcome,
@@ -1111,6 +1134,10 @@ impl Transport for McpRemoteTransport {
 
 fn call_error_response(error: McpCallError) -> TransportResponse {
     match error {
+        McpCallError::ServerInputRequired => TransportResponse {
+            transmission: TransmissionState::NotSent,
+            ..TransportResponse::vendor_error("server_input_required_unsupported")
+        },
         McpCallError::Signaled(signal, error) => {
             call_error_response(*error).with_error_signal(Some(signal))
         }
@@ -1266,6 +1293,7 @@ enum McpCallError {
     BeforeCall(Box<McpCallError>),
     Remote(McpRemoteError),
     Http(HttpAttemptFailure),
+    ServerInputRequired,
 }
 
 impl McpCallError {
@@ -1277,6 +1305,7 @@ impl McpCallError {
             Self::Http(HttpAttemptFailure::Timeout) => McpRemoteError::Timeout,
             Self::Http(HttpAttemptFailure::Connect) => McpRemoteError::Connection,
             Self::Http(_) => McpRemoteError::OutcomeUnknown,
+            Self::ServerInputRequired => McpRemoteError::Protocol,
         }
     }
 }
@@ -1317,6 +1346,7 @@ fn decode_response(
     expected_id: Option<&Value>,
     responder: Option<SseResponder<'_>>,
     signals: &[crate::manifest::ErrorSignalRule],
+    mode: WireMode,
 ) -> Result<HttpReply, AttemptError> {
     let status = response.status().as_u16();
     let path = response.url().path().to_owned();
@@ -1395,7 +1425,9 @@ fn decode_response(
     if !success {
         if let Some(delay) = retry_after {
             eprintln!(warn transport: "MCP vendor throttle: status={status} path={path} retry_after_ms={}", duration_ms(delay));
-        } else {
+        } else if !(matches!(mode, WireMode::Probe) && matches!(status, 400 | 404 | 405)) {
+            // These probe statuses can be part of era negotiation, not a
+            // failed tool request. Auth and other failures still get logged.
             crate::rest_api::log_vendor_error(
                 "MCP",
                 &reqwest::Method::POST,
@@ -1405,19 +1437,19 @@ fn decode_response(
                 None,
             );
         }
+        let parsed = (!body.truncated)
+            .then(|| serde_json::from_str::<Value>(&text).ok())
+            .flatten();
         return Ok(HttpReply {
             error_signal: crate::error_signals::evaluate(
                 signals,
                 status,
                 &headers,
-                (!body.truncated)
-                    .then(|| serde_json::from_str::<Value>(&text).ok())
-                    .flatten()
-                    .as_ref(),
+                parsed.as_ref(),
             ),
             status,
             retry_after,
-            body: Value::Null,
+            body: parsed.unwrap_or(Value::Null),
             session_id,
             sent_session: false,
         });
@@ -1620,6 +1652,26 @@ fn read_matching_sse_response(
             return Err(AttemptError::Local(McpRemoteError::Protocol));
         }
     }
+}
+
+type RpcResult = Result<(Value, Option<crate::manifest::ErrorSignal>), McpCallError>;
+
+fn finish_rpc_reply(reply: HttpReply, state: &mut ConnectionEntry, before_call: bool) -> RpcResult {
+    let signal = reply.error_signal;
+    classify_reply(reply, state, before_call)
+        .map(|value| (value, signal))
+        .map_err(|error| {
+            let error = McpCallError::Remote(error);
+            let error = match signal {
+                Some(signal) => McpCallError::Signaled(signal, Box::new(error)),
+                None => error,
+            };
+            if before_call {
+                McpCallError::BeforeCall(Box::new(error))
+            } else {
+                error
+            }
+        })
 }
 
 fn classify_reply(
