@@ -17,14 +17,25 @@ fn retry_ms(failures: u32) -> u64 {
 }
 
 trait Peer: Send + Sync {
-    fn owner(&self) -> Option<String>;
+    fn owner(&self) -> Result<String, MissingOwner>;
     fn ingest(&self, owner: &str, params: Value) -> Result<Value, ModuleCallError>;
 }
 
+enum MissingOwner {
+    NotInstalled,
+    Unavailable,
+}
+
 impl Peer for SubcPrefrontalRoutePeer {
-    fn owner(&self) -> Option<String> {
-        let modules = self.catalog_modules(TIMEOUT).ok()?;
-        crate::web_search::routing::catalog_owner(&modules, cortexkit_role_budget::CONTRACT).ok()
+    fn owner(&self) -> Result<String, MissingOwner> {
+        let catalog = self
+            .catalog_for_discovery(TIMEOUT)
+            .map_err(|_| MissingOwner::Unavailable)?;
+        if !catalog.tracker_installed {
+            return Err(MissingOwner::NotInstalled);
+        }
+        crate::web_search::routing::catalog_owner(&catalog.modules, cortexkit_role_budget::CONTRACT)
+            .map_err(|_| MissingOwner::Unavailable)
     }
 
     fn ingest(&self, owner: &str, params: Value) -> Result<Value, ModuleCallError> {
@@ -100,11 +111,16 @@ impl UsageDrain {
 
         // Do not wait on the owner while holding a store transaction. When no
         // owner is running, back off discovery for the whole queue.
-        let Some(owner) = self.peer.owner() else {
-            self.note_outage();
-            let delay = Duration::from_millis(retry_ms(self.owner_absent_failures));
-            self.owner_absent_failures = self.owner_absent_failures.saturating_add(1);
-            return Ok(Some(delay));
+        let owner = match self.peer.owner() {
+            Ok(owner) => owner,
+            Err(reason) => {
+                if matches!(reason, MissingOwner::Unavailable) {
+                    self.note_outage();
+                }
+                let delay = Duration::from_millis(retry_ms(self.owner_absent_failures));
+                self.owner_absent_failures = self.owner_absent_failures.saturating_add(1);
+                return Ok(Some(delay));
+            }
         };
         self.owner_absent_failures = 0;
 

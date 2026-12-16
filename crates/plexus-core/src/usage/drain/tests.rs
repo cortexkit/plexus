@@ -14,10 +14,11 @@ struct StandIn {
 }
 
 impl Peer for StandIn {
-    fn owner(&self) -> Option<String> {
+    fn owner(&self) -> Result<String, MissingOwner> {
         self.running
             .load(Ordering::Relaxed)
             .then(|| "astrocyte".into())
+            .ok_or(MissingOwner::NotInstalled)
     }
 
     fn ingest(&self, owner: &str, params: Value) -> Result<Value, ModuleCallError> {
@@ -64,6 +65,8 @@ fn restart_and_owner_recovery_preserve_exact_payload_for_redelivery() {
         let mut drain = UsageDrain::with_peer(store.clone(), peer.clone());
         assert_eq!(drain.pass(&|| 123).unwrap(), Some(Duration::from_secs(1)));
         assert_eq!(drain.pass(&|| 1_123).unwrap(), Some(Duration::from_secs(2)));
+        assert!(!drain.outage_warned, "an absent Tracker is not an outage");
+        assert_eq!(store.pending_usage(1).unwrap()[0].failures, 0);
         assert!(peer.calls.lock().unwrap().is_empty());
     }
     {
@@ -71,6 +74,7 @@ fn restart_and_owner_recovery_preserve_exact_payload_for_redelivery() {
         peer.running.store(true, Ordering::Relaxed);
         let mut drain = UsageDrain::with_peer(store.clone(), peer.clone());
         assert_eq!(drain.pass(&|| 3_123).unwrap(), Some(Duration::from_secs(1)));
+        assert!(drain.outage_warned, "an installed Tracker failed to answer");
         assert_eq!(store.pending_usage(1).unwrap()[0].failures, 1);
     }
     let store = open();

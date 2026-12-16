@@ -340,6 +340,14 @@ impl SubcPrefrontalRoutePeer {
     /// Absent entries are dropped and starting or restarting entries keep
     /// marks from their last running entry. Route authorization is independent.
     pub fn catalog_modules(&self, timeout: std::time::Duration) -> Result<Value, ModuleCallError> {
+        self.catalog_for_discovery(timeout)
+            .map(|catalog| catalog.modules)
+    }
+
+    pub(crate) fn catalog_for_discovery(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<DiscoveryCatalog, ModuleCallError> {
         let consumer = Arc::clone(&self.consumer);
         let connection_file = self.connection_file.clone();
         let Some(runtime) = self.runtime.as_ref() else {
@@ -347,9 +355,7 @@ impl SubcPrefrontalRoutePeer {
         };
         blocking_route_call(|| {
             run_on(runtime, async move {
-                let (_, modules) =
-                    read_catalog_for_discovery(&consumer, &connection_file, timeout).await?;
-                Ok(modules)
+                read_catalog_for_discovery(&consumer, &connection_file, timeout).await
             })
         })
         .map_err(|_| ModuleCallError::NoAnswer)
@@ -419,17 +425,30 @@ impl SubcPrefrontalRoutePeer {
     }
 }
 
+pub(crate) struct DiscoveryCatalog {
+    pub(crate) generation: u64,
+    pub(crate) modules: Value,
+    pub(crate) tracker_installed: bool,
+}
+
 /// Read a complete snapshot for discovery, including after a catalog watch
 /// generation change. A failed read does not change the last observed marks.
 pub(crate) async fn read_catalog_for_discovery(
     consumer: &subc_client_rs::SubcConsumer,
     connection_file: &Path,
     timeout: std::time::Duration,
-) -> Result<(u64, Value), PrefrontalRouteError> {
+) -> Result<DiscoveryCatalog, PrefrontalRouteError> {
     let list = tokio::time::timeout(timeout, consumer.catalog_list())
         .await
         .map_err(|_| PrefrontalRouteError::OutcomeUnknown)?
         .map_err(|_| PrefrontalRouteError::NotSent)?;
+    // Ufuk chose, 16 Dec: no Tracker means no limits and no reports. Only a
+    // missing astrocyte entry counts as absent; even a stopped or draining
+    // Tracker is installed, whether or not discovery can find a routable owner.
+    let tracker_installed = list
+        .modules
+        .iter()
+        .any(|entry| entry.module_id == "astrocyte");
     let mut entries = list
         .modules
         .iter()
@@ -437,7 +456,11 @@ pub(crate) async fn read_catalog_for_discovery(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| PrefrontalRouteError::Transport)?;
     crate::subc_catalog::project_for_discovery(connection_file, &mut entries);
-    Ok((list.generation, Value::Array(entries)))
+    Ok(DiscoveryCatalog {
+        generation: list.generation,
+        modules: Value::Array(entries),
+        tracker_installed,
+    })
 }
 
 fn service_error(failure: RouteCallFailure) -> subc_protocol::ErrorBody {

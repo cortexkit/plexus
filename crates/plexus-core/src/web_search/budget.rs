@@ -63,6 +63,14 @@ impl CatalogBudgetPeer {
         }
     }
 
+    pub(super) fn tracker_absent(&self) -> bool {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.tracker_absent(),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { .. } => false,
+        }
+    }
+
     pub(super) fn check(
         &self,
         attempt_id: &str,
@@ -70,6 +78,9 @@ impl CatalogBudgetPeer {
         attribution: Option<&Attribution>,
         wait_for_spending_card: bool,
     ) -> Result<Check<'_>, WebSearchRefusal> {
+        if self.tracker_absent() {
+            return Ok(Check::Allow(None));
+        }
         let mut request = contract::VerdictRequest::new(
             format!("plexus:ws:{attempt_id}"),
             contract::Kind::Search,

@@ -1587,7 +1587,7 @@ struct GithubBotLeg<'a> {
     binding: Option<&'a crate::github::vocabulary::ActionBinding>,
 }
 
-type SearchUsage<'a> = &'a dyn Fn(&TransportResponse) -> crate::usage::Report<'a>;
+type SearchUsage<'a> = &'a dyn Fn(&TransportResponse) -> Option<crate::usage::Report<'a>>;
 
 /// The pre-dispatch check that an authorized call's target is still current.
 /// `Err((code, message))` refuses the call as not sent with that code.
@@ -2460,23 +2460,25 @@ where
             self.abandon_marked_transmit(reservation);
             self.abandon_unsent_reservation(reservation);
         }
-        let usage = if response.transmission == TransmissionState::NotSent {
-            None
-        } else if let Some(build) = search_usage {
-            Some(build(&response))
-        } else {
-            self.connector_usage_owner
-                .as_ref()
-                .filter(|_| credential_used)
-                .map(|owner| {
-                    crate::usage::Report::request(
-                        &reservation.request_id,
-                        &connection.app_key,
-                        &reservation.action,
-                        occurred_at_ms,
-                        Some(owner),
-                    )
-                })
+        let usage = || {
+            if response.transmission == TransmissionState::NotSent {
+                None
+            } else if let Some(build) = search_usage {
+                build(&response)
+            } else {
+                self.connector_usage_owner
+                    .as_ref()
+                    .filter(|_| credential_used)
+                    .map(|owner| {
+                        crate::usage::Report::request(
+                            &reservation.request_id,
+                            &connection.app_key,
+                            &reservation.action,
+                            occurred_at_ms,
+                            Some(owner),
+                        )
+                    })
+            }
         };
         if response.provider_auth_status() == Some(401) {
             if let Some(authority) = handle_authority.as_ref() {
@@ -2486,7 +2488,7 @@ where
                         .expect("handle came from seams")
                         .handle_auth_failure(&connection, authority);
                 }
-                self.audit_dispatch_result(reservation, &response, usage.as_ref());
+                self.audit_dispatch_result(reservation, &response, usage().as_ref());
                 // The request reached the vendor, which refused the token: for
                 // the decision plane that is an executed call that failed, the
                 // same as any other vendor failure below.
@@ -2515,7 +2517,7 @@ where
             }
         }
         let outcome = outcome_from_transport(&response);
-        self.audit_dispatch_result(reservation, &response, usage.as_ref());
+        self.audit_dispatch_result(reservation, &response, usage().as_ref());
 
         let reconciliation = if matches!(outcome, TransportOutcome::OutcomeUnknown)
             && reservation.risk != Risk::Read
