@@ -299,7 +299,7 @@ async fn production_phone_can_review_and_change_server_tools() {
     let dev_approve = rig.call(APPROVE, approve.clone()).await;
     let dev_set = rig.call(SET, set.clone()).await;
     crate::test_fixtures::check_captured_samples(
-        "connections-app-v1.10",
+        "connections-app-v1",
         "PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES",
         vec![
             (

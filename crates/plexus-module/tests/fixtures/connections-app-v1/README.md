@@ -88,11 +88,29 @@ command, and adds only one selected remote server at a time. For an inline
 header, `needs_vault_key` means the app must send the value to the vault first.
 The preview and the Service Connections request never carry that value.
 
+## Server tool review from a phone
+
+`phone-tools-pinned.json` and `phone-tools-held.json` are two `connections.tools`
+replies for the same tool: the approved baseline and the newly seen revision with
+`tool_changed_requires_approval`. `phone-tools-stale-revision.json` shows
+`connections.tools.approve` refusing the old revision with `tool_revision_changed`.
+Read `connections.tools` again before asking the person to approve the current revision.
+
+`phone-tools-approve.json` approves the current revision, and `phone-tools-set.json`
+shows `connections.tools.set` re-enabling the tool. Both call `operator.confirm`
+before applying changes. For all three tool operations, the daemon must put
+`"peer_build": "production"` in the phone's route bind.
+`development-phone-tools-approve.json` and
+`development-phone-tools-set.json` show the `caller_not_allowed` refusals.
+
+## Regenerating samples
+
 Regenerate on Linux from the repository root:
 
 ```sh
 PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::connections_app_samples -- --exact
+PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::tools::production_phone_can_review_and_change_server_tools -- --exact
 ```
 
-The test regenerates `SHA256SUMS` with the samples. In compare mode it checks
-the captures byte for byte.
+Each test regenerates its own samples and refreshes the shared `SHA256SUMS`.
+In compare mode the tests check their captures byte for byte.

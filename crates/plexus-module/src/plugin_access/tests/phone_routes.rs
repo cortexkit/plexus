@@ -189,19 +189,13 @@ async fn paired_app_can_list_grant_and_revoke() {
     assert_eq!(revoked, json!({"result":{"state":"none"}}));
     assert_eq!(call(list_request).reply().await, listed);
     assert_eq!(call(revoke_request.clone()).reply().await, revoked);
-    crate::test_fixtures::check_captured_samples(
-        "plugin-access-v1.4",
-        "PLEXUS_REGENERATE_PAIRED_PLUGIN_ACCESS_FIXTURES",
-        vec![
-            (
-                "paired-grant.json",
-                json!({"request":grant_request,"reply":granted}),
-            ),
-            (
-                "paired-revoke.json",
-                json!({"request":revoke_request,"reply":revoked}),
-            ),
-        ],
+    pin(
+        "paired-grant.json",
+        json!({"request":grant_request,"reply":granted}),
+    );
+    pin(
+        "paired-revoke.json",
+        json!({"request":revoke_request,"reply":revoked}),
     );
 }
 

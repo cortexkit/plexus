@@ -38,6 +38,13 @@ row before and after capability metadata backfill, and its revoke reply.
 `revoke-confirmation-refusals.json` pins the same refusal bytes as grant
 confirmation for direct plugin, Permissions, and admin grant revokes.
 
+`paired-grant.json` and `paired-revoke.json` record `plugin_access.grant` and
+`plugin_access.revoke` after the person confirms each operation from a paired
+desktop. The handler test uses the recorded `app` bind from
+[`provider-route-binds-v1`](../provider-route-binds-v1/cases.json), with no
+`peer_build` field. Only a phone grant requires `peer_build` to be `production`.
+Phones still revoke through Cingulate's `permissions.revoke`.
+
 To regenerate the list, switch and migration replies, run
 `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access::tests::`.
 Refresh `SHA256SUMS` with `shasum -a 256 *.json entorhinal/*.json > SHA256SUMS`
