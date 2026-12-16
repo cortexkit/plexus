@@ -20,6 +20,7 @@ struct SignedPackage {
     pin: Value,
     manifest: Vec<u8>,
     connector: Vec<u8>,
+    guide: &'static [u8],
 }
 
 impl SignedPackage {
@@ -53,6 +54,7 @@ impl SignedPackage {
             pin,
             manifest,
             connector,
+            guide: GUIDE,
         }
     }
 
@@ -98,6 +100,7 @@ impl SignedPackage {
             pin,
             manifest,
             connector: Vec::new(),
+            guide: GUIDE,
         }
     }
 }
@@ -123,7 +126,7 @@ impl CatalogPeer for PackagesPeer<'_> {
             "catalog.read_blob" => &package.manifest,
             "catalog.read_member" => match params["path"].as_str().unwrap() {
                 "connector.json" => &package.connector,
-                "GUIDE.md" => GUIDE,
+                "GUIDE.md" => package.guide,
                 path => panic!("unexpected path: {path}"),
             },
             _ => unreachable!(),
@@ -513,6 +516,65 @@ async fn compact_linear_install_offers_alfonso_pick_sections() {
     let digest = sha256_hex(&canonicalize(&choices).unwrap());
     assert_eq!(reply["result"]["picks_digest"], digest);
     assert_sample("linear-with-picks.json", &reply);
+}
+
+#[tokio::test]
+async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
+    let manifest = include_bytes!("../../../../../plugins/linear/ck.json");
+    let connector = include_bytes!("../../../../../plugins/linear/connector.json");
+    let guide = include_bytes!("../../../../../plugins/linear/GUIDE.md");
+    let package = SignedPackage {
+        pin: json!({
+            "name":"@cortexkit/plugin-linear",
+            "kind":"plugin",
+            "version":"1.0.0",
+            "archive_sha256":sha256_hex(connector),
+            "manifest_sha256":sha256_hex(manifest),
+        }),
+        manifest: manifest.to_vec(),
+        connector: connector.to_vec(),
+        guide,
+    };
+    struct TwoFleet;
+    impl picks::Fleet for TwoFleet {
+        async fn identity(&self) -> Result<Value, Refusal> {
+            Ok(json!({"agents":[
+                {"agentId":"agent_0000000000000002","displayName":"Grace"},
+                {"agentId":"agent_0000000000000001","displayName":"Ada"},
+            ]}))
+        }
+    }
+
+    let mut params = review_params(&[&package], Some(json!("compact/v2")));
+    params["connect_ref"] = json!("11111111111111111111111111111111");
+    let reply = dispatch(
+        CHECK,
+        &params,
+        &PackagesPeer(&[&package]),
+        &memory_store(),
+        &TwoFleet,
+    )
+    .await;
+    let fact = only_fact(&reply);
+    let options = json!([
+        {"id":"agent_0000000000000001","label":"Ada"},
+        {"id":"agent_0000000000000002","label":"Grace"},
+    ]);
+    assert_eq!(
+        reply["result"]["card_picks"],
+        json!({"sections":[{"key":"alfonsos","kind":"alfonso",
+            "label":"Which Alfonsos may use Linear?","min":0,"max":2,"options":options}]})
+    );
+    assert_eq!(
+        fact["choices"],
+        json!([{"id":"alfonsos","label":"Which Alfonsos may use Linear?",
+            "min":0,"options":options}])
+    );
+    assert_eq!(fact["connector"]["tools"], "from_server");
+    let needs = json!([{"provider":"mcp","resource":"https://mcp.linear.app/mcp"}]);
+    assert_eq!(reply["result"]["needs"], needs);
+    assert_eq!(fact["needs"], needs);
+    assert_sample("published-linear-with-picks.json", &reply);
 }
 
 #[tokio::test]
