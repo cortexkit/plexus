@@ -6383,22 +6383,6 @@ fn the_captured_magic_context_532_timeline_attributes_each_step() {
 // poll then reads the timeline through the real handle-credential seams.
 // ---------------------------------------------------------------------------
 
-/// Stands in for the App vault: a handle connection's token comes from here,
-/// not from a stored credential binding.
-struct VaultStub;
-
-impl plexus_core::github::credential::HandleCredentialProvider for VaultStub {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        _: &str,
-    ) -> Result<plexus_core::credentials::ResolvedCredential, &'static str> {
-        Ok(plexus_core::credentials::ResolvedCredential::anonymous())
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
-
 /// The shipped `catalog/github_rest.jsonc`, optionally without the timeline
 /// read, to reproduce the manifest the fleet's handles were imported under.
 fn github_rest_manifest(with_timeline: bool) -> plexus_core::IngestedManifest {
@@ -6476,6 +6460,7 @@ fn authority_rows(path: &Path) -> Vec<String> {
 /// reddening the `expect` on the applied grant.
 #[test]
 fn an_imported_handle_reads_the_timeline_after_manifest_refresh_and_poll_grant() {
+    use plexus_core::github::credential::test_support::FixedHandleReadToken;
     use plexus_core::storage::github_store::{
         GithubGovernanceSeams, GithubHandle, GithubImportRow,
     };
@@ -6599,12 +6584,15 @@ fn an_imported_handle_reads_the_timeline_after_manifest_refresh_and_poll_grant()
     assert_eq!(again["ceiling_additions"], json!([]));
 
     // A poll through the production seams now reads the timeline.
-    let seamed = engine
+    let mut seamed = engine
         .clone()
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(VaultStub)),
+            credential_provider: None,
         }));
+    seamed.set_github_policy_tokens(Arc::new(FixedHandleReadToken(
+        plexus_core::ResolvedCredential::anonymous(),
+    )));
     let poller = Poller::new(seamed);
     set_timeline_pages(
         &engine,

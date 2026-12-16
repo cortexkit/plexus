@@ -478,6 +478,74 @@ where
         }
     }
 
+    pub(super) fn prepare_non_bot_handle_read(
+        &self,
+        reservation: &Reservation,
+        connection: &ConnectionRecord,
+        handle: &HandleAuthority,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        use BotCredentialDenial::{KindNotServed, Permanent, Transient};
+        if !handle.enabled {
+            return Err(Permanent.into());
+        }
+        // Use the repository on the authorized wire request, not the caller's
+        // principal or an installation-wide binding. Poll grants do not run
+        // the invoke resolver, so check the repository's handle here too.
+        let repository = if reservation.action == "github.issue.search" {
+            // Only a single repository can be narrowed here. The bot search
+            // path splits multi-repository searches into explicit bot legs.
+            let repositories = reservation.args["repositories"]
+                .as_array()
+                .ok_or(KindNotServed)?;
+            let [repository] = repositories.as_slice() else {
+                return Err(KindNotServed.into());
+            };
+            crate::github::canonical_repository(repository.as_str().ok_or(KindNotServed)?)
+        } else {
+            let owner = reservation.args["owner"].as_str().ok_or(KindNotServed)?;
+            let repo = reservation.args["repo"].as_str().ok_or(KindNotServed)?;
+            crate::github::canonical_repository(&format!("{owner}/{repo}"))
+        };
+        crate::github::resolver::split_repository(&repository).map_err(|_| KindNotServed)?;
+        let bound = self
+            .store
+            .github_handle_connection_for_repo(&repository)
+            .map_err(|_| Transient)?;
+        if !bound.is_some_and(|(principal, id)| {
+            principal == connection.principal && id == connection.connection_id
+        }) {
+            return Err(KindNotServed.into());
+        }
+        let identity = std::str::from_utf8(&handle.credential_reference).map_err(|_| Permanent)?;
+        if identity != crate::github::credential::app_reference(&handle.app_handle_id) {
+            return Err(Permanent.into());
+        }
+        let kind = if reservation.action == "github.issue.search" {
+            crate::github::reads::ISSUE_SEARCH_KIND
+        } else {
+            &reservation.action
+        };
+        let tokens = self.github_policy_tokens.as_ref().ok_or(Transient)?;
+        let token = tokens.prepare_handle_read(
+            &handle.agent_id,
+            identity,
+            kind,
+            &repository,
+            &reservation.args,
+        )?;
+        // The mint can outlast the handle or repository binding that selected it.
+        let current = self
+            .seams
+            .as_ref()
+            .expect("handle came from seams")
+            .handle_row(connection)
+            .map_err(|_| Transient)?;
+        if current.as_ref() != Some(handle) {
+            return Err(Transient.into());
+        }
+        Ok(token)
+    }
+
     pub(super) fn resolve_credential(
         &self,
         request: &AuthorizationRequest,

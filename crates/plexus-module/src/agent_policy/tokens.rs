@@ -72,6 +72,12 @@ struct Tokens {
     policy_refusals: Mutex<BTreeMap<String, Instant>>,
 }
 
+#[derive(Clone, Copy)]
+enum TokenUse<'a> {
+    Bot(Option<&'a ActionBinding>),
+    HandleRead,
+}
+
 impl Tokens {
     fn snapshot(&self) -> MutexGuard<'_, Snapshot> {
         self.health
@@ -101,11 +107,24 @@ impl Tokens {
         }
     }
 
-    fn applied_version(&self, agent: &str) -> Result<Option<(i64, String)>, BotCredentialFailure> {
+    fn policy_unavailable(&self, agent: &str, reason: &str, usage: TokenUse<'_>) {
+        match usage {
+            TokenUse::Bot(_) => self.refuse_policy(agent, reason),
+            // Dispatch logs handle failures, including local refusals, under
+            // one rate limit. Still wake the reader to refresh stale policy.
+            TokenUse::HandleRead => self.health.agent_policy_wakes.read.notify_one(),
+        }
+    }
+
+    fn applied_version(
+        &self,
+        agent: &str,
+        usage: TokenUse<'_>,
+    ) -> Result<Option<(i64, String)>, BotCredentialFailure> {
         self.store
             .github_policy_applied_version(agent)
             .map_err(|_| {
-                self.refuse_policy(agent, "could not read applied agent policy");
+                self.policy_unavailable(agent, "could not read applied agent policy", usage);
                 BotCredentialDenial::Transient.into()
             })
     }
@@ -118,7 +137,7 @@ impl Tokens {
     ) -> Result<(), BotCredentialFailure> {
         // After a restart the vault may report no active policy, but the
         // agent's policy-derived permissions are still applied in the store.
-        if let Some((version, sha256)) = self.applied_version(agent)? {
+        if let Some((version, sha256)) = self.applied_version(agent, TokenUse::Bot(None))? {
             self.refuse_policy(agent, reason);
             // Only the applied policy can definitively rule out a kind. A
             // missing or mismatched snapshot may catch up on the next refresh.
@@ -141,17 +160,21 @@ impl Tokens {
         kind: &str,
         repository: &str,
         active: &ActivePolicy,
-        binding: Option<&ActionBinding>,
+        usage: TokenUse<'_>,
     ) -> Result<Option<ResolvedCredential>, BotCredentialFailure> {
         let version = active.policy.version;
         let matches_active = |(applied_version, sha256): (i64, String)| {
             applied_version == version && sha256 == active.policy_sha256
         };
-        let Some(applied) = self.applied_version(agent)? else {
+        let Some(applied) = self.applied_version(agent, usage)? else {
             return Ok(None);
         };
         if !matches_active(applied) {
-            self.refuse_policy(agent, "loaded agent policy does not match applied policy");
+            self.policy_unavailable(
+                agent,
+                "loaded agent policy does not match applied policy",
+                usage,
+            );
             return Err(BotCredentialDenial::Transient.into());
         }
         // Minting may wait on GitHub. Do not use its answer if the
@@ -160,8 +183,16 @@ impl Tokens {
             let current = self.snapshot().checked.as_ref().is_some_and(|c| {
                 c.active.policy_sha256 == active.policy_sha256 && c.github.serves_kind(kind)
             });
-            if !current || !self.applied_version(agent)?.is_some_and(matches_active) {
-                self.refuse_policy(agent, "agent policy changed during credential preparation");
+            if !current
+                || !self
+                    .applied_version(agent, usage)?
+                    .is_some_and(matches_active)
+            {
+                self.policy_unavailable(
+                    agent,
+                    "agent policy changed during credential preparation",
+                    usage,
+                );
                 return Err(BotCredentialDenial::Transient.into());
             }
             Ok(())
@@ -173,6 +204,10 @@ impl Tokens {
         };
         use PolicyTokenFailure::*;
         let peer = self.peer.as_ref().ok_or(BotCredentialDenial::Transient)?;
+        let binding = match usage {
+            TokenUse::Bot(binding) => binding,
+            TokenUse::HandleRead => None,
+        };
         if binding.is_some_and(|binding| !binding.covers(kind)) {
             return Err(BotCredentialDenial::ActionDigestUnsupported.into());
         }
@@ -189,7 +224,7 @@ impl Tokens {
                 Ok(Some(credential))
             }
             Err(failure) => {
-                if failure.is_grants_action_required() {
+                if matches!(usage, TokenUse::Bot(_)) && failure.is_grants_action_required() {
                     WARN_GRANTS_ACTION_REQUIRED.call_once(|| {
                         diag!(warn governance: "vault requires an action binding: code=action_required kind={kind:?}");
                     });
@@ -223,6 +258,54 @@ impl Tokens {
 }
 
 impl GithubPolicyTokens for Tokens {
+    fn prepare_handle_read(
+        &self,
+        agent: &str,
+        identity: &str,
+        action: &str,
+        repository: &str,
+        args: &Value,
+    ) -> Result<ResolvedCredential, BotCredentialFailure> {
+        use BotCredentialDenial::{KindNotServed, Transient};
+        let (active, kind) = {
+            let snapshot = self.snapshot();
+            let checked = snapshot.checked.as_ref().ok_or(Transient)?;
+            // A repo.get suffix does not use the repository-root kind. Match
+            // its actual path and query before asking the vault for anything.
+            let kind = if action == "github.repo.get"
+                && args
+                    .get("path")
+                    .is_some_and(|path| path.as_str() != Some(""))
+            {
+                match checked
+                    .active
+                    .policy
+                    .match_repo_get_suffix(repository, args)
+                {
+                    SuffixMatch::Unique(kind) => kind,
+                    SuffixMatch::None | SuffixMatch::Ambiguous => return Err(KindNotServed.into()),
+                }
+            } else {
+                action
+            };
+            if !checked.github.serves_kind(kind)
+                || !checked.active.policy.is_github_agent_read(kind)
+            {
+                return Err(KindNotServed.into());
+            }
+            (Arc::clone(&checked.active), kind.to_owned())
+        };
+        self.prepare_selected(
+            agent,
+            identity,
+            &kind,
+            repository,
+            &active,
+            TokenUse::HandleRead,
+        )?
+        .ok_or_else(|| Transient.into())
+    }
+
     fn prepare(
         &self,
         agent: &str,
@@ -238,9 +321,14 @@ impl GithubPolicyTokens for Tokens {
             )
         });
         match checked {
-            Some((active, true)) => {
-                self.prepare_selected(agent, identity, kind, repository, &active, binding)
-            }
+            Some((active, true)) => self.prepare_selected(
+                agent,
+                identity,
+                kind,
+                repository,
+                &active,
+                TokenUse::Bot(binding),
+            ),
             other => {
                 self.allow_broad_without_policy(
                     agent,
@@ -332,7 +420,14 @@ impl GithubPolicyTokens for Tokens {
         // report it with a vault refusal and never log path segments.
         if let Some((kind, served)) = kind {
             if served {
-                match self.prepare_selected(agent, identity, &kind, repository, &active, binding) {
+                match self.prepare_selected(
+                    agent,
+                    identity,
+                    &kind,
+                    repository,
+                    &active,
+                    TokenUse::Bot(binding),
+                ) {
                     Ok(Some(token)) => return Ok(RepoGetToken::Narrowed(token)),
                     Ok(None) => {}
                     Err(failure) => {

@@ -1208,6 +1208,8 @@ fn facade_test_engine_at(
 ) {
     let seams = Arc::new(TestHandleSeams(std::sync::Mutex::new(SeamState {
         handle: HandleAuthority {
+            app_handle_id: "handle-a".into(),
+            agent_id: "agent-a".into(),
             app_handle_generation: 1,
             repo_binding_generation: 1,
             credential_generation: 1,

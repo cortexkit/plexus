@@ -32,7 +32,7 @@ use crate::decision_plane::{
 };
 use crate::fingerprint;
 use crate::github::credential::{
-    BotCredentialDenial, BotCredentialFailure, VaultKeyPath, VaultRefusalLog,
+    BotCredentialDenial, BotCredentialFailure, HandleReadRefusalLog, VaultKeyPath, VaultRefusalLog,
 };
 use crate::jcs;
 use crate::manifest::{Risk, Tier};
@@ -1421,8 +1421,10 @@ pub struct ScopedGrantRow {
 }
 
 /// Handle authority projection contains a credential reference, not a secret.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandleAuthority {
+    pub app_handle_id: String,
+    pub agent_id: String,
     pub app_handle_generation: i64,
     pub repo_binding_generation: i64,
     pub credential_generation: i64,
@@ -1559,6 +1561,7 @@ where
     gmail: Option<Arc<crate::gmail::GmailBackend>>,
     github_policy_tokens: Option<Arc<dyn crate::github::credential::GithubPolicyTokens>>,
     github_vault_refusals: Arc<VaultRefusalLog>,
+    handle_read_refusals: Arc<HandleReadRefusalLog>,
     decision_plane: Option<Arc<dyn DecisionPlane>>,
     seams: Option<Arc<dyn GovernanceSeams>>,
     /// Asks the daemon for a scope's current state when a stored approval
@@ -1621,6 +1624,7 @@ where
             gmail: self.gmail.clone(),
             github_policy_tokens: self.github_policy_tokens.clone(),
             github_vault_refusals: Arc::clone(&self.github_vault_refusals),
+            handle_read_refusals: Arc::clone(&self.handle_read_refusals),
             decision_plane: self.decision_plane.clone(),
             seams: self.seams.clone(),
             scope_reader: self.scope_reader.clone(),
@@ -1649,6 +1653,7 @@ where
             gmail: None,
             github_policy_tokens: None,
             github_vault_refusals: Arc::default(),
+            handle_read_refusals: Arc::default(),
             decision_plane: None,
             seams: None,
             scope_reader: None,
@@ -2380,7 +2385,25 @@ where
         };
         let mut narrowed = false;
         let mut broad_suffix = None;
+        let strict_handle_read = github_leg.is_none() && reservation.risk == Risk::Read;
         let credential = match (handle_authority.as_ref(), handle.as_ref()) {
+            (Some(authority), _) if strict_handle_read => {
+                match self.prepare_non_bot_handle_read(reservation, &connection, authority) {
+                    Ok(token) => token,
+                    Err(failure) => {
+                        let denial = failure.error;
+                        self.handle_read_refusals.log(
+                            &authority.app_handle_id,
+                            &reservation.action,
+                            failure,
+                        );
+                        self.abandon_marked_transmit(reservation);
+                        return self
+                            .deny_before_transmit(reservation, denial.code().into())
+                            .with_read_retryable(denial.read_retryable());
+                    }
+                }
+            }
             (Some(authority), _) => {
                 let mut key_path = VaultKeyPath::Broad;
                 // The narrowed policy kind for the vault refusal log. Broad
@@ -2570,10 +2593,12 @@ where
         };
         if response.provider_auth_status() == Some(401) {
             if let Some(authority) = handle_authority.as_ref() {
-                self.seams
-                    .as_ref()
-                    .expect("handle came from seams")
-                    .handle_auth_failure(&connection, authority);
+                if !strict_handle_read {
+                    self.seams
+                        .as_ref()
+                        .expect("handle came from seams")
+                        .handle_auth_failure(&connection, authority);
+                }
                 self.audit_dispatch_result(reservation, &response, usage.as_ref());
                 // The request reached the vendor, which refused the token: for
                 // the decision plane that is an executed call that failed, the
