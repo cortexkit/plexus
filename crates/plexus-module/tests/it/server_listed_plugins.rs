@@ -29,6 +29,17 @@ async fn linear_package_passes_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn slack_package_passes_catalog_consumer_check() {
+    check_package_with_needs(
+        "slack",
+        "Slack",
+        "https://mcp.slack.com/mcp",
+        json!([{"provider": "slack"}]),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn atlassian_package_passes_catalog_consumer_check() {
     check_package("atlassian", "Atlassian", "https://mcp.atlassian.com/v2/mcp").await;
 }
@@ -63,6 +74,7 @@ fn connector_manifests_pass_standalone_catalog_ingest() {
     for plugin in [
         "notion",
         "linear",
+        "slack",
         "atlassian",
         "figma",
         "canva",
@@ -85,6 +97,17 @@ fn connector_manifests_pass_standalone_catalog_ingest() {
 }
 
 async fn check_package(plugin: &str, title: &str, url: &str) {
+    // The general MCP sign-in is bound by exact server address.
+    check_package_with_needs(
+        plugin,
+        title,
+        url,
+        json!([{"provider": "mcp", "resource": url}]),
+    )
+    .await;
+}
+
+async fn check_package_with_needs(plugin: &str, title: &str, url: &str, needs: Value) {
     let dir = plugin_dir(plugin);
     let manifest = fs::read(dir.join("ck.json")).unwrap();
     let connector = fs::read(dir.join("connector.json")).unwrap();
@@ -136,15 +159,11 @@ async fn check_package(plugin: &str, title: &str, url: &str) {
         result["card_section"]
             .as_str()
             .unwrap()
-            .ends_with(SERVER_LISTED_CARD),
+            .lines()
+            .any(|line| line == SERVER_LISTED_CARD),
         "{plugin}: {reply}"
     );
-    // The general MCP sign-in is bound by exact server address, so the need
-    // carries the connector's transport url.
-    assert_eq!(
-        result["needs"],
-        json!([{"provider": "mcp", "resource": url}])
-    );
+    assert_eq!(result["needs"], needs);
 
     let manifest: Value = serde_json::from_slice(&manifest).unwrap();
     assert_eq!(manifest["version"], "1.0.0");

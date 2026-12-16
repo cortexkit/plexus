@@ -1,0 +1,79 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-slack",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Search and read your Slack, and send messages as you.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "90dd31ea78824bf2569bf38eab542c264bd4431d82d0528982f2bfa4ae79b256",
+      "bytes": 819
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "b2858ca9628c61c268145cdd6c1f82bfa103bffde018045d2b9c99d09aaddef3",
+      "bytes": 300
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "slack",
+        "scopes": [
+          "search:read.public",
+          "search:read.private",
+          "search:read.mpim",
+          "search:read.im",
+          "search:read.files",
+          "search:read.users",
+          "files:read",
+          "files:write",
+          "emoji:read",
+          "chat:write",
+          "channels:history",
+          "groups:history",
+          "mpim:history",
+          "im:history",
+          "channels:write",
+          "groups:write",
+          "im:write",
+          "mpim:write",
+          "reactions:read",
+          "reactions:write",
+          "pins:read",
+          "pins:write",
+          "canvases:read",
+          "canvases:write",
+          "users:read",
+          "users:read.email",
+          "channels:read",
+          "groups:read",
+          "im:read",
+          "mpim:read",
+          "lists:read",
+          "lists:write",
+          "todos:read",
+          "todos:write"
+        ]
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.slack/v1",
+      "title": "Slack",
+      "summary": "Search and read your Slack, and send messages as you.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

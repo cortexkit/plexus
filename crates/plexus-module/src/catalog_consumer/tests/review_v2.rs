@@ -24,6 +24,21 @@ struct SignedPackage {
 }
 
 impl SignedPackage {
+    fn shipped(name: &str, manifest: &[u8], connector: &[u8], guide: &'static [u8]) -> Self {
+        Self {
+            pin: json!({
+                "name":name,
+                "kind":"plugin",
+                "version":"1.0.0",
+                "archive_sha256":sha256_hex(connector),
+                "manifest_sha256":sha256_hex(manifest),
+            }),
+            manifest: manifest.to_vec(),
+            connector: connector.to_vec(),
+            guide,
+        }
+    }
+
     fn new(name: &str, version: &str, connector: Value, auth: Value) -> Self {
         let parsed = parse_catalog_manifest(&connector.to_string()).unwrap();
         let connector = serde_json::to_vec(&connector).unwrap();
@@ -90,8 +105,8 @@ impl SignedPackage {
             "https://gmailmcp.googleapis.com/mcp",
         );
         connector["name"] = json!("Google Mail");
-        connector["auth"]["oauth"]["profile_id"] = json!("google");
-        let mut auth = json!({"method":"oauth","oauth_profile":"google"});
+        connector["auth"]["oauth"]["profile_id"] = json!("google-workspace");
+        let mut auth = json!({"method":"oauth","oauth_profile":"google-workspace"});
         if !scopes.is_empty() {
             auth["scopes"] = json!(scopes);
         }
@@ -302,6 +317,27 @@ async fn oauth_scope_review_samples() {
         only_fact(&reply)["update"],
         json!({"from_version":"1.0.0","keeps_access":true,"rows":[]})
     );
+}
+
+#[tokio::test]
+async fn oauth_review_does_not_label_a_known_scope_for_an_unknown_profile() {
+    let name = "@cortexkit/plugin-example";
+    let scope = "https://www.googleapis.com/auth/gmail.readonly";
+    let package = SignedPackage::new(
+        name,
+        "1.0.0",
+        mcp_connector(&connector_key(name).unwrap(), "https://mcp.example.com/mcp"),
+        json!({"method":"oauth","oauth_profile":"mcp","scopes":[scope]}),
+    );
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["connector"]["scopes"],
+        json!([{"scope":scope,"label":null}])
+    );
+    assert!(reply["result"]["card_section"]
+        .as_str()
+        .unwrap()
+        .ends_with(&format!("Sign-in access: {scope}")));
 }
 
 #[tokio::test]
@@ -614,21 +650,12 @@ async fn compact_linear_install_offers_alfonso_pick_sections() {
 
 #[tokio::test]
 async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
-    let manifest = include_bytes!("../../../../../plugins/linear/ck.json");
-    let connector = include_bytes!("../../../../../plugins/linear/connector.json");
-    let guide = include_bytes!("../../../../../plugins/linear/GUIDE.md");
-    let package = SignedPackage {
-        pin: json!({
-            "name":"@cortexkit/plugin-linear",
-            "kind":"plugin",
-            "version":"1.0.0",
-            "archive_sha256":sha256_hex(connector),
-            "manifest_sha256":sha256_hex(manifest),
-        }),
-        manifest: manifest.to_vec(),
-        connector: connector.to_vec(),
-        guide,
-    };
+    let package = SignedPackage::shipped(
+        "@cortexkit/plugin-linear",
+        include_bytes!("../../../../../plugins/linear/ck.json"),
+        include_bytes!("../../../../../plugins/linear/connector.json"),
+        include_bytes!("../../../../../plugins/linear/GUIDE.md"),
+    );
     struct TwoFleet;
     impl picks::Fleet for TwoFleet {
         async fn identity(&self) -> Result<Value, Refusal> {
@@ -667,6 +694,29 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
     assert_eq!(reply["result"]["needs"], needs);
     assert_eq!(fact["needs"], needs);
     assert_sample("published-linear-with-picks.json", &reply);
+}
+
+#[tokio::test]
+async fn compact_shipped_slack_first_install_labels_each_scope() {
+    let package = SignedPackage::shipped(
+        "@cortexkit/plugin-slack",
+        include_bytes!("../../../../../plugins/slack/ck.json"),
+        include_bytes!("../../../../../plugins/slack/connector.json"),
+        include_bytes!("../../../../../plugins/slack/GUIDE.md"),
+    );
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    let fact = only_fact(&reply);
+    assert_eq!(fact["update"], Value::Null);
+    assert_eq!(fact["needs"], json!([{"provider":"slack"}]));
+    assert_eq!(fact["connector"]["tools"], "from_server");
+    assert_eq!(fact["connector"]["url"], "https://mcp.slack.com/mcp");
+    let scopes = fact["connector"]["scopes"].as_array().unwrap();
+    assert_eq!(scopes.len(), 34);
+    assert!(scopes.iter().all(|scope| scope["label"]
+        .as_str()
+        .is_some_and(|label| !label.is_empty())));
+    assert!(scopes.contains(&json!({"scope":"chat:write","label":"Send messages as you"})));
+    assert_sample("slack-first-install.json", &reply);
 }
 
 #[tokio::test]
