@@ -1266,6 +1266,7 @@ mod health_tests;
 mod tests {
     use super::*;
     use serde_json::json;
+    use sha2::Digest;
 
     const KEY: &str = "90408920809451f415f29865340b3b6d57d032c1d13f5a8d2062742300645740";
 

@@ -1931,7 +1931,7 @@ mod tests {
 
     #[test]
     fn target_declaration_review_rejects_legacy_fields_kinds_and_bad_pointers() {
-        let mut gmail = load_catalog("gmail.jsonc");
+        let mut gmail = reviewed_gmail_fixture();
         let send = gmail["actions_baseline"][0].as_object_mut().unwrap();
         send.remove("targets");
         send.remove("words");
@@ -2002,7 +2002,7 @@ mod tests {
 
     #[test]
     fn target_declaration_must_match_http_schema_required_fields() {
-        let gmail = load_catalog("gmail.jsonc");
+        let gmail = reviewed_gmail_fixture();
         let mut invalid = gmail.clone();
         invalid["actions_baseline"][0]["http"]["args_schema"]["required"] =
             serde_json::json!(["to", "bcc", "subject", "body"]);
@@ -2168,6 +2168,11 @@ mod tests {
     }
     use std::fs;
     use std::path::Path;
+
+    fn reviewed_gmail_fixture() -> Value {
+        let source = include_str!("../tests/fixtures/reviewed-gmail.jsonc");
+        serde_json::from_str(&subc_jsonc::jsonc_to_json(source).unwrap()).unwrap()
+    }
 
     pub(super) fn load_catalog(name: &str) -> Value {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

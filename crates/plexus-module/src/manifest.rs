@@ -130,8 +130,6 @@ pub const ADMIN_ONBOARD_GITHUB_BOT_OP: &str = "plexus.admin.onboard_github_bot";
 pub const ADMIN_AGENT_POLICY_PREVIEW_OP: &str = "plexus.admin.agent_policy.preview";
 pub const ADMIN_AGENT_POLICY_ENABLE_OP: &str = "plexus.admin.agent_policy.enable";
 pub const ADMIN_AGENT_POLICY_DISABLE_OP: &str = "plexus.admin.agent_policy.disable";
-pub const ADMIN_SENT_TEXT_READ_OP: &str = "plexus.admin.sent_text_read";
-pub const ADMIN_SENT_TEXT_RETENTION_OP: &str = "plexus.admin.sent_text_retention";
 pub const GITHUB_IMPORT_OP: &str = "github.handle.import";
 pub const GITHUB_PROBE_OP: &str = "github.handle.probe";
 /// Add write abilities to one imported handle, widening its connection
@@ -381,8 +379,6 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::app_ops::Method::ListPolicies.name().into(), kind: ManagementOperationKind::Query, description: Some("Read a connection's action settings and defaults".into()) },
                 ManagementOperation { name: crate::app_ops::Method::SetPolicy.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Set a connection's action setting".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListAudit.name().into(), kind: ManagementOperationKind::Query, description: Some("Read what was done in your name, one page at a time".into()) },
-                ManagementOperation { name: ADMIN_SENT_TEXT_READ_OP.into(), kind: ManagementOperationKind::Query, description: Some("Open an archived sent message through the vault and audit the read; Direct only".into()) },
-                ManagementOperation { name: ADMIN_SENT_TEXT_RETENTION_OP.into(), kind: ManagementOperationKind::Mutate, description: Some("Set sent-text retention independently of audit retention; Direct only".into()) },
                 ManagementOperation {
                     name: GITHUB_IMPORT_OP.to_string(), kind: ManagementOperationKind::Mutate,
                     description: Some("Import reviewed GitHub handle authority from an operator inventory".to_string()),

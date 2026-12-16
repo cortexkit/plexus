@@ -1582,6 +1582,19 @@ CREATE TABLE github_bot_grants_observation (
 );
 "#,
     },
+    // Gmail moved to Google's MCP server. The removed send path no longer
+    // pins mailboxes, archives sent text or stores a second argument snapshot.
+    Migration {
+        version: 83,
+        statements: r#"
+DROP INDEX sent_text_expiry;
+DROP TABLE gmail_accounts;
+DROP TABLE sent_text;
+DROP TABLE sent_text_settings;
+DROP TRIGGER scrub_gmail_terminal_text;
+ALTER TABLE action_requests DROP COLUMN terminal_args_snapshot;
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

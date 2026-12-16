@@ -1,5 +1,5 @@
-// Gmail send-only. Structured addresses are governed before the MIME
-// composer builds raw RFC 822 bytes; callers cannot supply raw messages.
+// Test-only copy of the retired Gmail manifest. Exercises reviewed email
+// targets in the catalog, request and approval paths without shipping an action.
 {
   "schema_version": 1,
   "key": "gmail",

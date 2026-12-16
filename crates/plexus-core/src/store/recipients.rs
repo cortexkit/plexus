@@ -90,7 +90,7 @@ mod tests {
             Err(StoreError::Backend(_))
         ));
 
-        let source = include_str!("../../../../catalog/gmail.jsonc");
+        let source = include_str!("../../tests/fixtures/reviewed-gmail.jsonc");
         let clean = subc_jsonc::jsonc_to_json(source).unwrap();
         let mut value: Value = serde_json::from_str(&clean).unwrap();
         let action = value["actions_baseline"][0].as_object_mut().unwrap();

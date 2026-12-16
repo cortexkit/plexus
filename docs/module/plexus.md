@@ -1,6 +1,6 @@
 # Service Connections
 
-Service Connections (module id `plexus`) lets your agents use outside services, such as GitHub, web search, Linear, Notion and Gmail, without ever holding a password, key or token. Agents ask Service Connections to do something; it checks that the agent is allowed to, gets the credential from the Credential Vault for that one request, sends it, and records what happened. Your keys never reach an agent.
+Service Connections (module id `plexus`) lets your agents use outside services, such as GitHub, web search, Linear and Notion, without ever holding a password, key or token. Agents ask Service Connections to do something; it checks that the agent is allowed to, gets the credential from the Credential Vault for that one request, sends it, and records what happened. Your keys never reach an agent.
 
 ## What it does
 

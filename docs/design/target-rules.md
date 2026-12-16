@@ -9,7 +9,7 @@ resource filters and other governance requirements.
 ## Declaring targets
 
 A reviewed action declares its destinations in `targets`. For example,
-`gmail.send` declares all three address fields:
+an email action can declare all three address fields:
 
 ```json
 {
@@ -35,7 +35,7 @@ REST actions use `http.args_schema`; MCP actions with targets supply a reviewed
 schema that does not support its reviewed declaration is not eligible to run.
 Plexus normalizes and deduplicates targets before matching. A missing required
 field, a malformed target or an entirely empty set refuses the call before it
-can ask for consent. Individual address lists can be empty, so a Gmail message
+can ask for consent. Individual address lists can be empty, so a message
 can have only Bcc recipients, for example.
 
 ## How rules affect a call
@@ -80,8 +80,7 @@ choice saves only the rules shown in that offer, for the identity on the card.
 The system keeps the offered choices with the request and checks them against
 the current call before granting new authority. Cards for declared targets show
 the complete secret-filtered argument preview rather than truncating recipient
-lists or message text. See [Gmail sent-text custody](../rollout/gmail-send.md#sent-text-custody)
-for how Plexus handles text from a parked approval.
+lists or message text.
 
 ## Managing and backing up rules
 

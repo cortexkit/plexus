@@ -145,56 +145,6 @@ where
                 )));
             }
         };
-        // A Gmail send is prepared by its own backend, not by the ordinary
-        // token exchange. The backend checks that the vault's credential still
-        // belongs to the mailbox this connection was set up for, composes the
-        // message itself, and on a 401 reports the exact credential version it
-        // was served so the vault refreshes the right login.
-        if !github_bot && connection.app_key == "gmail" && reservation.action == "gmail.send" {
-            let request = TransportRequest {
-                request_id: reservation.request_id.clone(),
-                connection_id: reservation.connection_id.clone(),
-                action: reservation.action.clone(),
-                args: reservation.args.clone(),
-                credential_fingerprint: reservation.credential_fingerprint.clone(),
-            };
-            let prepared = match self.gmail.as_ref() {
-                Some(backend) => {
-                    backend.prepare(&self.store, &reservation.principal, &request, self.now_ms())
-                }
-                None => Err(Box::new(crate::gmail::refusal(
-                    "gmail_vault_unavailable",
-                    true,
-                ))),
-            };
-            let gmail = match prepared {
-                Ok(prepared) => prepared,
-                Err(response) => {
-                    self.abandon_unsent_reservation(reservation);
-                    let code = response
-                        .error_code
-                        .clone()
-                        .unwrap_or_else(|| "gmail_preparation_failed".into());
-                    self.audit_dispatch_denial(reservation, &code);
-                    return Err(Box::new(self.maybe_report_decision_outcome(
-                        reservation,
-                        DispatchOutcome::not_sent(
-                            reservation,
-                            code.clone(),
-                            "Gmail preparation was refused".into(),
-                            response.retryability,
-                        ),
-                        OutcomeTerminal::Refused { reason: code },
-                    )));
-                }
-            };
-            return Ok(PreparedCredential {
-                connection,
-                material: CredentialMaterial::Waived,
-                vault_credential: None,
-                gmail: Some(gmail),
-            });
-        }
         let material = self.credential_material(&connection).map_err(refuse)?;
         // A bot whose App handle was removed cannot use the connection's
         // regular vault binding in its place.
@@ -250,7 +200,6 @@ where
             connection,
             material,
             vault_credential,
-            gmail: None,
         })
     }
     /// Refuse an authorized reservation before anything is transmitted, with

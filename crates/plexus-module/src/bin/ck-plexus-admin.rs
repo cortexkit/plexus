@@ -127,8 +127,6 @@ commands:
   label-add          confirm adding a label to a connection (or --dry-run)
   label-remove       remove a connection label without confirmation
   grant-label        confirm a named-action module grant for a label (or --dry-run)
-  sent-text-read    open an archived sent message through the vault (audited)
-  sent-text-retention set the sent-text retention period independently of audit
   connector-home status
   agent-policy <preview|enable|disable>
                  read the live Entorhinal role and plexus gate
@@ -196,13 +194,6 @@ is unknown after submission. Inspect state before retrying an exit-3 operation.
     Omit --agent for the module-only (SQL NULL) key, not all agents.
     Email addresses are trimmed and lowercased. Phone identifiers are only trimmed.
     Add/remove previews and applied changes are audited. Approval never adds an entry.
-
-sent-text-read --row <id>
-    Open an archived sent message through the vault; each read attempt is audited.
-
-sent-text-retention --days <1..3650>
-    Set the ciphertext retention period independently of audit retention.
-    Applies immediately; existing rows can expire sooner, never later.
 
 issue-ticket --app <key> --actions a,b,c|'*' [--credential-id <id>]
              [--risk read|write|destructive] [--connection <id>] [--instance-url <url>]
@@ -632,14 +623,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         "add-poll-connection" => add_poll_connection_request(&flags)?,
         "widen-and-grant" => widen_and_grant_request(&flags)?,
         "onboard-github-bot" => onboard_github_bot_request(&flags)?,
-        "sent-text-read" => (
-            plexus_module::manifest::ADMIN_SENT_TEXT_READ_OP,
-            json!({"row_id":flags.required("--row")?}),
-        ),
-        "sent-text-retention" => (
-            plexus_module::manifest::ADMIN_SENT_TEXT_RETENTION_OP,
-            json!({"days":flags.required("--days")?.parse::<i64>().map_err(|_|Failure::usage("--days must be an integer"))?}),
-        ),
         other => {
             eprintln!("{USAGE}");
             return Err(Failure::usage(format!("unknown command '{other}'")));
@@ -995,12 +978,6 @@ const COMMANDS: &[CommandSpec] = &[
             "--apply"
         ]
     ),
-    command!("sent-text-read", "Read an archived sent message", ["--row"]),
-    command!(
-        "sent-text-retention",
-        "Set sent message retention",
-        ["--days"]
-    ),
 ];
 
 fn command_spec(name: &str) -> Option<&'static CommandSpec> {
@@ -1058,8 +1035,6 @@ fn option_description(flag: &str) -> &'static str {
         "--poll-actions" => "Comma-separated poll actions",
         "--shim-manifest-maps-repo" => "Assert that the shim manifest maps repositories",
         "--agent" => "Agent id (omit for the module-only key)",
-        "--row" => "Archived message row id",
-        "--days" => "Retention period in days",
         _ => "",
     }
 }
@@ -2232,7 +2207,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             Failure::unknown("malformed management response: expected result object or error")
         })?;
     match command {
-        "label-add" | "label-remove" | "grant-label" | "sent-text-read" | "sent-text-retention" => {
+        "label-add" | "label-remove" | "grant-label" => {
             println!(
                 "{}",
                 serde_json::to_string_pretty(result).expect("management response JSON")

@@ -187,7 +187,7 @@ impl PlexusStore {
         instance: Option<&crate::instance_url::InstanceUrl>,
         confirmed_labels: Option<&labels::BindingLabels>,
     ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
-        self.write_binding_ticket_with_mailbox(
+        self.write_binding_ticket_with_labels(
             principal,
             connection_id,
             Some(app_key),
@@ -196,7 +196,6 @@ impl PlexusStore {
             ceiling,
             Some(audit),
             instance,
-            None,
             confirmed_labels,
         )
     }
@@ -213,7 +212,7 @@ impl PlexusStore {
         audit: AuditFor<'_, BindingTicket>,
         instance: Option<&crate::instance_url::InstanceUrl>,
     ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
-        self.write_binding_ticket_with_mailbox(
+        self.write_binding_ticket_with_labels(
             principal,
             connection_id,
             create_for_app,
@@ -223,47 +222,11 @@ impl PlexusStore {
             audit,
             instance,
             None,
-            None,
-        )
-    }
-
-    /// Gmail enrollment records the verified mailbox in the ticket transaction.
-    pub fn issue_gmail_ticket(
-        &self,
-        principal: &str,
-        connection_id: &str,
-        mailbox: &str,
-        ceiling: &Ceiling,
-        audit: &dyn Fn(&BindingTicket) -> AuditRecord,
-    ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
-        self.issue_gmail_ticket_with_labels(principal, connection_id, mailbox, ceiling, audit, None)
-    }
-
-    pub fn issue_gmail_ticket_with_labels(
-        &self,
-        principal: &str,
-        connection_id: &str,
-        mailbox: &str,
-        ceiling: &Ceiling,
-        audit: &dyn Fn(&BindingTicket) -> AuditRecord,
-        confirmed_labels: Option<&labels::BindingLabels>,
-    ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
-        self.write_binding_ticket_with_mailbox(
-            principal,
-            connection_id,
-            Some("gmail"),
-            "credential_reference",
-            b"oauth:gmail",
-            ceiling,
-            Some(audit),
-            None,
-            Some(mailbox),
-            confirmed_labels,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn write_binding_ticket_with_mailbox(
+    fn write_binding_ticket_with_labels(
         &self,
         principal: &str,
         connection_id: &str,
@@ -273,14 +236,8 @@ impl PlexusStore {
         ceiling: &Ceiling,
         audit: AuditFor<'_, BindingTicket>,
         instance: Option<&crate::instance_url::InstanceUrl>,
-        mailbox: Option<&str>,
         confirmed_labels: Option<&labels::BindingLabels>,
     ) -> Result<Result<BindingTicket, CeremonyRefusal>, StoreError> {
-        if create_for_app == Some("gmail") && mailbox.is_none() {
-            return Err(StoreError::Backend(
-                "gmail_account_unconfirmed: verified mailbox required".into(),
-            ));
-        }
         if let Some(app_key) = create_for_app {
             match (
                 self.manifest_takes_instance_url(app_key)?,
@@ -385,9 +342,6 @@ impl PlexusStore {
                         }
                     }
                 }
-            }
-            if let Some(mailbox) = mailbox {
-                conn.execute("INSERT INTO gmail_accounts(principal,connection_id,mailbox) VALUES (?1,?2,?3) ON CONFLICT(principal,connection_id) DO UPDATE SET mailbox=CASE WHEN mailbox=excluded.mailbox THEN mailbox ELSE NULL END", [principal,connection_id,mailbox])?;
             }
             // The pending binding belongs only to the newest ticket. Superseded
             // tickets must not pair their ceiling with that newer credential.
