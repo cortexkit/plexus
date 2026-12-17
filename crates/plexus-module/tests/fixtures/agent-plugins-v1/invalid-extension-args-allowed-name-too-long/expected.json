@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "mcp.json",
+      "field": "/mcpServers/mail/extensions/io.cortexkit/tools/send_message/args_allowed/4",
+      "reason": "length_out_of_range"
+    }
+  }
+}

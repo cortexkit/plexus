@@ -137,3 +137,45 @@ differ by one ASCII byte in a YAML comment.
 | `valid-skill-name-yes` | — |
 | `valid-skills-only` | — |
 | `valid-third-party` | — |
+
+## r5: Email tool declarations
+
+`valid-email-tools` has three Gmail-like tools: `send_message` declares
+`email_send: true`, limits the arguments it accepts with `args_allowed`, and
+fixes `includeSignature` to `false`; `reply_message` carries `risk` and `words`
+but is held with `unavailable: "reply_held"`; `save_draft` fixes a nested object
+with the JSON number token `1.25e2`.
+
+All r5 refusals derive from this package. The invalid `args_allowed` cases omit
+`args_fixed` so the allowlist can fail on its own. The invalid `args_fixed`
+shapes and values use `save_draft`, which has no allowlist. The large value is
+exactly 1,025 UTF-8 bytes including its quotes when serialized with the JSON
+Canonicalization Scheme (JCS). The deep value contains nine nested arrays and
+objects. The overflow case uses the number token `1e400`, not a string or `null`.
+
+| Case (after `invalid-extension-`) | Tool | Field within the tool | Reason |
+| --- | --- | --- | --- |
+| `args-allowed-empty`, `args-allowed-too-many` (65) | `send_message` | `/args_allowed` | `count_out_of_range` |
+| `args-allowed-name-pattern` | `send_message` | `/args_allowed/4` | `pattern_mismatch` |
+| `args-allowed-name-too-long` (65 bytes) | `send_message` | `/args_allowed/4` | `length_out_of_range` |
+| `args-allowed-duplicate` | `send_message` | `/args_allowed/4` (later entry) | `not_unique` |
+| `args-fixed-empty`, `args-fixed-too-many` (17) | `save_draft` | `/args_fixed` | `count_out_of_range` |
+| `args-fixed-key-pattern` | `save_draft` | `/args_fixed` | `pattern_mismatch` |
+| `args-fixed-value-too-large`, `args-fixed-value-too-deep` | `save_draft` | `/args_fixed/options` | `length_out_of_range` |
+| `args-fixed-number-overflow` | `save_draft` | `/args_fixed/options` | `value_unknown` |
+| `args-fixed-key-not-allowed` | `send_message` | `/args_fixed/includeSignature` | `value_unknown` |
+| `email-send-false`, `email-send-ask-first-false`, `email-send-read`, `email-send-targets` | `send_message` | `/email_send` | `value_unknown` |
+| `unavailable-pattern` | `reply_message` | `/unavailable` | `pattern_mismatch` |
+| `unavailable-too-long` (65 bytes) | `reply_message` | `/unavailable` | `length_out_of_range` |
+| `unavailable-extra-member` (`ask_first`) | `reply_message` | The tool object | `member_unknown` |
+| `email-send-false-before-args-fixed-key-not-allowed` | `send_message` | `/email_send` | `value_unknown` |
+
+The last case is the only one with two faults: the invalid `email_send` value
+is reported before comparing the fixed keys with the allowlist. Each pointer
+in `expected.json` starts at the `mcp.json` root.
+
+To regenerate these packages and the checksum list from the repository root:
+
+```sh
+bun test-vectors/ck-catalog-v1/generate.ts
+```

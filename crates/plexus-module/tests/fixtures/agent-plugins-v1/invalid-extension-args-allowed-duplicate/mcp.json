@@ -1,0 +1,52 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "mail": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/mail",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          },
+          "tools": {
+            "send_message": {
+              "risk": "write",
+              "args_allowed": [
+                "to",
+                "subject",
+                "body",
+                "includeSignature",
+                "subject"
+              ],
+              "email_send": true,
+              "words": {
+                "to": "send email to",
+                "does": "sends email"
+              }
+            },
+            "reply_message": {
+              "risk": "write",
+              "unavailable": "reply_held",
+              "words": {
+                "to": "reply to",
+                "does": "replies to email"
+              }
+            },
+            "save_draft": {
+              "risk": "write",
+              "args_fixed": {
+                "options": {
+                  "display": {
+                    "scale": 1.25e2
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
