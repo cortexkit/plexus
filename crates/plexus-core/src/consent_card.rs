@@ -87,6 +87,13 @@ pub trait ElicitationRoute: Send + Sync {
         false
     }
 
+    /// Whether Approvals advertises `transient-preview/v1`. A route that cannot
+    /// tell answers false, so plugin cards are refused rather than filed with a
+    /// preview Approvals would store.
+    fn supports_transient_preview(&self) -> bool {
+        false
+    }
+
     fn call_unscoped(
         &self,
         _operation: &str,
@@ -126,6 +133,9 @@ pub struct ParkedApproval<'a> {
     pub args_digest: &'a str,
     /// How long the request has left before it expires.
     pub expires_in_ms: i64,
+    /// Filed as `transient_preview` in place of the stored `preview`, for
+    /// server-listed plugin tools whose card shows the call's own arguments.
+    pub transient_preview: Option<&'a TransientPreview>,
 }
 
 /// The `consent.request` body for one call held for approval.
@@ -176,6 +186,9 @@ fn local_request_body(
 #[path = "consent_card/local_options.rs"]
 mod local_options;
 pub(crate) use local_options::{local_request_wire_bound, standing_rule_options};
+#[path = "consent_card/transient_preview.rs"]
+pub mod transient_preview;
+pub use transient_preview::TransientPreview;
 
 /// Requester members shared by local and federated cards. Their prompt and
 /// choices differ, but expiry, call previews and presentation rules do not.
@@ -185,7 +198,7 @@ pub(crate) fn request_body(
     options: Value,
     default: &str,
 ) -> Value {
-    json!({
+    let mut body = json!({
         "kind": "consent",
         "title": format!("{} on {}", parked.action_label, parked.service_label),
         "prompt": prompt,
@@ -209,7 +222,16 @@ pub(crate) fn request_body(
                 _ => "Changes data",
             }},
         ],
-    })
+    });
+    // Approvals refuses a filing that carries both members, and a temporary
+    // preview must never fall back to one Approvals would store.
+    if let Some(preview) = parked.transient_preview {
+        body["transient_preview"] = preview.to_wire();
+        body.as_object_mut()
+            .expect("card body object")
+            .remove("preview");
+    }
+    body
 }
 
 /// The app display name shared by local and federated cards: the manifest's
@@ -546,6 +568,12 @@ impl ConsentCards {
         Ok(id)
     }
 
+    /// Whether cards may be filed with a `transient_preview` now; read fresh on
+    /// every filing, so a restarted or downgraded Approvals is noticed.
+    pub fn supports_transient_preview(&self) -> bool {
+        self.route.supports_transient_preview()
+    }
+
     pub fn get(&self, scope: &CallScope, id: &str) -> Result<Value, ElicitationCallError> {
         self.route.call_scoped(
             scope,
@@ -677,6 +705,24 @@ impl ConsentCards {
             )
             .map(|_| ())
     }
+}
+
+/// The only `withdrawn_reason` Approvals sends on requester reads: it restarted
+/// while the card was pending and no longer holds the card's temporary preview.
+pub const PREVIEW_UNAVAILABLE: &str = "preview_unavailable";
+
+/// Whether a requester read shows a card Approvals withdrew because it lost
+/// the card's temporary preview in a restart.
+pub fn withdrawn_for_lost_preview(record: &Value) -> bool {
+    record.get("state").and_then(Value::as_str) == Some("withdrawn")
+        && record.get("withdrawn_reason").and_then(Value::as_str) == Some(PREVIEW_UNAVAILABLE)
+}
+
+/// Whether a requester read records exactly the temporary preview Plexus built
+/// for the held arguments. A missing digest never matches: the person may have
+/// approved a card whose content nobody can vouch for.
+pub fn preview_digest_matches(record: &Value, expected: &str) -> bool {
+    record.get("preview_digest").and_then(Value::as_str) == Some(expected)
 }
 
 /// Completed outcomes take precedence because TransportResponse::success sets
@@ -939,6 +985,7 @@ mod tests {
 
     fn parked<'a>(args: &'a Value, risk: &'a str) -> ParkedApproval<'a> {
         ParkedApproval {
+            transient_preview: None,
             complete_preview: false,
             request_id: "req-1",
             dedup_key: "reserved:broca:call-1",

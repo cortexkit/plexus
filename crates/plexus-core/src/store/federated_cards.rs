@@ -216,6 +216,25 @@ impl crate::storage::PlexusStore {
             .with_conn_fenced(|tx| attach_card_ref_on_conn(tx, id, card_ref))
     }
 
+    /// Detach a card Approvals withdrew because it restarted and lost the
+    /// card's temporary preview, so the same call can be filed once more.
+    /// Allowed once per record: answers false when the record was refiled
+    /// before, no longer holds `card_ref`, or is no longer pending.
+    pub(crate) fn claim_federated_preview_refile(
+        &self,
+        id: &str,
+        card_ref: &str,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        self.inner.with_conn_fenced(|tx| {
+            Ok(tx.execute(
+                "UPDATE federated_card_records SET card_ref=NULL, transient_preview_refiles=1
+                 WHERE id=?1 AND card_ref=?2 AND state='pending'
+                   AND transient_preview_refiles IS NULL",
+                (id, card_ref),
+            )? == 1)
+        })
+    }
+
     /// Settle the answer and reserve its one call under the same writer fence.
     /// Liveness is checked by the collector before this transaction. Re-read
     /// rows, the record and `federated_processed_cards` here so a revoke or

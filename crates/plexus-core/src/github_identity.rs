@@ -500,6 +500,14 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
             .is_ok_and(|modules| cingulate_supports_card_presence(&modules))
     }
 
+    /// Read fresh for every filing, like `supports_card_presence`. An
+    /// unreadable catalog, or a Cingulate entry that is absent, stopped or not
+    /// nonce-verified, counts as not advertised.
+    fn supports_transient_preview(&self) -> bool {
+        self.catalog_modules(std::time::Duration::from_secs(2))
+            .is_ok_and(|modules| cingulate_supports_transient_preview(&modules))
+    }
+
     fn call_unscoped(
         &self,
         operation: &str,
@@ -528,6 +536,14 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
 }
 
 fn cingulate_supports_card_presence(modules: &Value) -> bool {
+    cingulate_provides(modules, "consent-card-picks/v1")
+}
+
+fn cingulate_supports_transient_preview(modules: &Value) -> bool {
+    cingulate_provides(modules, crate::consent_card::transient_preview::CAPABILITY)
+}
+
+fn cingulate_provides(modules: &Value, capability: &str) -> bool {
     modules.as_array().into_iter().flatten().any(|entry| {
         catalog_entry_present(entry)
             && entry["module_id"] == "cingulate"
@@ -535,11 +551,7 @@ fn cingulate_supports_card_presence(modules: &Value) -> bool {
             && entry
                 .pointer("/capabilities/provides")
                 .and_then(Value::as_array)
-                .is_some_and(|provides| {
-                    provides
-                        .iter()
-                        .any(|value| value == "consent-card-picks/v1")
-                })
+                .is_some_and(|provides| provides.iter().any(|value| value == capability))
     })
 }
 
@@ -713,6 +725,33 @@ mod tests {
             entry(Some("hibernating"))
         ])));
         assert!(!cingulate_supports_card_presence(&serde_json::json!([])));
+    }
+
+    #[test]
+    fn transient_previews_need_a_running_verified_cingulate_that_advertises_them() {
+        let entry = |state: Option<&str>, verified: bool, provides: &[&str]| {
+            let mut entry = serde_json::json!({
+                "module_id": "cingulate",
+                "nonce_verified": verified,
+                "capabilities": {"provides": provides},
+            });
+            if let Some(state) = state {
+                entry["state"] = serde_json::json!(state);
+            }
+            entry
+        };
+        let advertised = ["consent-card-picks/v1", "transient-preview/v1"];
+        let reads = |entry: Value| cingulate_supports_transient_preview(&serde_json::json!([entry]));
+        assert!(reads(entry(None, true, &advertised)));
+        assert!(reads(entry(Some("running"), true, &advertised)));
+        assert!(!reads(entry(Some("stopped"), true, &advertised)));
+        assert!(!reads(entry(Some("hibernating"), true, &advertised)));
+        assert!(!reads(entry(None, false, &advertised)));
+        assert!(!reads(entry(None, true, &["consent-card-picks/v1"])));
+        assert!(!cingulate_supports_transient_preview(&serde_json::json!([])));
+        let mut other = entry(None, true, &advertised);
+        other["module_id"] = serde_json::json!("hippocampus");
+        assert!(!reads(other));
     }
 
     /// A route wait may be reached from a plain thread, a multi-thread Tokio

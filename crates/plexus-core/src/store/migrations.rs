@@ -1603,6 +1603,28 @@ ALTER TABLE action_requests DROP COLUMN terminal_args_snapshot;
 "#,
     },
     PLUGIN_OAUTH_SCOPES_MIGRATION,
+    // Calls to server-listed plugin tools are approved on cards that show the
+    // call's own arguments as a temporary preview, which Approvals keeps only
+    // in memory. Plexus keeps such a call's arguments only until it settles:
+    // the trigger replaces them with JSON null on every terminal status, so
+    // operator approval, expiry sweeps and withdrawal all clear them too, and
+    // only `args_hash` remains. The column also counts the one refiling allowed
+    // when Approvals restarts and withdraws a pending card.
+    Migration {
+        version: 85,
+        statements: r#"
+ALTER TABLE action_requests ADD COLUMN transient_preview_refiles INTEGER;
+ALTER TABLE federated_card_records ADD COLUMN transient_preview_refiles INTEGER;
+CREATE TRIGGER clear_transient_preview_args AFTER UPDATE OF status ON action_requests
+WHEN NEW.transient_preview_refiles IS NOT NULL
+     AND NEW.status NOT IN ('pending','approved')
+     AND NEW.args_snapshot <> 'null'
+BEGIN
+    UPDATE action_requests SET args_snapshot='null'
+    WHERE principal=NEW.principal AND request_id=NEW.request_id;
+END;
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

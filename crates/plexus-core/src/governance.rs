@@ -2769,7 +2769,14 @@ where
             // caller itself when it named no carrier; look that request up.
             let carrier = call.carrier.unwrap_or(call.caller);
             match self.store.keyed_action_request(carrier, call.call_key) {
-                Ok(Some(request)) => self.withdraw_consent_card(&request),
+                Ok(Some(request)) => {
+                    self.withdraw_consent_card(&request);
+                    // The withdrawal cancelled the request, which cleared the
+                    // arguments of a call whose card showed a temporary preview.
+                    if request.transient_preview_refiles.is_some() {
+                        self.store.erase_cleared_arguments();
+                    }
+                }
                 Ok(None) => {}
                 Err(error) => {
                     eprintln!(warn consent:
@@ -2825,7 +2832,7 @@ where
                         .scope
                         .as_ref()
                         .is_some_and(|bound| scope.same_session(&bound.to_call_scope()));
-                    if held.args_snapshot != request.args
+                    if !held.holds_args(&request.args)
                         || held.connection_id != request.connection_id
                         || held.action != request.action
                         || !same_scope
@@ -2884,7 +2891,7 @@ where
                                         |error| self.consent_route_denial(&request.action, &error),
                                     )?;
                             }
-                            return self.finish_consent(held, scope, record);
+                            return self.finish_consent_until(held, scope, record, deadline);
                         }
                         Err(crate::consent_card::ElicitationCallError::Refused {
                             code, ..
@@ -2931,7 +2938,7 @@ where
                 let record = self
                     .wait_for_consent(cards, &scope, id, deadline)
                     .map_err(|error| self.consent_route_denial(&stored.action, &error))?;
-                self.finish_consent(stored, &scope, record)
+                self.finish_consent_until(stored, &scope, record, deadline)
             }
             Err(denial) => Err(denial),
         }

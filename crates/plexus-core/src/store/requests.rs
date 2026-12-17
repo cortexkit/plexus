@@ -129,6 +129,7 @@ fn map_action_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionReq
             .as_deref()
             .map(parse_json_column)
             .transpose()?,
+        transient_preview_refiles: row.get(28)?,
     })
 }
 
@@ -271,7 +272,7 @@ const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, acti
     args_hash, schema_hash, requester, status, decision, decider, expires_at, decision_id,
     reconciliation_status, agent_id, scope_owner, scope_ref, scope_epoch, scope_delegates,
     scope_owner_authorized, scope_outcome, call_key, origin_carrier, origin_call_key,
-    elicitation_id, scope_flow_id, offered_rules_json, usage_owner_json";
+    elicitation_id, scope_flow_id, offered_rules_json, usage_owner_json, transient_preview_refiles";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReservationClaim {
@@ -1010,7 +1011,7 @@ impl PlexusStore {
                     (Some(held), Some(scope)) => held.owner == scope.owner && held.scope_ref == scope.scope_ref && held.scope_epoch == scope.scope_epoch,
                     _ => false,
                 };
-                if same_scope && row.args_snapshot == call.args && consent_request_context_matches_on_conn(conn, &row, call)? {
+                if same_scope && row.holds_args(&call.args) && consent_request_context_matches_on_conn(conn, &row, call)? {
                     return Ok(Some(row));
                 }
             }
@@ -1092,6 +1093,58 @@ impl PlexusStore {
             tx.execute("DELETE FROM upgrade_card_withdrawals", [])?;
             Ok(requests)
         })
+    }
+
+    /// Mark a pending request as one whose card shows a temporary preview, so
+    /// its arguments are cleared when it settles (see migration 85's trigger).
+    pub(crate) fn mark_transient_preview_request(
+        &self,
+        principal: &str,
+        request_id: &str,
+    ) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE action_requests SET transient_preview_refiles = 0
+                 WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles IS NULL",
+                (principal, request_id),
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Claim the one refiling a request gets after Approvals restarted and
+    /// withdrew its card. Answers false when the request was refiled before,
+    /// is no longer pending, or its approval window has closed at `now`.
+    pub(crate) fn claim_transient_preview_refile(
+        &self,
+        principal: &str,
+        request_id: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            Ok(conn.execute(
+                "UPDATE action_requests SET transient_preview_refiles = 1
+                 WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles = 0
+                   AND status = 'pending' AND expires_at > ?3",
+                (principal, request_id, now),
+            )? == 1)
+        })
+    }
+
+    /// Erase older copies of arguments a settlement just cleared. The store
+    /// overwrites freed space as it writes, but the write-ahead log still holds
+    /// earlier page images until it is checkpointed and emptied. Best effort: a
+    /// reader holding the log open leaves it for a later checkpoint.
+    pub(crate) fn erase_cleared_arguments(&self) {
+        match self.inner.truncate_wal() {
+            Ok(true) => {}
+            Ok(false) => crate::diag!(warn consent:
+                "the store log could not be emptied after clearing call arguments; older copies remain until a later checkpoint"
+            ),
+            Err(error) => crate::diag!(warn consent:
+                "the store log could not be emptied after clearing call arguments: {error}"
+            ),
+        }
     }
 
     pub(crate) fn settle_consent_request(

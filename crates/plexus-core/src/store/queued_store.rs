@@ -11,14 +11,30 @@ pub(super) struct SqliteStore {
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
+    let sqlite = cortexkit_store::open_sqlite(descriptor)?;
+    // Some calls' arguments are cleared once they settle. Zero the space a row
+    // gives up, so an overwritten value does not linger in a page's free space.
+    sqlite.with_conn(|conn| conn.pragma_update(None, "secure_delete", true))?;
     Ok(SqliteStore {
-        sqlite: cortexkit_store::open_sqlite(descriptor)?,
+        sqlite,
         writers: WriterQueue::default(),
         overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
     })
 }
 
 impl SqliteStore {
+    /// Copy the write-ahead log into the database and empty it, in a writer
+    /// turn. Answers false when a reader kept the log from being emptied.
+    pub(super) fn truncate_wal(&self) -> Result<bool, StoreError> {
+        let _turn = self.writers.enter();
+        self.sqlite.with_conn(|conn| {
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map(|busy| busy == 0)
+        })
+    }
+
     pub(super) fn with_read<T>(
         &self,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,

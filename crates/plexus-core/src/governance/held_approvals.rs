@@ -2,6 +2,7 @@
 
 use super::dispatch::DecisionRuleAudit;
 use super::*;
+use crate::consent_card::{preview_digest_matches, withdrawn_for_lost_preview, TransientPreview};
 use crate::storage::target_rules::TargetRuleMatches;
 use crate::targets::Target;
 
@@ -286,6 +287,24 @@ where
             crate::text::bounded_label(action_label(action, &request.action).as_ref(), 200)
                 .unwrap_or_else(|| "action".into());
         let offer = request.rule_offer.as_ref().ok_or(Denial::StoreFailure)?;
+        let Some(scope) = scope else {
+            return Ok(());
+        };
+        let preview =
+            self.plugin_preview(&connection.app_key, &request.action, &request.args_snapshot)?;
+        if preview.is_some() {
+            // Mark first: the cancellation below must clear the arguments too.
+            self.store
+                .mark_transient_preview_request(&connection.principal, request_id)
+                .map_err(|_| Denial::StoreFailure)?;
+            if !cards.supports_transient_preview() {
+                crate::diag!(warn consent:
+                    "consent card for request {request_id} was not filed: Approvals does not advertise {}",
+                    crate::consent_card::transient_preview::CAPABILITY
+                );
+                return Err(self.refuse_unfiled_preview_card(&request));
+            }
+        }
         let parked = ParkedApproval {
             request_id,
             dedup_key: &request
@@ -300,9 +319,7 @@ where
             complete_preview: offer.complete_preview,
             args_digest: &request.args_hash,
             expires_in_ms,
-        };
-        let Some(scope) = scope else {
-            return Ok(());
+            transient_preview: preview.as_ref(),
         };
         if let Err(error) = cards.file(
             &self.store,
@@ -316,8 +333,63 @@ where
                 "consent card for request {request_id} was not filed ({}); it stays pending for the operator",
                 error.code()
             );
+            // A temporary preview has no operator fallback: without a card the
+            // held arguments would wait in the store with nobody to show them.
+            if preview.is_some() && request.elicitation_id.is_none() {
+                return Err(self.refuse_unfiled_preview_card(&request));
+            }
         }
         Ok(())
+    }
+
+    /// The temporary preview a held call's card shows, for a server-listed
+    /// plugin tool (`tools: "from_server"`). Reviewed connectors answer None and
+    /// keep their stored preview. A destination override in `actions_baseline`
+    /// puts its declared arguments first.
+    pub(super) fn plugin_preview(
+        &self,
+        app_key: &str,
+        action: &str,
+        args: &Value,
+    ) -> Result<Option<TransientPreview>, Denial> {
+        let manifest = self
+            .store
+            .cached_manifest(app_key)
+            .map_err(|_| Denial::StoreFailure)?;
+        if manifest.tools != Some(crate::manifest::Tools::FromServer) {
+            return Ok(None);
+        }
+        let targets = manifest
+            .actions_baseline
+            .iter()
+            .find(|baseline| baseline.name == action)
+            .and_then(|baseline| baseline.targets.as_deref())
+            .unwrap_or_default();
+        TransientPreview::build(args, targets)
+            .map(Some)
+            .map_err(|_| Denial::StoreFailure)
+    }
+
+    /// End a held plugin call whose card could not be filed with a temporary
+    /// preview. Nothing was sent; the request is cancelled so its arguments are
+    /// cleared, never left for an operator to approve without the preview.
+    fn refuse_unfiled_preview_card(&self, request: &ActionRequestRecord) -> Denial {
+        if let Err(error) = self.store.settle_consent_request(
+            &request.principal,
+            &request.request_id,
+            "withdrawn",
+            &request.requester,
+        ) {
+            crate::diag!(warn consent:
+                "could not cancel request {} after its card was refused: {error}",
+                request.request_id
+            );
+        }
+        self.store.erase_cleared_arguments();
+        self.audit_approval_resolution(request, &request.requester, "consent_unavailable");
+        Denial::ConsentUnavailable {
+            action: request.action.clone(),
+        }
     }
 
     /// The service's catalog name for a card: the app manifest's `name`,
@@ -343,11 +415,162 @@ where
         }
     }
 
+    /// [`Self::finish_consent_until`] with a short deadline, for tests that
+    /// settle a card record directly.
+    #[cfg(test)]
     pub(super) fn finish_consent(
         &self,
         request: ActionRequestRecord,
         scope: &CallScope,
         record: Value,
+    ) -> Result<DispatchOutcome, Denial> {
+        let deadline = std::time::Instant::now() + crate::consent_card::CONTROL_RPC_TIMEOUT;
+        self.finish_consent_until(request, scope, record, deadline)
+    }
+
+    /// Act on a held call's card record, then, for a call whose card showed a
+    /// temporary preview, erase older store copies of its arguments once the
+    /// settlement has cleared them. A refiled card is waited on until
+    /// `deadline`.
+    pub(super) fn finish_consent_until(
+        &self,
+        request: ActionRequestRecord,
+        scope: &CallScope,
+        record: Value,
+        deadline: std::time::Instant,
+    ) -> Result<DispatchOutcome, Denial> {
+        let transient = request.transient_preview_refiles.is_some();
+        let (principal, request_id) = (request.principal.clone(), request.request_id.clone());
+        let result = self.settle_card(request, scope, record, deadline);
+        if transient
+            && self
+                .store
+                .action_request(&principal, &request_id)
+                .ok()
+                .flatten()
+                .is_some_and(|row| row.args_cleared())
+        {
+            self.store.erase_cleared_arguments();
+        }
+        result
+    }
+
+    /// Approvals records the digest of the temporary preview the person read.
+    /// Dispatch only when it is the preview built from the held arguments now;
+    /// otherwise the person approved content other than what would be sent.
+    fn approved_preview_refusal(
+        &self,
+        request: &ActionRequestRecord,
+        id: &str,
+        record: &Value,
+    ) -> Option<Denial> {
+        let expected = self
+            .store
+            .connection(&request.principal, &request.connection_id)
+            .ok()
+            .flatten()
+            .and_then(|connection| {
+                self.plugin_preview(&connection.app_key, &request.action, &request.args_snapshot)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|preview| preview.digest().ok());
+        if expected.is_some_and(|digest| preview_digest_matches(record, &digest)) {
+            return None;
+        }
+        // The card id identifies the case; the preview text is never logged.
+        crate::diag!(warn consent:
+            "approved card {id} does not record the preview built for request {}; nothing was sent",
+            request.request_id
+        );
+        Some(self.refuse_held_preview_call(request, id))
+    }
+
+    fn refuse_held_preview_call(&self, request: &ActionRequestRecord, id: &str) -> Denial {
+        let decider = format!("{CONSENT_CARD_DECIDER_PREFIX}{id}");
+        let settled = self
+            .store
+            .settle_consent_request(&request.principal, &request.request_id, "withdrawn", &decider)
+            .and_then(|()| {
+                self.store.refuse_scoped_approval(
+                    &request.principal,
+                    &request.request_id,
+                    "consent_unavailable",
+                )
+            });
+        if let Err(error) = settled {
+            crate::diag!(warn consent:
+                "could not close request {} after refusing card {id}: {error}",
+                request.request_id
+            );
+        }
+        self.audit_approval_resolution(request, &decider, "consent_unavailable");
+        Denial::ConsentUnavailable {
+            action: request.action.clone(),
+        }
+    }
+
+    /// Approvals withdraws a pending card whose temporary preview it lost in a
+    /// restart. File the same call once more while its approval window is
+    /// open, and wait for the new card. Answers None when the call already had
+    /// its one refiling or the window has closed, so the withdrawal ends it.
+    fn refile_lost_preview(
+        &self,
+        request: &ActionRequestRecord,
+        scope: &CallScope,
+        deadline: std::time::Instant,
+    ) -> Option<Result<DispatchOutcome, Denial>> {
+        let claimed = self
+            .store
+            .claim_transient_preview_refile(&request.principal, &request.request_id, self.now_ms())
+            .ok()?;
+        if !claimed {
+            return None;
+        }
+        let refiled = (|| {
+            let connection = self
+                .store
+                .connection(&request.principal, &request.connection_id)
+                .ok()
+                .flatten()?;
+            let action = self
+                .store
+                .catalog_action(&request.principal, &request.connection_id, &request.action)
+                .ok()
+                .flatten()?;
+            if let Err(denial) =
+                self.file_consent_card(&connection, &action, Some(scope), &request.request_id)
+            {
+                return Some(Err(denial));
+            }
+            let current = self
+                .store
+                .action_request(&request.principal, &request.request_id)
+                .ok()
+                .flatten()?;
+            (current.elicitation_id.is_some() && current.elicitation_id != request.elicitation_id)
+                .then_some(Ok(current))
+        })();
+        let current = match refiled {
+            Some(Ok(current)) => current,
+            Some(Err(denial)) => return Some(Err(denial)),
+            None => return None,
+        };
+        let cards = self.consent_cards.as_ref()?;
+        let id = current.elicitation_id.clone()?;
+        Some(
+            self.wait_for_consent(cards, scope, &id, deadline)
+                .map_err(|error| self.consent_route_denial(&current.action, &error))
+                .and_then(|record| self.settle_card(current, scope, record, deadline)),
+        )
+    }
+
+    fn settle_card(
+        &self,
+        request: ActionRequestRecord,
+        scope: &CallScope,
+        record: Value,
+        deadline: std::time::Instant,
     ) -> Result<DispatchOutcome, Denial> {
         let id = request
             .elicitation_id
@@ -392,6 +615,19 @@ where
             (Some("answered"), Some(choice)) if choice != crate::consent_card::OPTION_DENY => {
                 let cards = self.consent_cards.as_ref().ok_or(Denial::StoreFailure)?;
                 let decider = format!("{CONSENT_CARD_DECIDER_PREFIX}{id}");
+                // A request whose arguments were already cleared has settled;
+                // the decision below refuses it without sending anything.
+                if request.transient_preview_refiles.is_some() && !request.args_cleared() {
+                    if let Some(denial) = self.approved_preview_refusal(&request, id, &record) {
+                        if let Err(error) = cards.report_execution(scope, id, APPROVED_NOT_EXECUTED) {
+                            crate::diag!(warn consent:
+                                "could not report execution for {id} ({})",
+                                error.code()
+                            );
+                        }
+                        return Err(denial);
+                    }
+                }
                 let refusal = self
                     .store
                     .decide_local_card(&request, choice, &decider)
@@ -464,6 +700,20 @@ where
                 result
             }
             (Some(state @ ("answered" | "expired" | "withdrawn")), choice) => {
+                let lost_preview = request.transient_preview_refiles.is_some()
+                    && withdrawn_for_lost_preview(&record);
+                if lost_preview {
+                    if let Some(result) = self.refile_lost_preview(&request, scope, deadline) {
+                        return result;
+                    }
+                }
+                // A lost preview that cannot be refiled because the call's
+                // approval window closed ends as an expiry, not a withdrawal.
+                let state = if lost_preview && request.expires_at <= self.now_ms() {
+                    "expired"
+                } else {
+                    state
+                };
                 let code = match state {
                     "answered" => "consent_denied",
                     "expired" => "consent_expired",

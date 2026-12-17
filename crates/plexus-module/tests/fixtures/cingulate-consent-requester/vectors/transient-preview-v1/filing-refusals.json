@@ -1,0 +1,257 @@
+{
+  "empty_text": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "Draft",
+        "text": ""
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "transient_preview.text must be 1 to 81920 bytes of UTF-8"
+      }
+    },
+    "route": "requester"
+  },
+  "long_label": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "transient_preview.label must be 1 to 120 characters"
+      }
+    },
+    "route": "requester"
+  },
+  "over_size": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "<81921 bytes of \"x\">"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "transient_preview.text must be 1 to 81920 bytes of UTF-8"
+      }
+    },
+    "route": "requester"
+  },
+  "with_preview": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "preview": {
+        "label": "Draft",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "transient_preview and preview are mutually exclusive"
+      }
+    },
+    "route": "requester"
+  },
+  "with_preview_digest": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "preview_digest": "660cf6f3722a5ea0de9a4832eff9e704b9cdcd6a6e0add3e9d41a57ef854098d",
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "preview_digest is set by Approvals; file transient_preview instead"
+      }
+    },
+    "route": "requester"
+  }
+}

@@ -1,0 +1,287 @@
+{
+  "answers": {
+    "method": "consent.answers",
+    "params": {
+      "since": 0
+    },
+    "reply": {
+      "result": {
+        "cursor": 1,
+        "records": [
+          {
+            "answered_at_ms": 10000,
+            "answered_choice_id": "create_once",
+            "answered_device": "11111111111111111111111111111111",
+            "created_at_ms": 10000,
+            "default": "deny",
+            "elicitation_id": "el_1",
+            "expires_at_ms": 70000,
+            "expires_in_ms": 60000,
+            "facts": [
+              {
+                "label": "Sync",
+                "value": "Mail may sync the draft to the mail account"
+              }
+            ],
+            "kind": "consent",
+            "late_execution": "execute",
+            "material_damage": true,
+            "on_expiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "create_once",
+                "label": "Create draft once"
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't allow"
+              }
+            ],
+            "preview_digest": "660cf6f3722a5ea0de9a4832eff9e704b9cdcd6a6e0add3e9d41a57ef854098d",
+            "prompt": "Create this draft in Mail once?",
+            "requester_label": "reserved:plexus",
+            "scope": {
+              "operation": "mail.draft"
+            },
+            "state": "answered",
+            "subject": {
+              "agent_id": "agent-alf",
+              "head_agent_id": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Create a Mail draft",
+            "urgency": "normal"
+          }
+        ]
+      }
+    },
+    "route": "requester"
+  },
+  "await_pending": {
+    "method": "consent.await",
+    "params": {
+      "elicitation_id": "el_1",
+      "timeout_ms": 0
+    },
+    "reply": {
+      "result": {
+        "created_at_ms": 10000,
+        "default": "deny",
+        "elicitation_id": "el_1",
+        "expires_at_ms": 70000,
+        "expires_in_ms": 60000,
+        "facts": [
+          {
+            "label": "Sync",
+            "value": "Mail may sync the draft to the mail account"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "create_once",
+            "label": "Create draft once"
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't allow"
+          }
+        ],
+        "preview_digest": "660cf6f3722a5ea0de9a4832eff9e704b9cdcd6a6e0add3e9d41a57ef854098d",
+        "prompt": "Create this draft in Mail once?",
+        "requester_label": "reserved:plexus",
+        "scope": {
+          "operation": "mail.draft"
+        },
+        "state": "pending",
+        "subject": {
+          "agent_id": "agent-alf",
+          "head_agent_id": "agent-alf",
+          "label": "ALF"
+        },
+        "target": {
+          "kind": "app",
+          "label": "Mail"
+        },
+        "title": "Create a Mail draft",
+        "urgency": "normal"
+      }
+    },
+    "route": "requester"
+  },
+  "file": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_1"
+      }
+    },
+    "route": "requester"
+  },
+  "get_answered": {
+    "method": "consent.get",
+    "params": {
+      "elicitation_id": "el_1"
+    },
+    "reply": {
+      "result": {
+        "answered_at_ms": 10000,
+        "answered_choice_id": "create_once",
+        "answered_device": "11111111111111111111111111111111",
+        "created_at_ms": 10000,
+        "default": "deny",
+        "elicitation_id": "el_1",
+        "expires_at_ms": 70000,
+        "expires_in_ms": 60000,
+        "facts": [
+          {
+            "label": "Sync",
+            "value": "Mail may sync the draft to the mail account"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "create_once",
+            "label": "Create draft once"
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't allow"
+          }
+        ],
+        "preview_digest": "660cf6f3722a5ea0de9a4832eff9e704b9cdcd6a6e0add3e9d41a57ef854098d",
+        "prompt": "Create this draft in Mail once?",
+        "requester_label": "reserved:plexus",
+        "scope": {
+          "operation": "mail.draft"
+        },
+        "state": "answered",
+        "subject": {
+          "agent_id": "agent-alf",
+          "head_agent_id": "agent-alf",
+          "label": "ALF"
+        },
+        "target": {
+          "kind": "app",
+          "label": "Mail"
+        },
+        "title": "Create a Mail draft",
+        "urgency": "normal"
+      }
+    },
+    "route": "requester"
+  },
+  "get_pending": {
+    "method": "consent.get",
+    "params": {
+      "elicitation_id": "el_1"
+    },
+    "reply": {
+      "result": {
+        "created_at_ms": 10000,
+        "default": "deny",
+        "elicitation_id": "el_1",
+        "expires_at_ms": 70000,
+        "expires_in_ms": 60000,
+        "facts": [
+          {
+            "label": "Sync",
+            "value": "Mail may sync the draft to the mail account"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "create_once",
+            "label": "Create draft once"
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't allow"
+          }
+        ],
+        "preview_digest": "660cf6f3722a5ea0de9a4832eff9e704b9cdcd6a6e0add3e9d41a57ef854098d",
+        "prompt": "Create this draft in Mail once?",
+        "requester_label": "reserved:plexus",
+        "scope": {
+          "operation": "mail.draft"
+        },
+        "state": "pending",
+        "subject": {
+          "agent_id": "agent-alf",
+          "head_agent_id": "agent-alf",
+          "label": "ALF"
+        },
+        "target": {
+          "kind": "app",
+          "label": "Mail"
+        },
+        "title": "Create a Mail draft",
+        "urgency": "normal"
+      }
+    },
+    "route": "requester"
+  }
+}
