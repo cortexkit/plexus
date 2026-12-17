@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn inclusive_boundaries_use_the_explicit_format() {
-        for size in [65_535, 65_536, 65_537] {
+        for size in [51_199, 51_200, 51_201] {
             let legacy_string = json!("x".repeat(size));
             // {"text":""} has eleven bytes of canonical JSON overhead.
             let legacy_object = json!({"text": "x".repeat(size - 11)});
@@ -93,11 +93,11 @@ mod tests {
                 (EffectiveFormat::ToolResultV1, negotiated),
             ] {
                 assert_eq!(format.model_visible_bytes(&body), Some(size));
-                assert_eq!(format.fits(&body), size <= 65_536);
+                assert_eq!(format.fits(&body), size <= MAX_MODEL_VISIBLE_BYTES);
             }
         }
         let looks_negotiated = json!({"content":[{"type":"text","text":"ok"}],
-            "structuredContent":{"large":"x".repeat(65_536)}});
+            "structuredContent":{"large":"x".repeat(MAX_MODEL_VISIBLE_BYTES)}});
         assert!(EffectiveFormat::ToolResultV1.fits(&looks_negotiated));
         assert!(!EffectiveFormat::Legacy.fits(&looks_negotiated));
     }

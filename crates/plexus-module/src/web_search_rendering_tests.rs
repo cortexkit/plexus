@@ -2,6 +2,87 @@ use super::with_call_tool_result;
 use crate::manifest::WEB_SEARCH_TOOL;
 use serde_json::{json, Value};
 
+#[test]
+fn search_budgets_include_legacy_copies_and_count_lines_with_the_provider() {
+    use cortexkit_role_tool_provider::result::{
+        legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
+        model_visible_lines, ToolResult,
+    };
+    let assert_fits = |reply: &Value| {
+        let typed: ToolResult = serde_json::from_value(reply.clone()).unwrap();
+        assert!(
+            legacy_model_visible_bytes(reply) <= 48 * 1024,
+            "legacy bytes {}",
+            legacy_model_visible_bytes(reply)
+        );
+        assert!(legacy_model_visible_lines(reply) <= 1900);
+        assert!(model_visible_bytes(&typed) <= 48 * 1024);
+        assert!(
+            model_visible_lines(&typed) <= 1900,
+            "typed lines {}",
+            model_visible_lines(&typed)
+        );
+    };
+    let results: Vec<_> = (0..100).map(|i| json!({"title": format!("result {i}"), "url": "https://example.com", "excerpt": "🦀".repeat(600)})).collect();
+    for pure in [false, true] {
+        let reply = super::with_call_tool_result_for_route(
+            Some(WEB_SEARCH_TOOL),
+            json!({"result":{"results": results}}),
+            None,
+            pure,
+            pure,
+        );
+        assert_fits(&reply);
+        let shown = reply["structuredContent"]["results"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert!(shown > 0 && shown < results.len());
+        assert_eq!(
+            reply["structuredContent"]["results"],
+            json!(&results[..shown])
+        );
+    }
+    let huge = json!({"result":{"results":[{"title":"first", "excerpt":"x".repeat(1_600_000)}, {"title":"second", "excerpt":"x".repeat(1_600_000)}]}});
+    let reply =
+        super::with_call_tool_result_for_route(Some(WEB_SEARCH_TOOL), huge, None, true, true);
+    assert_fits(&reply);
+    assert_eq!(reply["isError"], false);
+    assert_eq!(reply["structuredContent"]["results_shown"], 0);
+    assert_eq!(reply["structuredContent"]["results_found"], 2);
+    let matches: Vec<_> = (0..20).map(|i| json!({"repo":"o/r", "path":format!("{i}.rs"), "lines": (0..100).map(|n| json!({"number":n + 1,"text":"x"})).collect::<Vec<_>>()})).collect();
+    let reply = super::with_call_tool_result_for_route(
+        Some(crate::manifest::CODE_SEARCH_TOOL),
+        json!({"result":{"matches": matches, "truncated":false}}),
+        None,
+        false,
+        false,
+    );
+    assert_fits(&reply);
+    assert_eq!(reply["structuredContent"]["truncated"], true);
+    let block = format!(
+        "Repository: o/r\nPath: a.rs\n--- Snippet 1 (Line 1) ---\n{}",
+        "x\n".repeat(100)
+    );
+    let parsed = plexus_core::code_search::reply::parse_reply(
+        &json!({"content": vec![json!({"type":"text", "text":block}); 20]}),
+    )
+    .unwrap();
+    let text = plexus_core::code_search::reply::render(&parsed);
+    assert!(cortexkit_role_tool_provider::result::text_lines(&text) <= 1900);
+    assert!(text.len() <= 48 * 1024);
+    for tool in [WEB_SEARCH_TOOL, crate::manifest::CODE_SEARCH_TOOL] {
+        let reply = super::with_call_tool_result_for_route(
+            Some(tool),
+            json!({"error":{"code":"invalid_request", "message":"x\n".repeat(5000)}}),
+            None,
+            false,
+            false,
+        );
+        assert_fits(&reply);
+    }
+}
+
 // These inputs and expected strings are the web search text models already
 // receive, copied from the tests of Prefrontal (the agent runtime), which
 // rendered it before plexus served the tool itself. They keep the text from

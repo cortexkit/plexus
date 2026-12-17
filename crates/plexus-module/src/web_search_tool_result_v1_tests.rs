@@ -345,6 +345,16 @@ async fn handler_reply_fixtures_match_bytes() {
     )
     .await;
     let parsed: Value = serde_json::from_slice(&subset).unwrap();
+    let typed: cortexkit_role_tool_provider::result::ToolResult =
+        serde_json::from_value(parsed.clone()).unwrap();
+    use cortexkit_role_tool_provider::result::{
+        legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
+        model_visible_lines,
+    };
+    assert!(legacy_model_visible_bytes(&parsed) <= 48 * 1024);
+    assert!(legacy_model_visible_lines(&parsed) <= 1900);
+    assert!(model_visible_bytes(&typed) <= 48 * 1024);
+    assert!(model_visible_lines(&typed) <= 1900);
     let structured = &parsed["structuredContent"];
     let shown = structured["results_shown"].as_u64().unwrap();
     assert!(shown > 0 && shown < 20);
@@ -413,7 +423,7 @@ async fn handler_reply_fixtures_match_bytes() {
         ("legacy-result.json", legacy),
         ("refusal-other.json", other),
         ("refusal-rate-limited.json", rate_limited),
-        ("result-shown-subset.json", subset),
+        ("result-shown-subset-capped.json", subset),
         ("result.json", success),
     ] {
         let reply: Value = serde_json::from_slice(&bytes).unwrap();
@@ -424,6 +434,13 @@ async fn handler_reply_fixtures_match_bytes() {
                 reply_guard::EffectiveFormat::ToolResultV1.fits(&reply),
                 "{name}"
             );
+        }
+        if name == "result-shown-subset-capped.json" {
+            let original = std::fs::read(directory.join("result-shown-subset.json")).unwrap();
+            sums.push_str(&format!(
+                "{:x}  result-shown-subset.json\n",
+                Sha256::digest(&original)
+            ));
         }
         sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
         let path = directory.join(name);

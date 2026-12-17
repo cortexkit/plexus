@@ -6,6 +6,8 @@ use serde_json::Value;
 
 const MAX_MATCHES: usize = 20;
 const MAX_LINES_PER_MATCH: usize = 100;
+// Leave room for match headers, blank separators and the truncation notice.
+const MAX_TOTAL_CODE_LINES: usize = 1800;
 pub const MAX_TEXT_BYTES: usize = 32 * 1024;
 const PARSED_TEXT_BUDGET: usize = 24 * 1024;
 /// Longest code line returned, in bytes. grep.app often matches minified
@@ -46,6 +48,7 @@ pub fn parse_reply(body: &Value) -> Result<CodeSearchResponse, &'static str> {
         truncated: false,
     };
     let mut budget = PARSED_TEXT_BUDGET;
+    let mut total_lines = 0;
     for block in content {
         let text = block
             .get("text")
@@ -111,6 +114,10 @@ pub fn parse_reply(body: &Value) -> Result<CodeSearchResponse, &'static str> {
                 continue;
             }
             for (n, line) in pending.drain(..) {
+                if total_lines == MAX_TOTAL_CODE_LINES {
+                    budget_spent = true;
+                    break 'lines;
+                }
                 if hit.lines.len() == MAX_LINES_PER_MATCH {
                     response.truncated = true;
                     break 'lines;
@@ -123,9 +130,10 @@ pub fn parse_reply(body: &Value) -> Result<CodeSearchResponse, &'static str> {
                 budget -= text.len();
                 response.truncated |= cut;
                 hit.lines.push(CodeLine { number: n, text });
+                total_lines += 1;
             }
         }
-        // The text budget ran out inside this match: keep what it has (a match
+        // A total budget ran out inside this match: keep what it has (a match
         // with no lines carries no code, so it is dropped), mark the reply
         // truncated and stop. The truncation flag never excuses a block that
         // has no snippet at all; that is a malformed reply.
@@ -202,6 +210,27 @@ pub fn render_with_repo_filter(response: &CodeSearchResponse, repo_filter: Optio
 pub(super) mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn total_code_lines_stop_before_the_rendered_line_limit() {
+        let block = format!(
+            "Repository: o/r\nPath: a.rs\n--- Snippet 1 (Line 1) ---\n{}",
+            "x\n".repeat(100)
+        );
+        let response =
+            parse_reply(&json!({"content": vec![json!({"type":"text", "text":block}); 20]}))
+                .unwrap();
+        assert!(response.truncated);
+        assert_eq!(
+            response
+                .matches
+                .iter()
+                .map(|hit| hit.lines.len())
+                .sum::<usize>(),
+            MAX_TOTAL_CODE_LINES
+        );
+        assert!(render(&response).contains("Results truncated."));
+    }
 
     #[test]
     fn line_cap_keeps_whole_characters_and_fits_the_marker_in_the_limit() {
