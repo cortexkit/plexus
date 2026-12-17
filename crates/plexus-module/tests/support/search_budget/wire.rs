@@ -69,7 +69,9 @@ impl BudgetWire {
     }
 
     pub(super) fn disconnect(&self) {
-        self.controls.disconnect.notify_one();
+        // Disconnect only the current socket. If it has already closed, do not
+        // leave a notification that aborts the next socket's handshake.
+        self.controls.disconnect.notify_waiters();
     }
 
     pub(super) fn refuse_opens(&self) {
