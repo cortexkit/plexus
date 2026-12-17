@@ -113,6 +113,7 @@ const APP_RETIRED_PREDICATE: &str = app_retired_predicate!();
 #[path = "store/migrations.rs"]
 mod migrations_store;
 pub use migrations_store::MIGRATIONS;
+pub(crate) use migrations_store::PLUGIN_CARRIER_MOVE;
 pub(crate) use migrations_store::PREFRONTAL_GRANT_BACKFILL;
 use migrations_store::PREFRONTAL_GRANT_COPY_ID;
 

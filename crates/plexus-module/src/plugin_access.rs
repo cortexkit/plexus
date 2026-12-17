@@ -454,7 +454,7 @@ pub(crate) mod tests {
 
     use super::*;
     use plexus_core::storage::catalog_plugins::{
-        PluginCapability, PluginPackageAccess, ReviewedPlugin,
+        PluginCapability, PluginPackageAccess, ReviewedPlugin, PLUGIN_CARRIER,
     };
     use plexus_core::test_scratch::Scratch;
     use std::collections::{BTreeMap, BTreeSet};
@@ -1255,14 +1255,30 @@ pub(crate) mod tests {
     }
 
     async fn invoke(state: &Arc<ModuleState>, agent: &str) -> Value {
-        let route = bind(
+        state.runtime.plugin_tools.replace(state.store());
+        let run = ScopeStamp::new(reserved("prefrontal"), "session", 1, ScopeKind::Ephemeral)
+            .with_owner_authorized(true)
+            .with_attributes(
+                ScopeAttributes::new()
+                    .with_agent_id(Some(agent.into()))
+                    .with_run_id(Some("plugin-access-run".into())),
+            );
+        let routes = Arc::new(RouteBindings::new());
+        let bound = crate::call_mode_tests::bind_route(
             state,
-            reserved("prefrontal"),
-            CallMode::Classic,
-            Some(scope(Some(agent), None)),
+            &routes,
+            reserved(PLUGIN_CARRIER.strip_prefix("reserved:").unwrap()),
+            Some(run),
+            Some(CallMode::Codemode),
         )
         .await;
-        Call::start(state, &route, json!({"name":"invoke", "arguments":{"op":"call","connection":CONNECTION,"action":"search","args":{}}})).reply().await
+        assert_eq!(bound.header.ty, FrameType::Response, "{:?}", bound.body);
+        crate::call_mode_tests::call_request(
+            state,
+            &routes,
+            &json!({"name":"notion_search","arguments":{}}),
+        )
+        .await
     }
 
     fn live_grant_rows(path: &std::path::Path) -> Vec<(String, Option<String>)> {
@@ -1300,7 +1316,10 @@ pub(crate) mod tests {
         let prompt = revoke
             .prompt(
                 manifest::ADMIN_REVOKE_GRANT_OP,
-                "Remove prefrontal's action grant on Notion workspace",
+                &format!(
+                    "Remove {}'s action grant on Notion workspace",
+                    PLUGIN_CARRIER.strip_prefix("reserved:").unwrap()
+                ),
             )
             .await;
         revoke.answer(prompt, None);
@@ -1322,12 +1341,12 @@ pub(crate) mod tests {
             &state,
             &direct,
             json!({"method":manifest::ADMIN_GRANT_OP,"params":{
-            "connection_id":CONNECTION,"grantee_principal":"reserved:prefrontal","authority_kind":"invoke","action_selectors":["search"]}}),
+            "connection_id":CONNECTION,"grantee_principal":PLUGIN_CARRIER,"authority_kind":"invoke","action_selectors":["search"]}}),
         );
         let prompt = grant
             .prompt(
                 manifest::ADMIN_GRANT_OP,
-                &format!("grant reserved:prefrontal invoke on {CONNECTION}"),
+                &format!("grant {PLUGIN_CARRIER} invoke on {CONNECTION}"),
             )
             .await;
         grant.answer(prompt, None);
@@ -1434,7 +1453,7 @@ pub(crate) mod tests {
     fn insert_legacy_grant(path: &std::path::Path, id: &str, agent: Option<&str>, selectors: &str) {
         let db = rusqlite::Connection::open(path).unwrap();
         db.execute("INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,risk_ceiling,action_selectors,generation,created_at_ms)
-            VALUES ('direct',?1,?2,'reserved:prefrontal',?3,'invoke','read',?4,1,1)", (id, CONNECTION, agent, selectors)).unwrap();
+             VALUES ('direct',?1,?2,?3,?4,'invoke','read',?5,1,1)", (id, CONNECTION, PLUGIN_CARRIER, agent, selectors)).unwrap();
     }
 
     #[tokio::test]
@@ -1756,7 +1775,7 @@ pub(crate) mod tests {
             grant_id: "legacy-module".into(),
             principal: "direct".into(),
             connection_id: CONNECTION.into(),
-            grantee_principal: "reserved:prefrontal".into(),
+            grantee_principal: PLUGIN_CARRIER.into(),
             risk_ceiling: "read".into(),
             action_selectors: vec!["search".into()],
             authority_kind: "invoke".into(),

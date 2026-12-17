@@ -6,12 +6,11 @@ use plexus_core::consent_card::{
 };
 use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
 use plexus_core::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
-use plexus_core::storage::catalog_plugins::OWNER;
+use plexus_core::storage::catalog_plugins::{OWNER, PLUGIN_CARRIER};
 use std::{sync::Mutex, time::Duration};
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 
 const RUN: &str = "fixture-run";
-const CARRIER: &str = "reserved:prefrontal";
 const SERVER_PACKAGE: &str = "@cortexkit/plugin-zeta";
 
 fn principal(module_id: &str) -> Principal {
@@ -40,16 +39,14 @@ fn stamp(agent: &str, run: Option<&str>) -> ScopeStamp {
     )
 }
 
-async fn bound(state: &Arc<ModuleState>, stamp: ScopeStamp, mode: CallMode) -> Arc<RouteBindings> {
+async fn bound(
+    state: &Arc<ModuleState>,
+    carrier: &str,
+    stamp: ScopeStamp,
+    mode: CallMode,
+) -> Arc<RouteBindings> {
     let routes = Arc::new(RouteBindings::new());
-    let bind = bind_route(
-        state,
-        &routes,
-        principal("prefrontal"),
-        Some(stamp),
-        Some(mode),
-    )
-    .await;
+    let bind = bind_route(state, &routes, principal(carrier), Some(stamp), Some(mode)).await;
     assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
     routes
 }
@@ -134,13 +131,14 @@ fn install_server_tools(state: &ModuleState) {
 
 async fn recorded_call(
     state: &Arc<ModuleState>,
+    carrier: &str,
     stamp: ScopeStamp,
     mode: CallMode,
     request: Value,
 ) -> Value {
-    let routes = bound(state, stamp.clone(), mode.clone()).await;
+    let routes = bound(state, carrier, stamp.clone(), mode.clone()).await;
     let reply = call_request(state, &routes, &request).await;
-    json!({"route": {"principal": principal("prefrontal"), "scope": stamp, "call_mode": mode},
+    json!({"route": {"principal": principal(carrier), "scope": stamp, "call_mode": mode},
         "request": request, "reply": reply})
 }
 
@@ -152,7 +150,14 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     let request =
         json!({"name":REST_TOOL,"arguments":{},"preset":"head","call_key":"fixture/read"});
     let run = stamp(AGENT, Some(RUN));
-    let read = recorded_call(&state, run.clone(), CallMode::Codemode, request.clone()).await;
+    let read = recorded_call(
+        &state,
+        "basal",
+        run.clone(),
+        CallMode::Codemode,
+        request.clone(),
+    )
+    .await;
     assert_eq!(
         read["reply"]["result"]["transmission"], "completed",
         "{read}"
@@ -163,13 +168,28 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
         audit
             .iter()
             .any(|row| row.agent_id.as_deref() == Some(AGENT)
-                && row.acting_principal == CARRIER
+                && row.acting_principal == PLUGIN_CARRIER
                 && row.action.as_deref() == Some("find_page")),
         "{audit:?}"
     );
 
+    let prefrontal = recorded_call(
+        &state,
+        "prefrontal",
+        run.clone(),
+        CallMode::Codemode,
+        request.clone(),
+    )
+    .await;
+    // Shared connections are not visible to modules without a grant.
+    assert_eq!(
+        prefrontal["reply"]["error"]["code"], "connection_not_found",
+        "{prefrontal}"
+    );
+
     let unpicked = recorded_call(
         &state,
+        "basal",
         stamp("agent-not-picked", Some(RUN)),
         CallMode::Codemode,
         request.clone(),
@@ -179,7 +199,14 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
         unpicked["reply"]["error"]["code"], "agent_grant_absent",
         "{unpicked}"
     );
-    let classic = recorded_call(&state, stamp(AGENT, None), CallMode::Classic, request).await;
+    let classic = recorded_call(
+        &state,
+        "prefrontal",
+        stamp(AGENT, None),
+        CallMode::Classic,
+        request,
+    )
+    .await;
     assert_eq!(
         classic["reply"]["error"]["code"], "plugin_call_mode_unsupported",
         "{classic}"
@@ -188,6 +215,7 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     install_server_tools(&state);
     let catalog = recorded_call(
         &state,
+        "prefrontal",
         run,
         CallMode::Codemode,
         json!({"name":TOOL_CATALOG,
@@ -237,7 +265,7 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();
     install_read(&state);
-    let run = bound(&state, stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
+    let run = bound(&state, "basal", stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
 
     for request in [
         json!({"name":"github","arguments":{"op":"bot_request","request":{"kind":"issue_comment"},"request_nonce":"fixture-bot-write"}}),
@@ -252,7 +280,7 @@ async fn run_authority_is_limited_to_named_plugin_tools() {
     }
     for route in [
         run,
-        bound(&state, stamp(AGENT, None), CallMode::Classic).await,
+        bound(&state, "prefrontal", stamp(AGENT, None), CallMode::Classic).await,
     ] {
         let reply = call_request(
             &state,
@@ -266,14 +294,9 @@ async fn run_authority_is_limited_to_named_plugin_tools() {
         );
     }
 
-    let no_run = bound(&state, stamp(AGENT, None), CallMode::Codemode).await;
-    let unstamped = call_request(&state, &no_run, &json!({"name":REST_TOOL,"arguments":{}})).await;
-    assert_eq!(
-        unstamped["error"]["code"], "plugin_call_mode_unsupported",
-        "{unstamped}"
-    );
     let unpicked = bound(
         &state,
+        "basal",
         stamp("agent-not-picked", Some(RUN)),
         CallMode::Codemode,
     )
@@ -307,6 +330,40 @@ async fn run_authority_is_limited_to_named_plugin_tools() {
     )
     .await;
     assert!(refused.get("error").is_some(), "{refused}");
+    assert!(transport.requests().is_empty());
+}
+
+#[tokio::test]
+async fn basal_plugin_grants_do_not_admit_flows_or_routes_without_a_run_stamp() {
+    let (state, transport) = mock_module();
+    install_read(&state);
+    let flow = |run| {
+        let stamp = stamp(AGENT, run);
+        let attributes = stamp.attributes.clone().with_flow_id(Some("flow-1".into()));
+        stamp.with_attributes(attributes)
+    };
+    let request = json!({"name":REST_TOOL,"arguments":{}});
+    for (mode, stamp) in [
+        (CallMode::Flow, flow(None)),
+        (CallMode::Codemode, flow(Some(RUN))),
+        (CallMode::Codemode, stamp(AGENT, None)),
+    ] {
+        let route = bound(&state, "basal", stamp, mode).await;
+        let reply = call_request(&state, &route, &request).await;
+        assert_eq!(
+            reply["error"]["code"], "plugin_call_mode_unsupported",
+            "{reply}"
+        );
+    }
+
+    let run = bound(&state, "basal", stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
+    let reply = call_request(
+        &state,
+        &run,
+        &json!({"name":manifest::WEB_SEARCH_TOOL,"arguments":{"query":"fixture"}}),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], "flow_scope_required", "{reply}");
     assert!(transport.requests().is_empty());
 }
 
@@ -438,7 +495,13 @@ async fn answer_held_plugin_call(
         .with_scope_reader(reader.clone())
         .with_consent_cards(Arc::new(ConsentCards::new(cards)));
     install_server_tools(&state);
-    let routes = bound(&state, stamp, CallMode::Codemode).await;
+    let routes = bound(
+        &state,
+        PLUGIN_CARRIER.strip_prefix("reserved:").unwrap(),
+        stamp,
+        CallMode::Codemode,
+    )
+    .await;
     let request = json!({"name":tool,"arguments":{},"call_key":"fixture/held"});
     let mut held = tokio::spawn({
         let (state, routes, request) = (state.clone(), routes.clone(), request.clone());
@@ -449,7 +512,7 @@ async fn answer_held_plugin_call(
         reply = &mut held => panic!("the call replied before waiting on a card: {reply:?}"),
         _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("no card filed for {tool}"),
     };
-    assert_eq!(card["dedup_key"], "reserved:prefrontal:fixture/held");
+    assert_eq!(card["dedup_key"], format!("{PLUGIN_CARRIER}:fixture/held"));
     assert!(card["options"]
         .as_array()
         .unwrap()
@@ -465,7 +528,7 @@ async fn answer_held_plugin_call(
         ChangeWhileHeld::RevokeGrant => {
             state
                 .store()
-                .revoke_catalog_plugin_access(AGENT, SERVER_PACKAGE, CARRIER)
+                .revoke_catalog_plugin_access(AGENT, SERVER_PACKAGE, "reserved:prefrontal")
                 .unwrap();
         }
         ChangeWhileHeld::EndRun => reader.0.lock().unwrap().0.status = ScopeStatus::Ended,

@@ -1145,8 +1145,12 @@ mod seeded_rehearsal_tests {
             "{stdout}\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let version = format!(
+            "schema version: 78 -> {}",
+            migrations.last().unwrap().version
+        );
         for expected in [
-            "schema version: 78 -> 85",
+            version.as_str(),
             "changed as declared by migration 79",
             "tables with row drift: 0",
             "second migration run: unchanged",

@@ -20,6 +20,10 @@ pub use added::{is_local_plugin, AddMcpOutcome, AddedMcpManifest, AddedMcpTarget
 
 pub const OWNER: &str = "direct";
 
+/// Basal carries provider calls made by code programs. Prefrontal publishes
+/// their run scopes but does not relay the calls.
+pub const PLUGIN_CARRIER: &str = "reserved:basal";
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Install {
     pub package: String,
@@ -189,6 +193,19 @@ impl PlexusStore {
 
     pub fn catalog_plugin_installs(&self) -> Result<Vec<Install>, StoreError> {
         self.inner.with_read(installs_on_conn)
+    }
+
+    pub(crate) fn has_catalog_plugin_install(
+        &self,
+        connection_id: &str,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE connection_id=?1)",
+                [connection_id],
+                |row| row.get(0),
+            )
+        })
     }
 
     pub fn catalog_plugin_sign_in_scopes(

@@ -350,9 +350,9 @@ async fn first_governed_read_uses_the_transport_registered_after_sign_in() {
     assert_binding(&state, "active", Some(credential), Some(credential));
 
     tokio::task::spawn_blocking(move || {
-        let caller = plexus_core::github::PREFRONTAL_PRINCIPAL;
+        let caller = plexus_core::storage::catalog_plugins::PLUGIN_CARRIER;
         let scope = CallScope {
-            owner: caller.into(),
+            owner: plexus_core::github::PREFRONTAL_PRINCIPAL.into(),
             scope_ref: "head-1".into(),
             scope_epoch: 1,
             kind: Some("head".into()),

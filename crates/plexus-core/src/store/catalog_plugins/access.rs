@@ -1,5 +1,4 @@
 use super::*;
-use crate::github::PREFRONTAL_PRINCIPAL as PREFRONTAL;
 use crate::grant_journal::{self, Revocation};
 use crate::manifest::Risk;
 use std::sync::Mutex;
@@ -179,7 +178,7 @@ impl Grants {
              WHERE g.principal=?1 AND g.connection_id=?2 AND (plugin_invoke OR ?4)
              ORDER BY g.agent_id, g.grant_id",
         )?;
-        let rows = query.query_map((OWNER, connection, PREFRONTAL, removal), |row| {
+        let rows = query.query_map((OWNER, connection, PLUGIN_CARRIER, removal), |row| {
             Ok(Grant {
                 id: row.get(0)?,
                 agent_id: row.get(1)?,
@@ -317,7 +316,7 @@ impl Mint {
                 OWNER,
                 grant.id,
                 connection,
-                PREFRONTAL,
+                PLUGIN_CARRIER,
                 grant.agent_id,
                 risk,
                 selectors,
@@ -751,7 +750,8 @@ impl PlexusStore {
     }
 
     /// Include revoked plugin grants so startup can clear reports that were
-    /// not sent before the process stopped.
+    /// not sent before the process stopped. Revocation snapshots retain the
+    /// grantee at the time of revocation, including the former carrier.
     pub fn catalog_plugin_grant_agents(&self) -> Result<BTreeSet<String>, StoreError> {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(
@@ -760,7 +760,7 @@ impl PlexusStore {
                      WHERE principal=?1 AND grantee_principal=?2 AND authority_kind='invoke'
                      UNION ALL
                      SELECT grant_id, connection_id, agent_id FROM grant_revocations
-                     WHERE principal=?1 AND grantee_principal=?2 AND authority_kind='invoke'
+                     WHERE principal=?1 AND grantee_principal IN (?2, ?3) AND authority_kind='invoke'
                  )
                  SELECT DISTINCT agent_id FROM plugin_grants
                  WHERE agent_id IS NOT NULL AND (
@@ -768,7 +768,10 @@ impl PlexusStore {
                      OR grant_id IN (SELECT grant_id FROM plugin_grant_sources)
                  )",
             )?;
-            let agents = query.query_map((OWNER, PREFRONTAL), |row| row.get(0))?;
+            let agents = query.query_map(
+                (OWNER, PLUGIN_CARRIER, crate::github::PREFRONTAL_PRINCIPAL),
+                |row| row.get(0),
+            )?;
             agents.collect()
         })
     }

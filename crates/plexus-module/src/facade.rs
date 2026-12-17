@@ -460,10 +460,12 @@ fn facade_tool_reply_inner(
     }
     // role.describe and tool.catalog only describe plexus's tools and carry no
     // authority. Basal reads them on an unscoped route when it installs a flow,
-    // before any flow scope exists, so they are exempt from the flow-scope
-    // requirement; every real tool still needs a flow scope from Basal.
+    // before any flow scope exists. Basal also carries code-program runs, but
+    // only named plugin calls that passed the admission check above can use
+    // that path without a flow scope.
     if !federated_route
         && !tool_provider::is_metadata_op(name)
+        && plugin_tool.is_none()
         && (mode == CallMode::Flow || ADMITTED_FLOW_CARRIERS.contains(&principal_key.as_str()))
         && !route_scope
             .as_ref()
@@ -1396,9 +1398,22 @@ pub(crate) mod plugin_tests {
         federated: bool,
     ) -> Arc<RouteBindings> {
         let routes = Arc::new(RouteBindings::new());
-        let principal = if federated { "callosum" } else { "prefrontal" };
+        let principal = if federated {
+            "callosum"
+        } else if mode == CallMode::Codemode || mode == CallMode::Flow {
+            plexus_core::storage::catalog_plugins::PLUGIN_CARRIER
+                .strip_prefix("reserved:")
+                .unwrap()
+        } else {
+            "prefrontal"
+        };
         let scope = CallScope {
-            owner: format!("reserved:{principal}"),
+            owner: if federated {
+                "reserved:callosum"
+            } else {
+                "reserved:prefrontal"
+            }
+            .into(),
             scope_ref: "session".into(),
             scope_epoch: 1,
             kind: Some(kind.into()),
