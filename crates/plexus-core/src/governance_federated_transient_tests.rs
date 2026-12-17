@@ -67,6 +67,41 @@ fn a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview() {
     requester.answer(0, "answered", Some("allow_once"));
     sent(&engine, req(None));
     assert_eq!(engine.transport().requests().len(), 1);
+
+    let mut sent = requester.filed.lock().unwrap()[0].clone();
+    assert!(sent["requester_ref"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("fedcard")));
+    sent["requester_ref"] = json!("fedcard_fixture");
+    pin_paired_filing(&sent);
+}
+
+/// Pin the paired card's `consent.request` params beside the local one in
+/// the module's `plugin-transient-preview-v1` fixtures, or rewrite them when
+/// `PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES` is set.
+fn pin_paired_filing(body: &Value) {
+    let file = "paired-consent-request.json";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../plexus-module/tests/fixtures/plugin-transient-preview-v1");
+    let bytes = format!("{}\n", serde_json::to_string_pretty(body).unwrap());
+    let checksum = format!("{}  {file}", jcs::sha256_hex(bytes.as_bytes()));
+    if std::env::var_os("PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES").is_some() {
+        std::fs::write(root.join(file), &bytes).unwrap();
+        let sums_path = root.join("SHA256SUMS");
+        let prior = std::fs::read_to_string(&sums_path).unwrap_or_default();
+        let mut sums = prior
+            .lines()
+            .filter(|line| !line.ends_with(&format!("  {file}")))
+            .chain(std::iter::once(checksum.as_str()))
+            .collect::<Vec<_>>();
+        sums.sort_by_key(|line| line.split_once("  ").unwrap().1);
+        std::fs::write(sums_path, format!("{}\n", sums.join("\n"))).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(root.join(file)).unwrap(), bytes);
+    assert!(std::fs::read_to_string(root.join("SHA256SUMS"))
+        .unwrap()
+        .lines()
+        .any(|line| line == checksum));
 }
 
 #[test]

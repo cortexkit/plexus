@@ -25,6 +25,8 @@ struct Requester {
     fail: Mutex<Option<String>>,
     supports_presence: std::sync::atomic::AtomicBool,
     supports_transient_preview: std::sync::atomic::AtomicBool,
+    /// Every `consent.request` body exactly as it was sent.
+    filed: Mutex<Vec<Value>>,
     before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -65,6 +67,7 @@ impl ElicitationRoute for Requester {
         }
         let mut cards = self.cards.lock().unwrap();
         if op == "consent.request" {
+            self.filed.lock().unwrap().push(params.clone());
             let id = format!("el_{}", cards.len());
             let mut card = params;
             card["elicitation_id"] = json!(id);

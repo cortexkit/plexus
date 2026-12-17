@@ -42,7 +42,12 @@ fn targets_come_first_in_declared_order_then_short_then_long_by_name() {
         "attachments": [{"name": "a.txt", "size": 2.0}],
         "zeta": true,
     });
-    let targets = [target("/to"), target("/cc"), target("/to"), target("/missing")];
+    let targets = [
+        target("/to"),
+        target("/cc"),
+        target("/to"),
+        target("/missing"),
+    ];
     assert_eq!(
         text(args, &targets),
         "to: t@example.com\n\
@@ -70,7 +75,8 @@ fn short_means_at_most_200_bytes_without_a_line_break() {
     let over = format!("{exactly}x");
     assert_eq!(exactly.len(), 200);
     assert_eq!(over.len(), 201);
-    let args = json!({"a_over": over, "b_broken": "one\ntwo", "c_exact": exactly, "d_return": "x\ry"});
+    let args =
+        json!({"a_over": over, "b_broken": "one\ntwo", "c_exact": exactly, "d_return": "x\ry"});
     assert_eq!(
         text(args, &[]),
         format!("c_exact: {exactly}\na_over: {over}\nb_broken: one\ntwo\nd_return: x\ry")

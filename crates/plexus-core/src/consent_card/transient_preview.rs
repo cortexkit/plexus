@@ -76,7 +76,10 @@ fn full_text(args: &Value, targets: &[TargetDeclaration]) -> Result<String, JcsE
     };
     let mut lines = Vec::with_capacity(object.len());
     let mut listed = Vec::new();
-    for name in targets.iter().filter_map(|target| top_level_name(&target.pointer)) {
+    for name in targets
+        .iter()
+        .filter_map(|target| top_level_name(&target.pointer))
+    {
         if listed.contains(&name) {
             continue;
         }
@@ -115,8 +118,9 @@ fn render(name: &str, value: &Value) -> Result<String, JcsError> {
     }
     match value {
         Value::String(text) => Ok(text.clone()),
-        other => Ok(String::from_utf8(jcs::canonicalize(other)?)
-            .expect("RFC 8785 output is UTF-8")),
+        other => {
+            Ok(String::from_utf8(jcs::canonicalize(other)?).expect("RFC 8785 output is UTF-8"))
+        }
     }
 }
 

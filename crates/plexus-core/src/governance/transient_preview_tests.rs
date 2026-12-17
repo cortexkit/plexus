@@ -84,7 +84,12 @@ impl ElicitationRoute for Approvals {
             return Ok(json!({"elicitation_id": format!("card-{}", filed.len())}));
         }
         if matches!(operation, CONSENT_AWAIT | CONSENT_GET | CONSENT_DETACH) {
-            let outcome = self.outcomes.lock().unwrap().pop_front().unwrap_or("pending");
+            let outcome = self
+                .outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or("pending");
             let id = params["elicitation_id"].as_str().unwrap();
             return Ok(record(filed.last().unwrap(), id, outcome));
         }
@@ -280,7 +285,11 @@ fn a_server_listed_call_is_refused_unsent_when_approvals_lacks_transient_preview
     );
     assert!(plugin.approvals.filed().is_empty());
     assert_eq!(sent(&plugin), 0);
-    let rows = plugin.engine.store().list_action_requests("direct").unwrap();
+    let rows = plugin
+        .engine
+        .store()
+        .list_action_requests("direct")
+        .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].status, "cancelled");
     assert_cleared(&plugin, &rows[0].request_id);
@@ -291,7 +300,12 @@ fn an_approval_dispatches_only_with_the_digest_of_the_held_arguments_preview() {
     for (case, digest) in [
         ("wrong", Some(json!("0".repeat(64)))),
         ("absent", None),
-        ("other text", Some(json!(digest_of(&json!({"label": "What it sends", "text": "body: other"}))))),
+        (
+            "other text",
+            Some(json!(digest_of(
+                &json!({"label": "What it sends", "text": "body: other"})
+            ))),
+        ),
     ] {
         let plugin = plugin();
         let id = held(&plugin.engine, send("hello"));
@@ -364,15 +378,24 @@ fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_database_file() {
     for outcome in ["approve", "deny", "expired", "withdrawn"] {
         let plugin = plugin();
         let id = held(&plugin.engine, send(&format!("{MARKER}\nsecond line")));
-        assert!(store_holds(&plugin, MARKER), "{outcome}: the scan must see held arguments");
-        assert!(database_holds(&plugin, MARKER), "{outcome}: the checkpoint must copy them");
+        assert!(
+            store_holds(&plugin, MARKER),
+            "{outcome}: the scan must see held arguments"
+        );
+        assert!(
+            database_holds(&plugin, MARKER),
+            "{outcome}: the checkpoint must copy them"
+        );
         let _ = settle(&plugin, &id, outcome);
         assert!(
             !matches!(stored(&plugin, &id).status.as_str(), "pending" | "approved"),
             "{outcome}"
         );
         assert_cleared(&plugin, &id);
-        assert!(!database_holds(&plugin, MARKER), "{outcome}: the store kept the arguments");
+        assert!(
+            !database_holds(&plugin, MARKER),
+            "{outcome}: the store kept the arguments"
+        );
     }
 }
 

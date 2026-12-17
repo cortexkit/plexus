@@ -1136,7 +1136,11 @@ impl PlexusStore {
     #[cfg(test)]
     pub(crate) fn checkpoint_for_test(&self) {
         self.inner
-            .with_conn(|conn| conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get::<_, i64>(0)))
+            .with_conn(|conn| {
+                conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
             .expect("checkpoint");
     }
 

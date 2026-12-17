@@ -113,7 +113,8 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             *held_request_id = Some(record.id.clone());
         }
         loop {
-            let reply = self.file_and_read_federated_card(request, &prepared, &mut record, action)?;
+            let reply =
+                self.file_and_read_federated_card(request, &prepared, &mut record, action)?;
             // Approvals lost this card's temporary preview in a restart. Refile
             // the same call once while its approval window is still open;
             // otherwise the withdrawal below ends the call unsent.
@@ -255,8 +256,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         // An approval counts only for the exact preview built from this call's
         // arguments; Approvals records its digest, never the text.
         if let Some(expected) = preview_digest {
-            if answer.grants() && !crate::consent_card::preview_digest_matches(&reply, expected)
-            {
+            if answer.grants() && !crate::consent_card::preview_digest_matches(&reply, expected) {
                 crate::diag!(warn consent:
                     "approved paired-computer card {id} does not record the preview built for the held call; nothing was sent"
                 );

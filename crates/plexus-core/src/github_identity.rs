@@ -741,14 +741,17 @@ mod tests {
             entry
         };
         let advertised = ["consent-card-picks/v1", "transient-preview/v1"];
-        let reads = |entry: Value| cingulate_supports_transient_preview(&serde_json::json!([entry]));
+        let reads =
+            |entry: Value| cingulate_supports_transient_preview(&serde_json::json!([entry]));
         assert!(reads(entry(None, true, &advertised)));
         assert!(reads(entry(Some("running"), true, &advertised)));
         assert!(!reads(entry(Some("stopped"), true, &advertised)));
         assert!(!reads(entry(Some("hibernating"), true, &advertised)));
         assert!(!reads(entry(None, false, &advertised)));
         assert!(!reads(entry(None, true, &["consent-card-picks/v1"])));
-        assert!(!cingulate_supports_transient_preview(&serde_json::json!([])));
+        assert!(!cingulate_supports_transient_preview(
+            &serde_json::json!([])
+        ));
         let mut other = entry(None, true, &advertised);
         other["module_id"] = serde_json::json!("hippocampus");
         assert!(!reads(other));

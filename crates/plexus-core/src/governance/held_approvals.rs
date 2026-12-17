@@ -474,7 +474,12 @@ where
         let decider = format!("{CONSENT_CARD_DECIDER_PREFIX}{id}");
         let settled = self
             .store
-            .settle_consent_request(&request.principal, &request.request_id, "withdrawn", &decider)
+            .settle_consent_request(
+                &request.principal,
+                &request.request_id,
+                "withdrawn",
+                &decider,
+            )
             .and_then(|()| {
                 self.store.refuse_scoped_approval(
                     &request.principal,
@@ -603,7 +608,8 @@ where
                 // the decision below refuses it without sending anything.
                 if request.transient_preview_refiles.is_some() && !request.args_cleared() {
                     if let Some(denial) = self.approved_preview_refusal(&request, id, &record) {
-                        if let Err(error) = cards.report_execution(scope, id, APPROVED_NOT_EXECUTED) {
+                        if let Err(error) = cards.report_execution(scope, id, APPROVED_NOT_EXECUTED)
+                        {
                             crate::diag!(warn consent:
                                 "could not report execution for {id} ({})",
                                 error.code()

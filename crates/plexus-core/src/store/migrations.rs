@@ -1610,8 +1610,9 @@ ALTER TABLE action_requests DROP COLUMN terminal_args_snapshot;
     // operator approval, expiry sweeps and withdrawal all clear them too, and
     // only `args_hash` remains. It first overwrites them with spaces of the
     // same byte length: SQLite rewrites a same-size row in place, so the
-    // stored bytes are overwritten rather than left in the page's free space. The column also counts the one refiling allowed
-    // when Approvals restarts and withdraws a pending card.
+    // stored bytes are overwritten rather than left in the page's free space.
+    // The `transient_preview_refiles` column also counts the one refiling
+    // allowed when Approvals restarts and withdraws a pending card.
     Migration {
         version: 85,
         statements: r#"
