@@ -1039,6 +1039,11 @@ pub struct Reservation {
     pub(crate) federated_read_setting: Option<(String, String)>,
     pub(crate) target_rule_check: Option<crate::storage::target_rules::TargetRuleCheck>,
     pub(crate) relies_on_gated_grant: bool,
+    /// Whether the person consented to this exact call: an approved card for
+    /// these arguments, or a live "Always allow" rule covering it. Passed to
+    /// the transport, which may answer a vendor's in-call approval request
+    /// only when consent was given.
+    pub consent: crate::transport::DispatchConsent,
 }
 
 impl AuditRecord {
@@ -2310,6 +2315,9 @@ where
             CredentialMaterial::Waived => (None, false),
             CredentialMaterial::GithubApp => (None, true),
         };
+        // A fresh cell per dispatch: the transport reports into it whether the
+        // vendor asked for approval mid-call, for the dispatch audit row.
+        let vendor_approval = crate::transport::VendorApprovalRecord::default();
         let request = TransportRequest {
             request_id: reservation.request_id.clone(),
             connection_id: reservation.connection_id.clone(),
@@ -2317,6 +2325,8 @@ where
             args: reservation.args.clone(),
             input_schema: Some(Arc::new(input_schema)),
             credential_fingerprint: reservation.credential_fingerprint.clone(),
+            consent: reservation.consent,
+            vendor_approval: vendor_approval.clone(),
         };
         if reservation.authority_baseline.is_some()
             && self
@@ -2488,7 +2498,12 @@ where
                         .expect("handle came from seams")
                         .handle_auth_failure(&connection, authority);
                 }
-                self.audit_dispatch_result(reservation, &response, usage().as_ref());
+                self.audit_dispatch_result(
+                    reservation,
+                    &response,
+                    vendor_approval.event(),
+                    usage().as_ref(),
+                );
                 // The request reached the vendor, which refused the token: for
                 // the decision plane that is an executed call that failed, the
                 // same as any other vendor failure below.
@@ -2517,7 +2532,12 @@ where
             }
         }
         let outcome = outcome_from_transport(&response);
-        self.audit_dispatch_result(reservation, &response, usage().as_ref());
+        self.audit_dispatch_result(
+            reservation,
+            &response,
+            vendor_approval.event(),
+            usage().as_ref(),
+        );
 
         let reconciliation = if matches!(outcome, TransportOutcome::OutcomeUnknown)
             && reservation.risk != Risk::Read

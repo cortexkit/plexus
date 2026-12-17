@@ -86,6 +86,113 @@ pub struct TransportRequest {
     /// Input schema pinned at authorization, for transports that need it on the wire.
     pub input_schema: Option<Arc<Value>>,
     pub credential_fingerprint: String,
+    /// Whether the person already consented to this exact dispatch. Governance
+    /// sets it; a transport may rely on it only to answer a vendor's in-call
+    /// approval request for this one call.
+    pub consent: DispatchConsent,
+    /// Where a transport reports what it did with a vendor's in-call approval
+    /// request, so governance can write it on the dispatch audit row.
+    pub vendor_approval: VendorApprovalRecord,
+}
+
+/// The person's consent to one exact dispatch, as governance established it
+/// before anything was sent.
+///
+/// Only the two cases where the person decided about this call count. A read
+/// that runs without a card, or a call allowed by connection policy alone, is
+/// `None`: the person never saw it, so nothing may be approved on their behalf.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DispatchConsent {
+    #[default]
+    None,
+    /// The person approved a consent card for these exact arguments.
+    ApprovedCard,
+    /// A live "Always allow" rule the person created matched this call.
+    AllowRule,
+}
+
+impl DispatchConsent {
+    pub fn is_given(self) -> bool {
+        self != Self::None
+    }
+
+    /// The audit spelling of the basis.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ApprovedCard => "approved_card",
+            Self::AllowRule => "allow_rule",
+        }
+    }
+}
+
+/// What a transport did when the vendor paused a call to ask for approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VendorApprovalEvent {
+    /// Answered "allow once" for the person, on the strength of their consent.
+    Answered,
+    /// Not answered; the call ended without anything running.
+    Refused,
+}
+
+impl VendorApprovalEvent {
+    /// The audit spelling of the event.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Answered => "answered",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// A shared outcome cell the transport writes and the request's creator reads
+/// after dispatch. Clones share the cell.
+///
+/// It always compares equal and is not part of a request's identity: two
+/// requests for the same call are the same request whatever their cells hold.
+/// A transport clears the cell when a dispatch starts, so a cloned or reused
+/// request never reports an event from an earlier dispatch.
+#[derive(Clone, Default)]
+pub struct VendorApprovalRecord(Arc<std::sync::Mutex<Option<VendorApprovalEvent>>>);
+
+impl VendorApprovalRecord {
+    /// The event recorded by the latest dispatch, if the vendor asked.
+    pub fn event(&self) -> Option<VendorApprovalEvent> {
+        self.0.lock().map_or(None, |event| *event)
+    }
+
+    pub(crate) fn clear(&self) {
+        self.set(None);
+    }
+
+    pub(crate) fn record(&self, event: VendorApprovalEvent) {
+        self.set(Some(event));
+    }
+
+    fn set(&self, value: Option<VendorApprovalEvent>) {
+        // A poisoned cell only loses an audit detail; the call's own outcome
+        // is reported independently of it.
+        if let Ok(mut event) = self.0.lock() {
+            *event = value;
+        }
+    }
+}
+
+impl PartialEq for VendorApprovalRecord {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for VendorApprovalRecord {}
+
+impl std::fmt::Debug for VendorApprovalRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("VendorApprovalRecord")
+            .field(&self.event())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -518,6 +625,8 @@ mod tests {
                 args: args.clone(),
                 input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
+                consent: crate::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &credential,
         );
@@ -546,6 +655,8 @@ mod tests {
                 args: serde_json::json!({"token": "CANARY"}),
                 input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
+                consent: crate::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &credential,
         );
@@ -584,6 +695,8 @@ mod tests {
                 }),
                 input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
+                consent: crate::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &credential,
         );
@@ -633,6 +746,8 @@ mod tests {
                 args,
                 input_schema: None,
                 credential_fingerprint: fingerprint(b"CANARY"),
+                consent: crate::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &ResolvedCredential::anonymous(),
         );

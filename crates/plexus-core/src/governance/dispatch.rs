@@ -819,6 +819,7 @@ where
         &self,
         reservation: &Reservation,
         response: &TransportResponse,
+        vendor_approval: Option<crate::transport::VendorApprovalEvent>,
         usage: Option<&crate::usage::Report<'_>>,
     ) {
         let outcome = match response.transmission {
@@ -832,12 +833,22 @@ where
             }
             TransmissionState::OutcomeUnknown => "unknown",
         };
+        // Only the fixed event and the consent basis it relied on are recorded,
+        // never the vendor's own approval message or form.
+        let mut summary = self.dispatch_target_summary(reservation);
+        if let Some(event) = vendor_approval {
+            summary.push_str(&format!(
+                " vendor_approval:{} consent:{}",
+                event.as_str(),
+                reservation.consent.as_str()
+            ));
+        }
         if let Err(error) = self.append_reservation_audit(
             reservation,
             &AuditRecord {
                 risk: Some(risk_str(reservation.risk).to_string()),
                 severity: Some(reservation.severity.as_str().to_string()),
-                args_redaction_summary: Some(self.dispatch_target_summary(reservation)),
+                args_redaction_summary: Some(summary),
                 outcome: Some(outcome.to_string()),
                 credential_fingerprint: Some(reservation.credential_fingerprint.clone()),
                 attempt_no: Some(1),

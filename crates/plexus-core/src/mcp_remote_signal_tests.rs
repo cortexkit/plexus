@@ -59,6 +59,8 @@ fn dispatch_action(
             args: json!({}),
             input_schema: None,
             credential_fingerprint: "fixture".into(),
+            consent: crate::transport::DispatchConsent::None,
+            vendor_approval: Default::default(),
         },
         &ResolvedCredential::new(b"fixture".to_vec(), None, 0),
     );

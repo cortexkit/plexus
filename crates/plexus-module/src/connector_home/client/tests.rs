@@ -690,6 +690,8 @@ fn dispatch_read(transport: &dyn Transport) -> plexus_core::TransportResponse {
             args: json!({}),
             input_schema: None,
             credential_fingerprint: String::new(),
+            consent: plexus_core::transport::DispatchConsent::None,
+            vendor_approval: Default::default(),
         },
         &plexus_core::ResolvedCredential::anonymous(),
     )

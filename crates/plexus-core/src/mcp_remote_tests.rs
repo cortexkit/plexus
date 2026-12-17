@@ -222,6 +222,8 @@ pub(super) fn request(connection_id: &str, action: &str) -> TransportRequest {
         args: json!({"value": "ordinary"}),
         input_schema: None,
         credential_fingerprint: "fp".to_string(),
+        consent: crate::transport::DispatchConsent::None,
+        vendor_approval: Default::default(),
     }
 }
 

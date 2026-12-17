@@ -2039,6 +2039,8 @@ mod tests {
             args,
             input_schema: None,
             credential_fingerprint: fingerprint(b"CANARY"),
+            consent: crate::transport::DispatchConsent::None,
+            vendor_approval: Default::default(),
         }
     }
 

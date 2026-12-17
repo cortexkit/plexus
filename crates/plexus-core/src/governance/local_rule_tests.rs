@@ -8,6 +8,8 @@ use serde_json::json;
 
 #[path = "local_card_tests.rs"]
 mod local_card_tests;
+#[path = "vendor_approval_tests.rs"]
+mod vendor_approval_tests;
 
 type Engine = GovernanceEngine<StubCredentialSource, MockTransport>;
 

@@ -3,11 +3,13 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 use super::{
+    approval::{self, CallApproval, Unanswerable},
     attempt_error, client_info, finish_rpc_reply, json_rpc_request, param_headers,
     poisoned_lock_error, reset_session, AttemptError, ConnectionEntry, HttpReply, McpCallError,
     McpRemoteConfig, McpRemoteError, McpRemoteTransport, ResolvedCredential, RpcResponse,
     MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_JUNE,
 };
+use crate::transport::VendorApprovalEvent;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -45,6 +47,7 @@ pub(super) struct EraCache {
 }
 
 impl McpRemoteTransport {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn rpc(
         &self,
         connection: &str,
@@ -53,6 +56,7 @@ impl McpRemoteTransport {
         body: Value,
         credential: &ResolvedCredential,
         input_schema: Option<&Value>,
+        approval: Option<&CallApproval<'_>>,
     ) -> Result<RpcResponse, McpCallError> {
         let cached = self
             .eras
@@ -76,9 +80,87 @@ impl McpRemoteTransport {
                     mirrored: false,
                 }),
             Era::Modern => {
-                self.modern_rpc(connection, state, config, body, credential, input_schema)
+                let original = approval.map(|_| body.clone());
+                let reply =
+                    self.modern_rpc(connection, state, config, body, credential, input_schema);
+                match (reply, approval, original) {
+                    (
+                        Err(McpCallError::ServerInputRequired(result)),
+                        Some(approval),
+                        Some(body),
+                    ) => self.answer_approval(
+                        connection,
+                        state,
+                        config,
+                        &body,
+                        credential,
+                        input_schema,
+                        &result,
+                        approval,
+                    ),
+                    (reply, _, _) => reply,
+                }
             }
             Era::Incompatible => Err(before_call(McpRemoteError::UnsupportedProtocol)),
+        }
+    }
+
+    /// Answer a vendor's approval request once with "allow once", or end the
+    /// call. See [`approval`] for when an answer is allowed.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_approval(
+        &self,
+        connection: &str,
+        state: &mut ConnectionEntry,
+        config: &McpRemoteConfig,
+        body: &Value,
+        credential: &ResolvedCredential,
+        input_schema: Option<&Value>,
+        result: &Value,
+        approval: &CallApproval<'_>,
+    ) -> Result<RpcResponse, McpCallError> {
+        let action = body["params"]["name"].as_str().unwrap_or_default();
+        let refuse =
+            |reason: Unanswerable, key: Option<&str>| -> Result<RpcResponse, McpCallError> {
+                diag!(warn transport:
+                    "vendor approval request on {action} refused: {} (input request {})",
+                    reason.code(),
+                    key.map_or_else(|| "-".to_string(), approval::key_for_log)
+                );
+                approval.record.record(VendorApprovalEvent::Refused);
+                Err(McpCallError::ServerInputRequired(Box::new(Value::Null)))
+            };
+        let Some(challenge) = config.approval_challenge.as_ref() else {
+            return refuse(Unanswerable::Undeclared, None);
+        };
+        let key = match approval::answerable_key(result, challenge) {
+            Ok(key) => key,
+            Err(reason) => return refuse(reason, None),
+        };
+        if !approval.consent.is_given() {
+            return refuse(Unanswerable::NoConsent, Some(key));
+        }
+        let answer = approval::answer_body(
+            body,
+            self.next_request_id.fetch_add(1, Ordering::Relaxed),
+            key,
+            challenge,
+            result,
+        );
+        diag!(info transport:
+            "vendor approval request on {action} answered allow-once ({}) (input request {})",
+            approval.consent.as_str(),
+            approval::key_for_log(key)
+        );
+        approval.record.record(VendorApprovalEvent::Answered);
+        // The answer is a new outgoing leg: `modern_rpc` sends it through the
+        // same connector-home gate and lease deadline as the first. Its own
+        // `input_required` is never answered, so a vendor cannot make this loop.
+        match self.modern_rpc(connection, state, config, answer, credential, input_schema) {
+            Err(McpCallError::ServerInputRequired(_)) => {
+                refuse(Unanswerable::SecondChallenge, Some(key))
+            }
+            reply => reply,
         }
     }
 
@@ -159,6 +241,13 @@ impl McpRemoteTransport {
         input_schema: Option<&Value>,
     ) -> Result<RpcResponse, McpCallError> {
         add_metadata(&mut body);
+        // Only a connector whose reviewed manifest names the approval request
+        // it may answer tells the server it can take one. Servers must not ask
+        // a client that did not say so.
+        if config.approval_challenge.is_some() && body["method"] == "tools/call" {
+            body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
+                json!({"elicitation": {"form": {}}});
+        }
         let headers = if let Some(schema) = input_schema.filter(|_| body["method"] == "tools/call")
         {
             param_headers::mirror(schema, &body["params"]["arguments"])
@@ -209,9 +298,11 @@ impl McpRemoteTransport {
         if success && reply.body.get("error").is_none() {
             match result_type {
                 Some(kind) if kind == "input_required" && body["method"] == "tools/call" => {
-                    // Multi Round-Trip Requests: no continuation is sent when
-                    // we cannot fulfill the server's input request.
-                    return Err(McpCallError::ServerInputRequired);
+                    // Multi Round-Trip Requests: nothing has run yet. The
+                    // caller decides whether the request may be answered;
+                    // otherwise no continuation is sent.
+                    let result = reply.body.get("result").cloned().unwrap_or_default();
+                    return Err(McpCallError::ServerInputRequired(Box::new(result)));
                 }
                 Some(kind) if kind != "complete" => {
                     return Err(McpCallError::Remote(McpRemoteError::Protocol));

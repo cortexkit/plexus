@@ -166,6 +166,8 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
                     args: json!({}),
                     input_schema: None,
                     credential_fingerprint: "anonymous".into(),
+                    consent: plexus_core::transport::DispatchConsent::None,
+                    vendor_approval: Default::default(),
                 },
                 &plexus_core::ResolvedCredential::anonymous(),
             )

@@ -36,6 +36,7 @@ use crate::transport::{
     Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
 };
 
+mod approval;
 mod modern;
 mod param_headers;
 use modern::WireMode;
@@ -64,6 +65,9 @@ const GREP_APP_SEARCH_ACTION: &str = crate::code_search::ACTION;
 const GREP_APP_NO_RESULTS: &str = "No results found for your query.";
 const GREP_APP_RATE_LIMIT_PREFIX: &str = "Unexpected token 'T', \"Too Many R";
 const GREP_APP_RATE_LIMIT_DELAY: Duration = Duration::from_secs(30);
+/// Told to the caller when a server asks mid-call for an approval that this
+/// transport may not give. The call never ran, so nothing was done.
+const VENDOR_APPROVAL_REFUSAL_MESSAGE: &str = "the service asked for an approval Service Connections can't give for this call; nothing was done";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpRemoteError {
@@ -172,6 +176,10 @@ pub struct McpRemoteConfig {
     /// stay below vendor keep-alive timeouts. Not the entry eviction timeout;
     /// that is `idle_timeout`.
     pub pooled_connection_idle_limit: Duration,
+    /// The reviewed manifest's declaration of the vendor approval request this
+    /// connection may answer for a consented call. `None` for every server
+    /// that did not declare one; see `manifest::ApprovalChallenge`.
+    pub approval_challenge: Option<crate::manifest::ApprovalChallenge>,
 }
 
 impl McpRemoteConfig {
@@ -185,6 +193,7 @@ impl McpRemoteConfig {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             pooled_connection_idle_limit: POOLED_CONNECTION_IDLE_LIMIT,
+            approval_challenge: None,
         }
     }
 
@@ -203,6 +212,7 @@ impl McpRemoteConfig {
             .with_bindings(manifest.credential_bindings.clone())
             .with_app_key(manifest.key.clone());
         config.error_signals = crate::error_signals::from_manifest(manifest);
+        config.approval_challenge = manifest.transport.approval_challenge.clone();
         config
     }
 }
@@ -227,6 +237,7 @@ impl fmt::Debug for McpRemoteConfig {
                 "pooled_connection_idle_limit",
                 &self.pooled_connection_idle_limit,
             )
+            .field("approval_challenge", &self.approval_challenge)
             .finish()
     }
 }
@@ -631,6 +642,7 @@ impl McpRemoteTransport {
                     &config,
                     body,
                     credential,
+                    None,
                     None,
                 )
                 .map(|reply| {
@@ -1073,6 +1085,13 @@ impl Transport for McpRemoteTransport {
         // Catching it while the guard is still held keeps the entry usable and
         // tells the caller the outcome is unknown: the request may have been
         // sent.
+        // This dispatch's approval outcome starts empty, so a reused request
+        // cannot carry an earlier dispatch's event into this one's audit.
+        request.vendor_approval.clear();
+        let approval = approval::CallApproval {
+            consent: request.consent,
+            record: &request.vendor_approval,
+        };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             self.rpc(
                 &request.connection_id,
@@ -1081,6 +1100,7 @@ impl Transport for McpRemoteTransport {
                 body,
                 credential,
                 request.input_schema.as_deref(),
+                Some(&approval),
             )
         }));
         let outcome = match outcome {
@@ -1172,8 +1192,11 @@ impl Transport for McpRemoteTransport {
 
 fn call_error_response(error: McpCallError) -> TransportResponse {
     match error {
-        McpCallError::ServerInputRequired => TransportResponse {
+        McpCallError::ServerInputRequired(_) => TransportResponse {
             transmission: TransmissionState::NotSent,
+            // The vendor paused the call before running anything. Its own
+            // approval text and form are never relayed.
+            error_message: Some(VENDOR_APPROVAL_REFUSAL_MESSAGE.to_string()),
             ..TransportResponse::vendor_error("server_input_required_unsupported")
         },
         McpCallError::Signaled(signal, error) => {
@@ -1347,7 +1370,10 @@ enum McpCallError {
     BeforeCall(Box<McpCallError>),
     Remote(McpRemoteError),
     Http(HttpAttemptFailure),
-    ServerInputRequired,
+    /// The server paused a `tools/call` for input (`resultType:
+    /// input_required`). Carries the result while the answer is decided; a
+    /// refused request no longer needs it.
+    ServerInputRequired(Box<Value>),
 }
 
 impl McpCallError {
@@ -1359,7 +1385,7 @@ impl McpCallError {
             Self::Http(HttpAttemptFailure::Timeout) => McpRemoteError::Timeout,
             Self::Http(HttpAttemptFailure::Connect) => McpRemoteError::Connection,
             Self::Http(_) => McpRemoteError::OutcomeUnknown,
-            Self::ServerInputRequired => McpRemoteError::Protocol,
+            Self::ServerInputRequired(_) => McpRemoteError::Protocol,
         }
     }
 }
@@ -1933,6 +1959,10 @@ mod concurrency_tests;
 #[cfg(test)]
 #[path = "mcp_remote_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mcp_remote/approval_tests.rs"]
+mod approval_tests;
 
 #[cfg(test)]
 #[path = "mcp_remote_transport_integration_tests.rs"]

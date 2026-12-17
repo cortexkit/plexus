@@ -140,6 +140,8 @@ fn declared_rest_success_cannot_emit_error_signals_and_serves_results() {
                 args: json!({"query":"weather report","numResults":5}),
                 input_schema: None,
                 credential_fingerprint: "fixture".into(),
+                consent: crate::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &ResolvedCredential::new(b"test-credential".to_vec(), None, 7),
         );

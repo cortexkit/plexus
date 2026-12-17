@@ -670,6 +670,8 @@ mod tests {
             args: json!({"owner": "cortexkit"}),
             input_schema: None,
             credential_fingerprint: "unused".to_string(),
+            consent: crate::transport::DispatchConsent::None,
+            vendor_approval: Default::default(),
         }
     }
 

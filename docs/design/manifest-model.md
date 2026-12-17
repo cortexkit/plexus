@@ -71,6 +71,46 @@ until the person approves the specific revision. A title or description on
 the tool, outside its schema and annotations, does not change its revision.
 The person can also turn a tool off or assign their own label on that connection.
 
+## Vendor approval requests during a call
+
+A stateless (2026-07-28) MCP server can pause a `tools/call` and ask for
+approval with a form elicitation (`resultType: "input_required"`). Nothing has
+run at that point. The person sees one card: Service Connections' own consent
+card, filed before anything reaches the vendor. An `mcp_remote` manifest may
+declare the one approval form its server sends, under `transport`:
+
+```json
+"transport": {
+  "kind": "mcp_remote",
+  "url": "https://example.com/mcp/v1",
+  "approval_challenge": {"property": "approval_choice", "allow_once": "ALLOW_ONCE"}
+}
+```
+
+`approval_challenge` is closed: exactly `property` (the form field carrying the
+choice) and `allow_once` (the choice that allows this call once), each 1-64
+printable ASCII characters without spaces. Ingest refuses it on any other
+transport kind. Only a declaring connector advertises the
+`elicitation.form` client capability on its tool calls.
+
+Service Connections answers once with the declared `allow_once` value only when
+all of these hold: the connector declares `approval_challenge`; the person
+consented to this exact dispatch, by approving its card for these arguments or
+through a live "Always allow" rule covering it; and the result holds exactly
+one input request, a form-mode `elicitation/create` whose `requestedSchema`
+asks only for the declared property as a string enum offering `allow_once`. The
+answer is a new `tools/call` with a new id, the same name and arguments,
+`inputResponses`, and the server's `requestState` echoed when present. It is a
+new outgoing leg under the same connector-home gate and lease deadline. A call
+allowed by policy alone, a read that ran without a card, and a paired caller's
+call carry no consent.
+
+Any other request, or a second request after the answer, ends the call as
+not sent with `server_input_required_unsupported`: the service asked for an
+approval Service Connections can't give for this call, and nothing was done.
+The vendor's message and form are never relayed. The dispatch audit row adds
+`vendor_approval:answered` or `vendor_approval:refused` with the consent basis.
+
 ## Supported controls and descriptive metadata
 
 Ordinary REST and remote MCP actions may declare a closed `error_signals` list.

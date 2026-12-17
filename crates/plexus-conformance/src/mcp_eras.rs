@@ -129,6 +129,8 @@ fn call_with_schema(
             args,
             input_schema: schema.map(Arc::new),
             credential_fingerprint: "test".into(),
+            consent: plexus_core::transport::DispatchConsent::None,
+            vendor_approval: Default::default(),
         },
         &credential(),
     )
