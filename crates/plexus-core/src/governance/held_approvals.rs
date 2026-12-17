@@ -385,7 +385,6 @@ where
                 request.request_id
             );
         }
-        self.store.erase_cleared_arguments();
         self.audit_approval_resolution(request, &request.requester, "consent_unavailable");
         Denial::ConsentUnavailable {
             action: request.action.clone(),
@@ -428,9 +427,7 @@ where
         self.finish_consent_until(request, scope, record, deadline)
     }
 
-    /// Act on a held call's card record, then, for a call whose card showed a
-    /// temporary preview, erase older store copies of its arguments once the
-    /// settlement has cleared them. A refiled card is waited on until
+    /// Act on a held call's card record. A refiled card is waited on until
     /// `deadline`.
     pub(super) fn finish_consent_until(
         &self,
@@ -439,20 +436,7 @@ where
         record: Value,
         deadline: std::time::Instant,
     ) -> Result<DispatchOutcome, Denial> {
-        let transient = request.transient_preview_refiles.is_some();
-        let (principal, request_id) = (request.principal.clone(), request.request_id.clone());
-        let result = self.settle_card(request, scope, record, deadline);
-        if transient
-            && self
-                .store
-                .action_request(&principal, &request_id)
-                .ok()
-                .flatten()
-                .is_some_and(|row| row.args_cleared())
-        {
-            self.store.erase_cleared_arguments();
-        }
-        result
+        self.settle_card(request, scope, record, deadline)
     }
 
     /// Approvals records the digest of the temporary preview the person read.

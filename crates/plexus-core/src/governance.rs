@@ -2769,14 +2769,7 @@ where
             // caller itself when it named no carrier; look that request up.
             let carrier = call.carrier.unwrap_or(call.caller);
             match self.store.keyed_action_request(carrier, call.call_key) {
-                Ok(Some(request)) => {
-                    self.withdraw_consent_card(&request);
-                    // The withdrawal cancelled the request, which cleared the
-                    // arguments of a call whose card showed a temporary preview.
-                    if request.transient_preview_refiles.is_some() {
-                        self.store.erase_cleared_arguments();
-                    }
-                }
+                Ok(Some(request)) => self.withdraw_consent_card(&request),
                 Ok(None) => {}
                 Err(error) => {
                     eprintln!(warn consent:

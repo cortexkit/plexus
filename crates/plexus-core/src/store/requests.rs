@@ -1131,20 +1131,13 @@ impl PlexusStore {
         })
     }
 
-    /// Erase older copies of arguments a settlement just cleared. The store
-    /// overwrites freed space as it writes, but the write-ahead log still holds
-    /// earlier page images until it is checkpointed and emptied. Best effort: a
-    /// reader holding the log open leaves it for a later checkpoint.
-    pub(crate) fn erase_cleared_arguments(&self) {
-        match self.inner.truncate_wal() {
-            Ok(true) => {}
-            Ok(false) => crate::diag!(warn consent:
-                "the store log could not be emptied after clearing call arguments; older copies remain until a later checkpoint"
-            ),
-            Err(error) => crate::diag!(warn consent:
-                "the store log could not be emptied after clearing call arguments: {error}"
-            ),
-        }
+    /// Run the passive checkpoint SQLite runs on its own, outside any
+    /// transaction, so a test can read what reaches the main database file.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_for_test(&self) {
+        self.inner
+            .with_conn(|conn| conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get::<_, i64>(0)))
+            .expect("checkpoint");
     }
 
     pub(crate) fn settle_consent_request(

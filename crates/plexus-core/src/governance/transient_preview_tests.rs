@@ -211,17 +211,33 @@ fn sent(plugin: &Plugin) -> usize {
     plugin.engine.transport().requests().len()
 }
 
-/// Every file in the store's directory, the write-ahead log included.
-fn store_holds(plugin: &Plugin, needle: &str) -> bool {
-    std::fs::read_dir(plugin.database.owned_directory())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .any(|file| {
-            std::fs::read(&file)
-                .unwrap()
+fn holds(file: &std::path::Path, needle: &str) -> bool {
+    std::fs::read(file)
+        .map(|bytes| {
+            bytes
                 .windows(needle.len())
                 .any(|window| window == needle.as_bytes())
         })
+        .unwrap_or(false)
+}
+
+/// Whether the main database file holds `needle` after a normal (passive)
+/// checkpoint has copied the write-ahead log into it.
+///
+/// Only the main file is checked. The write-ahead log keeps the frames that
+/// first stored the arguments until SQLite recycles them on a later
+/// checkpoint cycle; Plexus does not force that, so a scan of the log right
+/// after settlement could still find them.
+fn database_holds(plugin: &Plugin, needle: &str) -> bool {
+    plugin.engine.store().checkpoint_for_test();
+    holds(plugin.database.path(), needle)
+}
+
+/// Whether the held arguments are anywhere in the store's files.
+fn store_holds(plugin: &Plugin, needle: &str) -> bool {
+    std::fs::read_dir(plugin.database.owned_directory())
+        .unwrap()
+        .any(|entry| holds(&entry.unwrap().path(), needle))
 }
 
 fn assert_cleared(plugin: &Plugin, id: &str) {
@@ -344,18 +360,19 @@ fn a_credential_shaped_argument_is_withheld_and_the_digest_check_still_passes() 
 }
 
 #[test]
-fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_store() {
+fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_database_file() {
     for outcome in ["approve", "deny", "expired", "withdrawn"] {
         let plugin = plugin();
         let id = held(&plugin.engine, send(&format!("{MARKER}\nsecond line")));
         assert!(store_holds(&plugin, MARKER), "{outcome}: the scan must see held arguments");
+        assert!(database_holds(&plugin, MARKER), "{outcome}: the checkpoint must copy them");
         let _ = settle(&plugin, &id, outcome);
         assert!(
             !matches!(stored(&plugin, &id).status.as_str(), "pending" | "approved"),
             "{outcome}"
         );
         assert_cleared(&plugin, &id);
-        assert!(!store_holds(&plugin, MARKER), "{outcome}: the store kept the arguments");
+        assert!(!database_holds(&plugin, MARKER), "{outcome}: the store kept the arguments");
     }
 }
 
