@@ -210,9 +210,9 @@ An action may declare `usage`, a closed object with a nonempty `provider` and
 Tracker prices usage by `(provider, model)`, so a connector usage report for the
 action names that row instead of the app key and action name, which match no
 rate. An action without `usage` keeps reporting its app key and action name.
-The member is not part of the action's schema hash and grants nothing. Only
-`exa_rest`'s `search` declares it so far; other rows wait until the Model
-Catalog publishes them. Older binaries reject `usage`: deploy the binary first
+The member is not part of the action's schema hash and grants nothing. An
+action whose endpoint has no Model Catalog row yet omits it. Older binaries
+reject `usage`: deploy the binary first
 and restore the old catalog before binary rollback.
 
 `availability` and `reuse_rationale` are display/review metadata, not connection

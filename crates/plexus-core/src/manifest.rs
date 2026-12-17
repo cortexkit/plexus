@@ -3633,15 +3633,21 @@ mod tests {
                 .usage
                 .clone()
         };
-        assert_eq!(
-            usage("search"),
-            Some(ActionUsage {
-                provider: "exa".into(),
-                model: "search".into()
-            })
-        );
-        assert_eq!(usage("get_contents"), None);
-        assert_eq!(usage("find_similar"), None);
+        // Exa bills each endpoint as its own catalog row.
+        for (action, model) in [
+            ("search", "search"),
+            ("get_contents", "contents"),
+            ("find_similar", "find-similar"),
+        ] {
+            assert_eq!(
+                usage(action),
+                Some(ActionUsage {
+                    provider: "exa".into(),
+                    model: model.into()
+                }),
+                "{action}"
+            );
+        }
 
         // An action without the member serializes without it.
         let parsed = ingest_value(rest_manifest_value()).unwrap().manifest;
