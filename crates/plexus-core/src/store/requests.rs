@@ -905,11 +905,19 @@ impl PlexusStore {
             } else if declaration.hash() != offer.declaration_hash || !offer.valid_under_live_scopes() {
                 Some(Denial::Policy(PolicyDenial::TargetDeclarationChanged).into())
             } else {
-                let targets = declaration.targets.as_ref().map(|targets| {
+                let targets = if let Some(sender) = &offer.email_sender {
+                    crate::consent_card::email::build(&current.args_snapshot, sender, &current.action)
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?.1
+                } else { declaration.targets.as_ref().map(|targets| {
                     crate::targets::collect_targets(targets, &current.args_snapshot)
-                }).transpose().map_err(|_| rusqlite::Error::InvalidQuery)?.unwrap_or_default();
-                let live = match_target_rules_on_conn(tx, &current.principal, &current.connection_id,
-                    &current.action, &offer.holder.as_rule_holder(), &targets)?;
+                }).transpose().map_err(|_| rusqlite::Error::InvalidQuery)?.unwrap_or_default() };
+                let live = if let Some(sender) = &offer.email_sender {
+                    super::email_rules::match_rules_on(tx, &current.principal, &current.connection_id,
+                        &current.action, offer.holder.agent_id(), sender, &targets)?
+                } else {
+                    match_target_rules_on_conn(tx, &current.principal, &current.connection_id,
+                        &current.action, &offer.holder.as_rule_holder(), &targets)?
+                };
                 live.first_deny().is_some().then_some(LocalCardRefusal {
                     denial: Denial::Policy(PolicyDenial::TargetDenied), evaluated: Some((targets, live)),
                 })

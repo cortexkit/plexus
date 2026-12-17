@@ -127,7 +127,7 @@ pub enum WebSearchRefusal {
 impl WebSearchRefusal {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Governance(denial) => denial.reason_code(),
+            Self::Governance(denial) => denial.static_reason_code(),
             Self::NotGranted => "web_search_not_granted",
             Self::Grant(refusal) => refusal.code(),
             Self::PolicyBlocked => "policy_blocked",

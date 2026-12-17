@@ -310,6 +310,34 @@ pub struct ActionBaseline {
         skip_serializing_if = "Option::is_none"
     )]
     pub transient_preview: Option<bool>,
+    /// Top-level arguments a server-listed override lets callers use.
+    #[serde(
+        default,
+        deserialize_with = "present_override",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub args_allowed: Option<Vec<String>>,
+    /// Arguments an override pins before authorization and dispatch.
+    #[serde(
+        default,
+        deserialize_with = "present_override",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub args_fixed: Option<std::collections::BTreeMap<String, Value>>,
+    /// Sending mail requires a complete preview or a standing email rule.
+    #[serde(
+        default,
+        deserialize_with = "present_override",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub email_send: Option<bool>,
+    /// The refusal code for a server-listed action that cannot yet run.
+    #[serde(
+        default,
+        deserialize_with = "present_override",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub unavailable: Option<String>,
     /// Reviewed argument positions that name destinations of the action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub targets: Option<Vec<TargetDeclaration>>,
@@ -378,6 +406,14 @@ impl ActionBaseline {
             && self.risk == Risk::Write
             && self.targets.is_none()
     }
+}
+
+/// Like [`present_bool`] for overrides of any type: a present member must
+/// carry a value, never `null`.
+fn present_override<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1029,6 +1065,22 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
             "actions_baseline.{} server tool policy requires tools: from_server",
             action.name
         )));
+    } else {
+        for action in &manifest.actions_baseline {
+            for (field, present) in [
+                ("args_allowed", action.args_allowed.is_some()),
+                ("args_fixed", action.args_fixed.is_some()),
+                ("email_send", action.email_send.is_some()),
+                ("unavailable", action.unavailable.is_some()),
+            ] {
+                if present {
+                    return Err(ManifestError::InvalidField(format!(
+                        "actions_baseline.{}.{field} requires tools: from_server",
+                        action.name
+                    )));
+                }
+            }
+        }
     }
     if manifest.key.is_empty()
         || !manifest.key.chars().all(|character| {

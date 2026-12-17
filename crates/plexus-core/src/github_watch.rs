@@ -136,7 +136,7 @@ impl WatchError {
             Self::GrantMissing => "grant_missing",
             Self::ReadUnavailable | Self::ReadFailed { .. } => "read_dispatch_failed",
             Self::StoreFailure => "store_failure",
-            Self::Denied(denial) => denial.reason_code(),
+            Self::Denied(denial) => denial.static_reason_code(),
         }
     }
 

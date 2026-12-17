@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 pub(super) const OVERVIEW: &str = "connections.overview";
+const EMAIL_SENDERS: &str = "connections.email_senders";
 pub(super) const SIGN_IN_SCOPES: &str = "connections.sign_in_scopes";
 pub(super) const WATCH: &str = "connections.watch";
 pub(super) const LIMIT: &str = "search.set_monthly_limit";
@@ -14,11 +15,15 @@ mod watches;
 pub(super) use watches::Watches;
 
 pub(super) fn is_method(method: &str) -> bool {
-    matches!(method, OVERVIEW | SIGN_IN_SCOPES | WATCH | LIMIT)
+    matches!(
+        method,
+        OVERVIEW | EMAIL_SENDERS | SIGN_IN_SCOPES | WATCH | LIMIT
+    )
 }
 
 pub(super) fn admitted(method: &str, binding: &RouteBinding) -> bool {
-    binding.connections_app || (matches!(method, OVERVIEW | SIGN_IN_SCOPES) && binding.phone_route)
+    binding.connections_app
+        || (matches!(method, OVERVIEW | EMAIL_SENDERS | SIGN_IN_SCOPES) && binding.phone_route)
 }
 
 #[derive(Deserialize)]
@@ -31,6 +36,12 @@ struct Envelope {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OverviewParams {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmailSendersParams {
+    connection_id: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +102,33 @@ pub(super) fn execute(
             let mut reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
             reply["digest"] = json!(digest(&reply, facts.server_tools_fingerprint.as_deref())?);
             Ok(reply)
+        }
+        EMAIL_SENDERS => {
+            let params: EmailSendersParams = decode(envelope.params)?;
+            let connections = state
+                .store()
+                .email_connections("direct", params.connection_id.as_deref())
+                .map_err(|error| store_failure(&error))?;
+            if connections.is_empty() {
+                return Ok(json!({"senders": []}));
+            }
+            let sign_ins = state
+                .runtime
+                .credential_source()
+                .email_sign_ins()
+                .map_err(|error| store_failure(&format_args!("{error:?}")))?;
+            let senders: Vec<_> = connections.into_iter().map(|connection| {
+                let sign_in = connection.sign_in(&sign_ins);
+                let reason = sign_in.reason();
+                let credential_id = sign_in.credential_id.as_deref().or(connection.credential_id.as_deref());
+                let mut row = json!({"connection_id":connection.id,"service":connection.service,"available":reason.is_none()});
+                for (field, entry) in [("credential_id", credential_id),
+                    ("account_id", sign_in.account_id.as_deref()), ("address", sign_in.address.as_deref()), ("reason", reason)] {
+                    if let Some(value) = entry { row[field] = json!(value); }
+                }
+                row
+            }).collect();
+            Ok(json!({"senders": senders}))
         }
         SIGN_IN_SCOPES => {
             if envelope

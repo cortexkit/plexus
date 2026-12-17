@@ -180,8 +180,10 @@ impl PlexusStore {
     ) -> Result<crate::permissions::DurableRevokeOutcome, StoreError> {
         use crate::permissions::DurableRevokeOutcome as Outcome;
         self.inner.with_conn_fenced(|tx| {
+            let email = id.starts_with("plxe_");
+            let table = if email { "email_rules" } else { "target_rules" };
             let created_at = tx.query_row(
-                "SELECT created_at_ms FROM target_rules WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL",
+                &format!("SELECT created_at_ms FROM {table} WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL"),
                 (owner, id),
                 |row| row.get::<_, i64>(0),
             ).optional()?;
@@ -189,7 +191,8 @@ impl PlexusStore {
                 None => Ok(Outcome::NotFound),
                 Some(at) if at > requested_at => Ok(Outcome::KeptRegranted),
                 Some(_) => {
-                    self.revoke_target_rule_on(tx, owner, id, actor)?;
+                    if email { self.revoke_email_rule_on(tx, owner, id, actor)?; }
+                    else { self.revoke_target_rule_on(tx, owner, id, actor)?; }
                     Ok(Outcome::Revoked)
                 }
             }

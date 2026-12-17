@@ -32,6 +32,7 @@ const TABLES: &[&str] = &[
     "catalog_plugin_retired_tool_names",
     "connection_labels",
     "target_rules",
+    "email_rules",
     "grants",
     "plugin_grant_sources",
     "label_grants",
@@ -414,7 +415,7 @@ fn copy_store(
         // A revoke compares times from this computer. An old computer's fast
         // clock must not make a moved grant look newer than a revoke here.
         let grant_time = match table {
-            "grants" | "label_grants" | "target_rules" => Some("created_at_ms"),
+            "grants" | "label_grants" | "target_rules" | "email_rules" => Some("created_at_ms"),
             "federated_rows" => Some("granted_at_ms"),
             _ => None,
         };
@@ -562,7 +563,7 @@ fn identity(table: &str, row: &Record) -> String {
         "web_search_auto_connections" => {
             vec!["principal", "provider", "credential_id", "incarnation"]
         }
-        "target_rules" => vec!["owner", "rule_id"],
+        "target_rules" | "email_rules" => vec!["owner", "rule_id"],
         "grants" => vec!["principal", "grant_id"],
         "policies" => vec!["principal", "policy_id"],
         "action_requests" => vec!["principal", "request_id"],
@@ -715,7 +716,7 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
             return Err("missing plugin manifest".into());
         }
     } else if row.contains_key("connection_id") {
-        let principal_column = if table == "target_rules" {
+        let principal_column = if matches!(table, "target_rules" | "email_rules") {
             "owner"
         } else {
             "principal"

@@ -1,0 +1,203 @@
+{
+  "method": "permissions.list_all",
+  "provider_replies": {
+    "cerebellum": {
+      "grants": [
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "address": "Personal@example.test",
+              "mail_account_id": "mail-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Personal@example.test"
+            ],
+            "method": "apple_mail",
+            "recipients": {
+              "kind": "anyone"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "apple-mail-personal",
+          "module": "cerebellum",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "address": "Work@example.test",
+              "mail_account_id": "mail-2"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Work@example.test"
+            ],
+            "method": "apple_mail",
+            "recipients": {
+              "kind": "anyone"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "apple-mail-work",
+          "module": "cerebellum",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        }
+      ]
+    },
+    "plexus": {
+      "grants": [
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-exact",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-domain",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        }
+      ]
+    }
+  },
+  "reply": {
+    "modules": [
+      {
+        "grants": [
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "apple-mail-personal",
+            "module": "cerebellum",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "apple-mail-work",
+            "module": "cerebellum",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          }
+        ],
+        "module": "cerebellum",
+        "status": "ok"
+      },
+      {
+        "grants": [
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-exact",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-domain",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          }
+        ],
+        "module": "plexus",
+        "status": "ok"
+      }
+    ],
+    "version": "66afa10e5e890e4ee0c1a4a7b7a5c5fcc518af14d5be5ab4e62cf05c689c7867"
+  },
+  "request": {},
+  "route": {
+    "operator_surface": true,
+    "principal": "reserved:callosum",
+    "sim_surface": false
+  },
+  "tag": "permissions-email-scope-v1"
+}

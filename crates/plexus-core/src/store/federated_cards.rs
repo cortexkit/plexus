@@ -90,8 +90,13 @@ pub(crate) fn pending_on_conn(
     scope: Scope,
     schema_hash: Option<&str>,
     declaration_hash: Option<&str>,
+    email_sender: Option<&crate::email::Account>,
 ) -> rusqlite::Result<Option<Record>> {
     let caller = &binding.caller;
+    let email_sender = email_sender
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
     tx.query_row(
         &format!(
             "SELECT {COLUMNS} FROM federated_card_records
@@ -99,6 +104,7 @@ pub(crate) fn pending_on_conn(
                AND claim_kind=?4 AND canonical_claim_identity=?5 AND owner_principal=?6
                AND subject=?7 AND action=?8 AND args_digest=?9 AND scope=?10
                AND schema_hash IS ?11 AND json_extract(offered_rules_json,'$.declaration_hash') IS ?12
+               AND json_extract(offered_rules_json,'$.email_sender') IS ?13
                AND state='pending' ORDER BY id LIMIT 1"
         ),
         params![
@@ -114,6 +120,7 @@ pub(crate) fn pending_on_conn(
             scope.as_str(),
             schema_hash,
             declaration_hash,
+            email_sender,
         ],
         from_row,
     )
@@ -174,7 +181,7 @@ impl crate::storage::PlexusStore {
     ) -> Result<(), cortexkit_store::StoreError> {
         self.inner.with_conn_fenced(|tx| {
             if let Some(record) =
-                pending_on_conn(tx, binding, scope, Some(schema), Some(declaration))?
+                pending_on_conn(tx, binding, scope, Some(schema), Some(declaration), None)?
             {
                 tx.execute(
                     "UPDATE federated_card_records SET state='retired' WHERE id=?1",
@@ -199,6 +206,10 @@ impl crate::storage::PlexusStore {
                     .rule_offer
                     .as_ref()
                     .map(|offer| offer.declaration_hash.as_str()),
+                record
+                    .rule_offer
+                    .as_ref()
+                    .and_then(|offer| offer.email_sender.as_ref()),
             )? {
                 return Ok(pending);
             }
@@ -253,13 +264,16 @@ impl crate::storage::PlexusStore {
         use crate::governance::Denial;
         self.inner.with_conn_fenced(|tx| {
             let unavailable = || Denial::ConsentUnavailable { action: input.action.into() };
-            let row = super::matching_row_on_conn(tx, call, input.now)?;
+            let mut row = super::matching_row_on_conn(tx, call, input.now)?;
             if row.as_ref().is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny) {
                 return Ok(Err(Denial::FederatedConsentDenied));
             }
             let Some(record) = read_on_conn(tx, &expected.id)? else { return Ok(Err(unavailable())) };
             if record != *expected || record.card_ref.is_none() {
                 return Ok(Err(unavailable()));
+            }
+            if record.rule_offer.as_ref().is_some_and(|offer| offer.email_sender.is_some()) {
+                row = None;
             }
             let claim = crate::federated::canonicalize_claim(call.claim)
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;

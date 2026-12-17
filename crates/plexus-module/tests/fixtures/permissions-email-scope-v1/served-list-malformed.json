@@ -1,0 +1,1439 @@
+{
+  "method": "permissions.list_all",
+  "provider_replies": {
+    "cerebellum": {
+      "grants": [
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "address": "Personal@example.test"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Personal@example.test"
+            ],
+            "method": "apple_mail",
+            "recipients": {
+              "kind": "anyone"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "mail-missing-id",
+          "module": "cerebellum",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Personal@example.test",
+              "mail_account_id": "mail-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Personal@example.test"
+            ],
+            "method": "apple_mail",
+            "recipients": {
+              "kind": "anyone"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "mail-forbids-account-id",
+          "module": "cerebellum",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "address": "Personal@example.test",
+              "credential_id": "cred-1",
+              "mail_account_id": "mail-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Personal@example.test"
+            ],
+            "method": "apple_mail",
+            "recipients": {
+              "kind": "anyone"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "mail-forbids-credential-id",
+          "module": "cerebellum",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "address": "Personal@example.test",
+              "mail_account_id": "mail-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Personal@example.test"
+            ],
+            "method": "apple_mail",
+            "recipients": {
+              "kind": "anyone",
+              "value": null
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "anyone-forbids-value",
+          "module": "cerebellum",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        }
+      ]
+    },
+    "plexus": {
+      "grants": [
+        {
+          "agent_id": "agent-alf",
+          "email_scope": null,
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "scope-not-object",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "extra": true,
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "unknown-scope-field",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "missing-method",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "smtp",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "unknown-method",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789ABCDEF0123456789ABCDEF",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "bad-computer",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": "gmail-1",
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "account-not-object",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "missing-address",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "bad-address",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1",
+              "extra": true
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "unknown-account-field",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-missing-credential-id",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-missing-account-id",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": null
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-null-id",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail\n1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-bad-id",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1",
+              "mail_account_id": "mail-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "gmail-forbids-mail-id",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": "sender@example.test",
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "from-not-array",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "from-empty",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "alias0@example.test",
+              "alias1@example.test",
+              "alias2@example.test",
+              "alias3@example.test",
+              "alias4@example.test",
+              "alias5@example.test",
+              "alias6@example.test",
+              "alias7@example.test",
+              "alias8@example.test",
+              "alias9@example.test",
+              "alias10@example.test",
+              "alias11@example.test",
+              "alias12@example.test",
+              "alias13@example.test",
+              "alias14@example.test",
+              "alias15@example.test",
+              "alias16@example.test",
+              "alias17@example.test",
+              "alias18@example.test",
+              "alias19@example.test",
+              "alias20@example.test",
+              "alias21@example.test",
+              "alias22@example.test",
+              "alias23@example.test",
+              "alias24@example.test",
+              "alias25@example.test",
+              "alias26@example.test",
+              "alias27@example.test",
+              "alias28@example.test",
+              "alias29@example.test",
+              "alias30@example.test",
+              "alias31@example.test",
+              "alias32@example.test",
+              "alias33@example.test",
+              "alias34@example.test",
+              "alias35@example.test",
+              "alias36@example.test",
+              "alias37@example.test",
+              "alias38@example.test",
+              "alias39@example.test",
+              "alias40@example.test",
+              "alias41@example.test",
+              "alias42@example.test",
+              "alias43@example.test",
+              "alias44@example.test",
+              "alias45@example.test",
+              "alias46@example.test",
+              "alias47@example.test",
+              "alias48@example.test",
+              "alias49@example.test",
+              "alias50@example.test",
+              "alias51@example.test",
+              "alias52@example.test",
+              "alias53@example.test",
+              "alias54@example.test",
+              "alias55@example.test",
+              "alias56@example.test",
+              "alias57@example.test",
+              "alias58@example.test",
+              "alias59@example.test",
+              "alias60@example.test",
+              "alias61@example.test",
+              "alias62@example.test",
+              "alias63@example.test",
+              "alias64@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "from-too-many",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Example.Sender@example.test",
+              "invalid address"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "from-invalid-address",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Example.Sender@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "from-duplicate",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "example.sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "from-missing-account",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": [
+              "exact"
+            ]
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "recipients-not-object",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "extra": true,
+              "kind": "exact",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "unknown-recipient-field",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "missing-recipient-kind",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "contacts",
+              "value": "Example.Reader@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "unknown-recipient-kind",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "exact-missing-value",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "two@@example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "exact-bad-value",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "domain-missing-value",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        },
+        {
+          "agent_id": "agent-alf",
+          "email_scope": {
+            "account": {
+              "account_id": "gmail-1",
+              "address": "Example.Sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "from": [
+              "Alias@example.test",
+              "Example.Sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "EXAMPLE.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent"
+          },
+          "id": "domain-bad-value",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Send email from this account",
+          "subject_label": "Send email"
+        }
+      ]
+    }
+  },
+  "reply": {
+    "modules": [
+      {
+        "grants": [
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "mail-missing-id",
+            "module": "cerebellum",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "mail-forbids-account-id",
+            "module": "cerebellum",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "mail-forbids-credential-id",
+            "module": "cerebellum",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "anyone-forbids-value",
+            "module": "cerebellum",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          }
+        ],
+        "module": "cerebellum",
+        "status": "ok"
+      },
+      {
+        "grants": [
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "scope-not-object",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "unknown-scope-field",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "missing-method",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "unknown-method",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "bad-computer",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "account-not-object",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "missing-address",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "bad-address",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "unknown-account-field",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-missing-credential-id",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-missing-account-id",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-null-id",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-bad-id",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "gmail-forbids-mail-id",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "from-not-array",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "from-empty",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "from-too-many",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "from-invalid-address",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "from-duplicate",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "from-missing-account",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "recipients-not-object",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "unknown-recipient-field",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "missing-recipient-kind",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "unknown-recipient-kind",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "exact-missing-value",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "exact-bad-value",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "domain-missing-value",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          },
+          {
+            "agent_id": "agent-alf",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "agent_id": "agent-alf",
+              "kind": "agent"
+            },
+            "id": "domain-bad-value",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "Send email from this account",
+            "subject_label": "Send email"
+          }
+        ],
+        "module": "plexus",
+        "status": "ok"
+      }
+    ],
+    "version": "28356c783443553c4538fa3329591257568659c6286bfd6b016b4354641861f3"
+  },
+  "request": {
+    "clientFeatures": [
+      "email-scope"
+    ]
+  },
+  "route": {
+    "operator_surface": true,
+    "principal": "reserved:callosum",
+    "sim_surface": false
+  },
+  "tag": "permissions-email-scope-v1"
+}

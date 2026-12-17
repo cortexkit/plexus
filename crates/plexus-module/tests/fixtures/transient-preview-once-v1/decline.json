@@ -1,0 +1,111 @@
+{
+  "decline": {
+    "method": "consent.answer",
+    "params": {
+      "choiceId": "deny",
+      "clientFeatures": [
+        "transient-preview",
+        "transient-preview-once"
+      ],
+      "elicitationId": "el_1"
+    },
+    "reply": {
+      "result": {
+        "alreadyAnswered": false,
+        "elicitation": {
+          "answeredAtMs": 10000,
+          "answeredChoiceId": "deny",
+          "answeredDevice": "11111111111111111111111111111111",
+          "createdAtMs": 10000,
+          "default": "deny",
+          "elicitationId": "el_1",
+          "expiresAtMs": 70000,
+          "expiresInMs": 60000,
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "execute",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "prompt": "Send this email?",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "answered",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "urgency": "normal"
+        },
+        "ok": true
+      }
+    },
+    "route": "phone"
+  },
+  "file": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_1"
+      }
+    },
+    "route": "requester"
+  }
+}

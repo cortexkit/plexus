@@ -127,6 +127,17 @@ pub trait CredentialSource: Send + Sync {
     }
 
     fn report_id_auth_failure(&self, _credential_id: &str, _provider_status: u16) {}
+
+    fn email_sign_ins(&self) -> Result<Vec<crate::email::SignIn>, CredentialError> {
+        Ok(Vec::new())
+    }
+
+    fn get_for_email_account(
+        &self,
+        account: &crate::email::Account,
+    ) -> Result<ResolvedCredential, CredentialError> {
+        self.get_by_id(&account.credential_id)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -781,6 +792,24 @@ impl<P> CkcredCredentialSource<P> {
 }
 
 impl<P: CkcredRoutePeer + 'static> CredentialSource for CkcredCredentialSource<P> {
+    fn email_sign_ins(&self) -> Result<Vec<crate::email::SignIn>, CredentialError> {
+        crate::email::list_sign_ins(self.peer.as_ref())
+    }
+
+    fn get_for_email_account(
+        &self,
+        account: &crate::email::Account,
+    ) -> Result<ResolvedCredential, CredentialError> {
+        let scoped = self.get_scoped(&account.credential_id)?;
+        // The vault refuses re-sign-in under the same credential id when the
+        // account changes. Dispatch checks the verified sign-in around this read.
+        if scoped.credential_id != account.credential_id {
+            return Err(CredentialError::Permanent(
+                PermanentCredentialError::Corrupt,
+            ));
+        }
+        Ok(scoped.credential)
+    }
     fn get_by_id(&self, credential_id: &str) -> Result<ResolvedCredential, CredentialError> {
         let scoped = self.get_scoped(credential_id)?;
         if scoped.credential_id != credential_id {
@@ -905,11 +934,6 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
             .and_then(|result| result.get("credential_id"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
-        let account_id = response
-            .get("result")
-            .and_then(|result| result.get("account_id"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
         let credential = take_credential(&mut response).map_err(|error| {
             let refusal = response["result"].get("error").unwrap_or(&response);
             CredentialFailure::from_vault(error, VaultRefusal::from_error(refusal))
@@ -923,7 +947,6 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
         Ok(ScopedCredential {
             credential_id: resolved_id,
             credential,
-            account_id,
         })
     }
 }
@@ -934,7 +957,6 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
 pub struct ScopedCredential {
     pub credential_id: String,
     pub credential: ResolvedCredential,
-    pub account_id: Option<String>,
 }
 
 fn route_error_to_credential_error(error: CkcredRouteError) -> CredentialError {

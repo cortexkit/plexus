@@ -183,6 +183,9 @@ pub(super) fn validate_invoke_grant_on_conn(
     {
         return Ok(Err(Denial::Policy(PolicyDenial::TargetDeclarationChanged)));
     }
+    if declaration.is_email_send() != grant.offer.email_sender.is_some() {
+        return Ok(Err(unavailable()));
+    }
     let targets = declaration
         .targets
         .as_ref()
@@ -190,14 +193,19 @@ pub(super) fn validate_invoke_grant_on_conn(
         .transpose()
         .map_err(|_| rusqlite::Error::InvalidQuery)?
         .unwrap_or_default();
-    let matches = match_target_rules_on_conn(
-        tx,
-        &binding.owner_principal,
-        &binding.subject,
-        &binding.action,
-        &holder.as_rule_holder(),
-        &targets,
-    )?;
+    let matches = if declaration.is_email_send() {
+        // An email rule names a local agent, never a paired caller.
+        crate::storage::target_rules::TargetRuleMatches::Action(None)
+    } else {
+        match_target_rules_on_conn(
+            tx,
+            &binding.owner_principal,
+            &binding.subject,
+            &binding.action,
+            &holder.as_rule_holder(),
+            &targets,
+        )?
+    };
     if matches.first_deny().is_some() {
         return Ok(Err(Denial::Policy(PolicyDenial::TargetDenied)));
     }

@@ -213,6 +213,7 @@ impl TargetRuleMatches {
 pub(crate) struct TargetRuleCheck {
     pub holder: RuleHolder,
     pub targets: Vec<Target>,
+    pub email_sender: Option<crate::email::Account>,
     pub requires_rule_allow: bool,
     pub include_card_allows: bool,
 }
@@ -420,6 +421,21 @@ impl TargetRuleCheck {
         conn: &Connection,
         reservation: &ReservationRecord,
     ) -> rusqlite::Result<TargetRuleMatches> {
+        if let Some(account) = &self.email_sender {
+            let agent = match &self.holder {
+                RuleHolder::Agent(id) => Some(id.as_str()),
+                _ => None,
+            };
+            return super::email_rules::match_rules_on(
+                conn,
+                &reservation.principal,
+                &reservation.connection_id,
+                &reservation.action,
+                agent,
+                account,
+                &self.targets,
+            );
+        }
         match_target_rules_for_call_on(
             conn,
             &reservation.principal,
@@ -623,11 +639,17 @@ pub(crate) fn replay_rule_revocation(
         .optional()?;
     if let Some((owner, connection)) = changed {
         fence_reservations(tx, &owner, &connection)?;
+    } else {
+        super::email_rules::replay_revocation(tx, entry)?;
     }
     Ok(())
 }
 
-fn fence_reservations(tx: &Transaction<'_>, owner: &str, connection: &str) -> rusqlite::Result<()> {
+pub(super) fn fence_reservations(
+    tx: &Transaction<'_>,
+    owner: &str,
+    connection: &str,
+) -> rusqlite::Result<()> {
     // A reservation made under the old rules must be authorized again.
     if tx.execute(
         "UPDATE connections SET generation=generation+1 WHERE principal=?1 AND connection_id=?2",
@@ -643,15 +665,15 @@ fn fence_reservations(tx: &Transaction<'_>, owner: &str, connection: &str) -> ru
     Ok(())
 }
 
-struct RuleChange<'a> {
-    owner: &'a str,
-    actor: AuditActor<'a>,
-    connection: &'a str,
-    agent_id: Option<&'a str>,
-    rule_id: &'a str,
-    operation: &'static str,
-    applied: bool,
-    now: i64,
+pub(super) struct RuleChange<'a> {
+    pub(super) owner: &'a str,
+    pub(super) actor: AuditActor<'a>,
+    pub(super) connection: &'a str,
+    pub(super) agent_id: Option<&'a str>,
+    pub(super) rule_id: &'a str,
+    pub(super) operation: &'static str,
+    pub(super) applied: bool,
+    pub(super) now: i64,
 }
 
 fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
@@ -661,7 +683,10 @@ fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
     }
 }
 
-fn record_rule_change(tx: &Transaction<'_>, change: RuleChange<'_>) -> rusqlite::Result<()> {
+pub(super) fn record_rule_change(
+    tx: &Transaction<'_>,
+    change: RuleChange<'_>,
+) -> rusqlite::Result<()> {
     let RuleChange {
         owner,
         actor,

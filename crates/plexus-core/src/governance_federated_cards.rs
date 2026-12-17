@@ -17,6 +17,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn collect_federated_invoke<'a>(
         &self,
         request: &AuthorizationRequest,
@@ -25,6 +26,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         declaration: &Declaration,
         uncovered: impl Iterator<Item = &'a Target>,
         held_request_id: &mut Option<String>,
+        email: Option<&(crate::email::Account, TransientPreview)>,
     ) -> Result<(Record, Answer), Denial> {
         let unavailable = || Denial::ConsentUnavailable {
             action: request.action.clone(),
@@ -35,10 +37,14 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         }
         let scope = request.scope.as_ref().ok_or_else(unavailable)?;
         // An opted-in tool must have Approvals' support before anything is
-        // filed; it never falls back to a preview Approvals stores.
-        let preview = self
-            .plugin_preview(&connection.app_key, &action.name, &request.args)
-            .map_err(|_| unavailable())?;
+        // filed; it never falls back to a preview Approvals stores. A mail send
+        // builds its own complete preview instead.
+        let preview = if email.is_some() {
+            None
+        } else {
+            self.plugin_preview(&connection.app_key, &action.name, &request.args)
+                .map_err(|_| unavailable())?
+        };
         if preview.is_some()
             && !self
                 .consent_cards
@@ -58,7 +64,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 caller,
                 filed_scope: scope,
                 expires_in_ms: APPROVAL_TTL_MS,
-                per_call_only: request.federated_row_id.is_some(),
+                per_call_only: email.is_some() || request.federated_row_id.is_some(),
             },
             connection,
             action,
@@ -71,12 +77,37 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             uncovered,
             action.tool_label.as_deref() != Some("destructive"),
         );
-        let prepared = match &preview {
+        let mut prepared = match &preview {
             Some(preview) => prepared.with_transient_preview(preview),
             None => prepared,
         };
-        let preview_digest = preview
-            .as_ref()
+        let email_preview = if let Some((sender, preview)) = email {
+            let transient = self
+                .consent_cards
+                .as_ref()
+                .is_some_and(|cards| cards.supports_transient_preview_once());
+            let offer = prepared.record.rule_offer.as_mut().expect("invoke offer");
+            offer.email_sender = Some(sender.clone());
+            offer.paired_email_transient = Some(transient);
+            // Once the sender changes, a new preview must not reuse an
+            // already-filed card for the old sender and identical arguments.
+            prepared.body["dedup_key"] =
+                json!(
+                    crate::jcs::jcs_sha256(&json!([prepared.body["dedup_key"], sender]))
+                        .map_err(|_| unavailable())?
+                );
+            crate::consent_card::email::apply(
+                &mut prepared.body,
+                &request.args,
+                preview,
+                transient,
+            );
+            Some(preview)
+        } else {
+            None
+        };
+        let preview_digest = email_preview
+            .or(preview.as_ref())
             .map(TransientPreview::digest)
             .transpose()
             .map_err(|_| unavailable())?;
@@ -111,6 +142,17 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         if let Some(held_request_id) = held_request_id {
             *held_request_id = Some(record.id.clone());
         }
+        // A later catalog read can report different capabilities. Settle the
+        // card we actually filed, not a different kind for the same arguments.
+        let filed_mode = record
+            .rule_offer
+            .as_ref()
+            .and_then(|offer| offer.paired_email_transient);
+        let preview_digest = if filed_mode == Some(false) {
+            None
+        } else {
+            preview_digest
+        };
         loop {
             let reply =
                 self.file_and_read_federated_card(request, &prepared, &mut record, action)?;
@@ -154,6 +196,15 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         let deadline = request.federated_deadline.ok_or_else(unavailable)?;
         let client = self.consent_cards.as_ref().ok_or_else(unavailable)?;
         if record.card_ref.is_none() {
+            let mode = |record: &Record| {
+                record
+                    .rule_offer
+                    .as_ref()
+                    .and_then(|offer| offer.paired_email_transient)
+            };
+            if mode(record) != mode(&prepared.record) {
+                return Err(unavailable());
+            }
             let mut body = prepared.body.clone();
             body["requester_ref"] = json!(record.id);
             let mut options = choice_options(record.standing_choices_offered);
@@ -172,7 +223,13 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                     action,
                 ));
             }
-            body["options"] = Value::Array(options);
+            if record
+                .rule_offer
+                .as_ref()
+                .is_none_or(|offer| offer.email_sender.is_none())
+            {
+                body["options"] = Value::Array(options);
+            }
             // Identical concurrent arrivals file the same requester correlation;
             // The consent service's pending-card dedup keeps filing idempotent.
             let id = client
@@ -216,6 +273,10 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             action: action.into(),
         };
         let id = record.card_ref.as_deref().ok_or_else(unavailable)?;
+        let email = record
+            .rule_offer
+            .as_ref()
+            .is_some_and(|offer| offer.email_sender.is_some());
         let answer = match (
             reply["state"].as_str(),
             reply["answered_choice_id"].as_str(),
@@ -227,8 +288,12 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                     action: action.into(),
                 })
             }
-            (Some("answered"), Some("allow_once")) => Answer::AllowOnce,
-            (Some("answered"), Some("deny_once")) => Answer::DenyOnce,
+            (Some("answered"), Some(crate::consent_card::OPTION_APPROVE)) if email => {
+                Answer::AllowOnce
+            }
+            (Some("answered"), Some(crate::consent_card::OPTION_DENY)) if email => Answer::DenyOnce,
+            (Some("answered"), Some("allow_once")) if !email => Answer::AllowOnce,
+            (Some("answered"), Some("deny_once")) if !email => Answer::DenyOnce,
             (Some("answered"), Some("allow_always")) if record.offered_always_allow() => {
                 Answer::AllowAlways
             }
@@ -249,7 +314,10 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             (Some("withdrawn"), _) => Answer::Withdrawn,
             _ => return Err(unavailable()),
         };
-        if reply["state"] == "answered" && reply["answered_choice_id"] != answer.choice_id() {
+        if !email
+            && reply["state"] == "answered"
+            && reply["answered_choice_id"] != answer.choice_id()
+        {
             return Err(unavailable());
         }
         // An approval counts only for the exact preview built from this call's
