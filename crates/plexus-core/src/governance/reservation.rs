@@ -91,7 +91,17 @@ where
                 .as_ref()
                 .map(|(scope, run_id)| (scope, run_id.as_deref())),
         );
+        // The daemon can still describe a timed run as live before its expiry
+        // sweep removes it. Do not send after the stamped deadline.
+        let run_elapsed = bound.plugin_run_id.is_some()
+            && answer
+                .as_ref()
+                .ok()
+                .and_then(|(scope, _)| scope.expires_at_ms)
+                .and_then(|expiry| i64::try_from(expiry).ok())
+                .is_some_and(|expiry| expiry <= self.now_ms());
         let (code, held) = match verdict {
+            ApprovalScopeVerdict::Run if run_elapsed => (crate::scope::SCOPE_ENDED, false),
             ApprovalScopeVerdict::Run => return None,
             ApprovalScopeVerdict::Refuse(code) => (code, false),
             ApprovalScopeVerdict::Hold(_) if self.now_ms() >= bound.expires_at => {

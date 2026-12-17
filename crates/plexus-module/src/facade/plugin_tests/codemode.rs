@@ -144,8 +144,9 @@ async fn recorded_call(
         "request": request, "reply": reply})
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn recorded_plugin_read_uses_the_stamped_fonso() {
+    let _stable = crate::remaining_tool_guard_tests::StableDispatch::enable();
     let (state, transport) = mock_module();
     install_read(&state);
     let request =
@@ -401,6 +402,7 @@ enum ChangeWhileHeld {
     None,
     RevokeGrant,
     EndRun,
+    ExpireRun,
     ReplaceRun,
 }
 
@@ -467,6 +469,7 @@ async fn answer_held_plugin_call(
                 .unwrap();
         }
         ChangeWhileHeld::EndRun => reader.0.lock().unwrap().0.status = ScopeStatus::Ended,
+        ChangeWhileHeld::ExpireRun => reader.0.lock().unwrap().0.expires_at_ms = Some(1),
         ChangeWhileHeld::ReplaceRun => reader.0.lock().unwrap().1 = Some("replacement".into()),
     }
     answer.send(choice).unwrap();
@@ -510,6 +513,7 @@ async fn held_plugin_write_rechecks_the_grant_and_run_before_dispatch() {
     assert_eq!(sends, 0);
     for (change, reason) in [
         (ChangeWhileHeld::EndRun, "scope_ended"),
+        (ChangeWhileHeld::ExpireRun, "scope_ended"),
         (ChangeWhileHeld::ReplaceRun, "delegation_withdrawn"),
     ] {
         let (reply, sends) = answer_held_plugin_call("zeta_edit", "approve", change).await;
