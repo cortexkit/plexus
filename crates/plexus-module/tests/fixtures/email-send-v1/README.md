@@ -2,8 +2,13 @@
 
 `calls.json` records Plexus's live request handlers and the card filings they
 produce. The vault and Approvals are test doubles; no Google request leaves the
-fixture. The vault supplies a synthetic active Google Workspace sign-in row,
-with `account_id` and the verified `email` fields from the scoped list contract.
+fixture. The vault double serves Claustrum's vendored
+[`google-workspace-identity-v1`](../google-workspace-identity-v1/) scoped list
+(tag `google-workspace-identity-v1`, Claustrum master `0754d643`). The original
+`SHA256SUMS` has SHA-256
+`521f9954fecef3caad50eefd05d3d5c4b93315eadfce6784f0e8510629512f29`.
+The recorded response came from the real vault handler using fixture sign-ins;
+no real account data is included.
 
 Plexus checks its Send-once filings against Cingulate's vendored
 [`transient-preview-once-v1`](../transient-preview-once-v1/) samples (tag

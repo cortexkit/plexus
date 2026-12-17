@@ -440,6 +440,8 @@ fn add_rule(
         value,
         effect
     ];
+    // A rule ID always names the same scope. An identical live scope is a
+    // retry; a different scope needs a new row and cannot replace the old one.
     let existing = tx.query_row(&format!("SELECT {COLUMNS} FROM email_rules WHERE owner=?1
         AND connection_id=?2 AND agent_id=?3 AND credential_id=?4 AND account_id=?5 AND address=?6 AND actions_json=?7
         AND recipient_kind=?8 AND recipient_value IS ?9 AND effect=?10 AND revoked_at_ms IS NULL"), scope, read_rule).optional()?;

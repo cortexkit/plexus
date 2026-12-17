@@ -53,7 +53,11 @@ pub fn list_sign_ins(peer: &dyn CkcredRoutePeer) -> Result<Vec<SignIn>, Credenti
         .ok_or_else(unavailable)?;
     let mut sign_ins = std::collections::BTreeMap::new();
     for row in rows {
-        if row["type"] != "oauth" || row["state"] != "active" {
+        // Other OAuth providers do not attest to the account that sends Gmail.
+        if row["type"] != "oauth"
+            || row["state"] != "active"
+            || row["provider"] != "google-workspace"
+        {
             continue;
         }
         let text = |name| {

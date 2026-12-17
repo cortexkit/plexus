@@ -48,7 +48,7 @@
         "transient_preview": {
           "complete": true,
           "label": "What it sends",
-          "text": "From: ana@work.example\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
+          "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
         },
         "urgency": "normal"
       }
@@ -57,7 +57,7 @@
       "method": "consent.request",
       "params": {
         "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
-        "dedup_key": "sha256:4dd22436cce2de5f643c5613c38d628fd24f0d2c160af001821d33ef85aa4190",
+        "dedup_key": "sha256:e4d820998ee2ef96ccd883af3dbd7b19fcad040a777fe899e990d66956387a34",
         "default": "deny",
         "expires_in_ms": 60000,
         "facts": [
@@ -101,7 +101,7 @@
         "transient_preview": {
           "complete": true,
           "label": "What it sends",
-          "text": "From: ana@work.example\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
+          "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
         },
         "urgency": "normal"
       }
@@ -112,11 +112,11 @@
       "reply": {
         "senders": [
           {
-            "account_id": "google-account-ana",
-            "address": "ana@work.example",
+            "account_id": "fixture-google-subject",
+            "address": "fixture@example.test",
             "available": true,
             "connection_id": "gmail-work",
-            "credential_id": "oauth:google-workspace:work",
+            "credential_id": "oauth:google-workspace",
             "service": "Gmail"
           }
         ]
@@ -132,11 +132,11 @@
       "reply": {
         "senders": [
           {
-            "account_id": "google-account-ana",
-            "address": "ana@work.example",
+            "account_id": "fixture-google-subject",
+            "address": "fixture@example.test",
             "available": true,
             "connection_id": "gmail-work",
-            "credential_id": "oauth:google-workspace:work",
+            "credential_id": "oauth:google-workspace",
             "service": "Gmail"
           }
         ]
@@ -151,11 +151,11 @@
     "reply": {
       "senders": [
         {
-          "account_id": "google-account-ana",
-          "address": "ana@work.example",
+          "account_id": "fixture-google-subject",
+          "address": "fixture@example.test",
           "available": true,
           "connection_id": "gmail-work",
-          "credential_id": "oauth:google-workspace:work",
+          "credential_id": "oauth:google-workspace",
           "service": "Gmail"
         }
       ]
@@ -173,13 +173,13 @@
             "agent_id": "agent-mail",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -196,20 +196,20 @@
             "id": "plxe_fixture_exact",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to zoe@example.com",
+            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
             "subject_label": "Gmail"
           },
           {
             "agent_id": "agent-mail",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -226,20 +226,20 @@
             "id": "plxe_fixture_domain",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone at example.com",
+            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to anyone at example.com",
             "subject_label": "Gmail"
           },
           {
             "agent_id": "agent-mail",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -255,7 +255,7 @@
             "id": "plxe_fixture_anyone",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone",
+            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to anyone",
             "subject_label": "Gmail"
           },
           {
@@ -263,13 +263,13 @@
             "effect": "deny",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -286,7 +286,7 @@
             "id": "plxe_fixture_block",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may not send email from ana@work.example to block@example.com",
+            "scope_label": "a Fonso (agent-mail) may not send email from fixture@example.test to block@example.com",
             "subject_label": "Gmail"
           }
         ]
@@ -368,10 +368,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {
@@ -401,10 +401,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {
@@ -434,10 +434,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {
@@ -461,13 +461,13 @@
             "agent_id": "agent-mail",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -483,7 +483,7 @@
             "id": "plxe_fixture_anyone",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone",
+            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to anyone",
             "subject_label": "Gmail"
           }
         ]
@@ -495,10 +495,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {
@@ -520,13 +520,13 @@
             "effect": "deny",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -543,7 +543,7 @@
             "id": "plxe_fixture_block",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may not send email from ana@work.example to block@example.com",
+            "scope_label": "a Fonso (agent-mail) may not send email from fixture@example.test to block@example.com",
             "subject_label": "Gmail"
           }
         ]
@@ -555,10 +555,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {
@@ -580,13 +580,13 @@
             "agent_id": "agent-mail",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -603,7 +603,7 @@
             "id": "plxe_fixture_domain",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone at example.com",
+            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to anyone at example.com",
             "subject_label": "Gmail"
           }
         ]
@@ -615,10 +615,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {
@@ -640,13 +640,13 @@
             "agent_id": "agent-mail",
             "email_scope": {
               "account": {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
-                "credential_id": "oauth:google-workspace:work"
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
+                "credential_id": "oauth:google-workspace"
               },
               "computer": "0123456789abcdef0123456789abcdef",
               "from": [
-                "ana@work.example"
+                "fixture@example.test"
               ],
               "method": "gmail",
               "recipients": {
@@ -663,7 +663,7 @@
             "id": "plxe_fixture_exact",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to zoe@example.com",
+            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
             "subject_label": "Gmail"
           }
         ]
@@ -675,10 +675,10 @@
           "email": {
             "accounts": [
               {
-                "account_id": "google-account-ana",
-                "address": "ana@work.example",
+                "account_id": "fixture-google-subject",
+                "address": "fixture@example.test",
                 "connection_id": "gmail-work",
-                "credential_id": "oauth:google-workspace:work"
+                "credential_id": "oauth:google-workspace"
               }
             ],
             "recipients": {

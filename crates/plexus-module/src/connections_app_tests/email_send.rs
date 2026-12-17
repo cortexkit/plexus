@@ -3,48 +3,83 @@ use plexus_core::consent_card::{ConsentCards, ElicitationCallError, ElicitationR
 use plexus_core::credentials::{CkcredCredentialSource, CkcredRouteError, CkcredRoutePeer};
 use plexus_core::email::Recipients;
 use plexus_core::scope::CallScope;
-use plexus_core::storage::email_rules::ReviewedAccount;
+use plexus_core::storage::email_rules::{EmailRule, ReviewedAccount};
 use plexus_core::storage::target_rules::{
     NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
 use plexus_core::storage::{AuditActor, CatalogActionInput, GrantInput};
 use plexus_core::{AuthorizationRequest, Denial, GovernanceEngine, MockResponse, MockTransport};
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use std::time::{Duration, Instant};
 
 const OWNER: &str = "direct";
 const CONNECTION: &str = "gmail-work";
 const ACTION: &str = "send_message";
 const AGENT: &str = "agent-mail";
-const CREDENTIAL: &str = "oauth:google-workspace:work";
-const ACCOUNT: &str = "google-account-ana";
-const ADDRESS: &str = "ana@work.example";
+const CREDENTIAL: &str = "oauth:google-workspace";
+const ACCOUNT: &str = "fixture-google-subject";
+const ADDRESS: &str = "fixture@example.test";
+const UNVERIFIED: &str = "oauth:google-workspace:unverified";
+const NOTION: &str = "oauth:notion";
 const TO: &str = "zoe@example.com";
 const COMPUTER: &str = "0123456789abcdef0123456789abcdef";
 
-struct Vault(
-    Mutex<(String, Option<String>)>,
-    std::sync::atomic::AtomicBool,
-);
+struct Vault {
+    list_reply: Mutex<Value>,
+    lose_verified_email_on_get: AtomicBool,
+}
+
+impl Vault {
+    fn new() -> Self {
+        let recording: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/google-workspace-identity-v1/list-scoped.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            recording["request"],
+            json!({"method":"credential.list_scoped","params":{}})
+        );
+        assert_eq!(recording["reply"]["frame"], "Response");
+        Self {
+            list_reply: Mutex::new(recording["reply"]["body"].clone()),
+            lose_verified_email_on_get: false.into(),
+        }
+    }
+
+    fn edit_row(&self, id: &str, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+        let mut reply = self.list_reply.lock().unwrap();
+        let row = reply["result"]["credentials"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        edit(row.as_object_mut().unwrap());
+    }
+
+    fn change_account(&self, account_id: &str) {
+        self.edit_row(CREDENTIAL, |row| {
+            row.insert("account_id".into(), json!(account_id));
+        });
+    }
+}
 
 impl CkcredRoutePeer for Vault {
     fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
-        let mut bound = self.0.lock().unwrap();
         match method {
             "credential.list_scoped" => {
                 assert_eq!(params, json!({}));
-                let mut row = json!({"id": CREDENTIAL, "type": "oauth", "state": "active",
-                    "provider":"google-workspace", "categories":["connector"], "incarnation":"fixture",
-                    "record_version":1, "account_id":bound.0});
-                if let Some(address) = &bound.1 {
-                    row["email"] = json!(address);
-                }
-                Ok(json!({"result":{"credentials":[row]}}))
+                Ok(self.list_reply.lock().unwrap().clone())
             }
             "credential.get_scoped" => {
                 assert_eq!(params, json!({"credential_id": CREDENTIAL}));
-                if self.1.load(std::sync::atomic::Ordering::Relaxed) {
-                    bound.1 = None;
+                if self.lose_verified_email_on_get.load(Ordering::Relaxed) {
+                    self.edit_row(CREDENTIAL, |row| {
+                        row.remove("email");
+                    });
                 }
                 Ok(
                     json!({"result":{"credential_id":CREDENTIAL, "payload":[42], "record_version":1}}),
@@ -134,14 +169,7 @@ impl Fixture {
         store
             .insert_connection(OWNER, CONNECTION, "gmail", "active", &json!({}))
             .unwrap();
-        let generation = store
-            .connection(OWNER, CONNECTION)
-            .unwrap()
-            .unwrap()
-            .generation;
-        assert!(store
-            .rebind_credential_reference(OWNER, CONNECTION, generation, CREDENTIAL)
-            .unwrap());
+        bind_sender(&store, CREDENTIAL);
         for name in [ACTION, "reply", "forward"] {
             let schema = json!({"type":"object", "required":["to"], "properties":{
                 "to":{"type":"array","items":{"type":"string"}}, "cc":{"type":"array","items":{"type":"string"}},
@@ -183,10 +211,7 @@ impl Fixture {
             (json!([ACTION]).to_string(), CONNECTION),
         ).unwrap();
         db.execute("UPDATE catalog_actions SET tool_label='write', tool_label_source='manifest' WHERE connection_id=?1", [CONNECTION]).unwrap();
-        let vault = Arc::new(Vault(
-            Mutex::new((ACCOUNT.into(), Some(ADDRESS.into()))),
-            false.into(),
-        ));
+        let vault = Arc::new(Vault::new());
         let transport = Arc::new(MockTransport::default());
         transport.set_response(MockResponse::Success(json!({"id":"sent-mail"})));
         let cards = Arc::new(Cards {
@@ -235,7 +260,7 @@ impl Fixture {
             .unwrap()
     }
 
-    fn add(&self, recipients: &Recipients, effect: RuleEffect) -> String {
+    fn add(&self, recipients: &Recipients, effect: RuleEffect) -> EmailRule {
         let sign_ins = self.engine().credential_source().email_sign_ins().unwrap();
         self.store()
             .add_email_rules(
@@ -256,9 +281,8 @@ impl Fixture {
                 },
             )
             .unwrap()
-            .unwrap()[0]
-            .rule_id
-            .clone()
+            .unwrap()
+            .remove(0)
     }
 
     fn allow_policy(&self) {
@@ -274,6 +298,17 @@ impl Fixture {
             })
             .unwrap();
     }
+}
+
+fn bind_sender(store: &PlexusStore, id: &str) {
+    let generation = store
+        .connection(OWNER, CONNECTION)
+        .unwrap()
+        .unwrap()
+        .generation;
+    assert!(store
+        .rebind_credential_reference(OWNER, CONNECTION, generation, id)
+        .unwrap());
 }
 
 fn scope() -> CallScope {
@@ -307,7 +342,7 @@ fn assert_send_card(card: &Value, transient: bool) {
         card["args_digest"],
         plexus_core::jcs::jcs_sha256(&fixed).unwrap()
     );
-    let text = "From: ana@work.example\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line.";
+    let text = "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line.";
     let mut approve = json!({"id":"approve","label":"Send","effect":"grant"});
     if transient {
         approve["once"] = json!(true);
@@ -545,7 +580,7 @@ fn standing_email_rules_cover_each_recipient_and_block_wins_a_specificity_tie() 
         );
         assert_eq!(f.cards.filed.lock().unwrap().len(), cards);
         // A replaced sign-in no longer matches even an explicit anyone allow.
-        f.vault.0.lock().unwrap().0 = "different-google-sub".into();
+        f.vault.change_account("different-google-sub");
         assert!(matches!(
             f.authorize(json!({"to":[TO]})),
             Err(Denial::ActionRequestCreated { .. })
@@ -554,14 +589,47 @@ fn standing_email_rules_cover_each_recipient_and_block_wins_a_specificity_tie() 
 }
 
 #[test]
-fn unverified_senders_and_incomplete_previews_are_not_sent() {
-    let f = Fixture::new(true, "approve");
-    f.vault.0.lock().unwrap().1 = None;
+fn recorded_vault_rows_only_verify_the_google_workspace_sender_with_email() {
+    let f = Fixture::new(true, "pending");
+    let sign_ins = f.engine().credential_source().email_sign_ins().unwrap();
+    let row = |id| {
+        sign_ins
+            .iter()
+            .find(|row| row.credential_id.as_deref() == Some(id))
+    };
     assert_eq!(
-        f.authorize(args()).unwrap_err().reason_code(),
-        "email_sender_unverified"
+        row(CREDENTIAL).unwrap().account().unwrap(),
+        plexus_core::email::Account {
+            credential_id: CREDENTIAL.into(),
+            account_id: ACCOUNT.into(),
+            address: ADDRESS.into(),
+        }
     );
-    f.vault.0.lock().unwrap().1 = Some(ADDRESS.into());
+    let unverified = row(UNVERIFIED).unwrap();
+    assert_eq!(
+        unverified.account_id.as_deref(),
+        Some("fixture-unverified-subject")
+    );
+    assert!(unverified.address.is_none());
+    assert!(row(NOTION).is_none());
+    for id in [UNVERIFIED, NOTION] {
+        bind_sender(f.store(), id);
+        let denial = f.authorize(args()).unwrap_err();
+        assert_eq!(denial.reason_code(), "email_sender_unverified", "{id}");
+        assert_eq!(
+            crate::replies::denial_response(&denial)["error"]["transmission"],
+            "not_sent"
+        );
+    }
+    assert!(f.cards.filed.lock().unwrap().is_empty());
+    assert!(f.transport.requests().is_empty());
+    assert_eq!(f.count("action_requests"), 0);
+    assert_eq!(f.count("reservations"), 0);
+}
+
+#[test]
+fn incomplete_previews_are_not_sent() {
+    let f = Fixture::new(true, "approve");
     let mut oversized = args();
     oversized["body"] = json!("£".repeat(40_960));
     assert_eq!(
@@ -575,7 +643,9 @@ fn unverified_senders_and_incomplete_previews_are_not_sent() {
 #[test]
 fn verified_binding_must_still_match_after_the_token_read() {
     let f = Fixture::new(true, "approve");
-    f.vault.1.store(true, std::sync::atomic::Ordering::Relaxed);
+    f.vault
+        .lose_verified_email_on_get
+        .store(true, Ordering::Relaxed);
     let outcome = f
         .engine()
         .invoke_held(
@@ -594,9 +664,56 @@ fn verified_binding_must_still_match_after_the_token_read() {
 }
 
 #[test]
+fn email_rule_ids_are_stable_for_identical_live_scopes_and_never_edited() {
+    let f = Fixture::new(true, "pending");
+    let exact = Recipients::Exact(TO.into());
+    let original = f.add(&exact, RuleEffect::Allow);
+    assert_eq!(f.add(&exact, RuleEffect::Allow), original);
+    assert_eq!(f.count("email_rules"), 1);
+
+    let broader = f.add(&Recipients::Domain("example.com".into()), RuleEffect::Allow);
+    assert_ne!(broader.rule_id, original.rule_id);
+    let live = f.store().list_email_rules(OWNER, Some(AGENT)).unwrap();
+    assert_eq!(live.len(), 2);
+    assert!(live.contains(&original));
+    assert!(live.contains(&broader));
+    assert_eq!(f.add(&exact, RuleEffect::Allow), original);
+
+    assert_eq!(
+        plexus_core::permissions::revoke(
+            f.store(),
+            "reserved:cingulate",
+            &original.rule_id,
+            NOW_MS
+        )
+        .unwrap(),
+        plexus_core::permissions::RevokeOutcome::RuleRevoked
+    );
+    assert_eq!(
+        f.store().list_email_rules(OWNER, Some(AGENT)).unwrap(),
+        vec![broader.clone()]
+    );
+    assert_eq!(f.count("email_rules"), 2);
+
+    let replacement = f.add(&exact, RuleEffect::Allow);
+    assert_ne!(replacement.rule_id, original.rule_id);
+    assert_eq!(
+        f.store()
+            .email_rule_revoked(OWNER, &original.rule_id)
+            .unwrap(),
+        Some(true)
+    );
+    let live = f.store().list_email_rules(OWNER, Some(AGENT)).unwrap();
+    assert_eq!(live.len(), 2);
+    assert!(live.contains(&replacement));
+    assert!(live.contains(&broader));
+    assert_eq!(f.count("email_rules"), 3);
+}
+
+#[test]
 fn revoked_email_allow_stays_revoked_after_restoring_the_pre_revoke_database() {
     let f = Fixture::new(true, "pending");
-    let id = f.add(&Recipients::Anyone, RuleEffect::Allow);
+    let id = f.add(&Recipients::Anyone, RuleEffect::Allow).rule_id;
     let snapshot = f.scratch.with_file_name("pre-revoke.db");
     rusqlite::Connection::open(f.scratch.path())
         .unwrap()
@@ -693,7 +810,7 @@ async fn email_send_recordings() {
     // check must fail the write rather than saving a rule for another account.
     let stale = email_params("exact", Some("later@example.com"), "allow");
     let (id, check, _) = app_ops::begin_check(&mut f.rig, "rules.add", stale.clone()).await;
-    f.vault.0.lock().unwrap().0 = "replacement-sub".into();
+    f.vault.change_account("replacement-sub");
     let changed = app_ops::answer_check(&mut f.rig, id, &check, None).await;
     refused(&changed, "email_scope_changed");
     assert_eq!(
@@ -701,7 +818,7 @@ async fn email_send_recordings() {
         json!([{"connection_id":CONNECTION,"reason":"account_changed"}])
     );
     assert_eq!(f.store().list_email_rules(OWNER, None).unwrap().len(), 4);
-    f.vault.0.lock().unwrap().0 = ACCOUNT.into();
+    f.vault.change_account(ACCOUNT);
     recordings["refusals"]["email_scope_changed"] =
         json!({"request":{"method":"rules.add","params":stale},"reply":body(&changed)});
     for (code, params) in [
