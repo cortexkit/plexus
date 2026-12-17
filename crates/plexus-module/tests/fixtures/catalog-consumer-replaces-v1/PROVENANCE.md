@@ -1,16 +1,26 @@
-`README.md` and the four `catalog_consumer.check` request samples were copied
-byte for byte from the Agents and Projects (`cortexkit/entorhinal`) pre-tag
-export of `catalog-consumer-replaces-v1`.
+`README.md`, the four `catalog_consumer.check` request samples, the
+`replaces-mismatch.json` and `replaced-package-unavailable.json` refusal
+samples, and the four `packages/*.tar` archives were copied byte for byte from
+the Agents and Projects (`cortexkit/entorhinal`) export of
+`catalog-consumer-replaces-v1`, rebuilt from real plugin packages.
 
+- Upstream commit: `9f003f1d` (main).
 - Upstream tag: pending.
 - Upstream folder `SHA256SUMS` SHA-256:
-  `3f8a0ab9c7eb8a905ccb3bde6999bb61efe9e6ca2430ebc7eeb783faf8cb3cce`.
+  `2d995342d4a7120047cfea137c932ec79dbe5a3151196e07331c27ff81c9ac81`.
 
+Every vendored file has the same SHA-256 here as in the upstream `SHA256SUMS`.
 Verify the vendored subset with `shasum -a 256 -c SHA256SUMS` from this directory.
-The upstream `null-update.json`, `replaces-mismatch.json`,
-`replaced-package-unavailable.json`, and `phone-*.json` samples are omitted
-pending re-recording by Agents and Projects.
+The upstream `null-update.json` and `phone-*.json` samples are not vendored:
+they record Agents and Projects' own review and phone flows, not inputs to
+this consumer.
 
-The request tests exercise check decoding and validation. End-to-end handler
-tests await the package bytes from Agents and Projects so catalog reads can
-verify the original manifest digests without changing the recorded requests.
+The Linear archives derive from this repository's `plugins/linear` at commit
+`04573168`. `plugin-linear-2.0.0.tar` differs from it only by
+`"version": "2.0.0"` in `ck.json`. In `plugin-linear-1.0.0.tar`, `connector.json`
+uses the server address `https://mcp.linear.app/sse`, and `ck.json` lists that
+file's `sha256`.
+
+`src/catalog_consumer/tests/replaces_v1.rs` decodes each request and runs it
+through the check handler, serving catalog reads from these archives by
+digest.
