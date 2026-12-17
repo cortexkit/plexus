@@ -368,6 +368,19 @@ pub struct ActionBaseline {
     /// because their custom response paths do not evaluate these predicates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_signals: Option<Vec<ErrorSignalRule>>,
+    /// The Model Catalog row this action's calls are billed as. The Spending
+    /// Tracker prices usage by `(provider, model)`, so a connector usage report
+    /// names this row instead of the app key and action name, which match no
+    /// rate. Absent means the report keeps the app key and action name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ActionUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionUsage {
+    pub provider: String,
+    pub model: String,
 }
 
 /// A member that is present must be a boolean: `null` is refused rather than
@@ -1311,6 +1324,14 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                 "action '{}' input_schema is only for non-REST declarations",
                 action.name
             )));
+        }
+        if let Some(usage) = &action.usage {
+            if usage.provider.trim().is_empty() || usage.model.trim().is_empty() {
+                return Err(ManifestError::InvalidField(format!(
+                    "action '{}' usage requires a nonempty provider and model",
+                    action.name
+                )));
+            }
         }
         if let Some(targets) = &action.targets {
             let schema = action
@@ -3597,6 +3618,50 @@ mod tests {
         let mut value = rest_manifest_value();
         value["labels"] = serde_json::json!(["a0", "ab-", "abcdefghijklmnopqrstuvwxyzabcdef"]);
         assert!(ingest_value(value).is_ok());
+    }
+
+    #[test]
+    fn action_usage_names_a_catalog_row_and_is_closed() {
+        let exa = ingest_value(load_catalog("exa_rest.jsonc"))
+            .unwrap()
+            .manifest;
+        let usage = |name: &str| {
+            exa.actions_baseline
+                .iter()
+                .find(|action| action.name == name)
+                .unwrap()
+                .usage
+                .clone()
+        };
+        assert_eq!(
+            usage("search"),
+            Some(ActionUsage {
+                provider: "exa".into(),
+                model: "search".into()
+            })
+        );
+        assert_eq!(usage("get_contents"), None);
+        assert_eq!(usage("find_similar"), None);
+
+        // An action without the member serializes without it.
+        let parsed = ingest_value(rest_manifest_value()).unwrap().manifest;
+        let serialized = serde_json::to_value(&parsed).unwrap();
+        assert!(serialized["actions_baseline"][0].get("usage").is_none());
+
+        for (usage, refused) in [
+            (serde_json::json!({"provider":"","model":"search"}), "usage"),
+            (serde_json::json!({"provider":"exa","model":" "}), "usage"),
+            (serde_json::json!({"provider":"exa"}), "model"),
+            (
+                serde_json::json!({"provider":"exa","model":"search","rate":1}),
+                "rate",
+            ),
+        ] {
+            let mut value = rest_manifest_value();
+            value["actions_baseline"][0]["usage"] = usage.clone();
+            let error = ingest_value(value).unwrap_err();
+            assert!(format!("{error:?}").contains(refused), "{usage}: {error:?}");
+        }
     }
 }
 

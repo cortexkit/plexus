@@ -53,6 +53,9 @@
     {
       "name": "search",
       "risk": "read",
+      // Bill connector searches as the Model Catalog's Exa search row, the
+      // same row web_search reports, so the Spending Tracker finds a rate.
+      "usage": { "provider": "exa", "model": "search" },
       "http": {
         "method": "POST",
         "path": "/search",

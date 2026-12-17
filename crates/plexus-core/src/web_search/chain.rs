@@ -1476,6 +1476,9 @@ impl WebSearchService {
             return Some(RouteRef::new(provider, model));
         }
         // Test services may search providers that have no catalog row yet.
+        // Their usage reports name the backend and `search`, which match no
+        // catalog rate; such a provider joins SEARCH_ROUTES, and reports the
+        // catalog's ids, once the Model Catalog adds its row.
         #[cfg(any(test, feature = "test-support"))]
         if self.stored_order_router && providers::provider_named(name).is_some() {
             return Some(RouteRef::new(name, "search"));

@@ -133,7 +133,18 @@ struct LegacyAction {
 #[test]
 fn binary_before_catalog_and_catalog_before_rollback() {
     let exa = load_catalog("exa_rest.jsonc");
+    // Exa's search also declares `usage`, which older binaries refuse in the
+    // same way: the catalog that adds it must likewise deploy after the binary.
+    let usage_error = serde_json::from_value::<LegacyAction>(exa["actions_baseline"][0].clone())
+        .err()
+        .expect("old binary must refuse the usage member");
+    assert!(
+        usage_error.to_string().contains("unknown field `usage`"),
+        "{usage_error}"
+    );
     for action in exa["actions_baseline"].as_array().unwrap() {
+        let mut action = action.clone();
+        action.as_object_mut().unwrap().remove("usage");
         assert!(serde_json::from_value::<LegacyAction>(action.clone()).is_ok());
         let parsed: ActionBaseline = serde_json::from_value(action.clone()).unwrap();
         assert!(parsed.error_signals.is_none());

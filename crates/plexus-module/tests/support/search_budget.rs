@@ -1201,21 +1201,34 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(warning_count("unrecognized limit scope \"fleet\""), 1);
     assert_eq!(warning_count("unrecognized limit period \"week\""), 1);
 
+    // Web searches report the same catalog row, so pick the invoke's report
+    // as the one that was not there before the call. Wait for every earlier
+    // search to report first, so a late search report cannot be mistaken
+    // for it.
+    budget.wait_usage(initial_probes + 5).await;
+    let earlier = budget
+        .calls("spend.event.ingest")
+        .iter()
+        .map(|call| call["params"]["producer_ref"].clone())
+        .collect::<Vec<_>>();
     let invoked = federated_body(send_tool_request(&mut worker.0, worker.1, 200,
         manifest::INVOKE_TOOL, json!({"op":"call","connection":exa,"action":"search","args":{"query":"invoke usage fixture"}})).await);
     assert!(invoked.get("result").is_some(), "{invoked}");
     budget.wait_usage(initial_probes + 6).await;
     let invokes = budget.calls("spend.event.ingest");
+    assert_eq!(invokes.len(), earlier.len() + 1);
     let invoke = invokes
         .iter()
-        .find(|call| call["params"]["provider"] == "exa_rest")
+        .find(|call| !earlier.contains(&call["params"]["producer_ref"]))
         .unwrap();
     let reference = invoke["params"]["producer_ref"].as_str().unwrap();
+    // The reviewed manifest bills Exa's search action as the catalog's
+    // exa/search row, not the app key `exa_rest`.
     budget.assert_usage_frame(
         reference,
         expected_usage(
             reference,
-            "exa_rest",
+            "exa",
             "search",
             json!({"agent_id":"example-alfonso","project_id":"example-project"}),
             None,
