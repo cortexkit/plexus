@@ -206,6 +206,21 @@ pub(super) async fn manifest(
     .await
 }
 
+pub(super) async fn archived_manifest(
+    package: &Package,
+    peer: &impl CatalogPeer,
+) -> Result<Vec<u8>, Refusal> {
+    read(
+        peer,
+        READ_MEMBER,
+        json!({"archive_sha256": package.archive_sha256, "path": "ck.json"}),
+        &package.manifest_sha256,
+        None,
+        MAX_MANIFEST_BYTES,
+    )
+    .await
+}
+
 pub(super) async fn connector_files(
     package: &Package,
     connector: &body::Connector<'_>,

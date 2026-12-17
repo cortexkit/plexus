@@ -74,6 +74,7 @@ async fn review(
     let package = Package {
         name: install.package.clone(),
         kind: "plugin".into(),
+        version: install.version.clone().into(),
         manifest_sha256: install.manifest_sha256.clone(),
         archive_sha256: install.archive_sha256.clone(),
     };

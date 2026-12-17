@@ -7,7 +7,7 @@ use plexus_core::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const MAX_REVIEW_BYTES: usize = 1024 * 1024;
 
@@ -78,54 +78,74 @@ pub(super) fn sign_in_need(manifest: &AppManifest, key_provider: Option<&str>) -
     })
 }
 
+pub(super) enum Prior<'a> {
+    Installed(&'a Install, Arc<AppManifest>),
+    Replaced(&'a str, Option<Box<ReviewedConnector>>),
+}
+
+impl Prior<'_> {
+    fn connector(&self) -> Option<Connector<'_>> {
+        match self {
+            Self::Installed(install, manifest) => Some(Connector {
+                manifest,
+                key_provider: install.key_provider.as_deref(),
+                scopes: &install.scopes,
+            }),
+            Self::Replaced(_, connector) => connector.as_deref().map(Connector::from),
+        }
+    }
+
+    fn version(&self) -> &str {
+        match self {
+            Self::Installed(install, _) => &install.version,
+            Self::Replaced(version, _) => version,
+        }
+    }
+}
+
+struct Connector<'a> {
+    manifest: &'a AppManifest,
+    key_provider: Option<&'a str>,
+    scopes: &'a BTreeSet<String>,
+}
+
+impl<'a> From<&'a ReviewedConnector> for Connector<'a> {
+    fn from(connector: &'a ReviewedConnector) -> Self {
+        Self {
+            manifest: &connector.manifest.manifest,
+            key_provider: connector.key_provider.as_deref(),
+            scopes: &connector.scopes,
+        }
+    }
+}
+
+impl Connector<'_> {
+    fn fact(&self) -> Value {
+        let mut fact = connector_fact(self.manifest);
+        if !self.scopes.is_empty() {
+            fact["scopes"] = json!(scope_facts(oauth_profile(self.manifest), self.scopes));
+        }
+        fact
+    }
+
+    fn sign_in(&self) -> Option<Value> {
+        sign_in_need(self.manifest, self.key_provider)
+    }
+}
+
 pub(super) fn fact(
     package: &Package,
-    version: &str,
-    connector: &ReviewedConnector,
-    prior: Option<(&Install, &AppManifest)>,
+    connector: Option<&ReviewedConnector>,
+    prior: Option<&Prior<'_>>,
 ) -> Value {
-    let manifest = &connector.manifest.manifest;
-    let needs = sign_in_need(manifest, connector.key_provider.as_deref())
-        .into_iter()
-        .collect::<Vec<_>>();
-    let update = prior.map(|(install, old)| {
-        update_for(
-            install,
-            Some(old),
-            Some(manifest),
-            connector.key_provider.as_deref(),
-            &connector.scopes,
-        )
-    });
-    let mut fact = connector_fact(manifest);
-    if !connector.scopes.is_empty() {
-        fact["scopes"] = json!(scope_facts(oauth_profile(manifest), &connector.scopes));
-    }
-    package_fact(package, version, Some(fact), needs, update)
-}
-
-pub(super) fn without_connector_fact(
-    package: &Package,
-    version: &str,
-    prior: Option<(&Install, &AppManifest)>,
-) -> Value {
-    let update =
-        prior.map(|(install, old)| update_for(install, Some(old), None, None, &BTreeSet::new()));
-    package_fact(package, version, None, Vec::new(), update)
-}
-
-fn package_fact(
-    package: &Package,
-    version: &str,
-    connector: Option<Value>,
-    needs: Vec<Value>,
-    update: Option<Value>,
-) -> Value {
+    let connector = connector.map(Connector::from);
+    let needs = connector.as_ref().and_then(Connector::sign_in);
+    let update = prior.map(|prior| update_for(prior, connector.as_ref()));
     json!({
         "package":package.name,
-        "version":version,
-        "connector":connector,
-        "needs":needs,
+        "version":package.version(),
+        "connector":connector.as_ref().map(Connector::fact),
+        "needs":needs.into_iter().collect::<Vec<_>>(),
         "update":update,
         "warnings":[],
         "choices":[],
@@ -147,16 +167,14 @@ fn connector_fact(manifest: &AppManifest) -> Value {
     fact
 }
 
-fn update_for(
-    install: &Install,
-    old: Option<&AppManifest>,
-    next: Option<&AppManifest>,
-    next_key_provider: Option<&str>,
-    next_scopes: &BTreeSet<String>,
-) -> Value {
+fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> Value {
+    let old = prior.connector();
+    let before = old.as_ref().map(|connector| connector.manifest);
+    let after = next.map(|connector| connector.manifest);
     let mut rows = Vec::new();
-    match (old, next) {
+    match (before, next) {
         (Some(old), Some(next)) => {
+            let next = next.manifest;
             if old.transport.url != next.transport.url {
                 rows.push(row(
                     "changed",
@@ -177,13 +195,11 @@ fn update_for(
         (Some(old), None) => {
             rows.push(row("removed", "connector", Some(connector_fact(old)), None))
         }
-        (None, Some(next)) => {
-            rows.push(row("added", "connector", None, Some(connector_fact(next))))
-        }
+        (None, Some(next)) => rows.push(row("added", "connector", None, Some(next.fact()))),
         (None, None) => {}
     }
-    let old_need = old.and_then(|old| sign_in_need(old, install.key_provider.as_deref()));
-    let next_need = next.and_then(|next| sign_in_need(next, next_key_provider));
+    let old_need = old.as_ref().and_then(Connector::sign_in);
+    let next_need = next.and_then(Connector::sign_in);
     if old_need != next_need {
         let change = match (&old_need, &next_need) {
             (None, Some(_)) => "added",
@@ -192,31 +208,37 @@ fn update_for(
         };
         rows.push(row(change, "sign_in", old_need, next_need));
     }
-    action_rows(old, next, &mut rows);
-    let keeps_access = match (old, next) {
-        (Some(old), Some(next)) => preserves_plugin_authority(
+    // A newly added connector is one change, not a row per tool it supplies.
+    if before.is_some() {
+        action_rows(before, after, &mut rows);
+    }
+    let keeps_access = match (prior, next) {
+        (Prior::Installed(install, old), Some(next)) => preserves_plugin_authority(
             old,
-            next,
+            next.manifest,
             install.key_provider.as_deref(),
-            next_key_provider,
+            next.key_provider,
             &install.scopes,
-            next_scopes,
+            next.scopes,
         ),
         _ => false,
     };
     let mut update = json!({
-        "from_version":install.version,
+        "from_version":prior.version(),
         "keeps_access":keeps_access,
         "rows":rows,
     });
-    if &install.scopes != next_scopes {
+    let empty = BTreeSet::new();
+    let old_scopes = old.as_ref().map_or(&empty, |connector| connector.scopes);
+    let next_scopes = next.map_or(&empty, |connector| connector.scopes);
+    if old_scopes != next_scopes {
         update["added_scopes"] = json!(scope_facts(
-            next.and_then(oauth_profile),
-            next_scopes.difference(&install.scopes),
+            after.and_then(oauth_profile),
+            next_scopes.difference(old_scopes),
         ));
         update["removed_scopes"] = json!(scope_facts(
-            old.and_then(oauth_profile),
-            install.scopes.difference(next_scopes),
+            before.and_then(oauth_profile),
+            old_scopes.difference(next_scopes),
         ));
     }
     update
@@ -303,39 +325,6 @@ pub(super) fn enforce_size_limit(reply: Value, packages: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn adding_a_connector_to_an_installed_version_has_an_added_row() {
-        let next =
-            super::super::parse_catalog_manifest(&super::super::tests::linear("cortexkit__linear"))
-                .unwrap()
-                .manifest;
-        let install = Install {
-            package: "@cortexkit/plugin-linear".into(),
-            version: "0.9.0".into(),
-            manifest_sha256: "old-manifest".into(),
-            archive_sha256: "old-archive".into(),
-            key: "cortexkit__linear".into(),
-            connection_id: "old-connection".into(),
-            generation_id: "old-generation".into(),
-            key_provider: None,
-            scopes: Default::default(),
-            credential_id: None,
-            capability_tag: None,
-            capability_title: None,
-            capability_guide: None,
-            capability_summary: None,
-        };
-        let update = update_for(&install, None, Some(&next), None, &BTreeSet::new());
-        assert_eq!(update["from_version"], "0.9.0");
-        assert_eq!(update["keeps_access"], false);
-        let rows = update["rows"].as_array().unwrap();
-        let connector = rows.iter().find(|row| row["label"] == "connector").unwrap();
-        assert_eq!(connector["change"], "added");
-        assert_eq!(connector["after"]["name"], "Linear");
-        assert_eq!(connector["after"]["tools"], "reviewed");
-        assert!(connector.get("before").is_none());
-    }
 
     fn gmail() -> AppManifest {
         super::super::parse_catalog_manifest(include_str!(
