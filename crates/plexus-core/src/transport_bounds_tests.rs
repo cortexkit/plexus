@@ -18,6 +18,8 @@ fn request(action: &str, args: Value) -> TransportRequest {
         args,
         input_schema: None,
         credential_fingerprint: String::new(),
+        consent: crate::transport::DispatchConsent::None,
+        vendor_approval: Default::default(),
     }
 }
 fn operation(value: Value) -> HttpOperation {

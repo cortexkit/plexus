@@ -1215,6 +1215,8 @@ async fn an_onboarded_handle_serves_its_first_write_without_a_restart() {
                 args: json!({"owner": "org", "repo": "one", "title": "hello"}),
                 input_schema: None,
                 credential_fingerprint: "test".to_string(),
+                consent: plexus_core::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &credential,
         )

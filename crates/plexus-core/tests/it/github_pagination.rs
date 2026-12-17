@@ -80,6 +80,8 @@ fn recorded_walk(
                 args: json!({"method":"GET", "path":"/repos/o/r/issues/7/comments", "page":page.page, "per_page":page.per_page}),
                 input_schema: None,
                 credential_fingerprint: "sha256:fixture".into(),
+                consent: plexus_core::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             };
             let response = transport.dispatch(request, &ResolvedCredential::anonymous());
             response.response.ok_or(WalkError::ReadFailed)

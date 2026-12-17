@@ -611,6 +611,10 @@ where
                 federated_search_use: request.federated_search_use.is_some(),
                 federated_read_setting: read_setting
                     .then(|| (call.owner_principal.into(), call.subject.into())),
+                // A paired caller's card answer or standing row is not mapped
+                // to consent yet, so a vendor approval request on a paired call
+                // is refused rather than answered.
+                consent: crate::transport::DispatchConsent::None,
             })
         })();
         if reauthorized {

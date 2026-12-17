@@ -1167,6 +1167,17 @@ where
             federated_card_ref: None,
             federated_search_use: false,
             federated_read_setting: None,
+            // `approved` means an Approved ask-first card matched these exact
+            // arguments; otherwise only a covering allow rule, which the claim
+            // re-checks is still live (`requires_rule_allow`), is consent. A
+            // call allowed by policy alone, with no card and no rule, is not.
+            consent: if approved {
+                crate::transport::DispatchConsent::ApprovedCard
+            } else if covered {
+                crate::transport::DispatchConsent::AllowRule
+            } else {
+                crate::transport::DispatchConsent::None
+            },
         }))
     }
 

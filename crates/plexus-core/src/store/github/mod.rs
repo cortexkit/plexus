@@ -3037,6 +3037,7 @@ mod facade_seam_tests {
             federated_read_setting: None,
             target_rule_check: None,
             relies_on_gated_grant: false,
+            consent: crate::transport::DispatchConsent::None,
         };
         assert!(!seams.pre_transmit(&reservation));
         reservation.risk = Risk::Read;

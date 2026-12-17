@@ -71,6 +71,8 @@ fn retry_effect(store: &PlexusStore, transport: &MockTransport, owner: &str, now
                 args: json!({"body":"one"}),
                 input_schema: None,
                 credential_fingerprint: "test".into(),
+                consent: plexus_core::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &ResolvedCredential::anonymous(),
         );

@@ -128,6 +128,8 @@ async fn the_spawned_scheduler_sweeps_the_transport_pools() {
                 args: json!({}),
                 input_schema: None,
                 credential_fingerprint: "fp".to_string(),
+                consent: plexus_core::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &plexus_core::ResolvedCredential::new(b"unused".to_vec(), None, 1),
         );

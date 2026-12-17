@@ -131,6 +131,26 @@ pub struct Transport {
     /// where every user's server lives at a different address.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub url_from_connection: bool,
+    /// How an `mcp_remote` server's in-call approval request is answered when
+    /// the person already approved this exact call. Absent for every other
+    /// server: those never advertise that they can answer such a request, and
+    /// one that asks anyway is refused. Skipped when absent so manifests that
+    /// do not declare it keep their content hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_challenge: Option<ApprovalChallenge>,
+}
+
+/// The one approval request shape a reviewed MCP server is known to send: a
+/// form with a single string choice, one of whose values allows this call
+/// once. The vendor's own words live here rather than in the transport, so
+/// the transport answers only what a reviewed manifest named.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalChallenge {
+    /// The form property that carries the choice, e.g. `approval_choice`.
+    pub property: String,
+    /// The choice value that allows this one call and nothing more.
+    pub allow_once: String,
 }
 
 impl Transport {
@@ -866,6 +886,29 @@ pub(crate) fn valid_connection_label(label: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
+/// Only a remote MCP server can send an in-call approval request, and both
+/// names are compared byte for byte against the server's form, so they must be
+/// short printable tokens a reviewer can read in full.
+fn validate_approval_challenge(
+    kind: TransportKind,
+    challenge: &ApprovalChallenge,
+) -> Result<(), ManifestError> {
+    if kind != TransportKind::McpRemote {
+        return Err(ManifestError::InvalidField(
+            "transport.approval_challenge requires mcp_remote".into(),
+        ));
+    }
+    let token = |value: &str| {
+        (1..=64).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_graphic())
+    };
+    if !token(&challenge.property) || !token(&challenge.allow_once) {
+        return Err(ManifestError::InvalidField(
+            "transport.approval_challenge property and allow_once must be 1-64 printable ASCII characters without spaces".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
     if manifest.schema_version != 1 {
         return Err(ManifestError::InvalidField(format!(
@@ -926,6 +969,9 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
             "transport.url must be an https:// endpoint (http:// is permitted only for loopback), got '{}'",
             manifest.transport.url
         )));
+    }
+    if let Some(challenge) = &manifest.transport.approval_challenge {
+        validate_approval_challenge(manifest.transport.kind, challenge)?;
     }
     if (manifest.auth.mode == AuthMode::None) != manifest.credential_bindings.is_empty() {
         return Err(ManifestError::InvalidField(
@@ -3323,6 +3369,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "manifest/approval_challenge_tests.rs"]
+mod approval_challenge_tests;
 #[cfg(test)]
 #[path = "manifest/error_signals_tests.rs"]
 mod error_signals_tests;

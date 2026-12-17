@@ -688,6 +688,8 @@ mod tests {
                 args: json!({}),
                 input_schema: None,
                 credential_fingerprint: "unused".to_string(),
+                consent: plexus_core::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
             },
             &plexus_core::ResolvedCredential::anonymous(),
         );

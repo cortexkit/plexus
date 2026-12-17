@@ -16,6 +16,8 @@ fn request() -> TransportRequest {
         args: json!({}),
         input_schema: None,
         credential_fingerprint: String::new(),
+        consent: crate::transport::DispatchConsent::None,
+        vendor_approval: Default::default(),
     }
 }
 

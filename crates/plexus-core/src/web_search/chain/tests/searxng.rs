@@ -592,6 +592,8 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
                     connection_id: CONNECTION.into(),
                     action: "search".into(),
                     args: json!({"q":"weather","format":"json","language":"all"}),
+                    consent: crate::transport::DispatchConsent::None,
+                    vendor_approval: Default::default(),
                 },
                 &ResolvedCredential::anonymous(),
             )
