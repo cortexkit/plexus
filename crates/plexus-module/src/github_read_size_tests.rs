@@ -1,10 +1,33 @@
 use super::bot_read_tests::{head, send_bound};
 use super::job_log_tests::{actions_runtime, flow};
 use super::*;
-use cortexkit_role_tool_provider::result::{legacy_model_visible_bytes, MAX_MODEL_VISIBLE_BYTES};
+use cortexkit_role_tool_provider::result::legacy_model_visible_bytes;
+use reply_guard::DATA_REPLY_LIMIT_BYTES;
 
 fn assert_bounded(reply: &Value) {
-    assert!(legacy_model_visible_bytes(reply) <= MAX_MODEL_VISIBLE_BYTES);
+    assert!(legacy_model_visible_bytes(reply) <= DATA_REPLY_LIMIT_BYTES);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_read_preserves_reply_above_model_limit() {
+    let (runtime, _store, transport, _scratch) = bot_read_tests::bot_runtime();
+    let body = "x".repeat(55_000);
+    transport.set_response(MockResponse::Success(
+        json!({"status":200,"body":body,"next_page":null}),
+    ));
+    let bytes = send_bound(
+        &runtime,
+        "aft",
+        Some(head(Some("agent-x"))),
+        &json!({"name":manifest::GITHUB_READ_TOOL,"arguments":{
+            "action":"github.repo.get","repository":"o/x","args":{"path":"contents/large.txt"}
+        }}),
+    )
+    .await;
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["result"]["body"], body);
+    let size = legacy_model_visible_bytes(&reply);
+    assert!(size > 51_200 && size <= 65_536, "reply size: {size}");
 }
 
 #[test]
@@ -146,7 +169,7 @@ async fn tails_clamp_installed_router_requests_and_bound_six_byte_escapes() {
             let mut larger = reply.clone();
             larger["result"]["text"] = json!(format!("\u{0001}{kept}"));
             larger["result"]["length"] = json!(kept.len() + 1);
-            assert!(legacy_model_visible_bytes(&larger) > MAX_MODEL_VISIBLE_BYTES);
+            assert!(legacy_model_visible_bytes(&larger) > DATA_REPLY_LIMIT_BYTES);
         }
     }
 }
@@ -252,7 +275,7 @@ async fn large_repo_and_search_bodies_are_refused_whole_after_send() {
 #[test]
 fn final_guard_replaces_oversize_other_actions_and_preserves_transmission() {
     let rendered = json!({"result":{"items":["x".repeat(65536)]}});
-    assert!(legacy_model_visible_bytes(&rendered) > MAX_MODEL_VISIBLE_BYTES);
+    assert!(legacy_model_visible_bytes(&rendered) > DATA_REPLY_LIMIT_BYTES);
     let reply = github_read_tool::guard("github.pulls.open", rendered.clone(), false);
     assert_eq!(reply["error"]["code"], "response_too_large");
     assert_eq!(reply["error"]["transmission"], "sent");

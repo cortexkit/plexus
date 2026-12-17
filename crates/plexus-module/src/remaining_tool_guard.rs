@@ -41,9 +41,9 @@ pub(super) fn early(frame: &Frame, reply: Value, enabled: bool) -> Value {
 
 pub(super) fn error_frame(body: Value) -> Value {
     if ENABLED
-        && body["message"].as_str().is_some_and(|message| {
-            message.len() > cortexkit_role_tool_provider::result::MAX_MODEL_VISIBLE_BYTES
-        })
+        && body["message"]
+            .as_str()
+            .is_some_and(|message| message.len() > reply_guard::DATA_REPLY_LIMIT_BYTES)
     {
         return json!({"code":"response_too_large", "message":"The request was refused, but its refusal message was too large to return."});
     }

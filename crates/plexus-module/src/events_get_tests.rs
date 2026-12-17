@@ -1938,6 +1938,35 @@ fn hostile_argument_agent_id_never_overrides_stamp() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_get_preserves_reply_above_model_limit() {
+    let (_scratch, store, path) = test_store("large_event_body");
+    let (key, _) = seed_test_events(&path, &store);
+    let body = "x".repeat(55_000);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE event_outbox SET body_v1=?1 WHERE event_key=?2",
+            (&body, &key)
+        )
+        .unwrap(),
+        1
+    );
+    let reply = execute_tool_call(
+        store,
+        Principal::Reserved {
+            module_id: "prefrontal".into(),
+        },
+        None,
+        manifest::EVENTS_GET_TOOL,
+        json!({"event_key":key, "event_name":"github_issue_changed"}),
+    )
+    .await;
+    assert_eq!(reply["result"]["body"], body);
+    let size = cortexkit_role_tool_provider::result::legacy_model_visible_bytes(&reply);
+    assert!(size > 51_200 && size <= 65_536, "reply size: {size}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn events_get_body_matches_independent_sqlite_payload_bytes() {
     use sha2::Digest;
     let (_scratch, store, path) = test_store("verbatim_event_body");

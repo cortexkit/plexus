@@ -1,11 +1,14 @@
 //! Final-body accounting. Callers choose the negotiated format and supply the
 //! actual execution state; this module never infers either from a reply's shape.
 
-use cortexkit_role_tool_provider::result::{
-    self, ContentPart, ToolResult, MAX_MODEL_VISIBLE_BYTES, MAX_RESULT_BYTES,
-};
+use cortexkit_role_tool_provider::result::{self, ContentPart, ToolResult, MAX_RESULT_BYTES};
 use serde::Serialize;
 use serde_json::{json, Value};
+
+/// Per-reply limit for data tools whose replies go to programs, not models.
+/// This retains the previous shared tool-result protocol limit; model-facing tools
+/// use the library's MAX_MODEL_VISIBLE_BYTES and line limits instead.
+pub(super) const DATA_REPLY_LIMIT_BYTES: usize = 65_536;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum EffectiveFormat {
@@ -32,7 +35,7 @@ impl EffectiveFormat {
 
     pub(super) fn fits(self, body: &Value) -> bool {
         self.model_visible_bytes(body)
-            .is_some_and(|bytes| bytes <= MAX_MODEL_VISIBLE_BYTES)
+            .is_some_and(|bytes| bytes <= DATA_REPLY_LIMIT_BYTES)
     }
 }
 
@@ -82,7 +85,7 @@ mod tests {
 
     #[test]
     fn inclusive_boundaries_use_the_explicit_format() {
-        for size in [51_199, 51_200, 51_201] {
+        for size in [65_535, 65_536, 65_537] {
             let legacy_string = json!("x".repeat(size));
             // {"text":""} has eleven bytes of canonical JSON overhead.
             let legacy_object = json!({"text": "x".repeat(size - 11)});
@@ -93,11 +96,11 @@ mod tests {
                 (EffectiveFormat::ToolResultV1, negotiated),
             ] {
                 assert_eq!(format.model_visible_bytes(&body), Some(size));
-                assert_eq!(format.fits(&body), size <= MAX_MODEL_VISIBLE_BYTES);
+                assert_eq!(format.fits(&body), size <= DATA_REPLY_LIMIT_BYTES);
             }
         }
         let looks_negotiated = json!({"content":[{"type":"text","text":"ok"}],
-            "structuredContent":{"large":"x".repeat(MAX_MODEL_VISIBLE_BYTES)}});
+            "structuredContent":{"large":"x".repeat(DATA_REPLY_LIMIT_BYTES)}});
         assert!(EffectiveFormat::ToolResultV1.fits(&looks_negotiated));
         assert!(!EffectiveFormat::Legacy.fits(&looks_negotiated));
     }

@@ -483,7 +483,7 @@ pub(super) fn with_call_tool_result_for_route(
         && ["events", "actions", "apps"]
             .into_iter()
             .any(|key| result[key].is_array());
-    let bounded_listing = listing && !json_fits(&reply, 64 * 1024);
+    let bounded_listing = listing && !json_fits(&reply, reply_guard::DATA_REPLY_LIMIT_BYTES);
     if !bounded_listing {
         let structured = result.is_object().then(|| result.clone());
         reply["content"] = text_content(pretty_json(&reply));
