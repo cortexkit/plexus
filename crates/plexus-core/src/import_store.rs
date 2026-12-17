@@ -517,6 +517,10 @@ fn copy_store(
             summary.scrubbed += removed as u64;
         }
     }
+    // The destination was migrated before the plugin installs and grants were
+    // copied. Move the surviving grants in place now, without changing counts.
+    tx.execute_batch(crate::storage::PLUGIN_CARRIER_MOVE)
+        .map_err(|e| format!("plugin carrier move: {e}"))?;
     for entry in label_narrowings {
         let removed = entry.apply(&tx).map_err(|e| e.to_string())?;
         if let Some(summary) = summaries.iter_mut().find(|s| s.table == entry.table()) {

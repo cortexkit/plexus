@@ -1,9 +1,9 @@
-//! Bounds for model-facing GitHub reads, never for `github.read.bulk`.
+//! Bounds for GitHub reads, never for `github.read.bulk`.
 
-use cortexkit_role_tool_provider::result::{legacy_model_visible_bytes, MAX_MODEL_VISIBLE_BYTES};
+use cortexkit_role_tool_provider::result::legacy_model_visible_bytes;
 use serde_json::{json, Value};
 
-use super::reply_guard::{self, EffectiveFormat, ExecutionState};
+use super::reply_guard::{self, EffectiveFormat, ExecutionState, DATA_REPLY_LIMIT_BYTES};
 
 // Tails can discard their oldest bytes after measuring JSON escaping. Ranges
 // cannot: transport redaction/ANSI removal changes text byte positions, while
@@ -78,7 +78,7 @@ pub(super) fn shape_tail(action: &str, mut reply: Value) -> Value {
             mid -= 1;
         }
         set_tail(&mut reply, mid);
-        if legacy_model_visible_bytes(&reply) <= MAX_MODEL_VISIBLE_BYTES {
+        if legacy_model_visible_bytes(&reply) <= DATA_REPLY_LIMIT_BYTES {
             high = mid;
         } else {
             low = boundary(mid + 1);

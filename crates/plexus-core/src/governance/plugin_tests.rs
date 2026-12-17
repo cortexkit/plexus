@@ -2,9 +2,12 @@ use super::*;
 use crate::scope::{ScopeDescription, ScopeStatus};
 use crate::storage::catalog_plugins::{
     InstallPicks, PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin, OWNER,
+    PLUGIN_CARRIER as CALLER,
 };
 use crate::test_scratch::Scratch;
-use crate::{GrantInput, MockTransport, StubCredentialSource, TransportOutcome};
+use crate::{
+    CatalogActionInput, GrantInput, MockTransport, StubCredentialSource, TransportOutcome,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,11 +16,11 @@ const CONNECTION: &str = "plugin-ck__alpha";
 const AGENT: &str = "agent-a";
 const UPDATE: &str = "update";
 const SEARCH: &str = "search";
-const CALLER: &str = crate::github::PREFRONTAL_PRINCIPAL;
+const SCOPE_OWNER: &str = crate::github::PREFRONTAL_PRINCIPAL;
 
 fn head(agent_id: &str) -> CallScope {
     CallScope {
-        owner: CALLER.into(),
+        owner: SCOPE_OWNER.into(),
         scope_ref: "head-1".into(),
         scope_epoch: 1,
         kind: Some("head".into()),
@@ -34,7 +37,7 @@ struct LiveHead;
 
 impl ScopeReader for LiveHead {
     fn describe(&self, owner: &str, scope_ref: &str) -> Result<ScopeDescription, ScopeReadError> {
-        assert_eq!((owner, scope_ref), (CALLER, "head-1"));
+        assert_eq!((owner, scope_ref), (SCOPE_OWNER, "head-1"));
         Ok(ScopeDescription {
             parent: None,
             expires_at_ms: None,
@@ -222,6 +225,63 @@ fn plugin_read_requires_an_acting_agent_and_a_complete_pair() {
         AGENT,
         SEARCH,
     );
+    assert_eq!(f.sent(), 1);
+}
+
+#[test]
+fn generic_invoke_dispatches_an_ordinary_direct_connection_but_refuses_a_plugin() {
+    let f = Fixture::new();
+    let ordinary = "ordinary-connector";
+    f.store()
+        .insert_connection(OWNER, ordinary, "ck__alpha", "active", &json!({}))
+        .unwrap();
+    let schema = json!({"type":"object"});
+    f.store()
+        .upsert_catalog_action(&CatalogActionInput {
+            connection_id: ordinary.into(),
+            principal: OWNER.into(),
+            name: SEARCH.into(),
+            title: None,
+            schema_hash: jcs::jcs_sha256(&schema).unwrap(),
+            schema,
+            risk: "read".into(),
+            severity: "S2".into(),
+            ask_first: false,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+        })
+        .unwrap();
+    f.store()
+        .insert_grant(&GrantInput {
+            grant_id: "ordinary-read".into(),
+            principal: OWNER.into(),
+            connection_id: ordinary.into(),
+            grantee_principal: OWNER.into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec![SEARCH.into()],
+            authority_kind: AUTHORITY_INVOKE.into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let generic = |connection| {
+        AuthorizationRequest::new(OWNER, connection, SEARCH, json!({})).without_plugin_connections()
+    };
+    let reservation = f.engine.authorize(generic(ordinary)).unwrap();
+    let outcome = f.engine.revalidate_and_dispatch(&reservation);
+    assert!(
+        matches!(outcome.outcome, TransportOutcome::Completed { .. }),
+        "{outcome:?}"
+    );
+    assert!(matches!(
+        f.engine.authorize(generic(CONNECTION)),
+        Err(Denial::PluginToolUnavailable)
+    ));
+    assert!(matches!(
+        f.engine
+            .authorize(request(SEARCH).without_plugin_connections()),
+        Err(Denial::PluginToolUnavailable)
+    ));
     assert_eq!(f.sent(), 1);
 }
 

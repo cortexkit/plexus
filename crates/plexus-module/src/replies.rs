@@ -427,11 +427,36 @@ pub(super) fn with_call_tool_result_for_route(
         && reads_tool_result_v1;
     if reply["error"]["code"] == "access_pending" && !pure_web_search {
         let text = reply["error"]["message"].as_str().unwrap_or_default();
-        return json!({
+        let body = json!({
             "content": text_content(text.to_string()),
             "isError": true,
             "structuredContent": {"success": false, "code": "access_pending", "message": text, "text": text, "elicitation_id": reply["error"]["elicitation_id"]}
         });
+        if matches!(
+            tool,
+            Some(manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL)
+        ) {
+            use cortexkit_role_tool_provider::result::{
+                legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
+                model_visible_lines, ToolResult,
+            };
+            let typed = serde_json::from_value::<ToolResult>(body.clone()).ok();
+            if legacy_model_visible_bytes(&body) > 48 * 1024
+                || legacy_model_visible_lines(&body) > 1900
+                || typed.as_ref().is_none_or(|value| {
+                    model_visible_bytes(value) > 48 * 1024 || model_visible_lines(value) > 1900
+                })
+            {
+                let message = "plexus could not produce a valid tool-result/v1 result";
+                return search_content_result(
+                    tool.unwrap(),
+                    tool_error("invalid_answer", message),
+                    code_search_repo,
+                    reply_guard::EffectiveFormat::Legacy,
+                );
+            }
+        }
+        return body;
     }
     if let Some(tool @ (manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL)) = tool {
         let format = if pure_web_search {
@@ -458,7 +483,7 @@ pub(super) fn with_call_tool_result_for_route(
         && ["events", "actions", "apps"]
             .into_iter()
             .any(|key| result[key].is_array());
-    let bounded_listing = listing && !json_fits(&reply, 64 * 1024);
+    let bounded_listing = listing && !json_fits(&reply, reply_guard::DATA_REPLY_LIMIT_BYTES);
     if !bounded_listing {
         let structured = result.is_object().then(|| result.clone());
         reply["content"] = text_content(pretty_json(&reply));
@@ -517,10 +542,88 @@ pub(super) fn search_content_result(
     code_search_repo: Option<&str>,
     format: reply_guard::EffectiveFormat,
 ) -> Value {
-    use cortexkit_role_tool_provider::result::{validate, ContentPart, ToolResult};
+    use cortexkit_role_tool_provider::result::{
+        legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
+        model_visible_lines, validate, ToolResult,
+    };
+    const BYTE_BUDGET: usize = 48 * 1024;
+    const LINE_BUDGET: usize = 1900;
+    let found = legacy
+        .pointer("/result/results")
+        .and_then(Value::as_array)
+        .map(Vec::len);
+    loop {
+        let body =
+            search_content_result_unbounded(tool, legacy.clone(), code_search_repo, format, found);
+        let typed = serde_json::from_value::<ToolResult>(body.clone()).ok();
+        if legacy_model_visible_bytes(&body) <= BYTE_BUDGET
+            && legacy_model_visible_lines(&body) <= LINE_BUDGET
+            && typed.as_ref().is_some_and(|result| {
+                validate(result).is_ok()
+                    && model_visible_bytes(result) <= BYTE_BUDGET
+                    && model_visible_lines(result) <= LINE_BUDGET
+            })
+        {
+            return body;
+        }
+        if tool == manifest::WEB_SEARCH_TOOL {
+            if let Some(results) = legacy
+                .pointer_mut("/result/results")
+                .and_then(Value::as_array_mut)
+            {
+                if results.pop().is_some() {
+                    let shown = results.len();
+                    let found = found.unwrap_or(shown);
+                    legacy["result"]["results_shown"] = json!(shown);
+                    legacy["result"]["results_found"] = json!(found);
+                    legacy["result"]["results_omitted"] = json!(found - shown);
+                    continue;
+                }
+            }
+        } else if let Some(matches) = legacy
+            .pointer_mut("/result/matches")
+            .and_then(Value::as_array_mut)
+        {
+            if let Some(last) = matches.last_mut() {
+                if let Some(lines) = last.get_mut("lines").and_then(Value::as_array_mut) {
+                    lines.pop();
+                    if lines.is_empty() {
+                        matches.pop();
+                    }
+                    legacy["result"]["truncated"] = json!(true);
+                    continue;
+                }
+            }
+        }
+        let message = "plexus could not produce a valid tool-result/v1 result";
+        use cortexkit_role_tool_provider::result::ContentPart;
+        let error = tool_error("invalid_answer", message);
+        let mut result =
+            ToolResult::new(vec![ContentPart::text(message)]).with_error("invalid_answer");
+        let pure_web_search = tool == manifest::WEB_SEARCH_TOOL
+            && matches!(format, reply_guard::EffectiveFormat::ToolResultV1);
+        if pure_web_search {
+            result = result.with_structured_content(error["error"].as_object().unwrap().clone());
+        }
+        let mut body = serde_json::to_value(result).expect("bounded search refusal serializes");
+        if tool == manifest::WEB_SEARCH_TOOL && !pure_web_search {
+            body["error"] = error["error"].clone();
+        }
+        return body;
+    }
+}
+
+fn search_content_result_unbounded(
+    tool: &str,
+    mut legacy: Value,
+    code_search_repo: Option<&str>,
+    format: reply_guard::EffectiveFormat,
+    found: Option<usize>,
+) -> Value {
+    use cortexkit_role_tool_provider::result::{ContentPart, ToolResult};
     let pure_web_search = tool == manifest::WEB_SEARCH_TOOL
         && matches!(format, reply_guard::EffectiveFormat::ToolResultV1);
-    let mut result = if let Some(error) = legacy.get("error") {
+    let result = if let Some(error) = legacy.get("error") {
         let text = if tool == manifest::WEB_SEARCH_TOOL {
             web_search_refusal_text(error)
         } else if error.get("detail").is_some() {
@@ -543,7 +646,7 @@ pub(super) fn search_content_result(
     } else {
         let mut parsed = legacy.get("result").cloned().unwrap_or(Value::Null);
         let text = if tool == manifest::WEB_SEARCH_TOOL {
-            let (text, shown) = web_search_text(&parsed);
+            let (text, shown) = web_search_text(&parsed, found);
             if let Some(results) = parsed.get_mut("results").and_then(Value::as_array_mut) {
                 let found = results.len();
                 if shown < found {
@@ -576,24 +679,7 @@ pub(super) fn search_content_result(
         }
         result
     };
-    // Refuse an invalid or oversized result by name rather than sending content
-    // that a tool-result/v1 consumer cannot accept, or silently truncating it.
     let mut body = serde_json::to_value(&result).expect("search ToolResult serializes");
-    let valid = if pure_web_search {
-        format.fits(&body)
-    } else {
-        validate(&result).is_ok()
-    };
-    if !valid {
-        let message = "plexus could not produce a valid tool-result/v1 result";
-        result = ToolResult::new(vec![ContentPart::text(message)]).with_error("invalid_answer");
-        legacy = tool_error("invalid_answer", message);
-        if pure_web_search {
-            result = result.with_structured_content(legacy["error"].as_object().unwrap().clone());
-        }
-        body = serde_json::to_value(&result).expect("search ToolResult serializes");
-    }
-    validate(&result).expect("the bounded tool-result/v1 refusal is valid");
     if tool == manifest::WEB_SEARCH_TOOL && !pure_web_search {
         for key in ["result", "error"] {
             if let Some(value) = legacy.get(key) {
@@ -642,8 +728,7 @@ fn refusal_text(error: &Value) -> String {
 /// here, Prefrontal (the agent runtime) authored the web_search tool and
 /// rendered this same text from plexus's reply. Ordinary replies stay identical;
 /// larger replies stop at a whole result and disclose how many were omitted.
-fn web_search_text(result: &Value) -> (String, usize) {
-    use cortexkit_role_tool_provider::result::MAX_MODEL_VISIBLE_BYTES;
+fn web_search_text(result: &Value, found: Option<usize>) -> (String, usize) {
     let cached = result.get("cached").and_then(Value::as_bool) == Some(true);
     let cached_note = if cached { " (cached)" } else { "" };
     let results = result
@@ -651,21 +736,12 @@ fn web_search_text(result: &Value) -> (String, usize) {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    if results.is_empty() {
+    let found = found.unwrap_or(results.len());
+    if found == 0 {
         return (format!("No web results{cached_note}."), 0);
     }
-    let noun = if results.len() == 1 {
-        "result"
-    } else {
-        "results"
-    };
-    let mut text = format!("{} web {noun}{cached_note}:", results.len());
-    // Reserve the longest closing note before accepting a result. Text is the
-    // only model-visible part of this ToolResult; structured data is not counted.
-    let note = |shown| {
-        format!("\n\nShown {shown} of {} results found; the rest were left out to keep the reply under the size limit.", results.len())
-    };
-    let budget = MAX_MODEL_VISIBLE_BYTES - note(results.len()).len();
+    let noun = if found == 1 { "result" } else { "results" };
+    let mut text = format!("{found} web {noun}{cached_note}:");
     for (index, item) in results.iter().enumerate() {
         let mut entry = format!(
             "\n\n{}. {}",
@@ -686,11 +762,10 @@ fn web_search_text(result: &Value) -> (String, usize) {
         if let Some(excerpt) = web_search_text_field(item, "excerpt") {
             entry.push_str(&format!("\n   {}", web_search_collapse_whitespace(excerpt)));
         }
-        if text.len() + entry.len() > budget {
-            text.push_str(&note(index));
-            return (text, index);
-        }
         text.push_str(&entry);
+    }
+    if results.len() < found {
+        text.push_str(&format!("\n\nShown {} of {found} results found; the rest were left out to keep the reply under the size limit.", results.len()));
     }
     (text, results.len())
 }

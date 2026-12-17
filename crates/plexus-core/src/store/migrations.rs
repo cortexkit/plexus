@@ -1631,7 +1631,17 @@ BEGIN
 END;
 "#,
     },
+    Migration {
+        version: 86,
+        statements: PLUGIN_CARRIER_MOVE,
+    },
 ];
+
+pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
+
+#[cfg(test)]
+#[path = "migrations/plugin_carrier_tests.rs"]
+mod plugin_carrier_tests;
 
 /// Shared with offline store import, whose destination is migrated before
 /// source rows are copied. Existing aliases and their metadata stay untouched.

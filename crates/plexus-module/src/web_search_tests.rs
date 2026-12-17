@@ -3349,6 +3349,63 @@ async fn delegated_codemode_search_uses_only_module_rights_and_keeps_agent_attri
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn basal_code_program_web_search_needs_a_run_stamp_and_a_live_module_grant() {
+    use crate::call_mode_tests::{bound_call, code_program_stamp};
+    use plexus_core::permissions::{module_row_id, revoke, RevokeOutcome, SearchCapability};
+
+    let fixture = Fixture::new("basal-program-search");
+    let call = |scope, query| {
+        bound_call(
+            fixture.runtime(),
+            basal(),
+            Some(scope),
+            Some(CallMode::Codemode),
+            manifest::WEB_SEARCH_TOOL,
+            json!({"query":query}),
+        )
+    };
+    let run = code_program_stamp(AGENT);
+    let query = "weather for the weekend";
+    for run_id in [None, Some(String::new())] {
+        let mut no_run = run.clone();
+        no_run.attributes.run_id = run_id;
+        let reply = call(no_run, query).await;
+        assert_eq!(code(&reply), "flow_scope_required", "{reply}");
+    }
+    let unapproved = call(run.clone().with_owner_authorized(false), query).await;
+    assert_eq!(code(&unapproved), "flow_scope_required", "{unapproved}");
+    assert_eq!(fixture.requests(), 0);
+
+    let reply = call(run.clone(), query).await;
+    assert_eq!(reply["result"]["cached"], false, "{reply}");
+    assert_eq!(fixture.requests(), 1);
+    let rows = fixture.web_search_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].agent_id.as_deref(), Some(AGENT));
+    assert_eq!(rows[0].query_text.as_deref(), Some(query));
+
+    let mut flow = run.clone();
+    flow.attributes.flow_id = Some("flow-search".into());
+    let mixed = call(flow.clone(), "weather for the week ahead").await;
+    assert_eq!(mixed["result"]["cached"], false, "{mixed}");
+    assert_eq!(fixture.requests(), 2);
+
+    let outcome = revoke(
+        &fixture.store,
+        "reserved:cingulate",
+        &module_row_id("basal", SearchCapability::Web),
+        NOW_MS,
+    )
+    .unwrap();
+    assert!(matches!(outcome, RevokeOutcome::Revoked(grants) if grants.len() == 1));
+    let denied = call(run, query).await;
+    assert_eq!(code(&denied), "web_search_not_granted", "{denied}");
+    let denied_flow = call(flow, query).await;
+    assert_eq!(code(&denied_flow), "module_grant_absent", "{denied_flow}");
+    assert_eq!(fixture.requests(), 2, "revoked grants cannot dispatch");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ask_first_search_refuses_without_card_or_vendor_contact() {
     let mut f = Fixture::new("ask-first-no-card");
     let spy = Arc::new(crate::consent_test_support::SearchCardSpy::default());

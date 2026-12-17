@@ -10,6 +10,21 @@ fn reserved(id: &str) -> Principal {
     }
 }
 
+pub(super) fn code_program_stamp(agent: &str) -> ScopeStamp {
+    ScopeStamp::new(
+        reserved("prefrontal"),
+        "program-scope",
+        1,
+        ScopeKind::Ephemeral,
+    )
+    .with_owner_authorized(true)
+    .with_attributes(
+        ScopeAttributes::new()
+            .with_agent_id(Some(agent.into()))
+            .with_run_id(Some("program-run".into())),
+    )
+}
+
 fn stamp(mode: &CallMode) -> Option<ScopeStamp> {
     let attributes = match mode {
         CallMode::Codemode => ScopeAttributes::new().with_run_id(Some("run-1".into())),
