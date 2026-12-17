@@ -608,6 +608,101 @@ async fn url_update_revokes_access_and_reports_both_exact_addresses() {
 }
 
 #[tokio::test]
+async fn fixed_subject_update_samples() {
+    use crate::catalog_consumer::activation::tests::apply_pins_for_test;
+
+    let name = "@cortexkit/plugin-linear";
+    let url = "https://mcp.linear.app/mcp";
+    let no_connector = SignedPackage::without_connector(name, "1.0.0");
+    let store = memory_store();
+    apply_pins_for_test(
+        &store,
+        &PackagesPeer(&[&no_connector]),
+        vec![no_connector.pin.clone()],
+    )
+    .await;
+    let next = SignedPackage::mcp(name, "2.0.0", url);
+    let mut params = review_params(&[&next], Some(json!("compact/v2")));
+    params["connect_ref"] = json!("11111111111111111111111111111111");
+    let reply = dispatch(CHECK, &params, &PackagesPeer(&[&next]), &store, &OneFleet).await;
+    assert_eq!(
+        only_fact(&reply),
+        &json!({"package":name,"version":"2.0.0",
+            "connector":{"name":"Linear","url":url,"tools":"from_server"},
+            "needs":[{"provider":"mcp","resource":url}],"update":null,
+            "warnings":[],"choices":[]})
+    );
+    assert_eq!(
+        reply["result"]["card_picks"],
+        json!({
+            "sections":[{"key":"alfonsos","kind":"alfonso",
+                "label":"Which Fonsos may use Linear issues?","min":0,"max":1,
+                "options":[{"id":"agent_0000000000000001","label":"Ada"}]}]
+        })
+    );
+    assert_sample("update-connector-added.json", &reply);
+
+    let no_auth = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    let oauth = SignedPackage::linear(name, "2.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    install(&store, &no_auth);
+    let reply = check(&store, &[&oauth], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({
+            "from_version":"1.0.0", "keeps_access":false, "rows":[
+                {"change":"added", "label":"sign_in", "after":{"provider":"linear"}}
+            ]
+        })
+    );
+    assert_sample("update-sign-in-added.json", &reply);
+
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    install(&store, &old);
+    let mut connector: Value = serde_json::from_slice(&old.connector).unwrap();
+    connector["auth"]["oauth"]["profile_id"] = json!("mcp");
+    let next = SignedPackage::new(
+        name,
+        "2.0.0",
+        connector,
+        json!({"method":"oauth","oauth_profile":"mcp"}),
+    );
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({
+            "from_version":"1.0.0", "keeps_access":false, "rows":[
+                {"change":"changed", "label":"sign_in", "before":{"provider":"linear"},
+                 "after":{"provider":"mcp", "resource":url}}
+            ]
+        })
+    );
+    assert_sample("update-sign-in-changed.json", &reply);
+
+    let mut connector = mcp_connector(&connector_key(name).unwrap(), url);
+    connector["auth"]["oauth"]["profile_id"] = json!("linear");
+    let next = SignedPackage::new(
+        name,
+        "2.0.0",
+        connector,
+        json!({"method":"oauth","oauth_profile":"linear"}),
+    );
+    let reply = check(&store, &[&next], Some(json!("compact/v2"))).await;
+    let update = &only_fact(&reply)["update"];
+    assert_eq!(update["from_version"], "1.0.0");
+    assert_eq!(update["keeps_access"], false);
+    let rows = update["rows"].as_array().unwrap();
+    assert_eq!(
+        rows[0],
+        json!({"change":"changed","label":"tools","before":"reviewed","after":"from_server"})
+    );
+    assert_eq!(rows.len(), 6);
+    assert!(rows[1..].iter().all(|row| row["change"] == "removed"));
+    assert_sample("update-tools-changed.json", &reply);
+}
+
+#[tokio::test]
 async fn update_rows_cover_tool_mode_sign_in_and_every_action_change_kind() {
     let name = "@cortexkit/plugin-linear";
     let store = memory_store();

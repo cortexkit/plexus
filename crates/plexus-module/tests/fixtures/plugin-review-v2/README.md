@@ -32,6 +32,10 @@ and guide bytes; no connector code is run.
   requires `rows: []`.
 - `update-action-rows.json`: a reviewed update with added, changed, and removed action rows, including titles.
 - `update-action-rows-keeps-access.json`: a narrower reviewed update removing a titled action while keeping access.
+- `update-connector-added.json`: a plugin gaining its first connector reads as a first install: `update` is null; the version change is in the outer review.
+- `update-sign-in-added.json`: a credential-free connector gains Linear OAuth sign-in.
+- `update-sign-in-changed.json`: a connector changes from Linear to resource-bound MCP OAuth sign-in.
+- `update-tools-changed.json`: a connector moves from reviewed actions to server-listed tools, removing its reviewed actions.
 - `update-url.json`: an update to the exact server address. It has
   `keeps_access: false` and a `changed` row labelled `url` with both addresses.
 
@@ -42,7 +46,7 @@ create action rows.
 - `connectorless.json`: a plugin containing only bundled skills or flows. Its
   checked fact has `connector: null` and empty needs, warnings, and choices.
   The test also checks that replacing an installed connector with this package
-  adds a `removed` connector row; the reverse transition has an `added` row.
+  adds a `removed` connector row; gaining a first connector reads as a first install.
 - `old-mode.json`: a request without `review`, byte-identical to
   `../catalog-consumer-plexus-check/plugin-check-linear.json`. The test also
   checks that unknown and non-string `review` values retain these bytes.
@@ -67,7 +71,7 @@ a closed set:
 
 | `label` | changes | `before` / `after` value |
 | --- | --- | --- |
-| `connector` | added, removed | `{name, url, tools, reads?, writes?}`; `tools` is `from_server` or `reviewed`, and the integer counts appear only for `reviewed` |
+| `connector` | removed | `{name, url, tools, reads?, writes?}`; `tools` is `from_server` or `reviewed`, and the integer counts appear only for `reviewed` |
 | `url` | changed | the server address, a string |
 | `tools` | changed | `"from_server"` or `"reviewed"` |
 | `sign_in` | added, removed, changed | `{provider, resource?}`; `resource` only for the general MCP sign-in |
