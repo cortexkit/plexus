@@ -15,7 +15,7 @@ The daemon stamps a route bind with its session scope. Plexus reads `agent_id`, 
 
 ## Search exception
 
-`web_search` and `code_search` are not actions taken as a Fonso outside Plexus. The carrier's module grant authorizes them; a stamped Fonso is attribution only, even under a delegating scope. Web search uses the carrier plus optional stamped Fonso as its per-caller rate key. A Fonso grant cannot substitute for the carrier's module grant.
+`web_search` and `github_code_search` are not actions taken as a Fonso outside Plexus. The carrier's module grant authorizes them; a stamped Fonso is attribution only, even under a delegating scope. Web search uses the carrier plus optional stamped Fonso as its per-caller rate key. A Fonso grant cannot substitute for the carrier's module grant.
 
 ## GitHub bot writes and flows
 

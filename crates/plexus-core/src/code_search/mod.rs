@@ -22,6 +22,8 @@ pub use reply::CodeSearchResponse;
 
 pub const BACKEND: &str = "grep_app";
 pub const ACTION: &str = "searchGitHub";
+pub const TOOL_NAME: &str = "github_code_search";
+pub(crate) const DISPLAY_LABEL: &str = "GitHub code search";
 
 const TARGET: SearchTarget = SearchTarget {
     tool: SearchTool::Code,
@@ -392,7 +394,7 @@ impl CodeSearchService {
             )
             .map_err(refusal_from)?;
             reply::parse_reply(&body).map_err(|error| {
-                eprintln!(warn governance: "code_search reply unreadable: {error}");
+                eprintln!(warn governance: "{TOOL_NAME} reply unreadable: {error}");
                 unavailable()
             })
         })();
@@ -427,7 +429,7 @@ fn unavailable() -> CodeSearchRefusal {
 }
 
 fn store_failure(error: cortexkit_store::StoreError) -> CodeSearchRefusal {
-    eprintln!(error governance: "code_search store lookup failed: {error}");
+    eprintln!(error governance: "{TOOL_NAME} store lookup failed: {error}");
     unavailable()
 }
 

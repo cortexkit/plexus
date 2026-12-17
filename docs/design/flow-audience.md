@@ -78,7 +78,7 @@ call mode. In Flow mode:
 | `github` / `bindings.read`, `bindings.read_for_agent` | Refuse workspace calls: these project stored repository bindings without a resolvable single repository selector. |
 | `events_get` | Use the stored event's `headers.repo`, not caller arguments or the event's old project label. Apply the filter before name/version disclosure. Excluded and unknown events have the identical `event_not_visible` reply. |
 | `catalog` (`apps`, `list`, `inspect`) | Describes vendor/action schemas, not repository data; unchanged. |
-| `web_search`, `code_search` | Public search, no watched repository target; unchanged under the existing grants. |
+| `web_search`, `github_code_search` | Public search, no watched repository target; unchanged under the existing grants. |
 | `tool.catalog`, `role.describe` | Metadata, no reach-dependent check; unchanged. |
 | `tool.withdraw` | Existing call-key ownership checks; cancels a call, cannot dispatch a repository operation. |
 

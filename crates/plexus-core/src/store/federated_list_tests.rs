@@ -321,7 +321,7 @@ fn list_labels_cover_connection_scopes_searches_denials_and_app_name_fallback() 
                 "",
                 "code_search",
                 "read",
-                "Code search",
+                "GitHub code search",
                 "search public code".into(),
             ),
         ] {

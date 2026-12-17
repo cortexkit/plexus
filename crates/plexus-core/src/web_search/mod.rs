@@ -180,7 +180,7 @@ impl WebSearchRefusal {
                 "more than one connection could serve this web search; an operator must leave one"
             }
             Self::InvalidQuery { .. } => "a web search argument is invalid; see field",
-            Self::CodeLookup => "web_search doesn't look up source code. For public repositories use code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git.",
+            Self::CodeLookup => "web_search doesn't look up source code. For public repositories use github_code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git.",
             Self::ConsentUnavailable { .. } => "flows cannot request consent for this action",
             Self::PerCallApprovalUnsupported => "Searches cannot be approved per call; set the search policy to allow or block.",
         }

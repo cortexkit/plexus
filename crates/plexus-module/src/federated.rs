@@ -149,7 +149,13 @@ pub(crate) fn serves(
         return false;
     }
     match object.get("name").and_then(Value::as_str) {
-        Some("invoke" | "web_search" | "code_search" | "tool.catalog" | "role.describe") => true,
+        Some(
+            "invoke"
+            | "web_search"
+            | crate::manifest::CODE_SEARCH_TOOL
+            | "tool.catalog"
+            | "role.describe",
+        ) => true,
         Some("connections") => op(object) == Some("list"),
         Some("catalog") => matches!(op(object), Some("apps" | "list" | "inspect")),
         _ => false,

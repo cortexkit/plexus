@@ -21,6 +21,9 @@ vault and dispatches. plexus also polls subscribed vendors for events, runs
 author-supplied probe scripts in a QuickJS/WASI sandbox, and serves the GitHub
 writes of Fonsos' GitHub App bots.
 
+Service Connections serves `web_search` for public web pages and
+`github_code_search` for code in public GitHub repositories.
+
 Structured interfaces come first. Driving a GUI is the job of a separate
 computer and browser plane, for services with no structured interface.
 

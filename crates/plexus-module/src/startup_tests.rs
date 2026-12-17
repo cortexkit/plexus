@@ -51,7 +51,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let before_replaces = comparable.replacen(replaces_capability, "", 1);
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_replaces.as_bytes()),
-        "8834ef73091042204c7b1b9942a3901fdf49d23273b85573077e795100a4cbdf",
+        "1e95152449e88fa9ce57ca76ff81978bc6fa00559d6ca064570d7fe38263ecdf",
         "registration HELLO bytes without the replaces capability changed"
     );
     let mut before_tools = before_replaces;
@@ -116,12 +116,12 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     }
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
-        "a07556b9c68ea7ed26612b6f68bacacd99aeec23854886014caf89ed9526f375",
+        "438757bcd344e8b4174968d9f899997e3a65f9b112d0c759f5f383c7e0514fbe",
         "registration HELLO bytes after removing the documented compatibility additions changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "c06016caa80660a5f70b0527740993890c4ddfef92e20c814fd8cdf61e977bfd",
+        "50a7008b2f2b51a053939c2fa5189547439e1c63efeb580977e3e5822b459bab",
         "registration HELLO bytes outside build provenance changed"
     );
 }

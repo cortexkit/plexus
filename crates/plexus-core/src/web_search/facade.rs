@@ -1,4 +1,4 @@
-//! The governance checks web_search and code_search share.
+//! The governance checks web_search and github_code_search share.
 //!
 //! Both tools resolve the one connection that backs a caller's search, apply
 //! the checks governance would apply to that connection before dispatch,
@@ -20,8 +20,7 @@ use crate::scope::CallScope;
 use crate::storage::{AuditRecord, CatalogAction, ConnectionRecord, PlexusStore, RelayOrigin};
 use crate::transport::TransmissionState;
 
-/// Which tool a shared check is running for. It picks the log component and
-/// the tool name written into log lines.
+/// Which search tool a shared governance check is running for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchTool {
     Web,
@@ -29,10 +28,19 @@ pub(crate) enum SearchTool {
 }
 
 impl SearchTool {
+    /// The stable audit gate and federated grant subject/action, not the served
+    /// tool name. Public GitHub code search is served as `github_code_search`.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Web => "web_search",
             Self::Code => "code_search",
+        }
+    }
+
+    fn served_name(self) -> &'static str {
+        match self {
+            Self::Web => "web_search",
+            Self::Code => crate::code_search::TOOL_NAME,
         }
     }
 }
@@ -145,7 +153,7 @@ fn resolve_connection_inner(
             tool,
             error,
             "{} connection lookup failed: {error}",
-            tool.name()
+            tool.served_name()
         );
         SearchDenial::Unavailable
     };
@@ -219,7 +227,7 @@ fn resolve_connection_inner(
                 tool,
                 warn,
                 "{} for {caller} is ambiguous across connections {:?}",
-                tool.name(),
+                tool.served_name(),
                 eligible
                     .iter()
                     .map(|(connection, _)| connection.connection_id.as_str())
@@ -257,7 +265,12 @@ pub(crate) fn policy_effect(
             now_ms,
         )
         .map_err(|error| {
-            search_log!(tool, error, "{} policy lookup failed: {error}", tool.name());
+            search_log!(
+                tool,
+                error,
+                "{} policy lookup failed: {error}",
+                tool.served_name()
+            );
             SearchDenial::Unavailable
         })?;
     Ok(crate::governance::catalog_policy_effect(
@@ -284,7 +297,7 @@ pub(crate) fn standing_checks(
             tool,
             warn,
             "{} connection {} cannot serve: {reason:?}",
-            tool.name(),
+            tool.served_name(),
             connection.connection_id
         );
         return Err(SearchDenial::ConnectionUnusable);
@@ -296,7 +309,7 @@ pub(crate) fn standing_checks(
                 tool,
                 warn,
                 "{} action quarantined on {}",
-                tool.name(),
+                tool.served_name(),
                 connection.connection_id
             );
             return Err(SearchDenial::Quarantined);
@@ -363,7 +376,7 @@ pub(crate) fn vendor_body(
                 tool,
                 warn,
                 "{} backend {backend} failed on {connection_id}: {other:?}",
-                tool.name()
+                tool.served_name()
             );
             Err(SearchDenial::Unavailable)
         }

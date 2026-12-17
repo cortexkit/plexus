@@ -233,7 +233,7 @@ fn search_bodies_pin_tool_inputs_and_the_same_requester_members_for_every_claim(
             (
                 Search::Code,
                 "code_search",
-                "Code search",
+                "GitHub code search",
                 "search public code on GitHub",
             ),
         ] {

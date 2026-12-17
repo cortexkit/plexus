@@ -71,7 +71,7 @@ const CAPABILITY_GUIDES: [(&str, &str, (&str, &str)); 2] = [
 - A `rate_limited` refusal carries `retry_after_ms`. Wait that long before you search again."#,
         (
             CODE_SEARCH_TAG,
-            "- For code in public GitHub repositories, use code search instead.",
+            "- For code in public GitHub repositories, use `github_code_search` instead.",
         ),
     ),
     (
@@ -82,7 +82,7 @@ const CAPABILITY_GUIDES: [(&str, &str, (&str, &str)); 2] = [
 - It can't see private repositories, other branches, a pinned version or tag, or docs.rs. Read those from disk."#,
         (
             LOCAL_CODE_SEARCH_TAG,
-            "- For the project you are working in, use the local code search tools, not this one.",
+            "- For code in the current project, use `search`.",
         ),
     ),
 ];

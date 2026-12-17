@@ -1,1 +1,1 @@
-{"params":{"direct":["code_search"],"tools":["web_search"]},"preset":"head"}
+{"params":{"direct":["github_code_search"],"tools":["web_search"]},"preset":"head"}

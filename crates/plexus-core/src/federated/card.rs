@@ -262,7 +262,11 @@ impl PreparedCard {
     pub fn search(context: &Context<'_>, search: Search, args: &Value) -> Result<Self, BuildError> {
         let (tool, label, prompt) = match search {
             Search::Web => ("web_search", "Web search", "search the web"),
-            Search::Code => ("code_search", "Code search", "search public code on GitHub"),
+            Search::Code => (
+                "code_search",
+                crate::code_search::DISPLAY_LABEL,
+                "search public code on GitHub",
+            ),
         };
         Self::build(
             context,
