@@ -1961,6 +1961,10 @@ mod concurrency_tests;
 mod tests;
 
 #[cfg(test)]
+#[path = "mcp_remote/approval_tests.rs"]
+mod approval_tests;
+
+#[cfg(test)]
 #[path = "mcp_remote_transport_integration_tests.rs"]
 mod transport_integration_tests;
 
