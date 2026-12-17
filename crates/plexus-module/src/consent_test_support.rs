@@ -60,6 +60,12 @@ impl ElicitationRoute for PendingCards {
         }
         Ok(reply)
     }
+
+    // Approvals 0.50.0 advertises temporary previews; a server-listed plugin
+    // write files its card only when they are available.
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
 }
 
 pub(super) fn pending_cards() -> Arc<ConsentCards> {
