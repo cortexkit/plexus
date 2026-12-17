@@ -31,7 +31,14 @@ pub(super) fn stable_dispatch_identity(mut outcome: DispatchOutcome) -> Dispatch
     outcome
 }
 
-struct StableDispatch;
+pub(super) struct StableDispatch;
+
+impl StableDispatch {
+    pub(super) fn enable() -> Self {
+        STABLE_DISPATCH.set(true);
+        Self
+    }
+}
 
 impl Drop for StableDispatch {
     fn drop(&mut self) {
@@ -241,8 +248,7 @@ impl Fixture {
             routes.binding(41, 1).unwrap().unwrap().reads_tool_result_v1,
             negotiated
         );
-        STABLE_DISPATCH.set(true);
-        let _stable = StableDispatch;
+        let _stable = StableDispatch::enable();
         handle_tool_request_with_reply_guard(
             Frame::build(
                 FrameType::Request,

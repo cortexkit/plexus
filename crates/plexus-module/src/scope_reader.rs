@@ -119,7 +119,7 @@ impl DaemonScopeReader {
         &self,
         owner: &str,
         scope_ref: &str,
-    ) -> Result<ScopeDescription, ScopeReadError> {
+    ) -> Result<(ScopeDescription, Option<String>), ScopeReadError> {
         let reply =
             self.request_scope(owner, scope_ref, std::time::Instant::now() + self.timeout)?;
         describe_reply(&reply)
@@ -254,6 +254,15 @@ impl DaemonScopeReader {
 
 impl ScopeReader for DaemonScopeReader {
     fn describe(&self, owner: &str, scope_ref: &str) -> Result<ScopeDescription, ScopeReadError> {
+        self.describe_plugin_run(owner, scope_ref)
+            .map(|(scope, _)| scope)
+    }
+
+    fn describe_plugin_run(
+        &self,
+        owner: &str,
+        scope_ref: &str,
+    ) -> Result<(ScopeDescription, Option<String>), ScopeReadError> {
         // Waiting on the reply blocks this thread. Callers already run inside
         // the module's blocking sections; entering one here as well keeps a
         // call from an async worker from stalling the runtime.
@@ -262,7 +271,7 @@ impl ScopeReader for DaemonScopeReader {
 }
 
 /// Decode subc's reply to a `scope.describe`.
-fn describe_reply(reply: &Frame) -> Result<ScopeDescription, ScopeReadError> {
+fn describe_reply(reply: &Frame) -> Result<(ScopeDescription, Option<String>), ScopeReadError> {
     if reply.header.ty == FrameType::Error {
         let detail = serde_json::from_slice::<ErrorBody>(&reply.body)
             .map(|body| format!("{}: {}", body.code, body.message))
@@ -276,18 +285,21 @@ fn describe_reply(reply: &Frame) -> Result<ScopeDescription, ScopeReadError> {
             owner_configured,
             scope,
             ..
-        }) => Ok(ScopeDescription {
-            parent: scope.as_ref().and_then(|stamp| stamp.parent.clone()),
-            expires_at_ms: scope.as_ref().and_then(|stamp| stamp.expires_at_ms),
-            status: match status {
-                subc_protocol::scope::ScopeStatus::Live => ScopeStatus::Live,
-                subc_protocol::scope::ScopeStatus::Ended => ScopeStatus::Ended,
-                subc_protocol::scope::ScopeStatus::NotLive => ScopeStatus::NotLive,
+        }) => Ok((
+            ScopeDescription {
+                parent: scope.as_ref().and_then(|stamp| stamp.parent.clone()),
+                expires_at_ms: scope.as_ref().and_then(|stamp| stamp.expires_at_ms),
+                status: match status {
+                    subc_protocol::scope::ScopeStatus::Live => ScopeStatus::Live,
+                    subc_protocol::scope::ScopeStatus::Ended => ScopeStatus::Ended,
+                    subc_protocol::scope::ScopeStatus::NotLive => ScopeStatus::NotLive,
+                },
+                owner_synced,
+                owner_configured,
+                live: scope.as_ref().map(CallScope::from_stamp),
             },
-            owner_synced,
-            owner_configured,
-            live: scope.as_ref().map(CallScope::from_stamp),
-        }),
+            scope.and_then(|stamp| stamp.attributes.run_id),
+        )),
         Ok(_) => Err(ScopeReadError(
             "subc answered scope.describe with a different operation".to_string(),
         )),

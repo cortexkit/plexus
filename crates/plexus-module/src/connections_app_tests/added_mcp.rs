@@ -852,7 +852,7 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
                 catalog["tools"][0]["name"], "teamdocs_read-docs",
                 "{catalog}"
             );
-            let unpicked = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+            let unpicked = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
             let reply = call(&state, &unpicked, "teamdocs_read-docs", json!({}));
             assert_eq!(reply["error"]["code"], "agent_grant_absent", "{reply}");
         })

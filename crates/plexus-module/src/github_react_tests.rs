@@ -268,6 +268,7 @@ pub(super) async fn send_github_request(
             },
             scope.as_ref().map(CallScope::from_stamp),
             derive_call_mode(scope.as_ref()),
+            None,
             scope
                 .as_ref()
                 .and_then(|stamp| stamp.attributes.on_behalf_of_agent.clone()),

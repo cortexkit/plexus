@@ -27,7 +27,7 @@ fn stamp(mode: &CallMode) -> Option<ScopeStamp> {
     )
 }
 
-async fn bind_route(
+pub(super) async fn bind_route(
     state: &Arc<ModuleState>,
     routes: &Arc<RouteBindings>,
     principal: Principal,
@@ -75,13 +75,21 @@ async fn call(
     name: &str,
     args: Value,
 ) -> Value {
+    call_request(state, routes, &json!({"name": name, "arguments": args})).await
+}
+
+pub(super) async fn call_request(
+    state: &Arc<ModuleState>,
+    routes: &Arc<RouteBindings>,
+    request: &Value,
+) -> Value {
     let frame = Frame::build(
         FrameType::Request,
         Flags::new(false, Priority::Interactive, false),
         17,
         3,
         2,
-        serde_json::to_vec(&json!({"name": name, "arguments": args})).unwrap(),
+        serde_json::to_vec(request).unwrap(),
     )
     .unwrap();
     let (writer, mut responses) = mpsc::channel(1);

@@ -10,6 +10,8 @@ pub(super) struct RouteBinding {
     pub(super) principal: Principal,
     pub(super) scope: Option<CallScope>,
     pub(super) mode: CallMode,
+    /// The daemon's run ID, kept separately from ordinary scope authority.
+    pub(super) run_id: Option<String>,
     /// Bind-scoped format support, not authority or a per-call option.
     pub(super) reads_tool_result_v1: bool,
     pub(super) held_reply_v1: bool,
@@ -84,6 +86,7 @@ impl RouteBindings {
             mode,
             None,
             None,
+            None,
             false,
             false,
             None,
@@ -100,6 +103,7 @@ impl RouteBindings {
         principal: Principal,
         scope: Option<CallScope>,
         mode: CallMode,
+        run_id: Option<String>,
         on_behalf_of_agent: Option<String>,
         budget_attribution: Option<plexus_core::web_search::budget::Attribution>,
         reads_tool_result_v1: bool,
@@ -144,6 +148,7 @@ impl RouteBindings {
                 principal,
                 scope,
                 mode,
+                run_id,
                 on_behalf_of_agent,
                 budget_attribution,
                 reads_tool_result_v1,
@@ -282,7 +287,7 @@ pub(super) async fn handle_control_request(
             }
             let mode = call_mode.unwrap_or_else(|| derive_call_mode(scope.as_ref()));
             if matches!(mode, CallMode::Unknown(_)) {
-                let refusal = tool_provider::mode_refusal("route.bind", &mode)
+                let refusal = tool_provider::mode_refusal("route.bind", &mode, None)
                     .expect("unknown call modes are refused");
                 let response = Frame::build_with_version(
                     frame.header.ver,
@@ -377,6 +382,9 @@ pub(super) async fn handle_control_request(
             let budget_attribution = scope
                 .as_ref()
                 .map(plexus_core::web_search::budget::Attribution::from_stamp);
+            let run_id = scope
+                .as_ref()
+                .and_then(|stamp| stamp.attributes.run_id.clone());
             let scope = scope.as_ref().map(CallScope::from_stamp);
             // One line per scoped bind is per-call routing detail, like the
             // unscoped ACCEPTED line above, so it logs at debug: core now opens
@@ -398,6 +406,7 @@ pub(super) async fn handle_control_request(
                 accepted,
                 scope,
                 mode,
+                run_id,
                 on_behalf_of_agent,
                 budget_attribution,
                 cortexkit_role_tool_provider::consumer_reads_tool_result_v1(

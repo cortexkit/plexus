@@ -416,6 +416,7 @@ async fn negotiated_pending(h: &Harness) -> Value {
             CallMode::Classic,
             None,
             None,
+            None,
             true,
             false,
             None,

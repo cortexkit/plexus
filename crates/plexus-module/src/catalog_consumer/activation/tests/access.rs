@@ -424,8 +424,8 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
     );
     let signed = Signed::server_listed(PACKAGE, &format!("{url}/mcp"));
     let (_scratch, store) = fixture();
-    let picked = routes(CallMode::Classic, "head", Some(A), false, false);
-    let unpicked = routes(CallMode::Classic, "head", Some(B), false, false);
+    let picked = routes(CallMode::Codemode, "ephemeral", Some(A), false, false);
+    let unpicked = routes(CallMode::Codemode, "ephemeral", Some(B), false, false);
     let scope = picked.binding(17, 3).unwrap().unwrap().scope.unwrap();
     let credentials = Arc::new(StubCredentialSource::default());
     let mut runtime = crate::ModuleRuntime::with_stub_credentials_and_mcp_transport(

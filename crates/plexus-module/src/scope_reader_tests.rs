@@ -63,7 +63,8 @@ async fn describe_sends_one_request_and_reads_the_matching_reply() {
                     .with_attributes(
                         ScopeAttributes::new()
                             .with_agent_id(Some("agent-a".into()))
-                            .with_delegates(true),
+                            .with_delegates(true)
+                            .with_run_id(Some("run-1".into())),
                     )
                     .with_owner_authorized(true)
                     .with_parent(Some(subc_protocol::scope::ScopeParent::new(
@@ -84,13 +85,14 @@ async fn describe_sends_one_request_and_reads_the_matching_reply() {
             assert!(pending.complete(reply(FrameType::Response, request.header.corr, body)));
         }
     });
-    let described = tokio::task::spawn_blocking(move || {
+    let (described, run_id) = tokio::task::spawn_blocking(move || {
         reader.describe_blocking("reserved:prefrontal", "head-1")
     })
     .await
     .expect("join")
     .expect("described");
     answer.await.expect("responder");
+    assert_eq!(run_id.as_deref(), Some("run-1"));
     assert_eq!(described.status, ScopeStatus::Live);
     assert_eq!(
         described.parent,
@@ -171,7 +173,7 @@ async fn describe_against(
     });
     let result = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let result = reader.describe_blocking("reserved:prefrontal", "head-1");
+        let result = reader.describe("reserved:prefrontal", "head-1");
         if silence {
             // Measure before joining the responder, whose keepalive sleep
             // must not masquerade as time spent waiting for the reply.
@@ -226,6 +228,7 @@ fn bound_stamp() -> (CallScope, plexus_core::scope::ApprovalScope) {
         scope_epoch: stamp.scope_epoch,
         agent_id: None,
         acted_as_agent: false,
+        plugin_run_id: None,
         expires_at: i64::MAX,
     };
     (stamp, approval)
@@ -293,7 +296,7 @@ fn a_full_send_queue_is_bounded_by_the_describe_deadline() {
     .with_timeout(Duration::from_millis(100));
     let (done, finished) = std_mpsc::channel();
     std::thread::spawn(move || {
-        let _ = done.send(reader.describe_blocking("reserved:prefrontal", "head-1"));
+        let _ = done.send(reader.describe("reserved:prefrontal", "head-1"));
     });
     let result = finished
         .recv_timeout(Duration::from_secs(5))

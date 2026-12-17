@@ -1044,7 +1044,7 @@ async fn federated_flow_skips_local_carrier_and_scope_checks_but_keeps_modes() {
         for body in served_frames() {
             let actual = reply(call(&state, &routes, body.clone()).await);
             let name = body["name"].as_str().unwrap();
-            if tool_provider::mode_refusal(name, &CallMode::Flow).is_some() {
+            if tool_provider::mode_refusal(name, &CallMode::Flow, None).is_some() {
                 assert_eq!(
                     actual["error"]["code"], "call_mode_unsupported",
                     "{body}: {actual}"
@@ -1077,9 +1077,10 @@ async fn federated_flow_skips_local_carrier_and_scope_checks_but_keeps_modes() {
     let routes = bind_accepted(&state, stamp(), CallMode::Codemode).await;
     let body = served_frames().remove(0);
     let actual = reply(call(&state, &routes, body).await);
-    let mut expected =
-        serde_json::to_value(tool_provider::mode_refusal("invoke", &CallMode::Codemode).unwrap())
-            .unwrap();
+    let mut expected = serde_json::to_value(
+        tool_provider::mode_refusal("invoke", &CallMode::Codemode, None).unwrap(),
+    )
+    .unwrap();
     expected["transmission"] = json!("not_sent");
     assert_eq!(actual["error"], expected);
 }

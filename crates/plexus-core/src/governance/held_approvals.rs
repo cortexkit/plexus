@@ -61,7 +61,7 @@ where
         .with_actor(decider)
         .with_schema_hash(request.schema_hash)
         .approved_from(request_id.clone());
-        if let Some(routing) = routing {
+        if let Some(routing) = routing.as_ref() {
             authorization.resolved_repository = routing["repository"].as_str().map(str::to_owned);
             authorization.diagnostic_tool = routing["tool"].as_str().unwrap_or("invoke").to_owned();
             authorization.supports_per_call_approval = routing["supports_per_call_approval"]
@@ -72,7 +72,14 @@ where
             if let Some(agent_id) = scope.agent_id.as_deref() {
                 authorization = authorization.with_attributed_agent(agent_id);
             }
-            authorization = authorization.with_scope(scope.to_call_scope());
+            authorization = if let Some(run_id) = routing
+                .as_ref()
+                .and_then(|routing| routing["plugin_run_id"].as_str())
+            {
+                authorization.with_plugin_run_scope(scope.to_call_scope(), run_id.to_owned())
+            } else {
+                authorization.with_scope(scope.to_call_scope())
+            };
         }
         // The decider is the audit actor, not the holder of the call. Restore
         // the route's attribution in case it was stamped outside the scope.

@@ -154,12 +154,11 @@ fn log_tool_provider_refusal(
     Ok(())
 }
 
-fn admits_plugin_call(mode: &CallMode, scope: Option<&CallScope>, federated: bool) -> bool {
-    *mode == CallMode::Classic
-        && !federated
-        && scope.is_some_and(|scope| {
-            scope.flow_id.is_none() && matches!(scope.kind.as_deref(), Some("head" | "ephemeral"))
-        })
+fn plugin_mode_refusal() -> Value {
+    tool_error(
+        "plugin_call_mode_unsupported",
+        "use the plugin's tools in a local code program run by a Fonso",
+    )
 }
 
 fn revoked_plugin_reply() -> Value {
@@ -339,6 +338,7 @@ fn facade_tool_reply_inner(
         principal,
         scope: route_scope,
         mode,
+        run_id,
         on_behalf_of_agent,
         budget_attribution,
         federated_caller,
@@ -380,47 +380,31 @@ fn facade_tool_reply_inner(
         ));
     }
     let op = arguments.get("op").and_then(Value::as_str);
-    if name == manifest::INVOKE_TOOL
-        && op == Some("call")
-        && arguments
-            .get("connection")
-            .and_then(Value::as_str)
-            .is_some_and(|connection| plugins.revoked_connection(connection))
-    {
-        return Ok(revoked_plugin_reply());
-    }
-    if !admits_plugin_call(&mode, route_scope.as_ref(), federated_caller.is_some()) {
-        let is_plugin = if plugin_tool.is_some() {
+    if let (manifest::INVOKE_TOOL, Some("call"), Some(connection)) = (
+        name,
+        op,
+        arguments.get("connection").and_then(Value::as_str),
+    ) {
+        let is_plugin = if plugins.has_connection(connection)
+            || plugins.revoked_connection(connection)
+            || state.store().catalog_plugin_awaiting_recovery(connection)
+        {
             true
-        } else if let (manifest::INVOKE_TOOL, Some("call"), Some(connection)) = (
-            name,
-            op,
-            arguments.get("connection").and_then(Value::as_str),
-        ) {
-            if plugins.has_connection(connection)
-                || state.store().catalog_plugin_awaiting_recovery(connection)
-            {
-                true
-            } else {
-                // An install can commit before the refresh callback publishes
-                // its snapshot. Classify these calls against current installs.
-                match state.store().catalog_plugin_installs() {
-                    Ok(installs) => installs
-                        .iter()
-                        .any(|install| install.connection_id == connection),
-                    Err(_) => return Ok(denial_response(&plexus_core::Denial::StoreFailure)),
-                }
-            }
         } else {
-            false
+            // An install can commit before the refresh callback publishes its
+            // snapshot. Generic invoke must not bypass named plugin tools.
+            match state.store().catalog_plugin_installs() {
+                Ok(installs) => installs
+                    .iter()
+                    .any(|install| install.connection_id == connection),
+                Err(_) => return Ok(denial_response(&plexus_core::Denial::StoreFailure)),
+            }
         };
         if is_plugin {
-            return Ok(tool_error(
-                "plugin_call_mode_unsupported",
-                "plugin tools require a local Classic head or ephemeral scope without a flow",
-            ));
+            return Ok(plugin_mode_refusal());
         }
     }
+    let federated_route = federated::is_callosum(Some(&principal));
     // Run claims carry attribution only. Reuse the local codemode refusal
     // for bot writes even if the remote carrier requested another mode.
     let admission_mode = if moved.as_ref().is_some_and(|moved| moved.is_run())
@@ -430,10 +414,22 @@ fn facade_tool_reply_inner(
     } else {
         &mode
     };
-    if let Some(refusal) = tool_provider::mode_refusal(name, admission_mode) {
+    let mode_refusal = tool_provider::mode_refusal(name, admission_mode, plugin_tool);
+    if plugin_tool.is_some()
+        && (mode_refusal.is_some()
+            || federated_route
+            || federated_caller.is_some()
+            || run_id.as_deref().is_none_or(str::is_empty)
+            || route_scope
+                .as_ref()
+                .and_then(CallScope::plugin_run_agent)
+                .is_none())
+    {
+        return Ok(plugin_mode_refusal());
+    }
+    if let Some(refusal) = mode_refusal {
         return Ok(json!({"error": refusal}));
     }
-    let federated_route = federated::is_callosum(Some(&principal));
     if name == manifest::GITHUB_TOOL {
         let operation = arguments.get("op").and_then(Value::as_str);
         if !matches!(
@@ -1019,14 +1015,18 @@ fn facade_tool_reply_inner(
             }
             let mut request =
                 AuthorizationRequest::new(&principal_key, connection_id, action, args);
+            if plugin_tool.is_none() {
+                request = request.without_plugin_connections();
+            }
             if let Some(agent_id) = call_agent.attributed {
                 request = request.with_attributed_agent(agent_id);
             }
-            // Under a delegating scope whose owner is authorized, the engine
-            // judges this call as the scope's agent: the agent's own grant is
-            // required on top of this module's grant.
             if let Some(scope) = route_scope.clone() {
-                request = request.with_scope(scope);
+                request = if let (Some(_), Some(run_id)) = (plugin_tool, run_id) {
+                    request.with_plugin_run_scope(scope, run_id)
+                } else {
+                    request.with_scope(scope)
+                };
             }
             if let Some(caller) = federated_caller.clone() {
                 request = request
@@ -1065,7 +1065,8 @@ fn facade_tool_reply_inner(
                     .plugin_tools
                     .connection_is_revoked(state.store(), connection_id)
                 {
-                    Ok(true) => return revoked_plugin_reply(),
+                    Ok(true) if plugin_tool.is_some() => return revoked_plugin_reply(),
+                    Ok(true) => return plugin_mode_refusal(),
                     Ok(false) => {}
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
                 }
@@ -1080,6 +1081,9 @@ fn facade_tool_reply_inner(
                 };
                 match result {
                     Ok(outcome) => dispatch_response(outcome),
+                    Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
+                        plugin_mode_refusal()
+                    }
                     Err(denial) => denial_response(&denial),
                 }
             })
@@ -1263,6 +1267,8 @@ pub(crate) mod plugin_tests {
     };
     use subc_protocol::scope::{FederatedAttributes, FederatedPeerClass};
 
+    mod codemode;
+
     const REST_TOOL: &str = "alpha_docs_find_page";
     const MCP_TOOL: &str = "zeta_search";
     const REST_CONNECTION: &str = "plugin-ck__alpha_docs";
@@ -1400,7 +1406,7 @@ pub(crate) mod plugin_tests {
             parent_state: None,
             agent_id: agent.map(str::to_owned),
             flow_id: flow.then(|| "flow-1".into()),
-            delegates: true,
+            delegates: mode != CallMode::Codemode,
             owner_authorized: true,
         };
         let caller = federated.then(|| {
@@ -1412,6 +1418,7 @@ pub(crate) mod plugin_tests {
             ))
             .unwrap()
         });
+        let run_id = (mode == CallMode::Codemode).then(|| "fixture-run".into());
         routes
             .insert_bound(
                 (17, 3),
@@ -1420,6 +1427,7 @@ pub(crate) mod plugin_tests {
                 },
                 Some(scope),
                 mode,
+                run_id,
                 None,
                 None,
                 false,
@@ -1483,7 +1491,7 @@ pub(crate) mod plugin_tests {
         use plexus_core::storage::ToolChoice;
         let (state, transport) = mock_module();
         let store = state.store();
-        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
         let (mut review, access) = plugin(None, "1.0.0", "Search the workspace.");
         let mut file = serde_json::to_value(review.manifest.manifest).unwrap();
         file["tools"] = json!("from_server");
@@ -1652,7 +1660,6 @@ pub(crate) mod plugin_tests {
                 "guide": "Search the workspace.",
             })
         );
-        pinned_in("plugin-access-v1.3", "tools-catalog.json", &answer);
         assert_eq!(
             catalog(name_only),
             without_tag,
@@ -1696,15 +1703,9 @@ pub(crate) mod plugin_tests {
         assert_eq!(upgraded["tools"], answer["tools"]);
         assert_ne!(upgraded["capability_guides"], answer["capability_guides"]);
         assert_ne!(upgraded["generation"], answer["generation"]);
-        for (name, args) in [(REST_TOOL, json!({})), ("invoke", raw_read())] {
-            let sent = transport.requests().len();
-            let reply = call(&state, &routes, name, args);
-            assert_eq!(
-                reply["result"]["transmission"], "completed",
-                "{name}: {reply}"
-            );
-            assert_eq!(transport.requests().len(), sent + 1, "{name}");
-        }
+        let run = self::routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
+        let reply = call(&state, &run, REST_TOOL, json!({}));
+        assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
 
         refresh(&state, commit(state.store(), "remove", Vec::new(), &[ZETA]));
         let unavailable = call(&state, &routes, REST_TOOL, json!({}));
@@ -1714,12 +1715,7 @@ pub(crate) mod plugin_tests {
             catalog(json!({"preset":"head", "params":{"tools":["plugin:alpha/v1","web_search"]}}));
         let search_only = catalog(json!({"preset":"head", "params":{"tools":["web_search"]}}));
         assert_eq!(retired_tag, search_only);
-        pinned_in(
-            "plugin-access-v1.3",
-            "tools-retired-tag-catalog.json",
-            &retired_tag,
-        );
-        assert_eq!(transport.requests().len(), 2);
+        assert_eq!(transport.requests().len(), 1);
         assert_eq!(call(&state, &routes, "never_a_tool", json!({})), unknown);
         refresh(
             &state,
@@ -1739,19 +1735,18 @@ pub(crate) mod plugin_tests {
             &[],
         );
         refresh(&state, ids);
-        let mut refusals = serde_json::Map::new();
         for (label, mode, kind, flow, federated) in [
-            ("codemode", CallMode::Codemode, "head", false, false),
+            ("classic", CallMode::Classic, "head", false, false),
             ("flow", CallMode::Flow, "head", true, false),
             (
-                "classic_with_flow_stamp",
-                CallMode::Classic,
-                "head",
+                "codemode_with_flow_stamp",
+                CallMode::Codemode,
+                "ephemeral",
                 true,
                 false,
             ),
             ("worker", CallMode::Classic, "worker", false, false),
-            ("federated", CallMode::Classic, "head", false, true),
+            ("federated", CallMode::Codemode, "ephemeral", false, true),
         ] {
             let routes = routes(mode, kind, Some(AGENT), flow, federated);
             let named = call(&state, &routes, REST_TOOL, json!({}));
@@ -1762,35 +1757,19 @@ pub(crate) mod plugin_tests {
                     "{label}: {refusal}"
                 );
             }
-            refusals.insert(label.into(), json!({"named": named, "raw": raw}));
         }
-        let no_agent = routes(CallMode::Classic, "ephemeral", None, false, false);
-        let named = call(&state, &no_agent, REST_TOOL, json!({}));
-        let raw = call(&state, &no_agent, "invoke", raw_read());
-        for refusal in [&named, &raw] {
-            assert_eq!(
-                refusal["error"]["code"], "agent_scope_required",
-                "{refusal}"
-            );
-        }
-        refusals.insert(
-            "no_acting_agent".into(),
-            json!({"named": named, "raw": raw}),
+        let no_agent = routes(CallMode::Codemode, "ephemeral", None, false, false);
+        let refusal = call(&state, &no_agent, REST_TOOL, json!({}));
+        assert_eq!(
+            refusal["error"]["code"], "plugin_call_mode_unsupported",
+            "{refusal}"
         );
         assert!(transport.requests().is_empty());
-        pinned("tools-refusals.json", &Value::Object(refusals));
     }
 
     #[test]
-    fn raw_invoke_checks_the_plugin_pair_before_the_snapshot_refresh() {
+    fn raw_invoke_refuses_plugin_connections_before_the_snapshot_refresh() {
         let (state, transport) = mock_module();
-        let routes = routes(
-            CallMode::Classic,
-            "head",
-            Some("agent-not-picked"),
-            false,
-            false,
-        );
         commit(
             state.store(),
             "install",
@@ -1802,18 +1781,19 @@ pub(crate) mod plugin_tests {
             .plugin_tools
             .current()
             .has_connection(REST_CONNECTION));
-        let refusal = call(&state, &routes, "invoke", raw_read());
-        assert_eq!(refusal["error"]["code"], "agent_grant_absent", "{refusal}");
-        assert!(refusal["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Ask for access on this Fonso's page."));
+        for mode in [CallMode::Classic, CallMode::Codemode] {
+            let routes = routes(mode, "ephemeral", Some(AGENT), false, false);
+            let refusal = call(&state, &routes, "invoke", raw_read());
+            assert_eq!(
+                refusal["error"]["code"], "plugin_call_mode_unsupported",
+                "{refusal}"
+            );
+        }
         assert!(transport.requests().is_empty());
-        pinned("tools-unpicked.json", &refusal);
     }
 
     #[test]
-    fn raw_and_named_plugin_calls_send_nothing_without_the_connector_home() {
+    fn named_plugin_calls_send_nothing_without_the_connector_home() {
         let store = Arc::new(test_support::open_memory_store("plugin-tools-no-home"));
         let transport = Arc::new(MockTransport::default());
         let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
@@ -1823,7 +1803,7 @@ pub(crate) mod plugin_tests {
         );
         runtime.connector_home = Arc::new(connector_home::ConnectorHome::unavailable());
         let state = module(runtime);
-        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
         refresh(
             &state,
             commit(
@@ -1834,11 +1814,9 @@ pub(crate) mod plugin_tests {
             ),
         );
         let named = call(&state, &routes, REST_TOOL, json!({}));
-        let raw = call(&state, &routes, "invoke", raw_read());
         assert_eq!(named["error"]["code"], "connector_home_not_held");
-        assert_eq!(raw, named);
         assert!(transport.requests().is_empty());
-        pinned("tools-no-home.json", &raw);
+        pinned("tools-no-home.json", &named);
     }
 
     #[test]
@@ -1856,7 +1834,7 @@ pub(crate) mod plugin_tests {
             Arc::new(StubCredentialSource::default()),
             Arc::clone(&transport),
         ));
-        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
         refresh(
             &state,
             commit(
@@ -1880,9 +1858,11 @@ pub(crate) mod plugin_tests {
             .store()
             .catalog_plugin_awaiting_recovery(REST_CONNECTION));
         let raw = call(&state, &routes, "invoke", raw_read());
-        assert_eq!(raw["error"]["code"], "plugin_tool_unavailable", "{raw}");
+        assert_eq!(
+            raw["error"]["code"], "plugin_call_mode_unsupported",
+            "{raw}"
+        );
         assert!(transport.requests().is_empty());
-        pinned("tools-recovery.json", &raw);
     }
 
     #[test]
@@ -1896,7 +1876,7 @@ pub(crate) mod plugin_tests {
             None,
         );
         let state = module(runtime);
-        let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+        let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
         let (url, vendor) = test_http::FixedRequestServer::start(
             1,
             "runtime plugin",

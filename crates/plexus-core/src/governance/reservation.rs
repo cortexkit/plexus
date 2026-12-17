@@ -75,13 +75,33 @@ where
         bound: &ApprovalScope,
     ) -> Option<DispatchOutcome> {
         let answer = match self.scope_reader.as_ref() {
-            Some(reader) => reader.describe(&bound.owner, &bound.scope_ref),
+            Some(reader) if bound.plugin_run_id.is_some() => {
+                reader.describe_plugin_run(&bound.owner, &bound.scope_ref)
+            }
+            Some(reader) => reader
+                .describe(&bound.owner, &bound.scope_ref)
+                .map(|scope| (scope, None)),
             None => Err(ScopeReadError(
                 "no daemon scope reader is configured".to_string(),
             )),
         };
-        let verdict = approval_scope_verdict(bound, answer.as_ref());
+        let verdict = crate::scope::approval_scope_verdict_with_run(
+            bound,
+            answer
+                .as_ref()
+                .map(|(scope, run_id)| (scope, run_id.as_deref())),
+        );
+        // The daemon can still describe a timed run as live before its expiry
+        // sweep removes it. Do not send after the stamped deadline.
+        let run_elapsed = bound.plugin_run_id.is_some()
+            && answer
+                .as_ref()
+                .ok()
+                .and_then(|(scope, _)| scope.expires_at_ms)
+                .and_then(|expiry| i64::try_from(expiry).ok())
+                .is_some_and(|expiry| expiry <= self.now_ms());
         let (code, held) = match verdict {
+            ApprovalScopeVerdict::Run if run_elapsed => (crate::scope::SCOPE_ENDED, false),
             ApprovalScopeVerdict::Run => return None,
             ApprovalScopeVerdict::Refuse(code) => (code, false),
             ApprovalScopeVerdict::Hold(_) if self.now_ms() >= bound.expires_at => {
@@ -257,6 +277,7 @@ pub(super) fn approval_scope_of(request: &ActionRequestRecord) -> Option<Approva
         scope_epoch: scope.scope_epoch,
         agent_id: scope.agent_id.clone(),
         acted_as_agent: scope.to_call_scope().acting_agent().is_some(),
+        plugin_run_id: None,
         expires_at: request.expires_at,
     })
 }
