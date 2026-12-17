@@ -37,6 +37,7 @@ async fn read_fixture_member(record: MemberRecord) -> Result<Vec<u8>, Refusal> {
     let package = Package {
         name: "member-fixture".into(),
         kind: "skill".into(),
+        version: Value::Null,
         manifest_sha256: String::new(),
         archive_sha256: request["params"]["archive_sha256"].as_str().unwrap().into(),
     };

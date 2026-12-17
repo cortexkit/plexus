@@ -27,6 +27,7 @@ use subc_protocol::{Frame, Principal};
 use tokio::sync::mpsc;
 
 pub(super) const CAPABILITY: &str = "ck-catalog-consumer-plugin/v1";
+pub(super) const CHECK_REPLACES_CAPABILITY: &str = "ck-catalog-consumer-check-replaces/v1";
 pub(super) const SERVICE: &str = "catalog-consumer";
 pub(super) const CHECK: &str = "catalog_consumer.check";
 pub(super) const PREFETCH: &str = "catalog_consumer.prefetch";
@@ -113,8 +114,22 @@ impl Refusal {
 struct Package {
     name: String,
     kind: String,
+    #[serde(default)]
+    version: Value,
     manifest_sha256: String,
     archive_sha256: String,
+}
+
+impl Package {
+    fn version(&self) -> &str {
+        self.version.as_str().unwrap_or_default()
+    }
+
+    fn matches_install(&self, install: &Install) -> bool {
+        self.name == install.package
+            && self.manifest_sha256 == install.manifest_sha256
+            && self.archive_sha256 == install.archive_sha256
+    }
 }
 
 #[derive(Deserialize)]
@@ -127,10 +142,10 @@ struct Check {
 struct CheckPackage {
     #[serde(flatten)]
     pin: Package,
-    #[serde(default)]
-    version: Value,
     #[serde(default, deserialize_with = "decode_package_status")]
     status: PackageStatus,
+    #[serde(default, deserialize_with = "decode_replaces")]
+    replaces: Option<Package>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -153,28 +168,17 @@ fn decode_package_status<'de, D: serde::Deserializer<'de>>(
     )
 }
 
-impl CheckPackage {
-    fn needs_review(&self, installed: &[Install]) -> Result<bool, Refusal> {
-        let pin = &self.pin;
-        refuse_local_scope(&pin.name)?;
-        if pin.kind != "plugin" {
-            return Ok(false);
-        }
-        if self.status == PackageStatus::Present {
-            if installed.iter().any(|row| {
-                row.package == pin.name
-                    && row.manifest_sha256 == pin.manifest_sha256
-                    && row.archive_sha256 == pin.archive_sha256
-            }) {
-                return Ok(false);
-            }
-            return Err(Refusal::new(
-                "present_package_unknown",
-                "no installed plugin matches the package name and both digests",
-            ));
-        }
-        Ok(true)
+fn decode_replaces<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Package>, D::Error> {
+    let pin = Package::deserialize(deserializer)?;
+    if pin.version().is_empty()
+        || !blobs::valid_digest(&pin.manifest_sha256)
+        || !blobs::valid_digest(&pin.archive_sha256)
+    {
+        return Err(serde::de::Error::custom("invalid replaces package pin"));
     }
+    Ok(Some(pin))
 }
 
 async fn dispatch(
@@ -194,6 +198,18 @@ async fn dispatch(
         return tool_error(
             "invalid_params",
             "package status must be \"present\" when provided",
+        );
+    }
+    if packages.iter().any(|entry| {
+        entry.replaces.as_ref().is_some_and(|pin| {
+            entry.status != PackageStatus::Added
+                || pin.name != entry.pin.name
+                || pin.kind != entry.pin.kind
+        })
+    }) {
+        return tool_error(
+            "invalid_params",
+            "replaces must pin the same package and kind on an added entry",
         );
     }
     if plan_id.is_empty() {
@@ -252,20 +268,18 @@ async fn check_packages(
         Ok(installed) => installed,
         Err(error) => return finish_check(Err(error), packages.iter(), compact),
     };
-    let entries = packages
-        .iter()
-        .filter_map(|package| match package.needs_review(&installed.records) {
-            Ok(false) => None,
-            Ok(true) => Some((package, None)),
-            Err(error) => Some((package, Some(error))),
-        })
-        .collect::<Vec<_>>();
-    let reply = review_packages(&entries, installed, deadline, peer, store, fleet, compact).await;
-    finish_check(reply, entries.iter().map(|(package, _)| *package), compact)
+    let reply = review_packages(packages, installed, deadline, peer, store, fleet, compact).await;
+    finish_check(
+        reply,
+        packages
+            .iter()
+            .filter(|entry| entry.status == PackageStatus::Added),
+        compact,
+    )
 }
 
 async fn review_packages(
-    entries: &[(&CheckPackage, Option<Refusal>)],
+    entries: &[CheckPackage],
     InstalledPlugins {
         records: installed,
         mut claims,
@@ -281,13 +295,29 @@ async fn review_packages(
     let mut refusals = Vec::new();
     let mut candidates = Vec::new();
     let mut facts = Vec::new();
-    for (entry, refusal) in entries {
+    for entry in entries {
         let package = &entry.pin;
-        let version = entry.version.as_str().unwrap_or_default();
-        if let Some(refusal) = refusal {
+        if let Err(refusal) = refuse_local_scope(&package.name) {
             refusals.push(refusal.entry(&package.name));
             continue;
         }
+        if package.kind != "plugin" {
+            continue;
+        }
+        let install = installed.iter().find(|row| row.package == package.name);
+        if entry.status == PackageStatus::Present {
+            if let Err(refusal) = check_present(package, install, deadline, peer).await {
+                refusals.push(refusal.entry(&package.name));
+            }
+            continue;
+        }
+        let prior = match review_replaced(entry, install, deadline, peer).await {
+            Ok(prior) => prior,
+            Err(error) => {
+                refusals.push(error.entry(&package.name));
+                continue;
+            }
+        };
         let result = if tokio::time::Instant::now() < deadline {
             tokio::time::timeout_at(
                 deadline,
@@ -303,76 +333,65 @@ async fn review_packages(
         } else {
             None
         };
-        match result.unwrap_or_else(|| {
-            Err(Refusal::new(
-                "catalog_check_timeout",
-                "could not review package before the deadline",
-            ))
-        }) {
-            Ok(Some(connector)) => {
-                let manifest = &connector.manifest.manifest;
-                if manifest.tools.is_none()
-                    && manifest.resource_filters.write_enabling.is_empty()
-                    && manifest
-                        .actions_baseline
-                        .iter()
-                        .any(|action| action.risk != Risk::Read)
-                {
-                    // Already-approved plugin versions stay installable, but governance
-                    // refuses their unscoped writes until a scoped version replaces them.
-                    refusals.push(
-                        Refusal::new(
-                            "plugin_writes_unscoped",
-                            "write actions require at least one resource_filters.write_enabling key",
-                        )
-                        .entry(&package.name),
-                    );
-                    continue;
-                }
-                if let Err(error) = claims.claim(
-                    &package.name,
-                    Some(&connector.capability.tag),
-                    &connector.tool_names,
-                ) {
-                    refusals.push(error.entry(&package.name));
-                    continue;
-                }
-                let need = review::sign_in_need(manifest, connector.key_provider.as_deref());
-                if let Some(need) = need {
-                    needs.push(need);
-                }
-                sections.push(connector.card.clone());
-                let prior = installed.iter().find(|row| row.package == package.name);
-                let prior_manifest = if compact {
-                    cached_prior_manifest(store, prior)?
-                } else {
-                    None
-                };
-                if compact {
-                    facts.push(review::fact(
-                        package,
-                        version,
-                        &connector,
-                        prior.zip(prior_manifest.as_deref()),
-                    ));
-                }
-                if !prior.is_some_and(|row| row.manifest_sha256 == package.manifest_sha256) {
-                    candidates.push((package, connector, prior));
-                }
+        let connector = match result.unwrap_or_else(|| Err(check_timeout())) {
+            Ok(connector) => connector,
+            Err(error) => {
+                refusals.push(error.entry(&package.name));
+                continue;
             }
-            Ok(None) => {
-                sections.push("Adds no service connection.".into());
-                if compact {
-                    let prior = installed.iter().find(|row| row.package == package.name);
-                    let prior_manifest = cached_prior_manifest(store, prior)?;
-                    facts.push(review::without_connector_fact(
-                        package,
-                        version,
-                        prior.zip(prior_manifest.as_deref()),
-                    ));
-                }
+        };
+        if let Some(connector) = &connector {
+            let manifest = &connector.manifest.manifest;
+            if manifest.tools.is_none()
+                && manifest.resource_filters.write_enabling.is_empty()
+                && manifest
+                    .actions_baseline
+                    .iter()
+                    .any(|action| action.risk != Risk::Read)
+            {
+                // Already-approved plugin versions stay installable, but governance
+                // refuses their unscoped writes until a scoped version replaces them.
+                refusals.push(
+                    Refusal::new(
+                        "plugin_writes_unscoped",
+                        "write actions require at least one resource_filters.write_enabling key",
+                    )
+                    .entry(&package.name),
+                );
+                continue;
             }
-            Err(error) => refusals.push(error.entry(&package.name)),
+            if let Err(error) = claims.claim(
+                &package.name,
+                Some(&connector.capability.tag),
+                &connector.tool_names,
+            ) {
+                refusals.push(error.entry(&package.name));
+                continue;
+            }
+            let need = review::sign_in_need(manifest, connector.key_provider.as_deref());
+            if let Some(need) = need {
+                needs.push(need);
+            }
+            sections.push(connector.card.clone());
+        } else {
+            sections.push("Adds no service connection.".into());
+        }
+        if compact {
+            let prior = if let Some(install) = install {
+                Some(review::Prior::Installed(
+                    install,
+                    blocking_section(|| store.cached_manifest(&install.key))
+                        .map_err(claims::store_read_failure)?,
+                ))
+            } else {
+                prior
+            };
+            facts.push(review::fact(package, connector.as_ref(), prior.as_ref()));
+        }
+        if let Some(connector) = connector
+            .filter(|_| !install.is_some_and(|row| row.manifest_sha256 == package.manifest_sha256))
+        {
+            candidates.push((package, connector, install));
         }
     }
     if refusals.is_empty() {
@@ -409,15 +428,80 @@ async fn review_packages(
     }
 }
 
-fn cached_prior_manifest(
-    store: &PlexusStore,
-    prior: Option<&Install>,
-) -> Result<Option<std::sync::Arc<AppManifest>>, Refusal> {
-    prior
-        .map(|row| {
-            blocking_section(|| store.cached_manifest(&row.key)).map_err(claims::store_read_failure)
-        })
-        .transpose()
+fn check_timeout() -> Refusal {
+    Refusal::new(
+        "catalog_check_timeout",
+        "could not review package before the deadline",
+    )
+}
+
+async fn check_present(
+    package: &Package,
+    install: Option<&Install>,
+    deadline: tokio::time::Instant,
+    peer: &impl blobs::CatalogPeer,
+) -> Result<(), Refusal> {
+    let bytes = tokio::time::timeout_at(deadline, blobs::manifest(package, peer))
+        .await
+        .map_err(|_| check_timeout())??;
+    let manifest = parse_plugin_manifest(&bytes, package, None)?;
+    if body::parse(&manifest)?.is_none() || install.is_some_and(|row| package.matches_install(row))
+    {
+        Ok(())
+    } else {
+        Err(Refusal::new(
+            "present_package_unknown",
+            "no installed plugin matches the package name and both digests",
+        ))
+    }
+}
+
+async fn review_replaced<'a>(
+    entry: &'a CheckPackage,
+    install: Option<&Install>,
+    deadline: tokio::time::Instant,
+    peer: &impl blobs::CatalogPeer,
+) -> Result<Option<review::Prior<'a>>, Refusal> {
+    let Some(replaces) = entry.replaces.as_ref() else {
+        return Ok(None);
+    };
+    if let Some(install) = install {
+        // Never attribute the active connector's access to a different version.
+        if !replaces.matches_install(install) || replaces.version() != install.version {
+            return Err(Refusal::new(
+                "replaces_mismatch",
+                "the installed plugin does not match replaces by version and both digests",
+            ));
+        }
+        return Ok(None);
+    }
+
+    let connector = tokio::time::timeout_at(deadline, async {
+        let bytes = blobs::archived_manifest(replaces, peer).await?;
+        review_package_bytes(
+            replaces,
+            peer,
+            |_| Ok(false),
+            Some(replaces.version()),
+            &bytes,
+        )
+        .await
+    })
+    .await
+    .unwrap_or_else(|_| Err(check_timeout()))
+    .map_err(|error| {
+        Refusal::new(
+            "replaced_package_unavailable",
+            format!(
+                "could not review the replaced package ({}: {})",
+                error.code, error.detail
+            ),
+        )
+    })?;
+    Ok(Some(review::Prior::Replaced(
+        replaces.version(),
+        connector.map(Box::new),
+    )))
 }
 
 fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, Refusal> {
@@ -456,7 +540,15 @@ async fn review_package(
 ) -> Result<Option<ReviewedConnector>, Refusal> {
     refuse_local_scope(&package.name)?;
     let bytes = blobs::manifest(package, peer).await?;
-    let manifest: Value = serde_json::from_slice(&bytes)
+    review_package_bytes(package, peer, key_is_taken, version, &bytes).await
+}
+
+fn parse_plugin_manifest(
+    bytes: &[u8],
+    package: &Package,
+    version: Option<&str>,
+) -> Result<Value, Refusal> {
+    let manifest: Value = serde_json::from_slice(bytes)
         .map_err(|error| Refusal::new("manifest_invalid", format!("ck.json: {error}")))?;
     if manifest["name"].as_str() != Some(&package.name)
         || manifest["kind"] != "plugin"
@@ -468,6 +560,17 @@ async fn review_package(
             "ck.json is not the selected plugin manifest",
         ));
     }
+    Ok(manifest)
+}
+
+async fn review_package_bytes(
+    package: &Package,
+    peer: &impl blobs::CatalogPeer,
+    key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
+    version: Option<&str>,
+    bytes: &[u8],
+) -> Result<Option<ReviewedConnector>, Refusal> {
+    let manifest = parse_plugin_manifest(bytes, package, version)?;
     let Some(connector) = body::parse(&manifest)? else {
         return Ok(None);
     };

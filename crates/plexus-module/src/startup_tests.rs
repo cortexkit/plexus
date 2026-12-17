@@ -46,7 +46,15 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         Some("Service Connections")
     );
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
-    let mut before_tools = comparable.clone();
+    let replaces_capability = ",\"ck-catalog-consumer-check-replaces/v1\"";
+    assert_eq!(comparable.matches(replaces_capability).count(), 1);
+    let before_replaces = comparable.replacen(replaces_capability, "", 1);
+    assert_eq!(
+        plexus_core::jcs::sha256_hex(before_replaces.as_bytes()),
+        "8834ef73091042204c7b1b9942a3901fdf49d23273b85573077e795100a4cbdf",
+        "registration HELLO bytes without the replaces capability changed"
+    );
+    let mut before_tools = before_replaces;
     for added in [",\"grant-revoke/v1\"", ",\"tool-views/v1\""] {
         assert_eq!(comparable.matches(added).count(), 1);
         before_tools = before_tools.replacen(added, "", 1);
@@ -113,7 +121,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "8834ef73091042204c7b1b9942a3901fdf49d23273b85573077e795100a4cbdf",
+        "c06016caa80660a5f70b0527740993890c4ddfef92e20c814fd8cdf61e977bfd",
         "registration HELLO bytes outside build provenance changed"
     );
 }

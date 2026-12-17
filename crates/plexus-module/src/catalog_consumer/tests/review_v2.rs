@@ -12,7 +12,10 @@ use plexus_core::{
     PlexusStore,
 };
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 const REGENERATE: &str = "PLEXUS_REGENERATE_PLUGIN_REVIEW_V2_REPLIES";
 
@@ -155,6 +158,7 @@ impl CatalogPeer for PackagesPeer<'_> {
         let bytes = match method {
             "catalog.read_blob" => &package.manifest,
             "catalog.read_member" => match params["path"].as_str().unwrap() {
+                "ck.json" => &package.manifest,
                 "connector.json" => &package.connector,
                 "GUIDE.md" => package.guide,
                 path => panic!("unexpected path: {path}"),
@@ -195,6 +199,12 @@ fn review_params(packages: &[&SignedPackage], review: Option<Value>) -> Value {
     if let Some(review) = review {
         params["review"] = review;
     }
+    params
+}
+
+fn update_params(old: &SignedPackage, next: &SignedPackage) -> Value {
+    let mut params = review_params(&[next], Some(json!("compact/v2")));
+    params["packages"][0]["replaces"] = old.pin.clone();
     params
 }
 
@@ -608,7 +618,7 @@ async fn url_update_revokes_access_and_reports_both_exact_addresses() {
 }
 
 #[tokio::test]
-async fn fixed_subject_update_samples() {
+async fn update_adding_first_connector_compares_against_replaced_package() {
     use crate::catalog_consumer::activation::tests::apply_pins_for_test;
 
     let name = "@cortexkit/plugin-linear";
@@ -622,14 +632,26 @@ async fn fixed_subject_update_samples() {
     )
     .await;
     let next = SignedPackage::mcp(name, "2.0.0", url);
-    let mut params = review_params(&[&next], Some(json!("compact/v2")));
+    assert!(store.catalog_plugin_installs().unwrap().is_empty());
+    let mut params = update_params(&no_connector, &next);
     params["connect_ref"] = json!("11111111111111111111111111111111");
-    let reply = dispatch(CHECK, &params, &PackagesPeer(&[&next]), &store, &OneFleet).await;
+    let reply = dispatch(
+        CHECK,
+        &params,
+        &PackagesPeer(&[&next, &no_connector]),
+        &store,
+        &OneFleet,
+    )
+    .await;
     assert_eq!(
         only_fact(&reply),
         &json!({"package":name,"version":"2.0.0",
             "connector":{"name":"Linear","url":url,"tools":"from_server"},
-            "needs":[{"provider":"mcp","resource":url}],"update":null,
+            "needs":[{"provider":"mcp","resource":url}],
+            "update":{"from_version":"1.0.0","keeps_access":false,"rows":[
+                {"change":"added","label":"connector","after":{"name":"Linear","url":url,"tools":"from_server"}},
+                {"change":"added","label":"sign_in","after":{"provider":"mcp","resource":url}}
+            ]},
             "warnings":[],"choices":[]})
     );
     assert_eq!(
@@ -641,7 +663,110 @@ async fn fixed_subject_update_samples() {
         })
     );
     assert_sample("update-connector-added.json", &reply);
+}
 
+#[tokio::test]
+async fn replaces_uses_the_package_pin_and_ignores_extra_members() {
+    let name = "@cortexkit/plugin-linear";
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::Oauth);
+    let next = SignedPackage::linear(name, "2.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    install(&store, &old);
+    let peer = PackagesPeer(&[&next]);
+    let mut params = update_params(&old, &next);
+    let extras = json!({
+        "publisher_fingerprint":"a".repeat(64), "root":true, "range":null,
+        "trust":"trusted", "capabilities":[], "has_scripts":false,
+        "root_certified":false, "role":"memory"
+    });
+    params["packages"][0]["replaces"]
+        .as_object_mut()
+        .unwrap()
+        .extend(extras.as_object().unwrap().clone());
+    let reply = dispatch(CHECK, &params, &peer, &store, &EmptyFleet).await;
+    assert_eq!(
+        only_fact(&reply)["update"],
+        json!({"from_version":"1.0.0","keeps_access":true,"rows":[]})
+    );
+
+    for (field, invalid) in [
+        ("name", json!("@cortexkit/plugin-other")),
+        ("kind", json!("flow")),
+        ("version", json!(1)),
+        ("manifest_sha256", json!("not-a-digest")),
+        ("archive_sha256", Value::Null),
+    ] {
+        let mut malformed = params.clone();
+        malformed["packages"][0]["replaces"][field] = invalid;
+        let reply = dispatch(CHECK, &malformed, &peer, &store, &EmptyFleet).await;
+        assert_eq!(reply["error"]["code"], "invalid_params", "{field}: {reply}");
+    }
+    params["packages"][0]["replaces"] = Value::Null;
+    let reply = dispatch(CHECK, &params, &peer, &store, &EmptyFleet).await;
+    assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+}
+
+#[tokio::test]
+async fn replaces_must_match_installed_version_and_both_digests() {
+    let name = "@cortexkit/plugin-linear";
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::Oauth);
+    let next = SignedPackage::linear(name, "2.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    install(&store, &old);
+    for (field, wrong) in [
+        ("version", json!("0.9.0")),
+        ("manifest_sha256", json!("0".repeat(64))),
+        ("archive_sha256", json!("0".repeat(64))),
+    ] {
+        let mut params = update_params(&old, &next);
+        params["packages"][0]["replaces"][field] = wrong;
+        let reply = dispatch(CHECK, &params, &PackagesPeer(&[&next]), &store, &EmptyFleet).await;
+        super::assert_check_refusal(
+            &reply,
+            "replaces_mismatch",
+            "the installed plugin does not match replaces by version and both digests",
+        );
+        assert_eq!(reply["result"]["refusals"][0]["package"], name);
+        assert_sample("update-replaces-mismatch.json", &reply);
+    }
+}
+
+#[tokio::test]
+async fn unreadable_replaced_package_is_refused_retryably() {
+    let name = "@cortexkit/plugin-linear";
+    let mut old = SignedPackage::without_connector(name, "1.0.0");
+    let next = SignedPackage::linear(name, "2.0.0", AuthMode::Oauth);
+    let store = memory_store();
+    let params = update_params(&old, &next);
+    let reply = dispatch(CHECK, &params, &PackagesPeer(&[&next]), &store, &EmptyFleet).await;
+    super::assert_check_refusal(
+        &reply,
+        "replaced_package_unavailable",
+        "could not review the replaced package (catalog_read_failed",
+    );
+    assert_eq!(reply["result"]["refusals"][0]["package"], name);
+    assert_sample("update-replaced-unreadable.json", &reply);
+
+    old.manifest.push(b' ');
+    let reply = dispatch(
+        CHECK,
+        &params,
+        &PackagesPeer(&[&next, &old]),
+        &store,
+        &EmptyFleet,
+    )
+    .await;
+    super::assert_check_refusal(
+        &reply,
+        "replaced_package_unavailable",
+        "could not review the replaced package (sha_mismatch",
+    );
+}
+
+#[tokio::test]
+async fn fixed_subject_update_samples() {
+    let name = "@cortexkit/plugin-linear";
+    let url = "https://mcp.linear.app/mcp";
     let no_auth = SignedPackage::linear(name, "1.0.0", AuthMode::None);
     let oauth = SignedPackage::linear(name, "2.0.0", AuthMode::Oauth);
     let store = memory_store();
@@ -1023,7 +1148,7 @@ async fn compact_reply_over_one_mib_of_canonical_json_is_refused_by_package() {
     let mixed = dispatch(
         CHECK,
         &params,
-        &PackagesPeer(&[&package]),
+        &PackagesPeer(&[&present, &package]),
         &store,
         &EmptyFleet,
     )
@@ -1062,14 +1187,25 @@ async fn present_plugin_does_not_change_added_plugin_review() {
         );
 
         let params = review_params(&[&present, &added], mode.clone());
-        let mixed = dispatch(CHECK, &params, &PackagesPeer(&[&added]), &store, &OneFleet).await;
+        let mixed = dispatch(
+            CHECK,
+            &params,
+            &PackagesPeer(&[&present, &added]),
+            &store,
+            &OneFleet,
+        )
+        .await;
         assert_eq!(mixed, baseline, "review mode: {mode:?}");
     }
 }
 
-async fn assert_present_plugin_unknown(store: &PlexusStore, package: &SignedPackage) {
+async fn assert_present_plugin_unknown(
+    store: &PlexusStore,
+    package: &SignedPackage,
+    peer: &impl CatalogPeer,
+) {
     let params = review_params(&[package], Some(json!("compact/v2")));
-    let reply = dispatch(CHECK, &params, &PackagesPeer(&[]), store, &EmptyFleet).await;
+    let reply = dispatch(CHECK, &params, peer, store, &EmptyFleet).await;
     super::assert_check_refusal(&reply, "present_package_unknown", "");
     assert_eq!(
         reply["result"]["refusals"][0]["package"],
@@ -1080,16 +1216,17 @@ async fn assert_present_plugin_unknown(store: &PlexusStore, package: &SignedPack
 #[tokio::test]
 async fn present_plugin_refuses_mismatched_pin() {
     let store = memory_store();
-    let mut package = SignedPackage::linear("@cortexkit/plugin-present", "1.0.0", AuthMode::Oauth);
-    install(&store, &package);
-    package.pin["status"] = json!("present");
+    let name = "@cortexkit/plugin-present";
+    let mut old = SignedPackage::linear(name, "1.0.0", AuthMode::Oauth);
+    install(&store, &old);
+    let mut newer = SignedPackage::linear(name, "2.0.0", AuthMode::Oauth);
+    newer.pin["status"] = json!("present");
+    assert_eq!(old.pin["archive_sha256"], newer.pin["archive_sha256"]);
+    assert_present_plugin_unknown(&store, &newer, &PackagesPeer(&[&newer])).await;
 
-    for digest in ["manifest_sha256", "archive_sha256"] {
-        let installed_digest = package.pin[digest].clone();
-        package.pin[digest] = json!("0".repeat(64));
-        assert_present_plugin_unknown(&store, &package).await;
-        package.pin[digest] = installed_digest;
-    }
+    old.pin["archive_sha256"] = json!("0".repeat(64));
+    old.pin["status"] = json!("present");
+    assert_present_plugin_unknown(&store, &old, &PackagesPeer(&[&old])).await;
 }
 
 #[tokio::test]
@@ -1097,7 +1234,30 @@ async fn present_plugin_refuses_unknown_install() {
     let mut package = SignedPackage::linear("@cortexkit/plugin-missing", "1.0.0", AuthMode::Oauth);
     package.pin["status"] = json!("present");
 
-    assert_present_plugin_unknown(&memory_store(), &package).await;
+    let reads = AtomicUsize::new(0);
+    let peer = |method: &'static str, params: Value| {
+        assert_eq!(method, "catalog.read_blob");
+        assert_eq!(params["sha256"], package.pin["manifest_sha256"]);
+        reads.fetch_add(1, Ordering::Relaxed);
+        Ok(chunk(&package.manifest, 0, 64 * 1024))
+    };
+    assert_present_plugin_unknown(&memory_store(), &package, &peer).await;
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn present_connectorless_dependency_needs_no_install_record() {
+    let store = memory_store();
+    let mut dependency = SignedPackage::without_connector("@cortexkit/plugin-dep", "1.0.0");
+    dependency.pin["status"] = json!("present");
+    let added = SignedPackage::linear("@cortexkit/plugin-added", "2.0.0", AuthMode::Oauth);
+
+    for mode in [None, Some(json!("compact/v2"))] {
+        let baseline = check_with_fleet(&store, &[&added], mode.clone(), &OneFleet).await;
+        assert_eq!(baseline["result"]["ok"], true, "{baseline}");
+        let mixed = check_with_fleet(&store, &[&dependency, &added], mode, &OneFleet).await;
+        assert_eq!(mixed, baseline);
+    }
 }
 
 #[tokio::test]
@@ -1113,7 +1273,14 @@ async fn present_plugin_alone_produces_an_empty_review() {
             expected["result"]["facts"] = json!([]);
         }
         let params = review_params(&[&package], mode);
-        let reply = dispatch(CHECK, &params, &PackagesPeer(&[]), &store, &OneFleet).await;
+        let reply = dispatch(
+            CHECK,
+            &params,
+            &PackagesPeer(&[&package]),
+            &store,
+            &OneFleet,
+        )
+        .await;
         assert_eq!(reply, expected);
     }
 }

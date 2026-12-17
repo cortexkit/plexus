@@ -32,7 +32,12 @@ and guide bytes; no connector code is run.
   requires `rows: []`.
 - `update-action-rows.json`: a reviewed update with added, changed, and removed action rows, including titles.
 - `update-action-rows-keeps-access.json`: a narrower reviewed update removing a titled action while keeping access.
-- `update-connector-added.json`: a plugin gaining its first connector reads as a first install: `update` is null; the version change is in the outer review.
+- `update-connector-added.json`: a plugin gaining its first connector has an
+  update from the exact replaced version, with added connector and sign-in rows.
+- `update-replaces-mismatch.json`: the installed record disagrees with the
+  `replaces` pin; the check refuses with `replaces_mismatch` (not retryable).
+- `update-replaced-unreadable.json`: the old package cannot be read; the check
+  refuses with `replaced_package_unavailable` (retryable).
 - `update-sign-in-added.json`: a credential-free connector gains Linear OAuth sign-in.
 - `update-sign-in-changed.json`: a connector changes from Linear to resource-bound MCP OAuth sign-in.
 - `update-tools-changed.json`: a connector moves from reviewed actions to server-listed tools, removing its reviewed actions.
@@ -46,7 +51,7 @@ create action rows.
 - `connectorless.json`: a plugin containing only bundled skills or flows. Its
   checked fact has `connector: null` and empty needs, warnings, and choices.
   The test also checks that replacing an installed connector with this package
-  adds a `removed` connector row; gaining a first connector reads as a first install.
+  adds a `removed` connector row.
 - `old-mode.json`: a request without `review`, byte-identical to
   `../catalog-consumer-plexus-check/plugin-check-linear.json`. The test also
   checks that unknown and non-string `review` values retain these bytes.
@@ -54,11 +59,27 @@ create action rows.
   canonical JSON. The size test separately checks that exactly 1 MiB is
   accepted.
 
-Every accepted compact/v2 check has one fact per requested plugin, including a
+Every accepted compact/v2 check has one fact per added plugin, including a
 null connector for a package that adds no service connection. Facts always have
 an empty `choices` array; install-card picks appear only under `card_picks`.
 A refused check keeps the existing refusal reply and has no `facts` member;
 each refusal already names its package.
+
+## The replaced version
+
+Entorhinal sends `replaces` on added entries that update an installed package,
+and only when the consumer advertises `ck-catalog-consumer-check-replaces/v1`.
+It is a package pin with the same name and kind and the installed version,
+manifest digest, and archive digest. If Service Connections has an install
+record, the version and both digests must match that record. Otherwise the check
+reads and verifies the old package by the pin before comparing its connector.
+An accepted update never has `update: null`. First installs omit `replaces` and
+have `update: null`; requests without the pin still support the legacy comparison
+against an existing install record.
+
+A `present` plugin is a dependency, not an added entry. Its own package manifest
+determines whether it has a connector. Without one it needs no install record;
+with one, the record must match the package name and both digests.
 
 ## Update rows
 
@@ -71,7 +92,7 @@ a closed set:
 
 | `label` | changes | `before` / `after` value |
 | --- | --- | --- |
-| `connector` | removed | `{name, url, tools, reads?, writes?}`; `tools` is `from_server` or `reviewed`, and the integer counts appear only for `reviewed` |
+| `connector` | added, removed | `{name, url, tools, reads?, writes?}`; `tools` is `from_server` or `reviewed`, and the integer counts appear only for `reviewed`. An added connector uses the full connector fact, including `scopes` when declared. |
 | `url` | changed | the server address, a string |
 | `tools` | changed | `"from_server"` or `"reviewed"` |
 | `sign_in` | added, removed, changed | `{provider, resource?}`; `resource` only for the general MCP sign-in |
@@ -80,6 +101,8 @@ a closed set:
 A server-listed plugin's tools changing on the server is approved as a held tool
 revision, not in the install review. Action rows still appear for a server-listed
 plugin when its package's reviewed overrides (`actions_baseline`) change.
+When a package gains its first connector, the connector is one row rather than
+one row per action, and a sign-in row is added if the connector requires it.
 
 Regenerate the replies from the repository root:
 

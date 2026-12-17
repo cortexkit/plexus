@@ -992,11 +992,13 @@ fn privileged_ops_are_absent_from_the_tool_surface() {
 fn manifest_declares_plugin_catalog_consumer() {
     let manifest = build("plexus");
     let encoded = serde_json::to_value(&manifest).unwrap();
-    assert!(encoded["capabilities"]["provides"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|value| value == "ck-catalog-consumer-plugin/v1"));
+    let capabilities = encoded["capabilities"]["provides"].as_array().unwrap();
+    for capability in [
+        "ck-catalog-consumer-plugin/v1",
+        "ck-catalog-consumer-check-replaces/v1",
+    ] {
+        assert!(capabilities.iter().any(|value| value == capability));
+    }
     let ProviderRole::ManagementSurface { operations, .. } = &manifest.provides[1] else {
         panic!("plexus must expose a ManagementSurface role");
     };
