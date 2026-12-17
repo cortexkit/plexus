@@ -83,8 +83,6 @@ impl Measurement {
 pub(crate) struct Report<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     budget_request_id: Option<&'a str>,
-    // Remove this member once the Spending Tracker no longer requires it.
-    charge_basis: ChargeBasis,
     measurements: Vec<Measurement>,
     model: &'a str,
     occurred_at_ms: i64,
@@ -105,7 +103,6 @@ impl<'a> Report<'a> {
     ) -> Self {
         Self {
             budget_request_id: None,
-            charge_basis: ChargeBasis::MeteredApi,
             measurements: vec![Measurement::new(
                 MEASUREMENT_KEYS[0],
                 1,
@@ -118,11 +115,6 @@ impl<'a> Report<'a> {
             producer_ref,
             provider,
         }
-    }
-
-    pub(crate) fn with_charge_basis(mut self, charge_basis: ChargeBasis) -> Self {
-        self.charge_basis = charge_basis;
-        self
     }
 
     /// Link the budget request that allowed this use, never its hold ID.

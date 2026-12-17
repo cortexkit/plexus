@@ -274,6 +274,10 @@ impl Peer {
             .as_i64()
             .is_some_and(|at| at > 0));
         expected["params"]["occurred_at_ms"] = call.envelope["params"]["occurred_at_ms"].clone();
+        assert!(
+            call.envelope["params"].get("charge_basis").is_none(),
+            "usage reports leave the charge basis to the vault"
+        );
         assert_eq!(call.wire, serde_json::to_vec(&expected).unwrap());
         if let Some(dir) = std::env::var_os("PLEXUS_CAPTURE_USAGE_REPORTS") {
             fs::write(Path::new(&dir).join(capture_name), &call.wire).unwrap();
@@ -1318,6 +1322,9 @@ fn expected_usage(
     ))
     .unwrap();
     let params = request["params"].as_object_mut().unwrap();
+    // The Tracker sample still shows the optional charge basis, but Plexus
+    // leaves it out: the Tracker reads the basis from the vault instead.
+    params.remove("charge_basis");
     if let Some(hold) = hold {
         params.insert("budget_request_id".into(), json!(hold));
     } else {

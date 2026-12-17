@@ -857,7 +857,7 @@ impl RoutingPeer for PricedExa {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn paid_search_checks_and_reports_the_basis_from_the_latest_vault_listing() {
+async fn paid_search_checks_the_basis_from_the_latest_vault_listing_without_reporting_it() {
     let db = Scratch::database("search-charge-basis");
     let store = Arc::new(
         PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
@@ -946,8 +946,10 @@ async fn paid_search_checks_and_reports_the_basis_from_the_latest_vault_listing(
                 |row| row.get(0),
             )
             .unwrap();
+        // The Tracker reads the basis from the vault, so the usage report
+        // leaves it out whichever basis decided the spend check.
         let report: Value = serde_json::from_str(&params).unwrap();
-        assert_eq!(report["charge_basis"], basis);
+        assert!(report.get("charge_basis").is_none(), "{basis}: {report}");
     };
     search("library opening hours", 1, 1, "metered_api");
 

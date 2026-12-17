@@ -93,7 +93,6 @@ struct MeteredSearch<'a> {
     backend: &'a dyn WebSearchBackend,
     budget: Option<&'a budget::CatalogBudgetPeer>,
     route: &'a RouteRef,
-    charge_basis: ChargeBasis,
     prices_results: bool,
     occurred_at_ms: i64,
     attribution: Option<&'a budget::Attribution>,
@@ -132,7 +131,6 @@ fn dispatch_paid<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 metering.occurred_at_ms,
                 metering.attribution,
             )
-            .with_charge_basis(metering.charge_basis)
             .with_budget_request(metering.budget_request_id)
             .with_result_count(results, metering.prices_results),
         )
@@ -984,7 +982,6 @@ impl WebSearchService {
                             backend: backend.as_ref(),
                             budget: self.budget_peer.as_ref(),
                             route: &selection.route,
-                            charge_basis,
                             prices_results: selection.prices_results(),
                             occurred_at_ms: self.now_ms(),
                             attribution: audit.budget_attribution.as_ref(),
@@ -1308,8 +1305,6 @@ impl WebSearchService {
                     backend: backend.as_ref(),
                     budget: self.budget_peer.as_ref(),
                     route: &stored.route,
-                    // Settle the filed card as usual, but report the key's current basis.
-                    charge_basis: self.charge_basis(&reservation.credential_fingerprint),
                     prices_results: stored.prices_results,
                     occurred_at_ms: self.now_ms(),
                     attribution: Some(&attribution),
