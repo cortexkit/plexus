@@ -950,6 +950,7 @@ async fn paid_search_checks_the_basis_from_the_latest_vault_listing_without_repo
         // leaves it out whichever basis decided the spend check.
         let report: Value = serde_json::from_str(&params).unwrap();
         assert!(report.get("charge_basis").is_none(), "{basis}: {report}");
+        assert_eq!(report["auth_selection"], "apikey:exa", "{basis}: {report}");
     };
     search("library opening hours", 1, 1, "metered_api");
 

@@ -278,6 +278,10 @@ impl Peer {
             call.envelope["params"].get("charge_basis").is_none(),
             "usage reports leave the charge basis to the vault"
         );
+        assert_eq!(
+            call.envelope["params"]["auth_selection"], EXA_CREDENTIAL,
+            "usage reports name the paying vault credential"
+        );
         assert_eq!(call.wire, serde_json::to_vec(&expected).unwrap());
         if let Some(dir) = std::env::var_os("PLEXUS_CAPTURE_USAGE_REPORTS") {
             fs::write(Path::new(&dir).join(capture_name), &call.wire).unwrap();
@@ -1325,6 +1329,9 @@ fn expected_usage(
     // The Tracker sample still shows the optional charge basis, but Plexus
     // leaves it out: the Tracker reads the basis from the vault instead.
     params.remove("charge_basis");
+    // Without the basis, the Tracker prices the call by the vault credential
+    // it was sent with, so every report names that credential.
+    params.insert("auth_selection".into(), json!(EXA_CREDENTIAL));
     if let Some(hold) = hold {
         params.insert("budget_request_id".into(), json!(hold));
     } else {

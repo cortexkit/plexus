@@ -410,6 +410,8 @@ fn paid_search_reports_each_possible_dispatch_without_a_verdict_owner() {
             assert!(params.get("budget_request_id").is_none());
             // The Tracker takes the charge basis from the vault, not from usage.
             assert!(params.get("charge_basis").is_none(), "{params}");
+            // It finds that basis through the credential the dispatch used.
+            assert_eq!(params["auth_selection"], "test:exa", "{params}");
         }
     }
 }

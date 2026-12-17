@@ -125,6 +125,8 @@ fn invoke_records_credentialed_but_not_anonymous_dispatches() {
     assert_eq!(rows[0].producer_ref, requests[0].request_id);
     let params: Value = serde_json::from_str(&rows[0].params_json).unwrap();
     assert_eq!(params["model"], "search");
+    // A connector report names the vault credential its dispatch used.
+    assert_eq!(params["auth_selection"], "test:exa", "{params}");
     assert_eq!(params["measurements"].as_array().unwrap().len(), 1);
     assert!(params.get("budget_request_id").is_none());
     assert!(params.get("owner").is_none());

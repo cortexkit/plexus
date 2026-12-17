@@ -2543,10 +2543,15 @@ where
             self.abandon_unsent_reservation(reservation);
         }
         let usage = || {
+            // Name the vault credential this dispatch resolved the key from,
+            // not one read separately, so a rebind cannot mislabel the call.
+            let auth_selection = handle
+                .as_ref()
+                .map(|crate::credentials::ConnectionCredentialBinding::Reference(id)| id.as_str());
             if response.transmission == TransmissionState::NotSent {
                 None
             } else if let Some(build) = search_usage {
-                build(&response)
+                build(&response).map(|report| report.with_auth_selection(auth_selection))
             } else {
                 self.connector_usage_owner
                     .as_ref()
@@ -2559,6 +2564,7 @@ where
                             occurred_at_ms,
                             Some(owner),
                         )
+                        .with_auth_selection(auth_selection)
                     })
             }
         };
