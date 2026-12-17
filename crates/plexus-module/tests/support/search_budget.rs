@@ -16,6 +16,7 @@ use std::time::Instant;
 use subc_protocol::manifest::{
     CapabilityDeclarations, ManagementOperation, ManagementOperationKind,
 };
+use tokio::sync::Notify;
 
 #[path = "search_budget/wire.rs"]
 mod wire;
@@ -69,6 +70,8 @@ struct Peer {
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     answer: Arc<Mutex<Option<Value>>>,
     refusal: Arc<Mutex<Option<Value>>>,
+    bound: Arc<Notify>,
+    usage_received: Arc<Notify>,
 }
 
 struct RecordedCall {
@@ -84,6 +87,10 @@ impl Peer {
         let scripted = answer.clone();
         let refusal = Arc::new(Mutex::new(None::<Value>));
         let refused = refusal.clone();
+        let bound = Arc::new(Notify::new());
+        let route_bound = bound.clone();
+        let usage_received = Arc::new(Notify::new());
+        let usage_recorded = usage_received.clone();
         let caller = serde_json::to_value(caller).unwrap();
         let task = tokio::spawn(async move {
             let mut ingested = HashMap::new();
@@ -149,6 +156,11 @@ impl Peer {
                 )
                 .unwrap();
                 write_frame(&mut stream, &response).await.unwrap();
+                if frame.header.channel == 0 {
+                    route_bound.notify_one();
+                } else if request["method"] == "spend.event.ingest" {
+                    usage_recorded.notify_one();
+                }
             }
         });
         Self {
@@ -156,6 +168,8 @@ impl Peer {
             calls,
             answer,
             refusal,
+            bound,
+            usage_received,
         }
     }
 
@@ -178,6 +192,30 @@ impl Peer {
             .collect()
     }
 
+    async fn search_until_verdict(
+        &self,
+        route: &mut (TcpStream, (u16, u32)),
+        query: &str,
+    ) -> (Value, usize) {
+        timeout(Duration::from_secs(8), async {
+            // The daemon can list the Tracker before Service Connections gets
+            // its own catalog update and finishes opening the budget route.
+            self.bound.notified().await;
+            let mut unchecked_probes = 0;
+            loop {
+                let body =
+                    federated_body(search(route, &format!("{query} {unchecked_probes}")).await);
+                if !self.calls("budget.verdict").is_empty() {
+                    return (body, unchecked_probes);
+                }
+                assert_eq!(body["result"]["cached"], false, "{body}");
+                unchecked_probes += 1;
+            }
+        })
+        .await
+        .expect("Service Connections did not ask the Tracker for a verdict")
+    }
+
     fn capture_last(&self, method: &str, filename: &str) {
         let calls = self.calls.lock().unwrap();
         let call = calls
@@ -191,11 +229,36 @@ impl Peer {
     async fn wait_usage(&self, count: usize) {
         timeout(Duration::from_secs(8), async {
             while self.calls("spend.event.ingest").len() < count {
-                sleep(Duration::from_millis(10)).await;
+                self.usage_received.notified().await;
             }
         })
         .await
         .expect("usage should drain to the running owner");
+    }
+
+    async fn assert_worker_probe_usage(&self, unchecked_probes: usize, verdicts: &[Value]) {
+        self.wait_usage(unchecked_probes).await;
+        let reports = self.calls("spend.event.ingest");
+        assert_eq!(reports.len(), unchecked_probes);
+        let mut references = HashSet::new();
+        for call in &reports {
+            let params = &call["params"];
+            assert_eq!(
+                params["owner"],
+                json!({"agent_id":"example-alfonso","project_id":"example-project"})
+            );
+            assert!(params.get("budget_request_id").is_none());
+            assert!(params.get("hold_id").is_none());
+            let reference = params["producer_ref"].as_str().unwrap();
+            assert!(
+                references.insert(reference),
+                "duplicate probe report: {reference}"
+            );
+            let budget_request_id = format!("plexus:ws:{reference}");
+            for checked in verdicts {
+                assert_ne!(checked["params"]["request_id"], budget_request_id);
+            }
+        }
     }
 
     fn assert_usage_frame(&self, reference: &str, mut expected: Value, capture_name: &str) {
@@ -962,13 +1025,25 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(warning_count(OUTAGE), 0, "no Tracker was installed");
     assert_eq!(warning_count("holding pending usage reports for retry"), 0);
     let budget = budget_peer(&connection, &daemon, plexus.clone()).await;
-    wait_for_peer(&mut operator, "astrocyte").await;
+    let (body, initial_probes) = budget
+        .search_until_verdict(&mut worker, "the owner was installed")
+        .await;
+    assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+    let initial_verdicts = budget.calls("budget.verdict");
+    assert_eq!(initial_verdicts.len(), 1);
+    budget
+        .assert_worker_probe_usage(initial_probes, &initial_verdicts)
+        .await;
+    let initial_outages = usize::from(initial_probes > 0);
+    assert_eq!(warning_count(OUTAGE), initial_outages);
+    assert_eq!(warning_count(RECOVERY), initial_outages);
 
     let spoof = federated_body(send_tool_request(&mut worker.0, worker.1, 4, manifest::WEB_SEARCH_TOOL,
         json!({"query":"identity from arguments", "agent_id":"not-stamped", "project_id":"not-stamped"})).await);
     assert_eq!(spoof["error"]["code"], "invalid_query", "{spoof}");
-    assert!(
-        budget.calls("budget.verdict").is_empty(),
+    assert_eq!(
+        budget.calls("budget.verdict").len(),
+        1,
         "arguments must not reach the budget owner"
     );
     for (sample_name, format) in [
@@ -998,13 +1073,13 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     }
     assert_eq!(
         budget.calls("budget.verdict").len(),
-        4,
+        5,
         "neither refusal is cached"
     );
     let calls = budget.calls("budget.verdict");
-    assert_eq!(calls[0]["params"]["agent_id"], "example-alfonso");
-    assert_eq!(calls[0]["params"]["project_id"], "example-project");
-    assert_eq!(calls[0]["params"]["est_cost_nanos"], 10_000_000);
+    assert_eq!(calls[1]["params"]["agent_id"], "example-alfonso");
+    assert_eq!(calls[1]["params"]["project_id"], "example-project");
+    assert_eq!(calls[1]["params"]["est_cost_nanos"], 10_000_000);
 
     for (field, value) in [
         ("scope", "workspace"),
@@ -1051,8 +1126,11 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         let body = federated_body(search(&mut worker, query).await);
         assert_eq!(body["result"]["cached"], false, "{body}");
         assert_eq!(body["result"]["results"].as_array().unwrap().len(), 1);
-        budget.wait_usage(reports).await;
-        assert_eq!(budget.calls("spend.event.ingest").len(), reports);
+        budget.wait_usage(initial_probes + reports).await;
+        assert_eq!(
+            budget.calls("spend.event.ingest").len(),
+            initial_probes + reports
+        );
         let verdict = budget.calls("budget.verdict").pop().unwrap();
         assert_eq!(verdict["params"]["est_cost_nanos"], estimate);
         let request_id = verdict["params"]["request_id"].as_str().unwrap();
@@ -1085,8 +1163,8 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(budget.calls("budget.verdict").len(), count);
     router.set_answer(Some(serde_json::from_str(PRICE).unwrap()));
 
-    assert_eq!(warning_count(OUTAGE), 0);
-    assert_eq!(warning_count(RECOVERY), 0);
+    assert_eq!(warning_count(OUTAGE), initial_outages);
+    assert_eq!(warning_count(RECOVERY), initial_outages);
     budget.set_answer(None);
     for (index, query) in ["slow owner first", "slow owner second"]
         .into_iter()
@@ -1107,7 +1185,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert!((count + 1..=count + 2).contains(&budget.calls("budget.verdict").len()));
     assert_eq!(
         warning_count(OUTAGE),
-        1,
+        initial_outages + 1,
         "an installed Tracker that never replies warns once"
     );
     assert_eq!(warning_count("budget.verdict timeout"), 1);
@@ -1118,7 +1196,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let invoked = federated_body(send_tool_request(&mut worker.0, worker.1, 200,
         manifest::INVOKE_TOOL, json!({"op":"call","connection":exa,"action":"search","args":{"query":"invoke usage fixture"}})).await);
     assert!(invoked.get("result").is_some(), "{invoked}");
-    budget.wait_usage(6).await;
+    budget.wait_usage(initial_probes + 6).await;
     let invokes = budget.calls("spend.event.ingest");
     let invoke = invokes
         .iter()
@@ -1142,7 +1220,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let body =
         federated_body(search(&mut head, "the owner can enforce limits after a timeout").await);
     assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
-    assert_eq!(warning_count(RECOVERY), 1);
+    assert_eq!(warning_count(RECOVERY), initial_outages + 1);
     for (reason, error, answer, expected_outages) in [
         (
             "budget.verdict refusal code=\"malformed\" field=\"est_cost_nanos\"",
@@ -1168,27 +1246,31 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
             assert!(body.get("result").is_some(), "{body}");
         }
         assert_eq!(warning_count(reason), 1, "{reason}");
-        assert_eq!(warning_count(OUTAGE), expected_outages);
+        assert_eq!(warning_count(OUTAGE), initial_outages + expected_outages);
         budget.set_refusal(None);
         budget.set_answer(Some(sample("verdict-refuse")));
         let body = federated_body(search(&mut head, "the owner can enforce limits again").await);
         assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
-        assert_eq!(warning_count(RECOVERY), expected_outages);
+        assert_eq!(warning_count(RECOVERY), initial_outages + expected_outages);
     }
 
     // Let the four unchecked searches report before replacing the stand-in.
-    budget.wait_usage(10).await;
+    budget.wait_usage(initial_probes + 10).await;
     let mut verdicts = budget.calls("budget.verdict");
     drop(budget);
     wait_for_peer_state(&mut operator, "astrocyte", false).await;
     let body = federated_body(search(&mut head, "running owner went away").await);
     assert!(body.get("result").is_some(), "{body}");
-    assert_eq!(warning_count(OUTAGE), 3);
+    assert_eq!(warning_count(OUTAGE), initial_outages + 3);
     let budget = budget_peer(&connection, &daemon, plexus).await;
-    wait_for_peer(&mut operator, "astrocyte").await;
-    let body = federated_body(search(&mut head, "the owner returned").await);
+    let (body, unchecked_probes) = budget
+        .search_until_verdict(&mut worker, "the owner returned")
+        .await;
     assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
-    assert_eq!(warning_count(RECOVERY), 3);
+    assert_eq!(budget.calls("budget.verdict").len(), 1);
+    let expected_outages = initial_outages + 3 + usize::from(unchecked_probes > 0);
+    assert_eq!(warning_count(OUTAGE), expected_outages);
+    assert_eq!(warning_count(RECOVERY), expected_outages);
 
     fs::write(read_log.with_extension("unavailable"), "").unwrap();
     budget.set_answer(Some(sample("verdict-allow-with-hold")));
@@ -1197,11 +1279,15 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let release = budget.calls("budget.release");
     assert_eq!(release.len(), 1);
     assert_eq!(release[0]["params"], sample("release-request"));
-    assert!(budget.calls("spend.event.ingest").is_empty());
+    let returned_verdicts = budget.calls("budget.verdict");
+    assert_eq!(returned_verdicts.len(), 2);
+    budget
+        .assert_worker_probe_usage(unchecked_probes, &returned_verdicts)
+        .await;
     budget.capture_last("budget.verdict", "budget.verdict.request.json");
     budget.capture_last("budget.release", "budget.release.request.json");
 
-    verdicts.extend(budget.calls("budget.verdict"));
+    verdicts.extend(returned_verdicts);
     let mut ids = HashSet::new();
     for call in verdicts {
         let params = &call["params"];
