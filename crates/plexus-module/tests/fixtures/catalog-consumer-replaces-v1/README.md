@@ -1,0 +1,55 @@
+# Catalog consumer check replacements (v1)
+
+A stand-in plugin consumer declares
+`ck-catalog-consumer-check-replaces/v1` in `capabilities.provides` unless a
+sample says otherwise. Each `request_bytes` string is the UTF-8 JSON request
+body for `catalog_consumer.check`, recorded at the consumer transport from
+`catalog.review_prepare`. The generator refreshes a review with a fixed
+fixture connection reference, so it does not have to mask request bytes.
+
+| File | Scenario |
+| --- | --- |
+| `first-install.json` | First install; no `replaces`. |
+| `update.json` | Update from the exact `1.0.0` pin in the fleet lock to `2.0.0`. |
+| `present-dependency.json` | An added plugin depends on an installed connectorless plugin. The dependency is `status: "present"` and has no `replaces`. |
+| `update-without-capability.json` | The same update as `update.json` to a non-advertising consumer; only `replaces` is absent. |
+| `null-update.json` | An opted-in consumer answers with `update: null`. The review fails with `consumer_contract_violation`. |
+| `replaces-mismatch.json` | An opted-in consumer reports `replaces_mismatch`. The review fails with `consumer_refused`. |
+| `replaced-package-unavailable.json` | An opted-in consumer reports `replaced_package_unavailable`. The review fails with retryable `consumer_unavailable`. |
+| `phone-update.json` | The paired phone prepares a successful update review, applies it, and reads its applied status. |
+| `phone-null-update.json` | The paired phone's prepare fails with `consumer_contract_violation`. |
+| `phone-replaces-mismatch.json` | The paired phone's prepare fails with `consumer_refused`, preserving `replaces_mismatch`. |
+| `phone-replaced-package-unavailable.json` | The paired phone's prepare gets a retryable refusal. If the read fails again at apply, status stays pending and retrying the same request key can apply the update. |
+
+For refusal cases, `consumer_reply_bytes` is the stand-in's reply body,
+`review_request_bytes` is the app's review request body, and
+`review_refusal_bytes` is the handler's refusal body. No new review is stored.
+
+The paired-phone samples record the app's requests and handler outcomes as
+`request_bytes` and `reply_bytes`. These samples mask generated review IDs,
+connection references, and review digests consistently across each exchange.
+Only apply creates a review status entry; the two final prepare refusals
+create none.
+
+`replaces` uses the ordinary package entry shape without `status`:
+
+- Signed ability, flow, persona, plugin, role, and skill entries have `name`,
+  `version`, `kind`, `manifest_sha256` (raw `ck.json`), `archive_sha256`,
+  `publisher_fingerprint`, `root`, `range`, `trust`, `capabilities`,
+  `has_scripts`, and `root_certified`.
+- Signed memory profile entries use those same fields and include `role`
+  when the pin carries a memory role.
+- GitHub skill entries instead have `name`, `version` (commit), `kind`,
+  `source`, `repository`, `skill`, `content_sha256`, `root`, and `range`.
+
+The installed archive for a signed entry can be read via
+`catalog.read_member {archive_sha256, path: "ck.json"}`. An opted-in v2 plugin
+consumer must return `update.from_version` equal to `replaces.version`.
+
+Verify or regenerate from the worktree root (addition of the environment
+variable writes the samples):
+
+```sh
+cargo test --workspace --all-targets --locked -- catalog_consumer_replaces_v1
+ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- catalog_consumer_replaces_v1
+```
