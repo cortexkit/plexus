@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::FederatedCaller;
-use crate::consent_card::{request_body, service_label, ParkedApproval};
+use crate::consent_card::{request_body, service_label, ParkedApproval, TransientPreview};
 use crate::jcs::{self, JcsError};
 use crate::scope::CallScope;
 use crate::storage::target_rules::{Declaration, PairedRuleHolder, PairedRuleOffer};
@@ -207,6 +207,17 @@ impl PreparedCard {
         self
     }
 
+    /// File the call's own arguments as a temporary preview in place of the
+    /// stored one. Approvals keeps the text only while the card is pending, so
+    /// nothing a paired computer sent stays in its history.
+    pub(crate) fn with_transient_preview(mut self, preview: &TransientPreview) -> Self {
+        if let Some(body) = self.body.as_object_mut() {
+            body.remove("preview");
+            body.insert("transient_preview".into(), preview.to_wire());
+        }
+        self
+    }
+
     /// Construct an unfiled pending record and its body. This makes no store
     /// change, liveness query or requester call, including for flow/run claims.
     pub fn invoke(
@@ -315,6 +326,7 @@ impl PreparedCard {
                 complete_preview: input.complete_preview,
                 args_digest: &record.binding.args_digest,
                 expires_in_ms: context.expires_in_ms,
+                transient_preview: None,
             },
             input.prompt,
             Value::Array(choice_options(record.standing_choices_offered)),

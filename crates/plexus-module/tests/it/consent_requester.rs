@@ -76,6 +76,12 @@ impl Drop for Daemon {
 }
 impl Daemon {
     async fn new() -> Self {
+        Self::providing(&[]).await
+    }
+
+    /// A daemon whose fake Cingulate advertises `provides` in its manifest's
+    /// `capabilities.provides`, as `catalog.list` reports them.
+    async fn providing(provides: &[&str]) -> Self {
         let _boot = DAEMON_BOOT.lock().await;
         let scratch = Scratch::directory("cingulate-requester");
         let connection = scratch.join("connection.json");
@@ -86,7 +92,7 @@ impl Daemon {
         let executable = cortexkit_test_support::ckdev_binary(std::env::current_exe().unwrap());
         let module = |id: &str| {
             json!({"program":launcher, "args":["test", executable, "consent_requester::cingulate_module_fixture"], "reserved":true,
-            "env":{"HOME":home, "XDG_DATA_HOME":home, "CONSENT_FIXTURE_CONNECTION":connection, "CONSENT_FIXTURE_ROOT":scratch.path(), "CONSENT_FIXTURE_MODULE":id}})
+            "env":{"HOME":home, "XDG_DATA_HOME":home, "CONSENT_FIXTURE_CONNECTION":connection, "CONSENT_FIXTURE_ROOT":scratch.path(), "CONSENT_FIXTURE_MODULE":id, "CONSENT_FIXTURE_PROVIDES":provides.join(",")}})
         };
         let config_path = scratch.join("daemon.jsonc");
         atomic_json(
@@ -202,6 +208,14 @@ async fn cingulate_module_fixture() {
         .to_string();
     let mut module_manifest = manifest::build(&id);
     if id == "cingulate" {
+        let provides = std::env::var("CONSENT_FIXTURE_PROVIDES").unwrap_or_default();
+        if !provides.is_empty() {
+            module_manifest.capabilities = Some(subc_protocol::manifest::CapabilityDeclarations {
+                provides: provides.split(',').map(str::to_owned).collect(),
+                requires: Vec::new(),
+                must_never_reach: Vec::new(),
+            });
+        }
         module_manifest.provides.retain(|role| {
             matches!(
                 role,
@@ -314,6 +328,22 @@ async fn cingulate_module_fixture() {
         atomic_json(&root.join("calls.json"), &json!(calls));
         let behavior: Value =
             serde_json::from_slice(&fs::read(root.join("behavior.json")).unwrap()).unwrap();
+        // Serve recorded reply bytes as they are, without checking the request.
+        if let Some(bytes) = behavior["raw_reply"].as_str() {
+            let refusal = behavior["refusal"].as_bool().unwrap_or(false);
+            respond(
+                &mut stream,
+                &frame,
+                if refusal {
+                    FrameType::Error
+                } else {
+                    FrameType::Response
+                },
+                bytes.as_bytes().to_vec(),
+            )
+            .await;
+            continue;
+        }
         if let Some(prefix) = behavior["vector"].as_str() {
             let expected = fs::read(fixtures().join(format!("{prefix}-request.json"))).unwrap();
             assert_eq!(frame.body, expected, "vector request bytes");
@@ -355,6 +385,7 @@ async fn cingulate_module_fixture() {
                 "requester_ref",
                 "args_digest",
                 "preview",
+                "transient_preview",
                 "facts",
             ];
             assert!(
@@ -377,6 +408,14 @@ async fn cingulate_module_fixture() {
             assert_eq!(options.last().unwrap()["effect"], "decline");
             let id = format!("el_{}", cards.len() + 1);
             let mut record = params.clone();
+            // Approvals keeps a temporary preview's text out of every read and
+            // records only its digest.
+            if let Some(preview) = record.as_object_mut().unwrap().remove("transient_preview") {
+                assert!(params.get("preview").is_none(), "{params}");
+                record["preview_digest"] = json!(plexus_core::jcs::sha256_hex(
+                    &plexus_core::jcs::canonicalize(&preview).unwrap()
+                ));
+            }
             record["elicitation_id"] = json!(id);
             record["state"] = json!("pending");
             cards.insert(id.clone(), record);
@@ -481,7 +520,21 @@ impl Fixture {
     }
 
     async fn with_email_target(targeted: bool) -> Self {
-        let daemon = Daemon::new().await;
+        Self::build(targeted, None).await
+    }
+
+    /// A server-listed plugin connector (`tools: "from_server"`). With
+    /// `advertised`, the fake Cingulate advertises `transient-preview/v1`.
+    async fn plugin(advertised: bool) -> Self {
+        Self::build(false, Some(advertised)).await
+    }
+
+    async fn build(targeted: bool, plugin: Option<bool>) -> Self {
+        let daemon = if plugin == Some(true) {
+            Daemon::providing(&["transient-preview/v1"]).await
+        } else {
+            Daemon::new().await
+        };
         let database = Scratch::database("consent-held-call");
         let store = Arc::new(
             PlexusStore::open(&StorageDescriptor {
@@ -562,7 +615,7 @@ impl Fixture {
             baseline["targets"] = json!([{"pointer":"/to", "kind":"email"}]);
             baseline["words"] = json!({"to":"send mail to", "does":"sends mail"});
         }
-        let reviewed = plexus_core::ingest_value(json!({
+        let mut manifest = json!({
             "schema_version":1,"key":"mock","name":"Mock Chat","description":"Consent requester fixture",
             "reuse_path":"mcp_direct","reuse_rationale":"Test fixture","tier":"S1",
             "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},
@@ -571,7 +624,12 @@ impl Fixture {
             "actions_baseline":[baseline],
             "defaults":{"ask_first_risk":["write","destructive"],"rate_limit":{"calls_per_min":30}},
             "availability":"ga"
-        })).unwrap();
+        });
+        if plugin.is_some() {
+            manifest["tools"] = json!("from_server");
+            manifest["actions_baseline"] = json!([]);
+        }
+        let reviewed = plexus_core::ingest_value(manifest).unwrap();
         store.upsert_manifest("system", &reviewed).unwrap();
         let scopes = Arc::new(Scopes(Mutex::new(head())));
         let credentials = StubCredentialSource::default();
@@ -978,6 +1036,7 @@ fn all_vendored_cingulate_bytes_match_the_pinned_checksums() {
         "consent-requester-v1",
         "consent-requester-v2",
         "consent-late-answer-v1",
+        "transient-preview-v1",
     ] {
         let root = fixtures().join(directory);
         for row in fs::read_to_string(root.join("SHA256SUMS")).unwrap().lines() {
@@ -1118,4 +1177,181 @@ async fn a_late_answer_does_not_execute_until_the_agent_recalls() {
     assert_eq!(f.rows()[0].status, "pending");
     assert!(f.call("recall", "hello").is_ok());
     assert_eq!(f.sent(), 1);
+}
+
+/// Service Connections' own filings for server-listed plugin cards, pinned in
+/// `tests/fixtures/plugin-transient-preview-v1/` (see its README).
+fn plugin_preview_fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin-transient-preview-v1")
+}
+
+/// Compare `body` with the pinned filing `file`, or rewrite it and its
+/// checksum when `PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES` is set.
+fn pin_plugin_filing(file: &str, body: &Value) {
+    let bytes = format!("{}\n", serde_json::to_string_pretty(body).unwrap());
+    let checksum = format!("{:x}  {file}", Sha256::digest(bytes.as_bytes()));
+    let root = plugin_preview_fixtures();
+    if std::env::var_os("PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES").is_some() {
+        fs::write(root.join(file), &bytes).unwrap();
+        let sums_path = root.join("SHA256SUMS");
+        let prior = fs::read_to_string(&sums_path).unwrap_or_default();
+        let mut sums = prior
+            .lines()
+            .filter(|line| !line.ends_with(&format!("  {file}")))
+            .chain(std::iter::once(checksum.as_str()))
+            .collect::<Vec<_>>();
+        sums.sort_by_key(|line| line.split_once("  ").unwrap().1);
+        fs::write(sums_path, format!("{}\n", sums.join("\n"))).unwrap();
+    }
+    assert_eq!(fs::read_to_string(root.join(file)).unwrap(), bytes);
+    assert!(fs::read_to_string(root.join("SHA256SUMS"))
+        .unwrap()
+        .lines()
+        .any(|line| line == checksum));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plugin_card_files_a_transient_preview_and_dispatches_its_approval() {
+    let f = Fixture::plugin(true).await;
+    assert!(matches!(
+        f.engine
+            .authorize(f.request("original", "hello\nsecond line")),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    let mut body = f.ops(CONSENT_REQUEST)[0].clone();
+    assert!(body.get("preview").is_none(), "{body}");
+    assert_eq!(
+        body["transient_preview"],
+        json!({"label":"What it sends","text":"text: hello\nsecond line"})
+    );
+    assert_eq!(body["requester_ref"], f.rows()[0].request_id);
+    assert!(body["expires_in_ms"].as_i64().is_some_and(|ttl| ttl > 0));
+    body["requester_ref"] = json!("req_fixture");
+    body["expires_in_ms"] = json!(60000);
+    pin_plugin_filing("local-consent-request.json", &body);
+
+    f.daemon.behavior(json!({"answer":"approve"}));
+    let sent = f.call("recall", "hello\nsecond line").unwrap();
+    assert_eq!(sent.transmission, TransmissionState::Sent);
+    assert_eq!(f.sent(), 1);
+    let row = &f.rows()[0];
+    assert_eq!(row.status, "consumed");
+    assert!(row.args_snapshot.is_null(), "{row:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plugin_card_is_refused_unsent_when_cingulate_does_not_advertise_transient_previews() {
+    let f = Fixture::plugin(false).await;
+    let reply = f.call("original", "hello");
+    assert!(
+        matches!(reply, Err(Denial::ConsentUnavailable { .. })),
+        "{reply:?}"
+    );
+    assert!(f.ops(CONSENT_REQUEST).is_empty());
+    assert_eq!(f.sent(), 0);
+    assert!(f.rows()[0].args_snapshot.is_null());
+}
+
+/// Approvals' recorded requester replies, served byte for byte over the real
+/// route and read by the same checks Service Connections applies to a held
+/// call's card: the digest it approved and whether a restart withdrew it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn transient_preview_samples_decode_through_the_requester_route() {
+    let daemon = Daemon::new().await;
+    let sample = |name: &str| -> Value {
+        serde_json::from_slice(
+            &fs::read(fixtures().join("transient-preview-v1").join(name)).unwrap(),
+        )
+        .unwrap()
+    };
+    let serve = |step: &Value| {
+        let (bytes, refusal) = match (step["reply"].get("result"), step["reply"].get("error")) {
+            (Some(_), None) => (serde_json::to_string(&step["reply"]).unwrap(), false),
+            (None, Some(error)) => (serde_json::to_string(error).unwrap(), true),
+            _ => panic!("{step}"),
+        };
+        daemon.behavior(json!({"raw_reply":bytes,"refusal":refusal}));
+        let reply = daemon.route.call_scoped(
+            &head(),
+            step["method"].as_str().unwrap(),
+            step["params"].clone(),
+            CONTROL_RPC_TIMEOUT,
+        );
+        if refusal {
+            match reply {
+                Err(ElicitationCallError::Refused { code, message }) => {
+                    assert_eq!(code, step["reply"]["error"]["code"]);
+                    assert_eq!(message, step["reply"]["error"]["message"]);
+                    Value::Null
+                }
+                other => panic!("{other:?}"),
+            }
+        } else {
+            let reply = reply.unwrap();
+            assert_eq!(
+                serde_json::to_vec(&json!({"result":reply})).unwrap(),
+                bytes.as_bytes(),
+                "reply bytes"
+            );
+            reply
+        }
+    };
+    let digest_of = |file: &Value| {
+        let filed = &file["params"]["transient_preview"];
+        TransientPreview {
+            label: "Draft",
+            text: filed["text"].as_str().unwrap().into(),
+        }
+        .digest()
+        .unwrap()
+    };
+    let mut decoded = 0;
+
+    let reads = sample("requester-reads.json");
+    let digest = digest_of(&reads["file"]);
+    assert_eq!(serve(&reads["file"])["elicitation_id"], "el_1");
+    for step in ["get_pending", "await_pending", "get_answered"] {
+        let record = serve(&reads[step]);
+        assert!(preview_digest_matches(&record, &digest), "{step}");
+        assert!(!withdrawn_for_lost_preview(&record), "{step}");
+        assert!(record.get("transient_preview").is_none(), "{step}");
+        decoded += 1;
+    }
+    let answers = serve(&reads["answers"]);
+    assert!(preview_digest_matches(&answers["records"][0], &digest));
+    assert!(!preview_digest_matches(
+        &answers["records"][0],
+        &"0".repeat(64)
+    ));
+    decoded += 1;
+
+    let restart = sample("restart.json");
+    let digest = digest_of(&restart["file"]);
+    serve(&restart["file"]);
+    let before = serve(&restart["requester_get_before_restart"]);
+    assert!(preview_digest_matches(&before, &digest));
+    assert!(!withdrawn_for_lost_preview(&before));
+    let after = serve(&restart["requester_get_after_restart"]);
+    assert!(withdrawn_for_lost_preview(&after));
+    assert!(preview_digest_matches(&after, &digest));
+    decoded += 2;
+
+    // Every other settled-reads step is a device's read on the phone route,
+    // which Service Connections never makes.
+    let settled = sample("settled-reads.json");
+    assert_eq!(serve(&settled["file"])["elicitation_id"], "el_1");
+    decoded += 1;
+
+    let refusals = sample("filing-refusals.json");
+    for step in [
+        "empty_text",
+        "over_size",
+        "long_label",
+        "with_preview",
+        "with_preview_digest",
+    ] {
+        serve(&refusals[step]);
+        decoded += 1;
+    }
+    assert_eq!(decoded, 12);
 }

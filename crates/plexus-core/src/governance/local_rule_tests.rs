@@ -10,6 +10,8 @@ use serde_json::json;
 mod local_card_tests;
 #[path = "vendor_approval_tests.rs"]
 mod vendor_approval_tests;
+#[path = "transient_preview_tests.rs"]
+mod transient_preview_tests;
 
 type Engine = GovernanceEngine<StubCredentialSource, MockTransport>;
 

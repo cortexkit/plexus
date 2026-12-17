@@ -415,6 +415,7 @@ fn expiry_preview_and_other_requester_members_reuse_the_local_body() {
                 complete_preview,
                 args_digest: &card.record.binding.args_digest,
                 expires_in_ms: expiry,
+                transient_preview: None,
             });
             let mut federated = card.body.clone();
             for key in ["prompt", "options", "default"] {
@@ -481,6 +482,7 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
         complete_preview: false,
         args_digest: ARGS_DIGEST,
         expires_in_ms: 42_000,
+        transient_preview: None,
     });
     assert_eq!(
         body,

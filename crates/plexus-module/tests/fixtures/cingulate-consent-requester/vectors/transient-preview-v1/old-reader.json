@@ -1,0 +1,216 @@
+{
+  "answer": {
+    "method": "consent.answer",
+    "params": {
+      "choiceId": "deny",
+      "clientFeatures": [
+        "option-group"
+      ],
+      "elicitationId": "el_1"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_transient_preview_required",
+        "message": "cards with a temporary preview require clientFeatures transient-preview"
+      }
+    },
+    "route": "phone"
+  },
+  "file": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [
+        {
+          "label": "Sync",
+          "value": "Mail may sync the draft to the mail account"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "create_once",
+          "label": "Create draft once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Create this draft in Mail once?",
+      "scope": {
+        "operation": "mail.draft"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Create a Mail draft",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_1"
+      }
+    },
+    "route": "requester"
+  },
+  "get": {
+    "method": "consent.get",
+    "params": {
+      "clientFeatures": [
+        "option-group"
+      ],
+      "elicitationId": "el_1"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_not_found",
+        "message": "elicitation not found"
+      }
+    },
+    "route": "phone"
+  },
+  "later_file": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "allow_once",
+          "label": "Allow once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Not now"
+        }
+      ],
+      "prompt": "Allow interaction with this app?",
+      "scope": {
+        "app": "com.apple.TextEdit"
+      },
+      "target": {
+        "kind": "app",
+        "label": "TextEdit"
+      },
+      "title": "A card without a preview",
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_2"
+      }
+    },
+    "route": "requester"
+  },
+  "list": {
+    "method": "consent.list_pending",
+    "params": {
+      "clientFeatures": [
+        "option-group"
+      ]
+    },
+    "reply": {
+      "result": {
+        "records": [],
+        "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a:option-group"
+      }
+    },
+    "route": "phone"
+  },
+  "preview_open": {
+    "method": "consent.preview_open",
+    "params": {
+      "clientFeatures": [
+        "option-group"
+      ],
+      "elicitationId": "el_1"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_transient_preview_required",
+        "message": "consent.preview_open requires clientFeatures transient-preview"
+      }
+    },
+    "route": "phone"
+  },
+  "watch": {
+    "items": [
+      {
+        "type": "reread"
+      },
+      {
+        "card": {
+          "createdAtMs": 10000,
+          "default": "deny",
+          "elicitationId": "el_2",
+          "expiresAtMs": 70000,
+          "expiresInMs": 60000,
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "execute",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "allow_once",
+              "label": "Allow once"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Not now"
+            }
+          ],
+          "prompt": "Allow interaction with this app?",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "app": "com.apple.TextEdit"
+          },
+          "state": "pending",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "TextEdit"
+          },
+          "title": "A card without a preview",
+          "urgency": "normal"
+        },
+        "cursor": {
+          "instance": "0123456789abcdef0123456789abcdef",
+          "version": 2
+        },
+        "type": "changed"
+      }
+    ],
+    "params": {
+      "clientFeatures": [
+        "option-group"
+      ]
+    },
+    "route": "phone"
+  }
+}

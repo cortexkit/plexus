@@ -14,6 +14,9 @@ mod ask_first;
 #[path = "governance_federated_target_tests.rs"]
 mod target_tests;
 
+#[path = "governance_federated_transient_tests.rs"]
+mod transient_tests;
+
 #[derive(Default)]
 struct Requester {
     cards: Mutex<Vec<Value>>,
@@ -21,6 +24,9 @@ struct Requester {
     reads: AtomicUsize,
     fail: Mutex<Option<String>>,
     supports_presence: std::sync::atomic::AtomicBool,
+    supports_transient_preview: std::sync::atomic::AtomicBool,
+    /// Every `consent.request` body exactly as it was sent.
+    filed: Mutex<Vec<Value>>,
     before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -37,6 +43,10 @@ impl Requester {
 impl ElicitationRoute for Requester {
     fn supports_card_presence(&self) -> bool {
         self.supports_presence.load(Ordering::SeqCst)
+    }
+
+    fn supports_transient_preview(&self) -> bool {
+        self.supports_transient_preview.load(Ordering::SeqCst)
     }
 
     fn call_scoped(
@@ -57,10 +67,20 @@ impl ElicitationRoute for Requester {
         }
         let mut cards = self.cards.lock().unwrap();
         if op == "consent.request" {
+            self.filed.lock().unwrap().push(params.clone());
             let id = format!("el_{}", cards.len());
             let mut card = params;
             card["elicitation_id"] = json!(id);
             card["state"] = json!("pending");
+            // Approvals records only the digest of a temporary preview.
+            if let Some(preview) = card
+                .as_object_mut()
+                .and_then(|card| card.remove("transient_preview"))
+            {
+                card["preview_digest"] =
+                    json!(jcs::sha256_hex(&jcs::canonicalize(&preview).unwrap()));
+                card["filed_transient_preview"] = preview;
+            }
             cards.push(card);
             return Ok(json!({"elicitation_id":id}));
         }
@@ -70,7 +90,12 @@ impl ElicitationRoute for Requester {
             .find(|card| card["elicitation_id"] == params["elicitation_id"])
             .or_else(|| cards.first())
             .unwrap();
-        Ok(card.clone())
+        // Requester reads never carry the preview text.
+        let mut reply = card.clone();
+        if let Some(reply) = reply.as_object_mut() {
+            reply.remove("filed_transient_preview");
+        }
+        Ok(reply)
     }
 }
 

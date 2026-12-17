@@ -1,0 +1,468 @@
+//! Ask-first cards for server-listed plugin tools: the call's own arguments are
+//! filed as a temporary preview, the approved digest is checked before
+//! dispatch, and the held arguments are cleared when the call settles.
+
+use super::*;
+use crate::consent_card::{
+    ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH, CONSENT_GET,
+    CONSENT_REQUEST,
+};
+use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
+use crate::test_scratch::Scratch;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::Duration;
+
+const MARKER: &str = "transient-preview-marker-6f1d0c";
+
+/// A fake Approvals: records filings and answers reads from a queue of
+/// outcomes (`approve`, `deny`, `expired`, `withdrawn`, `lost`, `pending`).
+struct Approvals {
+    advertised: bool,
+    filed: Mutex<Vec<Value>>,
+    outcomes: Mutex<VecDeque<&'static str>>,
+}
+
+impl Approvals {
+    fn new(advertised: bool) -> Arc<Self> {
+        Arc::new(Self {
+            advertised,
+            filed: Mutex::default(),
+            outcomes: Mutex::default(),
+        })
+    }
+
+    fn then(&self, outcomes: &[&'static str]) {
+        self.outcomes.lock().unwrap().extend(outcomes);
+    }
+
+    fn filed(&self) -> Vec<Value> {
+        self.filed.lock().unwrap().clone()
+    }
+}
+
+fn digest_of(preview: &Value) -> String {
+    jcs::sha256_hex(&jcs::canonicalize(preview).unwrap())
+}
+
+/// A requester read of the last filed card in the given outcome.
+fn record(filed: &Value, id: &str, outcome: &str) -> Value {
+    let mut record = json!({"elicitation_id": id, "kind": "consent",
+        "args_digest": filed["args_digest"], "requester_ref": filed["requester_ref"]});
+    if let Some(preview) = filed.get("transient_preview") {
+        record["preview_digest"] = json!(digest_of(preview));
+    }
+    match outcome {
+        "approve" | "deny" => {
+            record["state"] = json!("answered");
+            record["answered_choice_id"] = json!(outcome);
+        }
+        "lost" => {
+            record["state"] = json!("withdrawn");
+            record["withdrawn_reason"] = json!("preview_unavailable");
+        }
+        state => record["state"] = json!(state),
+    }
+    record
+}
+
+impl ElicitationRoute for Approvals {
+    fn supports_transient_preview(&self) -> bool {
+        self.advertised
+    }
+
+    fn call_scoped(
+        &self,
+        _: &CallScope,
+        operation: &str,
+        params: Value,
+        _: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        let mut filed = self.filed.lock().unwrap();
+        if operation == CONSENT_REQUEST {
+            filed.push(params);
+            return Ok(json!({"elicitation_id": format!("card-{}", filed.len())}));
+        }
+        if matches!(operation, CONSENT_AWAIT | CONSENT_GET | CONSENT_DETACH) {
+            let outcome = self
+                .outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or("pending");
+            let id = params["elicitation_id"].as_str().unwrap();
+            return Ok(record(filed.last().unwrap(), id, outcome));
+        }
+        Ok(Value::Null)
+    }
+}
+
+struct LiveAgent;
+
+impl ScopeReader for LiveAgent {
+    fn describe(&self, _: &str, _: &str) -> Result<ScopeDescription, ScopeReadError> {
+        Ok(ScopeDescription {
+            parent: None,
+            expires_at_ms: None,
+            status: ScopeStatus::Live,
+            owner_synced: true,
+            owner_configured: true,
+            live: Some(agent_scope("agent-a", true)),
+        })
+    }
+}
+
+/// Replace the fixture's reviewed manifest with a server-listed one. With
+/// `targets`, an `actions_baseline` override declares `/repo` a destination.
+fn server_listed(store: &PlexusStore, targets: bool) {
+    let mut baseline = json!({"name": "write_item", "risk": "write"});
+    if targets {
+        baseline["targets"] = json!([{"pointer": "/repo", "kind": "email"}]);
+        baseline["words"] = json!({"to": "send to", "does": "sends"});
+    }
+    let manifest = crate::ingest_value(json!({
+        "schema_version": 1, "key": "mock", "name": "Plugin fixture",
+        "description": "A server-listed test connector", "tools": "from_server",
+        "reuse_path": "mcp_direct", "reuse_rationale": "test fixture", "tier": "S1",
+        "transport": {"kind": "mcp_remote", "url": "https://example.invalid/mcp"},
+        "auth": {"mode": "none"}, "credential_bindings": [],
+        "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+        "actions_baseline": [baseline],
+        "defaults": {"ask_first_risk": ["write"], "rate_limit": {"calls_per_min": 60}},
+        "availability": "ga"
+    }))
+    .unwrap();
+    store
+        .upsert_manifest(crate::storage::CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
+}
+
+struct Plugin {
+    engine: Engine,
+    approvals: Arc<Approvals>,
+    database: Scratch,
+}
+
+fn plugin_with(advertised: bool, from_server: bool) -> Plugin {
+    let database = Scratch::database("transient-preview");
+    let engine = hash_test_engine_at(database.path().to_str().unwrap());
+    // Both connectors share the catalog schema; `body` carries the call's text.
+    manifest_with(engine.store(), true, "Mail fixture", |baseline| {
+        baseline["input_schema"]["properties"]["body"] = json!({"type": "string"});
+    });
+    if from_server {
+        server_listed(engine.store(), true);
+    }
+    set_policy(&engine, "ask_first");
+    engine
+        .transport()
+        .set_response(crate::MockResponse::Success(json!({"id": "sent"})));
+    let approvals = Approvals::new(advertised);
+    let engine = engine
+        .with_scope_reader(Arc::new(LiveAgent))
+        .with_consent_cards(Arc::new(ConsentCards::new(approvals.clone())));
+    Plugin {
+        engine,
+        approvals,
+        database,
+    }
+}
+
+fn plugin() -> Plugin {
+    plugin_with(true, true)
+}
+
+fn send(text: &str) -> AuthorizationRequest {
+    AuthorizationRequest::new(
+        "direct",
+        "connection",
+        "write_item",
+        json!({"repo": ["bob@aab.com"], "agent_id": "agent-a", "body": text}),
+    )
+    .with_scope_attribution_only(agent_scope("agent-a", true))
+}
+
+fn stored(plugin: &Plugin, id: &str) -> ActionRequestRecord {
+    plugin
+        .engine
+        .store()
+        .action_request("direct", id)
+        .unwrap()
+        .unwrap()
+}
+
+fn settle(plugin: &Plugin, id: &str, outcome: &str) -> Result<DispatchOutcome, Denial> {
+    let row = stored(plugin, id);
+    let filed = plugin.approvals.filed();
+    let record = record(
+        filed.last().unwrap(),
+        row.elicitation_id.as_deref().unwrap(),
+        outcome,
+    );
+    settle_with(plugin, row, record)
+}
+
+fn settle_with(
+    plugin: &Plugin,
+    row: ActionRequestRecord,
+    record: Value,
+) -> Result<DispatchOutcome, Denial> {
+    plugin
+        .engine
+        .finish_consent(row, &agent_scope("agent-a", false), record)
+}
+
+fn sent(plugin: &Plugin) -> usize {
+    plugin.engine.transport().requests().len()
+}
+
+fn holds(file: &std::path::Path, needle: &str) -> bool {
+    std::fs::read(file)
+        .map(|bytes| {
+            bytes
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes())
+        })
+        .unwrap_or(false)
+}
+
+/// Whether the main database file holds `needle` after a normal (passive)
+/// checkpoint has copied the write-ahead log into it.
+///
+/// Only the main file is checked. The write-ahead log keeps the frames that
+/// first stored the arguments until SQLite recycles them on a later
+/// checkpoint cycle; Plexus does not force that, so a scan of the log right
+/// after settlement could still find them.
+fn database_holds(plugin: &Plugin, needle: &str) -> bool {
+    plugin.engine.store().checkpoint_for_test();
+    holds(plugin.database.path(), needle)
+}
+
+/// Whether the held arguments are anywhere in the store's files.
+fn store_holds(plugin: &Plugin, needle: &str) -> bool {
+    std::fs::read_dir(plugin.database.owned_directory())
+        .unwrap()
+        .any(|entry| holds(&entry.unwrap().path(), needle))
+}
+
+fn assert_cleared(plugin: &Plugin, id: &str) {
+    let row = stored(plugin, id);
+    assert!(row.args_snapshot.is_null(), "{row:?}");
+    assert!(row.args_hash.starts_with("sha256:"), "{row:?}");
+}
+
+#[test]
+fn a_server_listed_call_files_its_arguments_as_a_transient_preview() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("line one\nline two"));
+    let card = &plugin.approvals.filed()[0];
+    assert!(card.get("preview").is_none(), "{card}");
+    assert_eq!(
+        card["transient_preview"],
+        json!({"label": "What it sends",
+            "text": "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: line one\nline two"})
+    );
+    assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
+
+    // A reviewed connector keeps today's stored preview.
+    let reviewed = plugin_with(true, false);
+    let id = held(&reviewed.engine, send("hello"));
+    let card = &reviewed.approvals.filed()[0];
+    assert!(card.get("transient_preview").is_none(), "{card}");
+    assert_eq!(card["preview"]["label"], "Will send");
+    assert_eq!(stored(&reviewed, &id).transient_preview_refiles, None);
+}
+
+#[test]
+fn a_server_listed_call_is_refused_unsent_when_approvals_lacks_transient_previews() {
+    let plugin = plugin_with(false, true);
+    let result = plugin.engine.authorize(send(MARKER));
+    assert_eq!(
+        result,
+        Err(Denial::ConsentUnavailable {
+            action: "write_item".into()
+        })
+    );
+    assert!(plugin.approvals.filed().is_empty());
+    assert_eq!(sent(&plugin), 0);
+    let rows = plugin
+        .engine
+        .store()
+        .list_action_requests("direct")
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "cancelled");
+    assert_cleared(&plugin, &rows[0].request_id);
+}
+
+#[test]
+fn an_approval_dispatches_only_with_the_digest_of_the_held_arguments_preview() {
+    for (case, digest) in [
+        ("wrong", Some(json!("0".repeat(64)))),
+        ("absent", None),
+        (
+            "other text",
+            Some(json!(digest_of(
+                &json!({"label": "What it sends", "text": "body: other"})
+            ))),
+        ),
+    ] {
+        let plugin = plugin();
+        let id = held(&plugin.engine, send("hello"));
+        let row = stored(&plugin, &id);
+        let mut answer = record(
+            &plugin.approvals.filed()[0],
+            row.elicitation_id.as_deref().unwrap(),
+            "approve",
+        );
+        match digest {
+            Some(digest) => answer["preview_digest"] = digest,
+            None => {
+                answer.as_object_mut().unwrap().remove("preview_digest");
+            }
+        }
+        assert_eq!(
+            settle_with(&plugin, row, answer),
+            Err(Denial::ConsentUnavailable {
+                action: "write_item".into()
+            }),
+            "{case}"
+        );
+        assert_eq!(sent(&plugin), 0, "{case}");
+        assert_eq!(stored(&plugin, &id).status, "cancelled", "{case}");
+        assert_cleared(&plugin, &id);
+    }
+
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    let outcome = settle(&plugin, &id, "approve").unwrap();
+    assert_eq!(outcome.transmission, TransmissionState::Sent);
+    assert_eq!(sent(&plugin), 1);
+    assert_eq!(stored(&plugin, &id).status, "consumed");
+    assert_cleared(&plugin, &id);
+    // A repeated call still finds the request it settled, by digest.
+    let held = plugin
+        .engine
+        .store()
+        .matching_consent_request(&send("hello"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.request_id, id);
+    assert_eq!(
+        settle(&plugin, &id, "approve"),
+        Err(Denial::Policy(PolicyDenial::ApprovalConsumed))
+    );
+    assert_eq!(sent(&plugin), 1);
+}
+
+#[test]
+fn a_credential_shaped_argument_is_withheld_and_the_digest_check_still_passes() {
+    let plugin = plugin();
+    let token = format!("ghp_{}", "Z".repeat(36));
+    let id = held(&plugin.engine, send(&token));
+    let card = &plugin.approvals.filed()[0];
+    assert_eq!(
+        card["transient_preview"]["text"],
+        "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: [withheld]"
+    );
+    assert!(!card.to_string().contains(&token));
+    assert_eq!(
+        settle(&plugin, &id, "approve").unwrap().transmission,
+        TransmissionState::Sent
+    );
+    assert_eq!(plugin.engine.transport().requests()[0].args["body"], token);
+}
+
+#[test]
+fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_database_file() {
+    for outcome in ["approve", "deny", "expired", "withdrawn"] {
+        let plugin = plugin();
+        let id = held(&plugin.engine, send(&format!("{MARKER}\nsecond line")));
+        assert!(
+            store_holds(&plugin, MARKER),
+            "{outcome}: the scan must see held arguments"
+        );
+        assert!(
+            database_holds(&plugin, MARKER),
+            "{outcome}: the checkpoint must copy them"
+        );
+        let _ = settle(&plugin, &id, outcome);
+        assert!(
+            !matches!(stored(&plugin, &id).status.as_str(), "pending" | "approved"),
+            "{outcome}"
+        );
+        assert_cleared(&plugin, &id);
+        assert!(
+            !database_holds(&plugin, MARKER),
+            "{outcome}: the store kept the arguments"
+        );
+    }
+}
+
+#[test]
+fn a_reviewed_connector_keeps_its_arguments_after_settling() {
+    let reviewed = plugin_with(true, false);
+    let id = held(&reviewed.engine, send("hello"));
+    let _ = settle(&reviewed, &id, "deny");
+    assert_eq!(stored(&reviewed, &id).args_snapshot["body"], "hello");
+}
+
+#[test]
+fn a_lost_preview_is_refiled_once_with_the_same_preview() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    plugin.approvals.then(&["approve"]);
+    let outcome = settle(&plugin, &id, "lost").unwrap();
+    assert_eq!(outcome.transmission, TransmissionState::Sent);
+    let filed = plugin.approvals.filed();
+    assert_eq!(filed.len(), 2);
+    assert_eq!(filed[0]["transient_preview"], filed[1]["transient_preview"]);
+    assert_eq!(filed[0]["dedup_key"], filed[1]["dedup_key"]);
+    assert_eq!(filed[0]["args_digest"], filed[1]["args_digest"]);
+    let row = stored(&plugin, &id);
+    assert_eq!(row.elicitation_id.as_deref(), Some("card-2"));
+    assert_eq!(row.transient_preview_refiles, Some(1));
+    assert_cleared(&plugin, &id);
+}
+
+#[test]
+fn a_second_lost_preview_ends_the_call_unsent() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    plugin.approvals.then(&["lost"]);
+    assert_eq!(
+        settle(&plugin, &id, "lost"),
+        Err(Denial::ConsentRefused {
+            code: "consent_withdrawn",
+            elicitation_id: "card-2".into()
+        })
+    );
+    assert_eq!(plugin.approvals.filed().len(), 2);
+    assert_eq!(sent(&plugin), 0);
+    assert_eq!(stored(&plugin, &id).status, "cancelled");
+    assert_cleared(&plugin, &id);
+}
+
+#[test]
+fn a_lost_preview_after_the_approval_window_closed_ends_as_an_expiry() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE action_requests SET expires_at = 1 WHERE request_id = ?1",
+            [&id],
+        )?;
+        Ok(())
+    });
+    assert_eq!(
+        settle(&plugin, &id, "lost"),
+        Err(Denial::ConsentRefused {
+            code: "consent_expired",
+            elicitation_id: "card-1".into()
+        })
+    );
+    assert_eq!(plugin.approvals.filed().len(), 1);
+    assert_eq!(sent(&plugin), 0);
+    assert_eq!(stored(&plugin, &id).status, "expired");
+    assert_cleared(&plugin, &id);
+}

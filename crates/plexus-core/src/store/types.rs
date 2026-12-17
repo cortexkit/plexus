@@ -1256,6 +1256,32 @@ pub struct ActionRequestRecord {
     /// approval sends it after the original call has ended.
     #[serde(skip)]
     pub(crate) usage_owner: Option<crate::usage::Attribution>,
+    /// Set for a call whose card shows a temporary preview: how many times its
+    /// card was refiled after Approvals lost the preview in a restart (0 or 1).
+    /// Such a request keeps its arguments only until it settles; afterwards
+    /// `args_snapshot` is JSON `null` and only `args_hash` remains.
+    #[serde(skip)]
+    pub(crate) transient_preview_refiles: Option<i64>,
+}
+
+impl ActionRequestRecord {
+    /// Whether this request's arguments were cleared when it settled.
+    pub(crate) fn args_cleared(&self) -> bool {
+        self.transient_preview_refiles.is_some()
+            && !matches!(self.status.as_str(), "pending" | "approved")
+            && self.args_snapshot.is_null()
+    }
+
+    /// Whether this request holds exactly `args`. A request whose arguments
+    /// were cleared keeps only their digest, so it is compared by digest; a
+    /// repeated call must still find the request it already settled.
+    pub(crate) fn holds_args(&self, args: &Value) -> bool {
+        if self.args_cleared() {
+            crate::jcs::jcs_sha256(args).is_ok_and(|hash| hash == self.args_hash)
+        } else {
+            self.args_snapshot == *args
+        }
+    }
 }
 
 /// How one consent answer settles a still-pending approval request, stored by

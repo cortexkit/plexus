@@ -1,4 +1,5 @@
 use super::*;
+use crate::consent_card::TransientPreview;
 use crate::federated::card::{choice_options, Context, PreparedCard, Record};
 use crate::storage::federated_store::commit::Answer;
 use crate::storage::target_rules::{Declaration, ALWAYS_EXACT, ALWAYS_SCOPE};
@@ -33,6 +34,25 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             return Err(unavailable());
         }
         let scope = request.scope.as_ref().ok_or_else(unavailable)?;
+        // A server-listed plugin tool's card shows the call's own arguments as
+        // a temporary preview. Without Approvals' support it is refused before
+        // anything is filed; it never falls back to a preview Approvals stores.
+        let preview = self
+            .plugin_preview(&connection.app_key, &action.name, &request.args)
+            .map_err(|_| unavailable())?;
+        if preview.is_some()
+            && !self
+                .consent_cards
+                .as_ref()
+                .is_some_and(|cards| cards.supports_transient_preview())
+        {
+            crate::diag!(warn consent:
+                "paired-computer card for {} was not filed: Approvals does not advertise {}",
+                request.action,
+                crate::consent_card::transient_preview::CAPABILITY
+            );
+            return Err(unavailable());
+        }
         let prepared = PreparedCard::invoke(
             &self.store,
             &Context {
@@ -52,6 +72,15 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             uncovered,
             action.tool_label.as_deref() != Some("destructive"),
         );
+        let prepared = match &preview {
+            Some(preview) => prepared.with_transient_preview(preview),
+            None => prepared,
+        };
+        let preview_digest = preview
+            .as_ref()
+            .map(TransientPreview::digest)
+            .transpose()
+            .map_err(|_| unavailable())?;
         let action_label = action_label(action, &action.name);
         self.collect_federated_card(
             request,
@@ -59,6 +88,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             &self.service_label(&connection.app_key),
             action_label.as_ref(),
             Some(held_request_id),
+            preview_digest.as_deref(),
         )
     }
 
@@ -69,13 +99,12 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         service: &str,
         action: &str,
         held_request_id: Option<&mut Option<String>>,
+        preview_digest: Option<&str>,
     ) -> Result<(Record, Answer), Denial> {
         let unavailable = || Denial::ConsentUnavailable {
             action: action.into(),
         };
-        let scope = request.scope.as_ref().ok_or_else(unavailable)?;
         let deadline = request.federated_deadline.ok_or_else(unavailable)?;
-        let client = self.consent_cards.as_ref().ok_or_else(unavailable)?;
         let mut record = self
             .store
             .ensure_federated_card(&prepared.record)
@@ -83,8 +112,50 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         if let Some(held_request_id) = held_request_id {
             *held_request_id = Some(record.id.clone());
         }
+        loop {
+            let reply =
+                self.file_and_read_federated_card(request, &prepared, &mut record, action)?;
+            // Approvals lost this card's temporary preview in a restart. Refile
+            // the same call once while its approval window is still open;
+            // otherwise the withdrawal below ends the call unsent.
+            if preview_digest.is_some()
+                && crate::consent_card::withdrawn_for_lost_preview(&reply)
+                && std::time::Instant::now() < deadline
+                && reply["expires_at_ms"]
+                    .as_i64()
+                    .is_some_and(|expires| expires > self.now_ms())
+            {
+                let card_ref = record.card_ref.clone().ok_or_else(unavailable)?;
+                if self
+                    .store
+                    .claim_federated_preview_refile(&record.id, &card_ref)
+                    .map_err(|_| unavailable())?
+                {
+                    record.card_ref = None;
+                    continue;
+                }
+            }
+            return self.federated_answer(&record, reply, service, action, preview_digest);
+        }
+    }
+
+    /// File the record's card if it has none yet, then read it, waiting while
+    /// it is pending, and check that the reply is this record's card.
+    fn file_and_read_federated_card(
+        &self,
+        request: &AuthorizationRequest,
+        prepared: &PreparedCard,
+        record: &mut Record,
+        action: &str,
+    ) -> Result<Value, Denial> {
+        let unavailable = || Denial::ConsentUnavailable {
+            action: action.into(),
+        };
+        let scope = request.scope.as_ref().ok_or_else(unavailable)?;
+        let deadline = request.federated_deadline.ok_or_else(unavailable)?;
+        let client = self.consent_cards.as_ref().ok_or_else(unavailable)?;
         if record.card_ref.is_none() {
-            let mut body = prepared.body;
+            let mut body = prepared.body.clone();
             body["requester_ref"] = json!(record.id);
             let mut options = choice_options(record.standing_choices_offered);
             if !record.offered_always_allow() {
@@ -131,6 +202,21 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         {
             return Err(unavailable());
         }
+        Ok(reply)
+    }
+
+    fn federated_answer(
+        &self,
+        record: &Record,
+        reply: Value,
+        service: &str,
+        action: &str,
+        preview_digest: Option<&str>,
+    ) -> Result<(Record, Answer), Denial> {
+        let unavailable = || Denial::ConsentUnavailable {
+            action: action.into(),
+        };
+        let id = record.card_ref.as_deref().ok_or_else(unavailable)?;
         let answer = match (
             reply["state"].as_str(),
             reply["answered_choice_id"].as_str(),
@@ -167,6 +253,16 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         if reply["state"] == "answered" && reply["answered_choice_id"] != answer.choice_id() {
             return Err(unavailable());
         }
-        Ok((record, answer))
+        // An approval counts only for the exact preview built from this call's
+        // arguments; Approvals records its digest, never the text.
+        if let Some(expected) = preview_digest {
+            if answer.grants() && !crate::consent_card::preview_digest_matches(&reply, expected) {
+                crate::diag!(warn consent:
+                    "approved paired-computer card {id} does not record the preview built for the held call; nothing was sent"
+                );
+                return Err(unavailable());
+            }
+        }
+        Ok((record.clone(), answer))
     }
 }

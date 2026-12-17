@@ -680,7 +680,7 @@ where
                     if RequestStatus::of(&consumed.status) == RequestStatus::Consumed
                         && same_call(consumed) =>
                 {
-                    ordinary_approval_consumed = consumed.args_snapshot == request.args;
+                    ordinary_approval_consumed = consumed.holds_args(&request.args);
                     false
                 }
                 Some(withdrawn)
@@ -868,6 +868,7 @@ where
                     complete_preview: true,
                     args_digest: &args_hash,
                     expires_in_ms: APPROVAL_TTL_MS,
+                    transient_preview: None,
                 };
                 let length = crate::consent_card::local_request_wire_bound(&preview, &offer);
                 let limit = subc_protocol::MAX_FRAME_BODY_LEN as usize;

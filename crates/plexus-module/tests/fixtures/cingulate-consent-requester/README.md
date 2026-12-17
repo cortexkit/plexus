@@ -38,3 +38,13 @@ on its own unscoped route, with no authored text or expiry override.
 under `test-vectors/manifest-binding-v1/`. Its `SHA256SUMS` hashes to
 `942ab5789d7df13cfad169016feac0c425d669d5cad8bdd1eaff326638b10a23`.
 Plexus does not consume `phone-get-withdrawn.json`, which uses the phone's camelCase wire shape.
+
+`vectors/transient-preview-v1/` is copied verbatim from Cingulate tag
+`transient-preview-v1`, commit `d2c01ac`, under
+`test-vectors/transient-preview-v1/`, which no Cingulate release serves yet. Its
+`SHA256SUMS` hashes to
+`fb26be03292820dd1f8b4aa1cc54e8c59d1742d9cc8d8e58893f9c132ec9ec69`. The
+contract it samples is the "Temporary previews (next)" sections of that
+commit's `consent-requester-v2.md`, which is not copied here, so
+`contracts/consent-requester-v2.md` above still predates it.
+`all_vendored_cingulate_bytes_match_the_pinned_checksums` checks these files too.
