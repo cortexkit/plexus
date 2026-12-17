@@ -13,7 +13,7 @@ pub const MCP_OAUTH_PROFILE: &str = "mcp";
 // `PartialEq` only: `actions_baseline[].http.args_schema` is a JSON Schema held
 // as `serde_json::Value`, which does not implement `Eq`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct AppManifest {
     pub schema_version: u32,
     pub key: String,
@@ -37,6 +37,26 @@ pub struct AppManifest {
     pub actions_baseline: Vec<ActionBaseline>,
     pub defaults: ManifestDefaults,
     pub availability: Availability,
+}
+
+impl Serialize for AppManifest {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AppManifest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut manifest = Self::deserialize(deserializer)?;
+        if manifest.tools.is_none() {
+            // Reviewed manifests have always normalized an omitted ask_first to false.
+            // False still cannot turn off asking for reviewed writes or destructive actions.
+            for action in &mut manifest.actions_baseline {
+                action.ask_first.get_or_insert(false);
+            }
+        }
+        Ok(manifest)
+    }
 }
 
 impl AppManifest {
@@ -267,8 +287,12 @@ pub struct ResourceFilters {
 pub struct ActionBaseline {
     pub name: String,
     pub risk: Risk,
-    #[serde(default)]
-    pub ask_first: bool,
+    #[serde(
+        default,
+        deserialize_with = "present_ask_first",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ask_first: Option<bool>,
     #[serde(default)]
     pub facade_only: bool,
     /// Reviewed argument positions that name destinations of the action.
@@ -301,6 +325,20 @@ pub struct ActionBaseline {
     /// because their custom response paths do not evaluate these predicates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_signals: Option<Vec<ErrorSignalRule>>,
+}
+
+fn present_ask_first<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
+}
+
+impl ActionBaseline {
+    /// An opted-out server-listed write still asks if the server doesn't
+    /// classify it as a write at discovery.
+    pub fn permits_unprompted_server_write(&self) -> bool {
+        self.ask_first == Some(false) && self.risk == Risk::Write && self.targets.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

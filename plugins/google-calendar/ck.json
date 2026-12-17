@@ -1,0 +1,47 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-calendar",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Find and manage events in Google Calendar.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "cf9895572fc35e01af373a164cb4acf56c1df844a7b6a3540a5d39d611bbc10a",
+      "bytes": 886
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "0cf5d0e07a15b3d3d99d7bef9ec2310561eedc584a6b02406e86168904388b74",
+      "bytes": 1145
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+          "https://www.googleapis.com/auth/calendar.events"
+        ]
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.google_calendar/v1",
+      "title": "Google Calendar",
+      "summary": "Find and manage events in Google Calendar.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

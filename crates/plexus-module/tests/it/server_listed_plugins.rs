@@ -69,28 +69,88 @@ async fn vercel_package_passes_catalog_consumer_check() {
     check_package("vercel", "Vercel", "https://mcp.vercel.com/").await;
 }
 
+#[tokio::test]
+async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
+    for (plugin, title, url, access) in [
+        (
+            "google-calendar", "Google Calendar", "https://calendarmcp.googleapis.com/mcp/v1self",
+            "See your list of calendars; See and edit your calendar events",
+        ),
+        (
+            "google-chat", "Google Chat", "https://chatmcp.googleapis.com/mcp/v1self",
+            "See who is in your chats and groups; Read your chat messages and see reactions; See your chats and groups; See and change where you left off reading your chats; See and change your chat group settings",
+        ),
+        (
+            "google-docs", "Google Docs", "https://docsmcp.googleapis.com/mcp/v1self",
+            "Create, see, edit, and delete your documents",
+        ),
+        (
+            "google-drive", "Google Drive", "https://drivemcp.googleapis.com/mcp/v1self",
+            "Create, see, edit, and delete files you use with this app; See and download all your stored files",
+        ),
+        (
+            "google-gmail", "Gmail", "https://gmailmcp.googleapis.com/mcp/v1self",
+            "Read and change your email, and send email; See and change your email settings and filters",
+        ),
+        (
+            "google-sheets", "Google Sheets", "https://sheetsmcp.googleapis.com/mcp/v1self",
+            "Create, see, edit, and delete your spreadsheets",
+        ),
+        (
+            "google-slides", "Google Slides", "https://slidesmcp.googleapis.com/mcp/v1self",
+            "Create, see, edit, and delete your presentations",
+        ),
+        (
+            "google-tasks", "Google Tasks", "https://tasksmcp.googleapis.com/mcp/v1self",
+            "Create, edit, organize, and delete your tasks; See your tasks",
+        ),
+    ] {
+        let (tools_line, actions_baseline) = if plugin == "google-gmail" {
+            (
+                "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: create_draft, update_draft.",
+                json!([
+                    {"name":"create_draft","risk":"write","ask_first":false},
+                    {"name":"update_draft","risk":"write","ask_first":false}
+                ]),
+            )
+        } else {
+            (SERVER_LISTED_CARD, json!([]))
+        };
+        let result = check_package_review(
+            plugin,
+            title,
+            url,
+            json!([{"provider":"google-workspace"}]),
+            tools_line,
+            actions_baseline,
+        )
+        .await;
+        let card = result["card_section"].as_str().unwrap();
+        assert!(card.lines().any(|line| line == format!("Sign-in access: {access}")), "{plugin}: {card}");
+    }
+}
+
 #[test]
 fn connector_manifests_pass_standalone_catalog_ingest() {
-    for plugin in [
-        "notion",
-        "linear",
-        "slack",
-        "atlassian",
-        "figma",
-        "canva",
-        "stripe",
-        "supabase",
-        "vercel",
-    ] {
+    let packages = fs::read_dir(plugin_dir("")).unwrap();
+    for package in packages {
+        let package = package.unwrap();
+        if !package.file_type().unwrap().is_dir() {
+            continue;
+        }
         let scratch = Scratch::directory("server-listed-plugin-connector");
         // The CLI selects .jsonc files; copy the package member without changing its bytes.
         fs::copy(
-            plugin_dir(plugin).join("connector.json"),
+            package.path().join("connector.json"),
             scratch.path().join("connector.jsonc"),
         )
         .unwrap();
         let output = super::check_catalog::check(scratch.path());
-        assert!(output.status.success(), "{plugin}: {output:?}");
+        assert!(
+            output.status.success(),
+            "{:?}: {output:?}",
+            package.file_name()
+        );
         assert!(String::from_utf8_lossy(&output.stdout)
             .contains("catalog: 1 ok, 0 refused, 0 I/O errors"));
     }
@@ -108,6 +168,17 @@ async fn check_package(plugin: &str, title: &str, url: &str) {
 }
 
 async fn check_package_with_needs(plugin: &str, title: &str, url: &str, needs: Value) {
+    check_package_review(plugin, title, url, needs, SERVER_LISTED_CARD, json!([])).await;
+}
+
+async fn check_package_review(
+    plugin: &str,
+    title: &str,
+    url: &str,
+    needs: Value,
+    tools_line: &str,
+    actions_baseline: Value,
+) -> Value {
     let dir = plugin_dir(plugin);
     let manifest = fs::read(dir.join("ck.json")).unwrap();
     let connector = fs::read(dir.join("connector.json")).unwrap();
@@ -160,7 +231,7 @@ async fn check_package_with_needs(plugin: &str, title: &str, url: &str, needs: V
             .as_str()
             .unwrap()
             .lines()
-            .any(|line| line == SERVER_LISTED_CARD),
+            .any(|line| line == tools_line),
         "{plugin}: {reply}"
     );
     assert_eq!(result["needs"], needs);
@@ -169,6 +240,7 @@ async fn check_package_with_needs(plugin: &str, title: &str, url: &str, needs: V
     assert_eq!(manifest["version"], "1.0.0");
     assert_eq!(manifest["files"].as_array().unwrap().len(), 2);
     assert_eq!(manifest["body"]["connector"]["manifest"], "connector.json");
+    assert_eq!(manifest["body"]["connector"]["tools"], "from_server");
     let capability = &manifest["body"]["capability"];
     assert_eq!(capability["tag"], plugin_capability_tag(&name, 1).unwrap());
     assert_eq!(capability["title"], title);
@@ -181,7 +253,13 @@ async fn check_package_with_needs(plugin: &str, title: &str, url: &str, needs: V
         json!({"kind": "mcp_remote", "url": url})
     );
     assert_eq!(connector["tier"], "S2");
-    assert_eq!(connector["actions_baseline"], json!([]));
+    assert_eq!(connector["tools"], "from_server");
+    assert_eq!(connector["actions_baseline"], actions_baseline);
+    assert_eq!(
+        connector["defaults"]["ask_first_risk"],
+        json!(["write", "destructive"])
+    );
+    result.clone()
 }
 
 // Match the catalog vectors' ustar layout: regular files, fixed metadata,

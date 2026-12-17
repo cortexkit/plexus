@@ -1,7 +1,7 @@
-use super::{Package, ReviewedConnector};
+use super::{card_label, Package, ReviewedConnector};
 use plexus_core::{
     jcs,
-    manifest::{ActionBaseline, AppManifest},
+    manifest::{ActionBaseline, AppManifest, Risk},
     permissions::action_short_title,
     storage::catalog_plugins::{preserves_plugin_authority, Install},
 };
@@ -59,6 +59,23 @@ pub(super) fn append_card_scopes(
             .collect::<Vec<_>>();
         card.push_str("\nSign-in access: ");
         card.push_str(&labels.join("; "));
+    }
+}
+
+pub(super) fn append_server_tools_card(card: &mut String, manifest: &AppManifest) {
+    let exempt = manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| action.permits_unprompted_server_write())
+        .map(|action| card_label(&action.name))
+        .collect::<BTreeSet<_>>();
+    card.push_str("Its tools are listed after you connect.");
+    if exempt.is_empty() {
+        card.push_str(" Each one asks you first unless the service marks it read-only.");
+    } else {
+        card.push_str(" Writes ask you first, except for these tools when the service marks them as non-destructive writes: ");
+        card.push_str(&exempt.into_iter().collect::<Vec<_>>().join(", "));
+        card.push('.');
     }
 }
 
@@ -252,7 +269,7 @@ fn tool_listing(manifest: &AppManifest) -> &'static str {
     }
 }
 
-fn action_projection(action: &ActionBaseline) -> Value {
+fn action_projection(action: &ActionBaseline, server_listed: bool) -> Value {
     let targets = action
         .targets
         .as_ref()
@@ -262,7 +279,11 @@ fn action_projection(action: &ActionBaseline) -> Value {
         .collect::<Vec<_>>();
     let mut projection = json!({
         "risk":action.risk,
-        "ask_first":action.ask_first,
+        "ask_first":if server_listed && action.risk != Risk::Read {
+            !action.permits_unprompted_server_write()
+        } else {
+            action.ask_first.unwrap_or(false)
+        },
         "targets":targets,
     });
     if let Some(words) = &action.words {
@@ -278,13 +299,25 @@ fn action_projection(action: &ActionBaseline) -> Value {
 fn action_rows(old: Option<&AppManifest>, next: Option<&AppManifest>, rows: &mut Vec<Value>) {
     let before = old
         .into_iter()
-        .flat_map(|manifest| manifest.actions_baseline.iter())
-        .map(|action| (action.name.as_str(), action_projection(action)))
+        .flat_map(|manifest| {
+            manifest.actions_baseline.iter().map(|action| {
+                (
+                    action.name.as_str(),
+                    action_projection(action, manifest.tools.is_some()),
+                )
+            })
+        })
         .collect::<BTreeMap<_, _>>();
     let after = next
         .into_iter()
-        .flat_map(|manifest| manifest.actions_baseline.iter())
-        .map(|action| (action.name.as_str(), action_projection(action)))
+        .flat_map(|manifest| {
+            manifest.actions_baseline.iter().map(|action| {
+                (
+                    action.name.as_str(),
+                    action_projection(action, manifest.tools.is_some()),
+                )
+            })
+        })
         .collect::<BTreeMap<_, _>>();
     let names = before
         .keys()

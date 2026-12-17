@@ -300,14 +300,15 @@ fn github_manifest_catalog_classifies_every_routed_action() {
             .unwrap()
             .expect(name);
         assert!(!facade_only_from_stored_manifest(&store, &action), "{name}");
-        assert!(
-            !ingested
+        assert_eq!(
+            ingested
                 .manifest
                 .actions_baseline
                 .iter()
                 .find(|entry| entry.name == name)
                 .unwrap()
-                .ask_first
+                .ask_first,
+            Some(false)
         );
         assert!(!action.ask_first, "{name} must not create an approval");
     }
@@ -350,14 +351,15 @@ fn explicit_ask_first_cannot_weaken_write_floor() {
         .find(|action| action["name"] == "github.issue.get")
         .unwrap()["ask_first"] = json!(true);
     let manifest = ingest_value(value).unwrap();
-    assert!(
+    assert_eq!(
         manifest
             .manifest
             .actions_baseline
             .iter()
             .find(|action| action.name == "github.issue.get")
             .unwrap()
-            .ask_first
+            .ask_first,
+        Some(true)
     );
     let (store, _) = installed_catalog();
     let reconciler = CatalogReconciler::new(
