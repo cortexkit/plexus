@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "google-tasks",
+  "displayName": "Google Tasks",
+  "description": "Read and manage tasks and lists in Google Tasks.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

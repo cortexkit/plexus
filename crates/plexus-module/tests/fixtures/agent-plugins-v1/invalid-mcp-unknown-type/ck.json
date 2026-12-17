@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@sample-labs/plugin-linear",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Linear",
+  "summary": "Read an example mirror of issues.",
+  "license": "MIT",
+  "source": "https://example.com/plugins/sample-labs/linear",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "349dcd2eb5e007e507d4276115004eec5fbbc21c0f0ec8224143d490e3825b75",
+      "bytes": 346
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d66b62a491a34c2c52405300eaf4e5d1e4894ce81ba7dde46f600420521ba720",
+      "bytes": 221
+    },
+    {
+      "path": "skills/issue-guide/SKILL.md",
+      "sha256": "48fed8c5aec237fc2af9dd929233c85d38683b35fb403003cac6f1717af0c60e",
+      "bytes": 123
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:sample_labs.linear/v1",
+      "guide": "skills/issue-guide/SKILL.md"
+    }
+  }
+}

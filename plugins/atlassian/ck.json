@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-atlassian",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Atlassian",
   "summary": "Search and update Jira issues and Confluence pages.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,32 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "ec24428c7ce9c008ed8be3bbdbdb9dd8ca6fa0d9e685e4f244cf93509b1378ab",
-      "bytes": 830
+      "path": "mcp.json",
+      "sha256": "8558df7e5ee6398f68ca3950ee914310182002242a536b471b5016938cd3078d",
+      "bytes": 369
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "1317d7b23dab59bda8065db965bb30bf7937fbba86d64dd5fd054fb81c2c9efd",
-      "bytes": 327
+      "path": "plugin.json",
+      "sha256": "4f0613419cda9ac78f4f4733eeaada1813cbc419f6d5f560949b4e7038d906b1",
+      "bytes": 245
+    },
+    {
+      "path": "skills/atlassian-guide/SKILL.md",
+      "sha256": "8aaa4c0d10891e25b39f672570b0b798c2becb073171aa4deff7d9596e1829a3",
+      "bytes": 425
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "mcp"
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.atlassian/v1",
-      "title": "Atlassian",
-      "summary": "Search and update Jira issues and Confluence pages.",
-      "guide": "GUIDE.md"
+      "guide": "skills/atlassian-guide/SKILL.md"
     }
   }
 }

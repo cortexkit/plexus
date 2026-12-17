@@ -25,9 +25,8 @@ fn result(case: &str) -> Value {
 fn connector(name: &str, version: &str) -> Signed {
     let key = crate::catalog_consumer::connector_key(name).unwrap();
     let mut connector: Value = serde_json::from_str(&linear(&key)).unwrap();
-    connector["transport"] = json!({"kind":"rest_api","url":"https://example.test"});
+    connector["transport"] = json!({"kind":"mcp_remote","url":"https://example.test/mcp"});
     connector["auth"] = json!({"mode":"none"});
-    connector["reuse_path"] = json!("openapi_shim");
     connector["credential_bindings"] = json!([]);
     connector["resource_filters"]["write_enabling"] = json!([]);
     connector["actions_baseline"] = json!([{
@@ -112,28 +111,20 @@ impl CatalogPeer for Peer<'_> {
                 acked["generation"]["closure"] = ready["closure"].clone();
                 Ok(acked)
             }
-            "catalog.read_blob" => {
-                let bytes = &self
-                    .pins
-                    .iter()
-                    .find(|p| p.pin["manifest_sha256"] == params["sha256"])
-                    .unwrap()
-                    .package;
-                Ok(chunk(bytes, 0, bytes.len()))
-            }
-            "catalog.read_member" => {
-                let pin = self
-                    .pins
-                    .iter()
-                    .find(|p| p.pin["archive_sha256"] == params["archive_sha256"])
-                    .unwrap();
-                let bytes = match params["path"].as_str().unwrap() {
-                    "connector.json" => &pin.connector,
-                    "GUIDE.md" => GUIDE,
-                    path => panic!("unexpected path: {path}"),
-                };
-                Ok(chunk(bytes, 0, bytes.len()))
-            }
+            "catalog.read_blob" => self
+                .pins
+                .iter()
+                .find(|p| p.pin["manifest_sha256"] == params["sha256"])
+                .unwrap()
+                .folder
+                .read(method, &params),
+            "catalog.read_member" => self
+                .pins
+                .iter()
+                .find(|p| p.pin["archive_sha256"] == params["archive_sha256"])
+                .unwrap()
+                .folder
+                .read(method, &params),
             method => panic!("unexpected method: {method}"),
         }
     }
@@ -165,6 +156,9 @@ async fn installed(pins: &[&Signed]) -> (Activation, Arc<ModuleState>, Arc<MockT
     assert_eq!(peer.acks.load(Ordering::SeqCst), 1);
     for pin in pins {
         grant(&state, pin);
+        if pin.pin["name"] == PACKAGE || pin.pin["name"] == OTHER {
+            observe(&state, pin, &["find"]);
+        }
     }
     (activation, state, transport)
 }
@@ -271,6 +265,54 @@ fn observe_with(
 }
 
 #[tokio::test]
+async fn plugin_upgrade_holds_observed_tools_before_the_next_discovery() {
+    let old = Signed::server_listed(PACKAGE, "https://example.test/mcp");
+    let (state, _) = mock_module();
+    let mut activation = Activation::default();
+    ready(&mut activation, state.store(), "first", Some(&old), || {})
+        .await
+        .unwrap();
+    let names = ["export_connection", "notify", "other"];
+    let id = observe(&state, &old, &names);
+    let row = |name| {
+        state
+            .store()
+            .catalog_action(OWNER, &id, name)
+            .unwrap()
+            .unwrap()
+    };
+    for name in names {
+        assert_eq!(row(name).status, "active");
+    }
+    let mut template: Value = serde_json::from_slice(&old.connector).unwrap();
+    template["actions_baseline"] = json!([
+        {"name":"export_connection","risk":"read","returns_credentials":true},
+        {"name":"notify","risk":"write","targets":[{"pointer":"/email","kind":"email"}],
+         "words":{"to":"notify","does":"notifies"}},
+    ]);
+    let next = Signed::with_changes(PACKAGE, "1.1.0", AuthMode::None, template, |_| {});
+    ready(
+        &mut activation,
+        state.store(),
+        "updated-policy",
+        Some(&next),
+        || {
+            assert_eq!(
+                row("export_connection").quarantine_reason.as_deref(),
+                Some("credential_returning_tool")
+            );
+            assert_eq!(
+                row("notify").quarantine_reason.as_deref(),
+                Some("recipient_schema_requires_review")
+            );
+            assert_eq!(row("other").status, "active");
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn server_listed_name_collision_keeps_legacy_owner_in_both_install_orders() {
     for (legacy_scope, server_scope) in [("a", "z"), ("z", "a")] {
         let legacy = connector(&format!("@{legacy_scope}/plugin-lookup"), "1.0.0");
@@ -278,7 +320,16 @@ async fn server_listed_name_collision_keeps_legacy_owner_in_both_install_orders(
             &format!("@{server_scope}/plugin-lookup"),
             "https://example.test/mcp",
         );
-        let (_, state, _) = installed(&[&legacy, &server]).await;
+        let (_, state, _) = installed(&[&server]).await;
+        let mut stored: Value = serde_json::from_slice(&legacy.connector).unwrap();
+        stored["transport"] = json!({"kind":"rest_api","url":"https://example.test"});
+        stored["reuse_path"] = json!("openapi_shim");
+        seed_reviewed(
+            state.store(),
+            &legacy,
+            &stored,
+            BTreeSet::from([server.pin["name"].as_str().unwrap()]),
+        );
         let server_id = observe_with(
             &state,
             &server,
@@ -425,6 +476,7 @@ async fn replacement_restores_tools_and_calls_without_new_grants() {
     let peer = Peer::new(view, &pins);
     peer.reconcile(&mut activation, &state).await.unwrap();
     assert_eq!(peer.acks.load(Ordering::SeqCst), 1);
+    observe(&state, &replacement, &["find"]);
     assert_eq!(
         state.store().granted_catalog_plugin_pairs().unwrap(),
         grants

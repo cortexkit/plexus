@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "mcp.json",
+      "field": "/mcpServers/example~1linear~0mirror/type",
+      "reason": "value_unknown"
+    }
+  }
+}

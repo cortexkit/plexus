@@ -1,6 +1,7 @@
 //! Review signed plugin packages and record offers for Entorhinal's install card.
 
 pub(super) mod activation;
+mod agent_plugin;
 mod blobs;
 mod body;
 mod claims;
@@ -10,17 +11,15 @@ pub(super) mod uses;
 pub(super) use picks::{card_fleet_labels, picked_names, EntorhinalFleet, Fleet};
 
 use crate::{
-    catalog_loader::parse_catalog_manifest,
     replies::{blocking_section, send_tool_response, tool_error},
     ModuleError, ModuleState,
 };
-use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk, TransportKind};
+use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk};
 use plexus_core::storage::catalog_plugins::{Install, PluginCapability};
 use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 use subc_protocol::{Frame, Principal};
@@ -342,24 +341,6 @@ async fn review_packages(
         };
         if let Some(connector) = &connector {
             let manifest = &connector.manifest.manifest;
-            if manifest.tools.is_none()
-                && manifest.resource_filters.write_enabling.is_empty()
-                && manifest
-                    .actions_baseline
-                    .iter()
-                    .any(|action| action.risk != Risk::Read)
-            {
-                // Already-approved plugin versions stay installable, but governance
-                // refuses their unscoped writes until a scoped version replaces them.
-                refusals.push(
-                    Refusal::new(
-                        "plugin_writes_unscoped",
-                        "write actions require at least one resource_filters.write_enabling key",
-                    )
-                    .entry(&package.name),
-                );
-                continue;
-            }
             if let Err(error) = claims.claim(
                 &package.name,
                 Some(&connector.capability.tag),
@@ -441,19 +422,32 @@ async fn check_present(
     deadline: tokio::time::Instant,
     peer: &impl blobs::CatalogPeer,
 ) -> Result<(), Refusal> {
-    let bytes = tokio::time::timeout_at(deadline, blobs::manifest(package, peer))
+    // An exact installed pin is already reviewed. Keep it usable as a dependency
+    // without re-reading its files or retaining a reader for old package formats.
+    if install.is_some_and(|row| package.matches_install(row) && package.version() == row.version) {
+        return Ok(());
+    }
+    if install.is_none() {
+        let version = package.version();
+        let reviewed = tokio::time::timeout_at(
+            deadline,
+            review_package(
+                package,
+                peer,
+                |_| Ok(false),
+                (!version.is_empty()).then_some(version),
+            ),
+        )
         .await
         .map_err(|_| check_timeout())??;
-    let manifest = parse_plugin_manifest(&bytes, package, None)?;
-    if body::parse(&manifest)?.is_none() || install.is_some_and(|row| package.matches_install(row))
-    {
-        Ok(())
-    } else {
-        Err(Refusal::new(
-            "present_package_unknown",
-            "no installed plugin matches the package name and both digests",
-        ))
+        if reviewed.is_none() {
+            return Ok(());
+        }
     }
+    Err(Refusal::new(
+        "present_package_unknown",
+        "no installed plugin matches the package name, version and both digests",
+    ))
 }
 
 async fn review_replaced<'a>(
@@ -548,8 +542,7 @@ fn parse_plugin_manifest(
     package: &Package,
     version: Option<&str>,
 ) -> Result<Value, Refusal> {
-    let manifest: Value = serde_json::from_slice(bytes)
-        .map_err(|error| Refusal::new("manifest_invalid", format!("ck.json: {error}")))?;
+    let manifest = agent_plugin::document(bytes, "ck.json")?;
     if manifest["name"].as_str() != Some(&package.name)
         || manifest["kind"] != "plugin"
         || manifest["schema"] != "ck-package/v1"
@@ -571,39 +564,70 @@ async fn review_package_bytes(
     bytes: &[u8],
 ) -> Result<Option<ReviewedConnector>, Refusal> {
     let manifest = parse_plugin_manifest(bytes, package, version)?;
-    let Some(connector) = body::parse(&manifest)? else {
+    if !blobs::valid_digest(&package.archive_sha256) {
+        return Err(body::invalid(
+            "archive_sha256",
+            "expected a lowercase SHA-256 digest",
+        ));
+    }
+    let body::Plugin {
+        slug,
+        manifest: plugin,
+        server,
+    } = body::parse(&manifest)?;
+    let metadata = agent_plugin::document(
+        &read_plugin_document(package, &plugin, peer).await?,
+        plugin.path,
+    )?;
+    agent_plugin::check_manifest(&metadata, slug, &manifest)?;
+    let Some((mcp, capability)) = server else {
         return Ok(None);
     };
-    if let Some(owner) =
-        cortexkit_role_tool_provider::plugin_package_for_tag(connector.capability.tag)
-    {
-        refuse_local_scope(&owner)?;
+    let mcp = agent_plugin::document(&read_plugin_document(package, &mcp, peer).await?, mcp.path)?;
+    let key = connector_key(&package.name)
+        .ok_or_else(|| body::invalid("name", "expected a canonical plugin name"))?;
+    let agent_plugin::BuiltConnector {
+        manifest,
+        key_provider,
+        scopes,
+        oauth_profile,
+    } = agent_plugin::Server::parse(&mcp)?.build(&key, &capability)?;
+    if key_is_taken(&key)? {
+        return Err(Refusal::new(
+            "connector_key_taken",
+            format!("{key} is already in use"),
+        ));
     }
-    let (manifest_bytes, guide_bytes) = blobs::connector_files(package, &connector, peer).await?;
-    let guide = String::from_utf8(guide_bytes).map_err(|_| {
-        Refusal::new(
-            "manifest_invalid",
-            "body.capability.guide: expected UTF-8 text",
-        )
-    })?;
-    let ingested = review_connector(&package.name, &connector, &manifest_bytes, key_is_taken)?;
-    // Review and activation share the card's sign-in and transport checks.
-    let mut card = render_card(&ingested.manifest)?;
-    review::append_card_scopes(&mut card, connector.oauth_profile, &connector.scopes);
-    let tool_names = claims::tool_names(&package.name, &ingested.manifest)?;
+    let guide = blobs::read_member(package, &capability.guide, body::GUIDE_LIMIT, peer).await?;
+    let guide = String::from_utf8(guide)
+        .map_err(|_| body::invalid("body.capability.guide", "expected UTF-8 text"))?;
+    let mut card = render_card(&manifest.manifest)?;
+    review::append_card_scopes(&mut card, oauth_profile, &scopes);
     Ok(Some(ReviewedConnector {
-        manifest: ingested,
-        key_provider: connector.key_provider.map(str::to_owned),
-        scopes: connector.scopes,
+        manifest,
+        key_provider: key_provider.map(str::to_owned),
+        scopes,
         card,
         capability: PluginCapability {
-            tag: connector.capability.tag.into(),
-            title: connector.capability.title.into(),
-            summary: connector.capability.summary.into(),
+            tag: capability.tag.into(),
+            title: capability.title.into(),
+            summary: capability.summary.into(),
             guide,
         },
-        tool_names,
+        // Tool names are assigned by discovery, not reserved by policy overrides.
+        tool_names: BTreeSet::new(),
     }))
+}
+
+async fn read_plugin_document(
+    package: &Package,
+    file: &body::File<'_>,
+    peer: &impl blobs::CatalogPeer,
+) -> Result<Vec<u8>, Refusal> {
+    if file.bytes > agent_plugin::DOCUMENT_LIMIT {
+        return Err(body::invalid(file.path, "exceeds 64 KiB"));
+    }
+    blobs::read_member(package, file, agent_plugin::DOCUMENT_LIMIT, peer).await
 }
 
 fn connector_key(name: &str) -> Option<String> {
@@ -618,60 +642,6 @@ fn connector_key(name: &str) -> Option<String> {
     ))
 }
 
-fn review_connector(
-    package_name: &str,
-    connector: &body::Connector<'_>,
-    bytes: &[u8],
-    key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal>,
-) -> Result<IngestedManifest, Refusal> {
-    let source = std::str::from_utf8(bytes)
-        .map_err(|_| Refusal::new("connector_manifest_invalid", "manifest is not UTF-8"))?;
-    let ingested = parse_catalog_manifest(source)
-        .map_err(|error| Refusal::new("connector_manifest_invalid", error.to_string()))?;
-    let manifest = &ingested.manifest;
-    let expected_key = connector_key(package_name)
-        .ok_or_else(|| Refusal::new("manifest_invalid", "name must be a canonical plugin name"))?;
-    if key_is_taken(&manifest.key)? {
-        return Err(Refusal::new(
-            "connector_key_taken",
-            format!("{} is already in use", manifest.key),
-        ));
-    }
-    if manifest.key != expected_key {
-        return Err(Refusal::new(
-            "connector_key_mismatch",
-            format!("expected {expected_key}"),
-        ));
-    }
-    let profile = manifest
-        .auth
-        .oauth
-        .as_ref()
-        .map(|oauth| oauth.profile_id.as_str());
-    if manifest.auth.mode != connector.auth || profile != connector.oauth_profile {
-        return Err(Refusal::new(
-            "connector_auth_mismatch",
-            "package and connector sign-in differ",
-        ));
-    }
-    if matches!(connector.actions, body::Actions::FromServer) != manifest.tools.is_some() {
-        return Err(Refusal::new(
-            "connector_tools_mismatch",
-            "package and connector disagree on where tools are listed",
-        ));
-    }
-    if let body::Actions::Listed { reads, writes } = connector.actions {
-        let (actual_reads, actual_writes) = action_counts(manifest);
-        if reads != actual_reads as u64 || writes != actual_writes as u64 {
-            return Err(Refusal::new(
-                "connector_action_counts_mismatch",
-                format!("manifest declares {actual_reads} reads and {actual_writes} changes"),
-            ));
-        }
-    }
-    Ok(ingested)
-}
-
 fn action_counts(manifest: &AppManifest) -> (usize, usize) {
     let reads = manifest
         .actions_baseline
@@ -682,16 +652,6 @@ fn action_counts(manifest: &AppManifest) -> (usize, usize) {
 }
 
 fn render_card(manifest: &AppManifest) -> Result<String, Refusal> {
-    let kind = match manifest.transport.kind {
-        TransportKind::McpRemote => "mcp_remote",
-        TransportKind::RestApi => "rest_api",
-        _ => {
-            return Err(Refusal::new(
-                "connector_manifest_invalid",
-                "plugin transport must be remote MCP or REST",
-            ))
-        }
-    };
     let host = manifest.transport.fixed_host().ok_or_else(|| {
         Refusal::new(
             "connector_manifest_invalid",
@@ -715,31 +675,10 @@ fn render_card(manifest: &AppManifest) -> Result<String, Refusal> {
         _ => unreachable!("plugin auth was checked against the manifest"),
     };
     let mut card = format!(
-        "{}\nCalls: {kind} · {host}\nSign-in: {auth}\n",
+        "{}\nCalls: mcp_remote · {host}\nSign-in: {auth}\n",
         card_label(&manifest.name)
     );
-    if manifest.tools.is_some() {
-        review::append_server_tools_card(&mut card, manifest);
-        return Ok(card);
-    }
-    let (read_actions, change_actions): (Vec<_>, Vec<_>) = manifest
-        .actions_baseline
-        .iter()
-        .partition(|action| action.risk == Risk::Read);
-    for action in read_actions.into_iter().chain(change_actions) {
-        let asks_first =
-            action.risk != Risk::Read && manifest.defaults.ask_first_risk.contains(&action.risk);
-        let suffix = if asks_first { "; asks first" } else { "" };
-        writeln!(
-            card,
-            "- {} ({}{suffix})",
-            card_label(&action.name),
-            action.risk
-        )
-        .expect("write to String");
-    }
-    let (reads, writes) = action_counts(manifest);
-    write!(card, "Reads {reads} · Changes {writes}").expect("write to String");
+    review::append_server_tools_card(&mut card, manifest);
     Ok(card)
 }
 

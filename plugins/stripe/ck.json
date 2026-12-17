@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-stripe",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Stripe",
   "summary": "Look up and manage customers, payments, invoices and products in Stripe.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,32 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "4a9f7c04c4ba3e702d1414b20a30e4aa4fbcb433bf5c0ba609fff76b6003b596",
-      "bytes": 823
+      "path": "mcp.json",
+      "sha256": "c8914b956b74a16190e1490fde502499187db86f9d9f2c46a61ecb13d5858afc",
+      "bytes": 357
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "ed0a757c636c6d4e447904496577d0741fb7dfb5b8d6593b5ad40de4cb396244",
-      "bytes": 296
+      "path": "plugin.json",
+      "sha256": "e1f6741da8cfbe0098eeb71a15e7e91e2589f6cc32d44ab08f6b3f4e59a8a373",
+      "bytes": 260
+    },
+    {
+      "path": "skills/stripe-guide/SKILL.md",
+      "sha256": "61965e21cb41e75b3d99e2e29162d4c977dac0bbea1661ed6524d70d5fe84745",
+      "bytes": 412
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "mcp"
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.stripe/v1",
-      "title": "Stripe",
-      "summary": "Look up and manage customers, payments, invoices and products in Stripe.",
-      "guide": "GUIDE.md"
+      "guide": "skills/stripe-guide/SKILL.md"
     }
   }
 }

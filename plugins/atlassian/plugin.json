@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "atlassian",
+  "displayName": "Atlassian",
+  "description": "Search and update Jira issues and Confluence pages.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

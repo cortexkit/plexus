@@ -2,7 +2,7 @@ use super::*;
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
 const CHANGED_TOOL: &str = "tool_changed_requires_approval";
-const CREDENTIAL_TOOL: &str = "credential_returning_tool";
+use crate::manifest::CREDENTIAL_TOOL_HOLD as CREDENTIAL_TOOL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +70,7 @@ pub(crate) struct ServerObservation {
     pub label_source: &'static str,
     pub tags: Vec<&'static str>,
     pub read_ask_first: bool,
+    pub policy_hold: Option<&'static str>,
 }
 
 fn revision(schema: &str, annotations: &str, url: &str) -> rusqlite::Result<String> {
@@ -109,11 +110,17 @@ pub(in crate::storage) fn hold_tools_for_url_change(
                 status=CASE WHEN status='disabled' THEN status ELSE 'quarantined' END,
                 quarantine_reason=?3, generation=generation+1
              WHERE principal=?1 AND connection_id=?2 AND tool_annotations_hash IS NOT NULL
-               AND quarantine_reason IS NOT ?4
+               AND quarantine_reason IS NOT ?4 AND quarantine_reason IS NOT ?5
              RETURNING name, status='quarantined'",
         )?;
         let rows = query.query_map(
-            (principal, connection, CHANGED_TOOL, CREDENTIAL_TOOL),
+            (
+                principal,
+                connection,
+                CHANGED_TOOL,
+                CREDENTIAL_TOOL,
+                crate::targets::SCHEMA_REVIEW_REASON,
+            ),
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
         )?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -167,8 +174,15 @@ fn observe(
     let mut pins = (schema_pin, annotations_pin);
     // A held tool keeps its approved pins until an operator reviews the current
     // revision. Reverting the observation alone does not clear a hold.
-    let reason = if crate::manifest::credential_returning_tool(&action.name) {
+    let reason = if previous_reason.as_deref() == Some(CREDENTIAL_TOOL)
+        || crate::manifest::credential_returning_tool(&action.name)
+    {
         Some(CREDENTIAL_TOOL.into())
+    } else if let Some(reason) = observation.policy_hold {
+        Some(reason.into())
+    } else if previous_reason.as_deref() == Some(crate::targets::SCHEMA_REVIEW_REASON) {
+        // Once the server supplies a matching schema, the new revision can be reviewed.
+        Some(CHANGED_TOOL.into())
     } else if first {
         pins = (
             Some(action.schema_hash.clone()),
@@ -389,8 +403,13 @@ impl PlexusStore {
                 let Some(current) = current_tool(conn, principal, connection, &tool.name, &url)? else {
                     return Ok(Err(ToolRefusal::UnknownTool(tool.name.clone())));
                 };
-                if crate::manifest::credential_returning_tool(&tool.name) {
+                if current.reason.as_deref() == Some(CREDENTIAL_TOOL)
+                    || crate::manifest::credential_returning_tool(&tool.name)
+                {
                     return Ok(Err(ToolRefusal::CredentialReturning(tool.name.clone())));
+                }
+                if current.reason.as_deref() == Some(crate::targets::SCHEMA_REVIEW_REASON) {
+                    return Ok(Err(ToolRefusal::RevisionChanged(tool.name.clone())));
                 }
                 if current.revision != tool.revision {
                     return Ok(Err(if current.held {
@@ -478,6 +497,7 @@ impl PlexusStore {
 struct CurrentTool {
     revision: String,
     held: bool,
+    reason: Option<String>,
 }
 
 fn current_tool(
@@ -488,7 +508,7 @@ fn current_tool(
     url: &str,
 ) -> rusqlite::Result<Option<CurrentTool>> {
     conn.query_row(
-        "SELECT schema_hash, tool_annotations_hash, status FROM catalog_actions
+        "SELECT schema_hash, tool_annotations_hash, status, quarantine_reason FROM catalog_actions
          WHERE principal=?1 AND connection_id=?2 AND name=?3
            AND status<>'disabled' AND tool_annotations_hash IS NOT NULL",
         (principal, connection, name),
@@ -496,6 +516,7 @@ fn current_tool(
             Ok(CurrentTool {
                 revision: revision(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, url)?,
                 held: row.get::<_, String>(2)? == "quarantined",
+                reason: row.get(3)?,
             })
         },
     )

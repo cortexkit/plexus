@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-google-docs",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Google Docs",
   "summary": "Read and edit documents in Google Docs.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,35 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "89ceb2fe1801da87139041fd06ed37a76c5e31fc139d14242dbeca601c1d9096",
-      "bytes": 867
+      "path": "mcp.json",
+      "sha256": "5a63e9db9967b57119f18448b1e4f709a68449b0c894493faf10a3f5af57acfc",
+      "bytes": 490
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "4d4f10b666ba8f09fa311982a0d662a2bdae7f8bb50d9d25fb2319f471b6d527",
-      "bytes": 730
+      "path": "plugin.json",
+      "sha256": "276d88b90a0f84452895436a009bf19cf6cd2aa006681bbbf864b5a9cbee95fd",
+      "bytes": 237
+    },
+    {
+      "path": "skills/google-docs-guide/SKILL.md",
+      "sha256": "6bafbe87e6a70c5e888d4a9dd8720a80c3014747f372a7028704a5c0f4656be3",
+      "bytes": 818
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "google-workspace",
-        "scopes": [
-          "https://www.googleapis.com/auth/documents"
-        ]
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.google_docs/v1",
-      "title": "Google Docs",
-      "summary": "Read and edit documents in Google Docs.",
-      "guide": "GUIDE.md"
+      "guide": "skills/google-docs-guide/SKILL.md"
     }
   }
 }

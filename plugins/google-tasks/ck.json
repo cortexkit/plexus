@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-google-tasks",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Google Tasks",
   "summary": "Read and manage tasks and lists in Google Tasks.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,36 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "d18eab0ab091bdd8a09d2c46552c3b289b7e94fc66670466a0b5453dec597410",
-      "bytes": 880
+      "path": "mcp.json",
+      "sha256": "37bbb63f1910d93fdb18e2d3538cfa1c646dd6a8e45775a23e1280f7425b1c0f",
+      "bytes": 552
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "ec7f65e105dd3309476b9828aee128f36de659c249034a7ffd366dd80cf137a5",
-      "bytes": 735
+      "path": "plugin.json",
+      "sha256": "71bd9cf2cd771a802b865fd5e26c612f962551d4073847404c93bd340f51b931",
+      "bytes": 248
+    },
+    {
+      "path": "skills/google-tasks-guide/SKILL.md",
+      "sha256": "e106295f099f0a003b73180155a98626867145060eaa63e5fac3907ebde8e025",
+      "bytes": 833
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "google-workspace",
-        "scopes": [
-          "https://www.googleapis.com/auth/tasks",
-          "https://www.googleapis.com/auth/tasks.readonly"
-        ]
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.google_tasks/v1",
-      "title": "Google Tasks",
-      "summary": "Read and manage tasks and lists in Google Tasks.",
-      "guide": "GUIDE.md"
+      "guide": "skills/google-tasks-guide/SKILL.md"
     }
   }
 }

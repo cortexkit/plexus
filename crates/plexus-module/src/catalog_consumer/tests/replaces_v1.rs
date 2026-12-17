@@ -1,8 +1,9 @@
 use super::{check_without_fleet, Check, CheckPackage, EmptyFleet, PackageStatus, Value, CHECK};
 use crate::catalog_consumer::{
     blobs::{self, CatalogPeer},
-    dispatch, parse_catalog_manifest, Refusal,
+    dispatch, Refusal,
 };
+use crate::catalog_loader::parse_catalog_manifest;
 use plexus_core::{jcs::sha256_hex, storage::catalog_plugins::ReviewedPlugin, PlexusStore};
 use serde_json::json;
 use std::{
@@ -226,14 +227,6 @@ impl ArchivePeer {
             .iter()
             .any(|(archive, read)| archive == archive_sha256 && read == path)
     }
-
-    fn read_any(&self, archive_sha256: &str) -> bool {
-        self.reads
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(archive, _)| archive == archive_sha256)
-    }
 }
 
 impl CatalogPeer for ArchivePeer {
@@ -295,54 +288,8 @@ fn install_linear_1_0_0(store: &PlexusStore, manifest_sha256: &str, archive_sha2
         .unwrap();
 }
 
-fn install_matching_linear_1_0_0(store: &PlexusStore) {
-    let archive = linear_1_0_0();
-    install_linear_1_0_0(store, &archive.manifest_sha256, &archive.archive_sha256);
-}
-
 async fn run(sample: &[u8], store: &PlexusStore, peer: &ArchivePeer) -> Value {
     dispatch(CHECK, &request_params(sample), peer, store, &EmptyFleet).await
-}
-
-fn only_fact(reply: &Value) -> &Value {
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
-    let facts = reply["result"]["facts"].as_array().unwrap();
-    assert_eq!(facts.len(), 1, "{reply}");
-    &facts[0]
-}
-
-const OLD_URL: &str = "https://mcp.linear.app/sse";
-const NEW_URL: &str = "https://mcp.linear.app/mcp";
-
-/// Both Linear versions sign in with the general `mcp` OAuth profile, which
-/// binds the sign-in to the exact server address. Moving the address from
-/// `/sse` to `/mcp` therefore changes the sign-in as well as the URL, so the
-/// update has a `sign_in` row next to the `url` row, and the new version needs
-/// a sign-in for its new address.
-fn assert_linear_update(reply: &Value) {
-    let fact = only_fact(reply);
-    assert_eq!(
-        fact["update"],
-        json!({
-            "from_version":"1.0.0",
-            "keeps_access":false,
-            "rows":[
-                {"label":"url", "change":"changed", "before":OLD_URL, "after":NEW_URL},
-                {
-                    "label":"sign_in",
-                    "change":"changed",
-                    "before":{"provider":"mcp", "resource":OLD_URL},
-                    "after":{"provider":"mcp", "resource":NEW_URL},
-                },
-            ],
-        }),
-        "{reply}"
-    );
-    assert_eq!(
-        fact["needs"],
-        json!([{"provider":"mcp", "resource":NEW_URL}]),
-        "{reply}"
-    );
 }
 
 const MISMATCH_REASON: &str =
@@ -373,45 +320,14 @@ fn ento_archives_match_the_request_pins() {
 }
 
 #[tokio::test]
-async fn ento_update_with_a_matching_record_compares_against_the_record() {
-    let store = memory_store();
-    install_matching_linear_1_0_0(&store);
+async fn ento_update_without_install_refuses_the_old_form_replaced_pin() {
     let peer = ArchivePeer::new(&[]);
-    let reply = run(UPDATE, &store, &peer).await;
-    assert_linear_update(&reply);
-    assert!(!peer.read_any(&linear_1_0_0().archive_sha256));
-}
-
-#[tokio::test]
-async fn ento_update_without_a_record_reads_the_replaced_archive() {
-    let store = memory_store();
-    let peer = ArchivePeer::new(&[]);
-    let reply = run(UPDATE, &store, &peer).await;
-    assert_linear_update(&reply);
+    let reply = run(UPDATE, &memory_store(), &peer).await;
+    assert_refused(&reply, "replaced_package_unavailable: could not review the replaced package (manifest_invalid: body.connector: unknown field)");
     let replaced = linear_1_0_0().archive_sha256;
     assert!(peer.read_archive(&replaced, "ck.json"));
-    assert!(peer.read_archive(&replaced, "connector.json"));
+    assert!(!peer.read_archive(&replaced, "connector.json"));
 }
-
-#[tokio::test]
-async fn ento_mcp_url_change_also_changes_the_sign_in() {
-    // Compared against the installed record and against the replaced archive,
-    // the exact sign-in address must change with the server address.
-    let with_record = memory_store();
-    install_matching_linear_1_0_0(&with_record);
-    for store in [with_record, memory_store()] {
-        let reply = run(UPDATE, &store, &ArchivePeer::new(&[])).await;
-        let rows = only_fact(&reply)["update"]["rows"].as_array().unwrap();
-        let sign_in = rows
-            .iter()
-            .find(|row| row["label"] == "sign_in")
-            .unwrap_or_else(|| panic!("no sign_in row: {reply}"));
-        assert_eq!(sign_in["change"], "changed");
-        assert_eq!(sign_in["before"]["resource"], OLD_URL);
-        assert_eq!(sign_in["after"]["resource"], NEW_URL);
-    }
-}
-
 #[tokio::test]
 async fn ento_update_with_a_different_record_is_replaces_mismatch() {
     let store = memory_store();
@@ -430,32 +346,6 @@ async fn ento_update_with_the_replaced_route_down_is_replaced_package_unavailabl
     let peer = ArchivePeer::new(&[&linear_1_0_0().archive_sha256]);
     let reply = run(UPDATE, &store, &peer).await;
     assert_refused(&reply, UNAVAILABLE_REASON);
-}
-
-#[tokio::test]
-async fn ento_first_install_has_a_null_update() {
-    let reply = run(FIRST_INSTALL, &memory_store(), &ArchivePeer::new(&[])).await;
-    let fact = only_fact(&reply);
-    assert_eq!(fact["package"], "@cortexkit/plugin-base-skills");
-    assert_eq!(fact["update"], Value::Null, "{reply}");
-}
-
-#[tokio::test]
-async fn ento_update_without_capability_compares_against_the_record() {
-    let store = memory_store();
-    install_matching_linear_1_0_0(&store);
-    let peer = ArchivePeer::new(&[]);
-    let reply = run(UPDATE_WITHOUT_CAPABILITY, &store, &peer).await;
-    assert_linear_update(&reply);
-    assert!(!peer.read_any(&linear_1_0_0().archive_sha256));
-}
-
-#[tokio::test]
-async fn ento_present_connectorless_dependency_needs_no_record() {
-    let reply = run(PRESENT_DEPENDENCY, &memory_store(), &ArchivePeer::new(&[])).await;
-    let fact = only_fact(&reply);
-    assert_eq!(fact["package"], "@cortexkit/plugin-dependent");
-    assert_eq!(fact["update"], Value::Null, "{reply}");
 }
 
 #[tokio::test]

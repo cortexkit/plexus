@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "linear": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/linear",
+      "extensions": {
+        "io.cortexkit": {
+          "tools": {
+            "list_issues": {
+              "risk": "read"
+            },
+            "update_status": {
+              "risk": "write",
+              "ask_first": false
+            },
+            "notify_reviewers": {
+              "risk": "write",
+              "ask_first": true,
+              "transient_preview": true,
+              "targets": [
+                {
+                  "pointer": "/recipients/*/address",
+                  "kind": "email"
+                },
+                {
+                  "pointer": "/reference/host",
+                  "kind": "web.host",
+                  "optional": true
+                }
+              ],
+              "words": {
+                "to": "notify",
+                "does": "notifies reviewers"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

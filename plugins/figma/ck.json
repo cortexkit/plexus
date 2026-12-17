@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-figma",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Figma",
   "summary": "Read Figma designs, components and variables to build from them.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,32 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "3a3dc31c2b4d5e56796d4ba83a3a39c4097f5dd061185579b268b190e0dc0292",
-      "bytes": 813
+      "path": "mcp.json",
+      "sha256": "877fd0df3158519e0a287ccd7c4010fbdc6ff9e60a887cd4a6916eebdbd7a412",
+      "bytes": 358
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "8f20f550ada50e4efde9e8558e5faf088a054b1df3d8aac03b9b4142a3a231ce",
-      "bytes": 297
+      "path": "plugin.json",
+      "sha256": "4cc4d00bcc0f7b1250b2fb6b07ed128613a04c57db5afbad82c862c0ce708f25",
+      "bytes": 250
+    },
+    {
+      "path": "skills/figma-guide/SKILL.md",
+      "sha256": "df526f355dde778962babacda377c34402812968c53f8070e43d7474edf2e494",
+      "bytes": 404
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "mcp"
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.figma/v1",
-      "title": "Figma",
-      "summary": "Read Figma designs, components and variables to build from them.",
-      "guide": "GUIDE.md"
+      "guide": "skills/figma-guide/SKILL.md"
     }
   }
 }

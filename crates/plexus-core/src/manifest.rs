@@ -89,6 +89,8 @@ pub(crate) fn credential_returning_tool(name: &str) -> bool {
     matches!(name, "get_connection_string")
 }
 
+pub(crate) const CREDENTIAL_TOOL_HOLD: &str = "credential_returning_tool";
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ReusePath {
@@ -287,6 +289,12 @@ pub struct ResourceFilters {
 pub struct ActionBaseline {
     pub name: String,
     pub risk: Risk,
+    /// Keep the server's risk label when the package only overrides other policy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_server_risk: bool,
+    /// Hold a tool that can return credentials even if the vendor marks it read-only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub returns_credentials: bool,
     #[serde(
         default,
         deserialize_with = "present_bool",
@@ -343,10 +351,32 @@ fn present_bool<'de, D: serde::Deserializer<'de>>(
 }
 
 impl ActionBaseline {
+    pub fn returns_credential_material(&self) -> bool {
+        self.returns_credentials || credential_returning_tool(&self.name)
+    }
+
+    pub(crate) fn server_hold(&self, schema: &Value) -> Option<&'static str> {
+        if self.returns_credential_material() {
+            Some(CREDENTIAL_TOOL_HOLD)
+        } else if self.targets.as_ref().is_some_and(|targets| {
+            targets
+                .iter()
+                .any(|target| !crate::targets::target_declaration_valid(schema, target))
+        }) {
+            Some(crate::targets::SCHEMA_REVIEW_REASON)
+        } else {
+            None
+        }
+    }
+
     /// An opted-out server-listed write still asks if the server doesn't
     /// classify it as a write at discovery.
     pub fn permits_unprompted_server_write(&self) -> bool {
-        self.ask_first == Some(false) && self.risk == Risk::Write && self.targets.is_none()
+        !self.use_server_risk
+            && !self.returns_credential_material()
+            && self.ask_first == Some(false)
+            && self.risk == Risk::Write
+            && self.targets.is_none()
     }
 }
 
@@ -990,6 +1020,15 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
             "actions_baseline.{}.transient_preview requires tools: from_server",
             action.name
         )));
+    } else if let Some(action) = manifest
+        .actions_baseline
+        .iter()
+        .find(|action| action.use_server_risk || action.returns_credentials)
+    {
+        return Err(ManifestError::InvalidField(format!(
+            "actions_baseline.{} server tool policy requires tools: from_server",
+            action.name
+        )));
     }
     if manifest.key.is_empty()
         || !manifest.key.chars().all(|character| {
@@ -1184,10 +1223,12 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
             ));
         }
         // Fixed install-review row labels must not be confused with action names.
-        if matches!(
-            action.name.as_str(),
-            "connector" | "url" | "tools" | "sign_in"
-        ) {
+        if manifest.tools.is_none()
+            && matches!(
+                action.name.as_str(),
+                "connector" | "url" | "tools" | "sign_in"
+            )
+        {
             return Err(ManifestError::InvalidField(format!(
                 "action name '{}' is reserved for install-review rows",
                 action.name
@@ -1195,7 +1236,7 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
         }
         // This reviewed denylist catches known credential-returning tools, not
         // arbitrary vendor output. New actions still require a human secret review.
-        if credential_returning_tool(&action.name) {
+        if manifest.tools.is_none() && credential_returning_tool(&action.name) {
             return Err(ManifestError::InvalidField(format!(
                 "action '{}' returns credential material and cannot be declared",
                 action.name
@@ -1237,6 +1278,10 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                         crate::targets::target_declaration_valid(schema, target)
                     }
                     Some(schema) => crate::targets::target_pointer_valid(schema, &target.pointer),
+                    // A server-listed tool has no input schema until discovery.
+                    None if manifest.tools == Some(Tools::FromServer) => {
+                        server_tool_target_pointer_syntax(&target.pointer)
+                    }
                     None if manifest.transport.kind == TransportKind::McpRemote => {
                         crate::targets::target_pointer_syntax_valid(&target.pointer)
                     }
@@ -1803,6 +1848,43 @@ pub(crate) fn transport_url_is_acceptable(url: &str) -> bool {
     }
 }
 
+/// A published plugin cannot send credentials over HTTP, even to a loopback endpoint.
+pub fn catalog_plugin_url_is_acceptable(url: &str) -> bool {
+    if url.contains(['\\', '#']) || url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    scheme.eq_ignore_ascii_case("https")
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && reqwest::Url::parse(url).is_ok_and(|parsed| parsed.host_str().is_some())
+}
+
+/// Validate the target pointer's syntax independently of the server's input schema.
+pub fn server_tool_target_pointer_syntax(pointer: &str) -> bool {
+    if !(2..=256).contains(&pointer.len()) {
+        return false;
+    }
+    let Some(tokens) = pointer.strip_prefix('/') else {
+        return false;
+    };
+    tokens.rsplit('/').enumerate().all(|(index, token)| {
+        if token.contains('*') {
+            return token == "*" && index == 1;
+        }
+        let mut bytes = token.bytes();
+        while let Some(byte) = bytes.next() {
+            if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
+                return false;
+            }
+        }
+        true
+    })
+}
+
 /// True when a header name or value fragment carries bytes that would break out
 /// of the header it belongs to.
 fn has_header_control_bytes(value: &str) -> bool {
@@ -1916,6 +1998,30 @@ mod tests {
             ingest_value(value).unwrap().content_hash
         );
     }
+    #[test]
+    fn default_server_policy_flags_leave_existing_manifest_bytes_and_hash_unchanged() {
+        let mut source = rest_manifest_value();
+        source["actions_baseline"][0]["use_server_risk"] = serde_json::json!(false);
+        source["actions_baseline"][0]["returns_credentials"] = serde_json::json!(false);
+        let ingested = ingest_value(source).unwrap();
+        let normalized = serde_json::to_value(&ingested.manifest).unwrap();
+        let mut legacy = normalized.clone();
+        for action in legacy["actions_baseline"].as_array_mut().unwrap() {
+            let action = action.as_object_mut().unwrap();
+            action.remove("use_server_risk");
+            action.remove("returns_credentials");
+        }
+        let legacy_bytes = crate::jcs::canonicalize_exact_integers(&legacy).unwrap();
+        assert_eq!(
+            crate::jcs::canonicalize_exact_integers(&normalized).unwrap(),
+            legacy_bytes
+        );
+        assert_eq!(
+            ingested.content_hash,
+            crate::jcs::sha256_tagged(&legacy_bytes)
+        );
+    }
+
     #[test]
     fn reviewed_catalog_rejects_credential_returning_actions() {
         let mut value = rest_manifest_value();

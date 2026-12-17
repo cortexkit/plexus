@@ -221,26 +221,7 @@ pub(super) async fn archived_manifest(
     .await
 }
 
-pub(super) async fn connector_files(
-    package: &Package,
-    connector: &body::Connector<'_>,
-    peer: &impl CatalogPeer,
-) -> Result<(Vec<u8>, Vec<u8>), Refusal> {
-    if !valid_digest(&package.archive_sha256) {
-        return Err(Refusal::new("manifest_invalid", "invalid archive_sha256"));
-    }
-    let manifest = read_member(package, &connector.manifest, MAX_MANIFEST_BYTES, peer).await?;
-    let guide = read_member(
-        package,
-        &connector.capability.guide,
-        body::GUIDE_LIMIT,
-        peer,
-    )
-    .await?;
-    Ok((manifest, guide))
-}
-
-async fn read_member(
+pub(super) async fn read_member(
     package: &Package,
     file: &body::File<'_>,
     limit: u64,

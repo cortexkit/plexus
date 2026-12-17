@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-linear",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Linear",
   "summary": "Track issues and projects in Linear.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,32 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "e7b6ff40cd0f2b0a376dec809dda34dbb774c5f952302fc4cbf689dd92c4d111",
-      "bytes": 818
+      "path": "mcp.json",
+      "sha256": "eafabc7e68d61ad0689f0dfa5d4d6d7d9f22968ab4ffc445c4be7bf4c6650d80",
+      "bytes": 360
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "e2b4b7e0dda92facf125fc78d85a96e906dcc09ca43c22452dac16939fe011e1",
-      "bytes": 317
+      "path": "plugin.json",
+      "sha256": "355eaf5217ffe8a2cf3255688f257a42ab577d359384050c5da023b96ef4fff6",
+      "bytes": 224
+    },
+    {
+      "path": "skills/linear-guide/SKILL.md",
+      "sha256": "4830c33756c79b51db89fe7a441d307ff2640d078f6b3e61b66e2abb12ba53aa",
+      "bytes": 397
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "mcp"
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.linear/v1",
-      "title": "Linear",
-      "summary": "Track issues and projects in Linear.",
-      "guide": "GUIDE.md"
+      "guide": "skills/linear-guide/SKILL.md"
     }
   }
 }

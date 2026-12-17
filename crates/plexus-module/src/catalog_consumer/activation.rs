@@ -1,6 +1,5 @@
 //! Reconcile Entorhinal's computer install target before acknowledging it.
 
-mod backfill;
 pub(crate) mod vault;
 
 use super::{
@@ -199,7 +198,6 @@ struct Activation {
     install_generation: Option<u64>,
     acked: Option<String>,
     applied: Option<String>,
-    backfill: backfill::Backfill,
     blocked: BTreeSet<String>,
     removal_skips_logged: BTreeSet<String>,
     revoked: RevokedPlugins,
@@ -338,11 +336,9 @@ impl Activation {
                 }
                 _ => None,
             };
-            let backfilled = self.backfill.run(store, peer).await?;
             let Some(generation) = generation else {
                 self.install_generation = number.or(self.install_generation);
                 self.publish_revocations(revoked, events);
-                changed(Vec::new(), backfilled);
                 return Ok(());
             };
             let active = generation.is("active");
@@ -361,7 +357,6 @@ impl Activation {
             {
                 Ok(applied) => applied,
                 Err(error) => {
-                    changed(Vec::new(), backfilled);
                     recover(store, events)?;
                     return Err(error);
                 }
@@ -374,7 +369,7 @@ impl Activation {
                 let id = &generation.generation_id;
                 diag!(info catalog: "plugin removals skipped: generation {id} was built without plexus as a consumer");
             }
-            let refresh = backfilled || !applied.changed_connections.is_empty();
+            let refresh = !applied.changed_connections.is_empty();
             changed(applied.changed_connections, refresh);
             self.publish_revocations(revoked, events);
             publish(events, &applied.pair_changes);

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-linear",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Linear",
+  "summary": "Review and update example issues.",
+  "license": "MIT",
+  "source": "https://example.com/plugins/cortexkit/linear",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a7e336ff465020cc62fcff830719bb4fb006185c95dc0fc6818a2487a5e32736",
+      "bytes": 1275
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "57c8c7bc7eca416965e1ae81bf736674ed778294182153dc897eb58e750e2cab",
+      "bytes": 237
+    },
+    {
+      "path": "skills/issue-triage/SKILL.md",
+      "sha256": "c353f13e392be7d4d250bd9161df85b63fe5e460dce38921411fcb961eea69ac",
+      "bytes": 132
+    },
+    {
+      "path": "skills/linear-guide/SKILL.md",
+      "sha256": "e4ad61fabf6d1235b39e35710a578de3b07e0b2392deda2576ce5cc1427476ff",
+      "bytes": 135
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.linear/v1",
+      "guide": "skills/linear-guide/SKILL.md"
+    }
+  }
+}

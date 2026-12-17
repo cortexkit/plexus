@@ -11,15 +11,7 @@ fn signed(version: &str, url: &str) -> Signed {
         version,
         AuthMode::Oauth,
         mcp_connector(KEY, url),
-        |package| {
-            let body = package["body"]["connector"].as_object_mut().unwrap();
-            body.remove("actions");
-            body.insert("tools".into(), json!("from_server"));
-            body.insert(
-                "auth".into(),
-                json!({"method":"oauth","oauth_profile":"mcp"}),
-            );
-        },
+        |_| {},
     )
 }
 

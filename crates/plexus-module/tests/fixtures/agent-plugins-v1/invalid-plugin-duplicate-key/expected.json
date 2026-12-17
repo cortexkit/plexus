@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "plugin.json",
+      "field": "",
+      "reason": "manifest_not_json"
+    }
+  }
+}

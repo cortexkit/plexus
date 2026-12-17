@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-canva",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Canva",
   "summary": "Find, create and edit designs in your Canva account.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,32 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "02bd9025c3d8e726e9c62f84caa5b6a7fafc3d9537e46e515a52d7a5628a2e13",
-      "bytes": 804
+      "path": "mcp.json",
+      "sha256": "1ee2ec4d521e137a979baedbd8600d977f43f65d38c2ddadb62f1282263df501",
+      "bytes": 358
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "3abdce6a6cc808eb7194051a4786094a5b019da6a292c63cbc3078e862cfd14a",
-      "bytes": 295
+      "path": "plugin.json",
+      "sha256": "52664bede423492bdf1433c57c215652d3866a1ffb5d3041dd761ef481219e34",
+      "bytes": 238
+    },
+    {
+      "path": "skills/canva-guide/SKILL.md",
+      "sha256": "42f79b980966ffd102bd967b80956934d803a022dfa2bd14e43d989b6b517d18",
+      "bytes": 390
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "mcp"
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.canva/v1",
-      "title": "Canva",
-      "summary": "Find, create and edit designs in your Canva account.",
-      "guide": "GUIDE.md"
+      "guide": "skills/canva-guide/SKILL.md"
     }
   }
 }

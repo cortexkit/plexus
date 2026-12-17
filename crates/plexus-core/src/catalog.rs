@@ -872,7 +872,8 @@ fn server_observation(
     // changed since the exemption was reviewed.
     let write_exemption =
         reviewed.is_some_and(crate::manifest::ActionBaseline::permits_unprompted_server_write);
-    let (risk, label, label_source) = if let Some(reviewed) = reviewed.filter(|_| !write_exemption)
+    let (risk, label, label_source) = if let Some(reviewed) =
+        reviewed.filter(|action| !action.use_server_risk && !write_exemption)
     {
         let label = match reviewed.risk {
             Risk::Read => "read",
@@ -932,6 +933,7 @@ fn server_observation(
         label_source,
         tags,
         read_ask_first,
+        policy_hold: reviewed.and_then(|action| action.server_hold(&tool.input_schema)),
     }))
 }
 
@@ -1140,6 +1142,89 @@ mod tests {
             assert_eq!(row("edit_draft").status, "active");
             assert_eq!(effect("edit_draft"), decision);
         }
+    }
+
+    #[test]
+    fn server_tools_honor_partial_policy_and_hold_unresolvable_or_credential_tools() {
+        use crate::storage::{ToolRefusal, ToolRevision};
+
+        let (store, _scratch) = test_store();
+        let mut value = test_manifest_value();
+        value["tools"] = json!("from_server");
+        value["actions_baseline"] = json!([
+            {"name":"with_preview", "risk":"write", "use_server_risk":true, "ask_first":true, "transient_preview":true},
+            {"name":"export_connection", "risk":"read", "returns_credentials":true},
+            {"name":"get_connection_string", "risk":"read", "returns_credentials":false},
+            {"name":"notify", "risk":"write", "use_server_risk":true,
+             "targets":[{"pointer":"/recipients/0", "kind":"email"}],
+             "words":{"to":"notify", "does":"notifies"}}
+        ]);
+        let ingested = ingest_value(value).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &ingested).unwrap();
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let tools = ["without_override", "with_preview", "export_connection", "get_connection_string", "notify"].map(|name| {
+            DiscoveredAction::from_value(&json!({"name":name, "inputSchema":{"type":"object"}, "annotations":{"readOnlyHint":true}})).unwrap()
+        });
+        reconciler
+            .reconcile_actions("direct", "connection", &ingested.manifest, &tools)
+            .unwrap();
+        let rows = store.server_tools("direct", "connection").unwrap().unwrap();
+        let row = |name| rows.iter().find(|row| row.name == name).unwrap();
+        let approve = |name| {
+            store
+                .approve_server_tools(
+                    "direct",
+                    "connection",
+                    &[ToolRevision {
+                        name: row(name).name.clone(),
+                        revision: row(name).revision.clone(),
+                    }],
+                )
+                .unwrap()
+        };
+        let plain = row("without_override");
+        let policy = row("with_preview");
+        assert_eq!(
+            (&policy.label, &policy.label_source),
+            (&plain.label, &plain.label_source)
+        );
+        assert_eq!(policy.label, "read");
+        assert!(
+            store
+                .catalog_action("direct", "connection", "with_preview")
+                .unwrap()
+                .unwrap()
+                .ask_first
+        );
+        assert!(
+            !store
+                .catalog_action("direct", "connection", "without_override")
+                .unwrap()
+                .unwrap()
+                .ask_first
+        );
+        for name in ["export_connection", "get_connection_string"] {
+            assert_eq!(
+                row(name).held_reason.as_deref(),
+                Some("credential_returning_tool")
+            );
+            assert_eq!(
+                approve(name),
+                Err(ToolRefusal::CredentialReturning(name.into()))
+            );
+        }
+        assert_eq!(
+            row("notify").held_reason.as_deref(),
+            Some(crate::targets::SCHEMA_REVIEW_REASON)
+        );
+        assert_eq!(
+            approve("notify"),
+            Err(ToolRefusal::RevisionChanged("notify".into()))
+        );
     }
 
     #[test]

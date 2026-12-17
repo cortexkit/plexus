@@ -1,10 +1,15 @@
 use super::*;
-use crate::catalog_consumer::{
-    parse_catalog_manifest,
-    tests::{chunk, linear, signed_manifest, GUIDE},
+use crate::{
+    catalog_consumer::tests::{
+        linear,
+        signed_folder::{overrides, SignedFolder},
+    },
+    catalog_loader::parse_catalog_manifest,
 };
 use plexus_core::{
-    jcs::sha256_hex, manifest::AuthMode, storage::catalog_plugins::OWNER, test_scratch::Scratch,
+    manifest::AuthMode,
+    storage::catalog_plugins::{PluginCapability, OWNER},
+    test_scratch::Scratch,
     AuditRecord, CATALOG_PRINCIPAL,
 };
 use serde_json::Value;
@@ -24,6 +29,43 @@ pub(in crate::catalog_consumer) async fn apply_pins_for_test(
 ) {
     let generation = serde_json::from_value(generation("installed", "active", 100, pins)).unwrap();
     apply(store, peer, &generation, None, true).await.unwrap();
+}
+
+fn seed_reviewed(
+    store: &PlexusStore,
+    signed: &Signed,
+    manifest: &Value,
+    unchanged: BTreeSet<&str>,
+) {
+    let package = signed.pin["name"].as_str().unwrap();
+    let manifest = parse_catalog_manifest(&manifest.to_string()).unwrap();
+    let info = PluginPackageAccess {
+        capability: PluginCapability {
+            tag: cortexkit_role_tool_provider::plugin_capability_tag(package, 1).unwrap(),
+            title: manifest.manifest.name.clone(),
+            summary: manifest.manifest.description.clone(),
+            guide: "Previously reviewed guide".into(),
+        },
+        tool_names: crate::catalog_consumer::claims::tool_names(package, &manifest.manifest)
+            .unwrap(),
+        picks: None,
+    };
+    store
+        .apply_catalog_plugins_with_access(
+            "stored",
+            &[ReviewedPlugin {
+                package: package.into(),
+                version: signed.pin["version"].as_str().unwrap().into(),
+                manifest_sha256: signed.pin["manifest_sha256"].as_str().unwrap().into(),
+                archive_sha256: signed.pin["archive_sha256"].as_str().unwrap().into(),
+                key_provider: None,
+                scopes: BTreeSet::new(),
+                manifest,
+            }],
+            &unchanged,
+            &BTreeMap::from([(package.into(), info)]),
+        )
+        .unwrap();
 }
 
 #[tokio::test]
@@ -177,45 +219,25 @@ async fn served_plugin_consumer_vectors_replay_over_the_real_management_client()
 
 struct Signed {
     pin: Value,
-    package: Vec<u8>,
+    folder: SignedFolder,
     connector: Vec<u8>,
 }
 
 impl Signed {
     fn server_listed(name: &str, url: &str) -> Self {
         let key = super::super::connector_key(name).unwrap();
-        let mut connector: Value = serde_json::from_str(&linear(&key)).unwrap();
-        connector["transport"]["url"] = json!(url);
+        let mut connector = crate::catalog_consumer::tests::mcp_connector(&key, url);
         connector["auth"] = json!({"mode":"none"});
-        connector["credential_bindings"] = json!([]);
-        connector["actions_baseline"] = json!([]);
-        connector["resource_filters"]["write_enabling"] = json!([]);
-        connector["tools"] = json!("from_server");
-        Self::with_changes(name, "1.0.0", AuthMode::None, connector, |package| {
-            let body = package["body"]["connector"].as_object_mut().unwrap();
-            body.remove("actions");
-            body.insert("tools".into(), json!("from_server"));
-        })
+        Self::with_changes(name, "1.0.0", AuthMode::None, connector, |_| {})
     }
 
     fn new(name: &str, version: &str, mode: AuthMode) -> Self {
         let key = super::super::connector_key(name).unwrap();
-        let mut connector = parse_catalog_manifest(&linear(&key)).unwrap().json;
-        if mode != AuthMode::Oauth {
-            connector["auth"] = json!({"mode": mode});
+        let mut template = parse_catalog_manifest(&linear(&key)).unwrap().json;
+        if version.starts_with("2.") {
+            template["transport"]["url"] = json!("https://new.example.test/mcp");
         }
-        if mode == AuthMode::None {
-            connector["credential_bindings"] = json!([]);
-        }
-        if mode == AuthMode::ApiKey {
-            connector["credential_bindings"][0]["ref_role"] = json!("api_key");
-        }
-        connector["actions_baseline"][0]["input_schema"] = if version.starts_with("1.") {
-            json!({"type":"object", "properties":{"query":{"type":"string"}}})
-        } else {
-            json!({"type":"object", "properties":{"query":{"type":"integer"}}})
-        };
-        Self::with_changes(name, version, mode, connector, |_| {})
+        Self::with_changes(name, version, mode, template, |_| {})
     }
 
     fn with_changes(
@@ -225,37 +247,34 @@ impl Signed {
         connector: Value,
         edit: impl FnOnce(&mut Value),
     ) -> Self {
-        let key = connector["key"].as_str().unwrap().to_owned();
-        let actions = connector["actions_baseline"].as_array().unwrap();
-        let reads = actions
-            .iter()
-            .filter(|action| action["risk"] == "read")
-            .count();
-        let counts = json!({"reads":reads,"writes":actions.len()-reads});
-        let connector = serde_json::to_vec(&connector).unwrap();
-        let mut package = signed_manifest(&connector);
-        package["name"] = json!(name);
-        package["body"]["connector"]["actions"] = counts;
-        package["body"]["capability"]["tag"] =
-            json!(format!("plugin:{}/v1", key.replace("__", ".")));
-        package["version"] = json!(version);
-        match mode {
-            AuthMode::None => package["body"]["connector"]["auth"] = json!({"method":"none"}),
-            AuthMode::ApiKey => {
-                package["body"]["connector"]["auth"] =
-                    json!({"method":"api_key", "key_provider":"linear"})
+        let auth = match mode {
+            AuthMode::None => json!({"method":"none"}),
+            AuthMode::Oauth => {
+                json!({"method":"oauth","oauth_profile":connector["auth"]["oauth"]["profile_id"]})
             }
-            _ => {}
+            AuthMode::ApiKey => {
+                json!({"method":"api_key","key_provider":"linear","header":"Authorization","prefix":"Bearer "})
+            }
+            _ => panic!("unsupported provider in fixture"),
+        };
+        let title = connector["name"].as_str().unwrap_or("Linear");
+        let server =
+            SignedFolder::server(&connector["transport"]["url"], auth, overrides(&connector));
+        let mut folder = SignedFolder::plugin(name, version, title, Some(server), edit);
+        let mut ck: Value = serde_json::from_slice(&folder.members["ck.json"]).unwrap();
+        if ck["body"].get("capability").is_none() {
+            folder.members.remove("ck.json");
+            folder.members.remove("mcp.json");
+            folder
+                .members
+                .remove(crate::catalog_consumer::tests::signed_folder::GUIDE_PATH);
+            ck.as_object_mut().unwrap().remove("files");
+            folder = SignedFolder::assemble(ck, folder.members);
         }
-        edit(&mut package);
-        let package = serde_json::to_vec(&package).unwrap();
-        let pin = json!({"name":name,"kind":"plugin","version":version,
-            "archive_sha256":sha256_hex(&connector),
-            "manifest_sha256":sha256_hex(&package)});
         Self {
-            pin,
-            package,
-            connector,
+            pin: folder.pin.clone(),
+            folder,
+            connector: serde_json::to_vec(&connector).unwrap(),
         }
     }
 }
@@ -336,24 +355,10 @@ async fn ready(
             on_ack();
             Ok(json!({"generation":generation}))
         }
-        "catalog.read_blob" => {
-            let signed = signed
-                .filter(|signed| params["sha256"] == signed.pin["manifest_sha256"])
-                .ok_or_else(|| {
-                    Refusal::new("catalog_read_failed", "test peer has no matching blob")
-                })?;
-            Ok(chunk(&signed.package, 0, signed.package.len()))
-        }
-        "catalog.read_member" => {
-            let signed = signed.expect("no member reads for an empty generation");
-            assert_eq!(params["archive_sha256"], signed.pin["archive_sha256"]);
-            let bytes = match params["path"].as_str().unwrap() {
-                "connector.json" => &signed.connector,
-                "GUIDE.md" => GUIDE,
-                path => panic!("unexpected path: {path}"),
-            };
-            Ok(chunk(bytes, 0, bytes.len()))
-        }
+        "catalog.read_blob" | "catalog.read_member" => signed
+            .expect("no reads for an empty generation")
+            .folder
+            .read(method, &params),
         method => panic!("unexpected method: {method}"),
     };
     activation
@@ -453,7 +458,7 @@ async fn ack_observes_committed_install_and_same_ready_generation_is_a_noop() {
 }
 
 #[tokio::test]
-async fn version_bump_reingests_and_quarantines_changed_schema_without_reactivating_rows() {
+async fn version_bump_reingests_the_server_at_the_same_connection_id() {
     let (_scratch, store) = fixture();
     let mut activation = Activation::default();
     let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
@@ -461,16 +466,10 @@ async fn version_bump_reingests_and_quarantines_changed_schema_without_reactivat
     ready(&mut activation, &store, "g1", Some(&v1), || {})
         .await
         .unwrap();
-    store
-        .disable_catalog_action(OWNER, ID, "get_issue")
-        .unwrap();
-    store
-        .quarantine_action(OWNER, ID, "create_issue", "catalog test")
-        .unwrap();
-    let before = store
-        .catalog_action(OWNER, ID, "search_issues")
-        .unwrap()
-        .unwrap();
+    assert_eq!(
+        store.cached_manifest(KEY).unwrap().transport.url,
+        "https://mcp.linear.app/mcp"
+    );
     ready(&mut activation, &store, "g2", Some(&v2), || {})
         .await
         .unwrap();
@@ -479,70 +478,15 @@ async fn version_bump_reingests_and_quarantines_changed_schema_without_reactivat
         (&*row.version, &*row.connection_id, &*row.generation_id),
         ("2.0.0", ID, "g2")
     );
-    let after = store
+    assert_eq!(
+        store.cached_manifest(KEY).unwrap().transport.url,
+        "https://new.example.test/mcp"
+    );
+    // The package does not declare any schemas to seed before discovery.
+    assert!(store
         .catalog_action(OWNER, ID, "search_issues")
         .unwrap()
-        .unwrap();
-    assert_eq!(after.status, "quarantined");
-    assert_ne!(before.schema_hash, after.schema_hash);
-    assert_eq!(
-        store
-            .catalog_action(OWNER, ID, "get_issue")
-            .unwrap()
-            .unwrap()
-            .status,
-        "disabled"
-    );
-    assert_eq!(
-        store
-            .catalog_action(OWNER, ID, "create_issue")
-            .unwrap()
-            .unwrap()
-            .status,
-        "quarantined"
-    );
-}
-
-#[tokio::test]
-async fn version_bump_with_same_declared_schema_preserves_a_reviewed_vendor_pin() {
-    let (_scratch, store) = fixture();
-    let mut activation = Activation::default();
-    let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
-    let v2 = Signed::new(PACKAGE, "1.1.0", AuthMode::Oauth);
-    ready(&mut activation, &store, "g1", Some(&v1), || {})
-        .await
-        .unwrap();
-    let schema = json!({"type":"object", "properties":{"query":{"type":"boolean"}}});
-    let hash = plexus_core::jcs::jcs_sha256(&schema).unwrap();
-    store
-        .refresh_catalog_action(plexus_core::storage::CatalogActionInput {
-            connection_id: ID.into(),
-            principal: OWNER.into(),
-            name: "search_issues".into(),
-            title: None,
-            schema,
-            schema_hash: hash.clone(),
-            risk: "read".into(),
-            severity: "S2".into(),
-            ask_first: false,
-            status: "active".into(),
-            quarantine_reason: None,
-            reconciliation: None,
-        })
-        .unwrap();
-    store
-        .repin_reviewed_action(OWNER, ID, "search_issues", &hash)
-        .unwrap()
-        .unwrap();
-    ready(&mut activation, &store, "g2", Some(&v2), || {})
-        .await
-        .unwrap();
-    let action = store
-        .catalog_action(OWNER, ID, "search_issues")
-        .unwrap()
-        .unwrap();
-    assert_eq!(action.schema_hash, hash);
-    assert_eq!(action.status, "active");
+        .is_none());
 }
 
 #[tokio::test]
@@ -586,7 +530,7 @@ async fn empty_active_generation_deletes_connection_and_preserves_audit() {
 async fn activation_never_acknowledges_bytes_that_fail_verification() {
     let (_scratch, store) = fixture();
     let mut signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
-    signed.connector[0] ^= 1;
+    signed.folder.members.get_mut("mcp.json").unwrap()[0] ^= 1;
     let error = ready(
         &mut Activation::default(),
         &store,
@@ -1117,20 +1061,7 @@ impl CatalogPeer for AckRefusalPeer<'_> {
                 }
                 Ok(json!({"generation":self.generation}))
             }
-            "catalog.read_blob" => {
-                assert_eq!(params["sha256"], self.signed.pin["manifest_sha256"]);
-                let bytes = &self.signed.package;
-                Ok(chunk(bytes, 0, bytes.len()))
-            }
-            "catalog.read_member" => {
-                assert_eq!(params["archive_sha256"], self.signed.pin["archive_sha256"]);
-                let bytes = match params["path"].as_str().unwrap() {
-                    "connector.json" => &self.signed.connector,
-                    "GUIDE.md" => GUIDE,
-                    path => panic!("unexpected path: {path}"),
-                };
-                Ok(chunk(bytes, 0, bytes.len()))
-            }
+            "catalog.read_blob" | "catalog.read_member" => self.signed.folder.read(method, &params),
             method => panic!("unexpected method: {method}"),
         }
     }
@@ -1251,20 +1182,7 @@ impl CatalogPeer for StalePeer<'_> {
                     .unwrap();
                 Ok(json!({"generation":view}))
             }
-            "catalog.read_blob" => {
-                assert_eq!(params["sha256"], self.signed.pin["manifest_sha256"]);
-                let bytes = &self.signed.package;
-                Ok(chunk(bytes, 0, bytes.len()))
-            }
-            "catalog.read_member" => {
-                assert_eq!(params["archive_sha256"], self.signed.pin["archive_sha256"]);
-                let bytes = match params["path"].as_str().unwrap() {
-                    "connector.json" => &self.signed.connector,
-                    "GUIDE.md" => GUIDE,
-                    path => panic!("unexpected path: {path}"),
-                };
-                Ok(chunk(bytes, 0, bytes.len()))
-            }
+            "catalog.read_blob" | "catalog.read_member" => self.signed.folder.read(method, &params),
             method => panic!("unexpected method: {method}"),
         }
     }

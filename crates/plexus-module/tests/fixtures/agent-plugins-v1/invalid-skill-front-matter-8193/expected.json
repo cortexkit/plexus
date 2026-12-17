@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "skills/issue-triage/SKILL.md",
+      "field": "",
+      "reason": "too_large"
+    }
+  }
+}

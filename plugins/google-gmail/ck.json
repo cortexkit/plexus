@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-google-gmail",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Gmail",
   "summary": "Read Gmail, work with drafts, and organize messages and threads.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,36 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "c0915a3d29fc959282f528ab7fe0e21cff5da0b9a4fd31b2debcad8cfa6d9b5c",
-      "bytes": 1066
+      "path": "mcp.json",
+      "sha256": "d38899ea3236e71b7ba13bf22ebc045e1435fe67ddf6fd2fed5590345a3e0c43",
+      "bytes": 816
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "ccdc091a7fbe71f986f709f41da01afcca4018a2c46e5f03082a32f2573c7456",
-      "bytes": 1127
+      "path": "plugin.json",
+      "sha256": "3c03ba61727547be7a1b4d405a848ae809569b2036b78dd27ae64c7c12267b6d",
+      "bytes": 257
+    },
+    {
+      "path": "skills/google-gmail-guide/SKILL.md",
+      "sha256": "8d03cd0767624575538293765af09781fda3ad4ca7b00c6c9e73292a3260e10f",
+      "bytes": 1241
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "google-workspace",
-        "scopes": [
-          "https://www.googleapis.com/auth/gmail.modify",
-          "https://www.googleapis.com/auth/gmail.settings.basic"
-        ]
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.google_gmail/v1",
-      "title": "Gmail",
-      "summary": "Read Gmail, work with drafts, and organize messages and threads.",
-      "guide": "GUIDE.md"
+      "guide": "skills/google-gmail-guide/SKILL.md"
     }
   }
 }

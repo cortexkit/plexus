@@ -157,6 +157,7 @@ pub fn preserves_plugin_authority(
     prior.tier == next.tier
         && prior.transport == next.transport
         && prior.auth == next.auth
+        && prior.credential_bindings == next.credential_bindings
         && prior_key_provider == next_key_provider
         && next_scopes.is_subset(prior_scopes)
         && prior.defaults == next.defaults
@@ -762,6 +763,9 @@ fn install_on_conn(
         if url_changed && next.tools == Some(Tools::FromServer) {
             hold_tools_for_url_change(conn, OWNER, &connection_id, now)?;
         }
+        if next.tools == Some(Tools::FromServer) {
+            hold_tools_for_updated_policy(conn, &connection_id, next)?;
+        }
         let updated = conn.execute(
             "UPDATE connections SET generation=generation+1, resource_filters=?1, updated_at_ms=?2
              WHERE principal=?3 AND connection_id=?4",
@@ -792,6 +796,49 @@ fn install_on_conn(
         params![plugin.package, plugin.version, plugin.manifest_sha256, plugin.archive_sha256, key, connection_id, generation, plugin.key_provider, scopes],
     )?;
     Ok(Some(connection_id))
+}
+
+fn hold_tools_for_updated_policy(
+    conn: &Connection,
+    connection_id: &str,
+    manifest: &AppManifest,
+) -> rusqlite::Result<()> {
+    // An update can grant Fonsos access before the next discovery. Evaluate
+    // new holds against the last observed schema in the install transaction.
+    let mut read = conn.prepare_cached(
+        "SELECT schema_json FROM catalog_actions
+        WHERE principal=?1 AND connection_id=?2 AND name=?3 AND tool_annotations_hash IS NOT NULL",
+    )?;
+    let mut hold = conn.prepare_cached(
+        "UPDATE catalog_actions SET
+        status=CASE WHEN status='disabled' THEN status ELSE 'quarantined' END,
+        quarantine_reason=?4, generation=generation+1
+        WHERE principal=?1 AND connection_id=?2 AND name=?3
+          AND quarantine_reason IS NOT ?4 AND quarantine_reason IS NOT ?5",
+    )?;
+    for action in &manifest.actions_baseline {
+        if !action.returns_credential_material() && action.targets.is_none() {
+            continue;
+        }
+        let schema = read
+            .query_row((OWNER, connection_id, &action.name), |row| {
+                parse_json_column::<Value>(&row.get::<_, String>(0)?)
+            })
+            .optional()?;
+        if let Some(reason) = schema
+            .as_ref()
+            .and_then(|schema| action.server_hold(schema))
+        {
+            hold.execute((
+                OWNER,
+                connection_id,
+                &action.name,
+                reason,
+                crate::manifest::CREDENTIAL_TOOL_HOLD,
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 fn invalidate_plugin_reservations(conn: &Connection, connection_id: &str) -> rusqlite::Result<()> {

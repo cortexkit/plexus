@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-reports",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "summary": "Read example reports.",
+  "license": "MIT",
+  "source": "https://example.com/plugins/cortexkit/reports",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8c3e554b5f32afcf10295e68d5b0f66716263b57e031e8581f2bca53d1a60a00",
+      "bytes": 450
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cdf6e2557e15ce3ae974af72476c51561d54f78d33a1ac9cb5d64cf30400bc46",
+      "bytes": 183
+    },
+    {
+      "path": "skills/report-guide/SKILL.md",
+      "sha256": "c599555af35d8e13cbeecdc4f39cc00f0d1a721894d2f12f4f8d26f4c98b6d52",
+      "bytes": 120
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.reports/v1",
+      "guide": "skills/report-guide/SKILL.md"
+    }
+  }
+}

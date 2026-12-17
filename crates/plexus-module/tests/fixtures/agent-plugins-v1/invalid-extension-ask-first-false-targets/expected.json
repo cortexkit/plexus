@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "mcp.json",
+      "field": "/mcpServers/linear/extensions/io.cortexkit/tools/notify_reviewers/ask_first",
+      "reason": "value_unknown"
+    }
+  }
+}

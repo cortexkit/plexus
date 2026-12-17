@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "mcp.json",
+      "field": "/mcpServers/reports/extensions/io.cortexkit/auth",
+      "reason": "member_missing"
+    }
+  }
+}

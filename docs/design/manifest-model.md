@@ -50,6 +50,7 @@ An S1 or S2 `mcp_remote` manifest can opt in with `"tools": "from_server"`.
 Only the server's `tools/list` decides which tools exist. An optional
 `actions_baseline` entry overrides the server's classification for a named
 tool with reviewed risk, `targets`, and `ask_first`; it does not add a tool.
+An override that carries no risk leaves classification to the server's annotations.
 Use `"actions_baseline": []` if there are no overrides.
 These overrides cannot declare `input_schema`; the server supplies the schema.
 Without `tools`, discovery continues to hold undeclared tools for review.
@@ -70,8 +71,10 @@ Destructive, write and unclassified server labels use write risk and require
 consent. Only the destructive label rules out lasting allow. Explicit
 `idempotentHint: true` and `openWorldHint: true` add the display tags
 `repeatable` and `external`.
-Discovering a known credential-returning tool does not make it callable or
-approvable. Server-listed writes can ask for consent without a write-enabling
+Discovering a tool known or declared to return credentials does not make it
+callable or approvable. A tool whose reviewed targets do not resolve against the
+discovered schema is held rather than served without a target check.
+Server-listed writes can ask for consent without a write-enabling
 filter; configured resource filters and existing grants still apply.
 
 The first successful discovery accepts the tools found. Later discoveries
@@ -79,6 +82,29 @@ hold newly found tools and tools whose input schema or annotations changed
 until the person approves the specific revision. A title or description on
 the tool, outside its schema and annotations, does not change its revision.
 The person can also turn a tool off or assign their own label on that connection.
+
+### Signed catalog plugins
+
+Instead of supplying a `catalog/*.jsonc` manifest, a plugin's signed `ck.json` pins an
+Agent Plugins 1.1.0 `plugin.json`, zero or one `mcp.json`, and any bundled skill
+files. No `mcp.json` means no connection. Hooks and the old `body.connector`
+form are refused. Service Connections verifies the bytes it reads; the registry
+and Agents and Projects validate bundled skill front matter before installation.
+
+If the package has an MCP server, it must be a single HTTPS Streamable HTTP
+endpoint without fixed headers. The server's `extensions["io.cortexkit"]` gives
+the sign-in method (`oauth`, `api_key`, or `none`) and optional per-tool exceptions.
+OAuth sends `Authorization: Bearer`; the generic `mcp` sign-in uses the exact
+server URL as its resource. API-key sign-in requires a named vault provider and
+the explicit header and prefix to send. The package does not carry credentials.
+
+Service Connections constructs an `mcp_remote` manifest with the fixed plugin tier S2, tools
+listed from the server, write and destructive defaults of ask-first, and no
+resource filters. The capability takes its title and summary from `ck.json`
+and its guide from the `skills/<folder>/SKILL.md` file named in `body.capability`.
+Connection IDs stay `plugin-<scope>__<slug>`. Changing only the packaging does
+not revoke existing access; the update check compares against the stored
+manifest's address, sign-in and tool policy.
 
 ## Vendor approval requests during a call
 

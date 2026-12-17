@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "reports": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/reports",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "example-reports",
+            "header": "X Example Key",
+            "prefix": "Token "
+          }
+        }
+      }
+    }
+  }
+}

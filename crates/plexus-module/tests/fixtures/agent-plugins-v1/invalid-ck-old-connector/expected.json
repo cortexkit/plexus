@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "field": "body.connector"
+    }
+  }
+}

@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-google-chat",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Google Chat",
   "summary": "Find messages and manage reading and notifications in Google Chat.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,39 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "f3521ce0cf3e77b041cef562e800902ffca447b430d8bb08b902aa9b970933d3",
-      "bytes": 894
+      "path": "mcp.json",
+      "sha256": "a383d0194ed6a57e3e21a8834828b04d4faec8e0a37b22336fdba55a171f3b92",
+      "bytes": 792
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "9cba51d922a2db35b7e9650ed48ce6057031e7115a5c6c1196847b396a20a165",
-      "bytes": 1475
+      "path": "plugin.json",
+      "sha256": "dc54bc509391191e5e71d42c79dfa29fd5fb65ed15f02107f48724e3af0ea276",
+      "bytes": 264
+    },
+    {
+      "path": "skills/google-chat-guide/SKILL.md",
+      "sha256": "b8191902398880e2f1a429ecd11a6df3df4281e60fc4f27acc8ba27e13f44660",
+      "bytes": 1590
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "google-workspace",
-        "scopes": [
-          "https://www.googleapis.com/auth/chat.memberships.readonly",
-          "https://www.googleapis.com/auth/chat.messages.readonly",
-          "https://www.googleapis.com/auth/chat.spaces.readonly",
-          "https://www.googleapis.com/auth/chat.users.readstate",
-          "https://www.googleapis.com/auth/chat.users.spacesettings"
-        ]
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.google_chat/v1",
-      "title": "Google Chat",
-      "summary": "Find messages and manage reading and notifications in Google Chat.",
-      "guide": "GUIDE.md"
+      "guide": "skills/google-chat-guide/SKILL.md"
     }
   }
 }

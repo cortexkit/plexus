@@ -1,10 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cortexkit_role_tool_provider::plugin_capability_tag;
 use plexus_core::{
-    jcs::sha256_hex,
-    storage::plexus_store_descriptor,
-    test_scratch::{store_path, Scratch},
-    PlexusStore,
+    jcs::sha256_hex, storage::plexus_store_descriptor, test_scratch::store_path, PlexusStore,
 };
 use plexus_module::catalog_consumer_test_support;
 use serde_json::{json, Value};
@@ -107,14 +104,14 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
     ] {
         let (tools_line, actions_baseline) = if plugin == "google-gmail" {
             (
-                "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: create_draft, update_draft.",
-                json!([
-                    {"name":"create_draft","risk":"write","ask_first":false},
-                    {"name":"update_draft","risk":"write","ask_first":false}
-                ]),
+                "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: Create draft, Update draft.",
+                json!({
+                    "create_draft":{"risk":"write","ask_first":false},
+                    "update_draft":{"risk":"write","ask_first":false}
+                }),
             )
         } else {
-            (SERVER_LISTED_CARD, json!([]))
+            (SERVER_LISTED_CARD, json!({}))
         };
         let result = check_package_review(
             plugin,
@@ -131,29 +128,39 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
 }
 
 #[test]
-fn connector_manifests_pass_standalone_catalog_ingest() {
+fn shipped_plugins_pin_their_agent_plugin_files() {
     let packages = fs::read_dir(plugin_dir("")).unwrap();
+    let mut count = 0;
     for package in packages {
         let package = package.unwrap();
         if !package.file_type().unwrap().is_dir() {
             continue;
         }
-        let scratch = Scratch::directory("server-listed-plugin-connector");
-        // The CLI selects .jsonc files; copy the package member without changing its bytes.
-        fs::copy(
-            package.path().join("connector.json"),
-            scratch.path().join("connector.jsonc"),
-        )
-        .unwrap();
-        let output = super::check_catalog::check(scratch.path());
-        assert!(
-            output.status.success(),
-            "{:?}: {output:?}",
-            package.file_name()
-        );
-        assert!(String::from_utf8_lossy(&output.stdout)
-            .contains("catalog: 1 ok, 0 refused, 0 I/O errors"));
+        count += 1;
+        let dir = package.path();
+        let ck: Value = serde_json::from_slice(&fs::read(dir.join("ck.json")).unwrap()).unwrap();
+        assert!(ck["body"].get("connector").is_none());
+        assert!(!dir.join("connector.json").exists());
+        assert!(!dir.join("GUIDE.md").exists());
+        let guide = ck["body"]["capability"]["guide"].as_str().unwrap();
+        let folder = guide
+            .strip_prefix("skills/")
+            .unwrap()
+            .strip_suffix("/SKILL.md")
+            .unwrap();
+        assert!(fs::read_to_string(dir.join(guide))
+            .unwrap()
+            .starts_with(&format!("---\nname: {folder}\n")));
+        let files = ck["files"].as_array().unwrap();
+        assert_eq!(files.len(), 3);
+        for path in ["plugin.json", "mcp.json", guide] {
+            let file = files.iter().find(|f| f["path"] == path).unwrap();
+            let data = fs::read(dir.join(path)).unwrap();
+            assert_eq!(file["bytes"], data.len());
+            assert_eq!(file["sha256"], sha256_hex(&data));
+        }
     }
+    assert_eq!(count, 17);
 }
 
 async fn check_package(plugin: &str, title: &str, url: &str) {
@@ -168,7 +175,7 @@ async fn check_package(plugin: &str, title: &str, url: &str) {
 }
 
 async fn check_package_with_needs(plugin: &str, title: &str, url: &str, needs: Value) {
-    check_package_review(plugin, title, url, needs, SERVER_LISTED_CARD, json!([])).await;
+    check_package_review(plugin, title, url, needs, SERVER_LISTED_CARD, json!({})).await;
 }
 
 async fn check_package_review(
@@ -177,16 +184,20 @@ async fn check_package_review(
     url: &str,
     needs: Value,
     tools_line: &str,
-    actions_baseline: Value,
+    overrides: Value,
 ) -> Value {
     let dir = plugin_dir(plugin);
     let manifest = fs::read(dir.join("ck.json")).unwrap();
-    let connector = fs::read(dir.join("connector.json")).unwrap();
-    let guide = fs::read(dir.join("GUIDE.md")).unwrap();
+    let ck: Value = serde_json::from_slice(&manifest).unwrap();
+    let guide_path = ck["body"]["capability"]["guide"].as_str().unwrap();
+    let mcp = fs::read(dir.join("mcp.json")).unwrap();
+    let portable = fs::read(dir.join("plugin.json")).unwrap();
+    let guide = fs::read(dir.join(guide_path)).unwrap();
     let members = [
         ("ck.json", manifest.as_slice()),
-        ("connector.json", connector.as_slice()),
-        ("GUIDE.md", guide.as_slice()),
+        ("mcp.json", mcp.as_slice()),
+        ("plugin.json", portable.as_slice()),
+        (guide_path, guide.as_slice()),
     ];
     let (archive, ranges) = package_archive(members);
     let manifest_sha256 = sha256_hex(&manifest);
@@ -236,28 +247,30 @@ async fn check_package_review(
     );
     assert_eq!(result["needs"], needs);
 
-    let manifest: Value = serde_json::from_slice(&manifest).unwrap();
-    assert_eq!(manifest["version"], "1.0.0");
-    assert_eq!(manifest["files"].as_array().unwrap().len(), 2);
-    assert_eq!(manifest["body"]["connector"]["manifest"], "connector.json");
-    assert_eq!(manifest["body"]["connector"]["tools"], "from_server");
-    let capability = &manifest["body"]["capability"];
+    assert_eq!(ck["version"], "1.0.0");
+    let capability = &ck["body"]["capability"];
     assert_eq!(capability["tag"], plugin_capability_tag(&name, 1).unwrap());
-    assert_eq!(capability["title"], title);
-    assert_eq!(capability["guide"], "GUIDE.md");
-    assert!(guide.len() < 1_500);
+    assert_eq!(ck["title"], title);
+    let guide_text = std::str::from_utf8(&guide).unwrap();
+    let (front_matter, prose) = guide_text
+        .strip_prefix("---\n")
+        .unwrap()
+        .split_once("\n---\n")
+        .unwrap();
+    assert!(front_matter.len() <= 8_192);
+    assert!(prose.len() < 1_500);
+    assert!(guide.len() <= 16_384);
 
-    let connector: Value = serde_json::from_slice(&connector).unwrap();
+    let mcp: Value = serde_json::from_slice(&mcp).unwrap();
+    let server = &mcp["mcpServers"][plugin];
+    assert_eq!(server["type"], "streamable-http");
+    assert_eq!(server["url"], url);
     assert_eq!(
-        connector["transport"],
-        json!({"kind": "mcp_remote", "url": url})
-    );
-    assert_eq!(connector["tier"], "S2");
-    assert_eq!(connector["tools"], "from_server");
-    assert_eq!(connector["actions_baseline"], actions_baseline);
-    assert_eq!(
-        connector["defaults"]["ask_first_risk"],
-        json!(["write", "destructive"])
+        server["extensions"]["io.cortexkit"]
+            .get("tools")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+        overrides,
     );
     result.clone()
 }
@@ -265,7 +278,7 @@ async fn check_package_review(
 // Match the catalog vectors' ustar layout: regular files, fixed metadata,
 // ck.json first, and two zero blocks at the end. Retain the member ranges so
 // the catalog peer returns the same bytes covered by the archive digest.
-fn package_archive(members: [(&str, &[u8]); 3]) -> (Vec<u8>, [Range<usize>; 3]) {
+fn package_archive<const N: usize>(members: [(&str, &[u8]); N]) -> (Vec<u8>, [Range<usize>; N]) {
     const BLOCK: usize = 512;
     let mut archive = Vec::new();
     let ranges = members.map(|(path, bytes)| {

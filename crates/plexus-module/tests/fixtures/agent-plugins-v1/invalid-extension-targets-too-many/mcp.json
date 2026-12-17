@@ -1,0 +1,78 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "linear": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/linear",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp",
+            "scopes": [
+              "issues:read",
+              "issues:write"
+            ]
+          },
+          "tools": {
+            "list_issues": {
+              "risk": "read"
+            },
+            "update_status": {
+              "risk": "write",
+              "ask_first": false
+            },
+            "notify_reviewers": {
+              "risk": "write",
+              "ask_first": true,
+              "transient_preview": true,
+              "targets": [
+                {
+                  "pointer": "/recipients/*/address",
+                  "kind": "email"
+                },
+                {
+                  "pointer": "/reference/host",
+                  "kind": "web.host",
+                  "optional": true
+                },
+                {
+                  "pointer": "/hosts/0",
+                  "kind": "web.host"
+                },
+                {
+                  "pointer": "/hosts/1",
+                  "kind": "web.host"
+                },
+                {
+                  "pointer": "/hosts/2",
+                  "kind": "web.host"
+                },
+                {
+                  "pointer": "/hosts/3",
+                  "kind": "web.host"
+                },
+                {
+                  "pointer": "/hosts/4",
+                  "kind": "web.host"
+                },
+                {
+                  "pointer": "/hosts/5",
+                  "kind": "web.host"
+                },
+                {
+                  "pointer": "/hosts/6",
+                  "kind": "web.host"
+                }
+              ],
+              "words": {
+                "to": "notify",
+                "does": "notifies reviewers"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

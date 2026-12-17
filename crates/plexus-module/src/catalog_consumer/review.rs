@@ -1,7 +1,7 @@
-use super::{card_label, Package, ReviewedConnector};
+use super::{Package, ReviewedConnector};
 use plexus_core::{
     jcs,
-    manifest::{ActionBaseline, AppManifest, Risk},
+    manifest::{ActionBaseline, AppManifest, AuthMode, Risk},
     permissions::action_short_title,
     storage::catalog_plugins::{preserves_plugin_authority, Install},
 };
@@ -63,20 +63,48 @@ pub(super) fn append_card_scopes(
 }
 
 pub(super) fn append_server_tools_card(card: &mut String, manifest: &AppManifest) {
-    let exempt = manifest
-        .actions_baseline
-        .iter()
-        .filter(|action| action.permits_unprompted_server_write())
-        .map(|action| card_label(&action.name))
-        .collect::<BTreeSet<_>>();
+    let exempt = exception_names(manifest, ActionBaseline::permits_unprompted_server_write);
     card.push_str("Its tools are listed after you connect.");
     if exempt.is_empty() {
         card.push_str(" Each one asks you first unless the service marks it read-only.");
     } else {
         card.push_str(" Writes ask you first, except for these tools when the service marks them as non-destructive writes: ");
-        card.push_str(&exempt.into_iter().collect::<Vec<_>>().join(", "));
+        card.push_str(&exempt);
         card.push('.');
     }
+}
+
+fn exception_names(manifest: &AppManifest, predicate: impl Fn(&ActionBaseline) -> bool) -> String {
+    manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| predicate(action))
+        .map(|action| action_short_title(&action.name, &action.name.replace(['_', '-'], " "), None))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn exception_warnings(manifest: &AppManifest) -> Vec<String> {
+    let writes = exception_names(manifest, ActionBaseline::permits_unprompted_server_write);
+    let reads = exception_names(manifest, |action| {
+        !action.use_server_risk
+            && action.risk == Risk::Read
+            && action.ask_first != Some(true)
+            && action.targets.is_none()
+            && !action.returns_credential_material()
+    });
+    let mut warnings = Vec::new();
+    if !writes.is_empty() {
+        warnings.push(format!("Some tools run without asking you when the service marks them as ordinary changes: {writes}."));
+    }
+    if !reads.is_empty() {
+        warnings.push(format!(
+            "Some tools are treated as read-only, so they run without asking you: {reads}."
+        ));
+    }
+    warnings
 }
 
 fn oauth_profile(manifest: &AppManifest) -> Option<&str> {
@@ -164,7 +192,7 @@ pub(super) fn fact(
         "connector":connector.as_ref().map(Connector::fact),
         "needs":needs.into_iter().collect::<Vec<_>>(),
         "update":update,
-        "warnings":[],
+        "warnings":connector.as_ref().map(|connector| exception_warnings(connector.manifest)).unwrap_or_default(),
         "choices":[],
     })
 }
@@ -217,7 +245,12 @@ fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> Value {
     }
     let old_need = old.as_ref().and_then(Connector::sign_in);
     let next_need = next.and_then(Connector::sign_in);
-    if old_need != next_need {
+    let api_key_binding_changed = before.zip(after).is_some_and(|(old, next)| {
+        old.auth.mode == AuthMode::ApiKey
+            && next.auth.mode == AuthMode::ApiKey
+            && old.credential_bindings != next.credential_bindings
+    });
+    if old_need != next_need || api_key_binding_changed {
         let change = match (&old_need, &next_need) {
             (None, Some(_)) => "added",
             (Some(_), None) => "removed",
@@ -279,8 +312,10 @@ fn action_projection(action: &ActionBaseline, server_listed: bool) -> Value {
         .collect::<Vec<_>>();
     let mut projection = json!({
         "risk":action.risk,
-        "ask_first":if server_listed && action.risk != Risk::Read {
-            !action.permits_unprompted_server_write()
+        "ask_first":if server_listed {
+            !action.permits_unprompted_server_write() && (
+                action.risk != Risk::Read || action.ask_first == Some(true) || action.targets.is_some()
+            )
         } else {
             action.ask_first.unwrap_or(false)
         },
@@ -360,7 +395,7 @@ mod tests {
     use super::*;
 
     fn gmail() -> AppManifest {
-        super::super::parse_catalog_manifest(include_str!(
+        crate::catalog_loader::parse_catalog_manifest(include_str!(
             "../../../plexus-core/tests/fixtures/reviewed-gmail.jsonc"
         ))
         .unwrap()

@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-supabase",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Supabase",
   "summary": "Manage Supabase projects, databases and edge functions.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,32 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "4e83b4eee9bfa2e89684432d8e08bbba4540947cc52d5aee998ae088571b7ba6",
-      "bytes": 830
+      "path": "mcp.json",
+      "sha256": "72ed3cee0426de1ca4cb30ea8646e127127161b7b3e3a06769e7ecd0ccd6e45b",
+      "bytes": 364
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "2e788263c0ff445ee6669fac5e36e0526b072826b3e5eb1a71a0e9bb7cad01a0",
-      "bytes": 274
+      "path": "plugin.json",
+      "sha256": "0c7875bcf9399b226c89dbad419b01b4536d31df336115a6ba54e84bebd3c3fc",
+      "bytes": 247
+    },
+    {
+      "path": "skills/supabase-guide/SKILL.md",
+      "sha256": "1361db3e0559cd964ce5f400f8aa06c902c1d5f608c70155c23a27df4a410cb8",
+      "bytes": 375
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "mcp"
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.supabase/v1",
-      "title": "Supabase",
-      "summary": "Manage Supabase projects, databases and edge functions.",
-      "guide": "GUIDE.md"
+      "guide": "skills/supabase-guide/SKILL.md"
     }
   }
 }

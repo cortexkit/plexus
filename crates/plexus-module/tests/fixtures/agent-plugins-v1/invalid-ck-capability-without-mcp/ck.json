@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-notes",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Notes",
+  "summary": "Summarize example meeting notes.",
+  "license": "MIT",
+  "source": "https://example.com/plugins/cortexkit/notes",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "9bd8ac6959bf2b80e8408a935b106c0134016caf7e86e2c6e669c91d68bb5bcf",
+      "bytes": 69
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6551e6a640c7ad14eead2a52913b786363a86243fc41410391f130b8d0a576ff",
+      "bytes": 218
+    },
+    {
+      "path": "skills/meeting-notes/SKILL.md",
+      "sha256": "639bc7e1483e84731c95de70c41b98b87c39e2c449d7fd6eaa90b50b569b0f55",
+      "bytes": 113
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.notes/v1",
+      "guide": "skills/meeting-notes/SKILL.md"
+    }
+  }
+}

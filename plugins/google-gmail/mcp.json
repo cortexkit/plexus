@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "google-gmail": {
+      "type": "streamable-http",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/gmail.modify",
+              "https://www.googleapis.com/auth/gmail.settings.basic"
+            ]
+          },
+          "tools": {
+            "create_draft": {
+              "risk": "write",
+              "ask_first": false
+            },
+            "update_draft": {
+              "risk": "write",
+              "ask_first": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

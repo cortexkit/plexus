@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "status": 422,
+  "error": {
+    "code": "manifest_invalid",
+    "detail": {
+      "document": "hooks.json",
+      "field": "",
+      "reason": "unsupported"
+    }
+  }
+}

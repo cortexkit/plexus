@@ -94,28 +94,13 @@ impl CatalogPeer for Peer<'_> {
                     .clone()
                     .map_err(|code| Refusal::new(code, "test status refusal"));
             }
-            "catalog.read_blob" => self
-                .signed
-                .iter()
-                .find(|s| s.pin["manifest_sha256"] == params["sha256"])
-                .map(|s| s.package.as_slice()),
-            "catalog.read_member" => self
-                .signed
-                .iter()
-                .find(|s| s.pin["archive_sha256"] == params["archive_sha256"])
-                .map(|s| match params["path"].as_str() {
-                    Some("connector.json") => s.connector.as_slice(),
-                    Some("GUIDE.md") => GUIDE,
-                    path => panic!("unexpected path: {path:?}"),
-                }),
+            "catalog.read_blob" => self.signed.iter()
+                .find(|s| s.pin["manifest_sha256"] == params["sha256"]),
+            "catalog.read_member" => self.signed.iter()
+                .find(|s| s.pin["archive_sha256"] == params["archive_sha256"]),
             _ => panic!("unexpected method: {method}"),
-        }
-        .ok_or_else(|| Refusal::new("catalog_read_failed", "test peer has no matching blob"))?;
-        Ok(chunk(
-            bytes,
-            params["offset"].as_u64().unwrap_or(0) as usize,
-            params["length"].as_u64().unwrap_or(1024 * 1024) as usize,
-        ))
+        }.ok_or_else(|| Refusal::new("catalog_read_failed", "test peer has no matching pin"))?;
+        bytes.folder.read(method, &params)
     }
 }
 
@@ -228,10 +213,16 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
     let store = crate::test_support::open_memory_store("catalog-plugin-check-picks");
     let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
     let preserving = variant(&v1, "1.1.0", |connector| {
-        connector["actions_baseline"].as_array_mut().unwrap().pop();
+        connector["name"] = json!("Linear issues");
     });
     let breaking = Signed::new(PACKAGE, "2.0.0", AuthMode::None);
-    let notion = Signed::new(NOTION, "1.0.0", AuthMode::None);
+    let notion = variant(
+        &Signed::new(NOTION, "1.0.0", AuthMode::None),
+        "1.0.0",
+        |connector| {
+            connector["name"] = json!("Notion");
+        },
+    );
     let install = check(&store, &[&v1], &fleet()).await;
     let offer = stored_offer(&store, &install);
     assert_eq!(offer.package, PACKAGE);
@@ -272,54 +263,35 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
         stored_offer(&store, &breaks).manifest_sha256,
         breaking.pin["manifest_sha256"]
     );
-    assert_fixture(
-        "check.json",
-        json!({
-            "install":install, "upgrade_preserving":preserve, "upgrade_revoking":breaks,
-            "unchanged_and_new":one_with_unchanged, "empty_fleet":empty,
-            "two_candidates":many, "unchanged":unchanged, "fleet_unavailable":unavailable,
-        }),
+    assert_eq!(
+        install["result"]["card_picks"]["sections"][0]["options"],
+        json!([
+            {"id":B,"label":format!("Ada ({B})")},
+            {"id":A,"label":"Ada (served-workspace)"},
+            {"id":"agent_0000000000000003","label":"Sam"},
+        ])
+    );
+    for without_offer in [empty, many] {
+        assert_eq!(without_offer["result"]["ok"], true);
+        assert!(without_offer["result"].get("card_picks").is_none());
+    }
+    assert_eq!(
+        unavailable["result"]["refusals"][0]["reason"],
+        "fleet_unavailable: could not read the Fonso fleet"
     );
 }
 
 #[tokio::test]
-async fn first_governed_read_uses_the_transport_registered_after_sign_in() {
-    use plexus_core::{
-        scope::CallScope, AuthorizationRequest, McpRemoteTransport, StubCredentialSource,
-        TransportOutcome,
-    };
+async fn transport_is_registered_after_sign_in() {
+    use plexus_core::{McpRemoteTransport, StubCredentialSource};
 
-    crate::test_support::assert_loopback_is_not_proxied();
-    let (url, vendor) = crate::test_http::FixedRequestServer::start(
-        1,
-        "signed-in plugin",
-        |_, request| {
-            assert!(request.starts_with("GET /find HTTP/1.1"), "{request}");
-            assert!(
-                request
-                    .to_ascii_lowercase()
-                    .contains("authorization: bearer signed-in-token\r\n"),
-                "{request}"
-            );
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
-        },
-    );
-    let mut connector: Value = serde_json::from_str(&linear(KEY)).unwrap();
-    connector["transport"] = json!({"kind":"rest_api","url":url});
-    connector["reuse_path"] = json!("openapi_shim");
-    connector["resource_filters"]["write_enabling"] = json!([]);
-    connector["actions_baseline"] = json!([{
-        "name":"find", "risk":"read",
-        "http":{"method":"GET", "path":"/find", "args_schema":{"type":"object"}}
-    }]);
-    let signed = Signed::with_changes(PACKAGE, "1.0.0", AuthMode::Oauth, connector, |_| {});
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
     let (_scratch, store) = fixture();
+    let transport = Arc::new(McpRemoteTransport::default());
     let runtime = crate::ModuleRuntime::with_stub_credentials_and_mcp_transport(
         Arc::clone(&store),
-        Arc::new(StubCredentialSource::with_default_success(
-            b"signed-in-token".to_vec(),
-        )),
-        Arc::new(McpRemoteTransport::default()),
+        Arc::new(StubCredentialSource::default()),
+        Arc::clone(&transport),
         None,
     );
     let state = ModuleState {
@@ -327,7 +299,6 @@ async fn first_governed_read_uses_the_transport_registered_after_sign_in() {
         runtime,
     };
     let reply = check(&store, &[&signed], &fleet()).await;
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
     let offer = stored_offer(&store, &reply);
     let pins = [&signed];
     let peer = Peer::new("install", &pins).card(Ok(approved(&offer.picks_digest, &[A])));
@@ -341,115 +312,33 @@ async fn first_governed_read_uses_the_transport_registered_after_sign_in() {
         .await
         .unwrap();
     assert_binding(&state, "auth_required", None, None);
-    assert!(!state.runtime.rest_transport.has_connection(ID));
+    assert!(!transport.has_connection(ID));
 
     let credential = "oauth:linear";
     vault::Reconcile::default()
         .reconcile(&state, Some(&vault(vec![oauth(credential, "active")])))
         .unwrap();
     assert_binding(&state, "active", Some(credential), Some(credential));
-
-    tokio::task::spawn_blocking(move || {
-        let caller = plexus_core::github::PREFRONTAL_PRINCIPAL;
-        let scope = CallScope {
-            owner: caller.into(),
-            scope_ref: "head-1".into(),
-            scope_epoch: 1,
-            kind: Some("head".into()),
-            parent: None,
-            parent_state: None,
-            agent_id: Some(A.into()),
-            delegates: true,
-            owner_authorized: true,
-            flow_id: None,
-        };
-        let request = AuthorizationRequest::new(caller, ID, "find", json!({}))
-            .with_scope(scope)
-            .with_attributed_agent(A);
-        let reservation = state.runtime.engine.authorize(request).unwrap();
-        let outcome = state.runtime.engine.revalidate_and_dispatch(&reservation);
-        assert!(
-            matches!(outcome.outcome, TransportOutcome::Completed { .. }),
-            "{outcome:?}"
-        );
-        vendor.join().unwrap();
-    })
-    .await
-    .unwrap();
+    assert!(transport.has_connection(ID));
 }
 
 #[tokio::test]
 async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
-    use crate::facade::plugin_tests::{call, routes};
+    use crate::facade::plugin_tests::{call, mock_module, routes};
     use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
     use plexus_core::storage::ToolChoice;
-    use plexus_core::{McpRemoteTransport, StubCredentialSource};
     use subc_protocol::call_mode::CallMode;
 
-    crate::test_support::assert_loopback_is_not_proxied();
-    let (url, vendor) = crate::test_http::FixedRequestServer::start(
-        6,
-        "server-listed plugin",
-        |index, request| {
-            assert!(request.starts_with("POST /mcp HTTP/1.1"), "{request}");
-            let body: Value =
-                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-            let method = body["method"].as_str().unwrap();
-            let result = match (index, method) {
-             (0, "server/discover") => return "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
-             (1, "initialize") => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
-             (2, "notifications/initialized") => return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
-             (3 | 5, "tools/list") => {
-                let tool = |name, annotations| json!({"name":name,"inputSchema":{"type":"object"},"annotations":annotations});
-                let mut tools = vec![
-                    tool("find-page", json!({"readOnlyHint":true})),
-                    tool("edit", json!({"readOnlyHint":false})),
-                    tool("remove", json!({"destructiveHint":true})),
-                    tool("hidden", json!({"readOnlyHint":true})),
-                ];
-                 if index == 5 {
-                    tools.push(tool("later", json!({"readOnlyHint":true})));
-                }
-                json!({"tools":tools})
-            }
-             (4, "tools/call") => {
-                assert_eq!(body["params"]["name"], "find-page");
-                json!({"content":[{"type":"text","text":"found"}]})
-            }
-            _ => panic!("unexpected MCP request {index}: {body}"),
-        };
-            let body = json!({"jsonrpc":"2.0","id":body["id"],"result":result}).to_string();
-            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
-        },
-    );
-    let signed = Signed::server_listed(PACKAGE, &format!("{url}/mcp"));
-    let (_scratch, store) = fixture();
-    let picked = routes(CallMode::Codemode, "ephemeral", Some(A), false, false);
-    let unpicked = routes(CallMode::Codemode, "ephemeral", Some(B), false, false);
-    let scope = picked.binding(17, 3).unwrap().unwrap().scope.unwrap();
-    let credentials = Arc::new(StubCredentialSource::default());
-    let mut runtime = crate::ModuleRuntime::with_stub_credentials_and_mcp_transport(
-        Arc::clone(&store),
-        Arc::clone(&credentials),
-        Arc::new(McpRemoteTransport::default()),
-        None,
-    );
-    runtime.engine = runtime
-        .engine
-        .with_consent_cards(crate::consent_test_support::pending_cards())
-        .with_scope_reader(crate::consent_test_support::live_reader(scope));
-    let state = Arc::new(ModuleState {
-        health: Arc::new(crate::health::HealthState::default()),
-        runtime,
-    });
+    let signed = Signed::server_listed(PACKAGE, "https://example.test/mcp");
+    let (state, _) = mock_module();
+    let store = state.store();
     let pins = [&signed];
-    let reply = check(&store, &pins, &fleet()).await;
-    assert_eq!(reply["result"]["ok"], true, "{reply}");
-    let offer = stored_offer(&store, &reply);
+    let reply = check(store, &pins, &fleet()).await;
+    let offer = stored_offer(store, &reply);
     let peer = Peer::new("install", &pins).card(Ok(approved(&offer.picks_digest, &[A])));
     Activation::default()
         .reconcile(
-            &store,
+            store,
             &peer,
             |ids, refresh| refresh_tools(&state, ids, refresh),
             state.as_ref(),
@@ -457,72 +346,70 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
         .await
         .unwrap();
     assert_eq!(peer.calls(ACK_ACTIVATION), 1);
-
-    tokio::task::spawn_blocking(move || {
-        let service_routes = routes(CallMode::Classic, "head", None, false, false);
-        let catalog = || call(&state, &service_routes, TOOL_CATALOG,
-            json!({"preset":"head","params":{"tools":["plugin:cortexkit.linear/v1"]}}));
-        let refresh = || state.runtime.reconciler.discover_for_connection(OWNER, ID, credentials.as_ref(), None).unwrap();
-        refresh();
-        let initial_catalog = catalog();
-        let labels: Vec<_> = store.server_tools(OWNER, ID).unwrap().unwrap().into_iter()
-            .map(|row| (row.name, row.label, row.status, row.label_source)).collect();
-        assert_eq!(labels, [
-            ("edit".into(), "write".into(), "active", "server".into()),
-            ("find-page".into(), "read".into(), "active", "server".into()),
-            ("hidden".into(), "read".into(), "active", "server".into()),
-            ("remove".into(), "destructive".into(), "active", "server".into()),
-        ]);
-        let read = call(&state, &picked, "linear_find-page", json!({}));
-        assert_eq!(read["result"]["transmission"], "completed", "{read}");
-        let write = call(&state, &picked, "linear_edit", json!({}));
-        assert_eq!(write["error"]["code"], "access_pending", "{write}");
-        assert!(write["error"]["elicitation_id"].is_string(), "{write}");
-        let refused = call(&state, &unpicked, "linear_find-page", json!({}));
-        assert_eq!(refused["error"]["code"], "agent_grant_absent", "{refused}");
-        store.set_server_tool(OWNER, ID, ToolChoice {name: "hidden", off: Some(true), label: None, revision: None}, OWNER).unwrap().unwrap();
-        refresh();
-        let changed_catalog = catalog();
-        assert_ne!(initial_catalog["generation"], changed_catalog["generation"]);
-        let names: BTreeSet<_> = changed_catalog["tools"].as_array().unwrap().iter()
-            .map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["linear_edit", "linear_find-page", "linear_remove"].into());
-
-        let service = service_routes.binding(17, 3).unwrap().unwrap();
-        let (writer, mut frames) = tokio::sync::mpsc::channel(1);
-        let route = crate::operator_confirmation::ConfirmRoute {
-            route: crate::RouteFrameContext { version: subc_protocol::PROTOCOL_VERSION, channel: 17, epoch: 3, correlation: 2 },
-            writer: &writer,
-            bindings: &service_routes,
-        };
-        let switch = |method, params: Value| {
-            tokio::runtime::Handle::current().block_on(crate::plugin_access::run(
-                &state, &service, method, json!({"params":params}).as_object().unwrap(), &route,
-            )).unwrap()
-        };
-        let list = |agent| switch(crate::plugin_access::LIST, json!({"agent_id":agent}));
-        let get = |agent| switch(crate::plugin_access::GET, json!({"agent_id":agent,"package":PACKAGE}));
-        let row = |access, permission_id: Option<&Value>| {
-            let mut reply = json!({"result":{"plugins":[{"package":PACKAGE,"state":access,"tag":"plugin:cortexkit.linear/v1"}]}});
-            if let Some(id) = permission_id {
-                reply["result"]["plugins"][0]["permission_id"] = id.clone();
-            }
-            reply
-        };
-        let granted = list(A);
-        let permission_id = granted["result"]["plugins"][0]["permission_id"].clone();
-        assert!(permission_id.as_str().is_some_and(|id| id.starts_with("plx_")), "{granted}");
-        assert_eq!(granted, row("granted", Some(&permission_id)));
-        assert_eq!(list(B), row("none", None));
-        assert_eq!(get(A), json!({"result":{"state":"granted"}}));
-        assert_eq!(get(B), json!({"result":{"state":"none"}}));
-        let revoked = switch(crate::plugin_access::REVOKE, json!({"agent_id":A,"package":PACKAGE}));
-        assert_eq!(revoked, json!({"result":{"state":"none"}}));
-        assert!(frames.try_recv().is_err(), "service revokes must not ask for presence");
-        assert_eq!(list(A), row("none", None));
-        assert_eq!(catalog(), changed_catalog, "revoking an agent does not change global definitions");
-        vendor.join().unwrap();
-    }).await.unwrap();
+    super::status::observe(&state, &signed, &["find-page", "hidden"]);
+    let route_a = routes(CallMode::Codemode, "ephemeral", Some(A), false, false);
+    let route_b = routes(CallMode::Codemode, "ephemeral", Some(B), false, false);
+    let service = routes(CallMode::Classic, "head", None, false, false);
+    let catalog = |route| {
+        call(
+            &state,
+            route,
+            TOOL_CATALOG,
+            json!({"preset":"head","params":{"tools":["plugin:cortexkit.linear/v1"]}}),
+        )
+    };
+    let names = |reply: Value| {
+        reply["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert!(names(catalog(&service)).contains("linear_find-page"));
+    let tool = store
+        .server_tools(OWNER, ID)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.name == "find-page")
+        .unwrap();
+    store
+        .set_server_tool(
+            OWNER,
+            ID,
+            ToolChoice {
+                name: "find-page",
+                off: None,
+                label: Some(plexus_core::storage::ToolChoiceLabel::Read),
+                revision: Some(&tool.revision),
+            },
+            OWNER,
+        )
+        .unwrap()
+        .unwrap();
+    let picked = call(&state, &route_a, "linear_find-page", json!({}));
+    assert_eq!(picked["result"]["transmission"], "completed", "{picked}");
+    let unpicked = call(&state, &route_b, "linear_find-page", json!({}));
+    assert_eq!(
+        unpicked["error"]["code"], "agent_grant_absent",
+        "{unpicked}"
+    );
+    store
+        .set_server_tool(
+            OWNER,
+            ID,
+            ToolChoice {
+                name: "hidden",
+                off: Some(true),
+                label: None,
+                revision: None,
+            },
+            OWNER,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!names(catalog(&service)).contains("linear_hidden"));
 }
 
 #[tokio::test]
@@ -651,8 +538,13 @@ async fn identical_picks_cannot_rebind_another_packages_approval() {
 
 #[tokio::test]
 async fn activation_pins_card_decisions_and_ordered_pair_changes() {
-    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
-    let different_manifest = Signed::new(PACKAGE, "1.1.0", AuthMode::None);
+    let fixture_title = |connector: &mut Value| connector["name"] = json!("Linear issues");
+    let signed = variant(
+        &Signed::new(PACKAGE, "1.0.0", AuthMode::None),
+        "1.0.0",
+        fixture_title,
+    );
+    let different_manifest = variant(&signed, "1.1.0", fixture_title);
     let mut fixture = serde_json::Map::new();
     for (case, expected) in [
         ("approved", vec![event(A, "granted"), event(B, "granted")]),
@@ -940,7 +832,7 @@ async fn upgrade_preserves_and_replaces_then_revokes_on_transport_change() {
     let (scratch, store) = fixture();
     let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
     let v2 = variant(&v1, "1.1.0", |connector| {
-        connector["actions_baseline"].as_array_mut().unwrap().pop();
+        connector["name"] = json!("Linear issues");
     });
     let v3 = variant(&v2, "1.2.0", |connector| {
         connector["transport"]["url"] = json!("https://other.example.test/mcp");
@@ -1013,7 +905,7 @@ async fn ready_omission_preserves_access_until_the_same_generation_is_active() {
         "1.0.0",
         AuthMode::None,
         serde_json::from_slice(&notion.connector).unwrap(),
-        |package| package["body"]["capability"]["title"] = json!("Notion pages"),
+        |package| package["title"] = json!("Notion pages"),
     );
     let pins = [&notion];
     let offer = stored_offer(&store, &check(&store, &pins, &fleet()).await);
@@ -1305,302 +1197,29 @@ async fn failed_active_removal_commit_recovers_and_publishes_once() {
     assert_eq!(removal.calls(ACK_ACTIVATION), 0);
     assert!(events.take().is_empty());
     assert!(reopened.connection(OWNER, ID).unwrap().is_none());
-    assert_eq!(
-        reopened.catalog_plugin_retired_tool_names().unwrap()["linear_search_issues"],
-        PACKAGE
-    );
-}
-
-fn one_action(package: &str, action: &str, tag: Option<&str>) -> Signed {
-    let key = super::super::super::connector_key(package).unwrap();
-    let mut connector = parse_catalog_manifest(&linear(&key)).unwrap().json;
-    connector["auth"] = json!({"mode":"none"});
-    connector["credential_bindings"] = json!([]);
-    connector["resource_filters"]["write_enabling"] = json!([]);
-    connector["actions_baseline"]
-        .as_array_mut()
+    // Server-listed packages do not own undeclared tool names.
+    assert!(reopened
+        .catalog_plugin_retired_tool_names()
         .unwrap()
-        .truncate(1);
-    connector["actions_baseline"][0]["name"] = json!(action);
-    Signed::with_changes(package, "1.0.0", AuthMode::None, connector, |package| {
-        if let Some(tag) = tag {
-            package["body"]["capability"]["tag"] = json!(tag);
-        }
-    })
+        .is_empty());
 }
 
 #[tokio::test]
-async fn review_refuses_invalid_and_colliding_tools_and_capabilities() {
+async fn review_refuses_a_capability_tag_owned_by_another_package() {
     let store = crate::test_support::open_memory_store("catalog-review-refusals");
-    let cases = [
-        (
-            one_action(NOTION, "search-pages", None),
-            "plugin_tool_name_invalid",
-        ),
-        (
-            one_action("@cortexkit/plugin-web", "search", None),
-            "plugin_tool_name_taken",
-        ),
-        (
-            one_action(NOTION, "search", Some("facade:search/v1")),
-            "capability_tag_invalid",
-        ),
-        (
-            one_action(NOTION, "search", Some("plugin:bad")),
-            "capability_name_mismatch",
-        ),
-        (
-            variant(&one_action(NOTION, "search", None), "1.1.0", |c| {
-                c["actions_baseline"] = json!([]);
-            }),
-            "connector_manifest_invalid",
-        ),
-        (
-            variant(&one_action(NOTION, "search", None), "1.1.0", |c| {
-                c["actions_baseline"][0]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("input_schema");
-            }),
-            "connector_manifest_invalid",
-        ),
-    ];
-    let mut fixture = Vec::new();
-    for (signed, code) in cases {
-        let reply = check(&store, &[&signed], &FleetReply(Ok(json!({"agents":[]})))).await;
-        assert!(
-            reply["result"]["refusals"][0]["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.starts_with(code)),
-            "expected {code}: {reply}"
-        );
-        fixture.push(reply);
-    }
-    // The boot manifest uses the vendor's mixed-case spelling; plugin tool names forbid it.
-    let legacy_grep = include_str!("../../../../../../catalog/grep_app.jsonc")
-        .replace("\"key\": \"grep_app\"", "\"key\": \"cortexkit__grep_app\"");
-    let grep = Signed::with_changes(
-        "@cortexkit/plugin-grep-app",
+    let folder = Signed::with_changes(
+        PACKAGE,
         "1.0.0",
         AuthMode::None,
-        parse_catalog_manifest(&legacy_grep).unwrap().json,
-        |_| {},
+        parse_catalog_manifest(&linear(KEY)).unwrap().json,
+        |ck| ck["body"]["capability"]["tag"] = json!("plugin:cortexkit.notion/v1"),
     );
-    let reply = check(&store, &[&grep], &NoFleetLookup).await;
-    assert!(reply["result"]["refusals"][0]["reason"]
-        .as_str()
-        .unwrap()
-        .starts_with("plugin_tool_name_invalid"));
-    fixture.push(reply);
-
-    let notion = one_action(NOTION, "search", None);
-    let linear = one_action(PACKAGE, "query", Some("plugin:cortexkit.notion/v1"));
-    let reply = check(&store, &[&notion, &linear], &NoFleetLookup).await;
-    assert!(reply["result"]["refusals"][0]["reason"]
-        .as_str()
-        .unwrap()
-        .starts_with("plugin_capability_taken"));
-    let mut activation = Activation::default();
-    let events = Events::default();
-    Peer::new("install", &[&notion])
-        .apply(&mut activation, &store, &events)
-        .await
-        .unwrap();
-    assert_eq!(check(&store, &[&linear], &NoFleetLookup).await, reply);
-    // Capabilities are not retired when their owning package is removed.
-    Peer::new("transfer-tag", &[&linear])
-        .active()
-        .apply(&mut activation, &store, &events)
-        .await
-        .unwrap();
-    fixture.push(reply);
-    assert_fixture("review-refusals.json", json!(fixture));
-}
-
-#[tokio::test]
-async fn same_closure_cannot_reassign_live_or_retired_tool_names() {
-    let store = crate::test_support::open_memory_store("catalog-tool-name-collisions");
-    let p = one_action(NOTION, "search_pages", None);
-    let p2 = variant(&p, "1.1.0", |c| {
-        c["actions_baseline"][0]["name"] = json!("lookup")
-    });
-    let q = one_action("@cortexkit/plugin-notion-search", "pages", None);
-    let events = Events::default();
-    let mut activation = Activation::default();
-    let both = [&p, &q];
-    let check_reply = check(&store, &both, &NoFleetLookup).await;
-    assert!(check_reply["result"]["refusals"][0]["reason"]
-        .as_str()
-        .unwrap()
-        .starts_with("plugin_tool_name_taken"));
-    let peer = Peer::new("colliding", &both);
-    assert_eq!(
-        peer.apply(&mut activation, &store, &events)
-            .await
-            .unwrap_err()
-            .code,
-        "plugin_tool_name_taken"
-    );
-    assert_eq!(peer.calls(ACK_ACTIVATION), 0);
-    assert!(store.catalog_plugin_installs().unwrap().is_empty());
-
-    Peer::new("p-only", &[&p])
-        .apply(&mut activation, &store, &events)
-        .await
-        .unwrap();
-    let check_reply = check(&store, &[&q], &NoFleetLookup).await;
-    assert!(check_reply["result"]["refusals"][0]["reason"]
-        .as_str()
-        .unwrap()
-        .starts_with("plugin_tool_name_taken"));
-    for pins in [vec![&p2, &q], vec![&q]] {
-        let peer = Peer::new("attempt-takeover", &pins);
-        assert_eq!(
-            peer.apply(&mut activation, &store, &events)
-                .await
-                .unwrap_err()
-                .code,
-            "plugin_tool_name_taken"
-        );
-        assert_eq!(peer.calls(ACK_ACTIVATION), 0);
-        assert_eq!(store.catalog_plugin_installs().unwrap()[0].package, NOTION);
-        assert!(store
-            .catalog_plugin_retired_tool_names()
+    let reply = check(&store, &[&folder], &NoFleetLookup).await;
+    assert!(
+        reply["result"]["refusals"][0]["reason"]
+            .as_str()
             .unwrap()
-            .is_empty());
-    }
-    Peer::new("remove-p", &[])
-        .active()
-        .apply(&mut activation, &store, &events)
-        .await
-        .unwrap();
-    assert_eq!(
-        store.catalog_plugin_retired_tool_names().unwrap()["notion_search_pages"],
-        NOTION
+            .starts_with("capability_name_mismatch:"),
+        "{reply}"
     );
-    assert_eq!(check(&store, &[&q], &NoFleetLookup).await, check_reply);
-    assert!(events.take().is_empty());
-}
-
-#[tokio::test]
-async fn backfill_restores_the_summary_from_the_pinned_package_once() {
-    let (scratch, store) = fixture();
-    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
-    let events = Events::default();
-    let mut activation = Activation::default();
-    Peer::new("install", &[&signed])
-        .apply(&mut activation, &store, &events)
-        .await
-        .unwrap();
-    let package: Value = serde_json::from_slice(&signed.package).unwrap();
-    let summary = package["body"]["capability"]["summary"].as_str().unwrap();
-    let installed = store.catalog_plugin_installs().unwrap();
-    assert_eq!(installed[0].capability_summary.as_deref(), Some(summary));
-
-    rusqlite::Connection::open(scratch.path())
-        .unwrap()
-        .execute(
-            "UPDATE catalog_plugin_installs SET capability_summary=NULL",
-            [],
-        )
-        .unwrap();
-    let pins = [&signed];
-    let peer = Peer::new("install", &pins).active();
-    for refresh in [true, false] {
-        activation
-            .reconcile(
-                &store,
-                &peer,
-                |ids, changed| {
-                    assert!(ids.is_empty());
-                    assert_eq!(changed, refresh);
-                },
-                &events,
-            )
-            .await
-            .unwrap();
-        assert_eq!(store.catalog_plugin_installs().unwrap(), installed);
-        assert_eq!(peer.calls("catalog.read_blob"), 1);
-    }
-}
-
-#[tokio::test]
-async fn backfill_uses_signed_blobs_and_keeps_a_bad_legacy_install_out_of_tools() {
-    let store = crate::test_support::open_memory_store("catalog-backfill");
-    let old = one_action(NOTION, "search", None);
-    let bad = one_action("@cortexkit/plugin-old", "old.action", None);
-    let new = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
-    let plugins: Vec<_> = [&old, &bad]
-        .into_iter()
-        .map(|signed| ReviewedPlugin {
-            package: signed.pin["name"].as_str().unwrap().into(),
-            version: "1.0.0".into(),
-            manifest_sha256: signed.pin["manifest_sha256"].as_str().unwrap().into(),
-            archive_sha256: signed.pin["archive_sha256"].as_str().unwrap().into(),
-            key_provider: None,
-            scopes: Default::default(),
-            manifest: parse_catalog_manifest(std::str::from_utf8(&signed.connector).unwrap())
-                .unwrap(),
-        })
-        .collect();
-    store
-        .apply_catalog_plugins("old-plexus", &plugins, &BTreeSet::new())
-        .unwrap();
-    assert!(store
-        .catalog_plugin_installs()
-        .unwrap()
-        .iter()
-        .all(|install| install.capability_tag.is_none()));
-    let blobs = [&old, &bad, &new];
-    let mut peer = Peer::new("next", &blobs);
-    peer.generation["closure"] = json!([new.pin]);
-    let mut activation = Activation::default();
-    let events = Events::default();
-    activation
-        .reconcile(
-            &store,
-            &peer,
-            |ids, refresh| {
-                assert_eq!(ids, [ID]);
-                assert!(refresh);
-                assert_eq!(peer.calls(ACK_ACTIVATION), 0);
-            },
-            &events,
-        )
-        .await
-        .unwrap();
-    let installed = store.catalog_plugin_installs().unwrap();
-    let backfilled = installed.iter().find(|row| row.package == NOTION).unwrap();
-    assert_eq!(
-        backfilled.capability_tag.as_deref(),
-        Some("plugin:cortexkit.notion/v1")
-    );
-    let package: Value = serde_json::from_slice(&old.package).unwrap();
-    assert_eq!(
-        backfilled.capability_title.as_deref(),
-        package["body"]["capability"]["title"].as_str()
-    );
-    assert_eq!(
-        backfilled.capability_summary.as_deref(),
-        package["body"]["capability"]["summary"].as_str()
-    );
-    assert_eq!(
-        backfilled.capability_guide.as_deref(),
-        Some(std::str::from_utf8(GUIDE).unwrap())
-    );
-    assert!(installed
-        .iter()
-        .find(|row| row.package == "@cortexkit/plugin-old")
-        .unwrap()
-        .capability_tag
-        .is_none());
-    assert!(installed
-        .iter()
-        .find(|row| row.package == PACKAGE)
-        .unwrap()
-        .capability_tag
-        .is_some());
-    assert!(store.list_all_grants(OWNER).unwrap().is_empty());
-    assert!(events.take().is_empty());
-    assert_eq!(peer.calls(ACK_ACTIVATION), 1);
 }

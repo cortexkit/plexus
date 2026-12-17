@@ -3,6 +3,7 @@
   "name": "@cortexkit/plugin-google-calendar",
   "version": "1.0.0",
   "kind": "plugin",
+  "title": "Google Calendar",
   "summary": "Find and manage events in Google Calendar.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
@@ -12,36 +13,27 @@
   },
   "files": [
     {
-      "path": "connector.json",
-      "sha256": "cf9895572fc35e01af373a164cb4acf56c1df844a7b6a3540a5d39d611bbc10a",
-      "bytes": 886
+      "path": "mcp.json",
+      "sha256": "39e882865439c593ddb04a314bdd4ebeb926ca774eb9f71498be7a9f80a3a9d4",
+      "bytes": 584
     },
     {
-      "path": "GUIDE.md",
-      "sha256": "0cf5d0e07a15b3d3d99d7bef9ec2310561eedc584a6b02406e86168904388b74",
-      "bytes": 1145
+      "path": "plugin.json",
+      "sha256": "b6e4dfb8bf70d2420c0ca8c43b70d232acc5c98a416d86e1335c72ca843cd8ad",
+      "bytes": 248
+    },
+    {
+      "path": "skills/google-calendar-guide/SKILL.md",
+      "sha256": "8b17dc6e2306e491e14b7b24c04cde08cd77c0c9ac7855d93d56de4846cc99d0",
+      "bytes": 1240
     }
   ],
   "body": {
     "skills": [],
     "flows": [],
-    "connector": {
-      "manifest": "connector.json",
-      "auth": {
-        "method": "oauth",
-        "oauth_profile": "google-workspace",
-        "scopes": [
-          "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-          "https://www.googleapis.com/auth/calendar.events"
-        ]
-      },
-      "tools": "from_server"
-    },
     "capability": {
       "tag": "plugin:cortexkit.google_calendar/v1",
-      "title": "Google Calendar",
-      "summary": "Find and manage events in Google Calendar.",
-      "guide": "GUIDE.md"
+      "guide": "skills/google-calendar-guide/SKILL.md"
     }
   }
 }

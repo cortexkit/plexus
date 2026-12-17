@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "google-drive",
+  "displayName": "Google Drive",
+  "description": "Find, read, and manage files in Google Drive.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

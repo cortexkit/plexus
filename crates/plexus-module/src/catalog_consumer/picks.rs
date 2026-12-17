@@ -284,6 +284,12 @@ pub(super) async fn offer(
         return Err(fleet_unavailable());
     }
     let title = &connector.capability.title;
+    // The title is part of the picks digest. Familiar display names from two
+    // publishers must not try to bind the same offer to both packages.
+    let title = match super::body::package_name_parts(&package.name) {
+        Some((scope, _)) if scope != "cortexkit" => format!("{title} (@{scope})"),
+        _ => title.clone(),
+    };
     let label = if let Some(prior) = prior {
         let old = blocking_section(|| store.cached_manifest(&prior.key))
             .map_err(super::claims::store_read_failure)?;

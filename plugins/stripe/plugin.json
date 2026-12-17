@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "stripe",
+  "displayName": "Stripe",
+  "description": "Look up and manage customers, payments, invoices and products in Stripe.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

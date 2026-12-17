@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "google-chat",
+  "displayName": "Google Chat",
+  "description": "Find messages and manage reading and notifications in Google Chat.",
+  "version": "1.0.0",
+  "license": "MIT"
+}
