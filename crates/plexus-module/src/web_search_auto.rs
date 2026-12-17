@@ -40,6 +40,13 @@ fn charge_metadata(row: &Value) -> Result<VaultChargeMetadata, ()> {
             .map(Deserialize::deserialize)
             .transpose()
             .map_err(|_| ())?,
+        has_monthly_allowance: ["/charge_allowance/amount", "/charge_allowance/unit"]
+            .into_iter()
+            .all(|field| {
+                row.pointer(field)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            }),
     })
 }
 

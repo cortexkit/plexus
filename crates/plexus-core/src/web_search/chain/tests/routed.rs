@@ -502,6 +502,152 @@ fn allowance_left_offers_routes_with_searches_left_and_drops_spent_ones() {
     );
 }
 
+struct PricedRouter(Arc<FakeRouter>);
+
+impl RoutingPeer for PricedRouter {
+    fn call(
+        &self,
+        method: &str,
+        params: Value,
+        scope: Option<&CallScope>,
+        timeout: Duration,
+    ) -> Result<Value, routing::RoutingCallError> {
+        let mut reply = self.0.call(method, params, scope, timeout)?;
+        if method == "route.select" {
+            reply["result"]["price"] =
+                json!({"basis":"metered","rates":{"request.per_request":{"rate":0.01}}});
+        }
+        Ok(reply)
+    }
+}
+
+fn monthly_credit_metadata() -> VaultChargeMetadata {
+    VaultChargeMetadata {
+        has_monthly_allowance: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn tracker_credits_prefer_only_active_positive_balances_without_skipping_spend_checks() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-key-credit");
+    add_connection(&engine, "tavily", "tavily", Some("direct"));
+    transport.set_response(hit());
+    let router = router(&["tavily", "exa"]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = calls.clone();
+    let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+        .with_router(Arc::new(PricedRouter(router.clone())))
+        .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+            false,
+            Arc::new(move |bytes| {
+                let request: Value = serde_json::from_slice(bytes).unwrap();
+                let mut calls = captured.lock().unwrap();
+                let reply = match request["method"].as_str().unwrap() {
+                    "allowance.left" => {
+                        let mut keys = vec![json!({"credential":"test:search", "status":"active", "left":"2", "computers_missing":["peer"]})];
+                        match calls.len() {
+                            0 => keys.push(json!({"credential":"test:exa", "status":"active", "left":"0"})),
+                            2 => keys.push(json!({"credential":"test:exa", "status":"none"})),
+                            4 => keys.push(json!({"credential":"test:exa", "status":"future_status", "left":"4"})),
+                            6 => (), // A missing requested key is not preferred either.
+                            _ => unreachable!(),
+                        }
+                        json!({"result":{"month":"2026-01", "time_zone":"UTC", "keys":keys}})
+                    }
+                    "budget.verdict" => json!({"result":{"decision":"allow"}}),
+                    _ => panic!("unexpected Tracker call: {request}"),
+                };
+                calls.push(request);
+                Some(serde_json::to_vec(&reply).unwrap())
+            }),
+        ));
+    service.replace_vault_charge_metadata([
+        ("test:exa".into(), monthly_credit_metadata()),
+        ("test:search".into(), monthly_credit_metadata()),
+    ]);
+    for (index, query) in ["town hall", "library", "museum", "park"]
+        .into_iter()
+        .enumerate()
+    {
+        let args = json!({"query":query});
+        assert_eq!(
+            service
+                .search(&engine, "direct", args.as_object().unwrap())
+                .unwrap()
+                .backend,
+            "tavily"
+        );
+        assert_eq!(
+            router.params("route.select")[index]["allowance_left"],
+            json!([route("tavily")])
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2 * (index + 1));
+        assert_eq!(
+            calls[2 * index],
+            json!({"method":"allowance.left", "params":{"credentials":["test:exa", "test:search"]}})
+        );
+        assert_eq!(calls[2 * index + 1]["method"], "budget.verdict");
+        assert_eq!(calls[2 * index + 1]["params"]["est_cost_nanos"], 10_000_000);
+    }
+}
+
+#[test]
+fn tracker_credits_union_preserves_existing_request_bytes_when_tracker_does_not_answer() {
+    let request = |mode: &str| {
+        let (engine, transport) = super::super::super::tests::granted_exa_engine(mode);
+        add_connection(&engine, "tavily", "tavily", Some("direct"));
+        transport.set_response(hit());
+        engine.store().set_web_search_allowance("exa", 2).unwrap();
+        let router = router(&["exa", "tavily"]);
+        let mut service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)));
+        let calls = Arc::new(AtomicUsize::new(0));
+        if mode != "baseline" {
+            service
+                .replace_vault_charge_metadata([("test:search".into(), monthly_credit_metadata())]);
+            let captured = calls.clone();
+            let responds = mode == "available";
+            service = service.with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+                false,
+                Arc::new(move |bytes| {
+                    captured.fetch_add(1, Ordering::SeqCst);
+                    let request: Value = serde_json::from_slice(bytes).unwrap();
+                    // Exa has a local provider allowance but no vault allowance.
+                    assert_eq!(
+                        request,
+                        json!({"method":"allowance.left", "params":{"credentials":["test:search"]}})
+                    );
+                    responds.then(|| {
+                        serde_json::to_vec(&json!({"result": {
+                            "month":"2026-01", "time_zone":"UTC", "keys":[
+                                {"credential":"test:search", "status":"active", "left":"2"}
+                            ]
+                        }}))
+                        .unwrap()
+                    })
+                }),
+            ));
+        }
+        search(&service, &engine, "direct").unwrap();
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            usize::from(mode != "baseline")
+        );
+        router.params("route.select").pop().unwrap()
+    };
+    let baseline = request("baseline");
+    assert_eq!(baseline["allowance_left"], json!([route("exa")]));
+    assert_eq!(
+        serde_json::to_vec(&request("outage")).unwrap(),
+        serde_json::to_vec(&baseline).unwrap()
+    );
+    assert_eq!(
+        request("available")["allowance_left"],
+        json!([route("exa"), route("tavily")])
+    );
+}
+
 #[test]
 fn failed_attempt_selects_again_without_the_failed_route() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-failover");

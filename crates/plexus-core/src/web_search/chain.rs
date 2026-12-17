@@ -9,6 +9,7 @@ use crate::storage::web_search_store::{
     WebSearchAllowanceAdmission, WebSearchAllowanceReservation,
 };
 use crate::transport::TransmissionState;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -653,6 +654,7 @@ impl WebSearchService {
             audit.search.scope.clone()
         };
         let selects = eligible.len();
+        let mut tracker_allowance_routes = None;
         for _ in 0..selects {
             let Some(peer) = peer.as_deref() else { break };
             if eligible.is_empty() {
@@ -683,9 +685,15 @@ impl WebSearchService {
                 .iter()
                 .map(|candidate| candidate.route.clone())
                 .collect::<Vec<_>>();
+            // Read the balance once per search, even if a failed attempt needs
+            // another selection. Only the routing hint uses Tracker credits.
+            let tracker_allowance_routes = tracker_allowance_routes
+                .get_or_insert_with(|| self.routes_with_tracker_credits(engine.store(), &eligible));
             let allowance_left = eligible
                 .iter()
-                .filter(|candidate| candidate.allowance_left)
+                .filter(|candidate| {
+                    candidate.allowance_left || tracker_allowance_routes.contains(&candidate.route)
+                })
                 .map(|candidate| candidate.route.clone())
                 .collect::<Vec<_>>();
             let selection = match routing::read_select_reply(peer.call(
@@ -1497,6 +1505,50 @@ impl WebSearchService {
         }
         let _ = candidates;
         None
+    }
+}
+
+impl WebSearchService {
+    fn routes_with_tracker_credits(
+        &self,
+        store: &PlexusStore,
+        eligible: &[Candidate],
+    ) -> BTreeSet<RouteRef> {
+        let Some(peer) = &self.budget_peer else {
+            return BTreeSet::new();
+        };
+        let candidates: Vec<_> = {
+            let metadata = self
+                .vault_charge_metadata
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
+            if !metadata.values().any(|entry| entry.has_monthly_allowance) {
+                return BTreeSet::new();
+            }
+            eligible
+                .iter()
+                .filter_map(|candidate| {
+                    let connection = &candidate.connection;
+                    let binding = store
+                        .connection_credential_binding(
+                            &connection.principal,
+                            &connection.connection_id,
+                        )
+                        .ok()??;
+                    if !metadata.get(&binding.fingerprint())?.has_monthly_allowance {
+                        return None;
+                    }
+                    let ConnectionCredentialBinding::Reference(id) = binding;
+                    Some((&candidate.route, id))
+                })
+                .collect()
+        };
+        let credits = peer.credits_left(candidates.iter().map(|(_, id)| id.as_str()).collect());
+        candidates
+            .into_iter()
+            .filter(|(_, id)| credits.contains(id))
+            .map(|(route, _)| route.clone())
+            .collect()
     }
 }
 
