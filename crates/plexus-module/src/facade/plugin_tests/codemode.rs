@@ -360,7 +360,7 @@ async fn basal_plugin_grants_do_not_admit_flows_or_routes_without_a_run_stamp() 
     let reply = call_request(
         &state,
         &run,
-        &json!({"name":manifest::WEB_SEARCH_TOOL,"arguments":{"query":"fixture"}}),
+        &json!({"name":manifest::GITHUB_READ_TOOL,"arguments":{}}),
     )
     .await;
     assert_eq!(reply["error"]["code"], "flow_scope_required", "{reply}");

@@ -449,6 +449,90 @@ async fn delegated_codemode_code_search_uses_only_module_rights() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn basal_code_program_code_search_needs_a_run_stamp_and_a_live_module_grant() {
+    use crate::call_mode_tests::{bound_call, code_program_stamp};
+    use plexus_core::permissions::{module_row_id, revoke, RevokeOutcome, SearchCapability};
+
+    let f = Fixture::new();
+    let call = |scope, query| {
+        bound_call(
+            f.runtime(),
+            Principal::Reserved {
+                module_id: "basal".into(),
+            },
+            Some(scope),
+            Some(CallMode::Codemode),
+            manifest::CODE_SEARCH_TOOL,
+            json!({"query":query}),
+        )
+    };
+    let run = code_program_stamp("reader-agent");
+    let query = "pub fn with_capacity";
+    for run_id in [None, Some(String::new())] {
+        let mut no_run = run.clone();
+        no_run.attributes.run_id = run_id;
+        let reply = call(no_run, query).await;
+        assert_eq!(reply["errorCode"], "flow_scope_required", "{reply}");
+    }
+    let unapproved = call(run.clone().with_owner_authorized(false), query).await;
+    assert_eq!(
+        unapproved["errorCode"], "flow_scope_required",
+        "{unapproved}"
+    );
+    assert!(f.transport.requests().is_empty());
+
+    let reply = call(run.clone(), query).await;
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert_eq!(f.transport.requests().len(), 1);
+    let db = rusqlite::Connection::open(f.path.path()).unwrap();
+    let audited: (String, String, String, Option<String>) = db
+        .query_row(
+            "SELECT actor, agent_id, query_text, scope_flow_id FROM audit_journal
+             WHERE gate='code_search' AND decision='allow'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        audited,
+        (
+            "reserved:basal".into(),
+            "reader-agent".into(),
+            query.into(),
+            None
+        )
+    );
+    drop(db);
+
+    let mut flow = run.clone();
+    flow.attributes.flow_id = Some("flow-search".into());
+    let mixed = call(flow.clone(), "pub fn new").await;
+    assert_eq!(mixed["isError"], false, "{mixed}");
+    assert_eq!(f.transport.requests().len(), 2);
+
+    let outcome = revoke(
+        &f.store,
+        "reserved:cingulate",
+        &module_row_id("basal", SearchCapability::Code),
+        plexus_core::storage::now_ms(),
+    )
+    .unwrap();
+    assert!(matches!(outcome, RevokeOutcome::Revoked(grants) if grants.len() == 1));
+    let denied = call(run, query).await;
+    assert_eq!(denied["errorCode"], "code_search_not_granted", "{denied}");
+    let denied_flow = call(flow, query).await;
+    assert_eq!(
+        denied_flow["errorCode"], "module_grant_absent",
+        "{denied_flow}"
+    );
+    assert_eq!(
+        f.transport.requests().len(),
+        2,
+        "revoked grants cannot dispatch"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ask_first_search_refuses_without_card_or_vendor_contact() {
     let mut f = Fixture::new();
     let spy = Arc::new(crate::consent_test_support::SearchCardSpy::default());
