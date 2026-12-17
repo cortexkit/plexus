@@ -4,7 +4,7 @@ use super::{
 };
 use plexus_core::manifest::{
     catalog_plugin_url_is_acceptable, ingest_value, server_tool_target_pointer_syntax,
-    IngestedManifest, Risk,
+    validate_server_tool_overrides, IngestedManifest, Risk,
 };
 use serde::{
     de::{self, MapAccess, SeqAccess, Visitor},
@@ -238,7 +238,7 @@ impl<'a> Server<'a> {
         )?;
         let actions = extension
             .get("tools")
-            .map(|tools| parse_tools(tools, &format!("{field}.tools")))
+            .map(|tools| parse_tools(tools, &format!("{field}.tools"), name))
             .transpose()?
             .unwrap_or_default();
         Ok(Self { url, auth, actions })
@@ -406,7 +406,7 @@ fn oauth_scopes(scopes: &Value, field: &str) -> Result<BTreeSet<String>, Refusal
     Ok(set.into_iter().map(str::to_owned).collect())
 }
 
-fn parse_tools(tools: &Value, field: &str) -> Result<Vec<Value>, Refusal> {
+fn parse_tools(tools: &Value, field: &str, server_name: &str) -> Result<Vec<Value>, Refusal> {
     let tools = tools
         .as_object()
         .filter(|tools| tools.len() <= 256)
@@ -424,12 +424,12 @@ fn parse_tools(tools: &Value, field: &str) -> Result<Vec<Value>, Refusal> {
                     "tool names must be 1-64 bytes of A-Z, a-z, 0-9, _ or -",
                 ));
             }
-            parse_tool(name, value, &format!("{field}.{name}"))
+            parse_tool(name, value, &format!("{field}.{name}"), server_name)
         })
         .collect()
 }
 
-fn parse_tool(name: &str, value: &Value, field: &str) -> Result<Value, Refusal> {
+fn parse_tool(name: &str, value: &Value, field: &str, server_name: &str) -> Result<Value, Refusal> {
     let tool = object(
         value,
         field,
@@ -440,6 +440,10 @@ fn parse_tool(name: &str, value: &Value, field: &str) -> Result<Value, Refusal> 
             "targets",
             "words",
             "returns_credentials",
+            "args_allowed",
+            "args_fixed",
+            "email_send",
+            "unavailable",
         ],
     )?;
     let risk = tool
@@ -458,19 +462,8 @@ fn parse_tool(name: &str, value: &Value, field: &str) -> Result<Value, Refusal> 
             return Err(invalid(&format!("{field}.{member}"), "expected a boolean"));
         }
     }
-    if tool.get("ask_first").and_then(Value::as_bool) == Some(false)
-        && (risk != Some(Risk::Write) || tool.contains_key("targets"))
-    {
-        return Err(invalid(
-            &format!("{field}.ask_first"),
-            "false requires write risk and no targets",
-        ));
-    }
     if let Some(targets) = tool.get("targets") {
         check_targets(targets, &format!("{field}.targets"))?;
-        if !tool.contains_key("words") {
-            return Err(invalid(&format!("{field}.words"), "required with targets"));
-        }
     }
     if let Some(words) = tool.get("words") {
         let field = &format!("{field}.words");
@@ -489,6 +482,27 @@ fn parse_tool(name: &str, value: &Value, field: &str) -> Result<Value, Refusal> 
                 ));
             }
         }
+    }
+    validate_server_tool_overrides(tool).map_err(|error| {
+        let server_name = server_name.replace('~', "~0").replace('/', "~1");
+        invalid(
+            &format!(
+                "mcp.json /mcpServers/{server_name}/extensions/io.cortexkit/tools/{name}{}",
+                error.field
+            ),
+            error.reason,
+        )
+    })?;
+    if tool.get("ask_first").and_then(Value::as_bool) == Some(false)
+        && (risk != Some(Risk::Write) || tool.contains_key("targets"))
+    {
+        return Err(invalid(
+            &format!("{field}.ask_first"),
+            "false requires write risk and no targets",
+        ));
+    }
+    if tool.contains_key("targets") && !tool.contains_key("words") {
+        return Err(invalid(&format!("{field}.words"), "required with targets"));
     }
     let mut action = value.clone();
     action["name"] = json!(name);

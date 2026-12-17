@@ -3,8 +3,9 @@
 The upstream corpus, including its `README.md` and `SHA256SUMS`, is copied
 byte-for-byte from `test-vectors/ck-catalog-v1/agent-plugins-v1/` in the
 CortexKit Agents and Projects (`prefrontal`) repository at tag
-`ck-catalog-v1-agent-plugins-r4` (commit `c44f7af2ed`). Its `SHA256SUMS` has SHA-256
-`195e3e1b74f76271ee530a6e8d7af365aacb86589b241b215bd5a1ab454c058a`.
+`ck-catalog-v1-agent-plugins-r5` (commit `cdbdb7cfd6e2314f339eeaf030827905c7667e31`).
+Its `SHA256SUMS` has SHA-256
+`f7e0132d4350eba15485421f8e32a5077c9080a3a57653fd8064a565a1423190`.
 
 Plexus (Service Connections) runs the whole corpus through install check. It leaves the
 eleven `invalid-skill-*` front matter cases to the registry and Agents and Projects:

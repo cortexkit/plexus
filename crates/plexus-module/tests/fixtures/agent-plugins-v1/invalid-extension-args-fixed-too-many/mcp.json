@@ -1,0 +1,66 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "mail": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/mail",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          },
+          "tools": {
+            "send_message": {
+              "risk": "write",
+              "args_allowed": [
+                "to",
+                "subject",
+                "body",
+                "includeSignature"
+              ],
+              "args_fixed": {
+                "includeSignature": false
+              },
+              "email_send": true,
+              "words": {
+                "to": "send email to",
+                "does": "sends email"
+              }
+            },
+            "reply_message": {
+              "risk": "write",
+              "unavailable": "reply_held",
+              "words": {
+                "to": "reply to",
+                "does": "replies to email"
+              }
+            },
+            "save_draft": {
+              "risk": "write",
+              "args_fixed": {
+                "arg0": false,
+                "arg1": false,
+                "arg2": false,
+                "arg3": false,
+                "arg4": false,
+                "arg5": false,
+                "arg6": false,
+                "arg7": false,
+                "arg8": false,
+                "arg9": false,
+                "arg10": false,
+                "arg11": false,
+                "arg12": false,
+                "arg13": false,
+                "arg14": false,
+                "arg15": false,
+                "arg16": false
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

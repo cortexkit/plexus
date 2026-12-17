@@ -942,6 +942,9 @@ impl std::fmt::Display for ManifestError {
 
 impl std::error::Error for ManifestError {}
 
+mod server_tool_overrides;
+pub use server_tool_overrides::{validate_server_tool_overrides, ServerToolOverrideError};
+
 /// Deserialize and validate one normalized manifest value.
 ///
 /// The hash is over serde's deterministic JSON serialization of the parsed
@@ -972,6 +975,9 @@ pub(crate) fn validated_manifest(value: &Value) -> Result<AppManifest, ManifestE
             ManifestError::InvalidJson(format!("at '{path}': {}", error.into_inner()))
         }
     })?;
+    if manifest.tools == Some(Tools::FromServer) {
+        server_tool_overrides::validate_manifest_actions(value)?;
+    }
     validate(&manifest)?;
     Ok(manifest)
 }

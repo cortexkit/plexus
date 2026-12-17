@@ -326,7 +326,7 @@ fn agent_plugins_vector_bytes_match_the_pinned_release() {
     let sums = fs::read(root.join("SHA256SUMS")).unwrap();
     assert_eq!(
         sha256_hex(&sums),
-        "195e3e1b74f76271ee530a6e8d7af365aacb86589b241b215bd5a1ab454c058a"
+        "f7e0132d4350eba15485421f8e32a5077c9080a3a57653fd8064a565a1423190"
     );
     for line in std::str::from_utf8(&sums).unwrap().lines() {
         let (sha, path) = line.split_once("  ").unwrap();
@@ -372,7 +372,41 @@ async fn agent_plugins_vectors_pass_or_refuse_through_the_real_install_check() {
             assert!(reason.starts_with("manifest_invalid:"), "{case}: {reason}");
         }
     }
-    assert_eq!(counts, [7, 11, 71]);
+    assert_eq!(counts, [8, 11, 91]);
+}
+
+#[tokio::test]
+async fn email_tool_overrides_translate_to_the_installed_manifest() {
+    let folder = SignedFolder::from_dir(&vectors().join("valid-email-tools"));
+    let pin = serde_json::from_value(folder.pin.clone()).unwrap();
+    let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
+        .await
+        .unwrap()
+        .unwrap();
+    let baseline = |name| {
+        reviewed
+            .manifest
+            .manifest
+            .actions_baseline
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap()
+    };
+    let send = baseline("send_message");
+    assert_eq!(send.email_send, Some(true));
+    assert_eq!(
+        send.args_allowed.as_deref().unwrap(),
+        ["to", "subject", "body", "includeSignature"]
+    );
+    assert_eq!(send.args_fixed.as_ref().unwrap()["includeSignature"], false);
+    assert!(send.targets.is_none());
+    let held = baseline("reply_message");
+    assert_eq!(held.unavailable.as_deref(), Some("reply_held"));
+    assert_eq!(held.email_send, None);
+    assert_eq!(
+        baseline("save_draft").args_fixed.as_ref().unwrap()["options"],
+        json!({"display":{"scale":125.0}})
+    );
 }
 
 #[tokio::test]

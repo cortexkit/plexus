@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "example-mail",
+  "displayName": "Example Mail",
+  "description": "Send and draft synthetic email messages.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

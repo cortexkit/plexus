@@ -148,11 +148,9 @@ fn manifest() -> Value {
         "actions_baseline":[
             {"name":ACTION,"risk":"write","ask_first":true,"email_send":true,
              "words":{"to":"send email to","does":"sends email"},
-             "targets":[{"pointer":"/to","kind":"email"},{"pointer":"/cc","kind":"email","optional":true},
-                        {"pointer":"/bcc","kind":"email","optional":true}],
              "args_allowed":["to","cc","bcc","subject","body","includeSignature"],"args_fixed":{"includeSignature":false}},
-            {"name":"reply","risk":"write","email_send":true,"unavailable":"email_route_unverified"},
-            {"name":"forward","risk":"write","email_send":true,"unavailable":"email_route_unverified"}
+            {"name":"reply","risk":"write","unavailable":"email_route_unverified"},
+            {"name":"forward","risk":"write","unavailable":"email_route_unverified"}
         ],"defaults":{"ask_first_risk":["write"]},"availability":"ga"})
 }
 
@@ -621,6 +619,39 @@ fn recorded_vault_rows_only_verify_the_google_workspace_sender_with_email() {
             "not_sent"
         );
     }
+    assert!(f.cards.filed.lock().unwrap().is_empty());
+    assert!(f.transport.requests().is_empty());
+    assert_eq!(f.count("action_requests"), 0);
+    assert_eq!(f.count("reservations"), 0);
+}
+
+#[test]
+fn missing_or_malformed_recipients_are_refused_and_audited_before_a_card() {
+    let f = Fixture::new(true, "approve");
+    for (args, pointer) in [
+        (json!({}), "/to"),
+        (json!({"to": []}), "/to"),
+        (json!({"to": "zoe@example.com"}), "/to"),
+        (json!({"to": ["bad address"]}), "/to"),
+        (json!({"to": [TO], "cc": [42]}), "/cc"),
+        (json!({"to": [TO], "bcc": null}), "/bcc"),
+    ] {
+        let denial = f.authorize(args).unwrap_err();
+        assert_eq!(denial.reason_code(), "recipient_argument_invalid");
+        assert!(
+            matches!(denial, Denial::RecipientArgumentInvalid { pointer: actual } if actual == pointer)
+        );
+    }
+    let denials: i64 = rusqlite::Connection::open(f.scratch.path())
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM audit_journal WHERE action=?1
+             AND decision='deny' AND reason_code='recipient_argument_invalid'",
+            [ACTION],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(denials, 6);
     assert!(f.cards.filed.lock().unwrap().is_empty());
     assert!(f.transport.requests().is_empty());
     assert_eq!(f.count("action_requests"), 0);

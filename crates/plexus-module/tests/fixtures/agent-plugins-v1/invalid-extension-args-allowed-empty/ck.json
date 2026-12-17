@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@sample-labs/plugin-example-mail",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Example Mail",
+  "summary": "Send and draft synthetic email messages.",
+  "license": "MIT",
+  "source": "https://example.com/plugins/sample-labs/example-mail",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c244a97a2e38a234efc84ec7d74e0201afbc7e303b38143439fa4c9bf1c8dc55",
+      "bytes": 1147
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "331a974aa58eda1f04a23236c3329b88ec7c55cfcf655551f37904c3af8159a6",
+      "bytes": 240
+    },
+    {
+      "path": "skills/mail-guide/SKILL.md",
+      "sha256": "c54c816ca9117baa33a7b2552080b60e1eb19356ab523a757e0397b54a69e81c",
+      "bytes": 127
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:sample_labs.example_mail/v1",
+      "guide": "skills/mail-guide/SKILL.md"
+    }
+  }
+}

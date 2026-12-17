@@ -65,13 +65,17 @@ only allowed with `"tools": "from_server"` and does not change whether a call
 requires approval.
 
 A server-listed override can also declare these members. They are refused by
-field name on manifests without `"tools": "from_server"`.
+field name on manifests without `"tools": "from_server"`. Agent Plugins declare
+the same members per tool in `mcp.json` under `extensions["io.cortexkit"].tools`.
 
-- `args_allowed`: the list of top-level argument names a call may supply. An
+- `args_allowed`: 1–64 unique top-level argument names a call may supply. Each
+  name is 1–64 ASCII letters, digits, underscores, or hyphens. An
   extra argument refuses `email_argument_unsupported` with the field name,
   before a card or reservation exists.
-- `args_fixed`: top-level argument names and their required JSON values. Plexus
-  inserts omitted values before it binds the approval, builds the preview, or
+- `args_fixed`: an object of 1–16 top-level argument names in the same format
+  and their required JSON values. Each value may contain up to eight levels of
+  arrays or objects and must be writable as RFC 8785 JCS in at most 1,024 UTF-8
+  bytes. Plexus inserts omitted values before it binds the approval, builds the preview, or
   dispatches. A supplied value that differs refuses `email_argument_unsupported`
   with the field name. When both members are declared, list the fixed names in
   `args_allowed` as well. Gmail pins `"includeSignature": false` because an
@@ -79,9 +83,13 @@ field name on manifests without `"tools": "from_server"`.
 - `email_send: true`: require a verified sender and either a Send-once approval
   for the complete message or a standing email rule for the current sender and
   every recipient. Generic action and target rules and an allow policy don't
-  pre-approve these actions. Their cards never offer Always choices.
-- `unavailable`: a refusal code for a tool the server lists but Plexus cannot
-  yet safely run. The call refuses with that code without a card or a send.
+  pre-approve these actions. Their cards never offer Always choices. The member
+  must be `true` when present and cannot be combined with `ask_first: false`,
+  `risk: "read"`, or `targets`; recipients come from the complete message.
+- `unavailable`: a refusal code of 1–64 lowercase ASCII letters, digits, or
+  underscores for a tool the server lists but Plexus cannot yet safely run.
+  A held tool may otherwise declare only `risk` and `words`. The call refuses
+  with that code without a card or a send.
 
 An explicit `readOnlyHint: true` labels a tool read. Otherwise an explicit
 `destructiveHint: true` labels it destructive; an annotations object without
