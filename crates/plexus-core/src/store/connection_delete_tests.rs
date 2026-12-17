@@ -582,6 +582,12 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
                   INSERT INTO target_rules (rule_id, owner, holder_kind, connection_id, action, effect, made_by, created_at_ms)
                   VALUES ('plxr_target', 'direct', 'module', 'conn-target', '*', 'allow', 'app', 1),
                          ('plxr_sibling', 'direct', 'module', 'conn-sibling', '*', 'deny', 'app', 1);
+                  INSERT INTO email_rules (rule_id, owner, connection_id, agent_id, credential_id, account_id,
+                      address, actions_json, recipient_kind, recipient_value, effect, created_at_ms)
+                  VALUES ('plxe_target', 'direct', 'conn-target', 'agent', 'oauth:google-workspace', 'sub-1',
+                          'me@example.com', '[\"send_message\"]', 'exact', 'a@example.com', 'allow', 1),
+                         ('plxe_sibling', 'direct', 'conn-sibling', 'agent', 'oauth:google-workspace', 'sub-1',
+                          'me@example.com', '[\"send_message\"]', 'domain', 'example.com', 'block', 1);
                    INSERT INTO policy_applied (service, agent, policy_version, policy_sha256, manifest_version, grant_ids, applied_at_ms)
                    VALUES ('github', 'agent', 7, 'signed-policy-hash', 9, '[\"policy:github:agent:conn-target:v7\"]', 1);
                    INSERT INTO connection_tool_choices (principal, connection_id, action, off, label_override, set_at_ms, set_by)
