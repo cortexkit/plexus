@@ -146,6 +146,15 @@ impl CallScope {
             None
         }
     }
+
+    /// The agent an authenticated run may use for plugin grants. The caller
+    /// must separately verify that this is a local code-program run.
+    pub fn plugin_run_agent(&self) -> Option<&str> {
+        (self.owner_authorized && self.flow_id.is_none())
+            .then_some(self.agent_id.as_deref())
+            .flatten()
+            .filter(|agent| !agent.is_empty())
+    }
 }
 
 /// Who a call is attributed to. Whether the call also acts as that agent, and
@@ -260,6 +269,16 @@ pub struct ScopeReadError(pub String);
 /// decides whether to send.
 pub trait ScopeReader: Send + Sync {
     fn describe(&self, owner: &str, scope_ref: &str) -> Result<ScopeDescription, ScopeReadError>;
+
+    /// Read the scope and its run ID from the same daemon response. A reader
+    /// that cannot verify run IDs must not authorize dispatch of run approvals.
+    fn describe_plugin_run(
+        &self,
+        owner: &str,
+        scope_ref: &str,
+    ) -> Result<(ScopeDescription, Option<String>), ScopeReadError> {
+        self.describe(owner, scope_ref).map(|scope| (scope, None))
+    }
 }
 
 /// The scope an approval request was raised under, as stored with it.
@@ -275,6 +294,8 @@ pub struct ApprovalScope {
     /// `owner_authorized` were both true). Only then must the scope still
     /// delegate, with the owner still authorized, when the approval executes.
     pub acted_as_agent: bool,
+    /// Named plugin calls use the run's identity instead of ordinary delegation.
+    pub plugin_run_id: Option<String>,
     /// When the approval itself lapses. A hold never outlasts it.
     pub expires_at: i64,
 }
@@ -298,8 +319,15 @@ pub fn approval_scope_verdict(
     bound: &ApprovalScope,
     answer: Result<&ScopeDescription, &ScopeReadError>,
 ) -> ApprovalScopeVerdict {
-    let described = match answer {
-        Ok(described) => described,
+    approval_scope_verdict_with_run(bound, answer.map(|scope| (scope, None)))
+}
+
+pub(crate) fn approval_scope_verdict_with_run(
+    bound: &ApprovalScope,
+    answer: Result<(&ScopeDescription, Option<&str>), &ScopeReadError>,
+) -> ApprovalScopeVerdict {
+    let (described, run_id) = match answer {
+        Ok(answer) => answer,
         Err(_) => return ApprovalScopeVerdict::Hold(SCOPE_UNAVAILABLE),
     };
     match described.status {
@@ -316,6 +344,11 @@ pub fn approval_scope_verdict(
                 return ApprovalScopeVerdict::Refuse(DELEGATION_WITHDRAWN);
             }
             if bound.acted_as_agent && live.acting_agent().is_none() {
+                return ApprovalScopeVerdict::Refuse(DELEGATION_WITHDRAWN);
+            }
+            if bound.plugin_run_id.is_some()
+                && (bound.plugin_run_id.as_deref() != run_id || live.plugin_run_agent().is_none())
+            {
                 return ApprovalScopeVerdict::Refuse(DELEGATION_WITHDRAWN);
             }
             ApprovalScopeVerdict::Run
@@ -356,6 +389,7 @@ pub fn recheck_call_scope(
         scope_epoch: stamp.scope_epoch,
         agent_id: stamp.agent_id.clone(),
         acted_as_agent: stamp.acting_agent().is_some(),
+        plugin_run_id: None,
         expires_at: i64::MAX,
     };
     match approval_scope_verdict(&bound, answer) {
@@ -393,6 +427,7 @@ mod tests {
             scope_epoch: 3,
             agent_id: Some("agent-a".into()),
             acted_as_agent,
+            plugin_run_id: None,
             expires_at: i64::MAX,
         }
     }

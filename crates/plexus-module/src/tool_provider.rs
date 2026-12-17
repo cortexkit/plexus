@@ -102,19 +102,28 @@ fn modes_for(name: &str) -> Vec<CallMode> {
             vec![CallMode::Classic, CallMode::Codemode, CallMode::Flow]
         }
         // github_react posts as the bot of the agent named in the caller's
-        // session scope. A codemode run's scope only attributes the call to an
-        // agent and never lets it act as that agent, so like github and
-        // invoke it is not served in codemode.
+        // session scope. A codemode run's stamp does not authorize GitHub bot
+        // writes or generic invoke, so these tools are not served in codemode.
         "github" | "github_react" | "invoke" => vec![CallMode::Classic, CallMode::Flow],
         _ => vec![CallMode::Classic],
     }
 }
 
-pub(crate) fn mode_refusal(name: &str, mode: &CallMode) -> Option<ErrorBody> {
+pub(crate) fn mode_refusal(
+    name: &str,
+    mode: &CallMode,
+    plugin: Option<&PluginTool>,
+) -> Option<ErrorBody> {
     // Use the same declaration for admission and catalog publication. Role
     // operations are not facade catalog entries, but still reject unknown modes.
-    let tool = CatalogTool::new(name, "", 1, Value::Null).with_modes(modes_for(name));
-    if serves_call_mode(&tool, mode) {
+    let builtin;
+    let tool = if let Some(plugin) = plugin {
+        &plugin.definition
+    } else {
+        builtin = CatalogTool::new(name, "", 1, Value::Null).with_modes(modes_for(name));
+        &builtin
+    };
+    if serves_call_mode(tool, mode) {
         None
     } else {
         Some(
@@ -329,6 +338,29 @@ pub(super) struct PluginTool {
 
 type ServerTools = BTreeMap<String, Vec<(PluginTool, bool)>>;
 
+fn server_tool_description(text: &str, label: &str) -> Option<String> {
+    const LIMIT: usize = 1_024;
+    let mut chars = text
+        .split(|c: char| c.is_control() || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .enumerate()
+        .flat_map(|(i, word)| (i > 0).then_some(' ').into_iter().chain(word.chars()));
+    let mut description: String = chars.by_ref().take(LIMIT).collect();
+    if description.is_empty() {
+        return None;
+    }
+    if chars.next().is_some() {
+        description.pop();
+        description.push('…');
+    }
+    description.push_str(match label {
+        "read" => " Reads data.",
+        "destructive" => " Changes data; asks every time.",
+        _ => " Changes data; asks first.",
+    });
+    Some(description)
+}
+
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum OfferIssue {
     Invalid { name: String, connection: String },
@@ -442,13 +474,22 @@ impl PluginSnapshot {
             .ok_or_else(invalid)?
             .replace('-', "_");
         if manifest.tools.is_some() {
+            let descriptions: BTreeMap<_, _> = store
+                .server_tools(
+                    plexus_core::storage::catalog_plugins::OWNER,
+                    &install.connection_id,
+                )?
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|row| row.description.map(|text| (row.name, text)))
+                .collect();
             for action in store.list_catalog_actions_all(
                 plexus_core::storage::catalog_plugins::OWNER,
                 &install.connection_id,
             )? {
-                if action.tool_label.is_none() {
+                let Some(label) = action.tool_label.as_deref() else {
                     continue;
-                }
+                };
                 let name = format!("{prefix}_{}", action.name);
                 let digest = (valid_server_tool_name(&name)
                     && check_flat_schema(&action.schema).is_ok())
@@ -463,17 +504,24 @@ impl PluginSnapshot {
                 };
                 let mut definition = CatalogTool::new(&name, digest, 1, action.schema)
                     .with_capabilities(vec![tag.to_owned()])
-                    .with_modes(vec![CallMode::Classic]);
+                    .with_modes(vec![CallMode::Codemode]);
                 let effect = if action.risk == "read" {
                     "Reads"
                 } else {
                     "Changes"
                 };
-                definition.description = Some(format!(
-                    "{}: {}. {effect} data.",
-                    manifest.name,
-                    action.name.replace('_', " ")
-                ));
+                definition.description = Some(
+                    descriptions
+                        .get(&action.name)
+                        .and_then(|text| server_tool_description(text, label))
+                        .unwrap_or_else(|| {
+                            format!(
+                                "{}: {}. {effect} data.",
+                                manifest.name,
+                                action.name.replace('_', " ")
+                            )
+                        }),
+                );
                 let tool = PluginTool {
                     definition,
                     connection: install.connection_id.clone(),
@@ -504,7 +552,7 @@ impl PluginSnapshot {
             let digest = schema_digest(schema).map_err(|_| invalid())?;
             let mut definition = CatalogTool::new(&name, digest, 1, schema.clone())
                 .with_capabilities(vec![tag.to_owned()])
-                .with_modes(vec![CallMode::Classic]);
+                .with_modes(vec![CallMode::Codemode]);
             let effect = if action.risk == Risk::Read {
                 "Reads"
             } else {

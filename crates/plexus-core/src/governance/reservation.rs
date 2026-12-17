@@ -75,12 +75,22 @@ where
         bound: &ApprovalScope,
     ) -> Option<DispatchOutcome> {
         let answer = match self.scope_reader.as_ref() {
-            Some(reader) => reader.describe(&bound.owner, &bound.scope_ref),
+            Some(reader) if bound.plugin_run_id.is_some() => {
+                reader.describe_plugin_run(&bound.owner, &bound.scope_ref)
+            }
+            Some(reader) => reader
+                .describe(&bound.owner, &bound.scope_ref)
+                .map(|scope| (scope, None)),
             None => Err(ScopeReadError(
                 "no daemon scope reader is configured".to_string(),
             )),
         };
-        let verdict = approval_scope_verdict(bound, answer.as_ref());
+        let verdict = crate::scope::approval_scope_verdict_with_run(
+            bound,
+            answer
+                .as_ref()
+                .map(|(scope, run_id)| (scope, run_id.as_deref())),
+        );
         let (code, held) = match verdict {
             ApprovalScopeVerdict::Run => return None,
             ApprovalScopeVerdict::Refuse(code) => (code, false),
@@ -257,6 +267,7 @@ pub(super) fn approval_scope_of(request: &ActionRequestRecord) -> Option<Approva
         scope_epoch: scope.scope_epoch,
         agent_id: scope.agent_id.clone(),
         acted_as_agent: scope.to_call_scope().acting_agent().is_some(),
+        plugin_run_id: None,
         expires_at: request.expires_at,
     })
 }

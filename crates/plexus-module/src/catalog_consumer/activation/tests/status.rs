@@ -191,11 +191,16 @@ fn raw(connection: &str) -> Value {
 }
 
 fn assert_calls(state: &Arc<ModuleState>, transport: &MockTransport, revoked: bool) {
-    let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
+    let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
     for (name, args) in [("invoke", raw(ID)), (TOOL, json!({}))] {
         let before = transport.requests().len();
         let reply = call(state, &routes, name, args);
-        if revoked {
+        if name == "invoke" {
+            assert_eq!(
+                reply["error"]["code"], "plugin_call_mode_unsupported",
+                "{reply}"
+            );
+        } else if revoked {
             assert_eq!(
                 reply["error"]["code"], "plugin_tool_unavailable",
                 "{name}: {reply}"
@@ -215,7 +220,7 @@ fn assert_calls(state: &Arc<ModuleState>, transport: &MockTransport, revoked: bo
         }
         assert_eq!(
             transport.requests().len(),
-            before + usize::from(!revoked),
+            before + usize::from(!revoked && name != "invoke"),
             "{name}"
         );
     }
@@ -480,8 +485,8 @@ async fn ack_blocked_fences_a_locally_applied_upgrade_until_status_is_read() {
     );
     assert!(!has_tool(&catalog(&state)));
     assert_calls(&state, &transport, true);
-    let routes = routes(CallMode::Classic, "head", Some(AGENT), false, false);
-    let reply = call(&state, &routes, "invoke", raw("plugin-cortexkit__notion"));
+    let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
+    let reply = call(&state, &routes, "notion_find", json!({}));
     assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
 
     tokio::time::timeout(

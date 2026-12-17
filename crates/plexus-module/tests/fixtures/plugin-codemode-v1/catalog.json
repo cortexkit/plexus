@@ -1,0 +1,162 @@
+{
+  "reply": {
+    "capabilities": {
+      "call_key": true
+    },
+    "capability_guides": {
+      "plugin:alpha/v1": {
+        "guide": "Find a page by name.",
+        "summary": "Finds reference pages in the Alpha documentation.",
+        "title": "Alpha Documentation"
+      },
+      "plugin:zeta/v1": {
+        "guide": "Work with documents.",
+        "summary": "Searches documents in a Zeta workspace.",
+        "title": "Zeta Workspace Search"
+      }
+    },
+    "catalog_digest": "sha256:44204c3aac6dc002080f78ff624e5df2e2643d02ca3ddabb64a75fb261976e7b",
+    "generation": "sha256:52685a9b59d9cc9ee8b9dc159bb24918ccef6456732ecd19d9878b35d40b2a1f",
+    "tools": [
+      {
+        "capabilities": [
+          "plugin:alpha/v1"
+        ],
+        "description": "Alpha Docs: find page. Reads data.",
+        "input_schema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "alpha_docs_find_page",
+        "schema_digest": "cd1a463c46d6264134447db17a8c3c7abe5b9a2488c6d759fea66da1f96b133e",
+        "semantics": 1
+      },
+      {
+        "capabilities": [
+          "plugin:zeta/v1"
+        ],
+        "description": "Zeta: blank. Reads data.",
+        "input_schema": {
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "zeta_blank",
+        "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+        "semantics": 1
+      },
+      {
+        "capabilities": [
+          "plugin:zeta/v1"
+        ],
+        "description": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé… Changes data; asks first.",
+        "input_schema": {
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "zeta_edit",
+        "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+        "semantics": 1
+      },
+      {
+        "capabilities": [
+          "plugin:zeta/v1"
+        ],
+        "description": "Export a document. Changes data; asks first.",
+        "input_schema": {
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "zeta_export",
+        "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+        "semantics": 1
+      },
+      {
+        "capabilities": [
+          "plugin:zeta/v1"
+        ],
+        "description": "Zeta: missing. Reads data.",
+        "input_schema": {
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "zeta_missing",
+        "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+        "semantics": 1
+      },
+      {
+        "capabilities": [
+          "plugin:zeta/v1"
+        ],
+        "description": "Remove a workspace document. Changes data; asks every time.",
+        "input_schema": {
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "zeta_remove",
+        "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+        "semantics": 1
+      },
+      {
+        "capabilities": [
+          "plugin:zeta/v1"
+        ],
+        "description": "Search workspaces by title. Reads data.",
+        "input_schema": {
+          "type": "object"
+        },
+        "modes": [
+          "codemode"
+        ],
+        "name": "zeta_search",
+        "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+        "semantics": 1
+      }
+    ]
+  },
+  "request": {
+    "arguments": {
+      "params": {
+        "tools": [
+          "plugin:alpha/v1",
+          "plugin:zeta/v1"
+        ]
+      },
+      "preset": "head"
+    },
+    "name": "tool.catalog"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "principal": {
+      "kind": "reserved",
+      "module_id": "prefrontal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "fixture-run"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  }
+}

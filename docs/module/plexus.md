@@ -28,6 +28,7 @@ Most of it works without any steps once it is installed.
 Service Connections works the same way on macOS, Linux and Windows. The differences are how its files are protected (see Security) and which release targets are published for your system.
 
 - Connected service types: REST APIs and remote MCP servers, each described by a reviewed catalog file.
+- Plugin tools: turn on a plugin for a Fonso to make its tools available in that Fonso's code programs, without editing a tool plan. Plugin tools are not direct tools. Turning a plugin on does not approve any call that needs its own approval.
 - Search: 14 web search providers, plus public code search.
 - GitHub: per-Fonso bots with per-request keys narrowed to one repository and one permission set, merge queue support for bots' own pull requests, and issue, pull request, review and CI events.
 - Probes: small author-written scripts that check a service for a condition, run in a sandbox.

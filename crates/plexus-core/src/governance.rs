@@ -133,9 +133,13 @@ pub struct AuthorizationRequest {
     /// for calls such as `web_search` where the scope's agent is attribution
     /// only.
     scope_grants_agent: bool,
+    // The local run stamp used to authorize a named plugin call. Kept apart
+    // from ordinary delegation, including when a held call is restored.
+    plugin_run_id: Option<String>,
+    reject_plugin_connections: bool,
     /// A tool call that arrives over a route can file an approval card only
-    /// when the daemon has stamped the route with a head or worker session,
-    /// because the card is filed under that session. Authorization called from
+    /// when the daemon stamped a session or plugin run that can own the card.
+    /// Authorization called from
     /// inside plexus can hold a cardless request only when consent cards are
     /// not configured; a composed daemon refuses unscoped approval requests.
     requires_session_consent: bool,
@@ -283,7 +287,11 @@ pub const AUTHORITY_EVENTS_CONSUME: &str = "events_consume";
 
 impl AuthorizationRequest {
     fn routing_context(&self) -> Value {
-        serde_json::json!({"repository": self.resolved_repository, "tool": self.diagnostic_tool, "supports_per_call_approval": self.supports_per_call_approval})
+        let mut routing = serde_json::json!({"repository": self.resolved_repository, "tool": self.diagnostic_tool, "supports_per_call_approval": self.supports_per_call_approval});
+        if let Some(run_id) = &self.plugin_run_id {
+            routing["plugin_run_id"] = serde_json::json!(run_id);
+        }
+        routing
     }
     pub fn new(
         principal: impl Into<String>,
@@ -307,6 +315,8 @@ impl AuthorizationRequest {
             poll_connection_owner: None,
             scope: None,
             scope_grants_agent: false,
+            plugin_run_id: None,
+            reject_plugin_connections: false,
             requires_session_consent: false,
             supports_per_call_approval: true,
             call_key: None,
@@ -407,6 +417,30 @@ impl AuthorizationRequest {
         self
     }
 
+    /// Attach the daemon scope and run ID from a named plugin tool's bind.
+    /// Neither value can come from the tool's arguments.
+    pub fn with_plugin_run_scope(mut self, scope: CallScope, run_id: String) -> Self {
+        self.scope = Some(scope);
+        self.scope_grants_agent = false;
+        self.plugin_run_id = Some(run_id);
+        self
+    }
+
+    /// Generic facade invoke must not reach a plugin installed after the
+    /// facade classified the target but before governance looked it up.
+    pub fn without_plugin_connections(mut self) -> Self {
+        self.reject_plugin_connections = true;
+        self
+    }
+
+    fn has_consent_scope(&self) -> bool {
+        if self.plugin_run_id.is_some() {
+            self.acting_agent().is_some()
+        } else {
+            ConsentCards::available_scope(self.scope.as_ref())
+        }
+    }
+
     pub fn scope(&self) -> Option<&CallScope> {
         self.scope.as_ref()
     }
@@ -440,11 +474,24 @@ impl AuthorizationRequest {
         if self.federated_caller.is_some()
             || self.origin != RequestOrigin::Ordinary
             || self.authority_kind != AUTHORITY_INVOKE
-            || !self.scope_grants_agent
         {
             return None;
         }
-        self.scope.as_ref().and_then(CallScope::acting_agent)
+        let scope = self.scope.as_ref()?;
+        if self
+            .plugin_run_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty())
+        {
+            // Code runs do not delegate ordinary connector authority. Only
+            // a named plugin call may act as the stamped agent without
+            // `delegates`, and the plugin and module grants must both pass.
+            scope.plugin_run_agent()
+        } else if self.scope_grants_agent {
+            scope.acting_agent()
+        } else {
+            None
+        }
     }
 
     /// Attach facts from an admitted federated bind, never from tool arguments.
@@ -2861,7 +2908,7 @@ where
                     }
                 }
             }
-            if ConsentCards::available_scope(Some(scope)) {
+            if request.has_consent_scope() {
                 if let Some(held) = self
                     .store
                     .matching_consent_request(&request)

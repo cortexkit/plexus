@@ -1,0 +1,54 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "{\n  \"result\": {\n    \"reservation_id\": \"res_411f0d205cc7b8509b1e0dd0\",\n    \"response\": {\n      \"ok\": true\n    },\n    \"retryability\": \"terminal\",\n    \"transmission\": \"completed\"\n  }\n}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "result": {
+      "reservation_id": "res_411f0d205cc7b8509b1e0dd0",
+      "response": {
+        "ok": true
+      },
+      "retryability": "terminal",
+      "transmission": "completed"
+    },
+    "structuredContent": {
+      "reservation_id": "res_411f0d205cc7b8509b1e0dd0",
+      "response": {
+        "ok": true
+      },
+      "retryability": "terminal",
+      "transmission": "completed"
+    }
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/read",
+    "name": "alpha_docs_find_page",
+    "preset": "head"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "principal": {
+      "kind": "reserved",
+      "module_id": "prefrontal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "fixture-run"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  }
+}

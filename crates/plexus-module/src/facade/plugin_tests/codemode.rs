@@ -1,0 +1,530 @@
+use super::*;
+use crate::call_mode_tests::{bind_route, call_request};
+use plexus_core::consent_card::{
+    ConsentCards, ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH,
+    CONSENT_GET, CONSENT_REPORT_EXECUTION, CONSENT_REQUEST,
+};
+use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
+use plexus_core::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
+use plexus_core::storage::catalog_plugins::OWNER;
+use std::{sync::Mutex, time::Duration};
+use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
+
+const RUN: &str = "fixture-run";
+const CARRIER: &str = "reserved:prefrontal";
+const SERVER_PACKAGE: &str = "@cortexkit/plugin-zeta";
+
+fn principal(module_id: &str) -> Principal {
+    Principal::Reserved {
+        module_id: module_id.into(),
+    }
+}
+
+fn stamp(agent: &str, run: Option<&str>) -> ScopeStamp {
+    ScopeStamp::new(
+        principal("prefrontal"),
+        "fixture-scope",
+        1,
+        if run.is_some() {
+            ScopeKind::Ephemeral
+        } else {
+            ScopeKind::Head
+        },
+    )
+    .with_owner_authorized(true)
+    .with_attributes(
+        ScopeAttributes::new()
+            .with_agent_id(Some(agent.into()))
+            .with_delegates(run.is_none())
+            .with_run_id(run.map(str::to_owned)),
+    )
+}
+
+async fn bound(state: &Arc<ModuleState>, stamp: ScopeStamp, mode: CallMode) -> Arc<RouteBindings> {
+    let routes = Arc::new(RouteBindings::new());
+    let bind = bind_route(
+        state,
+        &routes,
+        principal("prefrontal"),
+        Some(stamp),
+        Some(mode),
+    )
+    .await;
+    assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
+    routes
+}
+
+fn install_read(state: &ModuleState) {
+    refresh(
+        state,
+        commit(
+            state.store(),
+            "install",
+            vec![plugin(
+                Some("https://example.test"),
+                "1.0.0",
+                "Find a page by name.",
+            )],
+            &[],
+        ),
+    );
+}
+
+fn install_server_tools(state: &ModuleState) {
+    let (mut review, mut access) = plugin(None, "1.0.0", "Work with documents.");
+    let mut file = serde_json::to_value(review.manifest.manifest).unwrap();
+    file["tools"] = json!("from_server");
+    file["actions_baseline"] = json!([{"name":"search","risk":"read"}]);
+    review.manifest = plexus_core::ingest_value(file).unwrap();
+    let manifest = review.manifest.manifest.clone();
+    let tools = [
+        (
+            "search",
+            Some(" Search\tworkspaces\u{2028}by\u{0007}  title. ".into()),
+            Some(json!({"readOnlyHint":true})),
+        ),
+        (
+            "edit",
+            Some("é".repeat(1_025)),
+            Some(json!({"readOnlyHint":false})),
+        ),
+        (
+            "remove",
+            Some("Remove a workspace document.".into()),
+            Some(json!({"destructiveHint":true})),
+        ),
+        ("export", Some("Export a document.".into()), None),
+        ("missing", None, Some(json!({"readOnlyHint":true}))),
+        (
+            "blank",
+            Some("\n\u{2029}\t".into()),
+            Some(json!({"readOnlyHint":true})),
+        ),
+    ];
+    access.tool_names = tools
+        .iter()
+        .map(|(name, _, _)| format!("zeta_{name}"))
+        .collect();
+    let ids = commit(
+        state.store(),
+        "server-install",
+        vec![(review, access)],
+        &["@cortexkit/plugin-alpha-docs"],
+    );
+    let mcp = McpConnection::new(&ids[0], "https://example.test/mcp");
+    let discovered: Vec<_> = tools
+        .into_iter()
+        .map(|(name, description, annotations)| DiscoveredAction {
+            name: name.into(),
+            title: None,
+            description,
+            annotations: annotations.and_then(|value| value.as_object().cloned()),
+            input_schema: json!({"type":"object"}),
+        })
+        .collect();
+    plexus_core::CatalogReconciler::new(
+        state.store().clone(),
+        Arc::new(McpRemoteTransport::default()),
+        Default::default(),
+    )
+    .reconcile(OWNER, &mcp, &manifest, &discovered)
+    .unwrap();
+    state.runtime.plugin_tools.replace(state.store());
+}
+
+async fn recorded_call(
+    state: &Arc<ModuleState>,
+    stamp: ScopeStamp,
+    mode: CallMode,
+    request: Value,
+) -> Value {
+    let routes = bound(state, stamp.clone(), mode.clone()).await;
+    let reply = call_request(state, &routes, &request).await;
+    json!({"route": {"principal": principal("prefrontal"), "scope": stamp, "call_mode": mode},
+        "request": request, "reply": reply})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recorded_plugin_read_uses_the_stamped_fonso() {
+    let (state, transport) = mock_module();
+    install_read(&state);
+    let request =
+        json!({"name":REST_TOOL,"arguments":{},"preset":"head","call_key":"fixture/read"});
+    let run = stamp(AGENT, Some(RUN));
+    let read = recorded_call(&state, run.clone(), CallMode::Codemode, request.clone()).await;
+    assert_eq!(
+        read["reply"]["result"]["transmission"], "completed",
+        "{read}"
+    );
+    assert_eq!(transport.requests().len(), 1);
+    let audit = state.store().list_audit(OWNER).unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|row| row.agent_id.as_deref() == Some(AGENT)
+                && row.acting_principal == CARRIER
+                && row.action.as_deref() == Some("find_page")),
+        "{audit:?}"
+    );
+
+    let unpicked = recorded_call(
+        &state,
+        stamp("agent-not-picked", Some(RUN)),
+        CallMode::Codemode,
+        request.clone(),
+    )
+    .await;
+    assert_eq!(
+        unpicked["reply"]["error"]["code"], "agent_grant_absent",
+        "{unpicked}"
+    );
+    let classic = recorded_call(&state, stamp(AGENT, None), CallMode::Classic, request).await;
+    assert_eq!(
+        classic["reply"]["error"]["code"], "plugin_call_mode_unsupported",
+        "{classic}"
+    );
+
+    install_server_tools(&state);
+    let catalog = recorded_call(
+        &state,
+        run,
+        CallMode::Codemode,
+        json!({"name":TOOL_CATALOG,
+        "arguments":{"preset":"head","params":{"tools":["plugin:alpha/v1","plugin:zeta/v1"]}}}),
+    )
+    .await;
+    let tools = catalog["reply"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 7, "{catalog}");
+    for (name, description) in [
+        (REST_TOOL, "Alpha Docs: find page. Reads data.".into()),
+        (
+            "zeta_search",
+            "Search workspaces by title. Reads data.".into(),
+        ),
+        (
+            "zeta_edit",
+            format!("{}… Changes data; asks first.", "é".repeat(1_023)),
+        ),
+        (
+            "zeta_remove",
+            "Remove a workspace document. Changes data; asks every time.".into(),
+        ),
+        (
+            "zeta_export",
+            "Export a document. Changes data; asks first.".into(),
+        ),
+        ("zeta_missing", "Zeta: missing. Reads data.".into()),
+        ("zeta_blank", "Zeta: blank. Reads data.".into()),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(tool["modes"], json!(["codemode"]), "{tool}");
+        assert_eq!(tool["description"], description, "{name}");
+    }
+    assert_eq!(transport.requests().len(), 1);
+
+    for (name, sample) in [
+        ("read.json", read),
+        ("unpicked.json", unpicked),
+        ("classic.json", classic),
+        ("catalog.json", catalog),
+    ] {
+        pinned_in("plugin-codemode-v1", name, &sample);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_authority_is_limited_to_named_plugin_tools() {
+    let (state, transport) = mock_module();
+    install_read(&state);
+    let run = bound(&state, stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
+
+    for request in [
+        json!({"name":"github","arguments":{"op":"bot_request","request":{"kind":"issue_comment"},"request_nonce":"fixture-bot-write"}}),
+        json!({"name":"github_react","arguments":{"repository":"example/work","kind":"issue","target":{"number":1},"reaction":"eyes","request_nonce":"fixture-react"}}),
+        json!({"name":"invoke","arguments":{"op":"call","connection":"conn-exa","action":"web_search_exa","args":{}}}),
+    ] {
+        let reply = call_request(&state, &run, &request).await;
+        assert_eq!(
+            reply["error"]["code"], "call_mode_unsupported",
+            "{request}: {reply}"
+        );
+    }
+    for route in [
+        run,
+        bound(&state, stamp(AGENT, None), CallMode::Classic).await,
+    ] {
+        let reply = call_request(
+            &state,
+            &route,
+            &json!({"name":"invoke","arguments":raw_read()}),
+        )
+        .await;
+        assert_eq!(
+            reply["error"]["code"], "plugin_call_mode_unsupported",
+            "{reply}"
+        );
+    }
+
+    let no_run = bound(&state, stamp(AGENT, None), CallMode::Codemode).await;
+    let unstamped = call_request(&state, &no_run, &json!({"name":REST_TOOL,"arguments":{}})).await;
+    assert_eq!(
+        unstamped["error"]["code"], "plugin_call_mode_unsupported",
+        "{unstamped}"
+    );
+    let unpicked = bound(
+        &state,
+        stamp("agent-not-picked", Some(RUN)),
+        CallMode::Codemode,
+    )
+    .await;
+    let spoof = call_request(
+        &state,
+        &unpicked,
+        &json!({"name":REST_TOOL,"arguments":{"agent_id":AGENT}}),
+    )
+    .await;
+    assert!(spoof.get("error").is_some(), "{spoof}");
+
+    let other_carrier = Arc::new(RouteBindings::new());
+    assert_eq!(
+        bind_route(
+            &state,
+            &other_carrier,
+            principal("broca"),
+            Some(stamp(AGENT, Some(RUN))),
+            Some(CallMode::Codemode)
+        )
+        .await
+        .header
+        .ty,
+        FrameType::Response
+    );
+    let refused = call_request(
+        &state,
+        &other_carrier,
+        &json!({"name":REST_TOOL,"arguments":{}}),
+    )
+    .await;
+    assert!(refused.get("error").is_some(), "{refused}");
+    assert!(transport.requests().is_empty());
+}
+
+struct Cards {
+    filed: Mutex<Option<Value>>,
+    waiting: Mutex<Option<tokio::sync::oneshot::Sender<Value>>>,
+    answer: Mutex<std::sync::mpsc::Receiver<&'static str>>,
+}
+
+impl ElicitationRoute for Cards {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
+    fn call_scoped(
+        &self,
+        scope: &CallScope,
+        operation: &str,
+        params: Value,
+        _: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        assert_eq!(scope.owner, "reserved:prefrontal");
+        assert_eq!(scope.scope_ref, "fixture-scope");
+        const ID: &str = "fixture-card";
+        match operation {
+            CONSENT_REQUEST => {
+                assert!(self.filed.lock().unwrap().replace(params).is_none());
+                Ok(json!({"elicitation_id":ID}))
+            }
+            CONSENT_AWAIT | CONSENT_DETACH | CONSENT_GET => {
+                assert_eq!(params["elicitation_id"], ID);
+                let filed = self.filed.lock().unwrap().clone().unwrap();
+                let preview = plexus_core::jcs::canonicalize(&filed["transient_preview"]).unwrap();
+                let mut record = json!({"elicitation_id":ID,"kind":"consent",
+                    "args_digest":filed["args_digest"],"preview_digest":plexus_core::jcs::sha256_hex(&preview)});
+                let answer = if operation == CONSENT_AWAIT {
+                    self.waiting
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .unwrap()
+                        .send(filed)
+                        .unwrap();
+                    self.answer
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .map_err(|_| ElicitationCallError::NotSent)?
+                } else if operation == CONSENT_DETACH {
+                    record["state"] = json!("pending");
+                    return Ok(record);
+                } else {
+                    "approve"
+                };
+                if answer == "detach" {
+                    return Err(ElicitationCallError::NotSent);
+                }
+                if answer == "expired" {
+                    record["state"] = json!("expired");
+                } else {
+                    record["state"] = json!("answered");
+                    record["answered_choice_id"] = json!(answer);
+                }
+                Ok(record)
+            }
+            CONSENT_REPORT_EXECUTION => Ok(Value::Null),
+            _ => Err(ElicitationCallError::NotSent),
+        }
+    }
+}
+
+struct RunReader(Mutex<(ScopeDescription, Option<String>)>);
+
+impl ScopeReader for RunReader {
+    fn describe(&self, owner: &str, scope_ref: &str) -> Result<ScopeDescription, ScopeReadError> {
+        self.describe_plugin_run(owner, scope_ref)
+            .map(|(scope, _)| scope)
+    }
+
+    fn describe_plugin_run(
+        &self,
+        owner: &str,
+        scope_ref: &str,
+    ) -> Result<(ScopeDescription, Option<String>), ScopeReadError> {
+        assert_eq!(owner, "reserved:prefrontal");
+        assert_eq!(scope_ref, "fixture-scope");
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ChangeWhileHeld {
+    None,
+    RevokeGrant,
+    EndRun,
+    ReplaceRun,
+}
+
+async fn answer_held_plugin_call(
+    tool: &str,
+    choice: &'static str,
+    change: ChangeWhileHeld,
+) -> (Value, usize) {
+    let (mut state, transport) = mock_module();
+    let stamp = stamp(AGENT, Some(RUN));
+    let reader = Arc::new(RunReader(Mutex::new((
+        ScopeDescription {
+            status: ScopeStatus::Live,
+            owner_configured: true,
+            owner_synced: true,
+            live: Some(CallScope::from_stamp(&stamp)),
+            parent: None,
+            expires_at_ms: None,
+        },
+        Some(RUN.into()),
+    ))));
+    let (waiting, mut waiting_rx) = tokio::sync::oneshot::channel();
+    let (answer, answer_rx) = std::sync::mpsc::channel();
+    let cards = Arc::new(Cards {
+        filed: Mutex::default(),
+        waiting: Mutex::new(Some(waiting)),
+        answer: Mutex::new(answer_rx),
+    });
+    let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
+    runtime.engine = runtime
+        .engine
+        .clone()
+        .with_scope_reader(reader.clone())
+        .with_consent_cards(Arc::new(ConsentCards::new(cards)));
+    install_server_tools(&state);
+    let routes = bound(&state, stamp, CallMode::Codemode).await;
+    let request = json!({"name":tool,"arguments":{},"call_key":"fixture/held"});
+    let mut held = tokio::spawn({
+        let (state, routes, request) = (state.clone(), routes.clone(), request.clone());
+        async move { call_request(&state, &routes, &request).await }
+    });
+    let card = tokio::select! {
+        card = &mut waiting_rx => card.unwrap(),
+        reply = &mut held => panic!("the call replied before waiting on a card: {reply:?}"),
+        _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("no card filed for {tool}"),
+    };
+    assert_eq!(card["dedup_key"], "reserved:prefrontal:fixture/held");
+    assert!(card["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["id"] == "approve"));
+    let id = card["requester_ref"].as_str().unwrap();
+    let stored = state.store().action_request_by_id(id).unwrap().unwrap();
+    assert_eq!(stored.call_key.as_deref(), Some("fixture/held"));
+    assert!(!stored.scope.unwrap().delegates);
+    assert!(transport.requests().is_empty());
+    match change {
+        ChangeWhileHeld::None => {}
+        ChangeWhileHeld::RevokeGrant => {
+            state
+                .store()
+                .revoke_catalog_plugin_access(AGENT, SERVER_PACKAGE, CARRIER)
+                .unwrap();
+        }
+        ChangeWhileHeld::EndRun => reader.0.lock().unwrap().0.status = ScopeStatus::Ended,
+        ChangeWhileHeld::ReplaceRun => reader.0.lock().unwrap().1 = Some("replacement".into()),
+    }
+    answer.send(choice).unwrap();
+    let mut reply = held.await.unwrap();
+    if choice == "detach" {
+        assert_eq!(
+            reply["structuredContent"]["code"], "access_pending",
+            "{reply}"
+        );
+        assert!(transport.requests().is_empty());
+        reply = call_request(&state, &routes, &request).await;
+    }
+    if reply["result"]["transmission"] == "completed" {
+        let retry = call_request(&state, &routes, &request).await;
+        assert_ne!(retry["result"]["transmission"], "completed", "{retry}");
+    }
+    (reply, transport.requests().len())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ask_first_plugin_write_dispatches_once_after_allow() {
+    let (reply, sends) =
+        answer_held_plugin_call("zeta_edit", "approve", ChangeWhileHeld::None).await;
+    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+    assert_eq!(sends, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn detached_plugin_card_resumes_by_call_key() {
+    let (reply, sends) =
+        answer_held_plugin_call("zeta_edit", "detach", ChangeWhileHeld::None).await;
+    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+    assert_eq!(sends, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn held_plugin_write_rechecks_the_grant_and_run_before_dispatch() {
+    let (reply, sends) =
+        answer_held_plugin_call("zeta_edit", "approve", ChangeWhileHeld::RevokeGrant).await;
+    assert_eq!(reply["error"]["code"], "agent_grant_absent", "{reply}");
+    assert_eq!(sends, 0);
+    for (change, reason) in [
+        (ChangeWhileHeld::EndRun, "scope_ended"),
+        (ChangeWhileHeld::ReplaceRun, "delegation_withdrawn"),
+    ] {
+        let (reply, sends) = answer_held_plugin_call("zeta_edit", "approve", change).await;
+        assert_eq!(reply["result"]["transmission"], "not_sent", "{reply}");
+        assert_eq!(reply["result"]["response"]["code"], reason, "{reply}");
+        assert_eq!(sends, 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn destructive_plugin_card_decline_and_expiry_send_nothing() {
+    for (choice, code) in [("deny", "consent_denied"), ("expired", "consent_expired")] {
+        let (reply, sends) =
+            answer_held_plugin_call("zeta_remove", choice, ChangeWhileHeld::None).await;
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+        assert_eq!(sends, 0);
+    }
+}

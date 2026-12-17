@@ -256,6 +256,7 @@ fn approval(owner: &str, scope_ref: &str, scope_epoch: u64) -> ApprovalScope {
         scope_epoch,
         agent_id: None,
         acted_as_agent: false,
+        plugin_run_id: None,
         expires_at: i64::MAX,
     }
 }

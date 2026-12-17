@@ -14,8 +14,9 @@ To regenerate these three files, run
 alongside `web_search` still returns the search tool. The other `tools-*.json`
 files pin the corresponding facade refusals.
 
-To regenerate the tool replies, run
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module facade::plugin_tests::`.
+The Classic call examples predate [plugin tools in code programs](../plugin-codemode-v1/).
+The facade suite still checks the unchanged unknown, retired and connector-home
+refusals.
 
 `list.json` pins the list replies: no installs, two installs with one granted,
 a Direct revoke of that grant, and the refusal for a list that names a package.

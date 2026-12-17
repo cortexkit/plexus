@@ -1,0 +1,42 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "plugin_call_mode_unsupported: use the plugin's tools in a local code program run by a Fonso",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "plugin_call_mode_unsupported",
+      "message": "use the plugin's tools in a local code program run by a Fonso"
+    },
+    "isError": true
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/read",
+    "name": "alpha_docs_find_page",
+    "preset": "head"
+  },
+  "route": {
+    "call_mode": "classic",
+    "principal": {
+      "kind": "reserved",
+      "module_id": "prefrontal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "delegates": true
+      },
+      "kind": "head",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  }
+}

@@ -259,6 +259,13 @@ where
                 .connection(&request.principal, &request.connection_id)
         }
         .map_err(|_| Denial::StoreFailure)?;
+        if request.reject_plugin_connections
+            && connection
+                .as_ref()
+                .is_some_and(|row| row.principal == crate::storage::catalog_plugins::OWNER)
+        {
+            return Err(self.audited_refusal(&request, Denial::PluginToolUnavailable));
+        }
         // Invoke lookup hides shared connections with no module grant. An
         // installed plugin must still report the missing pair in that case.
         let plugin_grant = if connection
@@ -282,6 +289,18 @@ where
         } else {
             false
         };
+        if request.plugin_run_id.is_some() && !plugin_grant {
+            let denial = Denial::PluginToolUnavailable;
+            self.audit_denial(
+                &request,
+                &args_hash,
+                connection.as_ref(),
+                None,
+                None,
+                &denial,
+            );
+            return Err(denial);
+        }
         let connection = match connection {
             Some(connection) => connection,
             None => {
@@ -813,9 +832,8 @@ where
                 return Err(denial);
             }
             // Flow calls never get a card: they were refused
-            // `consent_unavailable` above. This check, that the route
-            // carries a head or worker session to file the card under,
-            // applies only to interactive calls.
+            // `consent_unavailable` above. For interactive calls, the
+            // route must identify the session or run that owns the card.
             if request.origin != RequestOrigin::Facade
                 && !request
                     .scope
@@ -824,7 +842,7 @@ where
                 && (request.requires_session_consent
                     || request.attributed_agent_id.is_some()
                     || self.consent_cards.is_some())
-                && !ConsentCards::available_scope(request.scope.as_ref())
+                && !request.has_consent_scope()
             {
                 let denial = Denial::ConsentUnavailable {
                     action: request.action.clone(),
@@ -883,14 +901,11 @@ where
                 }
             }
             // The approval request stores the call's daemon scope, with its
-            // `delegates` flag cleared when this kind of call cannot act as
-            // the scope's agent (`scope_grants_agent` is false). Such calls use
-            // the scope's agent for attribution only (a search, a GitHub read)
-            // and are judged on the calling module's grants alone. When their
-            // approval is re-checked before it runs, it must not then demand
-            // the agent's own grant, nor be refused because the scope has since
-            // stopped delegating. The audit rows still record the scope exactly
-            // as the call carried it.
+            // `delegates` flag cleared when the call does not use ordinary
+            // delegation. Searches and GitHub reads use the agent only for
+            // attribution. Named plugin calls record their separate run
+            // authority in the routing context. The audit rows still record
+            // the scope exactly as the call carried it.
             let held_scope = request.scope.as_ref().map(|scope| {
                 let mut held = scope.clone();
                 held.delegates = held.delegates && request.scope_grants_agent;
@@ -1119,7 +1134,13 @@ where
         // A stored approval raised under a scope runs only after that scope is
         // re-checked with the daemon, just before the claim that consumes it.
         let approval_scope = if request.origin == RequestOrigin::Ordinary && approved {
-            ordinary_approval.as_ref().and_then(approval_scope_of)
+            ordinary_approval
+                .as_ref()
+                .and_then(approval_scope_of)
+                .map(|mut bound| {
+                    bound.plugin_run_id.clone_from(&request.plugin_run_id);
+                    bound
+                })
         } else {
             None
         };
