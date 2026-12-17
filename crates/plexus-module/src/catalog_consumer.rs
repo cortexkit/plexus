@@ -719,7 +719,7 @@ fn render_card(manifest: &AppManifest) -> Result<String, Refusal> {
         card_label(&manifest.name)
     );
     if manifest.tools.is_some() {
-        card.push_str("Its tools are listed after you connect. Each one asks you first unless the service marks it read-only.");
+        review::append_server_tools_card(&mut card, manifest);
         return Ok(card);
     }
     let (read_actions, change_actions): (Vec<_>, Vec<_>) = manifest

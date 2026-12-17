@@ -1,0 +1,47 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-drive",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Find, read, and manage files in Google Drive.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "595bef77550b0d54a55b9affdb59f9ef004311b3478e835d2e8bb42ae71dacd4",
+      "bytes": 877
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "a90b395dd65367dd3662b8bc90953bb9651b78db75e4e9d85f66003424d8fb41",
+      "bytes": 937
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/drive.file",
+          "https://www.googleapis.com/auth/drive.readonly"
+        ]
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.google_drive/v1",
+      "title": "Google Drive",
+      "summary": "Find, read, and manage files in Google Drive.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

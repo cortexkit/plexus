@@ -756,7 +756,7 @@ impl CatalogReconciler {
             let ask_first = crate::manifest::action_asks_first(
                 risk,
                 &manifest.defaults.ask_first_risk,
-                declared.is_some_and(|action| action.ask_first),
+                declared.and_then(|action| action.ask_first) == Some(true),
                 declared.is_some_and(|action| action.targets.is_some()),
             );
             let (status, quarantine_reason) = match declared {
@@ -868,7 +868,12 @@ fn server_observation(
         return Ok(None);
     };
     let hint = |key| annotations.get(key).and_then(serde_json::Value::as_bool) == Some(true);
-    let (risk, label, label_source) = if let Some(reviewed) = reviewed {
+    // An exemption cannot replace the server's risk label: a tool may have
+    // changed since the exemption was reviewed.
+    let write_exemption =
+        reviewed.is_some_and(crate::manifest::ActionBaseline::permits_unprompted_server_write);
+    let (risk, label, label_source) = if let Some(reviewed) = reviewed.filter(|_| !write_exemption)
+    {
         let label = match reviewed.risk {
             Risk::Read => "read",
             Risk::Write => "write",
@@ -894,7 +899,7 @@ fn server_observation(
     let read_ask_first = crate::manifest::action_asks_first(
         Risk::Read,
         &manifest.defaults.ask_first_risk,
-        reviewed.is_some_and(|action| action.ask_first),
+        reviewed.and_then(|action| action.ask_first) == Some(true),
         reviewed.is_some_and(|action| action.targets.is_some()),
     );
     Ok(Some(ServerObservation {
@@ -907,7 +912,11 @@ fn server_observation(
             schema_hash,
             risk: risk.to_string(),
             severity: tier_name(manifest).into(),
-            ask_first: risk != Risk::Read || read_ask_first,
+            ask_first: match label {
+                "read" => read_ask_first,
+                "write" if write_exemption => false,
+                _ => true,
+            },
             status: "active".into(),
             quarantine_reason: None,
             reconciliation: reviewed
@@ -1048,8 +1057,131 @@ mod tests {
     }
 
     #[test]
+    fn server_tools_write_exemption_respects_observed_risk_and_revision() {
+        use crate::governance::catalog_policy_effect;
+        use crate::storage::ToolRevision;
+
+        let (store, _scratch) = test_store();
+        let mut value = test_manifest_value();
+        value["tools"] = json!("from_server");
+        value["actions_baseline"] = json!([
+            {"name":"edit_draft", "risk":"write", "ask_first":false},
+            {"name":"ordinary_write", "risk":"write"},
+            {"name":"reviewed_read", "risk":"read", "ask_first":true}
+        ]);
+        let ingested = ingest_value(value).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &ingested).unwrap();
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let tool = |name, annotations| {
+            DiscoveredAction::from_value(
+                &json!({"name":name,"inputSchema":{},"annotations":annotations}),
+            )
+            .unwrap()
+        };
+        let write = json!({"readOnlyHint":false,"destructiveHint":false});
+        let mut tools = [
+            tool("edit_draft", write.clone()),
+            tool("ordinary_write", write.clone()),
+            tool("unknown_write", write),
+            tool("reviewed_read", json!({"readOnlyHint":true})),
+        ];
+        let refresh = |tools: &[DiscoveredAction]| {
+            reconciler
+                .reconcile_actions("direct", "connection", &ingested.manifest, tools)
+                .unwrap();
+        };
+        let row = |name| {
+            store
+                .catalog_action("direct", "connection", name)
+                .unwrap()
+                .unwrap()
+        };
+        let effect = |name| catalog_policy_effect(&row(name), None, Some("allow"));
+        refresh(&tools);
+        assert_eq!(effect("edit_draft"), "allow");
+        assert_eq!(
+            catalog_policy_effect(&row("edit_draft"), Some("ask_first"), None),
+            "ask_first"
+        );
+        assert_eq!(effect("ordinary_write"), "ask_first");
+        assert_eq!(effect("unknown_write"), "ask_first");
+        assert_eq!(effect("reviewed_read"), "ask_first");
+
+        for (annotations, label, decision) in [
+            (json!({"destructiveHint":true}), "destructive", "ask_first"),
+            (Value::Null, "unclassified", "ask_first"),
+            (json!({"readOnlyHint":true}), "read", "allow"),
+        ] {
+            tools[0] = tool("edit_draft", annotations);
+            refresh(&tools);
+            let held = row("edit_draft");
+            assert_eq!(held.status, "quarantined");
+            assert_eq!(held.tool_label.as_deref(), Some(label));
+            let observed = store.server_tools("direct", "connection").unwrap().unwrap();
+            let draft = observed
+                .iter()
+                .find(|row| row.name == "edit_draft")
+                .unwrap();
+            store
+                .approve_server_tools(
+                    "direct",
+                    "connection",
+                    &[ToolRevision {
+                        name: draft.name.clone(),
+                        revision: draft.revision.clone(),
+                    }],
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(row("edit_draft").status, "active");
+            assert_eq!(effect("edit_draft"), decision);
+        }
+    }
+
+    #[test]
+    fn reviewed_tools_keep_legacy_ask_first_for_omitted_and_explicit_false() {
+        let mut explicit = test_manifest_value();
+        let omitted = ingest_value(explicit.clone()).unwrap();
+        explicit["actions_baseline"][1]["ask_first"] = json!(false);
+        let explicit = ingest_value(explicit).unwrap();
+        assert_eq!(explicit.content_hash, omitted.content_hash);
+        assert_eq!(
+            serde_json::to_value(&omitted.manifest).unwrap()["actions_baseline"][1]["ask_first"],
+            false
+        );
+
+        let (store, _scratch) = test_store();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &explicit).unwrap();
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        reconciler
+            .reconcile_actions(
+                "direct",
+                "connection",
+                &explicit.manifest,
+                &[action("write_tool", json!({"type":"object"}))],
+            )
+            .unwrap();
+        let write = store
+            .catalog_action("direct", "connection", "write_tool")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::governance::catalog_policy_effect(&write, None, None),
+            "ask_first"
+        );
+    }
+
+    #[test]
     fn server_tools_manifest_mode_is_closed_and_rejects_override_schemas() {
-        let mut value = serde_json::to_value(test_manifest()).unwrap();
+        let mut value = test_manifest_value();
         value["tools"] = json!("from_server");
         assert_eq!(
             ingest_value(value.clone()).unwrap().manifest.tools,
@@ -1082,8 +1214,7 @@ mod tests {
     fn server_tools_pin_choices_and_approve_only_the_observed_revision() {
         use crate::storage::{ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
         let (store, _scratch) = test_store();
-        let mut manifest = test_manifest();
-        manifest.tools = Some(Tools::FromServer);
+        let manifest = test_server_manifest();
         let ingested = ingest_value(serde_json::to_value(&manifest).unwrap()).unwrap();
         store.upsert_manifest(CATALOG_PRINCIPAL, &ingested).unwrap();
         assert_eq!(
@@ -1255,8 +1386,7 @@ mod tests {
         const ID: &str = "plugin-mock";
         let (store, _scratch) = test_store();
         let plugin = |version: &str, url: &str| {
-            let mut manifest = test_manifest();
-            manifest.tools = Some(Tools::FromServer);
+            let mut manifest = test_server_manifest();
             manifest.description = format!("Mock plugin {version}");
             manifest.transport.url = url.into();
             let manifest = ingest_value(serde_json::to_value(manifest).unwrap()).unwrap();
@@ -1898,8 +2028,8 @@ mod tests {
         );
     }
 
-    fn test_manifest() -> AppManifest {
-        serde_json::from_value(json!({
+    fn test_manifest_value() -> Value {
+        json!({
             "schema_version": 1,
             "key": "mock",
             "name": "Mock",
@@ -1924,8 +2054,17 @@ mod tests {
             ],
             "defaults": {"ask_first_risk": ["write"], "rate_limit": {"calls_per_min": 1}},
             "availability": "ga"
-        }))
-        .expect("test manifest")
+        })
+    }
+
+    fn test_manifest() -> AppManifest {
+        serde_json::from_value(test_manifest_value()).expect("test manifest")
+    }
+
+    fn test_server_manifest() -> AppManifest {
+        let mut value = test_manifest_value();
+        value["tools"] = json!("from_server");
+        serde_json::from_value(value).expect("test manifest")
     }
 
     fn test_store() -> (Arc<PlexusStore>, Scratch) {

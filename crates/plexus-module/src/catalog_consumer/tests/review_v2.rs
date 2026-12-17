@@ -1010,6 +1010,30 @@ async fn compact_shipped_slack_first_install_labels_each_scope() {
 }
 
 #[tokio::test]
+async fn compact_shipped_gmail_first_install_discloses_draft_exemptions() {
+    let package = SignedPackage::shipped(
+        "@cortexkit/plugin-google-gmail",
+        include_bytes!("../../../../../plugins/google-gmail/ck.json"),
+        include_bytes!("../../../../../plugins/google-gmail/connector.json"),
+        include_bytes!("../../../../../plugins/google-gmail/GUIDE.md"),
+    );
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    let fact = only_fact(&reply);
+    assert_eq!(fact["needs"], json!([{"provider":"google-workspace"}]));
+    assert_eq!(fact["connector"]["tools"], "from_server");
+    assert_eq!(
+        fact["connector"]["scopes"],
+        json!([
+            {"scope":"https://www.googleapis.com/auth/gmail.modify","label":"Read and change your email, and send email"},
+            {"scope":"https://www.googleapis.com/auth/gmail.settings.basic","label":"See and change your email settings and filters"}
+        ])
+    );
+    let card = reply["result"]["card_section"].as_str().unwrap();
+    assert!(card.contains("non-destructive writes: create_draft, update_draft."));
+    assert_sample("google-gmail-first-install.json", &reply);
+}
+
+#[tokio::test]
 async fn compact_install_disambiguates_alfonso_labels_before_sorting_and_hashing() {
     struct CollisionFleet;
 

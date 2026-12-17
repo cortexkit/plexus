@@ -1,0 +1,47 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-gmail",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Read Gmail, work with drafts, and organize messages and threads.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "c0915a3d29fc959282f528ab7fe0e21cff5da0b9a4fd31b2debcad8cfa6d9b5c",
+      "bytes": 1066
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "ccdc091a7fbe71f986f709f41da01afcca4018a2c46e5f03082a32f2573c7456",
+      "bytes": 1127
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify",
+          "https://www.googleapis.com/auth/gmail.settings.basic"
+        ]
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.google_gmail/v1",
+      "title": "Gmail",
+      "summary": "Read Gmail, work with drafts, and organize messages and threads.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

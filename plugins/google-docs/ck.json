@@ -1,0 +1,46 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Read and edit documents in Google Docs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "89ceb2fe1801da87139041fd06ed37a76c5e31fc139d14242dbeca601c1d9096",
+      "bytes": 867
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "4d4f10b666ba8f09fa311982a0d662a2bdae7f8bb50d9d25fb2319f471b6d527",
+      "bytes": 730
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/documents"
+        ]
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.google_docs/v1",
+      "title": "Google Docs",
+      "summary": "Read and edit documents in Google Docs.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

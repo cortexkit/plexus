@@ -1,0 +1,46 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-slides",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Read and edit presentations in Google Slides.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "5e27411ddbb647211db06cb078ed72b585d6b01f884455538529ff6f639a169d",
+      "bytes": 881
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "3610422bcc6e5811ac4a6db4c80d0bffe6b74df7645a1c3c5755565282819cd5",
+      "bytes": 788
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/presentations"
+        ]
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.google_slides/v1",
+      "title": "Google Slides",
+      "summary": "Read and edit presentations in Google Slides.",
+      "guide": "GUIDE.md"
+    }
+  }
+}
