@@ -26,7 +26,7 @@ fn admin(engine: &Engine) {
 fn allow_rule(engine: &Engine) -> String {
     add(
         engine,
-        RuleHolder::AnyLocal,
+        RuleHolder::Module,
         RuleEffect::Allow,
         RuleTarget::Action,
     )
@@ -68,6 +68,12 @@ fn only_an_approved_card_or_a_live_allow_rule_is_consent() {
     let outcome = engine.approve_request("direct", &id, "operator").unwrap();
     assert_eq!(outcome.transmission, TransmissionState::Sent);
     assert_eq!(sent_consent(&engine), [DispatchConsent::ApprovedCard]);
+
+    // Ask first, after the person chose "Always allow": no card, and the rule
+    // is the consent.
+    allow_rule(&engine);
+    let reservation = engine.authorize(call(&[])).unwrap();
+    assert_eq!(reservation.consent, DispatchConsent::AllowRule);
 }
 
 #[test]

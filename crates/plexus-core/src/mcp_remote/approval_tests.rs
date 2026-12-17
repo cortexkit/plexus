@@ -207,7 +207,8 @@ fn an_undeclared_connector_never_offers_or_answers_an_approval() {
 
 #[test]
 fn only_the_declared_form_is_answered() {
-    let edits: [(&str, fn(&mut Value)); 7] = [
+    type Edit = (&'static str, fn(&mut Value));
+    let edits: [Edit; 7] = [
         ("two input requests", |result| {
             let second = result["inputRequests"]["approval-1"].clone();
             result["inputRequests"]["approval-2"] = second;
