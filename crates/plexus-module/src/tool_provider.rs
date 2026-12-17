@@ -338,7 +338,11 @@ pub(super) struct PluginTool {
 
 type ServerTools = BTreeMap<String, Vec<(PluginTool, bool)>>;
 
-fn server_tool_description(text: &str, label: &str) -> Option<String> {
+/// The server's own description, normalized and capped, followed by one
+/// sentence of ours saying what the call does. The sentence follows the row's
+/// ask-first bit, not only the label: a package can turn asking off for a named
+/// write tool (Gmail drafts), and a read can be made to ask.
+fn server_tool_description(text: &str, label: &str, ask_first: bool) -> Option<String> {
     const LIMIT: usize = 1_024;
     let mut chars = text
         .split(|c: char| c.is_control() || c.is_whitespace())
@@ -353,10 +357,12 @@ fn server_tool_description(text: &str, label: &str) -> Option<String> {
         description.pop();
         description.push('…');
     }
-    description.push_str(match label {
-        "read" => " Reads data.",
-        "destructive" => " Changes data; asks every time.",
-        _ => " Changes data; asks first.",
+    description.push_str(match (label, ask_first) {
+        ("destructive", _) => " Changes data; asks every time.",
+        ("read", false) => " Reads data.",
+        ("read", true) => " Reads data; asks first.",
+        (_, true) => " Changes data; asks first.",
+        (_, false) => " Changes data.",
     });
     Some(description)
 }
@@ -513,7 +519,7 @@ impl PluginSnapshot {
                 definition.description = Some(
                     descriptions
                         .get(&action.name)
-                        .and_then(|text| server_tool_description(text, label))
+                        .and_then(|text| server_tool_description(text, label, action.ask_first))
                         .unwrap_or_else(|| {
                             format!(
                                 "{}: {}. {effect} data.",
