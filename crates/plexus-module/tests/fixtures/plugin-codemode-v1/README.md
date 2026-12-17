@@ -2,8 +2,10 @@
 
 These are JSON frame bodies from Plexus's `handle_tool_request` and
 `facade_tool_reply`, after `handle_control_request` accepted the illustrated
-daemon `route.bind` stamp. The test uses an in-memory store and a mock vendor
-transport. The reservation ID is fixed by the existing test-only reply helper.
+daemon `route.bind` stamp. The handler revision is
+`5ef3260abdea8b42a244ffa5226567d5266d3685`. The test uses an in-memory store and
+a mock vendor transport. The reservation ID is fixed by the existing test-only
+reply helper.
 
 Each sample records the route's principal, scope stamp and call mode beside the
 request and reply. `catalog.json` uses preset `head` with two granted plugin tags
