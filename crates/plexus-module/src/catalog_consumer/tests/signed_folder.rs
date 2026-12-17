@@ -22,14 +22,16 @@ impl SignedFolder {
                 if entry.file_type().unwrap().is_dir() {
                     read(&path, root, members);
                 } else if path.file_name().unwrap() != "expected.json" {
-                    members.insert(
-                        path.strip_prefix(root)
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
-                            .to_owned(),
-                        fs::read(&path).unwrap(),
-                    );
+                    // Archive member paths always use `/`, whatever the
+                    // host's separator, as `ck.json` names them.
+                    let member = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .components()
+                        .map(|part| part.as_os_str().to_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    members.insert(member, fs::read(&path).unwrap());
                 }
             }
         }
