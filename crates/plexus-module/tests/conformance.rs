@@ -734,7 +734,7 @@ async fn live_daemon_proves_hello_empty_connections_health_and_deny() {
             "events_get",
             "events",
             "web_search",
-            "code_search"
+            "github_code_search"
         ]
     );
 

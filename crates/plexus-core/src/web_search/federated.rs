@@ -99,8 +99,13 @@ pub(crate) fn denial_wire(denial: &Denial) -> Value {
         }
         Denial::ConsentUnavailable { action } => {
             let action = crate::text::refusal_echo(action);
+            let subject = if action == SearchTool::Code.name() {
+                format!("tool '{}'", crate::code_search::TOOL_NAME)
+            } else {
+                format!("action '{action}'")
+            };
             error["action"] = json!(action);
-            error["message"] = json!(format!("consent_unavailable for action '{action}': no admissible session or consent route is available"));
+            error["message"] = json!(format!("consent_unavailable for {subject}: no admissible session or consent route is available"));
         }
         Denial::NeedsDecisionPlane(_) => {
             error["message"] =

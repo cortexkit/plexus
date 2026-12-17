@@ -1094,7 +1094,7 @@ pub(crate) fn delete_connection(
 const MAX_WEB_SEARCH_LIMIT: u64 = 100_000;
 
 /// Set one search backend's per-caller and per-backend calls per minute: a
-/// web search provider, or `grep_app`, the backend code_search charges.
+/// web search provider, or `grep_app`, the backend `github_code_search` charges.
 ///
 /// Dry run unless `dry_run` is exactly `false`, matching the other operator
 /// ops: the dry run reports the current and proposed limits and writes
@@ -1208,7 +1208,7 @@ pub(crate) fn set_web_search_limit(
 }
 
 /// A backend whose rate limits an operator may set: a web search provider, or
-/// grep.app, which code_search charges against the same limits table.
+/// grep.app, which `github_code_search` charges against the same limits table.
 fn known_search_limit_backend(name: &str) -> Result<(), Value> {
     if name == plexus_core::code_search::BACKEND {
         return Ok(());
@@ -1216,9 +1216,9 @@ fn known_search_limit_backend(name: &str) -> Result<(), Value> {
     known_web_search_provider(name).map_err(|_| {
         json!({"error": {
             "code": "unknown_backend",
-            "message": format!("'{name}' is not a search backend; known: {}, {} (code_search)",
+            "message": format!("'{name}' is not a search backend; known: {}, {} ({})",
                 PROVIDER_NAMES.iter().map(|provider| provider.name).collect::<Vec<_>>().join(", "),
-                plexus_core::code_search::BACKEND),
+                plexus_core::code_search::BACKEND, manifest::CODE_SEARCH_TOOL),
         }})
     })
 }

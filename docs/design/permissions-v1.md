@@ -38,10 +38,11 @@ the same for every bot and never depend on when grants were minted. Plexus's
 | `github_bot_open_issues` | `create_issue` | `Open issues as <bot login>` |
 | `github_bot_open_pull_requests` | `create_pull_request` | `Open pull requests as <bot login>` |
 
-Federated permissions add `read` and `write` to the vocabulary. Their
-subject is a connection in the operator's `direct` namespace, or `web_search`
-or `code_search` (both `read`). They are separate from local Fonso and module
-grants, appear only in an unfiltered list, and carry a `federated` holder with
+Federated permissions add `read` and `write` to the vocabulary. Their subject
+is a connection in the operator's `direct` namespace, or `web_search` or
+`code_search` (both `read`). The `code_search` subject governs `github_code_search`.
+Federated permissions are separate from local Fonso and module grants, appear
+only in an unfiltered list, and carry a `federated` holder with
 no local `agent_id`. A denial carries `effect: "deny"`; an allow, like every
 local row, omits `effect`. The listed `card_ref` and `granted_at_ms` are from
 the card that minted the row, even after another card reaffirms it.

@@ -116,7 +116,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     }
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
-        "a07556b9c68ea7ed26612b6f68bacacd99aeec23854886014caf89ed9526f375",
+        "438757bcd344e8b4174968d9f899997e3a65f9b112d0c759f5f383c7e0514fbe",
         "registration HELLO bytes after removing the documented compatibility additions changed"
     );
     assert_eq!(

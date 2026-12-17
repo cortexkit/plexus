@@ -1,4 +1,4 @@
-//! Quick-session search samples: `web_search` and `code_search` from a head
+//! Quick-session search samples: `web_search` and `github_code_search` from a head
 //! daemon scope with no agent, carried by the runners.
 //!
 //! The session scope is owned by `reserved:prefrontal`, kind `head`, no
@@ -12,7 +12,7 @@
 //! 1. `web_search` carried by `reserved:broca`: allowed; the spend check
 //!    request and the usage report carry `project_id` and no `agent_id`.
 //! 2. Same from `reserved:thalamus-harness`.
-//! 3. `code_search` from the session scope (carried by `reserved:broca`):
+//! 3. `github_code_search` from the session scope (carried by `reserved:broca`):
 //!    allowed.
 //! 4. Control: same scope stamp carried by a module without a search grant
 //!    (`reserved:aft`): refused with the existing refusal.

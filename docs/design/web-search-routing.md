@@ -3,7 +3,7 @@
 Status: implemented. Routing (the one `routing/v1` provider in the daemon
 catalog, today STRIATUM) chooses which provider serves each web search.
 Plexus keeps dispatch, credentials, audit, capability checks, rate limits and
-allowance metering. `code_search` is not routed.
+allowance metering. `github_code_search` is not routed.
 
 The wire is `cortexkit-role-routing` 0.7.32's CONTRACT.md: §16.4 and §16.4.2
 (`select_search`), §16.6 (`report_attempt_outcomes`) and the

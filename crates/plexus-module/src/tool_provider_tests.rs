@@ -64,7 +64,7 @@ fn catalog_schemas_portable() {
 #[test]
 fn only_search_tools_opt_into_tool_result_v1() {
     for tool in catalog_tools(&advertised_tools()) {
-        let expected = if matches!(tool.name.as_str(), "web_search" | "code_search") {
+        let expected = if matches!(tool.name.as_str(), "web_search" | "github_code_search") {
             Some(cortexkit_role_tool_provider::result::ResultFormat::ToolResultV1)
         } else {
             None
@@ -102,7 +102,7 @@ fn catalog_modes_match_every_tool_contract() {
             serves_call_mode(tool, &CallMode::Codemode),
             matches!(
                 tool.name.as_str(),
-                "web_search" | "code_search" | "github_read" | "events_get" | "catalog"
+                "web_search" | "github_code_search" | "github_read" | "events_get" | "catalog"
             ),
             "catalog codemode promise must match the tool contract: {}",
             tool.name
@@ -165,7 +165,7 @@ fn catalog_capability_table_matches_every_advertised_tool() {
         ("events", &["plexus:events/v1"]),
         ("web_search", &["plexus:web.search/v1", "web.search/v1"]),
         (
-            "code_search",
+            "github_code_search",
             &["code.search.public/v1", "plexus:code.search/v1"],
         ),
     ];
@@ -261,7 +261,7 @@ async fn tool_catalog_route_uses_preset_despite_capabilities() {
     .await;
     assert_eq!(expected.header.ty, FrameType::Response);
     let answer: CatalogAnswer = serde_json::from_slice(&expected.body).unwrap();
-    assert_eq!(names(&answer), ["code_search"]);
+    assert_eq!(names(&answer), ["github_code_search"]);
 
     for capabilities in [json!(["web.search/v1"]), json!([]), json!(false)] {
         let frame = send_metadata(
@@ -332,7 +332,7 @@ async fn tool_display_views_serve_every_search_schema_pin() {
 
     let pins = vec![
         crate::tool_display::WEB_SEARCH_PIN.to_owned(),
-        "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
+        "tp1:github_code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
             .to_owned(),
     ];
     let request = ViewsRequest::new(pins.clone());
@@ -396,7 +396,7 @@ async fn tool_display_views_serve_every_search_schema_pin() {
 async fn tool_display_view_sample_matches_the_provider_route() {
     let request = cortexkit_role_tool_provider::views::ViewsRequest::new(vec![
         crate::tool_display::WEB_SEARCH_PIN.to_owned(),
-        "tp1:code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
+        "tp1:github_code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
             .to_owned(),
     ]);
     let frame = send_metadata(
@@ -702,7 +702,7 @@ fn catalog_selection_guides_require_public_code_search_to_recommend_it() {
         WEB_SEARCH_TOOL,
         "web.search/v1",
         "code.search.public/v1",
-        "For code in public GitHub repositories, use code search instead.",
+        "For code in public GitHub repositories, use `github_code_search` instead.",
     );
 }
 
@@ -712,7 +712,7 @@ fn catalog_selection_guides_require_local_code_search_to_recommend_it() {
         CODE_SEARCH_TOOL,
         "code.search.public/v1",
         "code.search/v1",
-        "For the project you are working in, use the local code search tools, not this one.",
+        "For code in the current project, use `search`.",
     );
 }
 
@@ -1097,7 +1097,7 @@ fn catalog_broca_head_fixture_uses_preset_and_hashes_opaque_composition() {
 fn catalog_generation_is_full_set_and_digest_covers_preset_answer() {
     let discovery = fetch(json!({}), None, None).unwrap();
     let preset = fetch(json!({}), None, Some("reader")).unwrap();
-    assert_eq!(names(&preset), ["code_search"]);
+    assert_eq!(names(&preset), ["github_code_search"]);
     assert_eq!(preset.generation, discovery.generation);
     assert_ne!(preset.catalog_digest, discovery.catalog_digest);
     let mut content = serde_json::to_value(&preset).unwrap();
@@ -1267,6 +1267,27 @@ async fn send_request(principal: subc_protocol::Principal, request: Value) -> su
         "metadata must send exactly one terminal frame"
     );
     response
+}
+
+#[tokio::test]
+async fn retired_code_search_name_is_refused_like_any_unknown_tool() {
+    use subc_protocol::{FrameType, Principal};
+
+    let call = |name| {
+        send_request(
+            Principal::Direct,
+            json!({"name":name,"arguments":{"query":"public source"}}),
+        )
+    };
+    let unknown = call("no_such_tool").await;
+    let retired = call("code_search").await;
+    assert_eq!(retired.header.ty, FrameType::Response);
+    assert_eq!(retired.body, unknown.body);
+    let reply: Value = serde_json::from_slice(&retired.body).unwrap();
+    assert_eq!(
+        reply["error"],
+        json!({"code":"unknown_method","message":"unknown plexus facade tool"})
+    );
 }
 
 #[tokio::test]
@@ -1505,7 +1526,7 @@ async fn broca_worker_frames_are_served() {
         String::from_utf8_lossy(&frame.body)
     );
     let answer: CatalogAnswer = serde_json::from_slice(&frame.body).unwrap();
-    assert_eq!(names(&answer), ["web_search", "code_search"]);
+    assert_eq!(names(&answer), ["web_search", "github_code_search"]);
 
     let call: Value = serde_json::from_str(include_str!(
         "../tests/fixtures/broca-frames/web-search-call.json"

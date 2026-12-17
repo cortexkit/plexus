@@ -171,7 +171,7 @@ async fn every_tool_checks_the_bound_mode_with_standard_refusals() {
                 "events_get",
                 "events",
                 "web_search",
-                "code_search",
+                "github_code_search",
             ],
         ),
         (
@@ -181,7 +181,7 @@ async fn every_tool_checks_the_bound_mode_with_standard_refusals() {
                 "github_read",
                 "events_get",
                 "web_search",
-                "code_search",
+                "github_code_search",
             ],
         ),
         (
@@ -194,7 +194,7 @@ async fn every_tool_checks_the_bound_mode_with_standard_refusals() {
                 "github_react",
                 "events_get",
                 "web_search",
-                "code_search",
+                "github_code_search",
             ],
         ),
     ] {
@@ -222,7 +222,7 @@ async fn every_tool_checks_the_bound_mode_with_standard_refusals() {
             "events_get",
             "events",
             "web_search",
-            "code_search",
+            "github_code_search",
         ] {
             let reply = call(&state, &routes, name, json!({})).await;
             if allowed.contains(&name) {

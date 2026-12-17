@@ -89,9 +89,13 @@ impl GrantRefusal {
         let capability = if target.tool == "web_search" {
             "web search".into()
         } else {
+            let tool_label = match target.tool.as_str() {
+                "code_search" => crate::code_search::TOOL_NAME,
+                tool => tool,
+            };
             format!(
                 "{}: {} on {}",
-                target.tool,
+                tool_label,
                 target.action,
                 target.connection.as_deref().unwrap_or("unknown connection")
             )

@@ -623,7 +623,7 @@ fn served_frames() -> Vec<Value> {
     vec![
         json!({"name":"invoke", "arguments":{"op":"call", "connection":"github-handle-app-x", "action":"github.pulls.open", "args":{}}}),
         json!({"name":"web_search", "arguments":{"query":"test"}}),
-        json!({"name":"code_search", "arguments":{"query":"test"}}),
+        json!({"name":"github_code_search", "arguments":{"query":"test"}}),
         json!({"name":"connections", "arguments":{"op":"list"}}),
         json!({"name":"catalog", "arguments":{"op":"apps"}}),
         json!({"name":"catalog", "arguments":{"op":"list", "connection":"github-handle-app-x"}}),
@@ -711,7 +711,7 @@ async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name
                         // This literal list is independent of the admission
                         // classifier; new advertised tools must start denied.
                         let served = match tool.name.as_str() {
-                            "invoke" | "web_search" | "code_search" => true,
+                            "invoke" | "web_search" | "github_code_search" => true,
                             "connections" => op == "list",
                             "catalog" => matches!(op.as_str(), Some("apps" | "list" | "inspect")),
                             _ => false,
@@ -843,7 +843,7 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
         let result: cortexkit_role_tool_provider::result::ToolResult =
             serde_json::from_value(value.clone()).unwrap();
         cortexkit_role_tool_provider::result::validate(&result).unwrap();
-        if tool == "code_search" {
+        if tool == "github_code_search" {
             assert!(value.get("error").is_none());
             if value["isError"] == true {
                 assert_eq!(value["errorCode"], value["structuredContent"]["code"]);
@@ -855,10 +855,10 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
             value
         }
     }
-    for (tool, ordered) in [
-        ("web_search", false),
-        ("web_search", true),
-        ("code_search", false),
+    for (tool, subject, ordered) in [
+        ("web_search", "web_search", false),
+        ("web_search", "web_search", true),
+        ("github_code_search", "code_search", false),
     ] {
         let (mut state, store, transport, scratch) =
             super::github_read_frame_tests::imported_runtime();
@@ -929,13 +929,14 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
         let routes = bind_accepted(&state, stamp(), CallMode::Classic).await;
         let body = json!({"name":tool,"arguments":{"query":"rust async book"}});
         let missing = unpack(tool, reply(call(&state, &routes, body.clone()).await));
-        assert_eq!(
-            missing["error"],
-            denial_response(&plexus_core::Denial::ConsentUnavailable {
-                action: tool.into()
-            })["error"]
-        );
-        db.execute("INSERT INTO federated_rows (id,peer_fingerprint,pairing_id,peer_class,selector,claim_kind,canonical_claim_identity,owner_principal,subject,scope,peer_name,effect,granted_at_ms,card_ref,card_refs_json) VALUES ('plxf_search',?1,'pairing','computer','claimless','','','',?2,'read','Peer','allow',1,'el_seed','[\"el_seed\"]')",rusqlite::params!["a".repeat(32),tool]).unwrap();
+        let mut expected = denial_response(&plexus_core::Denial::ConsentUnavailable {
+            action: subject.into(),
+        });
+        if tool == "github_code_search" {
+            expected["error"]["message"] = json!("consent_unavailable for tool 'github_code_search': no admissible session or consent route is available");
+        }
+        assert_eq!(missing["error"], expected["error"]);
+        db.execute("INSERT INTO federated_rows (id,peer_fingerprint,pairing_id,peer_class,selector,claim_kind,canonical_claim_identity,owner_principal,subject,scope,peer_name,effect,granted_at_ms,card_ref,card_refs_json) VALUES ('plxf_search',?1,'pairing','computer','claimless','','','',?2,'read','Peer','allow',1,'el_seed','[\"el_seed\"]')",rusqlite::params!["a".repeat(32),subject]).unwrap();
         let served = unpack(tool, reply(call(&state, &routes, body.clone()).await));
         assert!(served.get("result").is_some(), "{served}");
         assert_eq!(transport.requests().len(), 1);
@@ -1059,7 +1060,7 @@ async fn federated_flow_skips_local_carrier_and_scope_checks_but_keeps_modes() {
                 assert_eq!(actual["error"]["transmission"], "not_sent");
             } else {
                 assert_eq!(
-                    if name == "code_search" {
+                    if name == "github_code_search" {
                         &actual["errorCode"]
                     } else {
                         &actual["error"]["code"]

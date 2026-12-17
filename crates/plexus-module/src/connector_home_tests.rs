@@ -102,7 +102,7 @@ fn unknown_refuses_every_facade_effect_before_dispatch() {
         ("github_read", ""),
         ("github_react", ""),
         ("web_search", "search"),
-        ("code_search", ""),
+        ("github_code_search", ""),
         ("requests", "approve"),
         ("requests", "deny"),
         ("connections", "connect"),
