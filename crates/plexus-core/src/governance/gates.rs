@@ -322,7 +322,7 @@ where
             let denial = Denial::PluginToolUnavailable;
             self.audit_denial(
                 &request,
-                &args_hash,
+                &hash_args(&request.args)?,
                 connection.as_ref(),
                 None,
                 None,
