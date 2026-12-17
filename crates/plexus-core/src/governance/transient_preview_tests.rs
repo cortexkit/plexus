@@ -112,13 +112,13 @@ impl ScopeReader for LiveAgent {
     }
 }
 
-/// Replace the fixture's reviewed manifest with a server-listed one. With
-/// `targets`, an `actions_baseline` override declares `/repo` a destination.
-fn server_listed(store: &PlexusStore, targets: bool) {
-    let mut baseline = json!({"name": "write_item", "risk": "write"});
-    if targets {
-        baseline["targets"] = json!([{"pointer": "/repo", "kind": "email"}]);
-        baseline["words"] = json!({"to": "send to", "does": "sends"});
+/// Keep the same destination override whether or not the tool opts in.
+fn server_listed(store: &PlexusStore, transient_preview: bool) {
+    let mut baseline = json!({"name": "write_item", "risk": "write",
+        "targets": [{"pointer": "/repo", "kind": "email"}],
+        "words": {"to": "send to", "does": "sends"}});
+    if transient_preview {
+        baseline["transient_preview"] = json!(true);
     }
     let manifest = crate::ingest_value(json!({
         "schema_version": 1, "key": "mock", "name": "Plugin fixture",
@@ -143,15 +143,15 @@ struct Plugin {
     database: Scratch,
 }
 
-fn plugin_with(advertised: bool, from_server: bool) -> Plugin {
+fn plugin_with(advertised: bool, server_preview: Option<bool>) -> Plugin {
     let database = Scratch::database("transient-preview");
     let engine = hash_test_engine_at(database.path().to_str().unwrap());
     // Both connectors share the catalog schema; `body` carries the call's text.
     manifest_with(engine.store(), true, "Mail fixture", |baseline| {
         baseline["input_schema"]["properties"]["body"] = json!({"type": "string"});
     });
-    if from_server {
-        server_listed(engine.store(), true);
+    if let Some(transient_preview) = server_preview {
+        server_listed(engine.store(), transient_preview);
     }
     set_policy(&engine, "ask_first");
     engine
@@ -169,7 +169,7 @@ fn plugin_with(advertised: bool, from_server: bool) -> Plugin {
 }
 
 fn plugin() -> Plugin {
-    plugin_with(true, true)
+    plugin_with(true, Some(true))
 }
 
 fn send(text: &str) -> AuthorizationRequest {
@@ -252,7 +252,7 @@ fn assert_cleared(plugin: &Plugin, id: &str) {
 }
 
 #[test]
-fn a_server_listed_call_files_its_arguments_as_a_transient_preview() {
+fn an_opted_in_server_listed_call_files_its_arguments_as_a_transient_preview() {
     let plugin = plugin();
     let id = held(&plugin.engine, send("line one\nline two"));
     let card = &plugin.approvals.filed()[0];
@@ -265,7 +265,7 @@ fn a_server_listed_call_files_its_arguments_as_a_transient_preview() {
     assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
 
     // A reviewed connector keeps today's stored preview.
-    let reviewed = plugin_with(true, false);
+    let reviewed = plugin_with(true, None);
     let id = held(&reviewed.engine, send("hello"));
     let card = &reviewed.approvals.filed()[0];
     assert!(card.get("transient_preview").is_none(), "{card}");
@@ -274,8 +274,27 @@ fn a_server_listed_call_files_its_arguments_as_a_transient_preview() {
 }
 
 #[test]
-fn a_server_listed_call_is_refused_unsent_when_approvals_lacks_transient_previews() {
-    let plugin = plugin_with(false, true);
+fn an_undeclared_server_listed_call_files_an_ordinary_card() {
+    for advertised in [false, true] {
+        let plugin = plugin_with(advertised, Some(false));
+        let id = held(&plugin.engine, send("hello"));
+        let filed = plugin.approvals.filed();
+        assert_eq!(filed.len(), 1);
+        assert!(filed[0].get("transient_preview").is_none(), "{filed:?}");
+        assert_eq!(filed[0]["preview"]["label"], "Will send");
+        assert_eq!(stored(&plugin, &id).transient_preview_refiles, None);
+
+        assert_eq!(
+            settle(&plugin, &id, "approve").unwrap().transmission,
+            TransmissionState::Sent
+        );
+        assert_eq!(stored(&plugin, &id).args_snapshot["body"], "hello");
+    }
+}
+
+#[test]
+fn an_opted_in_server_listed_call_is_refused_unsent_when_approvals_lacks_transient_previews() {
+    let plugin = plugin_with(false, Some(true));
     let result = plugin.engine.authorize(send(MARKER));
     assert_eq!(
         result,
@@ -401,7 +420,7 @@ fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_database_file() {
 
 #[test]
 fn a_reviewed_connector_keeps_its_arguments_after_settling() {
-    let reviewed = plugin_with(true, false);
+    let reviewed = plugin_with(true, None);
     let id = held(&reviewed.engine, send("hello"));
     let _ = settle(&reviewed, &id, "deny");
     assert_eq!(stored(&reviewed, &id).args_snapshot["body"], "hello");
@@ -422,6 +441,24 @@ fn a_lost_preview_is_refiled_once_with_the_same_preview() {
     let row = stored(&plugin, &id);
     assert_eq!(row.elicitation_id.as_deref(), Some("card-2"));
     assert_eq!(row.transient_preview_refiles, Some(1));
+    assert_cleared(&plugin, &id);
+}
+
+#[test]
+fn a_lost_preview_cannot_refile_as_an_ordinary_card_after_opt_out() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    server_listed(plugin.engine.store(), false);
+
+    assert_eq!(
+        settle(&plugin, &id, "lost"),
+        Err(Denial::ConsentUnavailable {
+            action: "write_item".into()
+        })
+    );
+    assert_eq!(plugin.approvals.filed().len(), 1);
+    assert_eq!(sent(&plugin), 0);
+    assert_eq!(stored(&plugin, &id).status, "cancelled");
     assert_cleared(&plugin, &id);
 }
 

@@ -1,12 +1,12 @@
-//! Paired-computer cards for server-listed plugin tools carry the call's own
-//! arguments as a temporary preview, and an approval counts only for that
-//! preview's digest.
+//! An opted-in paired-computer card carries a temporary preview and binds
+//! approval to its digest. Other plugin tools keep the ordinary card.
 
 use super::*;
 
-/// Make the fixture's connector server-listed and Approvals able to show
-/// temporary previews (unless `advertised` is false).
-fn plugin_setup(advertised: bool) -> (Engine, rusqlite::Connection, Arc<Requester>) {
+fn plugin_setup(
+    advertised: bool,
+    declared: bool,
+) -> (Engine, rusqlite::Connection, Arc<Requester>) {
     let (engine, db, requester, _) = setup();
     let manifest = engine
         .store()
@@ -16,7 +16,11 @@ fn plugin_setup(advertised: bool) -> (Engine, rusqlite::Connection, Arc<Requeste
         .unwrap();
     let mut manifest = serde_json::to_value(manifest.as_ref()).unwrap();
     manifest["tools"] = json!("from_server");
-    manifest["actions_baseline"] = json!([]);
+    manifest["actions_baseline"] = if declared {
+        json!([{"name": "write_item", "risk": "read", "transient_preview": true}])
+    } else {
+        json!([])
+    };
     manifest["resource_filters"] = json!({"required": [], "optional": [], "write_enabling": []});
     engine
         .store()
@@ -56,7 +60,7 @@ fn lose_preview(requester: &Requester, index: usize) {
 
 #[test]
 fn a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview() {
-    let (engine, _db, requester) = plugin_setup(true);
+    let (engine, _db, requester) = plugin_setup(true, true);
     pending(&engine, req(None));
     let filed = card(&requester, 0);
     assert!(filed.get("preview").is_none(), "{filed}");
@@ -74,6 +78,33 @@ fn a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview() {
         .is_some_and(|id| id.starts_with("fedcard")));
     sent["requester_ref"] = json!("fedcard_fixture");
     pin_paired_filing(&sent);
+}
+
+#[test]
+fn an_undeclared_paired_plugin_write_files_an_ordinary_card() {
+    let (engine, db, requester) = plugin_setup(false, false);
+    db.execute_batch(
+        r#"UPDATE catalog_actions SET risk='write',ask_first=1;
+           UPDATE connections SET resource_filters='{"write_enabling":["repo"]}'"#,
+    )
+    .unwrap();
+    pending(&engine, req(None));
+    let mut body = requester.filed.lock().unwrap()[0].clone();
+    assert!(body.get("transient_preview").is_none(), "{body}");
+    assert!(body["requester_ref"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("fedcard")));
+    body["requester_ref"] = json!("fedcard_fixture");
+    assert_eq!(
+        format!("{}\n", serde_json::to_string_pretty(&body).unwrap()),
+        include_str!(
+            "../../plexus-module/tests/fixtures/plugin-ordinary-cards/paired-consent-request.json"
+        )
+    );
+
+    requester.answer(0, "answered", Some("allow_once"));
+    sent(&engine, req(None));
+    assert_eq!(engine.transport().requests().len(), 1);
 }
 
 /// Pin the paired card's `consent.request` params beside the local one in
@@ -106,7 +137,7 @@ fn pin_paired_filing(body: &Value) {
 
 #[test]
 fn a_paired_plugin_card_is_refused_unsent_without_the_capability() {
-    let (engine, _db, requester) = plugin_setup(false);
+    let (engine, _db, requester) = plugin_setup(false, true);
     assert_eq!(
         run(&engine, req(None)).unwrap_err(),
         Denial::ConsentUnavailable {
@@ -120,7 +151,7 @@ fn a_paired_plugin_card_is_refused_unsent_without_the_capability() {
 #[test]
 fn a_paired_plugin_approval_counts_only_for_the_digest_of_the_held_preview() {
     for digest in [Some(json!("0".repeat(64))), None] {
-        let (engine, _db, requester) = plugin_setup(true);
+        let (engine, _db, requester) = plugin_setup(true, true);
         pending(&engine, req(None));
         requester.answer(0, "answered", Some("allow_once"));
         {
@@ -145,7 +176,7 @@ fn a_paired_plugin_approval_counts_only_for_the_digest_of_the_held_preview() {
 
 #[test]
 fn a_paired_card_whose_preview_was_lost_is_refiled_once() {
-    let (engine, db, requester) = plugin_setup(true);
+    let (engine, db, requester) = plugin_setup(true, true);
     pending(&engine, req(None));
     lose_preview(&requester, 0);
     assert_eq!(
@@ -178,7 +209,7 @@ fn a_paired_card_whose_preview_was_lost_is_refiled_once() {
 
 #[test]
 fn a_paired_card_lost_after_its_window_closed_is_not_refiled() {
-    let (engine, _db, requester) = plugin_setup(true);
+    let (engine, _db, requester) = plugin_setup(true, true);
     pending(&engine, req(None));
     lose_preview(&requester, 0);
     requester.cards.lock().unwrap()[0]["expires_at_ms"] = json!(1);

@@ -54,6 +54,15 @@ Use `"actions_baseline": []` if there are no overrides.
 These overrides cannot declare `input_schema`; the server supplies the schema.
 Without `tools`, discovery continues to hold undeclared tools for review.
 
+Set `"transient_preview": true` on a named tool's override to show the call's
+arguments as a temporary preview on its approval card, including for calls from
+paired computers. Approvals keeps that preview only while the card is pending.
+If Approvals does not advertise `transient-preview/v1`, the opted-in call is
+refused without being sent. Omit the field or set it to `false` to keep the
+ordinary approval card, which does not require that capability. The field is
+only allowed with `"tools": "from_server"` and does not change whether a call
+requires approval.
+
 An explicit `readOnlyHint: true` labels a tool read. Otherwise an explicit
 `destructiveHint: true` labels it destructive; an annotations object without
 either hint labels it write, and no annotations object leaves it unclassified.

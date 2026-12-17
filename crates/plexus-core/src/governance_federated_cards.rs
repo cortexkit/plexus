@@ -34,9 +34,8 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             return Err(unavailable());
         }
         let scope = request.scope.as_ref().ok_or_else(unavailable)?;
-        // A server-listed plugin tool's card shows the call's own arguments as
-        // a temporary preview. Without Approvals' support it is refused before
-        // anything is filed; it never falls back to a preview Approvals stores.
+        // An opted-in tool must have Approvals' support before anything is
+        // filed; it never falls back to a preview Approvals stores.
         let preview = self
             .plugin_preview(&connection.app_key, &action.name, &request.args)
             .map_err(|_| unavailable())?;

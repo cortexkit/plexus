@@ -88,8 +88,8 @@ pub trait ElicitationRoute: Send + Sync {
     }
 
     /// Whether Approvals advertises `transient-preview/v1`. A route that cannot
-    /// tell answers false, so plugin cards are refused rather than filed with a
-    /// preview Approvals would store.
+    /// tell answers false, so opted-in cards are refused rather than filed
+    /// with a preview Approvals would store.
     fn supports_transient_preview(&self) -> bool {
         false
     }
@@ -134,7 +134,7 @@ pub struct ParkedApproval<'a> {
     /// How long the request has left before it expires.
     pub expires_in_ms: i64,
     /// Filed as `transient_preview` in place of the stored `preview`, for
-    /// server-listed plugin tools whose card shows the call's own arguments.
+    /// server-listed plugin tools that opt in to a temporary preview.
     pub transient_preview: Option<&'a TransientPreview>,
 }
 

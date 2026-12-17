@@ -514,6 +514,12 @@ struct Fixture {
     engine: Engine,
     scopes: Arc<Scopes>,
 }
+
+struct Plugin {
+    declared_preview: bool,
+    advertised_preview: bool,
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_email_target(false).await
@@ -523,14 +529,19 @@ impl Fixture {
         Self::build(targeted, None).await
     }
 
-    /// A server-listed plugin connector (`tools: "from_server"`). With
-    /// `advertised`, the fake Cingulate advertises `transient-preview/v1`.
     async fn plugin(advertised: bool) -> Self {
-        Self::build(false, Some(advertised)).await
+        Self::build(
+            false,
+            Some(Plugin {
+                declared_preview: true,
+                advertised_preview: advertised,
+            }),
+        )
+        .await
     }
 
-    async fn build(targeted: bool, plugin: Option<bool>) -> Self {
-        let daemon = if plugin == Some(true) {
+    async fn build(targeted: bool, plugin: Option<Plugin>) -> Self {
+        let daemon = if plugin.as_ref().is_some_and(|p| p.advertised_preview) {
             Daemon::providing(&["transient-preview/v1"]).await
         } else {
             Daemon::new().await
@@ -625,9 +636,13 @@ impl Fixture {
             "defaults":{"ask_first_risk":["write","destructive"],"rate_limit":{"calls_per_min":30}},
             "availability":"ga"
         });
-        if plugin.is_some() {
+        if let Some(plugin) = plugin {
             manifest["tools"] = json!("from_server");
-            manifest["actions_baseline"] = json!([]);
+            manifest["actions_baseline"] = if plugin.declared_preview {
+                json!([{"name": ACTION, "risk": "write", "transient_preview": true}])
+            } else {
+                json!([])
+            };
         }
         let reviewed = plexus_core::ingest_value(manifest).unwrap();
         store.upsert_manifest("system", &reviewed).unwrap();
@@ -1237,6 +1252,41 @@ async fn plugin_card_files_a_transient_preview_and_dispatches_its_approval() {
     let row = &f.rows()[0];
     assert_eq!(row.status, "consumed");
     assert!(row.args_snapshot.is_null(), "{row:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn undeclared_plugin_write_files_an_ordinary_card_without_preview_capability() {
+    let f = Fixture::build(
+        false,
+        Some(Plugin {
+            declared_preview: false,
+            advertised_preview: false,
+        }),
+    )
+    .await;
+    assert!(matches!(
+        f.engine
+            .authorize(f.request("original", "hello\nsecond line")),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    let mut body = f.ops(CONSENT_REQUEST)[0].clone();
+    assert!(body.get("transient_preview").is_none(), "{body}");
+    assert_eq!(body["requester_ref"], f.rows()[0].request_id);
+    assert!(body["expires_in_ms"].as_i64().is_some_and(|ttl| ttl > 0));
+    body["requester_ref"] = json!("req_fixture");
+    body["expires_in_ms"] = json!(60000);
+    assert_eq!(
+        format!("{}\n", serde_json::to_string_pretty(&body).unwrap()),
+        include_str!("../fixtures/plugin-ordinary-cards/local-consent-request.json")
+    );
+
+    f.daemon.behavior(json!({"answer":"approve"}));
+    let sent = f.call("recall", "hello\nsecond line").unwrap();
+    assert_eq!(sent.transmission, TransmissionState::Sent);
+    assert_eq!(f.sent(), 1);
+    let row = &f.rows()[0];
+    assert_eq!(row.status, "consumed");
+    assert_eq!(row.args_snapshot["text"], "hello\nsecond line");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

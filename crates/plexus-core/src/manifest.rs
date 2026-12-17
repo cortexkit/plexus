@@ -271,6 +271,13 @@ pub struct ActionBaseline {
     pub ask_first: bool,
     #[serde(default)]
     pub facade_only: bool,
+    /// Opt in to a temporary approval preview for this server-listed tool.
+    #[serde(
+        default,
+        deserialize_with = "present_transient_preview",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transient_preview: Option<bool>,
     /// Reviewed argument positions that name destinations of the action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub targets: Option<Vec<TargetDeclaration>>,
@@ -301,6 +308,12 @@ pub struct ActionBaseline {
     /// because their custom response paths do not evaluate these predicates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_signals: Option<Vec<ErrorSignalRule>>,
+}
+
+fn present_transient_preview<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -934,6 +947,15 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                 action.name
             )));
         }
+    } else if let Some(action) = manifest
+        .actions_baseline
+        .iter()
+        .find(|action| action.transient_preview.is_some())
+    {
+        return Err(ManifestError::InvalidField(format!(
+            "actions_baseline.{}.transient_preview requires tools: from_server",
+            action.name
+        )));
     }
     if manifest.key.is_empty()
         || !manifest.key.chars().all(|character| {
@@ -1868,6 +1890,17 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("credential"));
+    }
+
+    #[test]
+    fn reviewed_manifest_refuses_transient_preview_by_field_name() {
+        for flag in [true, false] {
+            let mut value = rest_manifest_value();
+            value["actions_baseline"][0]["transient_preview"] = serde_json::json!(flag);
+            let error = ingest_value(value).unwrap_err();
+            assert!(matches!(error, ManifestError::InvalidField(message)
+                if message.contains(".transient_preview requires tools: from_server")));
+        }
     }
 
     #[test]

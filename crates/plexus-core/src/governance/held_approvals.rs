@@ -304,6 +304,10 @@ where
                 );
                 return Err(self.refuse_unfiled_preview_card(&request));
             }
+        } else if request.transient_preview_refiles.is_some() {
+            // A package update must not turn a held temporary preview into
+            // a preview Approvals would store when the card is refiled.
+            return Err(self.refuse_unfiled_preview_card(&request));
         }
         let parked = ParkedApproval {
             request_id,
@@ -342,10 +346,8 @@ where
         Ok(())
     }
 
-    /// The temporary preview a held call's card shows, for a server-listed
-    /// plugin tool (`tools: "from_server"`). Reviewed connectors answer None and
-    /// keep their stored preview. A destination override in `actions_baseline`
-    /// puts its declared arguments first.
+    /// Only opted-in tools require temporary-preview support from Approvals.
+    /// Other tools keep their ordinary card so older clients can still use it.
     pub(super) fn plugin_preview(
         &self,
         app_key: &str,
@@ -359,13 +361,15 @@ where
         if manifest.tools != Some(crate::manifest::Tools::FromServer) {
             return Ok(None);
         }
-        let targets = manifest
+        let Some(baseline) = manifest
             .actions_baseline
             .iter()
             .find(|baseline| baseline.name == action)
-            .and_then(|baseline| baseline.targets.as_deref())
-            .unwrap_or_default();
-        TransientPreview::build(args, targets)
+            .filter(|baseline| baseline.transient_preview == Some(true))
+        else {
+            return Ok(None);
+        };
+        TransientPreview::build(args, baseline.targets.as_deref().unwrap_or_default())
             .map(Some)
             .map_err(|_| Denial::StoreFailure)
     }
