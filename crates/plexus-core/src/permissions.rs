@@ -1155,7 +1155,7 @@ pub fn apply_durable_revoke(
 ) -> Result<DurableRevokeOutcome, StoreError> {
     use DurableRevokeOutcome as Outcome;
     const CALLER: &str = "reserved:cingulate";
-    if id.starts_with("plxr_") {
+    if id.starts_with("plxr_") || id.starts_with("plxe_") {
         return store.apply_rule_revoke(RULE_OWNER, id, rule_revoke_actor(CALLER), requested_at);
     }
     if id.starts_with("plxf_") {
@@ -1330,15 +1330,17 @@ pub fn revoke_with_plugin_changes(
     now: i64,
     mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
-    if id.starts_with("plxr_") {
-        return Ok(
-            match store.revoke_target_rule_audited(RULE_OWNER, id, rule_revoke_actor(caller))? {
-                RevokeRuleOutcome::Applied | RevokeRuleOutcome::Unchanged => {
-                    RevokeOutcome::RuleRevoked
-                }
-                RevokeRuleOutcome::NotFound => RevokeOutcome::NotFound,
-            },
-        );
+    if id.starts_with("plxr_") || id.starts_with("plxe_") {
+        let actor = rule_revoke_actor(caller);
+        let outcome = if id.starts_with("plxe_") {
+            store.revoke_email_rule_audited(RULE_OWNER, id, actor)?
+        } else {
+            store.revoke_target_rule_audited(RULE_OWNER, id, actor)?
+        };
+        return Ok(match outcome {
+            RevokeRuleOutcome::Applied | RevokeRuleOutcome::Unchanged => RevokeOutcome::RuleRevoked,
+            RevokeRuleOutcome::NotFound => RevokeOutcome::NotFound,
+        });
     }
     if id.starts_with("plxf_") {
         return Ok(if store.delete_federated_row(id)? {

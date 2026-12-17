@@ -1,0 +1,515 @@
+//! Account-bound standing email rules, separate from generic target rules.
+
+use super::target_rules::{
+    self, RevokeRuleOutcome, RuleChange, RuleEffect, RuleMatch, TargetRuleMatches,
+};
+use super::*;
+use crate::email::{Account, Recipients, SignIn};
+use crate::governance::Denial;
+use crate::manifest::{AppManifest, TargetKind};
+use crate::{rule_journal, targets::Target};
+use rusqlite::{params, Row, Transaction};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedAccount {
+    pub connection_id: String,
+    pub credential_id: String,
+    pub account_id: String,
+    pub address: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChangedAccount {
+    pub connection_id: String,
+    pub reason: &'static str,
+}
+
+#[derive(Debug)]
+pub enum SaveEmailRulesError {
+    ScopeChanged(Vec<ChangedAccount>),
+    ActionUnavailable,
+}
+
+pub struct EmailConnection {
+    pub id: String,
+    pub service: String,
+    pub credential_id: Option<String>,
+}
+
+impl EmailConnection {
+    pub fn sign_in(&self, sign_ins: &[SignIn]) -> SignIn {
+        sign_ins
+            .iter()
+            .find(|row| row.credential_id == self.credential_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmailRule {
+    pub rule_id: String,
+    pub connection_id: String,
+    pub agent_id: String,
+    pub account: Account,
+    pub actions: Vec<String>,
+    pub recipients: Recipients,
+    pub effect: RuleEffect,
+    pub created_at_ms: i64,
+}
+
+const COLUMNS: &str =
+    "rule_id,connection_id,agent_id,credential_id,account_id,address,actions_json,\
+                       recipient_kind,recipient_value,effect,created_at_ms";
+
+impl PlexusStore {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn match_email_rules(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        agent: Option<&str>,
+        account: &Account,
+        recipients: &[Target],
+        approved: Option<&str>,
+    ) -> Result<TargetRuleMatches, Denial> {
+        let matches = |conn: &Connection| {
+            match_rules_on(conn, owner, connection, action, agent, account, recipients)
+        };
+        if let Some(id) = approved {
+            self.inner.with_conn_fenced(|tx| {
+                let result = matches(tx)?;
+                if result.first_deny().is_some() {
+                    super::requests_store::retire_target_denied_on_conn(tx, owner, id)?;
+                }
+                Ok(result)
+            })
+        } else {
+            self.inner.with_read(matches)
+        }
+        .map_err(|_| Denial::StoreFailure)
+    }
+    pub fn email_connections(
+        &self,
+        owner: &str,
+        connection: Option<&str>,
+    ) -> Result<Vec<EmailConnection>, StoreError> {
+        self.inner.with_read(|conn| {
+            load_connections(conn, owner, connection)
+                .map(|rows| rows.into_iter().map(|(row, _)| row).collect())
+        })
+    }
+
+    pub fn check_email_rule_scope(
+        &self,
+        owner: &str,
+        reviews: &[ReviewedAccount],
+        sign_ins: &[SignIn],
+    ) -> Result<Result<(), SaveEmailRulesError>, StoreError> {
+        self.inner.with_read(|conn| {
+            reviewed_actions(conn, owner, reviews, sign_ins).map(|result| result.map(|_| ()))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_email_rules(
+        &self,
+        owner: &str,
+        reviews: &[ReviewedAccount],
+        sign_ins: &[SignIn],
+        agent: &str,
+        recipients: &Recipients,
+        effect: RuleEffect,
+        actor: AuditActor<'_>,
+    ) -> Result<Result<Vec<EmailRule>, SaveEmailRulesError>, StoreError> {
+        self.inner.with_conn_fenced(|tx| {
+            let scopes = match reviewed_actions(tx, owner, reviews, sign_ins)? {
+                Ok(scopes) => scopes,
+                Err(error) => return Ok(Err(error)),
+            };
+            let now = now_ms();
+            let rows = scopes
+                .into_iter()
+                .map(|(connection_id, account, actions)| {
+                    add_rule(
+                        tx,
+                        owner,
+                        actor,
+                        EmailRule {
+                            rule_id: new_id("plxe"),
+                            connection_id,
+                            agent_id: agent.into(),
+                            account,
+                            actions,
+                            recipients: recipients.clone(),
+                            effect,
+                            created_at_ms: now,
+                        },
+                    )
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Ok(rows))
+        })
+    }
+
+    pub fn list_email_rules(
+        &self,
+        owner: &str,
+        agent: Option<&str>,
+    ) -> Result<Vec<EmailRule>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM email_rules WHERE owner=?1
+                AND (?2 IS NULL OR agent_id=?2) AND revoked_at_ms IS NULL ORDER BY rule_id"
+            ))?
+            .query_map((owner, agent), read_rule)?
+            .collect()
+        })
+    }
+
+    pub fn email_rule_revoked(&self, owner: &str, id: &str) -> Result<Option<bool>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT revoked_at_ms IS NOT NULL FROM email_rules WHERE owner=?1 AND rule_id=?2",
+                (owner, id),
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub(crate) fn revoke_email_rule_audited(
+        &self,
+        owner: &str,
+        id: &str,
+        actor: AuditActor<'_>,
+    ) -> Result<RevokeRuleOutcome, StoreError> {
+        self.inner
+            .with_conn_fenced(|tx| self.revoke_email_rule_on(tx, owner, id, actor))
+    }
+
+    pub(super) fn revoke_email_rule_on(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &str,
+        id: &str,
+        actor: AuditActor<'_>,
+    ) -> rusqlite::Result<RevokeRuleOutcome> {
+        let row: Option<(String, String, String)> = tx.query_row(
+            "SELECT connection_id, agent_id, effect FROM email_rules WHERE owner=?1 AND rule_id=?2",
+            (owner, id), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional()?;
+        let Some((connection, agent, effect)) = row else {
+            return Ok(RevokeRuleOutcome::NotFound);
+        };
+        let now = now_ms();
+        let applied = tx.execute("UPDATE email_rules SET revoked_at_ms=?3 WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL", (owner, id, now))? != 0;
+        target_rules::record_rule_change(
+            tx,
+            RuleChange {
+                owner,
+                actor,
+                connection: &connection,
+                agent_id: Some(&agent),
+                rule_id: id,
+                operation: "rule_revoke",
+                applied,
+                now,
+            },
+        )?;
+        // After a restore, only replay revocations that remove permission to
+        // send. Replaying a block removal could give an agent access again.
+        if let Some(path) = self
+            .grant_journal
+            .as_ref()
+            .filter(|_| applied && effect == "allow")
+        {
+            rule_journal::append(
+                &path.with_file_name(rule_journal::NAME),
+                &[rule_journal::Revocation {
+                    rule_id: id.into(),
+                    revoked_at_ms: now,
+                }],
+            )?;
+        }
+        Ok(if applied {
+            RevokeRuleOutcome::Applied
+        } else {
+            RevokeRuleOutcome::Unchanged
+        })
+    }
+}
+
+pub(super) fn match_rules_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+    agent: Option<&str>,
+    account: &Account,
+    recipients: &[Target],
+) -> rusqlite::Result<TargetRuleMatches> {
+    let Some(agent) = agent else {
+        return Ok(TargetRuleMatches::Action(None));
+    };
+    // Missing recipients must never let a standing rule authorize a send.
+    if recipients.is_empty() {
+        return Ok(TargetRuleMatches::Action(None));
+    }
+    let rules = conn.prepare(&format!("SELECT {COLUMNS} FROM email_rules WHERE owner=?1
+        AND connection_id=?2 AND agent_id=?3 AND credential_id=?4 AND account_id=?5 AND revoked_at_ms IS NULL
+        AND EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?6) ORDER BY rule_id"))?
+        .query_map((owner, connection, agent, &account.credential_id, &account.account_id, action), read_rule)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // One broader allow cannot hide a more specific block on a single Cc or Bcc.
+    let winners = recipients
+        .iter()
+        .map(|recipient| {
+            if recipient.kind != TargetKind::Email {
+                return None;
+            }
+            rules
+                .iter()
+                .filter_map(|row| {
+                    row.recipients
+                        .rank(&recipient.value)
+                        .map(|rank| (rank, row))
+                })
+                .max_by(|(a_rank, a), (b_rank, b)| {
+                    (a_rank, a.effect == RuleEffect::Deny)
+                        .cmp(&(b_rank, b.effect == RuleEffect::Deny))
+                        .then_with(|| b.rule_id.cmp(&a.rule_id))
+                })
+                .map(|(_, row)| RuleMatch {
+                    rule_id: row.rule_id.clone(),
+                    effect: row.effect,
+                })
+        })
+        .collect();
+    Ok(TargetRuleMatches::Targets(winners))
+}
+
+fn load_connections(
+    conn: &Connection,
+    owner: &str,
+    connection: Option<&str>,
+) -> rusqlite::Result<Vec<(EmailConnection, AppManifest)>> {
+    conn.prepare(
+        "SELECT c.connection_id, c.credential_binding, m.manifest_json
+        FROM connections c JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
+        WHERE c.principal=?1 AND (?2 IS NULL OR c.connection_id=?2) AND c.status<>'revoked'
+          AND m.status='active' ORDER BY c.connection_id",
+    )?
+    .query_map((owner, connection, CATALOG_PRINCIPAL), |row| {
+        let manifest = parse_json_column::<AppManifest>(&row.get::<_, String>(2)?)?;
+        let credential_id = row
+            .get::<_, Option<Vec<u8>>>(1)?
+            .map(|bytes| {
+                super::connections_store::decode_connection_binding(&bytes)
+                    .map(|binding| match binding {
+                        crate::credentials::ConnectionCredentialBinding::Reference(id) => id,
+                    })
+                    .map_err(|error| {
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            error,
+                        )))
+                    })
+            })
+            .transpose()?;
+        Ok((
+            EmailConnection {
+                id: row.get(0)?,
+                service: manifest.name.clone(),
+                credential_id,
+            },
+            manifest,
+        ))
+    })?
+    .filter_map(|row| match row {
+        Ok((_, ref manifest))
+            if !manifest
+                .actions_baseline
+                .iter()
+                .any(|action| action.email_send == Some(true)) =>
+        {
+            None
+        }
+        other => Some(other),
+    })
+    .collect()
+}
+
+type ReviewedScopes = Vec<(String, Account, Vec<String>)>;
+
+fn reviewed_actions(
+    conn: &Connection,
+    owner: &str,
+    reviews: &[ReviewedAccount],
+    sign_ins: &[SignIn],
+) -> rusqlite::Result<Result<ReviewedScopes, SaveEmailRulesError>> {
+    let mut scopes = Vec::new();
+    let mut changes = Vec::new();
+    let mut missing_actions = false;
+    for review in reviews {
+        let changed = |reason| ChangedAccount {
+            connection_id: review.connection_id.clone(),
+            reason,
+        };
+        let Some((connection, manifest)) =
+            load_connections(conn, owner, Some(&review.connection_id))?.pop()
+        else {
+            changes.push(changed("connection_gone"));
+            continue;
+        };
+        let sign_in = connection.sign_in(sign_ins);
+        if connection.credential_id.as_deref() != Some(&review.credential_id)
+            || sign_in
+                .account_id
+                .as_deref()
+                .is_some_and(|id| id != review.account_id)
+        {
+            changes.push(changed("account_changed"));
+            continue;
+        }
+        let Some(account) = sign_in.account() else {
+            changes.push(changed("sender_unverified"));
+            continue;
+        };
+        if account.address != review.address {
+            changes.push(changed("address_changed"));
+            continue;
+        }
+        let mut actions = Vec::new();
+        for action in manifest
+            .actions_baseline
+            .iter()
+            .filter(|action| action.email_send == Some(true) && action.unavailable.is_none())
+        {
+            let active = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM catalog_actions
+                WHERE principal=?1 AND connection_id=?2 AND name=?3 AND status='active')",
+                (owner, &connection.id, &action.name),
+                |row| row.get::<_, bool>(0),
+            )?;
+            if active {
+                actions.push(action.name.clone());
+            }
+        }
+        actions.sort();
+        missing_actions |= actions.is_empty();
+        scopes.push((connection.id, account, actions));
+    }
+    Ok(if !changes.is_empty() {
+        Err(SaveEmailRulesError::ScopeChanged(changes))
+    } else if missing_actions {
+        Err(SaveEmailRulesError::ActionUnavailable)
+    } else {
+        Ok(scopes)
+    })
+}
+
+fn add_rule(
+    tx: &Transaction<'_>,
+    owner: &str,
+    actor: AuditActor<'_>,
+    rule: EmailRule,
+) -> rusqlite::Result<EmailRule> {
+    let (kind, value) = match &rule.recipients {
+        Recipients::Exact(s) => ("exact", Some(s)),
+        Recipients::Domain(s) => ("domain", Some(s)),
+        Recipients::Anyone => ("anyone", None),
+    };
+    let effect = match rule.effect {
+        RuleEffect::Allow => "allow",
+        RuleEffect::Deny => "block",
+    };
+    let actions = serde_json::to_string(&rule.actions).expect("action names are strings");
+    let scope = params![
+        owner,
+        rule.connection_id,
+        rule.agent_id,
+        rule.account.credential_id,
+        rule.account.account_id,
+        rule.account.address,
+        actions,
+        kind,
+        value,
+        effect
+    ];
+    let existing = tx.query_row(&format!("SELECT {COLUMNS} FROM email_rules WHERE owner=?1
+        AND connection_id=?2 AND agent_id=?3 AND credential_id=?4 AND account_id=?5 AND address=?6 AND actions_json=?7
+        AND recipient_kind=?8 AND recipient_value IS ?9 AND effect=?10 AND revoked_at_ms IS NULL"), scope, read_rule).optional()?;
+    let applied = existing.is_none();
+    let rule = if let Some(existing) = existing {
+        existing
+    } else {
+        tx.execute("INSERT INTO email_rules (owner,connection_id,agent_id,credential_id,account_id,address,actions_json,
+            recipient_kind,recipient_value,effect,rule_id,created_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![owner, rule.connection_id, rule.agent_id, rule.account.credential_id, rule.account.account_id,
+                rule.account.address, actions, kind, value, effect, rule.rule_id, rule.created_at_ms])?;
+        rule
+    };
+    target_rules::record_rule_change(
+        tx,
+        RuleChange {
+            owner,
+            actor,
+            connection: &rule.connection_id,
+            agent_id: Some(&rule.agent_id),
+            rule_id: &rule.rule_id,
+            operation: "rule_add",
+            applied,
+            now: now_ms(),
+        },
+    )?;
+    Ok(rule)
+}
+
+fn read_rule(row: &Row<'_>) -> rusqlite::Result<EmailRule> {
+    let recipients = match (
+        row.get::<_, String>(7)?.as_str(),
+        row.get::<_, Option<String>>(8)?,
+    ) {
+        ("exact", Some(value)) => Recipients::Exact(value),
+        ("domain", Some(value)) => Recipients::Domain(value),
+        ("anyone", None) => Recipients::Anyone,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    let effect = match row.get::<_, String>(9)?.as_str() {
+        "allow" => RuleEffect::Allow,
+        "block" => RuleEffect::Deny,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    Ok(EmailRule {
+        rule_id: row.get(0)?,
+        connection_id: row.get(1)?,
+        agent_id: row.get(2)?,
+        account: Account {
+            credential_id: row.get(3)?,
+            account_id: row.get(4)?,
+            address: row.get(5)?,
+        },
+        actions: parse_json_column(&row.get::<_, String>(6)?)?,
+        recipients,
+        effect,
+        created_at_ms: row.get(10)?,
+    })
+}
+
+pub(super) fn replay_revocation(
+    tx: &Transaction<'_>,
+    entry: &rule_journal::Revocation,
+) -> rusqlite::Result<()> {
+    let changed: Option<(String, String)> = tx.query_row(
+        "UPDATE email_rules SET revoked_at_ms=?2 WHERE rule_id=?1 AND revoked_at_ms IS NULL AND effect='allow'
+        RETURNING owner,connection_id", (&entry.rule_id, entry.revoked_at_ms), |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    if let Some((owner, connection)) = changed {
+        target_rules::fence_reservations(tx, &owner, &connection)?;
+    }
+    Ok(())
+}

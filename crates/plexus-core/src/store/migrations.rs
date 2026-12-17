@@ -1631,6 +1631,30 @@ BEGIN
 END;
 "#,
     },
+    Migration {
+        version: 87,
+        statements: r#"
+CREATE TABLE email_rules (
+    rule_id TEXT PRIMARY KEY NOT NULL,
+    owner TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    credential_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    address TEXT NOT NULL,
+    actions_json TEXT NOT NULL CHECK(json_valid(actions_json) AND json_type(actions_json)='array'),
+    recipient_kind TEXT NOT NULL CHECK(recipient_kind IN ('exact','domain','anyone')),
+    recipient_value TEXT,
+    effect TEXT NOT NULL CHECK(effect IN ('allow','block')),
+    created_at_ms INTEGER NOT NULL,
+    revoked_at_ms INTEGER,
+    CHECK((recipient_kind='anyone') = (recipient_value IS NULL)),
+    FOREIGN KEY (owner, connection_id) REFERENCES connections (principal, connection_id)
+);
+CREATE INDEX email_rules_live ON email_rules (owner, connection_id, agent_id)
+    WHERE revoked_at_ms IS NULL;
+"#,
+    },
 ];
 
 /// Shared with offline store import, whose destination is migrated before

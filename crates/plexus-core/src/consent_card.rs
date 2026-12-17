@@ -94,6 +94,10 @@ pub trait ElicitationRoute: Send + Sync {
         false
     }
 
+    fn supports_transient_preview_once(&self) -> bool {
+        false
+    }
+
     fn call_unscoped(
         &self,
         _operation: &str,
@@ -136,6 +140,7 @@ pub struct ParkedApproval<'a> {
     /// Filed as `transient_preview` in place of the stored `preview`, for
     /// server-listed plugin tools whose card shows the call's own arguments.
     pub transient_preview: Option<&'a TransientPreview>,
+    pub(crate) email_preview: Option<&'a TransientPreview>,
 }
 
 /// The `consent.request` body for one call held for approval.
@@ -189,6 +194,7 @@ pub(crate) use local_options::{local_request_wire_bound, standing_rule_options};
 #[path = "consent_card/transient_preview.rs"]
 pub mod transient_preview;
 pub use transient_preview::TransientPreview;
+pub(crate) mod email;
 
 /// Requester members shared by local and federated cards. Their prompt and
 /// choices differ, but expiry, call previews and presentation rules do not.
@@ -230,6 +236,14 @@ pub(crate) fn request_body(
         body.as_object_mut()
             .expect("card body object")
             .remove("preview");
+    }
+    if let Some(preview) = parked.email_preview {
+        email::apply(
+            &mut body,
+            parked.args,
+            preview,
+            parked.transient_preview.is_some(),
+        );
     }
     body
 }
@@ -572,6 +586,10 @@ impl ConsentCards {
     /// every filing, so a restarted or downgraded Approvals is noticed.
     pub fn supports_transient_preview(&self) -> bool {
         self.route.supports_transient_preview()
+    }
+
+    pub(crate) fn supports_transient_preview_once(&self) -> bool {
+        self.route.supports_transient_preview_once()
     }
 
     pub fn get(&self, scope: &CallScope, id: &str) -> Result<Value, ElicitationCallError> {
@@ -986,6 +1004,7 @@ mod tests {
     fn parked<'a>(args: &'a Value, risk: &'a str) -> ParkedApproval<'a> {
         ParkedApproval {
             transient_preview: None,
+            email_preview: None,
             complete_preview: false,
             request_id: "req-1",
             dedup_key: "reserved:broca:call-1",

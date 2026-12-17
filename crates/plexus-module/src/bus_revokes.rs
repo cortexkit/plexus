@@ -128,6 +128,9 @@ pub(super) async fn apply_next(
         diag!(warn bus: "dropping a grant revoke addressed to another module");
         return event.term().await.map_err(|_| "terminate");
     }
+    if revoke.grant_id.starts_with("plxe_") {
+        crate::permissions::email_computer(state).map_err(|_| "email rule computer identity")?;
+    }
     let state = state.clone();
     let confirm = tokio::task::spawn_blocking(move || {
         let outcome = apply_durable_revoke(

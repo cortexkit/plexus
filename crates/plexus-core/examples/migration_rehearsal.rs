@@ -1145,8 +1145,10 @@ mod seeded_rehearsal_tests {
             "{stdout}\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let tip = plexus_core::MIGRATIONS.last().unwrap().version;
+        let schema_report = format!("schema version: 78 -> {tip}");
         for expected in [
-            "schema version: 78 -> 85",
+            schema_report.as_str(),
             "changed as declared by migration 79",
             "tables with row drift: 0",
             "second migration run: unchanged",
@@ -1161,6 +1163,13 @@ mod seeded_rehearsal_tests {
             "existing policies changed"
         );
         let conn = open_existing(path).unwrap();
+        let email_rules: i64 = conn
+            .query_row("SELECT count(*) FROM email_rules", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            email_rules, 0,
+            "an upgrade must not create standing email permission"
+        );
         let mut stmt = conn.prepare("SELECT connection_id,action_selector FROM policies WHERE principal='direct' AND effect='allow' AND expires_at IS NULL AND generation=1 ORDER BY 1,2").unwrap();
         let actual: Vec<(String, String)> = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))

@@ -1540,7 +1540,10 @@ fn verify_denial_audit(
         Denial::BotActionRequiresFacade => "catalog",
         Denial::Connection(_) => "connection",
         Denial::PluginToolUnavailable => "connection",
-        Denial::Catalog(_) | Denial::ArgumentUndeclared { .. } => "catalog",
+        Denial::Catalog(_)
+        | Denial::ArgumentUndeclared { .. }
+        | Denial::EmailArgumentUnsupported { .. }
+        | Denial::ActionUnavailable { .. } => "catalog",
         Denial::RecipientArgumentInvalid { .. } => "recipients",
         Denial::ApprovalPreviewTooLong { .. } => "policy",
         Denial::Grant(_) | Denial::GrantRefusal(_) => "grant",
@@ -1552,10 +1555,11 @@ fn verify_denial_audit(
         | Denial::FederatedConsentDenied
         | Denial::FederatedPairingEnded
         | Denial::FederatedLivenessUnavailable
-        | Denial::ConsentUnavailable { .. } => "policy",
+        | Denial::ConsentUnavailable { .. }
+        | Denial::EmailSendCardRequired => "policy",
         Denial::Severity(_) | Denial::NeedsDecisionPlane(_) => "severity",
         Denial::ResourceFilter(_) => "resource_filter",
-        Denial::Credential(_) => "credential",
+        Denial::Credential(_) | Denial::EmailSenderUnverified => "credential",
         Denial::ConnectorHomeNotHeld { .. } => "connector_home",
         Denial::StoreFailure => "store",
         Denial::OwnershipProofMissing => "facade",

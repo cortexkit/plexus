@@ -1,0 +1,970 @@
+{
+  "new_reader": {
+    "approve": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "send",
+        "clientFeatures": [
+          "transient-preview",
+          "transient-preview-once"
+        ],
+        "elicitationId": "el_1",
+        "previewChallenge": "e50b5893f50a11604973ded81107326df49ac16a3f5731450b05dbcbacd784b5"
+      },
+      "reply": {
+        "result": {
+          "alreadyAnswered": false,
+          "elicitation": {
+            "answeredAtMs": 10000,
+            "answeredChoiceId": "send",
+            "answeredDevice": "22222222222222222222222222222222",
+            "createdAtMs": 10000,
+            "default": "deny",
+            "elicitationId": "el_1",
+            "expiresAtMs": 70000,
+            "expiresInMs": 60000,
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "execute",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "send",
+                "label": "Send"
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Send this email?",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "mail.send"
+            },
+            "state": "answered",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Send an email",
+            "urgency": "normal"
+          },
+          "ok": true
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "file": {
+      "method": "consent.request",
+      "params": {
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "facts": [],
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "send",
+            "label": "Send",
+            "once": true
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't send"
+          }
+        ],
+        "prompt": "Send this email?",
+        "scope": {
+          "operation": "mail.send"
+        },
+        "target": {
+          "kind": "app",
+          "label": "Mail"
+        },
+        "title": "Send an email",
+        "transient_preview": {
+          "complete": true,
+          "label": "Email",
+          "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+        },
+        "urgency": "normal"
+      },
+      "reply": {
+        "result": {
+          "elicitation_id": "el_1"
+        }
+      },
+      "route": "requester"
+    },
+    "get": {
+      "method": "consent.get",
+      "params": {
+        "clientFeatures": [
+          "transient-preview",
+          "transient-preview-once"
+        ],
+        "elicitationId": "el_1"
+      },
+      "reply": {
+        "result": {
+          "createdAtMs": 10000,
+          "default": "deny",
+          "elicitationId": "el_1",
+          "expiresAtMs": 70000,
+          "expiresInMs": 60000,
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "execute",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send",
+              "once": true
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "prompt": "Send this email?",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "pending",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "transientPreview": {
+            "bytes": 119,
+            "complete": true,
+            "label": "Email"
+          },
+          "urgency": "normal"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "list": {
+      "method": "consent.list_pending",
+      "params": {
+        "clientFeatures": [
+          "transient-preview",
+          "transient-preview-once"
+        ]
+      },
+      "reply": {
+        "result": {
+          "records": [
+            {
+              "createdAtMs": 10000,
+              "default": "deny",
+              "elicitationId": "el_1",
+              "expiresAtMs": 70000,
+              "expiresInMs": 60000,
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "execute",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "send",
+                  "label": "Send",
+                  "once": true
+                },
+                {
+                  "effect": "decline",
+                  "id": "deny",
+                  "label": "Don't send"
+                }
+              ],
+              "prompt": "Send this email?",
+              "requesterLabel": "reserved:plexus",
+              "requesterName": "Service Connections",
+              "scope": {
+                "operation": "mail.send"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "app",
+                "label": "Mail"
+              },
+              "title": "Send an email",
+              "transientPreview": {
+                "bytes": 119,
+                "complete": true,
+                "label": "Email"
+              },
+              "urgency": "normal"
+            }
+          ],
+          "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a:transient-preview-once"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "preview_open": {
+      "method": "consent.preview_open",
+      "params": {
+        "clientFeatures": [
+          "transient-preview",
+          "transient-preview-once"
+        ],
+        "elicitationId": "el_1"
+      },
+      "reply": {
+        "result": {
+          "challenge": "e50b5893f50a11604973ded81107326df49ac16a3f5731450b05dbcbacd784b5",
+          "label": "Email",
+          "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "requester_get": {
+      "method": "consent.get",
+      "params": {
+        "elicitation_id": "el_1"
+      },
+      "reply": {
+        "result": {
+          "answered_at_ms": 10000,
+          "answered_choice_id": "send",
+          "answered_device": "22222222222222222222222222222222",
+          "answered_uptime_ms": 0,
+          "created_at_ms": 10000,
+          "default": "deny",
+          "elicitation_id": "el_1",
+          "expires_at_ms": 70000,
+          "expires_in_ms": 60000,
+          "facts": [],
+          "kind": "consent",
+          "late_execution": "execute",
+          "material_damage": true,
+          "on_expiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "preview_digest": "0581250bb127f4a933752546a2a3db837d6705176e5124911c3766cf99bb4737",
+          "prompt": "Send this email?",
+          "requester_label": "reserved:plexus",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "answered",
+          "subject": {
+            "agent_id": "agent-alf",
+            "head_agent_id": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "urgency": "normal"
+        }
+      },
+      "route": "requester"
+    },
+    "settled_get": {
+      "method": "consent.get",
+      "params": {
+        "clientFeatures": [
+          "transient-preview",
+          "transient-preview-once"
+        ],
+        "elicitationId": "el_1"
+      },
+      "reply": {
+        "result": {
+          "answeredAtMs": 10000,
+          "answeredChoiceId": "send",
+          "answeredDevice": "22222222222222222222222222222222",
+          "createdAtMs": 10000,
+          "default": "deny",
+          "elicitationId": "el_1",
+          "expiresAtMs": 70000,
+          "expiresInMs": 60000,
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "execute",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "prompt": "Send this email?",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "answered",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "urgency": "normal"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "watch": {
+      "items": [
+        {
+          "type": "reread"
+        },
+        {
+          "card": {
+            "createdAtMs": 10000,
+            "default": "deny",
+            "elicitationId": "el_1",
+            "expiresAtMs": 70000,
+            "expiresInMs": 60000,
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "execute",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "send",
+                "label": "Send",
+                "once": true
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Send this email?",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "mail.send"
+            },
+            "state": "pending",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Send an email",
+            "transientPreview": {
+              "bytes": 119,
+              "complete": true,
+              "label": "Email"
+            },
+            "urgency": "normal"
+          },
+          "cursor": {
+            "instance": "0123456789abcdef0123456789abcdef",
+            "version": 1
+          },
+          "type": "changed"
+        },
+        {
+          "card": {
+            "answeredAtMs": 10000,
+            "answeredChoiceId": "send",
+            "answeredDevice": "22222222222222222222222222222222",
+            "createdAtMs": 10000,
+            "default": "deny",
+            "elicitationId": "el_1",
+            "expiresAtMs": 70000,
+            "expiresInMs": 60000,
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "execute",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "send",
+                "label": "Send"
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Send this email?",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "mail.send"
+            },
+            "state": "answered",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Send an email",
+            "urgency": "normal"
+          },
+          "cursor": {
+            "instance": "0123456789abcdef0123456789abcdef",
+            "version": 2
+          },
+          "type": "changed"
+        }
+      ],
+      "params": {
+        "clientFeatures": [
+          "transient-preview",
+          "transient-preview-once"
+        ]
+      },
+      "route": "paired_desktop"
+    }
+  },
+  "old_reader": {
+    "approve": {
+      "method": "consent.answer",
+      "params": {
+        "choiceId": "send",
+        "clientFeatures": [
+          "transient-preview"
+        ],
+        "elicitationId": "el_1",
+        "previewChallenge": "e50b5893f50a11604973ded81107326df49ac16a3f5731450b05dbcbacd784b5"
+      },
+      "reply": {
+        "result": {
+          "alreadyAnswered": false,
+          "elicitation": {
+            "answeredAtMs": 10000,
+            "answeredChoiceId": "send",
+            "answeredDevice": "22222222222222222222222222222222",
+            "createdAtMs": 10000,
+            "default": "deny",
+            "elicitationId": "el_1",
+            "expiresAtMs": 70000,
+            "expiresInMs": 60000,
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "execute",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "send",
+                "label": "Send"
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Send this email?",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "mail.send"
+            },
+            "state": "answered",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Send an email",
+            "urgency": "normal"
+          },
+          "ok": true
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "file": {
+      "method": "consent.request",
+      "params": {
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "facts": [],
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "send",
+            "label": "Send",
+            "once": true
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't send"
+          }
+        ],
+        "prompt": "Send this email?",
+        "scope": {
+          "operation": "mail.send"
+        },
+        "target": {
+          "kind": "app",
+          "label": "Mail"
+        },
+        "title": "Send an email",
+        "transient_preview": {
+          "complete": true,
+          "label": "Email",
+          "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+        },
+        "urgency": "normal"
+      },
+      "reply": {
+        "result": {
+          "elicitation_id": "el_1"
+        }
+      },
+      "route": "requester"
+    },
+    "get": {
+      "method": "consent.get",
+      "params": {
+        "clientFeatures": [
+          "transient-preview"
+        ],
+        "elicitationId": "el_1"
+      },
+      "reply": {
+        "result": {
+          "createdAtMs": 10000,
+          "default": "deny",
+          "elicitationId": "el_1",
+          "expiresAtMs": 70000,
+          "expiresInMs": 60000,
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "execute",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "prompt": "Send this email?",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "pending",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "transientPreview": {
+            "bytes": 119,
+            "label": "Email"
+          },
+          "urgency": "normal"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "list": {
+      "method": "consent.list_pending",
+      "params": {
+        "clientFeatures": [
+          "transient-preview"
+        ]
+      },
+      "reply": {
+        "result": {
+          "records": [
+            {
+              "createdAtMs": 10000,
+              "default": "deny",
+              "elicitationId": "el_1",
+              "expiresAtMs": 70000,
+              "expiresInMs": 60000,
+              "facts": [],
+              "kind": "consent",
+              "lateExecution": "execute",
+              "materialDamage": true,
+              "onExpiry": "deny",
+              "options": [
+                {
+                  "effect": "grant",
+                  "id": "send",
+                  "label": "Send"
+                },
+                {
+                  "effect": "decline",
+                  "id": "deny",
+                  "label": "Don't send"
+                }
+              ],
+              "prompt": "Send this email?",
+              "requesterLabel": "reserved:plexus",
+              "requesterName": "Service Connections",
+              "scope": {
+                "operation": "mail.send"
+              },
+              "state": "pending",
+              "subject": {
+                "agentId": "agent-alf",
+                "headAgentId": "agent-alf",
+                "label": "ALF"
+              },
+              "target": {
+                "kind": "app",
+                "label": "Mail"
+              },
+              "title": "Send an email",
+              "transientPreview": {
+                "bytes": 119,
+                "label": "Email"
+              },
+              "urgency": "normal"
+            }
+          ],
+          "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a:transient-preview"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "preview_open": {
+      "method": "consent.preview_open",
+      "params": {
+        "clientFeatures": [
+          "transient-preview"
+        ],
+        "elicitationId": "el_1"
+      },
+      "reply": {
+        "result": {
+          "challenge": "e50b5893f50a11604973ded81107326df49ac16a3f5731450b05dbcbacd784b5",
+          "label": "Email",
+          "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "requester_get": {
+      "method": "consent.get",
+      "params": {
+        "elicitation_id": "el_1"
+      },
+      "reply": {
+        "result": {
+          "answered_at_ms": 10000,
+          "answered_choice_id": "send",
+          "answered_device": "22222222222222222222222222222222",
+          "answered_uptime_ms": 0,
+          "created_at_ms": 10000,
+          "default": "deny",
+          "elicitation_id": "el_1",
+          "expires_at_ms": 70000,
+          "expires_in_ms": 60000,
+          "facts": [],
+          "kind": "consent",
+          "late_execution": "execute",
+          "material_damage": true,
+          "on_expiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "preview_digest": "0581250bb127f4a933752546a2a3db837d6705176e5124911c3766cf99bb4737",
+          "prompt": "Send this email?",
+          "requester_label": "reserved:plexus",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "answered",
+          "subject": {
+            "agent_id": "agent-alf",
+            "head_agent_id": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "urgency": "normal"
+        }
+      },
+      "route": "requester"
+    },
+    "settled_get": {
+      "method": "consent.get",
+      "params": {
+        "clientFeatures": [
+          "transient-preview"
+        ],
+        "elicitationId": "el_1"
+      },
+      "reply": {
+        "result": {
+          "answeredAtMs": 10000,
+          "answeredChoiceId": "send",
+          "answeredDevice": "22222222222222222222222222222222",
+          "createdAtMs": 10000,
+          "default": "deny",
+          "elicitationId": "el_1",
+          "expiresAtMs": 70000,
+          "expiresInMs": 60000,
+          "facts": [],
+          "kind": "consent",
+          "lateExecution": "execute",
+          "materialDamage": true,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "grant",
+              "id": "send",
+              "label": "Send"
+            },
+            {
+              "effect": "decline",
+              "id": "deny",
+              "label": "Don't send"
+            }
+          ],
+          "prompt": "Send this email?",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "mail.send"
+          },
+          "state": "answered",
+          "subject": {
+            "agentId": "agent-alf",
+            "headAgentId": "agent-alf",
+            "label": "ALF"
+          },
+          "target": {
+            "kind": "app",
+            "label": "Mail"
+          },
+          "title": "Send an email",
+          "urgency": "normal"
+        }
+      },
+      "route": "paired_desktop"
+    },
+    "watch": {
+      "items": [
+        {
+          "type": "reread"
+        },
+        {
+          "card": {
+            "createdAtMs": 10000,
+            "default": "deny",
+            "elicitationId": "el_1",
+            "expiresAtMs": 70000,
+            "expiresInMs": 60000,
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "execute",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "send",
+                "label": "Send"
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Send this email?",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "mail.send"
+            },
+            "state": "pending",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Send an email",
+            "transientPreview": {
+              "bytes": 119,
+              "label": "Email"
+            },
+            "urgency": "normal"
+          },
+          "cursor": {
+            "instance": "0123456789abcdef0123456789abcdef",
+            "version": 1
+          },
+          "type": "changed"
+        },
+        {
+          "card": {
+            "answeredAtMs": 10000,
+            "answeredChoiceId": "send",
+            "answeredDevice": "22222222222222222222222222222222",
+            "createdAtMs": 10000,
+            "default": "deny",
+            "elicitationId": "el_1",
+            "expiresAtMs": 70000,
+            "expiresInMs": 60000,
+            "facts": [],
+            "kind": "consent",
+            "lateExecution": "execute",
+            "materialDamage": true,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "send",
+                "label": "Send"
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Send this email?",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "mail.send"
+            },
+            "state": "answered",
+            "subject": {
+              "agentId": "agent-alf",
+              "headAgentId": "agent-alf",
+              "label": "ALF"
+            },
+            "target": {
+              "kind": "app",
+              "label": "Mail"
+            },
+            "title": "Send an email",
+            "urgency": "normal"
+          },
+          "cursor": {
+            "instance": "0123456789abcdef0123456789abcdef",
+            "version": 2
+          },
+          "type": "changed"
+        }
+      ],
+      "params": {
+        "clientFeatures": [
+          "transient-preview"
+        ]
+      },
+      "route": "paired_desktop"
+    }
+  }
+}

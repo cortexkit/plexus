@@ -134,6 +134,7 @@ fn terminal_records_cannot_be_inserted_attached_or_selected_as_pending() {
                 record.scope,
                 record.schema_hash.as_deref(),
                 None,
+                None,
             )
             .unwrap(),
             None
@@ -148,7 +149,7 @@ fn pending_lookup_requires_every_binding_member_scope_and_schema() {
     let record = record("pending");
     insert_on_conn(&tx, &record).unwrap();
     let lookup = |binding: &CallBinding, scope, schema| {
-        pending_on_conn(&tx, binding, scope, schema, None).unwrap()
+        pending_on_conn(&tx, binding, scope, schema, None, None).unwrap()
     };
     assert_eq!(
         lookup(&record.binding, Scope::Read, Some("schema-v1")),
@@ -218,13 +219,13 @@ fn search_and_claimless_records_round_trip_null_schema_and_empty_identity_sentin
         record.schema_hash = None;
         insert_on_conn(&tx, &record).unwrap();
         assert_eq!(
-            pending_on_conn(&tx, &record.binding, Scope::Read, None, None).unwrap(),
+            pending_on_conn(&tx, &record.binding, Scope::Read, None, None, None).unwrap(),
             Some(record.clone())
         );
         let mut connection = record.binding.clone();
         connection.owner_principal = "direct".into();
         assert_eq!(
-            pending_on_conn(&tx, &connection, Scope::Read, None, None).unwrap(),
+            pending_on_conn(&tx, &connection, Scope::Read, None, None, None).unwrap(),
             None
         );
     }
@@ -270,7 +271,7 @@ fn prepared_body_and_stored_record_share_one_requester_ref() {
     let id = card.body["requester_ref"].as_str().unwrap();
     assert_eq!(read_on_conn(&tx, id).unwrap(), Some(card.record.clone()));
     attach_card_ref_on_conn(&tx, id, "el_from_cingulate").unwrap();
-    let stored = pending_on_conn(&tx, &card.record.binding, Scope::Read, None, None)
+    let stored = pending_on_conn(&tx, &card.record.binding, Scope::Read, None, None, None)
         .unwrap()
         .unwrap();
     assert_eq!(stored.id, id);

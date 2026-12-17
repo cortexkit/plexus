@@ -1,6 +1,7 @@
 //! Dispatch preparation, credential resolution, outcome reporting and governance audit records.
 
 use super::*;
+use crate::credentials::ConnectionCredentialBinding;
 use crate::storage::target_rules::TargetRuleMatches;
 use crate::storage::RuleAudit;
 use crate::targets::Target;
@@ -33,6 +34,24 @@ where
     C: CredentialSource + ?Sized,
     T: Transport + ?Sized,
 {
+    pub(super) fn verified_email_sender(
+        &self,
+        connection: &ConnectionRecord,
+    ) -> Result<crate::email::Account, Denial> {
+        let id = self
+            .store
+            .connection_credential_reference(&connection.principal, &connection.connection_id)
+            .map_err(|_| Denial::StoreFailure)?
+            .ok_or(Denial::EmailSenderUnverified)?;
+        self.credential_source
+            .email_sign_ins()
+            .map_err(|_| Denial::EmailSenderUnverified)?
+            .into_iter()
+            .find(|row| row.credential_id.as_deref() == Some(&id))
+            .and_then(|row| row.account())
+            .ok_or(Denial::EmailSenderUnverified)
+    }
+
     /// Dispatch an authorized reservation after confirming its target is
     /// still current. A failed check refuses the call as not sent, audited
     /// like every other pre-dispatch refusal. Used by facade invokes and by
@@ -151,9 +170,27 @@ where
         if github_bot && !matches!(material, CredentialMaterial::GithubApp) {
             return Err(refuse(CredentialDenial::Missing));
         }
+        let email_sender = reservation
+            .target_rule_check
+            .as_ref()
+            .and_then(|check| check.email_sender.as_ref());
+        if let Some(sender) = email_sender {
+            if self.verified_email_sender(&connection).as_ref() != Ok(sender)
+                || !matches!(&material, CredentialMaterial::Bound(ConnectionCredentialBinding::Reference(id)) if id == &sender.credential_id)
+            {
+                return Err(Box::new(self.deny_before_transmit(
+                    reservation,
+                    "email_sender_unverified".into(),
+                )));
+            }
+        }
         let vault_credential = match &material {
             CredentialMaterial::Bound(handle) => {
-                match handle.resolve(self.credential_source.as_ref()) {
+                match if let Some(sender) = email_sender {
+                    self.credential_source.get_for_email_account(sender)
+                } else {
+                    handle.resolve(self.credential_source.as_ref())
+                } {
                     Ok(credential) => Some(credential),
                     Err(error) => {
                         self.abandon_unsent_reservation(reservation);
@@ -196,6 +233,14 @@ where
             }
             CredentialMaterial::Waived | CredentialMaterial::GithubApp => None,
         };
+        if email_sender
+            .is_some_and(|sender| self.verified_email_sender(&connection).as_ref() != Ok(sender))
+        {
+            return Err(Box::new(self.deny_before_transmit(
+                reservation,
+                "email_sender_unverified".into(),
+            )));
+        }
         Ok(PreparedCredential {
             connection,
             material,

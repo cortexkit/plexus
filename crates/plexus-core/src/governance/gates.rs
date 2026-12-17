@@ -221,10 +221,19 @@ where
         if let Some(denial) = self.connector_home_denial() {
             return Err(denial);
         }
-        let mut args_hash = jcs::jcs_sha256(&request.args).map_err(|_| Denial::StoreFailure)?;
+        // Early refusals use the submitted arguments only for their audit.
+        // The authorization hash is taken after the reviewed overrides run.
+        let hash_args = |args: &Value| jcs::jcs_sha256(args).map_err(|_| Denial::StoreFailure);
         if crate::secret_input::contains_secret_input(&request.args) {
             let denial = Denial::CredentialMaterialForbidden;
-            self.audit_denial(&request, &args_hash, None, None, None, &denial);
+            self.audit_denial(
+                &request,
+                &hash_args(&request.args)?,
+                None,
+                None,
+                None,
+                &denial,
+            );
             return Err(denial);
         }
         if request.authority_kind == AUTHORITY_INVOKE && request.federated_caller.is_none() {
@@ -238,15 +247,18 @@ where
                     let mut unattributed = request.clone();
                     unattributed.attributed_agent_id = None;
                     unattributed.bound_agent_handle = None;
-                    self.audit_denial(&unattributed, &args_hash, None, None, None, &denial);
+                    self.audit_denial(
+                        &unattributed,
+                        &hash_args(&original_args)?,
+                        None,
+                        None,
+                        None,
+                        &denial,
+                    );
                     return Err(denial);
-                }
-                if request.args != original_args {
-                    args_hash = jcs::jcs_sha256(&request.args).map_err(|_| Denial::StoreFailure)?;
                 }
             }
         }
-        let args_snapshot_hash = args_hash.clone();
         let connection = if request.federated_caller.is_some() {
             self.store.connection("direct", &request.connection_id)
         } else if let Some(owner) = &request.poll_connection_owner {
@@ -270,7 +282,7 @@ where
                 Err(denial) => {
                     self.audit_denial(
                         &request,
-                        &args_hash,
+                        &hash_args(&request.args)?,
                         connection.as_ref(),
                         None,
                         None,
@@ -303,7 +315,14 @@ where
                 } else {
                     Denial::Connection(ConnectionDenial::NotFound)
                 };
-                self.audit_denial(&request, &args_hash, None, None, None, &denial);
+                self.audit_denial(
+                    &request,
+                    &hash_args(&request.args)?,
+                    None,
+                    None,
+                    None,
+                    &denial,
+                );
                 return Err(denial);
             }
         };
@@ -319,7 +338,14 @@ where
         }
         if let Some(reason) = refusal {
             let denial = Denial::Connection(reason);
-            self.audit_denial(&request, &args_hash, Some(&connection), None, None, &denial);
+            self.audit_denial(
+                &request,
+                &hash_args(&request.args)?,
+                Some(&connection),
+                None,
+                None,
+                &denial,
+            );
             return Err(denial);
         }
         // Bot credentials belong to this computer's local agents. A remote
@@ -331,7 +357,14 @@ where
                 .map_err(|_| Denial::StoreFailure)?
         {
             let denial = Denial::BotActionRequiresFacade;
-            self.audit_denial(&request, &args_hash, Some(&connection), None, None, &denial);
+            self.audit_denial(
+                &request,
+                &hash_args(&request.args)?,
+                Some(&connection),
+                None,
+                None,
+                &denial,
+            );
             return Err(denial);
         }
         let action = match self.store.catalog_action(
@@ -342,7 +375,14 @@ where
             Ok(Some(action)) => action,
             Ok(None) => {
                 let denial = Denial::Catalog(CatalogDenial::NotFound);
-                self.audit_denial(&request, &args_hash, Some(&connection), None, None, &denial);
+                self.audit_denial(
+                    &request,
+                    &hash_args(&request.args)?,
+                    Some(&connection),
+                    None,
+                    None,
+                    &denial,
+                );
                 return Err(denial);
             }
             Err(_) => return Err(Denial::StoreFailure),
@@ -360,7 +400,7 @@ where
             unattributed.bound_agent_handle = None;
             self.audit_denial(
                 &unattributed,
-                &args_hash,
+                &hash_args(&request.args)?,
                 Some(&connection),
                 Some(&action),
                 None,
@@ -368,8 +408,27 @@ where
             );
             return Err(denial);
         }
-        if let Some(reason) = catalog_denial(&action, request.expected_schema_hash.as_deref()) {
-            let denial = Denial::Catalog(reason);
+        let declaration = self
+            .store
+            .reviewed_target_declaration(&connection.app_key, &action.name);
+        let refusal = declaration
+            .as_ref()
+            .ok()
+            .and_then(|declaration| declaration.prepare_args(&mut request.args).err())
+            .or_else(|| {
+                catalog_denial(&action, request.expected_schema_hash.as_deref())
+                    .map(Denial::Catalog)
+            })
+            .or_else(|| {
+                (declaration
+                    .as_ref()
+                    .is_ok_and(|declaration| declaration.args_fixed.is_some())
+                    && crate::secret_input::contains_secret_input(&request.args))
+                .then_some(Denial::CredentialMaterialForbidden)
+            });
+        let args_hash = hash_args(&request.args)?;
+        let args_snapshot_hash = args_hash.clone();
+        if let Some(denial) = refusal {
             self.audit_denial(
                 &request,
                 &args_hash,
@@ -380,14 +439,11 @@ where
             );
             return Err(denial);
         }
+        let declaration = declaration.map_err(|_| Denial::StoreFailure)?;
         // An active catalog row can carry a placeholder schema until the
         // vendor's tool list is first read, or a schema pinned before the
         // reviewed manifest declared these targets. Either way the stored
         // schema must resolve every declared target before the call proceeds.
-        let declaration = self
-            .store
-            .reviewed_target_declaration(&connection.app_key, &action.name)
-            .map_err(|_| Denial::StoreFailure)?;
         if declaration.targets.as_ref().is_some_and(|targets| {
             targets
                 .iter()
@@ -507,6 +563,27 @@ where
             audit_before_matching(&denial, grant.as_ref());
             return Err(denial);
         }
+        let mut email_targets = None;
+        let email = if declaration.is_email_send() {
+            let prepared = self.verified_email_sender(&connection).and_then(|sender| {
+                let (preview, recipients) =
+                    crate::consent_card::email::build(&request.args, &sender, &action.name)?;
+                Ok((sender, preview, recipients))
+            });
+            match prepared {
+                Ok((sender, preview, recipients)) => {
+                    email_targets = Some(recipients);
+                    Some((sender, preview))
+                }
+                Err(denial) => {
+                    audit_before_matching(&denial, grant.as_ref());
+                    return Err(denial);
+                }
+            }
+        } else {
+            None
+        };
+        let targets = email_targets.as_ref().or(targets.as_ref());
         let severity = effective_severity(&action, &connection.app_key, &self.store)
             .map_err(|_| Denial::StoreFailure)?;
         if request.federated_caller.is_some() {
@@ -570,7 +647,8 @@ where
                     severity,
                     args_hash,
                     &declaration,
-                    targets.as_deref().unwrap_or_default(),
+                    targets.map(Vec::as_slice).unwrap_or_default(),
+                    email.as_ref(),
                 )
                 .map(Some);
         }
@@ -666,12 +744,20 @@ where
                     && row.rule_offer.as_ref().is_some_and(|offer| {
                         offer.holder == holder
                             && declaration_hash.as_ref() == Some(&offer.declaration_hash)
+                            && offer.email_sender.as_ref()
+                                == email.as_ref().map(|(sender, _)| sender)
                     })
             };
             match ordinary_approval.as_ref() {
                 Some(approved)
                     if RequestStatus::of(&approved.status) == RequestStatus::Approved
                         && same_call(approved)
+                        && (email.is_none()
+                            || approved.elicitation_id.as_deref().is_some_and(|id| {
+                                approved.decider.as_deref().and_then(|decider| {
+                                    decider.strip_prefix(CONSENT_CARD_DECIDER_PREFIX)
+                                }) == Some(id)
+                            }))
                         && approved.expires_at > now =>
                 {
                     approved.args_snapshot == request.args
@@ -692,20 +778,33 @@ where
                 _ => false,
             }
         };
-        let targets = targets.unwrap_or_default();
+        let targets = targets.cloned().unwrap_or_default();
+        let approved_id = ordinary_approval
+            .as_ref()
+            .filter(|_| approved)
+            .map(|row| row.request_id.as_str());
         let evaluate_rules = |include_card_allows| {
-            self.store.evaluate_local_rules(
-                &connection.principal,
-                &request.connection_id,
-                &request.action,
-                &holder,
-                &targets,
-                ordinary_approval
-                    .as_ref()
-                    .filter(|_| approved)
-                    .map(|row| row.request_id.as_str()),
-                include_card_allows,
-            )
+            if let Some((sender, _)) = &email {
+                self.store.match_email_rules(
+                    &connection.principal,
+                    &request.connection_id,
+                    &request.action,
+                    holder.agent_id(),
+                    sender,
+                    &targets,
+                    approved_id,
+                )
+            } else {
+                self.store.evaluate_local_rules(
+                    &connection.principal,
+                    &request.connection_id,
+                    &request.action,
+                    &holder,
+                    &targets,
+                    approved_id,
+                    include_card_allows,
+                )
+            }
         };
         let mut include_card_allows = self.standing_allows_ready();
         let mut winners = evaluate_rules(include_card_allows)?;
@@ -838,8 +937,11 @@ where
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
-            let offer = RuleOffer::once(holder.clone(), &declaration);
-            let offer = if action.tool_label.as_deref() == Some("destructive") {
+            let mut offer = RuleOffer::once(holder.clone(), &declaration);
+            let offer = if let Some((sender, _)) = &email {
+                offer.email_sender = Some(sender.clone());
+                offer
+            } else if action.tool_label.as_deref() == Some("destructive") {
                 offer
             } else {
                 offer.local_card(
@@ -849,7 +951,7 @@ where
                     winners.uncovered(&targets),
                 )
             };
-            if offer.complete_preview {
+            if offer.complete_preview || email.is_some() {
                 let service_label = self.service_label(&connection.app_key);
                 let action_label = action_label(&action, &request.action);
                 let preview_id = crate::storage::new_id("req");
@@ -868,7 +970,10 @@ where
                     complete_preview: true,
                     args_digest: &args_hash,
                     expires_in_ms: APPROVAL_TTL_MS,
-                    transient_preview: None,
+                    // Bound for the larger filing, even if Approvals falls
+                    // back to a normal preview at filing time.
+                    transient_preview: email.as_ref().map(|(_, preview)| preview),
+                    email_preview: email.as_ref().map(|(_, preview)| preview),
                 };
                 let length = crate::consent_card::local_request_wire_bound(&preview, &offer);
                 let limit = subc_protocol::MAX_FRAME_BODY_LEN as usize;
@@ -1159,6 +1264,7 @@ where
             target_rule_check: Some(TargetRuleCheck {
                 holder: holder.as_rule_holder(),
                 targets,
+                email_sender: email.map(|(sender, _)| sender),
                 requires_rule_allow: !approved && covered,
                 include_card_allows,
             }),

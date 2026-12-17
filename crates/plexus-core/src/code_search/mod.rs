@@ -156,7 +156,7 @@ impl CodeSearchRefusal {
     fn governance(denial: crate::governance::Denial) -> Self {
         Self {
             governance: Some(Box::new(denial.clone())),
-            ..Self::new(RefusalCode::Governance(denial.reason_code()))
+            ..Self::new(RefusalCode::Governance(denial.static_reason_code()))
         }
     }
 }

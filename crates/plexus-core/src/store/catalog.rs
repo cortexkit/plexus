@@ -1321,12 +1321,20 @@ pub(super) fn upsert_manifest_on_conn(
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|action| action["targets"].is_array())
+            .filter(|action| action["targets"].is_array()
+                || !action["args_allowed"].is_null()
+                || !action["args_fixed"].is_null()
+                || !action["email_send"].is_null()
+                || !action["unavailable"].is_null())
             .map(|action| serde_json::json!([
                 action["name"],
                 action["targets"],
                 action["input_schema"],
-                action.pointer("/http/args_schema")
+                action.pointer("/http/args_schema"),
+                action["args_allowed"],
+                action["args_fixed"],
+                action["email_send"],
+                action["unavailable"]
             ]))
             .collect::<Vec<_>>())
     };
@@ -1354,8 +1362,8 @@ pub(super) fn upsert_manifest_on_conn(
     if principal == CATALOG_PRINCIPAL
         && (corrupt_old || target_declarations(&old) != target_declarations(&ingested.json))
     {
-        // If the reviewed manifest changes an action's target
-        // declaration, invalidate outstanding reservations so they
+        // If the reviewed manifest changes an action's destinations or
+        // argument guards, invalidate outstanding reservations so they
         // cannot send under the old declaration. The catalog manifest
         // is shared by every owner's connections to the app, so every
         // such connection is affected; a reservation is matched by its

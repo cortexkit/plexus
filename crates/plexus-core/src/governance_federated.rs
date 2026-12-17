@@ -240,6 +240,7 @@ where
         args_hash: String,
         declaration: &Declaration,
         targets: &[Target],
+        email: Option<&(crate::email::Account, crate::consent_card::TransientPreview)>,
     ) -> Result<Reservation, Denial> {
         request.federated_row_id = None;
         request.federated_card_ref = None;
@@ -290,6 +291,14 @@ where
                     reauthorized = true;
                     return self.authorize(request.clone());
                 }
+                if record
+                    .rule_offer
+                    .as_ref()
+                    .and_then(|offer| offer.email_sender.as_ref())
+                    != email.map(|(sender, _)| sender)
+                {
+                    return Err(unavailable());
+                }
                 request.federated_card_ref = record.card_ref.clone();
                 held_request_id = Some(record.id.clone());
             }
@@ -318,7 +327,7 @@ where
                         request.federated_row_id = Some(row.id);
                         return Err(Denial::FederatedConsentDenied);
                     }
-                    if action.tool_label.as_deref() != Some("destructive") {
+                    if email.is_none() && action.tool_label.as_deref() != Some("destructive") {
                         request.federated_row_id = Some(row.id);
                         relies_on_gated_grant = targets.is_empty() && card_use.is_none();
                     }
@@ -333,7 +342,15 @@ where
                     read_setting = true;
                 }
                 let holder = PairedRuleHolder::new((&caller).into());
-                if !targets.is_empty() {
+                if let Some((sender, _)) = email {
+                    rule_check = Some(TargetRuleCheck {
+                        holder: holder.as_rule_holder(),
+                        targets: targets.to_vec(),
+                        email_sender: Some(sender.clone()),
+                        requires_rule_allow: false,
+                        include_card_allows: false,
+                    });
+                } else if !targets.is_empty() {
                     let match_rules = |include_card_allows| {
                         self.store.match_target_rules_for_call(
                             &connection.principal,
@@ -393,6 +410,7 @@ where
                     rule_check = Some(TargetRuleCheck {
                         holder: holder.as_rule_holder(),
                         targets: targets.to_vec(),
+                        email_sender: None,
                         requires_rule_allow: card_use.is_none(),
                         include_card_allows,
                     });
@@ -400,7 +418,9 @@ where
                 let covered = matches
                     .as_ref()
                     .is_some_and(|matches| matches.covers_call());
-                let needs_card = if targets.is_empty() {
+                let needs_card = if email.is_some() {
+                    true
+                } else if targets.is_empty() {
                     !read_setting
                         && (request.federated_row_id.is_none() || policy_effect == "ask_first")
                 } else {
@@ -418,6 +438,7 @@ where
                         declaration,
                         uncovered,
                         &mut held_request_id,
+                        email,
                     )?;
                     request.federated_answer = Some(answer);
                     // A held answer must pass fresh catalog, policy and connection
@@ -612,10 +633,16 @@ where
                 federated_search_use: request.federated_search_use.is_some(),
                 federated_read_setting: read_setting
                     .then(|| (call.owner_principal.into(), call.subject.into())),
-                // A paired caller's card answer or standing row is not mapped
-                // to consent yet, so a vendor approval request on a paired call
-                // is refused rather than answered.
-                consent: crate::transport::DispatchConsent::None,
+                // Only an explicit Send answer can satisfy a paired Gmail
+                // call's vendor challenge. Older paired grants are not consent.
+                consent: if email.is_some()
+                    && card_use.as_ref().is_some_and(|(_, answer)| {
+                        *answer == crate::storage::federated_store::commit::Answer::AllowOnce
+                    }) {
+                    crate::transport::DispatchConsent::ApprovedCard
+                } else {
+                    crate::transport::DispatchConsent::None
+                },
             })
         })();
         if reauthorized {

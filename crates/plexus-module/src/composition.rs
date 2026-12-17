@@ -81,6 +81,7 @@ impl Transport for VendorTransportRouter {
 }
 
 pub struct ModuleRuntime {
+    pub(crate) machine_id: Option<String>,
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
@@ -204,6 +205,7 @@ impl ModuleRuntime {
             plugin_access_fleet: None,
             plugin_tools,
             vault_peer,
+            machine_id: None,
             connector_home,
             store: Arc::clone(&store),
             engine,
@@ -270,6 +272,7 @@ impl ModuleRuntime {
             plugin_access_fleet: None,
             plugin_tools,
             vault_peer: None,
+            machine_id: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
             store: Arc::clone(&store),
             engine,
@@ -334,6 +337,7 @@ impl ModuleRuntime {
             plugin_access_fleet: None,
             plugin_tools,
             vault_peer: None,
+            machine_id: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
             store: Arc::clone(&store),
             engine,

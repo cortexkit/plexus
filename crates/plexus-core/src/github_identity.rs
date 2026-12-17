@@ -508,6 +508,13 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
             .is_ok_and(|modules| cingulate_supports_transient_preview(&modules))
     }
 
+    fn supports_transient_preview_once(&self) -> bool {
+        self.catalog_modules(std::time::Duration::from_secs(2))
+            .is_ok_and(|modules| {
+                cingulate_provides(&modules, crate::consent_card::email::CAPABILITY)
+            })
+    }
+
     fn call_unscoped(
         &self,
         operation: &str,

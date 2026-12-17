@@ -1,0 +1,468 @@
+{
+  "complete_false": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": false,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "transient_preview.complete must be true or omitted"
+      }
+    },
+    "route": "requester"
+  },
+  "complete_not_boolean": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": "true",
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "transient_preview.complete must be true or omitted"
+      }
+    },
+    "route": "requester"
+  },
+  "forged_preview_complete": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "preview_complete": true,
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "preview_complete is set by Approvals; file transient_preview.complete instead"
+      }
+    },
+    "route": "requester"
+  },
+  "multiple_once_options": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        },
+        {
+          "effect": "grant",
+          "id": "also_send",
+          "label": "Also send",
+          "once": true
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "at most one option may carry options[].once"
+      }
+    },
+    "route": "requester"
+  },
+  "once_false": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": false
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "options[].once must be true or omitted"
+      }
+    },
+    "route": "requester"
+  },
+  "once_not_boolean": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": null
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "options[].once must be true or omitted"
+      }
+    },
+    "route": "requester"
+  },
+  "once_on_decline": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send",
+          "once": true
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "options[].once requires effect grant"
+      }
+    },
+    "route": "requester"
+  },
+  "once_on_other_kind": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "package",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "options[].once requires consent kind"
+      }
+    },
+    "route": "requester"
+  },
+  "once_without_complete": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "transient_preview": {
+        "label": "Email",
+        "text": "To: \"Zoë Example\" <zoe@example.com>\nSubject: Café on Friday\n\n\tHi Zoë,\n\tSee you at \"Le Café\" — 10:00 ☕\n\t— Ana\n"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "options[].once requires transient_preview.complete: true"
+      }
+    },
+    "route": "requester"
+  },
+  "once_without_preview": {
+    "method": "consent.request",
+    "params": {
+      "default": "deny",
+      "expires_in_ms": 60000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "execute",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "send",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email?",
+      "scope": {
+        "operation": "mail.send"
+      },
+      "target": {
+        "kind": "app",
+        "label": "Mail"
+      },
+      "title": "Send an email",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "options[].once requires transient_preview.complete: true"
+      }
+    },
+    "route": "requester"
+  }
+}

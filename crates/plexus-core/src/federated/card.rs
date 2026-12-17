@@ -187,7 +187,14 @@ impl PreparedCard {
         let mut offer = PairedRuleOffer::new(
             PairedRuleHolder::new(binding.caller.clone()),
             declaration,
-            ["allow_once", "deny_once"],
+            if declaration.is_email_send() {
+                [
+                    crate::consent_card::OPTION_APPROVE,
+                    crate::consent_card::OPTION_DENY,
+                ]
+            } else {
+                ["allow_once", "deny_once"]
+            },
         );
         if self.record.standing_choices_offered {
             offer.choices.insert("deny_always".into(), vec![]);
@@ -327,6 +334,7 @@ impl PreparedCard {
                 args_digest: &record.binding.args_digest,
                 expires_in_ms: context.expires_in_ms,
                 transient_preview: None,
+                email_preview: None,
             },
             input.prompt,
             Value::Array(choice_options(record.standing_choices_offered)),

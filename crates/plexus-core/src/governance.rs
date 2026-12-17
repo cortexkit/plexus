@@ -700,6 +700,7 @@ pub enum Denial {
     ConsentUnavailable {
         action: String,
     },
+    EmailSendCardRequired,
     FederatedConsentDenied,
     FederatedPairingEnded,
     FederatedLivenessUnavailable,
@@ -728,6 +729,13 @@ pub enum Denial {
     ArgumentUndeclared {
         field: String,
     },
+    EmailArgumentUnsupported {
+        field: String,
+    },
+    ActionUnavailable {
+        code: String,
+    },
+    EmailSenderUnverified,
     RecipientArgumentInvalid {
         pointer: String,
     },
@@ -802,7 +810,14 @@ fn layered_grant_refusal(
 }
 
 impl Denial {
-    pub fn reason_code(&self) -> &'static str {
+    pub fn reason_code(&self) -> &str {
+        match self {
+            Self::ActionUnavailable { code } => code,
+            _ => self.static_reason_code(),
+        }
+    }
+
+    pub(crate) fn static_reason_code(&self) -> &'static str {
         match self {
             Self::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
             Self::PluginToolUnavailable => "plugin_tool_unavailable",
@@ -810,13 +825,16 @@ impl Denial {
             Self::BotActionRequiresFacade => "bot_action_requires_facade",
             Self::OwnershipProofMissing => "ownership_proof_missing",
             Self::CredentialMaterialForbidden => "credential_material_forbidden",
-            Self::ConsentUnavailable { .. } => "consent_unavailable",
+            Self::ConsentUnavailable { .. } | Self::EmailSendCardRequired => "consent_unavailable",
             Self::FederatedConsentDenied => "consent_denied",
             Self::FederatedPairingEnded => "federated_pairing_ended",
             Self::FederatedLivenessUnavailable => "federated_liveness_unavailable",
             Self::AccessPending { .. } => "access_pending",
             Self::ConsentRefused { code, .. } => code,
             Self::RecipientArgumentInvalid { .. } => "recipient_argument_invalid",
+            Self::EmailArgumentUnsupported { .. } => "email_argument_unsupported",
+            Self::ActionUnavailable { .. } => "action_unavailable",
+            Self::EmailSenderUnverified => "email_sender_unverified",
             Self::ApprovalPreviewTooLong { .. } => "approval_preview_too_long",
             Self::Resolver(reason) => match reason {
                 ResolverDenial::StoreFailure => "store_failure",
@@ -1337,13 +1355,20 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
         Denial::AgentScopeRequired => "agent_scope_required",
-        Denial::ConsentUnavailable { .. } => "consent_unavailable",
+        Denial::ConsentUnavailable { .. } | Denial::EmailSendCardRequired => "consent_unavailable",
         Denial::AccessPending { .. } => "access_pending",
         Denial::ConsentRefused { code, .. } => code,
         Denial::FederatedConsentDenied => "consent_denied",
         Denial::FederatedPairingEnded => "federated_pairing_ended",
         Denial::FederatedLivenessUnavailable => "federated_liveness_unavailable",
         Denial::RecipientArgumentInvalid { .. } => "recipient_argument_invalid",
+        Denial::EmailArgumentUnsupported { field } => {
+            return format!(
+            "pipeline_denied{{gate: {gate}, denial: email_argument_unsupported, field: {field}}}"
+        )
+        }
+        Denial::ActionUnavailable { code } => code,
+        Denial::EmailSenderUnverified => "email_sender_unverified",
         Denial::ApprovalPreviewTooLong { .. } => "approval_preview_too_long",
         Denial::Connection(reason) => match reason {
             ConnectionDenial::NotFound => "Connection(NotFound)",
@@ -2590,6 +2615,15 @@ where
         if !self.request_admin(&request, decider)? {
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
+        // The generic Requests page cannot show the complete Send preview.
+        // Keep the request pending so the person can answer its own card.
+        if request
+            .rule_offer
+            .as_ref()
+            .is_some_and(|offer| offer.email_sender.is_some())
+        {
+            return Err(Denial::EmailSendCardRequired);
+        }
         if !self
             .store
             .decide_action_request(principal, request_id, true, decider)
@@ -2833,6 +2867,24 @@ where
             return self
                 .authorize(request)
                 .map(|reservation| self.dispatch_checked(&reservation));
+        }
+        // A retry that omitted a reviewed fixed argument must find the same
+        // held call as one that supplied the pinned value explicitly.
+        if self.consent_cards.is_some() && request.scope.is_some() {
+            if let Some(connection) = self
+                .store
+                .connection_for_invoke(&request.principal, &request.connection_id)
+                .map_err(|_| Denial::StoreFailure)?
+            {
+                if let Ok(declaration) = self
+                    .store
+                    .reviewed_target_declaration(&connection.app_key, &request.action)
+                {
+                    if let Err(denial) = declaration.prepare_args(&mut request.args) {
+                        return Err(self.audited_refusal(&request, denial));
+                    }
+                }
+            }
         }
         if let (Some(cards), Some(scope)) = (&self.consent_cards, request.scope.as_ref()) {
             if let Some(key) = request.call_key.as_deref() {
@@ -3310,7 +3362,12 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::Connection(_) | Denial::PluginToolUnavailable => "connection",
         // An undeclared argument is judged against the schema pinned on the
         // catalog row, so it is audited as a catalog gate refusal.
-        Denial::Catalog(_) | Denial::ArgumentUndeclared { .. } => "catalog",
+        Denial::Catalog(_)
+        | Denial::ArgumentUndeclared { .. }
+        | Denial::EmailArgumentUnsupported { .. }
+        | Denial::ActionUnavailable { .. } => "catalog",
+        Denial::EmailSenderUnverified => "credential",
+        Denial::EmailSendCardRequired => "policy",
         Denial::RecipientArgumentInvalid { .. } => "recipients",
         Denial::ApprovalPreviewTooLong { .. } => "policy",
         Denial::Grant(_)

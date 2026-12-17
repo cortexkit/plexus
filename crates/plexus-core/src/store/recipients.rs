@@ -36,13 +36,14 @@ pub(super) fn declaration_in(
         Some(Declaration {
             targets: baseline.targets.clone(),
             words: baseline.words.clone(),
+            args_allowed: baseline.args_allowed.clone(),
+            args_fixed: baseline.args_fixed.clone(),
+            email_send: baseline.email_send,
+            unavailable: baseline.unavailable.clone(),
         })
     } else if manifest.tools == Some(crate::manifest::Tools::FromServer) {
         // A server-listed tool has no reviewed targets unless an override names them.
-        Some(Declaration {
-            targets: None,
-            words: None,
-        })
+        Some(Declaration::default())
     } else {
         None
     }

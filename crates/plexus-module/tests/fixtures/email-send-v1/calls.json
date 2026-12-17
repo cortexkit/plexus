@@ -1,0 +1,697 @@
+{
+  "consent_request": {
+    "local": {
+      "method": "consent.request",
+      "params": {
+        "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
+        "dedup_key": "req_mail_fixture",
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "facts": [
+          {
+            "label": "Action",
+            "value": "Send message"
+          },
+          {
+            "label": "Effect",
+            "value": "Changes data"
+          },
+          {
+            "label": "Signature",
+            "value": "None added"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Send",
+            "once": true
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't send"
+          }
+        ],
+        "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
+        "requester_ref": "req_mail_fixture",
+        "target": {
+          "kind": "service",
+          "label": "Gmail"
+        },
+        "title": "Send message on Gmail",
+        "transient_preview": {
+          "complete": true,
+          "label": "What it sends",
+          "text": "From: ana@work.example\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
+        },
+        "urgency": "normal"
+      }
+    },
+    "paired": {
+      "method": "consent.request",
+      "params": {
+        "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
+        "dedup_key": "sha256:4dd22436cce2de5f643c5613c38d628fd24f0d2c160af001821d33ef85aa4190",
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "facts": [
+          {
+            "label": "Action",
+            "value": "Send message"
+          },
+          {
+            "label": "Effect",
+            "value": "Changes data"
+          },
+          {
+            "label": "Signature",
+            "value": "None added"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Send",
+            "once": true
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't send"
+          }
+        ],
+        "prompt": "make changes in Gmail (Send message)",
+        "requester_ref": "fedcard_mail_fixture",
+        "target": {
+          "kind": "service",
+          "label": "Gmail"
+        },
+        "title": "Send message on Gmail",
+        "transient_preview": {
+          "complete": true,
+          "label": "What it sends",
+          "text": "From: ana@work.example\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
+        },
+        "urgency": "normal"
+      }
+    }
+  },
+  "discovery": {
+    "paired_desktop": {
+      "reply": {
+        "senders": [
+          {
+            "account_id": "google-account-ana",
+            "address": "ana@work.example",
+            "available": true,
+            "connection_id": "gmail-work",
+            "credential_id": "oauth:google-workspace:work",
+            "service": "Gmail"
+          }
+        ]
+      },
+      "request": {
+        "method": "connections.email_senders",
+        "params": {
+          "connection_id": "gmail-work"
+        }
+      }
+    },
+    "paired_phone": {
+      "reply": {
+        "senders": [
+          {
+            "account_id": "google-account-ana",
+            "address": "ana@work.example",
+            "available": true,
+            "connection_id": "gmail-work",
+            "credential_id": "oauth:google-workspace:work",
+            "service": "Gmail"
+          }
+        ]
+      },
+      "request": {
+        "method": "connections.email_senders",
+        "params": {
+          "connection_id": "gmail-work"
+        }
+      }
+    },
+    "reply": {
+      "senders": [
+        {
+          "account_id": "google-account-ana",
+          "address": "ana@work.example",
+          "available": true,
+          "connection_id": "gmail-work",
+          "credential_id": "oauth:google-workspace:work",
+          "service": "Gmail"
+        }
+      ]
+    },
+    "request": {
+      "method": "connections.email_senders",
+      "params": {}
+    }
+  },
+  "permissions_list": {
+    "reply": {
+      "result": {
+        "grants": [
+          {
+            "agent_id": "agent-mail",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "exact",
+                "value": "zoe@example.com"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_exact",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to zoe@example.com",
+            "subject_label": "Gmail"
+          },
+          {
+            "agent_id": "agent-mail",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "domain",
+                "value": "example.com"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_domain",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone at example.com",
+            "subject_label": "Gmail"
+          },
+          {
+            "agent_id": "agent-mail",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "anyone"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_anyone",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone",
+            "subject_label": "Gmail"
+          },
+          {
+            "agent_id": "agent-mail",
+            "effect": "deny",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "exact",
+                "value": "block@example.com"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_block",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may not send email from ana@work.example to block@example.com",
+            "subject_label": "Gmail"
+          }
+        ]
+      }
+    },
+    "request": {
+      "method": "permissions.list",
+      "params": {
+        "agent_id": "agent-mail"
+      }
+    }
+  },
+  "refusals": {
+    "email_argument_unsupported": {
+      "action": "send_message",
+      "args": {
+        "bcc": [
+          "lee@example.com"
+        ],
+        "body": "First line.\nSecond line.",
+        "cc": [
+          "sam@example.com"
+        ],
+        "htmlBody": "Not previewed",
+        "subject": "Status",
+        "to": [
+          "zoe@example.com"
+        ]
+      },
+      "reply": {
+        "error": {
+          "code": "email_argument_unsupported",
+          "field": "htmlBody",
+          "message": "governance denied the connector operation",
+          "terminal": true,
+          "transmission": "not_sent"
+        }
+      }
+    },
+    "email_rule_required": {
+      "reply": {
+        "code": "email_rule_required",
+        "detail": {
+          "action": "send_message",
+          "field": "action"
+        },
+        "message": "Email actions need an account-bound email rule"
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "action": "send_message",
+          "connection_id": "gmail-work",
+          "effect": "allow",
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    },
+    "email_scope_changed": {
+      "reply": {
+        "code": "email_scope_changed",
+        "detail": {
+          "entries": [
+            {
+              "connection_id": "gmail-work",
+              "reason": "account_changed"
+            }
+          ]
+        },
+        "message": "The reviewed sign-ins changed. Review the current accounts and try again."
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "allow",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "exact",
+              "value": "later@example.com"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    },
+    "invalid_target_value": {
+      "reply": {
+        "code": "invalid_target_value",
+        "detail": {
+          "field": "email.recipients.value"
+        },
+        "message": "that target value cannot be used with this scope"
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "allow",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "exact",
+              "value": "not an address"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    },
+    "public_mail_domain": {
+      "reply": {
+        "code": "public_mail_domain",
+        "detail": {
+          "field": "email.recipients.value"
+        },
+        "message": "a domain rule cannot cover a public mail domain"
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "allow",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "domain",
+              "value": "gmail.com"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    }
+  },
+  "rules_add": {
+    "anyone": {
+      "reply": {
+        "rules": [
+          {
+            "agent_id": "agent-mail",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "anyone"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_anyone",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone",
+            "subject_label": "Gmail"
+          }
+        ]
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "allow",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "anyone"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    },
+    "block": {
+      "reply": {
+        "rules": [
+          {
+            "agent_id": "agent-mail",
+            "effect": "deny",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "exact",
+                "value": "block@example.com"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_block",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may not send email from ana@work.example to block@example.com",
+            "subject_label": "Gmail"
+          }
+        ]
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "block",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "exact",
+              "value": "block@example.com"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    },
+    "domain": {
+      "reply": {
+        "rules": [
+          {
+            "agent_id": "agent-mail",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "domain",
+                "value": "example.com"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_domain",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to anyone at example.com",
+            "subject_label": "Gmail"
+          }
+        ]
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "allow",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "domain",
+              "value": "example.com"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    },
+    "exact": {
+      "reply": {
+        "rules": [
+          {
+            "agent_id": "agent-mail",
+            "email_scope": {
+              "account": {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "credential_id": "oauth:google-workspace:work"
+              },
+              "computer": "0123456789abcdef0123456789abcdef",
+              "from": [
+                "ana@work.example"
+              ],
+              "method": "gmail",
+              "recipients": {
+                "kind": "exact",
+                "value": "zoe@example.com"
+              }
+            },
+            "granted_at_ms": 1767484800000,
+            "holder": {
+              "agent_id": "agent-mail",
+              "kind": "agent",
+              "label": "a Fonso (agent-mail)"
+            },
+            "id": "plxe_fixture_exact",
+            "module": "plexus",
+            "scope": "email_send",
+            "scope_label": "a Fonso (agent-mail) may send email from ana@work.example to zoe@example.com",
+            "subject_label": "Gmail"
+          }
+        ]
+      },
+      "request": {
+        "method": "rules.add",
+        "params": {
+          "effect": "allow",
+          "email": {
+            "accounts": [
+              {
+                "account_id": "google-account-ana",
+                "address": "ana@work.example",
+                "connection_id": "gmail-work",
+                "credential_id": "oauth:google-workspace:work"
+              }
+            ],
+            "recipients": {
+              "kind": "exact",
+              "value": "zoe@example.com"
+            }
+          },
+          "holder": {
+            "agent_id": "agent-mail",
+            "kind": "agent"
+          }
+        }
+      }
+    }
+  }
+}

@@ -28,6 +28,8 @@ pub(super) const REMOVE_MCP: &str = "connections.remove_mcp";
 
 #[path = "connections_app/added_mcp.rs"]
 mod added_mcp;
+#[path = "app_ops/email.rs"]
+mod email;
 #[path = "connections_app/tools.rs"]
 mod tools;
 
@@ -229,6 +231,9 @@ impl Request {
         };
         debug_assert_eq!(envelope.method, method.name());
         match method {
+            Method::AddRule if envelope.params.get("email").is_some() => {
+                self.add_email_rule(state, envelope.params).await
+            }
             Method::AddRule => self.add_rule(state, decode(envelope.params)?).await,
             Method::ListPolicies => self.list_policies(state, decode(envelope.params)?).await,
             Method::SetPolicy => self.set_policy(state, decode(envelope.params)?).await,
@@ -372,6 +377,10 @@ impl Request {
             .store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
+                if manifest.actions_baseline.iter().any(|action| action.name == params.action && action.email_send == Some(true)) {
+                    return Err(ErrorBody::new("email_rule_required", "Email actions need an account-bound email rule")
+                        .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(&params.action)})));
+                }
                 let allow = matches!(params.effect, Effect::Allow);
                 let catalog = if params.action != "*" && (allow || manifest.tools.is_some()) {
                     store

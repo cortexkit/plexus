@@ -290,14 +290,27 @@ where
         let Some(scope) = scope else {
             return Ok(());
         };
-        let preview =
-            self.plugin_preview(&connection.app_key, &request.action, &request.args_snapshot)?;
+        let email = offer
+            .email_sender
+            .as_ref()
+            .map(|sender| {
+                crate::consent_card::email::build(&request.args_snapshot, sender, &request.action)
+                    .map(|(preview, _)| preview)
+            })
+            .transpose()?;
+        let preview = if let Some(email) = &email {
+            cards
+                .supports_transient_preview_once()
+                .then(|| email.clone())
+        } else {
+            self.plugin_preview(&connection.app_key, &request.action, &request.args_snapshot)?
+        };
         if preview.is_some() {
             // Mark first: the cancellation below must clear the arguments too.
             self.store
                 .mark_transient_preview_request(&connection.principal, request_id)
                 .map_err(|_| Denial::StoreFailure)?;
-            if !cards.supports_transient_preview() {
+            if email.is_none() && !cards.supports_transient_preview() {
                 crate::diag!(warn consent:
                     "consent card for request {request_id} was not filed: Approvals does not advertise {}",
                     crate::consent_card::transient_preview::CAPABILITY
@@ -320,6 +333,7 @@ where
             args_digest: &request.args_hash,
             expires_in_ms,
             transient_preview: preview.as_ref(),
+            email_preview: email.as_ref(),
         };
         if let Err(error) = cards.file(
             &self.store,
@@ -448,17 +462,30 @@ where
         id: &str,
         record: &Value,
     ) -> Option<Denial> {
-        let expected = self
-            .store
-            .connection(&request.principal, &request.connection_id)
-            .ok()
-            .flatten()
-            .and_then(|connection| {
-                self.plugin_preview(&connection.app_key, &request.action, &request.args_snapshot)
+        let email_sender = request
+            .rule_offer
+            .as_ref()
+            .and_then(|offer| offer.email_sender.as_ref());
+        let preview = if let Some(sender) = email_sender {
+            crate::consent_card::email::build(&request.args_snapshot, sender, &request.action)
+                .ok()
+                .map(|(preview, _)| preview)
+        } else {
+            self.store
+                .connection(&request.principal, &request.connection_id)
+                .ok()
+                .flatten()
+                .and_then(|connection| {
+                    self.plugin_preview(
+                        &connection.app_key,
+                        &request.action,
+                        &request.args_snapshot,
+                    )
                     .ok()
                     .flatten()
-            })
-            .and_then(|preview| preview.digest().ok());
+                })
+        };
+        let expected = preview.and_then(|preview| preview.digest().ok());
         if expected.is_some_and(|digest| preview_digest_matches(record, &digest)) {
             return None;
         }

@@ -14,15 +14,68 @@ pub(crate) const ALWAYS_ACTION: &str = "always_action";
 pub(crate) struct Declaration {
     pub targets: Option<Vec<TargetDeclaration>>,
     pub words: Option<ActionWords>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args_allowed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args_fixed: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_send: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 impl Declaration {
+    pub(crate) fn is_email_send(&self) -> bool {
+        self.email_send == Some(true)
+    }
+
+    pub(crate) fn prepare_args(
+        &self,
+        args: &mut serde_json::Value,
+    ) -> Result<(), crate::governance::Denial> {
+        use crate::governance::Denial;
+
+        if let Some(code) = &self.unavailable {
+            return Err(Denial::ActionUnavailable { code: code.clone() });
+        }
+        if self.args_allowed.is_none() && self.args_fixed.is_none() {
+            return Ok(());
+        }
+        let fields = args
+            .as_object_mut()
+            .ok_or_else(|| Denial::EmailArgumentUnsupported {
+                field: "args".into(),
+            })?;
+        let unsupported = |field: &str| Denial::EmailArgumentUnsupported {
+            field: field.into(),
+        };
+        if let Some(fixed) = &self.args_fixed {
+            for (field, value) in fixed {
+                // Omitting a parameter can let the server add content the
+                // person didn't approve (for example Gmail adding a signature).
+                match fields.entry(field.clone()) {
+                    serde_json::map::Entry::Vacant(slot) => {
+                        slot.insert(value.clone());
+                    }
+                    serde_json::map::Entry::Occupied(slot) if slot.get() == value => {}
+                    serde_json::map::Entry::Occupied(_) => return Err(unsupported(field)),
+                }
+            }
+        }
+        if let Some(allowed) = &self.args_allowed {
+            if let Some(field) = fields.keys().find(|field| !allowed.contains(field)) {
+                return Err(unsupported(field));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn hash(&self) -> String {
         let value =
             serde_json::to_value(self).expect("reviewed targets and words are serializable");
         crate::jcs::sha256_tagged(
-            &crate::jcs::canonicalize(&value)
-                .expect("reviewed targets and words contain only strings"),
+            &crate::jcs::canonicalize_exact_integers(&value)
+                .expect("reviewed action declarations are valid JSON"),
         )
     }
 }
@@ -34,6 +87,10 @@ pub(crate) struct RuleOffer<H = LocalRuleHolder> {
     pub holder: H,
     pub declaration_hash: String,
     pub complete_preview: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_sender: Option<crate::email::Account>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_email_transient: Option<bool>,
     pub words: Option<ActionWords>,
     pub choices: BTreeMap<String, Vec<OfferedRule<H>>>,
 }
@@ -112,6 +169,8 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
             holder,
             declaration_hash: declaration.hash(),
             complete_preview: declaration.targets.is_some(),
+            email_sender: None,
+            paired_email_transient: None,
             words: declaration.words.clone(),
             choices: choices.into_iter().map(|id| (id.into(), vec![])).collect(),
         }

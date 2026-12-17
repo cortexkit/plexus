@@ -633,6 +633,8 @@ pub fn now_ms() -> i64 {
 #[path = "store/store_contract_tests.rs"]
 mod store_contract_tests;
 
+#[path = "store/email_rules.rs"]
+pub mod email_rules;
 #[cfg(test)]
 #[path = "store/storage_tests.rs"]
 mod tests;

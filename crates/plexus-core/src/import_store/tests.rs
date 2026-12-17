@@ -97,6 +97,36 @@ fn target_rules_survive_store_cutover_but_local_card_withdrawals_do_not() {
 }
 
 #[test]
+fn email_rules_keep_the_reviewed_account_and_actions_on_import() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    drop(source);
+    f.mutate_source(
+        r#"INSERT INTO email_rules VALUES ('plxe_fixture','direct','c','agent-mail','oauth:google-workspace:work',
+          'google-account','ana@work.example','["send_message"]','domain','work.example','allow',1,NULL);"#,
+    );
+    let report = f.import();
+    let carried = report
+        .iter()
+        .find(|row| row.table == "email_rules")
+        .unwrap();
+    assert_eq!((carried.read, carried.carried, carried.scrubbed), (1, 1, 0));
+    let dest = f.destination();
+    assert_eq!(
+        scalar::<i64>(
+            &dest,
+            r#"SELECT count(*) FROM email_rules
+        WHERE rule_id='plxe_fixture' AND owner='direct' AND connection_id='c' AND agent_id='agent-mail'
+          AND credential_id='oauth:google-workspace:work' AND account_id='google-account' AND address='ana@work.example'
+          AND actions_json='["send_message"]' AND recipient_kind='domain' AND recipient_value='work.example'
+          AND effect='allow' AND revoked_at_ms IS NULL"#
+        ),
+        1
+    );
+}
+
+#[test]
 fn route_fact_reports_survive_store_cutover() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
@@ -1121,6 +1151,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "federated_processed_cards"
             | "connector_home_generation"
             | "target_rules"
+            | "email_rules"
             | "usage_outbox"
             | "route_fact_outbox" => (0, 0, 0),
             _ => (1, 1, 0),

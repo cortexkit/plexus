@@ -54,6 +54,25 @@ Use `"actions_baseline": []` if there are no overrides.
 These overrides cannot declare `input_schema`; the server supplies the schema.
 Without `tools`, discovery continues to hold undeclared tools for review.
 
+A server-listed override can also declare these members. They are refused by
+field name on manifests without `"tools": "from_server"`.
+
+- `args_allowed`: the list of top-level argument names a call may supply. An
+  extra argument refuses `email_argument_unsupported` with the field name,
+  before a card or reservation exists.
+- `args_fixed`: top-level argument names and their required JSON values. Plexus
+  inserts omitted values before it binds the approval, builds the preview, or
+  dispatches. A supplied value that differs refuses `email_argument_unsupported`
+  with the field name. When both members are declared, list the fixed names in
+  `args_allowed` as well. Gmail pins `"includeSignature": false` because an
+  omitted argument might let Gmail add text the person didn't see.
+- `email_send: true`: require a verified sender and either a Send-once approval
+  for the complete message or a standing email rule for the current sender and
+  every recipient. Generic action and target rules and an allow policy don't
+  pre-approve these actions. Their cards never offer Always choices.
+- `unavailable`: a refusal code for a tool the server lists but Plexus cannot
+  yet safely run. The call refuses with that code without a card or a send.
+
 An explicit `readOnlyHint: true` labels a tool read. Otherwise an explicit
 `destructiveHint: true` labels it destructive; an annotations object without
 either hint labels it write, and no annotations object leaves it unclassified.
@@ -102,8 +121,9 @@ asks only for the declared property as a string enum offering `allow_once`. The
 answer is a new `tools/call` with a new id, the same name and arguments,
 `inputResponses`, and the server's `requestState` echoed when present. It is a
 new outgoing leg under the same connector-home gate and lease deadline. A call
-allowed by policy alone, a read that ran without a card, and a paired caller's
-call carry no consent.
+allowed by policy alone or a read that ran without a card carries no consent.
+A paired Gmail send must have an explicit Send answer; older paired standing
+grants do not count as consent.
 
 Any other request, or a second request after the answer, ends the call as
 not sent with `server_input_required_unsupported`: the service asked for an

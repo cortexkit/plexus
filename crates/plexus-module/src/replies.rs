@@ -64,6 +64,9 @@ pub(super) fn map_contains_secret_input(value: &serde_json::Map<String, Value>) 
 pub(super) const CONSENT_PENDING_TEXT: &str = "Waiting for the user to approve <service> <action>. The request has gone to them. End your turn now; you will be resumed with the answer, and then you should run this same call again.";
 
 pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
+    if matches!(denial, plexus_core::Denial::EmailSendCardRequired) {
+        return json!({"error":{"code":"consent_unavailable","message":"Review and approve this email on its Send card.","transmission":"not_sent"}});
+    }
     if matches!(
         denial,
         plexus_core::Denial::Policy(plexus_core::PolicyDenial::TargetDeclarationChanged)
@@ -136,8 +139,18 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     }
     // Name the refused argument so the caller can drop it. Only the name is
     // echoed, never the argument's value.
-    if let plexus_core::Denial::ArgumentUndeclared { field } = denial {
+    if let plexus_core::Denial::ArgumentUndeclared { field }
+    | plexus_core::Denial::EmailArgumentUnsupported { field } = denial
+    {
         response["error"]["field"] = json!(plexus_core::text::refusal_echo(field));
+    }
+    if matches!(
+        denial,
+        plexus_core::Denial::EmailArgumentUnsupported { .. }
+            | plexus_core::Denial::ActionUnavailable { .. }
+            | plexus_core::Denial::EmailSenderUnverified
+    ) {
+        response["error"]["transmission"] = json!("not_sent");
     }
     if let plexus_core::Denial::ConsentUnavailable { action } = denial {
         let action = plexus_core::text::refusal_echo(action);

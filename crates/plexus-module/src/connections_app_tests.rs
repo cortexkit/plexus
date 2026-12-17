@@ -6,6 +6,7 @@ use plexus_core::web_search::{ExaRestBackend, WebSearchService};
 
 mod added_mcp;
 mod app_ops;
+mod email_send;
 mod sign_in_scopes;
 mod tools;
 

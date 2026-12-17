@@ -7,6 +7,10 @@
 //! request.
 use super::*;
 use plexus_core::permissions::{self as core_permissions, RevokeOutcome, RuleDateZone};
+use plexus_core::storage::{
+    email_rules::EmailRule,
+    target_rules::{RuleEffect, RuleHolder},
+};
 use std::collections::BTreeSet;
 
 pub(super) const OPERATOR_REQUIRED: &str = "permissions_operator_required";
@@ -108,6 +112,11 @@ pub(super) async fn run(
         Ok(None) => return Ok(invalid("id", "string_required")),
         Err(refusal) => return Ok(refusal),
     };
+    if id.starts_with("plxe_") {
+        if let Err(error) = email_computer(state) {
+            return Ok(json!({"error": error}));
+        }
+    }
     if matches!(binding.principal, Principal::Direct) {
         let summary = match revoke_summary(state, id, now).await {
             Ok(summary) => summary,
@@ -127,6 +136,32 @@ async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<Strin
 
     let store = state.store();
     let missing = || json!({"result":{"outcome":"not_found"}});
+    if id.starts_with("plxe_") {
+        let rule = blocking_section(|| {
+            let revoked = store.email_rule_revoked("direct", id)?;
+            if revoked != Some(false) {
+                return Ok((revoked, None));
+            }
+            let rule = store
+                .list_email_rules("direct", None)?
+                .into_iter()
+                .find(|row| row.rule_id == id);
+            Ok((revoked, rule))
+        })
+        .map_err(revoke_failure)?;
+        return match rule {
+            (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
+            (Some(false), Some(rule)) => {
+                let agent = agent_name(state, &rule.agent_id).await;
+                let scope = email_rule_label(&rule, &agent);
+                Ok(format!(
+                    "Remove: {}",
+                    label(&scope, 192, "this standing email rule")
+                ))
+            }
+            _ => Err(missing()),
+        };
+    }
     if id.starts_with("plxr_") {
         let (revoked, rule) = blocking_section(|| {
             let revoked = store.target_rule_revoked("direct", id)?;
@@ -215,9 +250,10 @@ pub(super) async fn list_reply(
     let rows = blocking_section(|| {
         let grants = state.runtime.engine.list_permissions(agent_id, now)?;
         let rules = core_permissions::list_rules(state.store(), agent_id, now, zone)?;
-        Ok((grants, rules))
+        let email = state.store().list_email_rules("direct", agent_id)?;
+        Ok((grants, rules, email))
     });
-    let (mut grants, rules) = match rows {
+    let (mut grants, rules, email) = match rows {
         Ok(rows) => rows,
         Err(core_permissions::ListError::LivenessUnavailable) => {
             return json!({"error": {
@@ -237,7 +273,16 @@ pub(super) async fn list_reply(
     let agents: Vec<_> = rules
         .iter()
         .filter_map(core_permissions::RuleRow::agent_id)
+        .chain(email.iter().map(|row| row.agent_id.as_str()))
         .collect();
+    let computer = if email.is_empty() {
+        ""
+    } else {
+        match email_computer(state) {
+            Ok(computer) => computer,
+            Err(error) => return json!({"error": error}),
+        }
+    };
     let pairings: BTreeSet<_> = rules
         .iter()
         .filter_map(core_permissions::RuleRow::pairing_key)
@@ -254,7 +299,57 @@ pub(super) async fn list_reply(
             .and_then(|(fingerprint, pairing)| pairings.get(&(fingerprint.into(), pairing.into())));
         row.to_wire(agent.map(String::as_str), peer.map(String::as_str))
     }));
+    grants.extend(
+        email.iter().map(|row| {
+            email_rule_row(row, computer, agents.get(&row.agent_id).map(String::as_str))
+        }),
+    );
     json!({"result": {"grants": grants}})
+}
+
+pub(super) fn email_computer(state: &ModuleState) -> Result<&str, ErrorBody> {
+    state
+        .runtime
+        .machine_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            ErrorBody::new(
+                "store_failure",
+                "The daemon did not provide a computer identifier for email rules",
+            )
+        })
+}
+
+fn email_rule_label(rule: &EmailRule, holder: &str) -> String {
+    let modal = if rule.effect == RuleEffect::Allow {
+        "may"
+    } else {
+        "may not"
+    };
+    format!(
+        "{holder} {modal} send email from {} to {}",
+        rule.account.address,
+        rule.recipients.label()
+    )
+}
+
+pub(super) fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Option<&str>) -> Value {
+    let holder = RuleHolder::Agent(rule.agent_id.clone())
+        .local_label(fleet_label)
+        .expect("an email rule holder is local");
+    let mut row = json!({
+        "id":rule.rule_id, "module":"plexus", "agent_id":rule.agent_id,
+        "holder":{"kind":"agent", "agent_id":rule.agent_id, "label":holder},
+        "subject_label":"Gmail", "scope":"email_send", "scope_label":email_rule_label(rule, &holder),
+        "granted_at_ms": rule.created_at_ms,
+        "email_scope": {"method":"gmail", "computer":computer, "account":rule.account,
+            "from":[rule.account.address], "recipients":rule.recipients},
+    });
+    if rule.effect == RuleEffect::Deny {
+        row["effect"] = json!("deny");
+    }
+    row
 }
 
 fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
