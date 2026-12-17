@@ -259,18 +259,35 @@ where
                 .connection(&request.principal, &request.connection_id)
         }
         .map_err(|_| Denial::StoreFailure)?;
-        if request.reject_plugin_connections
-            && connection
-                .as_ref()
-                .is_some_and(|row| row.principal == crate::storage::catalog_plugins::OWNER)
-        {
-            return Err(self.audited_refusal(&request, Denial::PluginToolUnavailable));
+        if request.reject_plugin_connections {
+            // Catalog install records also cover revoked plugin connections.
+            // The owner alone is not enough: ordinary connectors use it too.
+            let is_plugin = self
+                .store
+                .catalog_plugin_awaiting_recovery(&request.connection_id)
+                || match &connection {
+                    Some(row) => self.store.is_catalog_plugin_connection(
+                        &row.principal,
+                        &row.connection_id,
+                        &row.app_key,
+                    ),
+                    // The shared connection lookup can hide a plugin if the
+                    // caller has no grant. Generic invoke must still refuse it.
+                    None => self
+                        .store
+                        .has_catalog_plugin_install(&request.connection_id),
+                }
+                .map_err(|_| Denial::StoreFailure)?;
+            if is_plugin {
+                return Err(self.audited_refusal(&request, Denial::PluginToolUnavailable));
+            }
         }
         // Invoke lookup hides shared connections with no module grant. An
         // installed plugin must still report the missing pair in that case.
-        let plugin_grant = if connection
-            .as_ref()
-            .is_none_or(|row| row.principal == crate::storage::catalog_plugins::OWNER)
+        let plugin_grant = if !request.reject_plugin_connections
+            && connection
+                .as_ref()
+                .is_none_or(|row| row.principal == crate::storage::catalog_plugins::OWNER)
         {
             match self.check_plugin_pair(&request) {
                 Ok(granted) => granted,

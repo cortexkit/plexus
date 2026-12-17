@@ -31,7 +31,7 @@
     "call_mode": "codemode",
     "principal": {
       "kind": "reserved",
-      "module_id": "prefrontal"
+      "module_id": "basal"
     },
     "scope": {
       "attributes": {

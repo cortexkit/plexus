@@ -15,8 +15,8 @@
         "title": "Zeta Workspace Search"
       }
     },
-    "catalog_digest": "sha256:44204c3aac6dc002080f78ff624e5df2e2643d02ca3ddabb64a75fb261976e7b",
-    "generation": "sha256:52685a9b59d9cc9ee8b9dc159bb24918ccef6456732ecd19d9878b35d40b2a1f",
+    "catalog_digest": "sha256:d88ed8a565ce2a68d8f8396a2693d6d3a517c300b1812a2a857215b8e3430bf8",
+    "generation": "sha256:55a5f5660ca45a73e94315534a7d1f1c8a56fb60ec6c82ce6f9da0973709015a",
     "tools": [
       {
         "capabilities": [

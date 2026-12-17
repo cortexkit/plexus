@@ -16,7 +16,7 @@
 //! | `github_bot_speak` | every selector except `create_issue` and `create_pull_request`: comment, edit comment, review, react, edit, close, reopen, assignees, labels, and the reads they depend on |
 //! | `github_bot_open_issues` | `create_issue` |
 //! | `github_bot_open_pull_requests` | `create_pull_request` |
-//! | `plugin_access` | Prefrontal invoke grants for one agent on an installed plugin connection with a live Prefrontal module invoke grant |
+//! | `plugin_access` | Basal invoke grants for one agent on an installed plugin connection with a live Basal module invoke grant |
 //!
 //! Module search grants fold across connections into one `web_search` and
 //! one `code_search` row per module. A bot selector plexus does not know yet
@@ -38,8 +38,9 @@ use cortexkit_store::StoreError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::github::{PREFRONTAL_MODULE_ID, PREFRONTAL_PRINCIPAL};
-use crate::storage::catalog_plugins::{Install, PluginPairChange, OWNER as PLUGIN_OWNER};
+use crate::storage::catalog_plugins::{
+    Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
+};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
     RevokeRuleOutcome, RuleDisplayDate, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
@@ -329,7 +330,10 @@ fn plugin_rows(
 ) -> rusqlite::Result<Vec<PluginAccessRow>> {
     let carriers: BTreeSet<_> = module_grants
         .iter()
-        .filter(|grant| grant.principal == PLUGIN_OWNER && grant.module_id == PREFRONTAL_MODULE_ID)
+        .filter(|grant| {
+            grant.principal == PLUGIN_OWNER
+                && PLUGIN_CARRIER.strip_prefix("reserved:") == Some(grant.module_id.as_str())
+        })
         .map(|grant| grant.connection_id.as_str())
         .collect();
     let mut titles = BTreeMap::new();
@@ -349,7 +353,7 @@ fn plugin_rows(
         )?
         .is_some_and(|record| {
             record.connection_id == grant.connection_id
-                && record.grantee_principal == PREFRONTAL_PRINCIPAL
+                && record.grantee_principal == PLUGIN_CARRIER
                 && record.authority_kind == "invoke"
         }) {
             continue;
@@ -1862,17 +1866,17 @@ mod plugin_tests {
             conn.execute(
                 "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,
                                      risk_ceiling,action_selectors,created_at_ms)
-                 VALUES ('direct','module-poll',?1,'reserved:prefrontal',NULL,'poll','write','[\"search\",\"update\"]',1),
+                 VALUES ('direct','module-poll',?1,?2,NULL,'poll','write','[\"search\",\"update\"]',1),
                         ('direct','module-other',?1,'reserved:other',NULL,'invoke','write','[\"search\",\"update\"]',1),
-                        ('direct','agent-poll',?1,'reserved:prefrontal','B','poll','read','[\"search\"]',1),
+                        ('direct','agent-poll',?1,?2,'B','poll','read','[\"search\"]',1),
                         ('direct','agent-other',?1,'reserved:other','C','invoke','read','[\"search\"]',1)",
-                [CONNECTION],
+                [CONNECTION, PLUGIN_CARRIER],
             )?;
             conn.execute(
                 "UPDATE grants SET expires_at=42
-                 WHERE connection_id=?1 AND grantee_principal='reserved:prefrontal'
+                 WHERE connection_id=?1 AND grantee_principal=?2
                    AND authority_kind='invoke' AND agent_id IS NULL",
-                [CONNECTION],
+                [CONNECTION, PLUGIN_CARRIER],
             )?;
             Ok(())
         });
@@ -1898,11 +1902,11 @@ mod plugin_tests {
             conn.execute(
                 "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,authority_kind,
                                      risk_ceiling,action_selectors,expires_at,created_at_ms)
-                 VALUES ('direct','a-1',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',NULL,1),
-                        ('direct','a-2',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',NULL,2),
-                        ('direct','a-expired',?1,'reserved:prefrontal','A','invoke','read','[\"search\"]',1,3),
-                        ('direct','a-poll',?1,'reserved:prefrontal','A','poll','read','[\"search\"]',NULL,4)",
-                [CONNECTION],
+                 VALUES ('direct','a-1',?1,?2,'A','invoke','read','[\"search\"]',NULL,1),
+                        ('direct','a-2',?1,?2,'A','invoke','read','[\"search\"]',NULL,2),
+                        ('direct','a-expired',?1,?2,'A','invoke','read','[\"search\"]',1,3),
+                        ('direct','a-poll',?1,?2,'A','poll','read','[\"search\"]',NULL,4)",
+                [CONNECTION, PLUGIN_CARRIER],
             )?;
             Ok(original)
         });

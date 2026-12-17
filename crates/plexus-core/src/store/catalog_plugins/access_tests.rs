@@ -89,8 +89,17 @@ impl Fixture {
             conn.execute(
                 "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,
                   authority_kind,risk_ceiling,action_selectors,expires_at,created_at_ms)
-                 VALUES ('direct',?1,?2,'reserved:prefrontal',?3,?4,?5,?6,?7,0)",
-                params![id, CONNECTION, agent_id, kind, risk, selectors, expires],
+                 VALUES ('direct',?1,?2,?3,?4,?5,?6,?7,?8,0)",
+                params![
+                    id,
+                    CONNECTION,
+                    PLUGIN_CARRIER,
+                    agent_id,
+                    kind,
+                    risk,
+                    selectors,
+                    expires
+                ],
             )?;
             Ok(())
         });

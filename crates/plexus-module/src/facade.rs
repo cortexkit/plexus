@@ -415,16 +415,15 @@ fn facade_tool_reply_inner(
         &mode
     };
     let mode_refusal = tool_provider::mode_refusal(name, admission_mode, plugin_tool);
-    if plugin_tool.is_some()
-        && (mode_refusal.is_some()
-            || federated_route
-            || federated_caller.is_some()
-            || run_id.as_deref().is_none_or(str::is_empty)
-            || route_scope
-                .as_ref()
-                .and_then(CallScope::plugin_run_agent)
-                .is_none())
-    {
+    let local_code_program = mode == CallMode::Codemode
+        && !federated_route
+        && federated_caller.is_none()
+        && run_id.as_deref().is_some_and(|id| !id.is_empty())
+        && route_scope
+            .as_ref()
+            .and_then(CallScope::plugin_run_agent)
+            .is_some();
+    if plugin_tool.is_some() && (mode_refusal.is_some() || !local_code_program) {
         return Ok(plugin_mode_refusal());
     }
     if let Some(refusal) = mode_refusal {
@@ -459,11 +458,17 @@ fn facade_tool_reply_inner(
         }}));
     }
     // role.describe and tool.catalog only describe plexus's tools and carry no
-    // authority. Basal reads them on an unscoped route when it installs a flow,
-    // before any flow scope exists, so they are exempt from the flow-scope
-    // requirement; every real tool still needs a flow scope from Basal.
+    // authority. Basal reads them on an unscoped route when it installs a flow.
+    // Its stamped code-program calls can also use named plugin tools and the
+    // two search tools without a flow scope. A search with a flow scope keeps
+    // its existing flow behavior, regardless of the advertised call mode.
+    let code_program_call = local_code_program
+        && (plugin_tool.is_some()
+            || (principal_key == principal::BASAL_PRINCIPAL
+                && matches!(name, manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL)));
     if !federated_route
         && !tool_provider::is_metadata_op(name)
+        && !code_program_call
         && (mode == CallMode::Flow || ADMITTED_FLOW_CARRIERS.contains(&principal_key.as_str()))
         && !route_scope
             .as_ref()
@@ -1396,9 +1401,22 @@ pub(crate) mod plugin_tests {
         federated: bool,
     ) -> Arc<RouteBindings> {
         let routes = Arc::new(RouteBindings::new());
-        let principal = if federated { "callosum" } else { "prefrontal" };
+        let principal = if federated {
+            "callosum"
+        } else if mode == CallMode::Codemode || mode == CallMode::Flow {
+            plexus_core::storage::catalog_plugins::PLUGIN_CARRIER
+                .strip_prefix("reserved:")
+                .unwrap()
+        } else {
+            "prefrontal"
+        };
         let scope = CallScope {
-            owner: format!("reserved:{principal}"),
+            owner: if federated {
+                "reserved:callosum"
+            } else {
+                "reserved:prefrontal"
+            }
+            .into(),
             scope_ref: "session".into(),
             scope_epoch: 1,
             kind: Some(kind.into()),
