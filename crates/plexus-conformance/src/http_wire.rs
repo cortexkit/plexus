@@ -488,6 +488,10 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         let sender = std::thread::spawn(move || {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            // Bounds the write if the reader neither reads nor closes.
+            stream
+                .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                .expect("write timeout");
             // A peer that stops reading makes this write fail; that is fine.
             let _ = stream.write_all(&raw);
             let _ = stream.flush();
@@ -498,6 +502,11 @@ mod tests {
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .expect("read timeout");
         let request = read_http_request(&mut accepted);
+        // Close before joining. A reader that refused an oversize request
+        // stops reading, and where socket buffers are smaller than the
+        // request (macOS) the sender would block in its write until this
+        // end closed, while this end waited for the sender.
+        drop(accepted);
         sender.join().expect("sender finishes");
         request
     }
