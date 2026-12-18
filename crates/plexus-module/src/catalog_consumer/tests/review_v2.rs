@@ -20,11 +20,25 @@ struct SignedPackage {
 
 impl SignedPackage {
     fn shipped(slug: &str) -> Self {
-        let folder = SignedFolder::from_dir(
+        Self::from_dir(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../plugins")
                 .join(slug),
-        );
+        )
+    }
+
+    /// A package folder copied into the fixtures, for samples recorded from a
+    /// shipped version that has since moved on.
+    fn frozen(dir: &str) -> Self {
+        Self::from_dir(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(dir),
+        )
+    }
+
+    fn from_dir(path: &std::path::Path) -> Self {
+        let folder = SignedFolder::from_dir(path);
         Self {
             pin: folder.pin.clone(),
             folder,
@@ -737,7 +751,8 @@ impl picks::Fleet for OneFleet {
 
 #[tokio::test]
 async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
-    let package = SignedPackage::shipped("linear");
+    // The frozen sample was recorded from Linear 1.0.0 in this form.
+    let package = SignedPackage::frozen("plugin-review-v2-linear-1.0.0");
     struct TwoFleet;
     impl picks::Fleet for TwoFleet {
         async fn identity(&self) -> Result<Value, Refusal> {

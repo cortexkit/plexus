@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-linear",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Linear",
+  "summary": "Track issues and projects in Linear.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "eafabc7e68d61ad0689f0dfa5d4d6d7d9f22968ab4ffc445c4be7bf4c6650d80",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "355eaf5217ffe8a2cf3255688f257a42ab577d359384050c5da023b96ef4fff6",
+      "bytes": 224
+    },
+    {
+      "path": "skills/linear-guide/SKILL.md",
+      "sha256": "4830c33756c79b51db89fe7a441d307ff2640d078f6b3e61b66e2abb12ba53aa",
+      "bytes": 397
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.linear/v1",
+      "guide": "skills/linear-guide/SKILL.md"
+    }
+  }
+}
