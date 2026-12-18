@@ -1,0 +1,43 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-notion",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "summary": "Read and edit Notion pages and databases.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "connector.json",
+      "sha256": "8dcaf69bc6a5c658a74581b2ae740e994c5fdac78a1e6c53251562c42fe34e0e",
+      "bytes": 827
+    },
+    {
+      "path": "GUIDE.md",
+      "sha256": "5cad3b154c1592a7b90d6db31a92e427daa5395a2aa980dd980b4d6d289f8779",
+      "bytes": 292
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "connector": {
+      "manifest": "connector.json",
+      "auth": {
+        "method": "oauth",
+        "oauth_profile": "mcp"
+      },
+      "tools": "from_server"
+    },
+    "capability": {
+      "tag": "plugin:cortexkit.notion/v1",
+      "title": "Notion",
+      "summary": "Read and edit Notion pages and databases.",
+      "guide": "GUIDE.md"
+    }
+  }
+}

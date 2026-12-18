@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-linear",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Linear",
   "summary": "Track issues and projects in Linear.",
@@ -19,7 +19,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "355eaf5217ffe8a2cf3255688f257a42ab577d359384050c5da023b96ef4fff6",
+      "sha256": "12bb9f67cea2f9ff628d6912cda3954df701151309a2740ef21f1aa996a03dae",
       "bytes": 224
     },
     {
