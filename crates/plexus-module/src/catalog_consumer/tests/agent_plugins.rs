@@ -122,6 +122,12 @@ async fn unmarked_exact_installed_old_form_pin_passes_a_generation_check() {
         }
         let reply = dispatch(CHECK, &params, &Folders(&[&prior]), &store, &EmptyFleet).await;
         assert_eq!(reply["result"]["ok"], true, "{review:?}: {reply}");
+        // Entorhinal refuses an `ok` check without a card line for a plain entry.
+        let card = reply["result"]["card_section"].as_str().unwrap_or_default();
+        assert!(
+            card.ends_with(": already installed, unchanged.") && card.len() > 30,
+            "{review:?}: {reply}"
+        );
     }
     // Without the install record the same old-form package is still refused.
     let fresh = crate::test_support::open_memory_store("plain-old-linear-fresh");
