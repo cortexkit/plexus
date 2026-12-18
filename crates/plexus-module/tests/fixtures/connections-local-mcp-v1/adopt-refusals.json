@@ -77,6 +77,60 @@
       }
     }
   },
+  "local_server_needs_this_computer": {
+    "bind": {
+      "epoch": 3,
+      "identity": {
+        "harness": "fed-app:f05fcd1fe8d7be51f79bf91c6b7cf285",
+        "project_root": "/",
+        "session": "fed-peer-sample-app"
+      },
+      "op": "route.bind",
+      "principal": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "route_channel": 17,
+      "scope": {
+        "attributes": {
+          "federated": {
+            "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+            "peer_class": "app",
+            "peer_fingerprint": "f05fcd1fe8d7be51f79bf91c6b7cf285",
+            "peer_name": "sample-app"
+          }
+        },
+        "kind": "federated",
+        "owner": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "owner_authorized": false,
+        "ref": "fed-base:f05fcd1fe8d7be51f79bf91c6b7cf285:00000000-0000-4000-8000-000000000001:0",
+        "scope_epoch": 2
+      },
+      "target": {
+        "kind": "management_surface",
+        "module_id": "plexus"
+      }
+    },
+    "reply": {
+      "body": {
+        "code": "local_server_needs_this_computer",
+        "message": "local servers can be added only from the desktop app on this computer"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
   "mixed_forms": {
     "reply": {
       "body": {

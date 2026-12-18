@@ -2,6 +2,8 @@ use super::*;
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
 const CHANGED_TOOL: &str = "tool_changed_requires_approval";
+/// The hold reason for a tool whose server changed since it was approved.
+pub(crate) const CHANGED_TOOL_HOLD: &str = CHANGED_TOOL;
 use crate::manifest::CREDENTIAL_TOOL_HOLD as CREDENTIAL_TOOL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -438,6 +440,16 @@ impl PlexusStore {
                 )?;
                 invalidate(conn, principal, connection, name)?;
             }
+            // Each revision covers a local server's current settings digest,
+            // so approving at it is the person's review of that program.
+            conn.execute(
+                "UPDATE connections SET transport_config=json_set(transport_config,
+                    '$.reviewed_digest', json_extract(transport_config,'$.server_digest'))
+                 WHERE principal=?1 AND connection_id=?2 AND json_valid(transport_config)
+                   AND json_type(transport_config,'$.server_digest')='text'
+                   AND json_type(transport_config,'$.reviewed_digest')='text'",
+                (principal, connection),
+            )?;
             Ok(Ok(()))
         })
     }

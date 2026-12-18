@@ -192,6 +192,24 @@ impl Request {
         }
     }
 
+    /// Whether this request came on this computer's own desktop app route:
+    /// the person, unscoped, in classic mode, and not through a paired device.
+    fn on_this_computers_app(&self) -> Result<bool, ErrorBody> {
+        let binding = self
+            .bindings
+            .binding(self.route.channel, self.route.epoch)
+            .map_err(|error| store_failure(&error))?;
+        Ok(matches!(self.principal, Principal::Direct)
+            && binding.is_some_and(|binding| {
+                binding.connections_app
+                    && matches!(binding.principal, Principal::Direct)
+                    && binding.scope.is_none()
+                    && binding.federated_caller.is_none()
+                    && !binding.phone_route
+                    && binding.mode == subc_protocol::call_mode::CallMode::Classic
+            }))
+    }
+
     async fn read_reviewed_entry(
         &self,
         state: &Arc<ModuleState>,
@@ -215,6 +233,15 @@ impl Request {
         state: &Arc<ModuleState>,
         params: AdoptLocal,
     ) -> Result<Value, ErrorBody> {
+        // A local server is a program on this computer, so only this
+        // computer's own desktop app may connect it: never a paired desktop,
+        // a phone, an agent's scope or code program, or another computer.
+        if !self.on_this_computers_app()? {
+            return Err(ErrorBody::new(
+                "local_server_needs_this_computer",
+                "local servers can be added only from the desktop app on this computer",
+            ));
+        }
         if !crate::local_mcp::valid_server_digest(&params.server_digest) {
             return Err(invalid(
                 "server_digest must be a lowercase SHA-256 hex digest",
@@ -259,10 +286,11 @@ impl Request {
             review_id,
             agent_ids: params.picks,
         };
+        let reviewed_digest = params.server_digest;
         let applied = self
             .write(state.store(), Method::AddMcp, move |store, _| {
                 match store
-                    .add_local_mcp(manifest, &entry, picks, |package| {
+                    .add_local_mcp(manifest, &entry, &reviewed_digest, picks, |package| {
                         plugin_capability_tag(package, 1)
                             .filter(|tag| plugin_package_for_tag(tag).as_deref() == Some(package))
                     })
@@ -270,6 +298,9 @@ impl Request {
                 {
                     AddLocalMcpOutcome::Duplicate(id) => Err(local_duplicate(id)),
                     AddLocalMcpOutcome::NameInUse(id) => Err(name_in_use(id)),
+                    AddLocalMcpOutcome::ServerChanged => {
+                        Err(local_refusal(crate::local_mcp::SERVER_CHANGED))
+                    }
                     AddLocalMcpOutcome::Added(applied) => Ok(applied),
                 }
             })

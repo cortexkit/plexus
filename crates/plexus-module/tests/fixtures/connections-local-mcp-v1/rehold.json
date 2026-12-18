@@ -1,9 +1,53 @@
 {
+  "approval": {
+    "reply": {
+      "body": {
+        "outcome": "approved",
+        "tools": [
+          "write_note"
+        ]
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.tools.approve",
+      "params": {
+        "connection_id": "plugin-added__acme_files",
+        "tools": [
+          {
+            "name": "write_note",
+            "revision": "sha256:c22eed949df6f1838891844082a87a29237eb95863bc6f012161cf1bcd92d27a"
+          }
+        ]
+      }
+    }
+  },
   "entry_after": {
     "server": "acme-files",
     "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
   },
   "row_after": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes",
+      "--allow-delete"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b",
+    "start_error": "server_changed",
+    "state": "degraded"
+  },
+  "row_after_approval": {
     "app_key": "added__acme_files",
     "args": [
       "-y",
@@ -68,6 +112,31 @@
         "name": "write_note",
         "revision": "sha256:c22eed949df6f1838891844082a87a29237eb95863bc6f012161cf1bcd92d27a",
         "status": "held",
+        "tags": [],
+        "title": "Write note"
+      }
+    ]
+  },
+  "tools_after_approval": {
+    "tools": [
+      {
+        "description": null,
+        "held_reason": "tool_changed_requires_approval",
+        "label": "read",
+        "label_source": "server",
+        "name": "read_note",
+        "revision": "sha256:8c8aea60fb3727896df8171cb8694752ab91215952fe699d35eaf614c6f6e0e5",
+        "status": "held",
+        "tags": [],
+        "title": "Read note"
+      },
+      {
+        "description": null,
+        "label": "unclassified",
+        "label_source": "server",
+        "name": "write_note",
+        "revision": "sha256:c22eed949df6f1838891844082a87a29237eb95863bc6f012161cf1bcd92d27a",
+        "status": "active",
         "tags": [],
         "title": "Write note"
       }

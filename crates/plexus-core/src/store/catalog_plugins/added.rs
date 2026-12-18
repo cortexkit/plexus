@@ -140,7 +140,43 @@ pub enum AddLocalMcpOutcome {
     Duplicate(String),
     /// Another added server already holds the `@local/plugin-<server>` package.
     NameInUse(String),
+    /// The entry read from the adapter is not the one the person reviewed.
+    ServerChanged,
     Added(CatalogPluginApply),
+}
+
+/// What a local server's connection records about the adapter's settings
+/// entry. The entry's environment is never kept.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalServerRecord {
+    pub server: String,
+    pub command: String,
+    pub args: Vec<String>,
+    /// The digest of the adapter's entry when it was last read.
+    pub server_digest: String,
+    /// The digest the person last reviewed: the one they added the server
+    /// at, then the one shown when they last approved one of its tools.
+    pub reviewed_digest: String,
+}
+
+impl LocalServerRecord {
+    /// Whether the entry last read is the one the person reviewed.
+    pub fn reviewed(&self) -> bool {
+        self.server_digest == self.reviewed_digest
+    }
+}
+
+/// Whether a connection is a local server, and if so what it records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalServer {
+    /// Not a local server: no connection, a catalog plugin, or a remote
+    /// server the person added.
+    NotLocal,
+    /// A local server whose record is missing or cannot be read. Grants and
+    /// loading it are refused.
+    Unreadable,
+    Record(LocalServerRecord),
 }
 
 /// What reading the adapter's entry again did to a local connection.
@@ -192,23 +228,49 @@ fn local_conflict_on_conn(
     )
 }
 
-pub(super) fn local_entry_on_conn(
+/// Only a connection installed as an `@local/` package can be a local
+/// server. It is one when its manifest names `mcp_stdio` or it carries a
+/// transport record; a remote server the person added has neither.
+pub(super) fn local_server_on_conn(
     conn: &Connection,
     principal: &str,
     connection_id: &str,
-) -> rusqlite::Result<Option<LocalServerEntry>> {
-    let raw: Option<String> = conn
+) -> rusqlite::Result<LocalServer> {
+    let row: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT c.transport_config FROM connections c
+            "SELECT c.transport_config,
+                CASE WHEN json_valid(m.manifest_json) THEN json_extract(m.manifest_json,'$.transport.kind') END
+             FROM connections c
              JOIN catalog_plugin_installs i ON i.connection_id=c.connection_id AND i.key=c.app_key
+             LEFT JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
              WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'
                AND i.package GLOB '@local/*'",
-            (principal, connection_id),
-            |r| r.get(0),
+            (principal, connection_id, CATALOG_PRINCIPAL),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    // Remote added servers keep the default empty object, which is not an entry.
-    Ok(raw.and_then(|raw| serde_json::from_str(&raw).ok()))
+    let Some((raw, kind)) = row else {
+        return Ok(LocalServer::NotLocal);
+    };
+    if kind.as_deref() != Some("mcp_stdio") && raw.trim() == "{}" {
+        return Ok(LocalServer::NotLocal);
+    }
+    Ok(serde_json::from_str(&raw).map_or(LocalServer::Unreadable, LocalServer::Record))
+}
+
+fn record_for(entry: &LocalServerEntry, reviewed_digest: &str) -> LocalServerRecord {
+    LocalServerRecord {
+        server: entry.server.clone(),
+        command: entry.command.clone(),
+        args: entry.args.clone(),
+        server_digest: entry.server_digest.clone(),
+        reviewed_digest: reviewed_digest.to_owned(),
+    }
+}
+
+fn encode_record(record: &LocalServerRecord) -> rusqlite::Result<String> {
+    serde_json::to_string(record)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
 }
 
 /// The connection key for a local server. The package is fixed by the
@@ -300,29 +362,59 @@ impl PlexusStore {
             .with_read(|conn| local_conflict_on_conn(conn, server))
     }
 
-    /// The adapter entry recorded for a local server's connection, or `None`
-    /// for every other connection.
-    pub fn local_server_entry(
+    /// Whether a connection is a local server, and what it records.
+    pub fn local_server(
         &self,
         principal: &str,
         connection_id: &str,
-    ) -> Result<Option<LocalServerEntry>, StoreError> {
+    ) -> Result<LocalServer, StoreError> {
         self.inner
-            .with_read(|conn| local_entry_on_conn(conn, principal, connection_id))
+            .with_read(|conn| local_server_on_conn(conn, principal, connection_id))
     }
 
-    /// The connection id and recorded entry of the local server installed as
-    /// `package`, or `None` when the package is not a local server.
+    /// The connection id installed as `package` and whether it is a local
+    /// server, or `None` when the package is not installed.
     pub fn local_server_for_package(
         &self,
         package: &str,
-    ) -> Result<Option<(String, LocalServerEntry)>, StoreError> {
+    ) -> Result<Option<(String, LocalServer)>, StoreError> {
         self.inner.with_read(|conn| {
             let Some(install) = install_for_package(conn, package)? else {
                 return Ok(None);
             };
-            Ok(local_entry_on_conn(conn, OWNER, &install.connection_id)?
-                .map(|entry| (install.connection_id, entry)))
+            let local = local_server_on_conn(conn, OWNER, &install.connection_id)?;
+            Ok(Some((install.connection_id, local)))
+        })
+    }
+
+    /// Hold every tool of a local connection and mark it degraded with
+    /// `start_error`, when the program can no longer be shown to be the one
+    /// the person reviewed.
+    pub fn hold_local_server(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        start_error: &str,
+    ) -> Result<bool, StoreError> {
+        let health =
+            json!({"reason": "catalog_refresh_failed", "start_error": start_error}).to_string();
+        self.inner.with_overview_write(|conn| {
+            if !matches!(
+                local_server_on_conn(conn, principal, connection_id)?,
+                LocalServer::Record(_) | LocalServer::Unreadable
+            ) {
+                return Ok(false);
+            }
+            let now = now_ms();
+            hold_tools_for_url_change(conn, principal, connection_id, now)?;
+            super::invalidate_plugin_reservations(conn, connection_id)?;
+            conn.execute(
+                "UPDATE connections SET status='degraded', health_state=?1,
+                    generation=generation+1, updated_at_ms=?2
+                 WHERE principal=?3 AND connection_id=?4 AND status<>'revoked'",
+                (&health, now, principal, connection_id),
+            )?;
+            Ok(true)
         })
     }
 
@@ -336,13 +428,14 @@ impl PlexusStore {
         connection_id: &str,
         entry: &LocalServerEntry,
     ) -> Result<LocalEntryObservation, StoreError> {
-        let encoded =
-            serde_json::to_string(entry).map_err(|error| StoreError::Backend(error.to_string()))?;
         self.inner.with_overview_write(|conn| {
-            let Some(recorded) = local_entry_on_conn(conn, principal, connection_id)? else {
+            let LocalServer::Record(recorded) =
+                local_server_on_conn(conn, principal, connection_id)?
+            else {
                 return Ok(LocalEntryObservation::Missing);
             };
-            if recorded == *entry {
+            let next = record_for(entry, &recorded.reviewed_digest);
+            if recorded == next {
                 return Ok(LocalEntryObservation::Unchanged);
             }
             if recorded.server != entry.server {
@@ -352,7 +445,7 @@ impl PlexusStore {
             conn.execute(
                 "UPDATE connections SET transport_config=?1, generation=generation+1, updated_at_ms=?2
                  WHERE principal=?3 AND connection_id=?4",
-                (&encoded, now, principal, connection_id),
+                (encode_record(&next)?, now, principal, connection_id),
             )?;
             if recorded.server_digest == entry.server_digest {
                 return Ok(LocalEntryObservation::Unchanged);
@@ -363,12 +456,14 @@ impl PlexusStore {
         })
     }
 
-    /// Add a local server whose adapter entry the caller read and matched to
-    /// the digest the person reviewed. The connection records that entry.
+    /// Add a local server at `reviewed_digest`, the digest the person
+    /// reviewed. `entry` is the adapter's entry as the caller last read it;
+    /// it must have that digest, checked in the same write that adds it.
     pub fn add_local_mcp(
         &self,
         manifest: AddedLocalMcpManifest,
         entry: &LocalServerEntry,
+        reviewed_digest: &str,
         picks: InstallPicks,
         tag_for_package: impl Fn(&str) -> Option<String>,
     ) -> Result<AddLocalMcpOutcome, StoreError> {
@@ -377,9 +472,11 @@ impl PlexusStore {
                 "local server entry names another server".into(),
             ));
         }
-        let encoded =
-            serde_json::to_string(entry).map_err(|error| StoreError::Backend(error.to_string()))?;
         self.plugin_write(true, |conn| {
+            if entry.server_digest != reviewed_digest {
+                return Ok(AddLocalMcpOutcome::ServerChanged);
+            }
+            let encoded = encode_record(&record_for(entry, reviewed_digest))?;
             if let Some(conflict) = local_conflict_on_conn(conn, manifest.server())? {
                 return Ok(conflict);
             }
@@ -565,6 +662,10 @@ impl PlexusStore {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "local_tests.rs"]
+mod local_tests;
 
 #[cfg(test)]
 mod tests {

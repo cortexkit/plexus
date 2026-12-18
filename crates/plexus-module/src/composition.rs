@@ -9,13 +9,14 @@ use std::sync::{Arc, OnceLock};
 use plexus_core::catalog::{check_local_server_entry, LocalMcpTransport};
 use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
 use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
+use plexus_core::storage::catalog_plugins::LocalServer;
 use plexus_core::storage::github_store::GithubGovernanceSeams;
 use plexus_core::web_search::WebSearchService;
 use plexus_core::{
     AgentRegistry, CatalogReconciler, CatalogRefreshPolicy, CkcredCredentialSource, ConsentCards,
     CredentialSource, EntorhinalAgentRegistry, FailClosedAgentRegistry, FailClosedCredentialSource,
-    Freshness, GovernanceEngine, McpManagementReply, McpRemoteTransport, McpRouteError,
-    McpRouteFrame, McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport,
+    Freshness, GovernanceEngine, LocalRouteObserver, McpManagementReply, McpRemoteTransport,
+    McpRouteError, McpRouteFrame, McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport,
     SubcCkcredRoutePeer, SubcMcpRoutePeer, SubcPrefrontalRoutePeer, Transport, TransportRequest,
     TransportResponse,
 };
@@ -82,29 +83,68 @@ impl McpRoutePeer for LocalAdapterPeer {
             .ok_or(McpRouteError::NotSent)?
             .management(request)
     }
+    fn supports_expect_digest(&self) -> bool {
+        self.current()
+            .is_some_and(|peer| peer.supports_expect_digest())
+    }
 }
 
-/// The local MCP adapter's transport over a swappable peer. After a tool call
-/// starts a server's program, the adapter's entry is read once more, so a
-/// settings change that restarted the program holds its tools.
+/// The owner of the local MCP adapter's connections. It supplies each
+/// connection's reviewed digest for `expect_digest`, reads the adapter's entry
+/// again after a tool call starts a program, and holds a server the adapter
+/// says has changed. A connection whose entry cannot be read or matched is
+/// taken off the route, so its calls fail closed until a discovery or boot
+/// registration reads it again.
+struct LocalServers {
+    store: Arc<PlexusStore>,
+    route: std::sync::Weak<LocalMcpTransport>,
+}
+
+impl LocalRouteObserver for LocalServers {
+    fn expected_digest(&self, connection_id: &str) -> Option<String> {
+        match self.store.local_server(LOCAL_SERVER_OWNER, connection_id) {
+            Ok(LocalServer::Record(record)) => Some(record.reviewed_digest),
+            _ => None,
+        }
+    }
+
+    fn program_started(&self, connection_id: &str) {
+        let Some(route) = self.route.upgrade() else {
+            return;
+        };
+        if let Err(error) =
+            check_local_server_entry(&self.store, &route, LOCAL_SERVER_OWNER, connection_id)
+        {
+            route.unregister_connection(connection_id);
+            plexus_core::diag!(warn catalog:
+                "local MCP server entry check after a program start failed for {connection_id}: {error}; its calls are held until the entry is read again"
+            );
+        }
+    }
+
+    fn server_changed(&self, connection_id: &str) {
+        if let Some(route) = self.route.upgrade() {
+            route.unregister_connection(connection_id);
+        }
+        if let Err(error) =
+            self.store
+                .hold_local_server(LOCAL_SERVER_OWNER, connection_id, "server_changed")
+        {
+            plexus_core::diag!(warn catalog: "holding local MCP server {connection_id} failed: {error}");
+        }
+    }
+}
+
+/// The local MCP adapter's transport over a swappable peer, owned by
+/// [`LocalServers`].
 fn compose_local_mcp(store: &Arc<PlexusStore>) -> (Arc<LocalAdapterPeer>, Arc<LocalMcpTransport>) {
     let peer = Arc::new(LocalAdapterPeer::default());
     let transport: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
         Arc::clone(&peer) as Arc<dyn McpRoutePeer>
     ));
-    let store = Arc::clone(store);
-    let route = Arc::downgrade(&transport);
-    transport.set_child_spawn_hook(Arc::new(move |connection_id: &str| {
-        let Some(route) = route.upgrade() else {
-            return;
-        };
-        if let Err(error) =
-            check_local_server_entry(&store, &route, LOCAL_SERVER_OWNER, connection_id)
-        {
-            plexus_core::diag!(warn catalog:
-                "local MCP server entry check after a program start failed for {connection_id}: {error}"
-            );
-        }
+    transport.set_observer(Arc::new(LocalServers {
+        store: Arc::clone(store),
+        route: Arc::downgrade(&transport),
     }));
     (peer, transport)
 }

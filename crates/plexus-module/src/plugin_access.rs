@@ -422,11 +422,18 @@ fn check_local_grant(
         .store()
         .local_server_for_package(package)
         .map_err(|error| store_failure(&error))?;
+    use plexus_core::storage::catalog_plugins::LocalServer;
+    // A package that is not installed is refused later as not installed.
+    let Some((connection_id, local)) = local else {
+        return Ok(());
+    };
     match (local, server_digest) {
-        (None, None) => Ok(()),
-        (None, Some(_)) => Err(invalid("server_digest", "unknown_field")),
-        (Some(_), None) => Err(invalid("server_digest", "string_required")),
-        (Some((connection_id, recorded)), Some(seen)) => {
+        (LocalServer::NotLocal, None) => Ok(()),
+        (LocalServer::NotLocal, Some(_)) => Err(invalid("server_digest", "unknown_field")),
+        (_, None) => Err(invalid("server_digest", "string_required")),
+        // A local server whose record cannot be read is never granted.
+        (LocalServer::Unreadable, Some(_)) => Err(local_refusal(crate::local_mcp::SERVER_CHANGED)),
+        (LocalServer::Record(recorded), Some(seen)) => {
             crate::local_mcp::still_reviewed(state, &connection_id, &recorded, seen)
                 .map_err(local_refusal)
         }

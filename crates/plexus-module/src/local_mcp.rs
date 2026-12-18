@@ -7,6 +7,7 @@
 //! show.
 
 use plexus_core::catalog::{check_local_server_entry, CatalogError, LocalEntryCheck};
+use plexus_core::storage::catalog_plugins::LocalServerRecord;
 use plexus_core::{LocalServerEntry, ServerEntryError};
 use serde_json::{json, Value};
 
@@ -91,7 +92,7 @@ pub(crate) fn reviewed_entry(
 pub(crate) fn still_reviewed(
     state: &ModuleState,
     connection_id: &str,
-    recorded: &LocalServerEntry,
+    recorded: &LocalServerRecord,
     seen_digest: &str,
 ) -> Result<(), LocalRefusal> {
     if recorded.server_digest != seen_digest {
@@ -108,6 +109,7 @@ pub(crate) fn still_reviewed(
         Err(CatalogError::LocalServer(cause)) => Err(match cause.as_str() {
             "server_not_configured" => SERVER_NOT_CONFIGURED,
             "adapter_protocol_error" => ADAPTER_PROTOCOL_ERROR,
+            "record_unreadable" => SERVER_CHANGED,
             _ => ADAPTER_UNAVAILABLE,
         }),
         Err(error) => {

@@ -187,11 +187,11 @@ mod ceremony_store;
 pub mod catalog_plugins;
 #[path = "store/catalog.rs"]
 mod catalog_store;
-pub(crate) use catalog_store::ServerObservation;
 use catalog_store::{map_catalog_action_row, wider_than_recorded, CATALOG_ACTION_COLUMNS};
 pub(crate) use catalog_store::{
     seed_catalog_actions_from_manifest_on_conn, seed_catalog_from_manifest_on_conn, SeedMode,
 };
+pub(crate) use catalog_store::{ServerObservation, CHANGED_TOOL_HOLD};
 pub use catalog_store::{ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
 
 #[path = "store/github_outside_watches.rs"]

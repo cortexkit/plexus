@@ -865,11 +865,17 @@ impl PlexusStore {
             if install.manifest_sha256 != manifest_sha256 {
                 return Ok(PluginGrantOutcome::InstallChanged);
             }
-            if let Some(entry) =
-                super::added::local_entry_on_conn(conn, OWNER, &install.connection_id)?
-            {
-                if server_digest != Some(entry.server_digest.as_str()) {
+            // A local server needs the digest the person saw, and a local
+            // server whose record cannot be read is refused.
+            match super::added::local_server_on_conn(conn, OWNER, &install.connection_id)? {
+                super::added::LocalServer::NotLocal => {}
+                super::added::LocalServer::Unreadable => {
                     return Ok(PluginGrantOutcome::ServerChanged);
+                }
+                super::added::LocalServer::Record(record) => {
+                    if server_digest != Some(record.server_digest.as_str()) {
+                        return Ok(PluginGrantOutcome::ServerChanged);
+                    }
                 }
             }
             let manifest = installed_manifest(conn, &install)?;

@@ -28,7 +28,10 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   does not describe its own entry; `detail.retryable` is false),
   `server_already_added` (a connection already uses this slug),
   `server_name_in_use` (a remote server the person added already holds the
-  `@local/plugin-<slug>` package; `detail.connection_id` names it), and
+  `@local/plugin-<slug>` package; `detail.connection_id` names it),
+  `local_server_needs_this_computer` (the request came from a paired desktop,
+  recorded with its bind; local servers are added only from the desktop app
+  on the computer that runs them), and
   `invalid_request` for a malformed digest, a slug that is not lowercase
   letters and digits in words joined by single hyphens (at most 64
   characters), or a request mixing the remote and local forms. None is
@@ -42,13 +45,22 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   `credential_unavailable` (a vault value the program reads could not be
   resolved; `env_var` names the variable, never its value),
   `start_failed` (the program could not start or initialize),
-  `server_disabled`, or `server_not_configured` (the adapter no longer has
-  the entry). `recovered` is the row after the next successful tool list.
+  `server_disabled`, `server_not_configured` (the adapter no longer has
+  the entry), or `server_changed` (the entry is not the one the person
+  reviewed; see `rehold.json`). `recovered` is the row after the next successful tool list.
 - `rehold.json`: the adapter's entry changed (a new argument). The next read
   of the entry records the new digest and holds every tool with
-  `tool_changed_requires_approval`; an approval at the revision shown before
-  the change is refused with `tool_revision_changed`. The entry is read on
-  every tool list and once after a tool call starts the program.
+  `tool_changed_requires_approval`, tools seen for the first time included;
+  the row reads `degraded` with `start_error: "server_changed"`. An approval
+  at the revision shown before the change is refused with
+  `tool_revision_changed`. Approving a tool at its current revision is the
+  person's review of the changed program: the next list clears
+  `server_changed`, and tools not approved stay held. The entry is read on
+  every tool list, at startup before the server is reachable, and once after
+  a tool call starts the program. When the adapter advertises
+  `mcp-expect-digest/v1`, every list and call also carries the reviewed
+  digest as `expect_digest`, and the adapter refuses `server_changed` before
+  starting the program.
 - `remove.json`: `connections.remove_mcp` after the presence check removes the
   connection, its grants and its rules. The adapter's settings are untouched;
   the Desktop removes the entry with its own settings change.

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::transport::DispatchConsent;
+use crate::transport::{DispatchConsent, TransmissionState};
 
 const SAMPLES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -21,6 +21,7 @@ struct EntryPeer {
     management: Mutex<VecDeque<Result<McpManagementReply, McpRouteError>>>,
     calls: Mutex<VecDeque<Result<McpRouteFrame, McpRouteError>>>,
     sent: Mutex<Vec<Value>>,
+    expect_digest: bool,
 }
 
 impl McpRoutePeer for EntryPeer {
@@ -40,6 +41,10 @@ impl McpRoutePeer for EntryPeer {
             .unwrap()
             .pop_front()
             .unwrap_or(Err(McpRouteError::NotSent))
+    }
+
+    fn supports_expect_digest(&self) -> bool {
+        self.expect_digest
     }
 }
 
@@ -199,29 +204,145 @@ fn call() -> TransportRequest {
     }
 }
 
+/// Records what the transport reports and answers with a fixed digest.
+#[derive(Default)]
+struct Observer {
+    digest: Option<String>,
+    started: Mutex<Vec<String>>,
+    changed: Mutex<Vec<String>>,
+}
+
+impl LocalRouteObserver for Observer {
+    fn expected_digest(&self, _connection_id: &str) -> Option<String> {
+        self.digest.clone()
+    }
+
+    fn program_started(&self, connection_id: &str) {
+        self.started.lock().unwrap().push(connection_id.into());
+    }
+
+    fn server_changed(&self, connection_id: &str) {
+        self.changed.lock().unwrap().push(connection_id.into());
+    }
+}
+
+const REVIEWED: &str = "fedc7cce0c7c90186f07c3815cfe39ded0a23907eb51a15deeffbec1bce31b44";
+
+fn observed(
+    peer: &Arc<EntryPeer>,
+    digest: Option<&str>,
+) -> (McpRouteTransport<dyn McpRoutePeer>, Arc<Observer>) {
+    let transport = transport(peer);
+    let observer = Arc::new(Observer {
+        digest: digest.map(str::to_owned),
+        ..Default::default()
+    });
+    transport.set_observer(Arc::clone(&observer) as Arc<dyn LocalRouteObserver>);
+    (transport, observer)
+}
+
 #[test]
-fn a_tool_call_that_starts_the_program_runs_the_spawn_hook_once() {
+fn a_tool_call_that_starts_the_program_reports_it_once() {
     let peer = Arc::new(EntryPeer::default());
-    let transport = transport(&peer);
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let output = Arc::clone(&seen);
-    transport.set_child_spawn_hook(Arc::new(move |id: &str| {
-        output.lock().unwrap().push(id.to_string());
-    }));
+    let (transport, observer) = observed(&peer, Some(REVIEWED));
     peer.calls.lock().unwrap().push_back(success(None));
     transport.dispatch(call(), &ResolvedCredential::anonymous());
     assert!(
-        seen.lock().unwrap().is_empty(),
+        observer.started.lock().unwrap().is_empty(),
         "a warm child is not a start"
     );
     peer.calls.lock().unwrap().push_back(success(Some(1_200)));
     transport.dispatch(call(), &ResolvedCredential::anonymous());
-    assert_eq!(*seen.lock().unwrap(), ["local"]);
-    // Discovery that pays a start does not run the hook: discovery reads the
-    // entry itself before listing.
+    assert_eq!(*observer.started.lock().unwrap(), ["local"]);
+    // Discovery that pays a start is not reported: discovery reads the entry
+    // itself before listing.
     peer.calls.lock().unwrap().push_back(success(Some(900)));
     transport.discover("local").unwrap();
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(observer.started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn expect_digest_is_sent_only_when_the_adapter_advertises_it() {
+    for supported in [false, true] {
+        let peer = Arc::new(EntryPeer {
+            expect_digest: supported,
+            ..Default::default()
+        });
+        let (transport, _) = observed(&peer, Some(REVIEWED));
+        peer.calls.lock().unwrap().push_back(success(None));
+        transport.discover("local").unwrap();
+        peer.calls.lock().unwrap().push_back(success(None));
+        transport.dispatch(call(), &ResolvedCredential::anonymous());
+        let sent = peer.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        for request in sent.iter() {
+            assert_eq!(
+                request.get("expect_digest").cloned(),
+                supported.then(|| json!(REVIEWED)),
+                "{request}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_server_changed_refusal_is_not_sent_and_reported() {
+    let peer = Arc::new(EntryPeer {
+        expect_digest: true,
+        ..Default::default()
+    });
+    let (transport, observer) = observed(&peer, Some(REVIEWED));
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Ok(McpRouteFrame::Error {
+            code: "server_changed".into(),
+            message: "the entry changed".into(),
+            detail: None,
+        }));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("server_changed"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(*observer.changed.lock().unwrap(), ["local"]);
+}
+
+#[test]
+fn a_connection_without_a_readable_reviewed_digest_is_not_sent() {
+    let peer = Arc::new(EntryPeer::default());
+    let (transport, _) = observed(&peer, None);
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert!(transport.discover("local").is_err());
+    assert!(peer.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_catalog_says_whether_the_adapter_takes_expect_digest() {
+    let modules = json!([
+        {"module_id": "mcp-stdio-adapter", "state": "running",
+         "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}},
+        {"module_id": "other", "state": "running",
+         "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}
+    ]);
+    assert!(catalog_advertises(
+        &modules,
+        "mcp-stdio-adapter",
+        EXPECT_DIGEST_CAPABILITY
+    ));
+    let older = json!([{"module_id": "mcp-stdio-adapter", "state": "running",
+        "capabilities": {"provides": []}}]);
+    assert!(!catalog_advertises(
+        &older,
+        "mcp-stdio-adapter",
+        EXPECT_DIGEST_CAPABILITY
+    ));
+    let stopped = json!([{"module_id": "mcp-stdio-adapter", "state": "stopped",
+        "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}]);
+    assert!(!catalog_advertises(
+        &stopped,
+        "mcp-stdio-adapter",
+        EXPECT_DIGEST_CAPABILITY
+    ));
 }
 
 #[test]

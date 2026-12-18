@@ -291,9 +291,9 @@ pub use mcp_remote::{
     DiscoveredAction, McpConnection, McpRemoteConfig, McpRemoteError, McpRemoteTransport,
 };
 pub use mcp_route::{
-    ChildSpawnHook, LocalServerEntry, McpManagementReply, McpRouteConnection, McpRouteError,
+    LocalRouteObserver, LocalServerEntry, McpManagementReply, McpRouteConnection, McpRouteError,
     McpRouteFrame, McpRoutePeer, McpRouteServedFrom, McpRouteTransport, RouteDiscoveryError,
-    ServerEntryError, SubcMcpRoutePeer,
+    ServerEntryError, SubcMcpRoutePeer, EXPECT_DIGEST_CAPABILITY,
 };
 pub use poller::{
     CursorAdvance, CursorError, CursorStrategy, DerivedEvent, OrderedTimestampStrategy, PollCycle,
