@@ -62,9 +62,24 @@ pub enum McpRouteFrame {
     Success {
         served_from: McpRouteServedFrom,
         observed_at_ms: u64,
+        /// Present when this call started the server's program: the adapter
+        /// spawned and initialized a fresh child before serving it.
+        spawn_elapsed_ms: Option<u64>,
         /// The child's MCP JSON-RPC response, without the adapter envelope.
         payload: Value,
     },
+    Error {
+        code: String,
+        message: String,
+        detail: Option<Value>,
+    },
+}
+
+/// A management-route reply that is not a tool envelope, such as the answer
+/// to `mcp.server_entry`: the reply body, or the adapter's refusal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum McpManagementReply {
+    Response(Value),
     Error {
         code: String,
         message: String,
@@ -77,6 +92,127 @@ pub enum McpRouteFrame {
 /// an adapter refusal without inspecting child payload fields.
 pub trait McpRoutePeer: Send + Sync {
     fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError>;
+
+    /// Send one management request whose reply is a plain body rather than a
+    /// tool envelope. A peer that cannot carry one sends nothing.
+    fn management(&self, _request: Value) -> Result<McpManagementReply, McpRouteError> {
+        Err(McpRouteError::NotSent)
+    }
+
+    /// Whether the adapter advertises [`EXPECT_DIGEST_CAPABILITY`].
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        ExpectDigestSupport::Unsupported
+    }
+}
+
+/// The adapter's installed entry for one local server, as `mcp.server_entry`
+/// returns it. Only the program and its arguments are kept: the entry's
+/// environment can hold plain values, which Plexus never stores or shows.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocalServerEntry {
+    pub server: String,
+    pub command: String,
+    pub args: Vec<String>,
+    /// Lowercase SHA-256 hex of the RFC 8785 canonical JSON of the whole entry.
+    pub server_digest: String,
+}
+
+/// Why the adapter's entry for a server could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerEntryError {
+    /// The adapter has no entry for this server.
+    NotConfigured,
+    /// The route could not be used, or the adapter refused the caller.
+    Unavailable,
+    /// The adapter answered with a reply that breaks its contract. The text
+    /// is for the operator log and names no settings value.
+    Protocol(String),
+}
+
+/// Why a route `tools/list` walk failed: the route itself, or a refusal in the
+/// adapter's closed vocabulary with its machine detail.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteDiscoveryError {
+    Route(McpRouteError),
+    Refused { code: String, detail: Option<Value> },
+}
+
+/// The capability an adapter advertises in its HELLO when it accepts
+/// `expect_digest` on `tools/list` and `tools/call`.
+pub const EXPECT_DIGEST_CAPABILITY: &str = "mcp-expect-digest/v1";
+
+/// Whether requests to the adapter carry `expect_digest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpectDigestSupport {
+    Supported,
+    Unsupported,
+    /// No catalog read has succeeded yet, so it is not known whether the
+    /// adapter would check the digest. Local calls are not sent.
+    Unknown,
+}
+
+/// When the adapter's capabilities were last asked for, and what is known.
+/// Once the adapter has advertised [`EXPECT_DIGEST_CAPABILITY`] in this
+/// process, `expect_digest` keeps being sent: a later failed or older
+/// catalog read never drops the check. A read, successful or not, is reused
+/// for [`CAPABILITY_CACHE`], so requests in that window never wait on the
+/// catalog again.
+#[derive(Debug, Default)]
+pub struct CapabilityCache {
+    state: Mutex<CapabilityState>,
+}
+
+#[derive(Debug, Default)]
+struct CapabilityState {
+    asked_at: Option<std::time::Instant>,
+    last_answer: Option<bool>,
+    ever_advertised: bool,
+}
+
+impl CapabilityCache {
+    /// The current answer, asking `read` (the catalog) when the last ask is
+    /// older than [`CAPABILITY_CACHE`]. `read` returns whether the adapter
+    /// advertises the capability, or `None` when the catalog can't be read.
+    pub fn support(
+        &self,
+        now: std::time::Instant,
+        read: impl FnOnce() -> Option<bool>,
+    ) -> ExpectDigestSupport {
+        let Ok(mut state) = self.state.lock() else {
+            return ExpectDigestSupport::Unknown;
+        };
+        if state
+            .asked_at
+            .is_none_or(|asked| now.saturating_duration_since(asked) >= CAPABILITY_CACHE)
+        {
+            state.asked_at = Some(now);
+            if let Some(advertised) = read() {
+                state.last_answer = Some(advertised);
+                state.ever_advertised |= advertised;
+            }
+        }
+        if state.ever_advertised {
+            return ExpectDigestSupport::Supported;
+        }
+        match state.last_answer {
+            Some(_) => ExpectDigestSupport::Unsupported,
+            None => ExpectDigestSupport::Unknown,
+        }
+    }
+}
+
+/// What the route transport asks of the owner of its local connections.
+pub trait LocalRouteObserver: Send + Sync {
+    /// The settings digest the person reviewed for this connection. `None`
+    /// means the connection's record cannot be read, and nothing is sent.
+    fn expected_digest(&self, connection_id: &str) -> Option<String>;
+
+    /// A tool call started the server's program: read the adapter's entry
+    /// once more.
+    fn program_started(&self, connection_id: &str);
+
+    /// The adapter refused a call because its entry is not the reviewed one.
+    fn server_changed(&self, connection_id: &str);
 }
 
 /// A local MCP server selected for one Plexus connection.
@@ -96,22 +232,30 @@ impl McpRouteConnection {
 }
 
 /// Route-plane transport for MCP servers whose processes belong to an adapter.
-pub struct McpRouteTransport<P> {
+pub struct McpRouteTransport<P: ?Sized> {
     peer: Arc<P>,
     connections: Mutex<HashMap<String, String>>,
+    observer: std::sync::OnceLock<Arc<dyn LocalRouteObserver>>,
 }
 
-impl<P> McpRouteTransport<P> {
+impl<P: ?Sized> McpRouteTransport<P> {
     pub fn new(peer: Arc<P>) -> Self {
         Self {
             peer,
             connections: Mutex::new(HashMap::new()),
+            observer: std::sync::OnceLock::new(),
         }
     }
 
     pub fn register_connection(&self, connection: McpRouteConnection) {
         if let Ok(mut connections) = self.connections.lock() {
             connections.insert(connection.connection_id, connection.server);
+        }
+    }
+
+    pub fn unregister_connection(&self, connection_id: &str) {
+        if let Ok(mut connections) = self.connections.lock() {
+            connections.remove(connection_id);
         }
     }
 
@@ -125,21 +269,58 @@ impl<P> McpRouteTransport<P> {
     pub fn peer(&self) -> &Arc<P> {
         &self.peer
     }
+
+    /// Set the owner of this transport's connections. Once set, every
+    /// request needs the connection's reviewed digest. Only the first
+    /// observer is kept.
+    pub fn set_observer(&self, observer: Arc<dyn LocalRouteObserver>) {
+        let _ = self.observer.set(observer);
+    }
 }
 
-impl<P: McpRoutePeer> McpRouteTransport<P> {
+impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
     /// Discover actions from the adapter-managed server assigned to `connection_id`.
     pub fn discover(&self, connection_id: &str) -> Result<Vec<DiscoveredAction>, McpRouteError> {
-        let server = self.server_for(connection_id)?;
+        self.discover_with_refusal(connection_id)
+            .map_err(|error| match error {
+                RouteDiscoveryError::Route(error) => error,
+                RouteDiscoveryError::Refused { .. } => McpRouteError::Transport,
+            })
+    }
+
+    /// Discover actions, keeping an adapter refusal's code and detail so the
+    /// caller can say why the server's program did not start.
+    pub fn discover_with_refusal(
+        &self,
+        connection_id: &str,
+    ) -> Result<Vec<DiscoveredAction>, RouteDiscoveryError> {
+        let server = self
+            .server_for(connection_id)
+            .map_err(RouteDiscoveryError::Route)?;
+        let expect = self
+            .expect_digest(connection_id)
+            .map_err(|_| RouteDiscoveryError::Route(McpRouteError::NotSent))?;
         collect_tool_pages(|params| {
+            let mut request = adapter_request(server.clone(), "tools/list", params);
+            if let Some(digest) = &expect {
+                request["expect_digest"] = json!(digest);
+            }
             match self
                 .peer
-                .call(adapter_request(server.clone(), "tools/list", params))?
+                .call(request)
+                .map_err(RouteDiscoveryError::Route)?
             {
                 McpRouteFrame::Success { payload, .. } => {
                     Ok(crate::mcp_payload::ToolPage::unfiltered(payload))
                 }
-                _ => Err(McpRouteError::Transport),
+                McpRouteFrame::Error {
+                    code,
+                    message,
+                    detail,
+                } => {
+                    eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+                    Err(RouteDiscoveryError::Refused { code, detail })
+                }
             }
         })
         .map_err(|error| match error {
@@ -147,9 +328,43 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
             // The route plane reports every malformed or oversized catalog as
             // one transport failure; the remote transport distinguishes them.
             ToolPagesError::TooLarge | ToolPagesError::Protocol | ToolPagesError::Action(_) => {
-                McpRouteError::Transport
+                RouteDiscoveryError::Route(McpRouteError::Transport)
             }
         })
+    }
+
+    /// Read the adapter's installed entry for `server` with `mcp.server_entry`.
+    /// The adapter neither starts the program nor resolves its credentials to
+    /// answer. The reply's digest is checked against its own entry.
+    pub fn server_entry(&self, server: &str) -> Result<LocalServerEntry, ServerEntryError> {
+        let request = json!({"op": "mcp.server_entry", "server": server});
+        match self.peer.management(request) {
+            Ok(McpManagementReply::Response(body)) => parse_server_entry(server, &body),
+            Ok(McpManagementReply::Error { code, message, .. }) => {
+                if code == "server_not_configured" {
+                    return Err(ServerEntryError::NotConfigured);
+                }
+                eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+                Err(ServerEntryError::Unavailable)
+            }
+            Err(_) => Err(ServerEntryError::Unavailable),
+        }
+    }
+
+    /// The `expect_digest` member for a request, when the adapter accepts
+    /// one. A connection whose reviewed digest cannot be read is not sent.
+    fn expect_digest(&self, connection_id: &str) -> Result<Option<String>, ExpectDigestError> {
+        let Some(observer) = self.observer.get() else {
+            return Ok(None);
+        };
+        let digest = observer
+            .expected_digest(connection_id)
+            .ok_or(ExpectDigestError::RecordUnreadable)?;
+        match self.peer.expect_digest_support() {
+            ExpectDigestSupport::Supported => Ok(Some(digest)),
+            ExpectDigestSupport::Unsupported => Ok(None),
+            ExpectDigestSupport::Unknown => Err(ExpectDigestError::CapabilityUnknown),
+        }
     }
 
     fn server_for(&self, connection_id: &str) -> Result<String, McpRouteError> {
@@ -163,13 +378,62 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
     }
 
     fn dispatch_for_server(&self, request: TransportRequest, server: String) -> TransportResponse {
-        let frame = adapter_request(
+        let connection_id = request.connection_id.clone();
+        let expect = match self.expect_digest(&connection_id) {
+            Ok(expect) => expect,
+            Err(ExpectDigestError::RecordUnreadable) => {
+                eprintln!(warn transport: "local MCP server record for {connection_id} is unreadable; the call was not sent");
+                return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
+            }
+            Err(ExpectDigestError::CapabilityUnknown) => {
+                eprintln!(warn transport: "the local MCP adapter's capabilities could not be read; the call to {connection_id} was not sent");
+                return adapter_unavailable();
+            }
+        };
+        let mut frame = adapter_request(
             server,
             "tools/call",
             tools_call_params(request.action, request.args),
         );
+        if let Some(digest) = expect {
+            frame["expect_digest"] = json!(digest);
+        }
         match self.peer.call(frame) {
-            Ok(response) => adapter_response(response),
+            Ok(response) => {
+                // A reply that records a start (`spawn_elapsed_ms` is set), or
+                // a refusal that can follow one (the child failed to start, or
+                // died or stalled during the call), may come from a program
+                // started on changed settings.
+                let spawned = match &response {
+                    McpRouteFrame::Success {
+                        spawn_elapsed_ms, ..
+                    } => spawn_elapsed_ms.is_some(),
+                    McpRouteFrame::Error { code, .. } => matches!(
+                        code.as_str(),
+                        "spawn_failed"
+                            | "initialize_failed"
+                            | "call_outcome_unknown"
+                            | "child_unresponsive"
+                            | "child_framing_error"
+                    ),
+                };
+                let changed = matches!(
+                    &response,
+                    McpRouteFrame::Error { code, .. } if code == "server_changed"
+                );
+                let response = adapter_response(response);
+                if let Some(observer) = self.observer.get() {
+                    // A fresh child may be running a changed settings entry,
+                    // so the entry is read again once after each start.
+                    if spawned {
+                        observer.program_started(&connection_id);
+                    }
+                    if changed {
+                        observer.server_changed(&connection_id);
+                    }
+                }
+                response
+            }
             Err(McpRouteError::NotSent) => TransportResponse::transient_not_sent(),
             Err(McpRouteError::OutcomeUnknown) => TransportResponse::unknown(),
             Err(McpRouteError::Transport) => {
@@ -180,7 +444,7 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
     }
 }
 
-impl<P: McpRoutePeer> Transport for McpRouteTransport<P> {
+impl<P: McpRoutePeer + ?Sized> Transport for McpRouteTransport<P> {
     fn dispatch(
         &self,
         request: TransportRequest,
@@ -194,11 +458,83 @@ impl<P: McpRoutePeer> Transport for McpRouteTransport<P> {
     }
 }
 
+/// Why a request could not be given its `expect_digest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectDigestError {
+    RecordUnreadable,
+    CapabilityUnknown,
+}
+
+/// A local call refused before sending because it is not yet known whether
+/// the adapter checks the reviewed digest. Retried once the catalog answers.
+fn adapter_unavailable() -> TransportResponse {
+    TransportResponse {
+        transmission: TransmissionState::NotSent,
+        retryability: Retryability::AutoRetryable,
+        response: None,
+        error_code: Some("adapter_unavailable".to_string()),
+        error_message: Some(OPERATOR_DIAGNOSTIC_MESSAGE.to_string()),
+        vendor_request_id: None,
+        served_from: None,
+        observed_at_ms: None,
+        retry_after_ms: None,
+        error_signal: None,
+    }
+}
+
 fn adapter_request(server: String, op: &str, params: Value) -> Value {
     json!({
         "server": server,
         "op": op,
         "payload": {"method": op, "params": params},
+    })
+}
+
+/// Read an `mcp.server_entry` reply. The digest must be the lowercase SHA-256
+/// hex of the RFC 8785 bytes of `entry` itself, so a reply whose digest does
+/// not describe its own entry is refused rather than trusted.
+fn parse_server_entry(server: &str, body: &Value) -> Result<LocalServerEntry, ServerEntryError> {
+    let protocol = |reason: &str| ServerEntryError::Protocol(reason.to_string());
+    if body.get("server").and_then(Value::as_str) != Some(server) {
+        return Err(protocol("mcp.server_entry reply names another server"));
+    }
+    let entry = body
+        .get("entry")
+        .filter(|entry| entry.is_object())
+        .ok_or_else(|| protocol("mcp.server_entry reply has no entry object"))?;
+    let digest = body
+        .get("server_digest")
+        .and_then(Value::as_str)
+        .filter(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+        .ok_or_else(|| protocol("mcp.server_entry reply has no lowercase sha256 digest"))?;
+    let canonical = crate::jcs::canonicalize(entry)
+        .map_err(|_| protocol("mcp.server_entry entry cannot be canonicalized"))?;
+    if crate::jcs::sha256_hex(&canonical) != digest {
+        return Err(protocol("mcp.server_entry digest does not match its entry"));
+    }
+    let command = entry
+        .get("command")
+        .and_then(Value::as_str)
+        .filter(|command| !command.is_empty())
+        .ok_or_else(|| protocol("mcp.server_entry entry has no command"))?;
+    let args = entry
+        .get("args")
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol("mcp.server_entry entry has no args list"))?
+        .iter()
+        .map(|arg| arg.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| protocol("mcp.server_entry args must be strings"))?;
+    Ok(LocalServerEntry {
+        server: server.to_string(),
+        command: command.to_string(),
+        args,
+        server_digest: digest.to_string(),
     })
 }
 
@@ -217,6 +553,7 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             served_from,
             observed_at_ms,
             payload,
+            ..
         } => {
             let Ok(result) = tool_result_from_response(payload) else {
                 eprintln!(warn transport: "local MCP adapter returned an invalid tool response");
@@ -241,8 +578,7 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             {
-                let detail = crate::http_support::bounded_json_for_log(&result, 4096);
-                eprintln!(warn transport: "local MCP adapter vendor tool error: {}", detail);
+                eprintln!(warn transport: "{}", tool_error_log_line(&result));
                 return with_provenance(
                     TransportResponse::vendor_error("mcp_tool_error"),
                     served_from,
@@ -275,8 +611,14 @@ fn with_provenance(
 /// Kept apart from the `eprintln!` so a test can check the line's content: the
 /// point is that the line NAMES the offending code, and a print alone cannot
 /// be asserted. `rest_api::vendor_error_log_line` is split out the same way.
+/// The adapter's text is not logged, only its length: a local program's
+/// output can repeat its environment, secrets included.
 fn unknown_code_log_line(code: &str, message: &str) -> String {
-    format!("local MCP adapter sent unknown refusal code '{code}': {message}")
+    format!(
+        "local MCP adapter sent unknown refusal code '{}' ({} bytes of adapter text not logged)",
+        crate::text::refusal_echo(code),
+        message.len()
+    )
 }
 
 fn adapter_refusal_response(
@@ -288,6 +630,9 @@ fn adapter_refusal_response(
         "bad_request" | "server_unknown" | "server_disabled" | "initialize_failed" => {
             (TransmissionState::NotSent, Retryability::Terminal)
         }
+        // The adapter compares `expect_digest` before it starts or reuses a
+        // child, so neither refusal reached the program.
+        "server_changed" | "invalid_params" => (TransmissionState::NotSent, Retryability::Terminal),
         // A spawn failure means no child accepted the request, so the call stays
         // not-sent even though retrying after the cooldown may succeed.
         "spawn_failed" => (TransmissionState::NotSent, Retryability::Terminal),
@@ -304,8 +649,7 @@ fn adapter_refusal_response(
         // the reply would reach nobody. This arm fires on VERSION SKEW between two
         // independently deployed modules, where the first question is always
         // "which code" — and without it, answering means instrumenting the
-        // adapter. The adapter's own message rides along, since a violating
-        // adapter may still explain itself.
+        // adapter. Only the length of the adapter's message is logged.
         _ => {
             eprintln!(warn transport: "{}", unknown_code_log_line(&code, &message));
             return TransportResponse::unknown_with_error("mcp_route_protocol_error");
@@ -319,10 +663,10 @@ fn adapter_refusal_response(
                 .and_then(Value::as_u64)
         })
         .flatten();
-    // The adapter's message can carry a child's stderr, file paths or vendor
-    // text, and this reply crosses the facade to an agent. It goes to the
-    // operator log; the agent gets the fixed phrase every other vendor
-    // failure gets, while the closed refusal code still says what happened.
+    // The adapter's message can carry file paths or a program's text, which
+    // can repeat its environment. The agent gets the fixed phrase every other
+    // vendor failure gets and the operator log gets the code and the
+    // message's length; the closed refusal code still says what happened.
     eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
     TransportResponse {
         transmission,
@@ -338,16 +682,22 @@ fn adapter_refusal_response(
     }
 }
 
-/// Longest adapter refusal message one log line carries.
-const REFUSAL_MESSAGE_LOG_LIMIT: usize = 4096;
+/// The operator log line for a tool result marked `isError`. A local
+/// program's error text can repeat its environment, so only its size is
+/// logged.
+fn tool_error_log_line(result: &Value) -> String {
+    let size = serde_json::to_vec(result).map_or(0, |bytes| bytes.len());
+    format!("local MCP adapter vendor tool error ({size} bytes of result not logged)")
+}
 
 /// Format the operator diagnostic for an adapter refusal in the closed route
-/// vocabulary, with the adapter's message bounded so a child's full stderr
-/// cannot flood the log.
+/// vocabulary: the code and the length of the adapter's message, never its
+/// text.
 fn refusal_log_line(code: &str, message: &str) -> String {
     format!(
-        "local MCP adapter refused '{code}': {}",
-        crate::text::prefix_within_bytes(message, REFUSAL_MESSAGE_LOG_LIMIT)
+        "local MCP adapter refused '{}' ({} bytes of adapter text not logged)",
+        crate::text::refusal_echo(code),
+        message.len()
     )
 }
 
@@ -359,6 +709,25 @@ pub struct SubcMcpRoutePeer {
     target: subc_protocol::RouteTarget,
     identity: subc_protocol::BindIdentity,
     runtime: Option<Arc<tokio::runtime::Runtime>>,
+    /// Whether the adapter advertises [`EXPECT_DIGEST_CAPABILITY`].
+    expect_digest: CapabilityCache,
+}
+
+/// How long one catalog read of the adapter's capabilities is reused. An
+/// adapter upgrade is picked up within this time.
+const CAPABILITY_CACHE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether the daemon catalog lists `module_id` as present and advertising
+/// `capability`.
+fn catalog_advertises(modules: &Value, module_id: &str, capability: &str) -> bool {
+    modules.as_array().into_iter().flatten().any(|entry| {
+        crate::subc_catalog::catalog_entry_present(entry)
+            && entry["module_id"] == module_id
+            && entry
+                .pointer("/capabilities/provides")
+                .and_then(Value::as_array)
+                .is_some_and(|provides| provides.iter().any(|cap| cap == capability))
+    })
 }
 
 impl Drop for SubcMcpRoutePeer {
@@ -409,6 +778,7 @@ impl SubcMcpRoutePeer {
             },
             identity,
             runtime: Some(runtime),
+            expect_digest: CapabilityCache::default(),
         })
     }
 }
@@ -443,6 +813,66 @@ impl McpRoutePeer for SubcMcpRoutePeer {
             }
         })
     }
+
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        self.expect_digest.support(std::time::Instant::now(), || {
+            let subc_protocol::RouteTarget::ManagementSurface { module_id } = self.target.clone()
+            else {
+                return None;
+            };
+            let runtime = self.runtime.as_ref()?;
+            let consumer = Arc::clone(&self.consumer);
+            run_on(runtime, async move {
+                let list = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    consumer.catalog_list(),
+                )
+                .await
+                .map_err(|_| McpRouteError::NotSent)?
+                .map_err(|_| McpRouteError::NotSent)?;
+                let modules =
+                    serde_json::to_value(list.modules).map_err(|_| McpRouteError::NotSent)?;
+                Ok(catalog_advertises(
+                    &modules,
+                    &module_id,
+                    EXPECT_DIGEST_CAPABILITY,
+                ))
+            })
+            .ok()
+        })
+    }
+
+    fn management(&self, request: Value) -> Result<McpManagementReply, McpRouteError> {
+        let body = serde_json::to_vec(&request).map_err(|_| McpRouteError::NotSent)?;
+        let consumer = Arc::clone(&self.consumer);
+        let target = self.target.clone();
+        let identity = self.identity.clone();
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Err(McpRouteError::NotSent);
+        };
+        run_on(runtime, async move {
+            match consumer
+                .call(
+                    target,
+                    identity,
+                    body,
+                    subc_client_rs::CallOptions::default(),
+                )
+                .await
+            {
+                Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                    .map(McpManagementReply::Response)
+                    .map_err(|_| McpRouteError::Transport),
+                Err(subc_client_rs::CallError::NotSent(_)) => Err(McpRouteError::NotSent),
+                Err(subc_client_rs::CallError::Module(error)) => Ok(McpManagementReply::Error {
+                    code: error.code,
+                    message: error.message,
+                    detail: error.detail,
+                }),
+                Err(_) => Err(McpRouteError::OutcomeUnknown),
+            }
+        })
+    }
 }
 
 fn decode_success_frame(bytes: &[u8]) -> Result<McpRouteFrame, McpRouteError> {
@@ -460,9 +890,13 @@ fn decode_success_frame(bytes: &[u8]) -> Result<McpRouteFrame, McpRouteError> {
         .get("payload")
         .cloned()
         .ok_or(McpRouteError::Transport)?;
+    // Optional, and only a hint: a value that is not a number is ignored
+    // rather than refusing a served result.
+    let spawn_elapsed_ms = response.get("spawn_elapsed_ms").and_then(Value::as_u64);
     Ok(McpRouteFrame::Success {
         served_from,
         observed_at_ms,
+        spawn_elapsed_ms,
         payload,
     })
 }
@@ -474,6 +908,10 @@ where
 {
     crate::transport::wait_on_runtime(runtime, future).map_err(|_| McpRouteError::OutcomeUnknown)?
 }
+
+#[cfg(test)]
+#[path = "mcp_route_entry_tests.rs"]
+mod entry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -561,6 +999,7 @@ mod tests {
                 .push_back(Ok(McpRouteFrame::Success {
                     served_from,
                     observed_at_ms,
+                    spawn_elapsed_ms: None,
                     payload,
                 }));
         }
@@ -694,6 +1133,14 @@ mod tests {
         assert!(message.contains("ck module logs plexus"), "{message}");
         assert!(!message.contains("ghs_SECRET123"), "{message}");
         assert!(!message.contains("?token=abc"), "{message}");
+        let line = tool_error_log_line(&json!({"isError": true, "content": [{
+            "type": "text", "text": "ghs_SECRET123 https://example.test/?token=abc"
+        }]}));
+        assert!(line.contains("bytes of result not logged"), "{line}");
+        assert!(
+            !line.contains("ghs_SECRET123") && !line.contains("token"),
+            "{line}"
+        );
         for flag in [json!("true"), json!(1), Value::Null] {
             peer.push_success(
                 McpRouteServedFrom::Live,
@@ -819,9 +1266,10 @@ mod tests {
     /// The message can quote a child process's stderr or a local path, and the
     /// reply crosses the facade to an agent. Every refusal code in the closed
     /// vocabulary is checked, since each one builds its reply on the same
-    /// path; the operator log line keeps the text, bounded.
+    /// path. The operator log line names the code and the message's length
+    /// only: a local program's text can repeat its environment.
     #[test]
-    fn adapter_refusal_text_reaches_the_operator_log_not_the_agent() {
+    fn adapter_refusal_text_reaches_neither_the_agent_nor_the_log() {
         let leaked = "spawn: /Users/someone/.npm/_npx/9f/node_modules/.bin/server: ghs_CANARY";
         for code in [
             "bad_request",
@@ -833,6 +1281,8 @@ mod tests {
             "call_outcome_unknown",
             "child_unresponsive",
             "child_capacity",
+            "server_changed",
+            "invalid_params",
         ] {
             let response = adapter_response(McpRouteFrame::Error {
                 code: code.to_string(),
@@ -847,12 +1297,12 @@ mod tests {
             );
         }
         let line = refusal_log_line("spawn_failed", leaked);
+        assert!(line.contains("spawn_failed"), "{line}");
+        assert!(line.contains(&leaked.len().to_string()), "{line}");
         assert!(
-            line.contains("spawn_failed") && line.contains(leaked),
+            !line.contains("ghs_CANARY") && !line.contains(".npm"),
             "{line}"
         );
-        let long = "é".repeat(REFUSAL_MESSAGE_LOG_LIMIT);
-        assert!(refusal_log_line("bad_request", &long).len() < long.len());
     }
 
     #[test]
@@ -981,11 +1431,9 @@ mod tests {
             "the diagnostic must name the code the adapter sent, or diagnosing a \
              version skew means instrumenting the adapter: {line}"
         );
-        assert!(
-            line.contains("adapter said why"),
-            "a violating adapter may still explain itself, and that explanation \
-             is the other half of the diagnosis: {line}"
-        );
+        // The adapter's own words stay out of the log; their length does not.
+        assert!(!line.contains("adapter said why"), "{line}");
+        assert!(line.contains("16 bytes"), "{line}");
     }
 
     fn route_poller_fixture(label: &str) -> RoutePollerFixture {

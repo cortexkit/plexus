@@ -1,10 +1,20 @@
 use super::*;
-use crate::manifest::{ingest_value, transport_url_is_acceptable};
+use crate::manifest::{ingest_added_local_value, ingest_value, transport_url_is_acceptable};
+use crate::mcp_route::LocalServerEntry;
 use serde_json::json;
 
 pub fn is_local_plugin(package: &str) -> bool {
     package.starts_with("@local/")
 }
+
+fn valid_added_name(name: &str) -> bool {
+    name.chars().count() <= 64
+        && crate::text::bounded_label(name, 64).as_deref() == Some(name.trim())
+        && !name.trim().is_empty()
+        && !name.chars().any(char::is_control)
+}
+
+const ADDED_NAME_REFUSAL: &str = "name must contain 1 to 64 plain text characters";
 
 pub enum McpAuth<'a> {
     None,
@@ -17,12 +27,8 @@ pub struct AddedMcpManifest(IngestedManifest);
 
 impl AddedMcpManifest {
     pub fn new(name: &str, url: &str, auth: McpAuth<'_>) -> Result<Self, &'static str> {
-        if name.chars().count() > 64
-            || crate::text::bounded_label(name, 64).as_deref() != Some(name.trim())
-            || name.trim().is_empty()
-            || name.chars().any(char::is_control)
-        {
-            return Err("name must contain 1 to 64 plain text characters");
+        if !valid_added_name(name) {
+            return Err(ADDED_NAME_REFUSAL);
         }
         if url.len() > 2048 {
             return Err("url must be at most 2048 bytes");
@@ -95,6 +101,94 @@ pub enum AddMcpOutcome {
     Added(CatalogPluginApply),
 }
 
+/// The manifest for a program on this computer that the person added: tools
+/// come from the local MCP adapter's server named in the manifest.
+pub struct AddedLocalMcpManifest(IngestedManifest);
+
+impl AddedLocalMcpManifest {
+    pub fn new(name: &str, server: &str) -> Result<Self, &'static str> {
+        if !valid_added_name(name) {
+            return Err(ADDED_NAME_REFUSAL);
+        }
+        if !crate::manifest::valid_local_server_name(server) {
+            return Err("server must be lowercase words of letters and digits joined by single hyphens, at most 64 characters");
+        }
+        ingest_added_local_value(json!({
+            "schema_version":1,"key":"added__server","name":name,"tier":"S2",
+            "description":"Program on this computer added by the operator.","reuse_path":"mcp_direct",
+            "reuse_rationale":"Run the program the operator approved in the local MCP adapter's settings.",
+            "transport":{"kind":"mcp_stdio","server":server},"auth":{"mode":"none"},
+            "credential_bindings":[],"tools":"from_server","actions_baseline":[],
+            "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
+            "defaults":{"ask_first_risk":["write","destructive"]},"availability":"ga",
+        }))
+        .map(Self)
+        .map_err(|_| "invalid local MCP connector settings")
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0.manifest.name
+    }
+
+    pub fn server(&self) -> &str {
+        &self.0.manifest.transport.server
+    }
+}
+
+pub enum AddLocalMcpOutcome {
+    /// A connection already uses this adapter server.
+    Duplicate(String),
+    /// Another added server already holds the `@local/plugin-<server>` package.
+    NameInUse(String),
+    /// The entry read from the adapter is not the one the person reviewed.
+    ServerChanged,
+    Added(CatalogPluginApply),
+}
+
+/// What a local server's connection records about the adapter's settings
+/// entry. The entry's environment is never kept.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalServerRecord {
+    pub server: String,
+    pub command: String,
+    pub args: Vec<String>,
+    /// The digest of the adapter's entry when it was last read.
+    pub server_digest: String,
+    /// The digest the person last reviewed: the one they added the server
+    /// at, then the one shown when they last approved one of its tools.
+    pub reviewed_digest: String,
+}
+
+impl LocalServerRecord {
+    /// Whether the entry last read is the one the person reviewed.
+    pub fn reviewed(&self) -> bool {
+        self.server_digest == self.reviewed_digest
+    }
+}
+
+/// Whether a connection is a local server, and if so what it records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalServer {
+    /// Not a local server: no connection, a catalog plugin, or a remote
+    /// server the person added.
+    NotLocal,
+    /// A local server whose record is missing or cannot be read. Grants and
+    /// loading it are refused.
+    Unreadable,
+    Record(LocalServerRecord),
+}
+
+/// What reading the adapter's entry again did to a local connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalEntryObservation {
+    /// The connection is gone or is not a local server.
+    Missing,
+    Unchanged,
+    /// The digest changed: every tool is held again for review.
+    Changed,
+}
+
 pub struct AddedMcpTarget {
     pub name: String,
     pub install: Install,
@@ -109,6 +203,101 @@ fn duplicate_on_conn(conn: &Connection, url: &str) -> rusqlite::Result<Option<St
         (CATALOG_PRINCIPAL, OWNER, url),
         |r| r.get(0),
     ).optional()
+}
+
+fn local_conflict_on_conn(
+    conn: &Connection,
+    server: &str,
+) -> rusqlite::Result<Option<AddLocalMcpOutcome>> {
+    let duplicate: Option<String> = conn
+        .query_row(
+            "SELECT i.connection_id FROM catalog_plugin_installs i
+             JOIN connections c ON c.principal=?1 AND c.connection_id=i.connection_id AND c.app_key=i.key
+             WHERE i.package GLOB '@local/*' AND json_valid(c.transport_config)
+               AND json_extract(c.transport_config,'$.server')=?2",
+            (OWNER, server),
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = duplicate {
+        return Ok(Some(AddLocalMcpOutcome::Duplicate(id)));
+    }
+    Ok(
+        install_for_package(conn, &format!("@local/plugin-{server}"))?
+            .map(|install| AddLocalMcpOutcome::NameInUse(install.connection_id)),
+    )
+}
+
+/// Only a connection installed as an `@local/` package can be a local
+/// server. It is one when its manifest names `mcp_stdio` or it carries a
+/// transport record; a remote server the person added has neither.
+pub(super) fn local_server_on_conn(
+    conn: &Connection,
+    principal: &str,
+    connection_id: &str,
+) -> rusqlite::Result<LocalServer> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT c.transport_config,
+                CASE WHEN json_valid(m.manifest_json) THEN json_extract(m.manifest_json,'$.transport.kind') END
+             FROM connections c
+             JOIN catalog_plugin_installs i ON i.connection_id=c.connection_id AND i.key=c.app_key
+             LEFT JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
+             WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'
+               AND i.package GLOB '@local/*'",
+            (principal, connection_id, CATALOG_PRINCIPAL),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((raw, kind)) = row else {
+        return Ok(LocalServer::NotLocal);
+    };
+    if kind.as_deref() != Some("mcp_stdio") && raw.trim() == "{}" {
+        return Ok(LocalServer::NotLocal);
+    }
+    Ok(serde_json::from_str(&raw).map_or(LocalServer::Unreadable, LocalServer::Record))
+}
+
+fn record_for(entry: &LocalServerEntry, reviewed_digest: &str) -> LocalServerRecord {
+    LocalServerRecord {
+        server: entry.server.clone(),
+        command: entry.command.clone(),
+        args: entry.args.clone(),
+        server_digest: entry.server_digest.clone(),
+        reviewed_digest: reviewed_digest.to_owned(),
+    }
+}
+
+fn encode_record(record: &LocalServerRecord) -> rusqlite::Result<String> {
+    serde_json::to_string(record)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
+}
+
+/// The connection key for a local server. The package is fixed by the
+/// adapter's server name; the key and connection id take a numeric suffix
+/// when a removed connection's id is still in the audit history.
+fn choose_local_key(conn: &Connection, server: &str) -> rusqlite::Result<String> {
+    let stem = format!("added__{}", server.replace('-', "_"));
+    for suffix in 1_u64.. {
+        let key = if suffix == 1 {
+            stem.clone()
+        } else {
+            format!("{stem}{suffix}")
+        };
+        let id = format!("plugin-{key}");
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_manifests WHERE key=?1)
+                 OR EXISTS(SELECT 1 FROM connections WHERE connection_id=?2 OR app_key=?1)
+                 OR EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE key=?1)
+                 OR EXISTS(SELECT 1 FROM audit_journal WHERE principal=?3 AND connection_id=?2)",
+            (&key, &id, OWNER),
+            |r| r.get(0),
+        )?;
+        if !taken {
+            return Ok(key);
+        }
+    }
+    Err(rusqlite::Error::InvalidQuery)
 }
 
 fn stem(name: &str) -> String {
@@ -160,6 +349,186 @@ fn choose_key(
 impl PlexusStore {
     pub fn added_mcp_duplicate(&self, url: &str) -> Result<Option<String>, StoreError> {
         self.inner.with_read(|conn| duplicate_on_conn(conn, url))
+    }
+
+    /// The connection that already uses this adapter server, or the one that
+    /// holds its `@local/plugin-<server>` package, checked before the adapter
+    /// is asked anything.
+    pub fn added_local_mcp_conflict(
+        &self,
+        server: &str,
+    ) -> Result<Option<AddLocalMcpOutcome>, StoreError> {
+        self.inner
+            .with_read(|conn| local_conflict_on_conn(conn, server))
+    }
+
+    /// Whether a connection is a local server, and what it records.
+    pub fn local_server(
+        &self,
+        principal: &str,
+        connection_id: &str,
+    ) -> Result<LocalServer, StoreError> {
+        self.inner
+            .with_read(|conn| local_server_on_conn(conn, principal, connection_id))
+    }
+
+    /// The connection id installed as `package` and whether it is a local
+    /// server, or `None` when the package is not installed.
+    pub fn local_server_for_package(
+        &self,
+        package: &str,
+    ) -> Result<Option<(String, LocalServer)>, StoreError> {
+        self.inner.with_read(|conn| {
+            let Some(install) = install_for_package(conn, package)? else {
+                return Ok(None);
+            };
+            let local = local_server_on_conn(conn, OWNER, &install.connection_id)?;
+            Ok(Some((install.connection_id, local)))
+        })
+    }
+
+    /// Hold every tool of a local connection and mark it degraded with
+    /// `start_error`, when the program can no longer be shown to be the one
+    /// the person reviewed.
+    pub fn hold_local_server(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        start_error: &str,
+    ) -> Result<bool, StoreError> {
+        let health =
+            json!({"reason": "catalog_refresh_failed", "start_error": start_error}).to_string();
+        self.inner.with_overview_write(|conn| {
+            if !matches!(
+                local_server_on_conn(conn, principal, connection_id)?,
+                LocalServer::Record(_) | LocalServer::Unreadable
+            ) {
+                return Ok(false);
+            }
+            let now = now_ms();
+            hold_tools_for_url_change(conn, principal, connection_id, now)?;
+            super::invalidate_plugin_reservations(conn, connection_id)?;
+            conn.execute(
+                "UPDATE connections SET status='degraded', health_state=?1,
+                    generation=generation+1, updated_at_ms=?2
+                 WHERE principal=?3 AND connection_id=?4 AND status<>'revoked'",
+                (&health, now, principal, connection_id),
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// Record the adapter's current entry for a local connection. When its
+    /// digest differs from the recorded one, the program the person reviewed
+    /// has changed: every tool is held again, open reservations are dropped,
+    /// and tool approvals for the old digest no longer match.
+    pub fn observe_local_server_entry(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        entry: &LocalServerEntry,
+    ) -> Result<LocalEntryObservation, StoreError> {
+        self.inner.with_overview_write(|conn| {
+            let LocalServer::Record(recorded) =
+                local_server_on_conn(conn, principal, connection_id)?
+            else {
+                return Ok(LocalEntryObservation::Missing);
+            };
+            let next = record_for(entry, &recorded.reviewed_digest);
+            if recorded == next {
+                return Ok(LocalEntryObservation::Unchanged);
+            }
+            if recorded.server != entry.server {
+                return Ok(LocalEntryObservation::Missing);
+            }
+            let now = now_ms();
+            conn.execute(
+                "UPDATE connections SET transport_config=?1, generation=generation+1, updated_at_ms=?2
+                 WHERE principal=?3 AND connection_id=?4",
+                (encode_record(&next)?, now, principal, connection_id),
+            )?;
+            if recorded.server_digest == entry.server_digest {
+                return Ok(LocalEntryObservation::Unchanged);
+            }
+            hold_tools_for_url_change(conn, principal, connection_id, now)?;
+            super::invalidate_plugin_reservations(conn, connection_id)?;
+            Ok(LocalEntryObservation::Changed)
+        })
+    }
+
+    /// Add a local server at `reviewed_digest`, the digest the person
+    /// reviewed. `entry` is the adapter's entry as the caller last read it;
+    /// it must have that digest, checked in the same write that adds it.
+    pub fn add_local_mcp(
+        &self,
+        manifest: AddedLocalMcpManifest,
+        entry: &LocalServerEntry,
+        reviewed_digest: &str,
+        picks: InstallPicks,
+        tag_for_package: impl Fn(&str) -> Option<String>,
+    ) -> Result<AddLocalMcpOutcome, StoreError> {
+        if entry.server != manifest.server() {
+            return Err(StoreError::Backend(
+                "local server entry names another server".into(),
+            ));
+        }
+        self.plugin_write(true, |conn| {
+            if entry.server_digest != reviewed_digest {
+                return Ok(AddLocalMcpOutcome::ServerChanged);
+            }
+            let encoded = encode_record(&record_for(entry, reviewed_digest))?;
+            if let Some(conflict) = local_conflict_on_conn(conn, manifest.server())? {
+                return Ok(conflict);
+            }
+            let package = format!("@local/plugin-{}", manifest.server());
+            let tag = tag_for_package(&package).ok_or(rusqlite::Error::InvalidQuery)?;
+            let key = choose_local_key(conn, manifest.server())?;
+            let mut document = manifest.0.json;
+            document["key"] = json!(key);
+            let manifest = ingest_added_local_value(document)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+            let capability = PluginCapability {
+                tag,
+                title: manifest.manifest.name.clone(),
+                summary: "Provides tools from a program on this computer added by the operator.".into(),
+                guide: "This MCP server is a program on this computer that the operator added. Tools and their descriptions come from the program.".into(),
+            };
+            let local = ReviewedPlugin {
+                package,
+                version: "1.0.0".into(),
+                manifest_sha256: manifest.content_hash.clone(),
+                archive_sha256: String::new(),
+                key_provider: None,
+                scopes: Default::default(),
+                manifest,
+            };
+            let id = install_on_conn(conn, &picks.review_id, &local, None)?
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            set_capability_on_conn(conn, &local.package, Some(&capability))?;
+            conn.execute(
+                "UPDATE connections SET transport_config=?1 WHERE principal=?2 AND connection_id=?3",
+                (&encoded, OWNER, &id),
+            )?;
+            let key = &local.manifest.manifest.key;
+            let now = now_ms();
+            if !picks.agent_ids.is_empty() {
+                let journal = JournalIds::read(self)?;
+                let guard = Guard { conn, journal: &journal };
+                let served = Served::new(&local.manifest.manifest).ok_or(rusqlite::Error::InvalidQuery)?;
+                let mut plan = GrantPlan::new(&id, Grants::read(conn, &id, false)?);
+                for agent in &picks.agent_ids {
+                    plan.pair(&guard, &served, now, Source::InstallReview(&picks.review_id), agent)?;
+                }
+                plan.mint(conn, key)?;
+            }
+            append_audit_on_conn(conn, &AuditRecord::ceremony(OWNER, Some(key), Some(&id),
+                "add_mcp", "read", None), None, None, None, None)?;
+            let after = current_pairs(conn, [&local.package], now)?;
+            Ok(AddLocalMcpOutcome::Added(CatalogPluginApply {
+                changed_connections: vec![id],
+                pair_changes: pair_changes(&BTreeSet::new(), &after),
+            }))
+        })
     }
 
     pub fn add_mcp(
@@ -293,6 +662,10 @@ impl PlexusStore {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "local_tests.rs"]
+mod local_tests;
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,7 @@ use super::catalog_store::{
     upsert_manifest_on_conn,
 };
 use super::*;
-use crate::manifest::{AppManifest, AuthMode, IngestedManifest, Tools};
+use crate::manifest::{AppManifest, AuthMode, IngestedManifest, Tools, TransportKind};
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +16,10 @@ mod added;
 pub(super) use access::RecoveryFence;
 use access::{current_pairs, pair_changes, GrantPlan, Grants, Guard, JournalIds, Served, Source};
 pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange};
-pub use added::{is_local_plugin, AddMcpOutcome, AddedMcpManifest, AddedMcpTarget, McpAuth};
+pub use added::{
+    is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
+    AddedMcpTarget, LocalEntryObservation, LocalServer, LocalServerRecord, McpAuth,
+};
 
 pub const OWNER: &str = "direct";
 
@@ -343,6 +346,15 @@ impl PlexusStore {
         {
             return Err(StoreError::Backend(
                 "@local is reserved for added MCP servers".into(),
+            ));
+        }
+        // Only a server the person added may name a program on this computer.
+        if reviewed
+            .iter()
+            .any(|row| row.manifest.manifest.transport.kind == TransportKind::McpStdio)
+        {
+            return Err(StoreError::Backend(
+                "catalog plugins cannot use the local MCP adapter".into(),
             ));
         }
         self.plugin_write(true, |conn| {

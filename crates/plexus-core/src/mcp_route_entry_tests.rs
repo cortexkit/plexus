@@ -1,0 +1,488 @@
+//! Reading the adapter's settings entry, keeping start refusals, and the
+//! one-shot re-read after a tool call starts the server's program.
+
+use std::collections::VecDeque;
+
+use super::*;
+use crate::transport::{DispatchConsent, TransmissionState};
+
+const SAMPLES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../plexus-module/tests/fixtures/mcp-server-entry-v1"
+);
+
+fn sample(name: &str) -> Value {
+    let bytes = std::fs::read(format!("{SAMPLES}/{name}")).expect("vendored sample");
+    serde_json::from_slice(&bytes).expect("sample JSON")
+}
+
+#[derive(Default)]
+struct EntryPeer {
+    management: Mutex<VecDeque<Result<McpManagementReply, McpRouteError>>>,
+    calls: Mutex<VecDeque<Result<McpRouteFrame, McpRouteError>>>,
+    sent: Mutex<Vec<Value>>,
+    expect_digest: bool,
+}
+
+impl McpRoutePeer for EntryPeer {
+    fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError> {
+        self.sent.lock().unwrap().push(request);
+        self.calls
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Err(McpRouteError::Transport))
+    }
+
+    fn management(&self, request: Value) -> Result<McpManagementReply, McpRouteError> {
+        self.sent.lock().unwrap().push(request);
+        self.management
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Err(McpRouteError::NotSent))
+    }
+
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        if self.expect_digest {
+            ExpectDigestSupport::Supported
+        } else {
+            ExpectDigestSupport::Unsupported
+        }
+    }
+}
+
+fn reply(body: Value) -> Result<McpManagementReply, McpRouteError> {
+    Ok(McpManagementReply::Response(body))
+}
+
+fn refusal(body: &Value) -> Result<McpManagementReply, McpRouteError> {
+    Ok(McpManagementReply::Error {
+        code: body["code"].as_str().unwrap().to_string(),
+        message: body["message"].as_str().unwrap().to_string(),
+        detail: body.get("detail").cloned(),
+    })
+}
+
+fn transport(peer: &Arc<EntryPeer>) -> McpRouteTransport<dyn McpRoutePeer> {
+    let peer: Arc<dyn McpRoutePeer> = Arc::clone(peer) as Arc<dyn McpRoutePeer>;
+    let transport = McpRouteTransport::new(peer);
+    transport.register_connection(McpRouteConnection::new("local", "credential-ref"));
+    transport
+}
+
+#[test]
+fn server_entry_reads_the_vendored_replies_and_checks_each_digest() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    for (file, server, command, args) in [
+        (
+            "credential-ref.json",
+            "credential-ref",
+            "mcp-example",
+            vec!["--stdio"],
+        ),
+        ("no-cwd.json", "no-cwd", "mcp-example", vec![]),
+        ("plain-value.json", "plain-value", "mcp-example", vec![]),
+    ] {
+        let body = sample(file);
+        peer.management
+            .lock()
+            .unwrap()
+            .push_back(reply(body.clone()));
+        let entry = transport.server_entry(server).expect(file);
+        assert_eq!(entry.server, server, "{file}");
+        assert_eq!(entry.command, command, "{file}");
+        assert_eq!(entry.args, args, "{file}");
+        assert_eq!(entry.server_digest, body["server_digest"], "{file}");
+        let sent = peer.sent.lock().unwrap().pop().unwrap();
+        assert_eq!(sent, json!({"op":"mcp.server_entry","server":server}));
+    }
+}
+
+#[test]
+fn server_entry_maps_the_adapter_refusals() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    peer.management
+        .lock()
+        .unwrap()
+        .push_back(refusal(&sample("server-not-configured.json")));
+    assert_eq!(
+        transport.server_entry("missing"),
+        Err(ServerEntryError::NotConfigured)
+    );
+    peer.management
+        .lock()
+        .unwrap()
+        .push_back(refusal(&sample("caller-refused.json")));
+    assert_eq!(
+        transport.server_entry("credential-ref"),
+        Err(ServerEntryError::Unavailable)
+    );
+    // Nothing queued: the route did not carry the request.
+    assert_eq!(
+        transport.server_entry("credential-ref"),
+        Err(ServerEntryError::Unavailable)
+    );
+}
+
+#[test]
+fn server_entry_refuses_a_digest_that_does_not_describe_its_entry() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let mut changed = sample("credential-ref.json");
+    changed["entry"]["args"] = json!(["--stdio", "--extra"]);
+    let mut upper = sample("credential-ref.json");
+    upper["server_digest"] = json!(upper["server_digest"]
+        .as_str()
+        .unwrap()
+        .to_ascii_uppercase());
+    let mut other_server = sample("credential-ref.json");
+    other_server["server"] = json!("no-cwd");
+    for body in [changed, upper, other_server] {
+        peer.management
+            .lock()
+            .unwrap()
+            .push_back(reply(body.clone()));
+        assert!(
+            matches!(
+                transport.server_entry("credential-ref"),
+                Err(ServerEntryError::Protocol(_))
+            ),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn discovery_keeps_the_adapter_refusal_code_and_detail() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let detail =
+        json!({"cause":"credential_resolution","server":"credential-ref","env_var":"TOKEN"});
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Ok(McpRouteFrame::Error {
+            code: "spawn_failed".into(),
+            message: "could not start".into(),
+            detail: Some(detail.clone()),
+        }));
+    assert_eq!(
+        transport.discover_with_refusal("local").err(),
+        Some(RouteDiscoveryError::Refused {
+            code: "spawn_failed".into(),
+            detail: Some(detail)
+        })
+    );
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Err(McpRouteError::NotSent));
+    assert_eq!(
+        transport.discover_with_refusal("local").err(),
+        Some(RouteDiscoveryError::Route(McpRouteError::NotSent))
+    );
+}
+
+fn success(spawn_elapsed_ms: Option<u64>) -> Result<McpRouteFrame, McpRouteError> {
+    Ok(McpRouteFrame::Success {
+        served_from: McpRouteServedFrom::Live,
+        observed_at_ms: 1,
+        spawn_elapsed_ms,
+        payload: json!({"result":{"content":[],"tools":[]}}),
+    })
+}
+
+fn call() -> TransportRequest {
+    TransportRequest {
+        request_id: "request".to_string(),
+        connection_id: "local".to_string(),
+        action: "read".to_string(),
+        args: json!({}),
+        input_schema: None,
+        credential_fingerprint: "unused".to_string(),
+        consent: DispatchConsent::None,
+        vendor_approval: Default::default(),
+    }
+}
+
+/// Records what the transport reports and answers with a fixed digest.
+#[derive(Default)]
+struct Observer {
+    digest: Option<String>,
+    started: Mutex<Vec<String>>,
+    changed: Mutex<Vec<String>>,
+}
+
+impl LocalRouteObserver for Observer {
+    fn expected_digest(&self, _connection_id: &str) -> Option<String> {
+        self.digest.clone()
+    }
+
+    fn program_started(&self, connection_id: &str) {
+        self.started.lock().unwrap().push(connection_id.into());
+    }
+
+    fn server_changed(&self, connection_id: &str) {
+        self.changed.lock().unwrap().push(connection_id.into());
+    }
+}
+
+const REVIEWED: &str = "fedc7cce0c7c90186f07c3815cfe39ded0a23907eb51a15deeffbec1bce31b44";
+
+fn observed(
+    peer: &Arc<EntryPeer>,
+    digest: Option<&str>,
+) -> (McpRouteTransport<dyn McpRoutePeer>, Arc<Observer>) {
+    let transport = transport(peer);
+    let observer = Arc::new(Observer {
+        digest: digest.map(str::to_owned),
+        ..Default::default()
+    });
+    transport.set_observer(Arc::clone(&observer) as Arc<dyn LocalRouteObserver>);
+    (transport, observer)
+}
+
+#[test]
+fn a_tool_call_that_starts_the_program_reports_it_once() {
+    let peer = Arc::new(EntryPeer::default());
+    let (transport, observer) = observed(&peer, Some(REVIEWED));
+    peer.calls.lock().unwrap().push_back(success(None));
+    transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert!(
+        observer.started.lock().unwrap().is_empty(),
+        "a warm child is not a start"
+    );
+    peer.calls.lock().unwrap().push_back(success(Some(1_200)));
+    transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(*observer.started.lock().unwrap(), ["local"]);
+    // Discovery that pays a start is not reported: discovery reads the entry
+    // itself before listing.
+    peer.calls.lock().unwrap().push_back(success(Some(900)));
+    transport.discover("local").unwrap();
+    assert_eq!(observer.started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn expect_digest_is_sent_only_when_the_adapter_advertises_it() {
+    for supported in [false, true] {
+        let peer = Arc::new(EntryPeer {
+            expect_digest: supported,
+            ..Default::default()
+        });
+        let (transport, _) = observed(&peer, Some(REVIEWED));
+        peer.calls.lock().unwrap().push_back(success(None));
+        transport.discover("local").unwrap();
+        peer.calls.lock().unwrap().push_back(success(None));
+        transport.dispatch(call(), &ResolvedCredential::anonymous());
+        let sent = peer.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        for request in sent.iter() {
+            assert_eq!(
+                request.get("expect_digest").cloned(),
+                supported.then(|| json!(REVIEWED)),
+                "{request}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_server_changed_refusal_is_not_sent_and_reported() {
+    let peer = Arc::new(EntryPeer {
+        expect_digest: true,
+        ..Default::default()
+    });
+    let (transport, observer) = observed(&peer, Some(REVIEWED));
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Ok(McpRouteFrame::Error {
+            code: "server_changed".into(),
+            message: "the entry changed".into(),
+            detail: None,
+        }));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("server_changed"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(*observer.changed.lock().unwrap(), ["local"]);
+}
+
+#[test]
+fn a_connection_without_a_readable_reviewed_digest_is_not_sent() {
+    let peer = Arc::new(EntryPeer::default());
+    let (transport, _) = observed(&peer, None);
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert!(transport.discover("local").is_err());
+    assert!(peer.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_catalog_says_whether_the_adapter_takes_expect_digest() {
+    let modules = json!([
+        {"module_id": "mcp-stdio-adapter", "state": "running",
+         "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}},
+        {"module_id": "other", "state": "running",
+         "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}
+    ]);
+    assert!(catalog_advertises(
+        &modules,
+        "mcp-stdio-adapter",
+        EXPECT_DIGEST_CAPABILITY
+    ));
+    let older = json!([{"module_id": "mcp-stdio-adapter", "state": "running",
+        "capabilities": {"provides": []}}]);
+    assert!(!catalog_advertises(
+        &older,
+        "mcp-stdio-adapter",
+        EXPECT_DIGEST_CAPABILITY
+    ));
+    let stopped = json!([{"module_id": "mcp-stdio-adapter", "state": "stopped",
+        "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}]);
+    assert!(!catalog_advertises(
+        &stopped,
+        "mcp-stdio-adapter",
+        EXPECT_DIGEST_CAPABILITY
+    ));
+}
+
+#[test]
+fn decode_keeps_a_numeric_spawn_time_only() {
+    for (metadata, expected) in [
+        (None, None),
+        (Some(json!(4_000)), Some(4_000)),
+        (Some(json!("4000")), None),
+    ] {
+        let mut response = json!({
+            "served_from": "live", "observed_at_ms": 1u64, "payload": {"result": {}}
+        });
+        if let Some(metadata) = metadata {
+            response["spawn_elapsed_ms"] = metadata;
+        }
+        let Ok(McpRouteFrame::Success {
+            spawn_elapsed_ms, ..
+        }) = decode_success_frame(&serde_json::to_vec(&response).unwrap())
+        else {
+            panic!("success frame");
+        };
+        assert_eq!(spawn_elapsed_ms, expected);
+    }
+}
+
+#[test]
+fn the_capability_cache_fails_closed_and_keeps_an_advertised_check() {
+    let start = std::time::Instant::now();
+    let later = |secs: u64| start + std::time::Duration::from_secs(secs);
+    let reads = std::cell::Cell::new(0);
+    let read = |answer: Option<bool>| {
+        let reads = &reads;
+        move || {
+            reads.set(reads.get() + 1);
+            answer
+        }
+    };
+    let cache = CapabilityCache::default();
+    // No catalog read has succeeded: unknown, and not asked again in the window.
+    assert_eq!(
+        cache.support(start, read(None)),
+        ExpectDigestSupport::Unknown
+    );
+    assert_eq!(
+        cache.support(later(30), read(Some(true))),
+        ExpectDigestSupport::Unknown
+    );
+    assert_eq!(reads.get(), 1);
+    // Advertised once: kept through failed and older answers.
+    assert_eq!(
+        cache.support(later(61), read(Some(true))),
+        ExpectDigestSupport::Supported
+    );
+    assert_eq!(
+        cache.support(later(122), read(None)),
+        ExpectDigestSupport::Supported
+    );
+    assert_eq!(
+        cache.support(later(183), read(Some(false))),
+        ExpectDigestSupport::Supported
+    );
+    assert_eq!(reads.get(), 4);
+    // An adapter that never advertised it stays without it after a failed read.
+    let older = CapabilityCache::default();
+    assert_eq!(
+        older.support(start, read(Some(false))),
+        ExpectDigestSupport::Unsupported
+    );
+    assert_eq!(
+        older.support(later(61), read(None)),
+        ExpectDigestSupport::Unsupported
+    );
+}
+
+/// A peer whose catalog has never answered.
+#[derive(Default)]
+struct UnknownPeer {
+    sent: Mutex<Vec<Value>>,
+}
+
+impl McpRoutePeer for UnknownPeer {
+    fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError> {
+        self.sent.lock().unwrap().push(request);
+        success(None)
+    }
+
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        ExpectDigestSupport::Unknown
+    }
+}
+
+#[test]
+fn a_local_call_is_not_sent_while_the_capability_is_unknown() {
+    let peer = Arc::new(UnknownPeer::default());
+    let transport: McpRouteTransport<dyn McpRoutePeer> =
+        McpRouteTransport::new(Arc::clone(&peer) as Arc<dyn McpRoutePeer>);
+    transport.register_connection(McpRouteConnection::new("local", "credential-ref"));
+    transport.set_observer(Arc::new(Observer {
+        digest: Some(REVIEWED.into()),
+        ..Default::default()
+    }));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("adapter_unavailable"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(
+        response.retryability,
+        crate::transport::Retryability::AutoRetryable
+    );
+    assert!(transport.discover("local").is_err());
+    assert!(peer.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_call_refused_after_a_start_reports_the_start() {
+    for (code, started) in [
+        ("call_outcome_unknown", true),
+        ("child_unresponsive", true),
+        ("spawn_failed", true),
+        ("server_unknown", false),
+        ("child_capacity", false),
+    ] {
+        let peer = Arc::new(EntryPeer::default());
+        let (transport, observer) = observed(&peer, Some(REVIEWED));
+        peer.calls
+            .lock()
+            .unwrap()
+            .push_back(Ok(McpRouteFrame::Error {
+                code: code.into(),
+                message: "refused".into(),
+                detail: None,
+            }));
+        let _ = transport.dispatch(call(), &ResolvedCredential::anonymous());
+        assert_eq!(
+            observer.started.lock().unwrap().len(),
+            usize::from(started),
+            "{code}"
+        );
+    }
+}

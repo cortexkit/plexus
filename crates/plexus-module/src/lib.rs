@@ -34,6 +34,7 @@ pub mod flow_audience;
 mod github_bot_package;
 mod github_react;
 mod grants_would_ask;
+mod local_mcp;
 mod management;
 mod permissions;
 mod plugin_access;

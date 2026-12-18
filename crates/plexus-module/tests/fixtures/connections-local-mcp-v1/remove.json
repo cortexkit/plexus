@@ -1,0 +1,22 @@
+{
+  "check": {
+    "kind": "operation",
+    "op": "operator.confirm",
+    "operation": "connections.remove_mcp",
+    "route_channel": 17,
+    "route_epoch": 3,
+    "summary": "Remove the MCP server “Files” and revoke its permissions"
+  },
+  "reply": {
+    "body": {
+      "outcome": "removed"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.remove_mcp",
+    "params": {
+      "connection_id": "plugin-added__acme_files"
+    }
+  }
+}

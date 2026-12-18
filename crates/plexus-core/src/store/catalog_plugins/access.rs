@@ -40,6 +40,8 @@ pub(crate) struct CheckedRevoke {
 pub enum PluginGrantOutcome {
     NotInstalled,
     InstallChanged,
+    /// A local server's recorded settings digest is not the one the person saw.
+    ServerChanged,
     Applied {
         state: PluginAccessState,
         pair_changes: Vec<PluginPairChange>,
@@ -838,6 +840,21 @@ impl PlexusStore {
         manifest_sha256: &str,
         request_id: &str,
     ) -> Result<PluginGrantOutcome, StoreError> {
+        self.grant_catalog_plugin_access_at(agent_id, package, manifest_sha256, None, request_id)
+    }
+
+    /// Grant like [`Self::grant_catalog_plugin_access`]. For a local server,
+    /// `server_digest` is the settings digest the person saw; the grant is
+    /// refused with [`PluginGrantOutcome::ServerChanged`] unless it is still
+    /// the recorded one, checked in the same write as the grant.
+    pub fn grant_catalog_plugin_access_at(
+        &self,
+        agent_id: &str,
+        package: &str,
+        manifest_sha256: &str,
+        server_digest: Option<&str>,
+        request_id: &str,
+    ) -> Result<PluginGrantOutcome, StoreError> {
         self.plugin_write(false, |conn| {
             let now = now_ms();
             let Some(install) = install_for_package(conn, package)?.filter(|install| {
@@ -847,6 +864,19 @@ impl PlexusStore {
             };
             if install.manifest_sha256 != manifest_sha256 {
                 return Ok(PluginGrantOutcome::InstallChanged);
+            }
+            // A local server needs the digest the person saw, and a local
+            // server whose record cannot be read is refused.
+            match super::added::local_server_on_conn(conn, OWNER, &install.connection_id)? {
+                super::added::LocalServer::NotLocal => {}
+                super::added::LocalServer::Unreadable => {
+                    return Ok(PluginGrantOutcome::ServerChanged);
+                }
+                super::added::LocalServer::Record(record) => {
+                    if server_digest != Some(record.server_digest.as_str()) {
+                        return Ok(PluginGrantOutcome::ServerChanged);
+                    }
+                }
             }
             let manifest = installed_manifest(conn, &install)?;
             let Some(served) = Served::new(&manifest) else {

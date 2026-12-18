@@ -44,6 +44,52 @@ struct ConnectionRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
     state: String,
+    #[serde(flatten)]
+    local: Option<LocalServerFacts>,
+}
+
+/// What an added local server's row adds: the adapter server and the program
+/// it runs, from the settings entry recorded at the last read. The entry's
+/// environment is never copied here.
+#[derive(Serialize)]
+struct LocalServerFacts {
+    kind: &'static str,
+    server: String,
+    command: String,
+    args: Vec<String>,
+    server_digest: String,
+    /// Why the program did not start at the last discovery, while the
+    /// connection is degraded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_error: Option<String>,
+    /// The variable whose vault value could not be read, by name only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    env_var: Option<String>,
+}
+
+fn local_server_facts(
+    transport_config: &str,
+    health_state: &str,
+    status: &str,
+) -> Option<LocalServerFacts> {
+    let entry: crate::mcp_route::LocalServerEntry = serde_json::from_str(transport_config).ok()?;
+    let health: serde_json::Value = serde_json::from_str(health_state).unwrap_or_default();
+    let degraded = status == "degraded";
+    let text = |field: &str| {
+        degraded
+            .then(|| health.get(field).and_then(serde_json::Value::as_str))
+            .flatten()
+            .map(str::to_owned)
+    };
+    Some(LocalServerFacts {
+        kind: "local",
+        server: entry.server,
+        command: entry.command,
+        args: entry.args,
+        server_digest: entry.server_digest,
+        start_error: text("start_error"),
+        env_var: text("env_var"),
+    })
 }
 
 #[derive(Serialize)]
@@ -174,7 +220,9 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
                 CASE WHEN json_extract(m.manifest_json,'$.tools')='from_server'
                       AND json_type(m.manifest_json,'$.transport.url')='text'
                      THEN json_extract(m.manifest_json,'$.transport.url') END
-            END
+            END,
+            CASE WHEN json_valid(m.manifest_json) THEN json_extract(m.manifest_json,'$.transport.kind') END,
+            c.transport_config, c.health_state
          FROM connections c
          LEFT JOIN catalog_plugin_installs p ON c.principal = 'direct'
              AND p.connection_id = c.connection_id AND p.key = c.app_key
@@ -197,6 +245,17 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             .as_deref()
             .filter(|package| super::catalog_plugins::is_local_plugin(package))
             .map(|_| "added");
+        let state: String = row.get(5)?;
+        let kind: Option<String> = row.get(8)?;
+        let local = if origin.is_some() && kind.as_deref() == Some("mcp_stdio") {
+            local_server_facts(
+                &row.get::<_, String>(9)?,
+                &row.get::<_, String>(10)?,
+                &state,
+            )
+        } else {
+            None
+        };
         Ok(ConnectionRow {
             connection_id: row.get(0)?,
             app_key,
@@ -207,7 +266,8 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             origin,
             credential,
             account,
-            state: row.get(5)?,
+            state,
+            local,
         })
     })?;
     rows.collect()

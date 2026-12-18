@@ -427,7 +427,7 @@ pub(super) async fn capture() -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn connection_row(overview: &Value, id: &Value) -> Value {
+pub(super) fn connection_row(overview: &Value, id: &Value) -> Value {
     overview["connections"]
         .as_array()
         .unwrap()
@@ -437,7 +437,7 @@ fn connection_row(overview: &Value, id: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-async fn fleet_with(
+pub(super) async fn fleet_with(
     rig: &mut Rig,
     scratch: &Scratch,
     agents: Vec<(String, String)>,

@@ -1,4 +1,5 @@
 use super::*;
+use plexus_core::storage::catalog_plugins::{LocalServer, LocalServerRecord};
 use plexus_core::storage::{ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
 
 #[derive(Deserialize)]
@@ -53,6 +54,33 @@ fn refuse(refusal: ToolRefusal) -> ErrorBody {
             "tools that return credentials cannot be approved",
             name,
         ),
+        ToolRefusal::LocalChangeNeedsThisComputer => local_change_elsewhere(),
+    }
+}
+
+fn local_change_elsewhere() -> ErrorBody {
+    ErrorBody::new(
+        "local_server_needs_this_computer",
+        "a changed local program can be accepted only from the desktop app on this computer",
+    )
+}
+
+/// The presence check for an approval that accepts a changed local program
+/// names that program, as the adopt summary does.
+fn local_change_summary(
+    name: &str,
+    record: &LocalServerRecord,
+    tools: &str,
+    count: usize,
+) -> String {
+    let program = crate::local_mcp::program_line(&record.command, &record.args);
+    let head =
+        format!("Accept the changed local program \u{201c}{name}\u{201d} ({program}) and approve");
+    let summary = format!("{head} {tools}");
+    if summary.chars().count() <= 200 {
+        summary
+    } else {
+        format!("{head} {count} tools")
     }
 }
 
@@ -86,13 +114,15 @@ impl Request {
         state: &ModuleState,
         params: ApproveTools,
     ) -> Result<Value, ErrorBody> {
-        let (params, summary) = self
+        let on_this_computer = self.on_this_computers_app()?;
+        let (params, summary, accepts_change) = self
             .store_work(state.store(), move |store| {
                 if params.tools.is_empty() {
                     return Err(invalid("tools must list at least one tool"));
                 }
                 let rows = rows(store, &params.connection_id)?;
                 let mut names = BTreeSet::new();
+                let mut any_held = false;
                 for entry in &params.tools {
                     if !names.insert(&entry.name) {
                         return Err(invalid("tools must not repeat a name"));
@@ -113,16 +143,40 @@ impl Request {
                             },
                         ));
                     }
+                    any_held |= row.status == "held";
                 }
+                // Activating a held tool of a local server whose settings
+                // changed accepts the changed program.
+                let change = match store
+                    .local_server(OPERATOR_OWNER, &params.connection_id)
+                    .map_err(|error| store_failure(&error))?
+                {
+                    LocalServer::Record(record) if any_held && !record.reviewed() => Some(record),
+                    _ => None,
+                };
                 let names = names
                     .into_iter()
                     .map(|name| format!("{name:?}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let summary = format!("Approve tools {names} on {:?}", params.connection_id);
-                Ok((params, summary))
+                let summary = match &change {
+                    Some(record) => {
+                        let name = reviewed_manifest(
+                            store,
+                            &operator_connection(store, &params.connection_id)?,
+                        )?
+                        .name
+                        .clone();
+                        local_change_summary(&name, record, &names, params.tools.len())
+                    }
+                    None => format!("Approve tools {names} on {:?}", params.connection_id),
+                };
+                Ok((params, summary, change.is_some()))
             })
             .await?;
+        if accepts_change && !on_this_computer {
+            return Err(local_change_elsewhere());
+        }
         let names: Vec<_> = params.tools.iter().map(|tool| tool.name.as_str()).collect();
         if !self
             .confirm(
@@ -137,7 +191,12 @@ impl Request {
         }
         self.write(state.store(), Method::ApproveTools, move |store, _actor| {
             store
-                .approve_server_tools(OPERATOR_OWNER, &params.connection_id, &params.tools)
+                .approve_server_tools_as(
+                    OPERATOR_OWNER,
+                    &params.connection_id,
+                    &params.tools,
+                    on_this_computer,
+                )
                 .map_err(|error| store_failure(&error))?
                 .map_err(refuse)?;
             let names = params

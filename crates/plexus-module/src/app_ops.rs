@@ -250,7 +250,7 @@ impl Request {
                 self.set_tool(state, tools::decode_named(envelope.params)?)
                     .await
             }
-            Method::AddMcp => self.add_mcp(state, decode(envelope.params)?).await,
+            Method::AddMcp => self.add_mcp_form(state, decode(envelope.params)?).await,
             Method::RemoveMcp => self.remove_mcp(state, decode(envelope.params)?).await,
         }
     }

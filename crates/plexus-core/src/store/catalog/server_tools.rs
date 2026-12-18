@@ -2,6 +2,8 @@ use super::*;
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
 const CHANGED_TOOL: &str = "tool_changed_requires_approval";
+/// The hold reason for a tool whose server changed since it was approved.
+pub(crate) const CHANGED_TOOL_HOLD: &str = CHANGED_TOOL;
 use crate::manifest::CREDENTIAL_TOOL_HOLD as CREDENTIAL_TOOL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -45,6 +47,9 @@ pub enum ToolRefusal {
     NotHeld(String),
     RevisionChanged(String),
     CredentialReturning(String),
+    /// Approving would accept a changed local program, which only this
+    /// computer's own desktop app may do.
+    LocalChangeNeedsThisComputer,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -82,9 +87,16 @@ fn server_url(
     principal: &str,
     connection: &str,
 ) -> rusqlite::Result<Result<String, ToolRefusal>> {
+    // A local server has no address; its server name and the digest of the
+    // settings entry the person reviewed stand in for one, so a changed
+    // entry moves every revision the same way a changed address does.
     let url: Option<Option<String>> = conn.query_row(
         "SELECT CASE WHEN m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server'
-                     THEN json_extract(m.manifest_json,'$.transport.url') END
+                     THEN CASE WHEN json_extract(m.manifest_json,'$.transport.kind')='mcp_stdio'
+                          THEN CASE WHEN json_valid(c.transport_config) THEN
+                              'mcp_stdio:' || json_extract(c.transport_config,'$.server')
+                              || '#' || json_extract(c.transport_config,'$.server_digest') END
+                          ELSE json_extract(m.manifest_json,'$.transport.url') END END
          FROM connections c LEFT JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
          WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'",
         (principal, connection, CATALOG_PRINCIPAL), |row| row.get(0),
@@ -391,6 +403,22 @@ impl PlexusStore {
         connection: &str,
         tools: &[ToolRevision],
     ) -> Result<Result<(), ToolRefusal>, StoreError> {
+        self.approve_server_tools_as(principal, connection, tools, false)
+    }
+
+    /// Approve held tools at their revisions. For a local server whose
+    /// settings entry is not the one the person reviewed, activating a held
+    /// revision accepts the changed program: that needs
+    /// `accept_local_change` (the caller is this computer's own desktop app)
+    /// and records the entry's digest as reviewed. An approval that activates
+    /// nothing leaves the reviewed digest as it is.
+    pub fn approve_server_tools_as(
+        &self,
+        principal: &str,
+        connection: &str,
+        tools: &[ToolRevision],
+        accept_local_change: bool,
+    ) -> Result<Result<(), ToolRefusal>, StoreError> {
         self.inner.with_overview_write(|conn| {
             let url = match server_url(conn, principal, connection)? {
                 Ok(url) => url,
@@ -422,6 +450,22 @@ impl PlexusStore {
                     activate.push(&tool.name);
                 }
             }
+            let local_changed: bool = conn
+                .query_row(
+                    "SELECT json_extract(transport_config,'$.server_digest')
+                            IS NOT json_extract(transport_config,'$.reviewed_digest')
+                     FROM connections WHERE principal=?1 AND connection_id=?2
+                       AND json_valid(transport_config)
+                       AND json_type(transport_config,'$.reviewed_digest')='text'",
+                    (principal, connection),
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if local_changed && !activate.is_empty() && !accept_local_change {
+                return Ok(Err(ToolRefusal::LocalChangeNeedsThisComputer));
+            }
+            let accepts_change = local_changed && !activate.is_empty();
             for name in activate {
                 conn.execute(
                     "UPDATE catalog_actions SET status='active', quarantine_reason=NULL,
@@ -430,6 +474,19 @@ impl PlexusStore {
                     (principal, connection, name),
                 )?;
                 invalidate(conn, principal, connection, name)?;
+            }
+            // Each revision covers a local server's current settings digest,
+            // so activating a held revision is the person's review of that
+            // program.
+            if accepts_change {
+                conn.execute(
+                    "UPDATE connections SET transport_config=json_set(transport_config,
+                        '$.reviewed_digest', json_extract(transport_config,'$.server_digest'))
+                     WHERE principal=?1 AND connection_id=?2 AND json_valid(transport_config)
+                       AND json_type(transport_config,'$.server_digest')='text'
+                       AND json_type(transport_config,'$.reviewed_digest')='text'",
+                    (principal, connection),
+                )?;
             }
             Ok(Ok(()))
         })

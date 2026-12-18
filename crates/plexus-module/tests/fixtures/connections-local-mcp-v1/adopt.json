@@ -1,0 +1,48 @@
+{
+  "no_picks": {
+    "reply": {
+      "body": {
+        "connection_id": "plugin-added__acme_files",
+        "state": "pending"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "with_picks": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "connections.add_mcp",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Let Ada use the local program “Files” (npx -y @acme/mcp-files /home/example/notes)"
+    },
+    "reply": {
+      "body": {
+        "connection_id": "plugin-added__acme_files",
+        "state": "pending"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [
+          "local-picks-ada"
+        ],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  }
+}
