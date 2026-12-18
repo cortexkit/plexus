@@ -137,6 +137,11 @@ impl UsageDrain {
                 self.store.remove_usage(&row.producer_ref)?;
                 continue;
             };
+            // Send the stored body exactly as queued. Rows written by older
+            // versions may still carry the optional `charge_basis` member,
+            // which the Tracker accepts. Rewriting them could make a
+            // redelivery differ from an already recorded first delivery, and
+            // the Tracker would quarantine it instead of acknowledging it.
             let reply = self.peer.ingest(&owner, params);
             match &reply {
                 Err(ModuleCallError::NoAnswer) => self.note_outage(),

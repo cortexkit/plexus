@@ -18,6 +18,8 @@ use subc_protocol::manifest::{
 };
 use tokio::sync::Notify;
 
+#[path = "search_budget/usage_reports.rs"]
+mod usage_reports;
 #[path = "search_budget/wire.rs"]
 mod wire;
 
@@ -70,6 +72,7 @@ struct Peer {
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     answer: Arc<Mutex<Option<Value>>>,
     refusal: Arc<Mutex<Option<Value>>>,
+    selection: Arc<Mutex<Option<Value>>>,
     bound: Arc<Notify>,
     usage_received: Arc<Notify>,
 }
@@ -87,6 +90,8 @@ impl Peer {
         let scripted = answer.clone();
         let refusal = Arc::new(Mutex::new(None::<Value>));
         let refused = refusal.clone();
+        let selection = Arc::new(Mutex::new(None::<Value>));
+        let selected = selection.clone();
         let bound = Arc::new(Notify::new());
         let route_bound = bound.clone();
         let usage_received = Arc::new(Notify::new());
@@ -112,7 +117,13 @@ impl Peer {
                     match request["method"].as_str().unwrap() {
                         "role.describe" => json!({"result":FakeRouter::serving_search_describe()}),
                         "route.select" => {
-                            let mut result = json!({"decision_id":"search-decision","engine":{"provider":"exa","model":"search"}});
+                            let engine = selected
+                                .lock()
+                                .unwrap()
+                                .clone()
+                                .unwrap_or_else(|| json!({"provider":"exa","model":"search"}));
+                            let mut result =
+                                json!({"decision_id":"search-decision","engine":engine});
                             if let Some(price) = scripted.lock().unwrap().clone() {
                                 result["price"] = price;
                             }
@@ -168,6 +179,7 @@ impl Peer {
             calls,
             answer,
             refusal,
+            selection,
             bound,
             usage_received,
         }
@@ -175,6 +187,10 @@ impl Peer {
 
     fn set_answer(&self, answer: Option<Value>) {
         *self.answer.lock().unwrap() = answer;
+    }
+
+    fn set_selection(&self, provider: &str, model: &str) {
+        *self.selection.lock().unwrap() = Some(json!({"provider":provider,"model":model}));
     }
 
     fn set_refusal(&self, refusal: Option<Value>) {
@@ -274,6 +290,14 @@ impl Peer {
             .as_i64()
             .is_some_and(|at| at > 0));
         expected["params"]["occurred_at_ms"] = call.envelope["params"]["occurred_at_ms"].clone();
+        assert!(
+            call.envelope["params"].get("charge_basis").is_none(),
+            "usage reports leave the charge basis to the vault"
+        );
+        assert_eq!(
+            call.envelope["params"]["auth_selection"], EXA_CREDENTIAL,
+            "usage reports name the paying vault credential"
+        );
         assert_eq!(call.wire, serde_json::to_vec(&expected).unwrap());
         if let Some(dir) = std::env::var_os("PLEXUS_CAPTURE_USAGE_REPORTS") {
             fs::write(Path::new(&dir).join(capture_name), &call.wire).unwrap();
@@ -1193,21 +1217,34 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(warning_count("unrecognized limit scope \"fleet\""), 1);
     assert_eq!(warning_count("unrecognized limit period \"week\""), 1);
 
+    // Web searches report the same catalog row, so pick the invoke's report
+    // as the one that was not there before the call. Wait for every earlier
+    // search to report first, so a late search report cannot be mistaken
+    // for it.
+    budget.wait_usage(initial_probes + 5).await;
+    let earlier = budget
+        .calls("spend.event.ingest")
+        .iter()
+        .map(|call| call["params"]["producer_ref"].clone())
+        .collect::<Vec<_>>();
     let invoked = federated_body(send_tool_request(&mut worker.0, worker.1, 200,
         manifest::INVOKE_TOOL, json!({"op":"call","connection":exa,"action":"search","args":{"query":"invoke usage fixture"}})).await);
     assert!(invoked.get("result").is_some(), "{invoked}");
     budget.wait_usage(initial_probes + 6).await;
     let invokes = budget.calls("spend.event.ingest");
+    assert_eq!(invokes.len(), earlier.len() + 1);
     let invoke = invokes
         .iter()
-        .find(|call| call["params"]["provider"] == "exa_rest")
+        .find(|call| !earlier.contains(&call["params"]["producer_ref"]))
         .unwrap();
     let reference = invoke["params"]["producer_ref"].as_str().unwrap();
+    // The reviewed manifest bills Exa's search action as the catalog's
+    // exa/search row, not the app key `exa_rest`.
     budget.assert_usage_frame(
         reference,
         expected_usage(
             reference,
-            "exa_rest",
+            "exa",
             "search",
             json!({"agent_id":"example-alfonso","project_id":"example-project"}),
             None,
@@ -1318,6 +1355,12 @@ fn expected_usage(
     ))
     .unwrap();
     let params = request["params"].as_object_mut().unwrap();
+    // The Tracker sample still shows the optional charge basis, but Plexus
+    // leaves it out: the Tracker reads the basis from the vault instead.
+    params.remove("charge_basis");
+    // Without the basis, the Tracker prices the call by the vault credential
+    // it was sent with, so every report names that credential.
+    params.insert("auth_selection".into(), json!(EXA_CREDENTIAL));
     if let Some(hold) = hold {
         params.insert("budget_request_id".into(), json!(hold));
     } else {

@@ -81,10 +81,14 @@ impl Measurement {
 
 #[derive(Serialize)]
 pub(crate) struct Report<'a> {
+    // The vault credential id the vendor key was resolved from. The Tracker
+    // reads the sign-in method from its prefix (the part before the first
+    // `:`) to decide whether the call is billed per use. Absent when the call
+    // used no stored credential.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth_selection: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     budget_request_id: Option<&'a str>,
-    // Remove this member once the Spending Tracker no longer requires it.
-    charge_basis: ChargeBasis,
     measurements: Vec<Measurement>,
     model: &'a str,
     occurred_at_ms: i64,
@@ -104,8 +108,8 @@ impl<'a> Report<'a> {
         owner: Option<&'a Attribution>,
     ) -> Self {
         Self {
+            auth_selection: None,
             budget_request_id: None,
-            charge_basis: ChargeBasis::MeteredApi,
             measurements: vec![Measurement::new(
                 MEASUREMENT_KEYS[0],
                 1,
@@ -120,8 +124,9 @@ impl<'a> Report<'a> {
         }
     }
 
-    pub(crate) fn with_charge_basis(mut self, charge_basis: ChargeBasis) -> Self {
-        self.charge_basis = charge_basis;
+    /// Name the vault credential the call was sent with, as dispatch resolved it.
+    pub(crate) fn with_auth_selection(mut self, credential_id: Option<&'a str>) -> Self {
+        self.auth_selection = credential_id;
         self
     }
 
