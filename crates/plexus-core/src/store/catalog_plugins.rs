@@ -16,7 +16,10 @@ mod added;
 pub(super) use access::RecoveryFence;
 use access::{current_pairs, pair_changes, GrantPlan, Grants, Guard, JournalIds, Served, Source};
 pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange};
-pub use added::{is_local_plugin, AddMcpOutcome, AddedMcpManifest, AddedMcpTarget, McpAuth};
+pub use added::{
+    is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
+    AddedMcpTarget, LocalEntryObservation, McpAuth,
+};
 
 pub const OWNER: &str = "direct";
 

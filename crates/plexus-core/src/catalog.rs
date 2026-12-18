@@ -11,6 +11,9 @@ use crate::manifest::{AppManifest, AuthMode, Risk, Tools, TransportKind};
 use crate::mcp_remote::{
     DiscoveredAction, McpConnection, McpRemoteConfig, McpRemoteError, McpRemoteTransport,
 };
+use crate::mcp_route::{
+    McpRouteConnection, McpRoutePeer, McpRouteTransport, RouteDiscoveryError, ServerEntryError,
+};
 use crate::rest_api::{RestConnection, RestTransport};
 use crate::storage::{
     CatalogAction, CatalogActionInput, PlexusStore, ServerObservation, CATALOG_PRINCIPAL,
@@ -72,6 +75,10 @@ pub enum CatalogError {
     },
     Credential,
     Manifest,
+    /// A local server's adapter entry or its program could not be used. The
+    /// text names the adapter's refusal code or the route failure, never a
+    /// settings value.
+    LocalServer(String),
 }
 
 impl std::fmt::Display for CatalogError {
@@ -96,6 +103,7 @@ impl std::fmt::Display for CatalogError {
             }
             Self::Credential => formatter.write_str("credential could not be resolved for catalog"),
             Self::Manifest => formatter.write_str("connection manifest is missing or invalid"),
+            Self::LocalServer(cause) => write!(formatter, "local MCP server refresh failed: {cause}"),
         }
     }
 }
@@ -107,6 +115,108 @@ impl std::error::Error for CatalogError {}
 pub enum PreparedConnection {
     Mcp(McpConnection),
     Rest(RestConnection),
+    /// A local server reached through the stdio adapter's route.
+    Route(McpRouteConnection),
+}
+
+/// The route transport to the local MCP adapter, shared by discovery and
+/// dispatch.
+pub type LocalMcpTransport = McpRouteTransport<dyn McpRoutePeer>;
+
+/// What one read of a local server's adapter entry found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalEntryCheck {
+    /// The entry is the one recorded on the connection.
+    Unchanged,
+    /// The entry changed and every tool was held again.
+    Changed,
+}
+
+/// Why a local server's program could not be used, as the connection's
+/// overview row shows it.
+fn local_start_error(code: &str, detail: Option<&serde_json::Value>) -> Option<(&'static str, Option<String>)> {
+    match code {
+        "spawn_failed" => {
+            let detail = detail?;
+            if detail.get("cause").and_then(serde_json::Value::as_str) == Some("credential_resolution") {
+                let env_var = detail
+                    .get("env_var")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|name| valid_env_name(name))
+                    .map(str::to_owned);
+                Some(("credential_unavailable", env_var))
+            } else {
+                Some(("start_failed", None))
+            }
+        }
+        "initialize_failed" => Some(("start_failed", None)),
+        "server_disabled" => Some(("server_disabled", None)),
+        "server_unknown" => Some(("server_not_configured", None)),
+        _ => None,
+    }
+}
+
+/// An environment variable name the overview may show: a portable shell
+/// name of at most 128 bytes. Anything else is dropped rather than echoed.
+fn valid_env_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    (1..=128).contains(&name.len())
+        && bytes
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// Read the adapter's entry for a local connection and record it. A changed
+/// digest holds every tool again. A missing entry marks the connection
+/// degraded with `server_not_configured`.
+pub fn check_local_server_entry(
+    store: &PlexusStore,
+    route: &LocalMcpTransport,
+    principal: &str,
+    connection_id: &str,
+) -> Result<LocalEntryCheck, CatalogError> {
+    let recorded = store
+        .local_server_entry(principal, connection_id)?
+        .ok_or(CatalogError::Manifest)?;
+    let entry = match route.server_entry(&recorded.server) {
+        Ok(entry) => entry,
+        Err(ServerEntryError::NotConfigured) => {
+            mark_local_start_error(store, principal, connection_id, "server_not_configured", None);
+            return Err(CatalogError::LocalServer("server_not_configured".into()));
+        }
+        Err(ServerEntryError::Unavailable) => {
+            return Err(CatalogError::LocalServer("adapter_unavailable".into()));
+        }
+        Err(ServerEntryError::Protocol(reason)) => {
+            crate::diag!(warn catalog: "local MCP adapter entry for {connection_id} is invalid: {reason}");
+            return Err(CatalogError::LocalServer("adapter_protocol_error".into()));
+        }
+    };
+    match store.observe_local_server_entry(principal, connection_id, &entry)? {
+        crate::storage::catalog_plugins::LocalEntryObservation::Missing => Err(CatalogError::Manifest),
+        crate::storage::catalog_plugins::LocalEntryObservation::Unchanged => Ok(LocalEntryCheck::Unchanged),
+        crate::storage::catalog_plugins::LocalEntryObservation::Changed => {
+            crate::diag!(info catalog: "local MCP server settings changed for {connection_id}; its tools are held for review");
+            Ok(LocalEntryCheck::Changed)
+        }
+    }
+}
+
+fn mark_local_start_error(
+    store: &PlexusStore,
+    principal: &str,
+    connection_id: &str,
+    start_error: &str,
+    env_var: Option<&str>,
+) {
+    let mut health = serde_json::json!({"reason": "catalog_refresh_failed", "start_error": start_error});
+    if let Some(name) = env_var {
+        health["env_var"] = serde_json::json!(name);
+    }
+    if let Err(error) = store.set_connection_health(principal, connection_id, "degraded", &health) {
+        crate::diag!(warn catalog: "mark degraded health failed for connection {principal}/{connection_id}: {error}");
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +242,7 @@ pub struct CatalogReconciler {
     store: Arc<PlexusStore>,
     transport: Arc<McpRemoteTransport>,
     rest_transport: Arc<RestTransport>,
+    route_transport: Option<Arc<LocalMcpTransport>>,
     refresh_gates: ConnectionRefreshGates,
     policy: CatalogRefreshPolicy,
     #[cfg(any(test, feature = "test-support"))]
@@ -148,6 +259,7 @@ impl CatalogReconciler {
             store,
             transport,
             rest_transport: Arc::new(RestTransport::default()),
+            route_transport: None,
             refresh_gates: std::sync::Mutex::new(HashMap::new()),
             policy,
             #[cfg(any(test, feature = "test-support"))]
@@ -160,6 +272,14 @@ impl CatalogReconciler {
     /// callers can leave the default in place.
     pub fn with_rest_transport(mut self, rest_transport: Arc<RestTransport>) -> Self {
         self.rest_transport = rest_transport;
+        self
+    }
+
+    /// Share the local MCP adapter's route transport, so added local servers
+    /// can be discovered and registered for dispatch. Without it their
+    /// connections report the `mcp_stdio` transport as unavailable.
+    pub fn with_route_transport(mut self, route_transport: Arc<LocalMcpTransport>) -> Self {
+        self.route_transport = Some(route_transport);
         self
     }
 
@@ -463,7 +583,20 @@ impl CatalogReconciler {
             .manifest_json(CATALOG_PRINCIPAL, &connection.app_key)
             .map_err(CatalogError::from)?
             .ok_or(CatalogError::Manifest)?;
-        let manifest: AppManifest = crate::manifest::validated_manifest(&manifest_value)
+        // Only a connection that records a local server's adapter entry may
+        // carry the `mcp_stdio` transport; every other stored manifest is
+        // held to the catalog rule that refuses it.
+        let local_entry = if manifest_value["transport"]["kind"] == "mcp_stdio" {
+            self.store.local_server_entry(principal, connection_id)?
+        } else {
+            None
+        };
+        let source = if local_entry.is_some() {
+            crate::manifest::ManifestSource::AddedLocalServer
+        } else {
+            crate::manifest::ManifestSource::Reviewed
+        };
+        let manifest: AppManifest = crate::manifest::validated_manifest_from(&manifest_value, source)
             .map_err(|error| {
                 let class = match error { crate::manifest::ManifestError::InvalidJson(_) => "invalid_json", crate::manifest::ManifestError::InvalidField(_) => "invalid_field" };
                 eprintln!(warn catalog: "catalog manifest validation failed for connection {principal}/{connection_id}, app {}: class {class}", connection.app_key);
@@ -504,6 +637,20 @@ impl CatalogReconciler {
                 })?;
                 PreparedConnection::Rest(rest_connection)
             }
+            TransportKind::McpStdio => {
+                let Some(route) = self.route_transport.as_ref() else {
+                    return Err(CatalogError::TransportUnavailable {
+                        kind: crate::manifest::transport_kind_label(manifest.transport.kind)
+                            .to_string(),
+                    });
+                };
+                let route_connection =
+                    McpRouteConnection::new(connection_id, manifest.transport.server.clone());
+                self.register_checked(principal, connection_id, || {
+                    route.register_connection(route_connection.clone());
+                })?;
+                PreparedConnection::Route(route_connection)
+            }
             _ => {
                 return Err(CatalogError::TransportUnavailable {
                     kind: crate::manifest::transport_kind_label(manifest.transport.kind)
@@ -529,6 +676,9 @@ impl CatalogReconciler {
         };
         self.transport.unregister_connection(connection_id);
         self.rest_transport.unregister_connection(connection_id);
+        if let Some(route) = &self.route_transport {
+            route.unregister_connection(connection_id);
+        }
         crate::diag!(error transport:
             "connection id {connection_id:?} cannot be registered for owners {principal:?} and {other:?}"
         );
@@ -551,7 +701,64 @@ impl CatalogReconciler {
             PreparedConnection::Rest(connection) => {
                 self.refresh_rest(principal, connection, manifest)
             }
+            PreparedConnection::Route(connection) => {
+                self.refresh_local(principal, connection, manifest)
+            }
         }
+    }
+
+    /// Local server discovery: read the adapter's entry first, so a changed
+    /// program holds its tools before any are listed, then list tools through
+    /// the adapter. A refusal that says why the program did not start is kept
+    /// on the connection for its overview row.
+    fn refresh_local(
+        &self,
+        principal: &str,
+        connection: &McpRouteConnection,
+        manifest: &AppManifest,
+    ) -> Result<Vec<DiscoveredAction>, CatalogError> {
+        let id = &connection.connection_id;
+        let route = self
+            .route_transport
+            .as_ref()
+            .ok_or_else(|| CatalogError::TransportUnavailable {
+                kind: "mcp_stdio".into(),
+            })?;
+        self.register_checked(principal, id, || {
+            route.register_connection(connection.clone());
+        })?;
+        if let Err(error) = check_local_server_entry(&self.store, route, principal, id) {
+            if !matches!(&error, CatalogError::LocalServer(cause) if cause == "server_not_configured") {
+                self.mark_degraded_id(principal, id);
+            }
+            return Err(error);
+        }
+        let discovered = match route.discover_with_refusal(id) {
+            Ok(discovered) => discovered,
+            Err(RouteDiscoveryError::Refused { code, detail }) => {
+                match local_start_error(&code, detail.as_ref()) {
+                    Some((start_error, env_var)) => mark_local_start_error(
+                        &self.store,
+                        principal,
+                        id,
+                        start_error,
+                        env_var.as_deref(),
+                    ),
+                    None => self.mark_degraded_id(principal, id),
+                }
+                return Err(CatalogError::LocalServer(code));
+            }
+            Err(RouteDiscoveryError::Route(error)) => {
+                self.mark_degraded_id(principal, id);
+                return Err(CatalogError::LocalServer(format!("route {error:?}")));
+            }
+        };
+        if let Err(error) = self.reconcile_actions(principal, id, manifest, &discovered) {
+            self.mark_degraded_id(principal, id);
+            return Err(error);
+        }
+        self.clear_recovery_health(principal, id);
+        Ok(discovered)
     }
 
     /// REST discovery: synthesize the discovered-action list from the reviewed

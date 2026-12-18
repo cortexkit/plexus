@@ -36,6 +36,7 @@ mod github_react;
 mod grants_would_ask;
 mod management;
 mod permissions;
+mod local_mcp;
 mod plugin_access;
 mod replies;
 mod routes;

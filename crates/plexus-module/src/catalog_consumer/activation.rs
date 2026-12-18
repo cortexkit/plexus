@@ -625,6 +625,7 @@ fn unregister(state: &ModuleState, connection_id: &str) {
         .runtime
         .rest_transport
         .unregister_connection(connection_id);
+    state.runtime.local_mcp.unregister_connection(connection_id);
 }
 
 fn refresh_connection(state: &ModuleState, connection_id: &str) {

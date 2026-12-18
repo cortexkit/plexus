@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use plexus_core::catalog::{check_local_server_entry, LocalMcpTransport};
 use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
 use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
 use plexus_core::storage::github_store::GithubGovernanceSeams;
@@ -13,8 +14,10 @@ use plexus_core::web_search::WebSearchService;
 use plexus_core::{
     AgentRegistry, CatalogReconciler, CatalogRefreshPolicy, CkcredCredentialSource, ConsentCards,
     CredentialSource, EntorhinalAgentRegistry, FailClosedAgentRegistry, FailClosedCredentialSource,
-    Freshness, GovernanceEngine, McpRemoteTransport, PlexusStore, RestTransport,
-    SubcCkcredRoutePeer, SubcPrefrontalRoutePeer, Transport, TransportRequest, TransportResponse,
+    Freshness, GovernanceEngine, McpManagementReply, McpRemoteTransport, McpRouteError,
+    McpRouteFrame, McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport,
+    SubcCkcredRoutePeer, SubcMcpRoutePeer, SubcPrefrontalRoutePeer, Transport, TransportRequest,
+    TransportResponse,
 };
 #[cfg(any(test, feature = "test-support"))]
 use plexus_core::{MockTransport, StubAgentRegistry, StubCredentialSource};
@@ -48,10 +51,78 @@ fn configured_peer<T, E>(result: Result<T, E>, role: &str, target: &str) -> Opti
 /// handler code stays monomorphic.
 pub type FacadeEngine = GovernanceEngine<dyn CredentialSource, dyn Transport>;
 
-/// Dispatch registered REST connections, with remote MCP as the fail-closed fallback.
+/// The module id of the supervised adapter that runs local MCP servers.
+pub(crate) const LOCAL_MCP_ADAPTER_MODULE_ID: &str = "mcp-stdio-adapter";
+
+/// The route peer for the local MCP adapter. Production connects it once at
+/// composition; until then, and when the route cannot be opened, every
+/// request is refused as not sent. Tests put a stand-in adapter in its place.
+#[derive(Default)]
+pub(crate) struct LocalAdapterPeer(std::sync::RwLock<Option<Arc<dyn McpRoutePeer>>>);
+
+impl LocalAdapterPeer {
+    pub(crate) fn set(&self, peer: Arc<dyn McpRoutePeer>) {
+        if let Ok(mut slot) = self.0.write() {
+            *slot = Some(peer);
+        }
+    }
+
+    fn current(&self) -> Option<Arc<dyn McpRoutePeer>> {
+        self.0.read().ok().and_then(|slot| slot.clone())
+    }
+}
+
+impl McpRoutePeer for LocalAdapterPeer {
+    fn call(&self, request: serde_json::Value) -> Result<McpRouteFrame, McpRouteError> {
+        self.current()
+            .ok_or(McpRouteError::NotSent)?
+            .call(request)
+    }
+
+    fn management(
+        &self,
+        request: serde_json::Value,
+    ) -> Result<McpManagementReply, McpRouteError> {
+        self.current()
+            .ok_or(McpRouteError::NotSent)?
+            .management(request)
+    }
+}
+
+/// The local MCP adapter's transport over a swappable peer. After a tool call
+/// starts a server's program, the adapter's entry is read once more, so a
+/// settings change that restarted the program holds its tools.
+fn compose_local_mcp(store: &Arc<PlexusStore>) -> (Arc<LocalAdapterPeer>, Arc<LocalMcpTransport>) {
+    let peer = Arc::new(LocalAdapterPeer::default());
+    let transport: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
+        Arc::clone(&peer) as Arc<dyn McpRoutePeer>,
+    ));
+    let store = Arc::clone(store);
+    let route = Arc::downgrade(&transport);
+    transport.set_child_spawn_hook(Arc::new(move |connection_id: &str| {
+        let Some(route) = route.upgrade() else {
+            return;
+        };
+        if let Err(error) =
+            check_local_server_entry(&store, &route, LOCAL_SERVER_OWNER, connection_id)
+        {
+            plexus_core::diag!(warn catalog:
+                "local MCP server entry check after a program start failed for {connection_id}: {error}"
+            );
+        }
+    }));
+    (peer, transport)
+}
+
+/// Added servers, local ones included, belong to the operator.
+const LOCAL_SERVER_OWNER: &str = plexus_core::storage::catalog_plugins::OWNER;
+
+/// Dispatch registered REST and local-adapter connections, with remote MCP as
+/// the fail-closed fallback.
 struct VendorTransportRouter {
     mcp: Arc<McpRemoteTransport>,
     rest: Arc<RestTransport>,
+    local: Arc<LocalMcpTransport>,
 }
 
 impl Transport for VendorTransportRouter {
@@ -74,6 +145,8 @@ impl Transport for VendorTransportRouter {
     ) -> TransportResponse {
         if self.rest.has_connection(&request.connection_id) {
             self.rest.dispatch(request, credential)
+        } else if self.local.has_connection(&request.connection_id) {
+            self.local.dispatch(request, credential)
         } else {
             self.mcp.dispatch(request, credential)
         }
@@ -95,6 +168,12 @@ pub struct ModuleRuntime {
     pub reconciler: CatalogReconciler,
     pub mcp_transport: Arc<McpRemoteTransport>,
     pub rest_transport: Arc<RestTransport>,
+    /// Route transport to the local MCP adapter, for servers the person added
+    /// from programs on this computer.
+    pub(crate) local_mcp: Arc<LocalMcpTransport>,
+    /// The slot holding the adapter peer, so tests can put a stand-in in it.
+    #[cfg(test)]
+    pub(crate) local_adapter: Arc<LocalAdapterPeer>,
     /// Registry lookup runs when an operator sets an explicit delivery target
     /// and in hourly and Entorhinal-woken sweeps for retired agents' grants.
     pub agent_registry: Arc<dyn AgentRegistry>,
@@ -153,6 +232,18 @@ impl ModuleRuntime {
                 .with_vendor_leg_gate(leg_gate)
                 .with_connect_diagnostics(connect_diagnostics),
         );
+        let (local_adapter, local_mcp) = compose_local_mcp(&store);
+        if let Some(peer) = configured_peer(
+            SubcMcpRoutePeer::connect(
+                connection_file,
+                LOCAL_MCP_ADAPTER_MODULE_ID,
+                plexus_bind_identity(),
+            ),
+            "local MCP adapter",
+            LOCAL_MCP_ADAPTER_MODULE_ID,
+        ) {
+            local_adapter.set(Arc::new(peer));
+        }
         let (credentials, vault_peer) = production_credential_source(connection_file);
         let agent_registry = production_agent_registry(connection_file);
         let github_handle_credentials = production_handle_credential_provider(connection_file);
@@ -164,6 +255,7 @@ impl ModuleRuntime {
             Arc::new(VendorTransportRouter {
                 mcp: Arc::clone(&mcp_transport),
                 rest: Arc::clone(&rest_transport),
+                local: Arc::clone(&local_mcp),
             }) as Arc<dyn Transport>,
         )
         .with_connector_home_guard(Arc::new(move || {
@@ -178,7 +270,7 @@ impl ModuleRuntime {
             store: Arc::clone(&store),
             credential_provider: github_handle_credentials.clone(),
         }));
-        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport);
+        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let engine = match consent_cards {
             Some(cards) => engine.with_consent_cards(cards),
             None => engine,
@@ -188,7 +280,8 @@ impl ModuleRuntime {
             Arc::clone(&mcp_transport),
             CatalogRefreshPolicy::default(),
         )
-        .with_rest_transport(Arc::clone(&rest_transport));
+        .with_rest_transport(Arc::clone(&rest_transport))
+        .with_route_transport(Arc::clone(&local_mcp));
         let route_facts = Arc::new(crate::bus::RouteFactBus::default());
         let (plugin_tools, mut catalog_plugin_wakes) = compose_plugin_tools(&store);
         catalog_plugin_wakes.access_sink =
@@ -212,6 +305,9 @@ impl ModuleRuntime {
             reconciler,
             mcp_transport,
             rest_transport,
+            local_mcp,
+            #[cfg(test)]
+            local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::new(
                 production_flow_audience_peer(connection_file)
@@ -250,19 +346,22 @@ impl ModuleRuntime {
     ) -> Self {
         let mcp_transport = Arc::new(McpRemoteTransport::default());
         let rest_transport = Arc::new(RestTransport::default());
+        #[cfg_attr(not(test), allow(unused_variables))]
+        let (local_adapter, local_mcp) = compose_local_mcp(&store);
         let agent_registry: Arc<dyn AgentRegistry> = Arc::new(StubAgentRegistry::default());
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
             credentials as Arc<dyn CredentialSource>,
             mock_transport as Arc<dyn Transport>,
         );
-        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport);
+        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
             CatalogRefreshPolicy::default(),
         )
-        .with_rest_transport(Arc::clone(&rest_transport));
+        .with_rest_transport(Arc::clone(&rest_transport))
+        .with_route_transport(Arc::clone(&local_mcp));
         let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
             federated_admission: crate::federated::Admission::default(),
@@ -279,6 +378,9 @@ impl ModuleRuntime {
             reconciler,
             mcp_transport,
             rest_transport,
+            local_mcp,
+            #[cfg(test)]
+            local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
             github_bot_package: Default::default(),
@@ -312,6 +414,8 @@ impl ModuleRuntime {
         endpoint_override: Option<String>,
     ) -> Self {
         let rest_transport = Arc::new(RestTransport::default());
+        #[cfg_attr(not(test), allow(unused_variables))]
+        let (local_adapter, local_mcp) = compose_local_mcp(&store);
         let agent_registry: Arc<dyn AgentRegistry> = Arc::new(StubAgentRegistry::default());
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
@@ -319,15 +423,17 @@ impl ModuleRuntime {
             Arc::new(VendorTransportRouter {
                 mcp: Arc::clone(&mcp_transport),
                 rest: Arc::clone(&rest_transport),
+                local: Arc::clone(&local_mcp),
             }) as Arc<dyn Transport>,
         );
-        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport);
+        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
             CatalogRefreshPolicy::default(),
         )
-        .with_rest_transport(Arc::clone(&rest_transport));
+        .with_rest_transport(Arc::clone(&rest_transport))
+        .with_route_transport(Arc::clone(&local_mcp));
         let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
             federated_admission: crate::federated::Admission::default(),
@@ -344,6 +450,9 @@ impl ModuleRuntime {
             reconciler,
             mcp_transport,
             rest_transport,
+            local_mcp,
+            #[cfg(test)]
+            local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
             github_bot_package: Default::default(),
@@ -436,6 +545,7 @@ fn with_freshness_check(
     store: &Arc<PlexusStore>,
     mcp_transport: &Arc<McpRemoteTransport>,
     rest_transport: &Arc<RestTransport>,
+    local_mcp: &Arc<LocalMcpTransport>,
 ) -> FacadeEngine {
     let engine =
         engine.with_consent_wait_hook(Arc::new(crate::request_execution::ConsentWaitCapacity));
@@ -444,7 +554,8 @@ fn with_freshness_check(
         Arc::clone(mcp_transport),
         CatalogRefreshPolicy::default(),
     )
-    .with_rest_transport(Arc::clone(rest_transport));
+    .with_rest_transport(Arc::clone(rest_transport))
+    .with_route_transport(Arc::clone(local_mcp));
     let store = Arc::clone(store);
     let credentials: Arc<dyn CredentialSource> = Arc::clone(engine.credential_source());
     engine.with_freshness_check(Arc::new(move |reservation| {
@@ -683,6 +794,9 @@ mod tests {
         let router = VendorTransportRouter {
             mcp: Arc::new(McpRemoteTransport::default()),
             rest: Arc::new(RestTransport::default()),
+            local: Arc::new(McpRouteTransport::new(
+                Arc::new(LocalAdapterPeer::default()) as Arc<dyn McpRoutePeer>
+            )),
         };
         let response = router.dispatch(
             TransportRequest {

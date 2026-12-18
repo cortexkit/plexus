@@ -153,6 +153,11 @@ pub struct Transport {
     /// where every user's server lives at a different address.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub url_from_connection: bool,
+    /// The local MCP adapter's name for the server an `mcp_stdio` connection
+    /// reaches. Empty for every other transport, and skipped when empty so
+    /// existing manifests keep their content hash.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server: String,
     /// How an `mcp_remote` server's in-call approval request is answered when
     /// the person already approved this exact call. Absent for every other
     /// server: those never advertise that they can answer such a request, and
@@ -951,6 +956,23 @@ pub use server_tool_overrides::{validate_server_tool_overrides, ServerToolOverri
 /// value, rather than the JSONC source bytes, so comments and whitespace do not
 /// create a false catalog change.
 pub(crate) fn validated_manifest(value: &Value) -> Result<AppManifest, ManifestError> {
+    validated_manifest_from(value, ManifestSource::Reviewed)
+}
+
+/// Who supplied a manifest. Only a local server the person added through
+/// Service Connections may name the `mcp_stdio` transport; catalog files,
+/// plugins and every other reviewed manifest are refused it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ManifestSource {
+    Reviewed,
+    AddedLocalServer,
+}
+
+/// Validate one manifest value from `source`. See [`validated_manifest`].
+pub(crate) fn validated_manifest_from(
+    value: &Value,
+    source: ManifestSource,
+) -> Result<AppManifest, ManifestError> {
     // Deserialized through a path-tracking wrapper so the error names WHICH
     // field was wrong. serde's own message reports the bad value and the
     // expected type but never the location, so a one-field typo in a reviewed
@@ -978,12 +1000,25 @@ pub(crate) fn validated_manifest(value: &Value) -> Result<AppManifest, ManifestE
     if manifest.tools == Some(Tools::FromServer) {
         server_tool_overrides::validate_manifest_actions(value)?;
     }
-    validate(&manifest)?;
+    validate(&manifest, source)?;
     Ok(manifest)
 }
 
 pub fn ingest_value(value: Value) -> Result<IngestedManifest, ManifestError> {
-    let manifest = validated_manifest(&value)?;
+    ingest_value_from(value, ManifestSource::Reviewed)
+}
+
+/// Ingest the manifest Service Connections builds for a local server the
+/// person added. The only path that accepts the `mcp_stdio` transport.
+pub(crate) fn ingest_added_local_value(value: Value) -> Result<IngestedManifest, ManifestError> {
+    ingest_value_from(value, ManifestSource::AddedLocalServer)
+}
+
+fn ingest_value_from(
+    value: Value,
+    source: ManifestSource,
+) -> Result<IngestedManifest, ManifestError> {
+    let manifest = validated_manifest_from(&value, source)?;
     let normalized = serde_json::to_value(&manifest)
         .map_err(|error| ManifestError::InvalidJson(error.to_string()))?;
     let bytes = crate::jcs::canonicalize_exact_integers(&normalized)
@@ -1028,7 +1063,49 @@ fn validate_approval_challenge(
     Ok(())
 }
 
-fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
+/// The adapter's server names: lowercase words of letters and digits joined by
+/// single hyphens, at most 64 bytes. The adapter allows `[a-z0-9-]{1,64}`;
+/// the stricter word rule is what the plugin capability tag can carry.
+pub fn valid_local_server_name(server: &str) -> bool {
+    (1..=64).contains(&server.len())
+        && server.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+/// The only `mcp_stdio` manifest accepted: one Service Connections built for
+/// a local server the person added, with no credentials of its own (the
+/// adapter resolves the program's secrets) and tools listed by the server.
+fn validate_added_local_transport(manifest: &AppManifest) -> Result<(), ManifestError> {
+    let transport = &manifest.transport;
+    if !transport.url.is_empty()
+        || transport.url_from_connection
+        || !valid_local_server_name(&transport.server)
+        || manifest.auth.mode != AuthMode::None
+        || !manifest.credential_bindings.is_empty()
+        || manifest.tools != Some(Tools::FromServer)
+        || !manifest.key.starts_with("added__")
+    {
+        return Err(ManifestError::InvalidField(
+            "mcp_stdio requires an added local server name, no url, no credentials and tools: from_server".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate(manifest: &AppManifest, source: ManifestSource) -> Result<(), ManifestError> {
+    let added_local = source == ManifestSource::AddedLocalServer
+        && manifest.transport.kind == TransportKind::McpStdio;
+    if added_local {
+        validate_added_local_transport(manifest)?;
+    } else if !manifest.transport.server.is_empty() {
+        return Err(ManifestError::InvalidField(
+            "transport.server is only accepted for an added local server".into(),
+        ));
+    }
     if manifest.schema_version != 1 {
         return Err(ManifestError::InvalidField(format!(
             "schema_version must be 1, got {}",
@@ -1036,7 +1113,7 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
         )));
     }
     if manifest.tools == Some(Tools::FromServer) {
-        if manifest.transport.kind != TransportKind::McpRemote
+        if (manifest.transport.kind != TransportKind::McpRemote && !added_local)
             || !matches!(manifest.tier, Tier::S1 | Tier::S2)
         {
             return Err(ManifestError::InvalidField(
@@ -1117,7 +1194,7 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
                 "transport.url_from_connection requires rest_api with no transport.url".into(),
             ));
         }
-    } else if !transport_url_is_acceptable(&manifest.transport.url) {
+    } else if !added_local && !transport_url_is_acceptable(&manifest.transport.url) {
         return Err(ManifestError::InvalidField(format!(
             "transport.url must be an https:// endpoint (http:// is permitted only for loopback), got '{}'",
             manifest.transport.url
@@ -1210,13 +1287,15 @@ fn validate(manifest: &AppManifest) -> Result<(), ManifestError> {
         }
         (_, None) => {}
     }
-    // Only MCP remote and REST have both discovery and dispatch paths. Stdio
-    // adapters lack catalog freshness support, so accepting their manifests
-    // would advertise actions that governed writes cannot execute.
-    if !matches!(
-        manifest.transport.kind,
-        TransportKind::McpRemote | TransportKind::RestApi
-    ) {
+    // Only MCP remote and REST serve reviewed manifests. A local server the
+    // person added reaches the stdio adapter's route instead; no catalog file
+    // or plugin may name a program to run on this computer.
+    if !added_local
+        && !matches!(
+            manifest.transport.kind,
+            TransportKind::McpRemote | TransportKind::RestApi
+        )
+    {
         return Err(ManifestError::InvalidField(format!(
             "transport.kind '{}' has no dispatch route: only mcp_remote and rest_api can be served",
             transport_kind_label(manifest.transport.kind)
@@ -2683,7 +2762,7 @@ mod tests {
         let start = std::time::Instant::now();
         for _ in 0..2_000 {
             let manifest = serde_path_to_error::deserialize::<_, AppManifest>(&value).unwrap();
-            validate(&manifest).unwrap();
+            validate(&manifest, ManifestSource::Reviewed).unwrap();
             std::hint::black_box(manifest);
         }
         println!(
@@ -3281,8 +3360,54 @@ mod tests {
         ingest_value(mcp).expect("mcp_remote must remain ingestable");
     }
 
-    /// Stdio adapter dispatch does not have catalog discovery/freshness support,
-    /// so reviewing a manifest must refuse that transport until both exist.
+    /// Catalog files and plugins may never name a program to run on this
+    /// computer, so every reviewed manifest refuses `mcp_stdio`; only the
+    /// manifest Service Connections builds for an added local server takes it.
+    #[test]
+    fn only_an_added_local_server_may_use_mcp_stdio() {
+        let added = serde_json::json!({
+            "schema_version": 1, "key": "added__files", "name": "Files",
+            "description": "local server", "reuse_path": "mcp_direct",
+            "reuse_rationale": "adapter-owned child process", "tier": "S2",
+            "transport": {"kind": "mcp_stdio", "server": "acme-files"},
+            "auth": {"mode": "none"}, "credential_bindings": [], "tools": "from_server",
+            "actions_baseline": [],
+            "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+            "defaults": {"ask_first_risk": ["write", "destructive"]}, "availability": "ga"
+        });
+        let ingested = ingest_added_local_value(added.clone()).expect("added local server");
+        assert_eq!(ingested.manifest.transport.server, "acme-files");
+        assert!(ingest_value(added.clone()).is_err(), "the reviewed path refuses it");
+        let mut without_server = added.clone();
+        without_server["transport"] = serde_json::json!({"kind": "mcp_stdio"});
+        assert!(ingest_value(without_server.clone()).is_err());
+        assert!(ingest_added_local_value(without_server).is_err());
+        let mutations: [(&str, serde_json::Value); 7] = [
+            ("/transport/url", serde_json::json!("https://example.test/mcp")),
+            ("/transport/server", serde_json::json!("Acme_Files")),
+            ("/transport/server", serde_json::json!("acme--files")),
+            ("/key", serde_json::json!("files")),
+            ("/auth", serde_json::json!({"mode": "api_key"})),
+            ("/tools", serde_json::Value::Null),
+            ("/tier", serde_json::json!("S3")),
+        ];
+        for (pointer, value) in mutations {
+            let mut changed = added.clone();
+            *changed.pointer_mut(pointer).unwrap() = value.clone();
+            assert!(
+                ingest_added_local_value(changed).is_err(),
+                "{pointer} = {value} must be refused"
+            );
+        }
+        let mut remote = added;
+        remote["transport"] =
+            serde_json::json!({"kind": "mcp_remote", "url": "https://example.test/mcp", "server": "acme-files"});
+        assert!(ingest_added_local_value(remote.clone()).is_err());
+        assert!(ingest_value(remote).is_err(), "only mcp_stdio names a server");
+    }
+
+    /// A reviewed catalog manifest that names `mcp_stdio` is refused, and the
+    /// refusal names the transport kind.
     #[test]
     fn mcp_stdio_requires_a_catalog_dispatch_route() {
         let value = serde_json::json!({

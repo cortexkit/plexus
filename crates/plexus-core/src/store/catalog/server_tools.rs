@@ -82,9 +82,16 @@ fn server_url(
     principal: &str,
     connection: &str,
 ) -> rusqlite::Result<Result<String, ToolRefusal>> {
+    // A local server has no address; its server name and the digest of the
+    // settings entry the person reviewed stand in for one, so a changed
+    // entry moves every revision the same way a changed address does.
     let url: Option<Option<String>> = conn.query_row(
         "SELECT CASE WHEN m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server'
-                     THEN json_extract(m.manifest_json,'$.transport.url') END
+                     THEN CASE WHEN json_extract(m.manifest_json,'$.transport.kind')='mcp_stdio'
+                          THEN CASE WHEN json_valid(c.transport_config) THEN
+                              'mcp_stdio:' || json_extract(c.transport_config,'$.server')
+                              || '#' || json_extract(c.transport_config,'$.server_digest') END
+                          ELSE json_extract(m.manifest_json,'$.transport.url') END END
          FROM connections c LEFT JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
          WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'",
         (principal, connection, CATALOG_PRINCIPAL), |row| row.get(0),

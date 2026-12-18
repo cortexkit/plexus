@@ -87,6 +87,38 @@ fn parse(params: &Value) -> Result<(&str, &str), Value> {
     Ok((required("agent_id")?, required("package")?))
 }
 
+/// A grant may also carry `server_digest`: for a local server it is the
+/// settings digest the person saw, and it is required.
+fn parse_grant(params: &Value) -> Result<(&str, &str, Option<&str>), Value> {
+    if let Some(fields) = params.as_object() {
+        if let Some(field) = fields
+            .keys()
+            .find(|field| !matches!(field.as_str(), "agent_id" | "package" | "server_digest"))
+        {
+            return Err(invalid(field, "unknown_field"));
+        }
+    } else if !params.is_null() {
+        return Err(invalid("params", "object_required"));
+    }
+    let required = |field: &str| {
+        params
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| invalid(field, "string_required"))
+    };
+    let (agent_id, package) = (required("agent_id")?, required("package")?);
+    let digest = match params.get("server_digest") {
+        None => None,
+        Some(_) => Some(required("server_digest")?),
+    };
+    Ok((agent_id, package, digest))
+}
+
+fn local_refusal(refusal: crate::local_mcp::LocalRefusal) -> Value {
+    tool_error(refusal.code, refusal.message)
+}
+
 fn parse_list(params: &Value) -> Result<&str, Value> {
     if let Some(params) = params.as_object() {
         if let Some(field) = params
@@ -275,7 +307,7 @@ pub(super) async fn grant(
     params: &Value,
     fleet: &impl Fleet,
 ) -> Result<Value, ModuleError> {
-    let (agent_id, package) = match parse(params) {
+    let (agent_id, package, server_digest) = match parse_grant(params) {
         Ok(fields) => fields,
         Err(refusal) => return Ok(refusal),
     };
@@ -306,6 +338,10 @@ pub(super) async fn grant(
     if access == PluginAccessState::Granted {
         return Ok(state_reply(access));
     }
+    // A local server's program must still be the one the person saw.
+    if let Err(refusal) = blocking_section(|| check_local_grant(state, package, server_digest)) {
+        return Ok(refusal);
+    }
     let name = match fleet.display_name(agent_id).await {
         Ok(name) => name,
         Err(refusal) => return Ok(tool_error(refusal.code, &refusal.detail)),
@@ -333,15 +369,21 @@ pub(super) async fn grant(
         }));
     }
     Ok(blocking_section(|| {
+        // The settings can change while the person answers.
+        if let Err(refusal) = check_local_grant(state, package, server_digest) {
+            return refusal;
+        }
         match run_write(state, |store| {
-            store.grant_catalog_plugin_access(
+            store.grant_catalog_plugin_access_at(
                 agent_id,
                 package,
                 &install.manifest_sha256,
+                server_digest,
                 &fresh_request_id(),
             )
         }) {
             Ok(PluginGrantOutcome::NotInstalled) => not_installed(),
+            Ok(PluginGrantOutcome::ServerChanged) => local_refusal(crate::local_mcp::SERVER_CHANGED),
             Ok(PluginGrantOutcome::InstallChanged) => tool_error(
                 "plugin_install_changed",
                 "the plugin install changed while awaiting confirmation",
@@ -364,6 +406,29 @@ pub(super) async fn grant(
             Err(error) => store_failure(&error),
         }
     }))
+}
+
+/// For a local server, require the digest the person saw and check it against
+/// the recorded entry and the adapter's current one. Other packages must not
+/// carry a digest.
+fn check_local_grant(
+    state: &ModuleState,
+    package: &str,
+    server_digest: Option<&str>,
+) -> Result<(), Value> {
+    let local = state
+        .store()
+        .local_server_for_package(package)
+        .map_err(|error| store_failure(&error))?;
+    match (local, server_digest) {
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err(invalid("server_digest", "unknown_field")),
+        (Some(_), None) => Err(invalid("server_digest", "string_required")),
+        (Some((connection_id, recorded)), Some(seen)) => {
+            crate::local_mcp::still_reviewed(state, &connection_id, &recorded, seen)
+                .map_err(local_refusal)
+        }
+    }
 }
 
 fn confirmation_summary(name: &str, agent_id: &str, title: &str) -> String {

@@ -62,9 +62,24 @@ pub enum McpRouteFrame {
     Success {
         served_from: McpRouteServedFrom,
         observed_at_ms: u64,
+        /// Present when this call started the server's program: the adapter
+        /// spawned and initialized a fresh child before serving it.
+        spawn_elapsed_ms: Option<u64>,
         /// The child's MCP JSON-RPC response, without the adapter envelope.
         payload: Value,
     },
+    Error {
+        code: String,
+        message: String,
+        detail: Option<Value>,
+    },
+}
+
+/// A management-route reply that is not a tool envelope, such as the answer
+/// to `mcp.server_entry`: the reply body, or the adapter's refusal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum McpManagementReply {
+    Response(Value),
     Error {
         code: String,
         message: String,
@@ -77,7 +92,49 @@ pub enum McpRouteFrame {
 /// an adapter refusal without inspecting child payload fields.
 pub trait McpRoutePeer: Send + Sync {
     fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError>;
+
+    /// Send one management request whose reply is a plain body rather than a
+    /// tool envelope. A peer that cannot carry one sends nothing.
+    fn management(&self, _request: Value) -> Result<McpManagementReply, McpRouteError> {
+        Err(McpRouteError::NotSent)
+    }
 }
+
+/// The adapter's installed entry for one local server, as `mcp.server_entry`
+/// returns it. Only the program and its arguments are kept: the entry's
+/// environment can hold plain values, which Plexus never stores or shows.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocalServerEntry {
+    pub server: String,
+    pub command: String,
+    pub args: Vec<String>,
+    /// Lowercase SHA-256 hex of the RFC 8785 canonical JSON of the whole entry.
+    pub server_digest: String,
+}
+
+/// Why the adapter's entry for a server could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerEntryError {
+    /// The adapter has no entry for this server.
+    NotConfigured,
+    /// The route could not be used, or the adapter refused the caller.
+    Unavailable,
+    /// The adapter answered with a reply that breaks its contract. The text
+    /// is for the operator log and names no settings value.
+    Protocol(String),
+}
+
+/// Why a route `tools/list` walk failed: the route itself, or a refusal in the
+/// adapter's closed vocabulary with its machine detail.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteDiscoveryError {
+    Route(McpRouteError),
+    Refused { code: String, detail: Option<Value> },
+}
+
+/// Called with the connection id after a tool call started the server's
+/// program, so the caller can read the adapter's entry again.
+pub type ChildSpawnHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A local MCP server selected for one Plexus connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,22 +153,30 @@ impl McpRouteConnection {
 }
 
 /// Route-plane transport for MCP servers whose processes belong to an adapter.
-pub struct McpRouteTransport<P> {
+pub struct McpRouteTransport<P: ?Sized> {
     peer: Arc<P>,
     connections: Mutex<HashMap<String, String>>,
+    spawn_hook: std::sync::OnceLock<ChildSpawnHook>,
 }
 
-impl<P> McpRouteTransport<P> {
+impl<P: ?Sized> McpRouteTransport<P> {
     pub fn new(peer: Arc<P>) -> Self {
         Self {
             peer,
             connections: Mutex::new(HashMap::new()),
+            spawn_hook: std::sync::OnceLock::new(),
         }
     }
 
     pub fn register_connection(&self, connection: McpRouteConnection) {
         if let Ok(mut connections) = self.connections.lock() {
             connections.insert(connection.connection_id, connection.server);
+        }
+    }
+
+    pub fn unregister_connection(&self, connection_id: &str) {
+        if let Ok(mut connections) = self.connections.lock() {
+            connections.remove(connection_id);
         }
     }
 
@@ -125,21 +190,50 @@ impl<P> McpRouteTransport<P> {
     pub fn peer(&self) -> &Arc<P> {
         &self.peer
     }
+
+    /// Set the hook run after a tool call starts the server's program. Only
+    /// the first hook is kept.
+    pub fn set_child_spawn_hook(&self, hook: ChildSpawnHook) {
+        let _ = self.spawn_hook.set(hook);
+    }
 }
 
-impl<P: McpRoutePeer> McpRouteTransport<P> {
+impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
     /// Discover actions from the adapter-managed server assigned to `connection_id`.
     pub fn discover(&self, connection_id: &str) -> Result<Vec<DiscoveredAction>, McpRouteError> {
-        let server = self.server_for(connection_id)?;
+        self.discover_with_refusal(connection_id)
+            .map_err(|error| match error {
+                RouteDiscoveryError::Route(error) => error,
+                RouteDiscoveryError::Refused { .. } => McpRouteError::Transport,
+            })
+    }
+
+    /// Discover actions, keeping an adapter refusal's code and detail so the
+    /// caller can say why the server's program did not start.
+    pub fn discover_with_refusal(
+        &self,
+        connection_id: &str,
+    ) -> Result<Vec<DiscoveredAction>, RouteDiscoveryError> {
+        let server = self
+            .server_for(connection_id)
+            .map_err(RouteDiscoveryError::Route)?;
         collect_tool_pages(|params| {
             match self
                 .peer
-                .call(adapter_request(server.clone(), "tools/list", params))?
+                .call(adapter_request(server.clone(), "tools/list", params))
+                .map_err(RouteDiscoveryError::Route)?
             {
                 McpRouteFrame::Success { payload, .. } => {
                     Ok(crate::mcp_payload::ToolPage::unfiltered(payload))
                 }
-                _ => Err(McpRouteError::Transport),
+                McpRouteFrame::Error {
+                    code,
+                    message,
+                    detail,
+                } => {
+                    eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+                    Err(RouteDiscoveryError::Refused { code, detail })
+                }
             }
         })
         .map_err(|error| match error {
@@ -147,9 +241,27 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
             // The route plane reports every malformed or oversized catalog as
             // one transport failure; the remote transport distinguishes them.
             ToolPagesError::TooLarge | ToolPagesError::Protocol | ToolPagesError::Action(_) => {
-                McpRouteError::Transport
+                RouteDiscoveryError::Route(McpRouteError::Transport)
             }
         })
+    }
+
+    /// Read the adapter's installed entry for `server` with `mcp.server_entry`.
+    /// The adapter neither starts the program nor resolves its credentials to
+    /// answer. The reply's digest is checked against its own entry.
+    pub fn server_entry(&self, server: &str) -> Result<LocalServerEntry, ServerEntryError> {
+        let request = json!({"op": "mcp.server_entry", "server": server});
+        match self.peer.management(request) {
+            Ok(McpManagementReply::Response(body)) => parse_server_entry(server, &body),
+            Ok(McpManagementReply::Error { code, message, .. }) => {
+                if code == "server_not_configured" {
+                    return Err(ServerEntryError::NotConfigured);
+                }
+                eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+                Err(ServerEntryError::Unavailable)
+            }
+            Err(_) => Err(ServerEntryError::Unavailable),
+        }
     }
 
     fn server_for(&self, connection_id: &str) -> Result<String, McpRouteError> {
@@ -163,13 +275,31 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
     }
 
     fn dispatch_for_server(&self, request: TransportRequest, server: String) -> TransportResponse {
+        let connection_id = request.connection_id.clone();
         let frame = adapter_request(
             server,
             "tools/call",
             tools_call_params(request.action, request.args),
         );
         match self.peer.call(frame) {
-            Ok(response) => adapter_response(response),
+            Ok(response) => {
+                let spawned = matches!(
+                    response,
+                    McpRouteFrame::Success {
+                        spawn_elapsed_ms: Some(_),
+                        ..
+                    }
+                );
+                let response = adapter_response(response);
+                // A fresh child may be running a changed settings entry, so
+                // the entry is read again once after each start.
+                if spawned {
+                    if let Some(hook) = self.spawn_hook.get() {
+                        hook(&connection_id);
+                    }
+                }
+                response
+            }
             Err(McpRouteError::NotSent) => TransportResponse::transient_not_sent(),
             Err(McpRouteError::OutcomeUnknown) => TransportResponse::unknown(),
             Err(McpRouteError::Transport) => {
@@ -180,7 +310,7 @@ impl<P: McpRoutePeer> McpRouteTransport<P> {
     }
 }
 
-impl<P: McpRoutePeer> Transport for McpRouteTransport<P> {
+impl<P: McpRoutePeer + ?Sized> Transport for McpRouteTransport<P> {
     fn dispatch(
         &self,
         request: TransportRequest,
@@ -202,6 +332,56 @@ fn adapter_request(server: String, op: &str, params: Value) -> Value {
     })
 }
 
+/// Read an `mcp.server_entry` reply. The digest must be the lowercase SHA-256
+/// hex of the RFC 8785 bytes of `entry` itself, so a reply whose digest does
+/// not describe its own entry is refused rather than trusted.
+fn parse_server_entry(server: &str, body: &Value) -> Result<LocalServerEntry, ServerEntryError> {
+    let protocol = |reason: &str| ServerEntryError::Protocol(reason.to_string());
+    if body.get("server").and_then(Value::as_str) != Some(server) {
+        return Err(protocol("mcp.server_entry reply names another server"));
+    }
+    let entry = body
+        .get("entry")
+        .filter(|entry| entry.is_object())
+        .ok_or_else(|| protocol("mcp.server_entry reply has no entry object"))?;
+    let digest = body
+        .get("server_digest")
+        .and_then(Value::as_str)
+        .filter(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+        .ok_or_else(|| protocol("mcp.server_entry reply has no lowercase sha256 digest"))?;
+    let canonical = crate::jcs::canonicalize(entry)
+        .map_err(|_| protocol("mcp.server_entry entry cannot be canonicalized"))?;
+    if crate::jcs::sha256_hex(&canonical) != digest {
+        return Err(protocol(
+            "mcp.server_entry digest does not match its entry",
+        ));
+    }
+    let command = entry
+        .get("command")
+        .and_then(Value::as_str)
+        .filter(|command| !command.is_empty())
+        .ok_or_else(|| protocol("mcp.server_entry entry has no command"))?;
+    let args = entry
+        .get("args")
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol("mcp.server_entry entry has no args list"))?
+        .iter()
+        .map(|arg| arg.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| protocol("mcp.server_entry args must be strings"))?;
+    Ok(LocalServerEntry {
+        server: server.to_string(),
+        command: command.to_string(),
+        args,
+        server_digest: digest.to_string(),
+    })
+}
+
 fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
     match frame {
         // Do not sniff child payloads for refusal fields. The provenance fields
@@ -217,6 +397,7 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             served_from,
             observed_at_ms,
             payload,
+            ..
         } => {
             let Ok(result) = tool_result_from_response(payload) else {
                 eprintln!(warn transport: "local MCP adapter returned an invalid tool response");
@@ -443,6 +624,38 @@ impl McpRoutePeer for SubcMcpRoutePeer {
             }
         })
     }
+
+    fn management(&self, request: Value) -> Result<McpManagementReply, McpRouteError> {
+        let body = serde_json::to_vec(&request).map_err(|_| McpRouteError::NotSent)?;
+        let consumer = Arc::clone(&self.consumer);
+        let target = self.target.clone();
+        let identity = self.identity.clone();
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Err(McpRouteError::NotSent);
+        };
+        run_on(runtime, async move {
+            match consumer
+                .call(
+                    target,
+                    identity,
+                    body,
+                    subc_client_rs::CallOptions::default(),
+                )
+                .await
+            {
+                Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                    .map(McpManagementReply::Response)
+                    .map_err(|_| McpRouteError::Transport),
+                Err(subc_client_rs::CallError::NotSent(_)) => Err(McpRouteError::NotSent),
+                Err(subc_client_rs::CallError::Module(error)) => Ok(McpManagementReply::Error {
+                    code: error.code,
+                    message: error.message,
+                    detail: error.detail,
+                }),
+                Err(_) => Err(McpRouteError::OutcomeUnknown),
+            }
+        })
+    }
 }
 
 fn decode_success_frame(bytes: &[u8]) -> Result<McpRouteFrame, McpRouteError> {
@@ -460,9 +673,13 @@ fn decode_success_frame(bytes: &[u8]) -> Result<McpRouteFrame, McpRouteError> {
         .get("payload")
         .cloned()
         .ok_or(McpRouteError::Transport)?;
+    // Optional, and only a hint: a value that is not a number is ignored
+    // rather than refusing a served result.
+    let spawn_elapsed_ms = response.get("spawn_elapsed_ms").and_then(Value::as_u64);
     Ok(McpRouteFrame::Success {
         served_from,
         observed_at_ms,
+        spawn_elapsed_ms,
         payload,
     })
 }
@@ -474,6 +691,10 @@ where
 {
     crate::transport::wait_on_runtime(runtime, future).map_err(|_| McpRouteError::OutcomeUnknown)?
 }
+
+#[cfg(test)]
+#[path = "mcp_route_entry_tests.rs"]
+mod entry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -561,6 +782,7 @@ mod tests {
                 .push_back(Ok(McpRouteFrame::Success {
                     served_from,
                     observed_at_ms,
+                    spawn_elapsed_ms: None,
                     payload,
                 }));
         }

@@ -5,8 +5,10 @@ use crate::catalog_consumer::activation::{
 use cortexkit_role_tool_provider::{plugin_capability_tag, plugin_package_for_tag};
 use plexus_core::credentials::valid_credential_id;
 use plexus_core::storage::catalog_plugins::{
-    AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth,
+    AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest, InstallPicks,
+    McpAuth,
 };
+use plexus_core::LocalServerEntry;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +33,66 @@ pub(super) struct Add {
 #[serde(deny_unknown_fields)]
 pub(super) struct Remove {
     connection_id: String,
+}
+
+/// The adopt form: connect a server already in the local MCP adapter's
+/// settings, at the settings digest the person reviewed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AdoptLocal {
+    name: String,
+    server: String,
+    server_digest: String,
+    picks: BTreeSet<String>,
+}
+
+/// `connections.add_mcp` takes a remote address or an adapter server name.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum AddForm {
+    Remote(Add),
+    Local(AdoptLocal),
+}
+
+fn local_refusal(refusal: crate::local_mcp::LocalRefusal) -> ErrorBody {
+    let body = ErrorBody::new(refusal.code, refusal.message);
+    match refusal.detail() {
+        Some(detail) => body.with_detail(detail),
+        None => body,
+    }
+}
+
+fn local_duplicate(id: String) -> ErrorBody {
+    ErrorBody::new("server_already_added", "this local server was already added")
+        .with_detail(json!({"connection_id":id}))
+}
+
+fn name_in_use(id: String) -> ErrorBody {
+    ErrorBody::new(
+        "server_name_in_use",
+        "another added server already uses this name",
+    )
+    .with_detail(json!({"connection_id":id}))
+}
+
+/// The presence check for picks names the program they will be able to use.
+fn local_summary(name: &str, entry: &LocalServerEntry, labels: &[String]) -> String {
+    let line = std::iter::once(entry.command.as_str())
+        .chain(entry.args.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let program = bounded_label(&line, 72).unwrap_or_default();
+    let tail = format!(" use the local program “{name}” ({program})");
+    let names = labels
+        .iter()
+        .filter_map(|name| bounded_label(name, 48))
+        .collect::<Vec<_>>();
+    let summary = format!("Let {}{tail}", names.join(", "));
+    if names.len() == labels.len() && summary.chars().count() <= 200 {
+        summary
+    } else {
+        format!("Let {} Fonsos{tail}", labels.len())
+    }
 }
 
 pub(super) fn refuse_local_commands(body: &Value) -> Result<(), ErrorBody> {
@@ -116,7 +178,106 @@ fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
 }
 
 impl Request {
-    pub(super) async fn add_mcp(
+    pub(super) async fn add_mcp_form(
+        &self,
+        state: &Arc<ModuleState>,
+        form: AddForm,
+    ) -> Result<Value, ErrorBody> {
+        match form {
+            AddForm::Remote(params) => self.add_mcp(state, params).await,
+            AddForm::Local(params) => self.adopt_local_mcp(state, params).await,
+        }
+    }
+
+    async fn read_reviewed_entry(
+        &self,
+        state: &Arc<ModuleState>,
+        server: &str,
+        digest: &str,
+    ) -> Result<LocalServerEntry, ErrorBody> {
+        let store = Arc::clone(state.store());
+        let (state, server, digest) = (Arc::clone(state), server.to_owned(), digest.to_owned());
+        self.store_work(&store, move |_| {
+            crate::local_mcp::reviewed_entry(&state, &server, &digest).map_err(local_refusal)
+        })
+        .await
+    }
+
+    /// Connect a server the person already approved into the local MCP
+    /// adapter's settings. Its entry must still have the reviewed digest. No
+    /// picks asks nothing more: the program is approved and no agent can use
+    /// it yet. Picks take one presence check for all of them.
+    async fn adopt_local_mcp(
+        &self,
+        state: &Arc<ModuleState>,
+        params: AdoptLocal,
+    ) -> Result<Value, ErrorBody> {
+        if !crate::local_mcp::valid_server_digest(&params.server_digest) {
+            return Err(invalid(
+                "server_digest must be a lowercase SHA-256 hex digest",
+            ));
+        }
+        let manifest = AddedLocalMcpManifest::new(&params.name, &params.server).map_err(invalid)?;
+        let server = params.server.clone();
+        self.store_work(state.store(), move |store| {
+            match store
+                .added_local_mcp_conflict(&server)
+                .map_err(|error| store_failure(&error))?
+            {
+                Some(AddLocalMcpOutcome::Duplicate(id)) => Err(local_duplicate(id)),
+                Some(AddLocalMcpOutcome::NameInUse(id)) => Err(name_in_use(id)),
+                _ => Ok(()),
+            }
+        })
+        .await?;
+        let mut entry = self
+            .read_reviewed_entry(state, &params.server, &params.server_digest)
+            .await?;
+        let fleet = catalog_consumer::EntorhinalFleet(
+            state.runtime.catalog_consumer_connection_file.as_deref(),
+        );
+        let labels = catalog_consumer::picked_names(&fleet, &params.picks)
+            .await
+            .map_err(|refusal| ErrorBody::new(refusal.code, &refusal.detail))?;
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|error| store_failure(&error))?;
+        let review_id = plexus_core::jcs::sha256_hex(&nonce);
+        if !params.picks.is_empty() {
+            let summary = local_summary(manifest.name(), &entry, &labels);
+            if !self.confirm(Method::AddMcp, "-", &[], &summary).await? {
+                return Ok(json!({"outcome":"declined"}));
+            }
+            // The settings can change while the person answers.
+            entry = self
+                .read_reviewed_entry(state, &params.server, &params.server_digest)
+                .await?;
+        }
+        let picks = InstallPicks {
+            review_id,
+            agent_ids: params.picks,
+        };
+        let applied = self
+            .write(state.store(), Method::AddMcp, move |store, _| {
+                match store
+                    .add_local_mcp(manifest, &entry, picks, |package| {
+                        plugin_capability_tag(package, 1)
+                            .filter(|tag| plugin_package_for_tag(tag).as_deref() == Some(package))
+                    })
+                    .map_err(|error| store_failure(&error))?
+                {
+                    AddLocalMcpOutcome::Duplicate(id) => Err(local_duplicate(id)),
+                    AddLocalMcpOutcome::NameInUse(id) => Err(name_in_use(id)),
+                    AddLocalMcpOutcome::Added(applied) => Ok(applied),
+                }
+            })
+            .await?;
+        let id = applied.changed_connections[0].clone();
+        blocking_section(|| refresh_tools(state, applied.changed_connections, true));
+        plugin_access::publish_changes(state, &applied.pair_changes);
+        Ok(json!({"connection_id":id,"state":"pending"}))
+    }
+
+    async fn add_mcp(
         &self,
         state: &Arc<ModuleState>,
         params: Add,
