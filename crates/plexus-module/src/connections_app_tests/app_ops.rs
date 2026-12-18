@@ -67,6 +67,18 @@ async fn bind_owner(rig: &mut Rig, bind: Value) -> String {
 }
 
 pub(super) async fn begin_check(rig: &mut Rig, method: &str, params: Value) -> (u64, Frame, Value) {
+    begin_check_as(rig, method, method, params).await
+}
+
+/// Like `begin_check`, for a request whose confirmation names another
+/// operation, such as removing a denial, which asks under
+/// `permissions.unblock`.
+pub(super) async fn begin_check_as(
+    rig: &mut Rig,
+    method: &str,
+    operation: &str,
+    params: Value,
+) -> (u64, Frame, Value) {
     let id = rig
         .request(17, 3, json!({"method":method,"params":params}))
         .await;
@@ -84,7 +96,7 @@ pub(super) async fn begin_check(rig: &mut Rig, method: &str, params: Value) -> (
     );
     let request: OperatorConfirmRequest = serde_json::from_slice(&check.body).unwrap();
     assert_eq!(request.kind, Some(OperatorConfirmKind::Operation));
-    assert_eq!(request.operation.as_deref(), Some(method));
+    assert_eq!(request.operation.as_deref(), Some(operation));
     assert_eq!((request.route_channel, request.route_epoch), (17, 3));
     let wire = body(&check);
     (id, check, wire)

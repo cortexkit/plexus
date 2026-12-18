@@ -428,8 +428,14 @@ async fn rule_id_join_samples() {
     assert_eq!(revoke_id, agent_real);
 
     let revoke_params = json!({"id": revoke_id});
-    let (id, check, prompt) =
-        begin_check(&mut rig, PERMISSIONS_REVOKE, revoke_params.clone()).await;
+    // Both rules are denials, so removing one asks for the device check.
+    let (id, check, prompt) = super::begin_check_as(
+        &mut rig,
+        PERMISSIONS_REVOKE,
+        crate::permissions::UNBLOCK_OPERATION,
+        revoke_params.clone(),
+    )
+    .await;
     let revoke_reply = answer_check(&mut rig, id, &check, None).await;
     assert_eq!(body(&revoke_reply)["result"], json!({"outcome": "revoked"}));
     samples.insert(

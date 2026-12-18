@@ -74,10 +74,10 @@
     "check": {
       "kind": "operation",
       "op": "operator.confirm",
-      "operation": "permissions.revoke",
+      "operation": "permissions.unblock",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Remove: Agent-a may not send mail to join-agent@aab.com"
+      "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-a) may not send mail to join-agent@aab.com\" for a Fonso (agent-a) in Service Connections"
     },
     "reply": {
       "body": {
