@@ -25,7 +25,7 @@ pub(crate) enum Narrowing {
     },
 }
 
-fn parse(line: &[u8]) -> Result<Narrowing, String> {
+pub(crate) fn parse(line: &[u8]) -> Result<Narrowing, String> {
     let entry = serde_json::from_slice(line).map_err(|e| e.to_string())?;
     let valid = match &entry {
         Narrowing::RevokeGrant {
@@ -61,7 +61,7 @@ pub(crate) fn scan(
     path: &Path,
     visit: impl FnMut(Narrowing) -> Result<(), String>,
 ) -> Result<usize, String> {
-    crate::grant_journal::scan_records(path, parse, visit)
+    crate::grant_journal::scan_records(path, parse, visit).map_err(|error| error.message)
 }
 
 pub(crate) fn append(path: &Path, entries: &[Narrowing]) -> rusqlite::Result<()> {

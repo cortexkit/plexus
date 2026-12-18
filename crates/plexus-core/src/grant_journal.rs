@@ -19,7 +19,7 @@ pub(crate) struct Revocation {
     pub revoked_at_ms: i64,
 }
 
-fn parse_record(line: &[u8]) -> Result<Revocation, String> {
+pub(crate) fn parse_record(line: &[u8]) -> Result<Revocation, String> {
     let entry: Revocation = serde_json::from_slice(line).map_err(|e| e.to_string())?;
     if entry.principal.is_empty() || entry.grant_id.is_empty() {
         return Err("principal and grant_id must not be empty".into());
@@ -58,18 +58,28 @@ pub(crate) fn scan(
     path: &Path,
     visit: impl FnMut(Revocation) -> Result<(), String>,
 ) -> Result<usize, String> {
-    scan_records(path, parse_record, visit)
+    scan_records(path, parse_record, visit).map_err(|error| error.message)
+}
+
+pub(crate) struct ScanError {
+    pub(crate) malformed_line: Option<usize>,
+    pub(crate) message: String,
 }
 
 pub(crate) fn scan_records<T>(
     path: &Path,
     parse: impl Fn(&[u8]) -> Result<T, String>,
     mut visit: impl FnMut(T) -> Result<(), String>,
-) -> Result<usize, String> {
+) -> Result<usize, ScanError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
+        Err(error) => {
+            return Err(ScanError {
+                malformed_line: None,
+                message: format!("{}: {error}", path.display()),
+            });
+        }
     };
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
@@ -78,7 +88,10 @@ pub(crate) fn scan_records<T>(
         line.clear();
         if reader
             .read_until(b'\n', &mut line)
-            .map_err(|e| e.to_string())?
+            .map_err(|error| ScanError {
+                malformed_line: None,
+                message: error.to_string(),
+            })?
             == 0
         {
             break;
@@ -89,11 +102,17 @@ pub(crate) fn scan_records<T>(
         }
         match parse(&line) {
             Ok(entry) => {
-                visit(entry)?;
+                visit(entry).map_err(|message| ScanError {
+                    malformed_line: None,
+                    message,
+                })?;
                 count += 1;
             }
             Err(error) if complete => {
-                return Err(format!("{} line {}: {error}", path.display(), count + 1))
+                return Err(ScanError {
+                    malformed_line: Some(count + 1),
+                    message: format!("{} line {}: {error}", path.display(), count + 1),
+                });
             }
             Err(error) => {
                 eprintln!(warn governance: "{}: skipping an unterminated final line left by an interrupted append ({error}); it was never acknowledged", path.display())

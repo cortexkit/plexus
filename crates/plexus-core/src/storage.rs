@@ -8,7 +8,7 @@
 //! active reservation behind.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cortexkit_store::{Migration, StorageDescriptor, StoreError};
@@ -39,6 +39,54 @@ pub fn plexus_store_descriptor(path: impl Into<String>) -> StorageDescriptor {
         isolation: Isolation::Module,
         backend: StorageBackend::Sqlite { path: path.into() },
     }
+}
+
+/// A revocation sidecar that cannot be replayed. A malformed record has a
+/// one-based line number; a file that cannot be opened or read may not.
+pub struct JournalIssue {
+    pub path: PathBuf,
+    pub malformed_line: Option<usize>,
+}
+
+/// Run the startup parsers without applying records or creating sidecars.
+pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
+    use crate::{federated_journal, grant_journal, label_journal, rule_journal};
+
+    fn check<T>(
+        directory: &Path,
+        name: &str,
+        parse: impl Fn(&[u8]) -> Result<T, String>,
+    ) -> Option<JournalIssue> {
+        let path = directory.join(name);
+        let malformed_line = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                grant_journal::scan_records(&path, parse, |_| Ok(()))
+                    .err()?
+                    .malformed_line
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            // Do not follow a link out of the store directory or read a special file.
+            _ => None,
+        };
+        Some(JournalIssue {
+            path,
+            malformed_line,
+        })
+    }
+
+    [
+        check(directory, grant_journal::NAME, grant_journal::parse_record),
+        check(directory, rule_journal::NAME, rule_journal::parse_record),
+        check(
+            directory,
+            federated_journal::NAME,
+            federated_journal::parse_record,
+        ),
+        check(directory, label_journal::NAME, label_journal::parse),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A scope epoch is an unsigned 64-bit number and SQLite stores signed 64-bit

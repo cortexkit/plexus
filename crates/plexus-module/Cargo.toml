@@ -31,6 +31,7 @@ required-features = ["test-support"]
 test = false
 
 [dependencies]
+cortexkit-doctor = "=0.4.2"
 cortexkit-log = { workspace = true }
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
@@ -70,12 +71,14 @@ tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 rustls = { workspace = true }
+rusqlite = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1", features = ["time"] }
 
 [dev-dependencies]
+cortexkit-doctor-conformance = "=0.4.2"
 subc-config = "=0.2.0"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 plexus-module = { path = ".", features = ["test-support"] }
@@ -89,7 +92,6 @@ cortexkit-test-support = "=0.1.10"
 # The daemon bootstrap the conformance harness spawns in-process; only the test
 # harness reaches for it here.
 subc-daemon = { workspace = true }
-rusqlite = { workspace = true }
 plexus-conformance = { path = "../plexus-conformance" }
 subc-control = { workspace = true }
 # Lets the provenance test compare the embedded digest against the real lock

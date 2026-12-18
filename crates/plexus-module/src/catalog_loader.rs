@@ -126,29 +126,36 @@ pub(super) fn check_catalog(directory: &Path) -> i32 {
 pub(super) fn tally_catalog(paths: &[PathBuf]) -> (usize, usize, usize) {
     let (mut ok, mut refused, mut io_errors) = (0, 0, 0);
     for path in paths {
-        let source = match std::fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(error) => {
+        match validate_catalog_file(path) {
+            Err(CatalogFileError::Read(error)) => {
                 io_errors += 1;
                 println!(
                     "unreadable {}: read catalog manifest: {error}",
                     path.display()
                 );
-                continue;
             }
-        };
-        match parse_catalog_manifest(&source) {
-            Ok(_) => {
+            Ok(()) => {
                 ok += 1;
                 println!("ok {}", path.display());
             }
-            Err(error) => {
+            Err(CatalogFileError::Refused(error)) => {
                 refused += 1;
                 println!("refused {}: {error}", path.display());
             }
         }
     }
     (ok, refused, io_errors)
+}
+
+pub(super) enum CatalogFileError {
+    Read(std::io::Error),
+    Refused(ModuleError),
+}
+
+pub(super) fn validate_catalog_file(path: &Path) -> Result<(), CatalogFileError> {
+    let source = std::fs::read_to_string(path).map_err(CatalogFileError::Read)?;
+    parse_catalog_manifest(&source).map_err(CatalogFileError::Refused)?;
+    Ok(())
 }
 
 /// The catalog ingest itself, with the directory supplied rather than read from

@@ -125,9 +125,7 @@ fn config_declaration(
     config_home: &Path,
     module_id: &str,
 ) -> Result<ConfigDeclareRequest, ModuleError> {
-    let path = config_home
-        .join("cortexkit")
-        .join(format!("{module_id}.jsonc"));
+    let path = managed_settings_path(config_home, module_id);
     let path = path
         .to_str()
         .filter(|_| path.is_absolute())
@@ -135,6 +133,18 @@ fn config_declaration(
             ModuleError::Message("managed settings require an absolute, UTF-8 config home".into())
         })?;
     Ok(ConfigDeclareRequest::new(settings_schema(), path, vec![]))
+}
+
+pub(super) fn managed_settings_path(config_home: &Path, module_id: &str) -> PathBuf {
+    config_home
+        .join("cortexkit")
+        .join(format!("{module_id}.jsonc"))
+}
+
+fn parse_layer(bytes: &[u8]) -> Option<Value> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let json = subc_jsonc::jsonc_to_json(text).ok()?;
+    serde_json::from_str(&json).ok()
 }
 
 fn config_review(module_id: &str, request: ConfigReviewRequest) -> ConfigReviewReply {
@@ -150,17 +160,13 @@ fn config_review(module_id: &str, request: ConfigReviewRequest) -> ConfigReviewR
                         vec!["Unknown settings layer".into()],
                     )
                 })?;
-                let value = std::str::from_utf8(bytes)
-                    .ok()
-                    .and_then(|text| subc_jsonc::jsonc_to_json(text).ok())
-                    .and_then(|text| serde_json::from_str(&text).ok())
-                    .ok_or_else(|| {
-                        ConfigReviewRefusal::new(
-                            "value_invalid",
-                            vec![String::new()],
-                            vec!["Settings must be valid JSONC".into()],
-                        )
-                    })?;
+                let value = parse_layer(bytes).ok_or_else(|| {
+                    ConfigReviewRefusal::new(
+                        "value_invalid",
+                        vec![String::new()],
+                        vec!["Settings must be valid JSONC".into()],
+                    )
+                })?;
                 Ok(LayerValue::new(kind, value))
             })
         })
@@ -262,10 +268,36 @@ pub(super) fn config_files() -> Result<BootSettings, ModuleError> {
 }
 
 fn config_apply(view: &ConfigView, data_dir: Option<&Path>) -> Result<BootSettings, String> {
+    apply_effective(&view.effective, data_dir)
+}
+
+/// Decode the on-disk user layer as the module's settings review would, then
+/// use the same defaults and catalog path resolution as a managed boot.
+pub(super) fn offline_boot_settings(
+    path: &Path,
+    module_id: &str,
+    data_dir: &Path,
+) -> Result<BootSettings, String> {
+    let layers = match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            let bytes = std::fs::read(path).map_err(|_| "Cannot read the managed settings file")?;
+            let value = parse_layer(&bytes).ok_or("Settings must be valid JSONC")?;
+            vec![LayerValue::new(Layer::User, value)]
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        _ => return Err("Cannot read the managed settings file".into()),
+    };
+    let tuple = schema()
+        .review_tuple(&layers, &ValidationContext::new(module_id, None))
+        .map_err(|error| format!("invalid user setting at {}", error.path))?;
+    apply_effective(&tuple.effective, Some(data_dir))
+}
+
+fn apply_effective(effective: &Value, data_dir: Option<&Path>) -> Result<BootSettings, String> {
     schema()
-        .validate_layer(Layer::User, &view.effective, &ValidationContext::default())
+        .validate_layer(Layer::User, effective, &ValidationContext::default())
         .map_err(|error| format!("invalid effective setting at {}", error.path))?;
-    let catalog_dir = view.effective["catalog_dir"]
+    let catalog_dir = effective["catalog_dir"]
         .as_str()
         .ok_or("missing effective catalog_dir")?;
     let catalog_dir = Path::new(catalog_dir);
@@ -279,27 +311,24 @@ fn config_apply(view: &ConfigView, data_dir: Option<&Path>) -> Result<BootSettin
     };
     // The schema admits integral JSON numbers (including 30.0). Its maximum
     // is below the exact-integer limit of f64 and bounds the multiplication.
-    let days = view.effective["audit_retention_days"]
+    let days = effective["audit_retention_days"]
         .as_f64()
         .ok_or("missing effective audit_retention_days")? as i64;
     Ok(BootSettings {
         catalog_dir,
         audit_window_ms: days * AUDIT_MILLIS_PER_DAY,
         safety: SafetyChoices {
-            skip_repeat_choices: view.effective.pointer("/confirm/repeat_choices")
+            skip_repeat_choices: effective.pointer("/confirm/repeat_choices")
                 == Some(&json!(false)),
-            allow_ask_first_writes: view
-                .effective
+            allow_ask_first_writes: effective
                 .pointer("/approvals/ask_first_writes")
                 .and_then(Value::as_str)
                 == Some("allow"),
-            allow_remote_reads: view
-                .effective
+            allow_remote_reads: effective
                 .pointer("/approvals/remote_reads")
                 .and_then(Value::as_str)
                 == Some("allow"),
-            require_card_presence: view
-                .effective
+            require_card_presence: effective
                 .pointer("/approvals/card_check")
                 .and_then(Value::as_str)
                 == Some("tap_and_id"),

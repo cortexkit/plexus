@@ -9,6 +9,10 @@ use std::process::ExitCode;
 /// dies during startup, such as when the daemon's one-time launch secret
 /// cannot be read, must say why there too.
 fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "doctor") {
+        return plexus_module::doctor::run(&args.collect::<Vec<_>>());
+    }
     // Choose the process default before any client builds a rustls config:
     // rustls cannot pick automatically when the local bus also enables ring.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

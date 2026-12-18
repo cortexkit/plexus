@@ -68,9 +68,13 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let phone_bytes = format!("{},", serde_json::to_string(&json!({"surface":"management", "name":crate::connections_app::EMAIL_SENDERS, "audience":["phone"]})).unwrap());
     assert_eq!(comparable.matches(&operation_bytes).count(), 1);
     assert_eq!(comparable.matches(&phone_bytes).count(), 1);
-    let before_email = comparable
-        .replacen(&operation_bytes, "", 1)
-        .replacen(&phone_bytes, "", 1);
+    let doctor_capability = ",\"doctor/v1\"]";
+    assert_eq!(comparable.matches(doctor_capability).count(), 1);
+    let before_doctor = comparable.replacen(doctor_capability, "]", 1);
+    let before_email =
+        before_doctor
+            .replacen(&operation_bytes, "", 1)
+            .replacen(&phone_bytes, "", 1);
     let replaces_capability = ",\"ck-catalog-consumer-check-replaces/v1\"";
     assert_eq!(before_email.matches(replaces_capability).count(), 1);
     let before_replaces = before_email.replacen(replaces_capability, "", 1);
@@ -145,9 +149,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         "registration HELLO bytes after removing the documented compatibility additions changed"
     );
     assert_eq!(
-        plexus_core::jcs::sha256_hex(comparable.as_bytes()),
+        plexus_core::jcs::sha256_hex(before_doctor.as_bytes()),
         "1811dfbcf68205e08aad9c0b490f87b9dae7a6968a586a85cc42c4cb4517ca02",
-        "registration HELLO bytes outside build provenance changed"
+        "registration HELLO bytes outside build provenance and the final doctor capability changed"
     );
 }
 

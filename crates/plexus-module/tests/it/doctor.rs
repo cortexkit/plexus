@@ -1,0 +1,345 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use cortexkit_doctor::runner::{self, Options};
+use cortexkit_doctor::{CheckOutput, EvidenceValue, Finding, FixClass, FixResult, Mode, Severity};
+use cortexkit_doctor_conformance::{Adapter, Outcome};
+use cortexkit_test_support::ckdev_binary;
+use plexus_core::storage::MIGRATIONS;
+use plexus_core::test_scratch::Scratch;
+use rusqlite::Connection;
+
+const VALID_CATALOG: &str = include_str!("../../../../catalog/github_rest.jsonc");
+
+fn data_dir(data: &Path) -> PathBuf {
+    data.join("cortexkit/plexus")
+}
+
+fn settings_path(config: &Path) -> PathBuf {
+    config.join("cortexkit/plexus.jsonc")
+}
+
+fn seed(data: &Path, config: &Path) -> std::io::Result<()> {
+    let catalog = data_dir(data).join("catalog");
+    fs::create_dir_all(&catalog)?;
+    fs::write(catalog.join("github_rest.jsonc"), VALID_CATALOG)?;
+    let settings = settings_path(config);
+    fs::create_dir_all(settings.parent().unwrap())?;
+    fs::write(settings, b"{}\n")
+}
+
+struct Homes {
+    _scratch: Scratch,
+    data: PathBuf,
+    config: PathBuf,
+}
+
+impl Homes {
+    fn new() -> Self {
+        // Reserved URI characters must address the same file in SQLite and std::fs.
+        let scratch = Scratch::directory("doctor");
+        let data = scratch.path().join("data #%25");
+        let config = scratch.path().join("config");
+        seed(&data, &config).unwrap();
+        Self {
+            _scratch: scratch,
+            data,
+            config,
+        }
+    }
+
+    fn options(&self) -> Options {
+        Options::new()
+            .with_data_home(&self.data)
+            .with_config_home(&self.config)
+    }
+
+    fn check(&self, mode: Mode) -> CheckOutput {
+        runner::check(
+            ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus")),
+            mode,
+            &self.options(),
+        )
+        .expect("doctor emits a valid document within its deadline")
+    }
+
+    fn store(&self) -> PathBuf {
+        data_dir(&self.data).join("store.db")
+    }
+}
+
+fn expect_finding<'a>(output: &'a CheckOutput, id: &str) -> &'a Finding {
+    let finding = output
+        .findings()
+        .iter()
+        .find(|f| f.id().as_str() == id)
+        .unwrap_or_else(|| panic!("missing {id} in {:?}", output.findings()));
+    assert_eq!(finding.fix().class(), FixClass::None);
+    finding
+}
+
+fn expect_path(finding: &Finding, name: &str, path: &Path) {
+    assert!(finding.evidence().iter().any(|entry| {
+        entry.name() == name && matches!(entry.value(), EvidenceValue::Path { path: actual, .. } if actual == &path.to_string_lossy())
+    }), "missing {name} for {path:?} in {:?}", finding.evidence());
+}
+
+fn expect_count(finding: &Finding, name: &str, count: u64) {
+    assert!(
+        finding
+            .evidence()
+            .iter()
+            .any(|entry| { entry.name() == name && *entry.value() == EvidenceValue::Count(count) }),
+        "missing {name} = {count} in {:?}",
+        finding.evidence()
+    );
+}
+
+#[test]
+fn doctor_reports_a_newer_plexus_migration_ledger_without_migrating() {
+    let homes = Homes::new();
+    let store = homes.store();
+    let latest = MIGRATIONS.last().unwrap().version;
+    let sqlite = Connection::open(&store).unwrap();
+    sqlite
+        .execute_batch("CREATE TABLE cortexkit_schema_version (namespace TEXT, version INTEGER);")
+        .unwrap();
+    sqlite
+        .execute(
+            "INSERT INTO cortexkit_schema_version VALUES ('plexus', ?1)",
+            [latest + 1],
+        )
+        .unwrap();
+    drop(sqlite);
+    let before = fs::read(&store).unwrap();
+    let output = homes.check(Mode::Quick);
+    let finding = expect_finding(&output, "store.newer_than_program");
+    expect_count(finding, "store_version", u64::from(latest + 1));
+    assert_eq!(fs::read(&store).unwrap(), before);
+    assert!(!store.with_file_name("store.db-wal").exists());
+    assert!(!store.with_file_name("store.db-shm").exists());
+}
+
+#[test]
+fn doctor_reads_sqlite_header_user_version() {
+    let homes = Homes::new();
+    let sqlite = Connection::open(homes.store()).unwrap();
+    let version = MIGRATIONS.last().unwrap().version + 10;
+    sqlite.pragma_update(None, "user_version", version).unwrap();
+    drop(sqlite);
+    let output = homes.check(Mode::Quick);
+    expect_count(
+        expect_finding(&output, "store.newer_than_program"),
+        "store_version",
+        u64::from(version),
+    );
+}
+
+#[test]
+fn doctor_skips_a_live_wal_store_but_checks_the_catalog() {
+    let homes = Homes::new();
+    let store = homes.store();
+    let sqlite = Connection::open(&store).unwrap();
+    sqlite.pragma_update(None, "user_version", 10_000).unwrap();
+    sqlite
+        .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE example (name TEXT);")
+        .unwrap();
+    let wal = store.with_file_name("store.db-wal");
+    let shm = store.with_file_name("store.db-shm");
+    let before = [fs::read(&wal).unwrap(), fs::read(&shm).unwrap()];
+    let bad = data_dir(&homes.data).join("catalog/bad.jsonc");
+    fs::write(&bad, b"[broken").unwrap();
+    for mode in [Mode::Quick, Mode::Full] {
+        let output = homes.check(mode);
+        let finding = expect_finding(&output, "store.in_use");
+        assert_eq!(finding.severity(), Severity::Info);
+        expect_path(finding, "store_file", &store);
+        expect_path(
+            expect_finding(&output, "catalog.unreadable"),
+            "catalog_file_1",
+            &bad,
+        );
+        assert_eq!(output.findings().len(), 2);
+    }
+    assert_eq!([fs::read(wal).unwrap(), fs::read(shm).unwrap()], before);
+}
+
+#[test]
+fn doctor_reports_store_corruption_only_in_full_mode() {
+    let homes = Homes::new();
+    let store = homes.store();
+    let sqlite = Connection::open(&store).unwrap();
+    sqlite
+        .execute_batch(
+            "CREATE TABLE example (name TEXT); INSERT INTO example VALUES ('untouched');",
+        )
+        .unwrap();
+    let root_page: u32 = sqlite
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = 'example'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let page_size: u32 = sqlite
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    drop(sqlite);
+    let mut damaged = fs::read(&store).unwrap();
+    damaged[((root_page - 1) * page_size) as usize] = 0xff;
+    fs::write(&store, &damaged).unwrap();
+    assert!(homes.check(Mode::Quick).findings().is_empty());
+    let output = homes.check(Mode::Full);
+    let finding = expect_finding(&output, "store.corrupt");
+    expect_path(finding, "store_file", &store);
+    assert!(finding.evidence().iter().any(|entry| {
+        entry.name() == "first_problem"
+            && matches!(entry.value(), EvidenceValue::Ref(detail) if !detail.is_empty())
+    }));
+    assert_eq!(fs::read(&store).unwrap(), damaged);
+    assert!(!store.with_file_name("store.db-wal").exists());
+    assert!(!store.with_file_name("store.db-shm").exists());
+}
+
+#[test]
+fn doctor_uses_the_configured_catalog_and_bounds_file_evidence() {
+    let homes = Homes::new();
+    fs::write(
+        settings_path(&homes.config),
+        b"{ // Relative to the module data folder.\n\"catalog_dir\":\"alternate\",\n}\n",
+    )
+    .unwrap();
+    let catalog = data_dir(&homes.data).join("alternate");
+    fs::create_dir(&catalog).unwrap();
+    let normalized = subc_jsonc::jsonc_to_json(VALID_CATALOG).unwrap();
+    let mut invalid: serde_json::Value = serde_json::from_str(&normalized).unwrap();
+    invalid["future_unknown_field"] = serde_json::json!(true);
+    let invalid = serde_json::to_vec(&invalid).unwrap();
+    for i in 1..=16 {
+        fs::write(catalog.join(format!("bad-{i:02}.jsonc")), &invalid).unwrap();
+    }
+    fs::write(catalog.join("good.jsonc"), VALID_CATALOG).unwrap();
+    let output = homes.check(Mode::Quick);
+    let finding = expect_finding(&output, "catalog.unreadable");
+    expect_path(finding, "catalog_dir", &catalog);
+    expect_count(finding, "refused_count", 16);
+    assert_eq!(finding.evidence().len(), 16);
+    for i in 1..=14 {
+        expect_path(
+            finding,
+            &format!("catalog_file_{i}"),
+            &catalog.join(format!("bad-{i:02}.jsonc")),
+        );
+    }
+}
+
+#[test]
+fn doctor_reports_malformed_journal_lines_without_replaying() {
+    let homes = Homes::new();
+    let dir = data_dir(&homes.data);
+    let grant = dir.join("grant-revocations.jsonl");
+    let rule = dir.join("rule-revocations.jsonl");
+    let label = dir.join("label-narrowings.jsonl");
+    let federated = dir.join("federated-deletions.jsonl");
+    let grant_content = b"{\"principal\":\"example\",\"grant_id\":\"grant\",\"revoked_at_ms\":1}\n{\"principal\":\"\",\"grant_id\":\"grant\",\"revoked_at_ms\":1}\n";
+    fs::write(&grant, grant_content).unwrap();
+    fs::write(&rule, b"{\"rule_id\":\"\",\"revoked_at_ms\":1}\n").unwrap();
+    fs::write(&federated, b"{}\n").unwrap();
+    // A torn final append is ignored by startup and must not be reported.
+    fs::write(label, b"{incomplete").unwrap();
+    let output = homes.check(Mode::Quick);
+    let finding = expect_finding(&output, "journal.unreadable");
+    for (index, path, line) in [(1, grant.as_path(), 2), (2, &rule, 1), (3, &federated, 1)] {
+        expect_path(finding, &format!("journal_file_{index}"), path);
+        expect_count(finding, &format!("line_{index}"), line);
+    }
+    assert_eq!(finding.evidence().len(), 6);
+    assert_eq!(fs::read(grant).unwrap(), grant_content);
+    assert!(!homes.store().exists());
+}
+
+#[test]
+fn doctor_does_not_guess_a_catalog_when_the_managed_settings_are_invalid() {
+    let homes = Homes::new();
+    let path = settings_path(&homes.config);
+    let bytes = b"{\"catalog_dir\": 7}";
+    fs::write(&path, bytes).unwrap();
+    fs::write(
+        data_dir(&homes.data).join("catalog/bad.jsonc"),
+        b"not jsonc",
+    )
+    .unwrap();
+    assert!(homes.check(Mode::Quick).findings().is_empty());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn doctor_fix_refuses_a_finding_without_a_plan() {
+    let homes = Homes::new();
+    fs::write(
+        data_dir(&homes.data).join("catalog/bad.jsonc"),
+        b"not jsonc",
+    )
+    .unwrap();
+    let output = homes.check(Mode::Quick);
+    let finding = expect_finding(&output, "catalog.unreadable");
+    let refusal = runner::fix(
+        ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus")),
+        finding.id(),
+        &format!("sha256:{}", "0".repeat(64)),
+        1_000,
+        Mode::Quick,
+        &homes.options().with_force_setsid(true),
+    )
+    .unwrap();
+    assert_eq!(refusal.result(), FixResult::Refused);
+    assert_eq!(refusal.code(), Some("plan_changed"));
+}
+
+#[test]
+fn doctor_conformance() {
+    struct Plexus(PathBuf);
+    impl Adapter for Plexus {
+        fn program(&self) -> &Path {
+            &self.0
+        }
+
+        fn seed(&mut self, data: &Path, config: &Path) -> std::io::Result<()> {
+            seed(data, config)?;
+            let sqlite =
+                Connection::open(data_dir(data).join("store.db")).map_err(std::io::Error::other)?;
+            sqlite.execute_batch("CREATE TABLE retained (value TEXT); INSERT INTO retained VALUES ('unchanged');")
+                .map_err(std::io::Error::other)?;
+            Ok(())
+        }
+    }
+
+    // There are no apply plans, so the adapter does not opt in to kit fixes
+    // and never enables a test-only prompt path in the real binary.
+    let rules = cortexkit_doctor_conformance::run(&mut Plexus(ckdev_binary(env!(
+        "CARGO_BIN_EXE_ck-plexus"
+    ))));
+    for rule in &rules {
+        eprintln!("{}: {:?}", rule.name, rule.outcome);
+        assert!(
+            !matches!(rule.outcome, Outcome::Failed { .. }),
+            "{}: {:?}",
+            rule.name,
+            rule.outcome
+        );
+    }
+    for name in [
+        "output.valid",
+        "check.read_only",
+        "check.full",
+        "manifest.valid",
+        "manifest.digest",
+    ] {
+        assert!(
+            rules
+                .iter()
+                .any(|rule| rule.name == name && matches!(rule.outcome, Outcome::Passed)),
+            "{name} did not pass"
+        );
+    }
+}

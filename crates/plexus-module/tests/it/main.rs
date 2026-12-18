@@ -10,6 +10,7 @@ mod cli_help;
 mod connector_home_cutover;
 mod consent_requester;
 mod consumer_identity_source_scan;
+mod doctor;
 mod fixture_launch;
 mod launch_nonce_source_scan;
 mod manifest_flag;

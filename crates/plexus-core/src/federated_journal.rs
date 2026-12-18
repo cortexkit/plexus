@@ -2,8 +2,8 @@
 //! Follow `grant_journal.rs`: fsync complete newline-delimited records before
 //! committing a delete, and refuse replay of malformed newline-terminated lines.
 
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::fs::OpenOptions;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -19,7 +19,7 @@ pub(crate) struct Deletion {
     pub deleted_at_ms: i64,
 }
 
-fn parse_record(line: &[u8]) -> Result<Deletion, String> {
+pub(crate) fn parse_record(line: &[u8]) -> Result<Deletion, String> {
     let entry: Deletion = serde_json::from_slice(line).map_err(|e| e.to_string())?;
     if entry.row_id.as_ref().is_some_and(String::is_empty)
         || (entry.row_id.is_none() && entry.card_refs.is_empty())
@@ -35,43 +35,9 @@ fn parse_record(line: &[u8]) -> Result<Deletion, String> {
 /// applied conservatively, just as in the local revocation journal.
 pub(crate) fn scan(
     path: &Path,
-    mut visit: impl FnMut(Deletion) -> Result<(), String>,
+    visit: impl FnMut(Deletion) -> Result<(), String>,
 ) -> Result<usize, String> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
-    };
-    let mut reader = BufReader::new(file);
-    let mut line = Vec::new();
-    let mut count = 0;
-    loop {
-        line.clear();
-        if reader
-            .read_until(b'\n', &mut line)
-            .map_err(|e| e.to_string())?
-            == 0
-        {
-            break;
-        }
-        let complete = line.last() == Some(&b'\n');
-        if complete {
-            line.pop();
-        }
-        match parse_record(&line) {
-            Ok(entry) => {
-                visit(entry)?;
-                count += 1;
-            }
-            Err(error) if complete => {
-                return Err(format!("{} line {}: {error}", path.display(), count + 1))
-            }
-            Err(error) => {
-                crate::diag!(warn governance: "{}: skipping an unterminated final line left by an interrupted append ({error}); it was never acknowledged", path.display())
-            }
-        }
-    }
-    Ok(count)
+    crate::grant_journal::scan_records(path, parse_record, visit).map_err(|error| error.message)
 }
 
 pub(crate) fn append(path: &Path, entry: &Deletion) -> rusqlite::Result<()> {

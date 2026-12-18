@@ -78,6 +78,8 @@ mod consent_capacity_tests;
 #[cfg(test)]
 mod consent_test_support;
 pub mod daemon_runtime;
+#[doc(hidden)]
+pub mod doctor;
 mod engram_catalog;
 mod federated;
 mod github_bindings_list;

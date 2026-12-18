@@ -13,7 +13,7 @@ pub(crate) struct Revocation {
     pub revoked_at_ms: i64,
 }
 
-fn parse_record(line: &[u8]) -> Result<Revocation, String> {
+pub(crate) fn parse_record(line: &[u8]) -> Result<Revocation, String> {
     let entry: Revocation = serde_json::from_slice(line).map_err(|error| error.to_string())?;
     if entry.rule_id.is_empty() {
         return Err("rule_id must not be empty".into());
@@ -25,7 +25,7 @@ pub(crate) fn scan(
     path: &Path,
     visit: impl FnMut(Revocation) -> Result<(), String>,
 ) -> Result<usize, String> {
-    crate::grant_journal::scan_records(path, parse_record, visit)
+    crate::grant_journal::scan_records(path, parse_record, visit).map_err(|error| error.message)
 }
 
 pub(crate) fn append(path: &Path, entries: &[Revocation]) -> rusqlite::Result<()> {
