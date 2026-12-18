@@ -357,9 +357,7 @@ fn parse_server_entry(server: &str, body: &Value) -> Result<LocalServerEntry, Se
     let canonical = crate::jcs::canonicalize(entry)
         .map_err(|_| protocol("mcp.server_entry entry cannot be canonicalized"))?;
     if crate::jcs::sha256_hex(&canonical) != digest {
-        return Err(protocol(
-            "mcp.server_entry digest does not match its entry",
-        ));
+        return Err(protocol("mcp.server_entry digest does not match its entry"));
     }
     let command = entry
         .get("command")

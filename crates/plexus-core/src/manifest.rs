@@ -3377,13 +3377,19 @@ mod tests {
         });
         let ingested = ingest_added_local_value(added.clone()).expect("added local server");
         assert_eq!(ingested.manifest.transport.server, "acme-files");
-        assert!(ingest_value(added.clone()).is_err(), "the reviewed path refuses it");
+        assert!(
+            ingest_value(added.clone()).is_err(),
+            "the reviewed path refuses it"
+        );
         let mut without_server = added.clone();
         without_server["transport"] = serde_json::json!({"kind": "mcp_stdio"});
         assert!(ingest_value(without_server.clone()).is_err());
         assert!(ingest_added_local_value(without_server).is_err());
         let mutations: [(&str, serde_json::Value); 7] = [
-            ("/transport/url", serde_json::json!("https://example.test/mcp")),
+            (
+                "/transport/url",
+                serde_json::json!("https://example.test/mcp"),
+            ),
             ("/transport/server", serde_json::json!("Acme_Files")),
             ("/transport/server", serde_json::json!("acme--files")),
             ("/key", serde_json::json!("files")),
@@ -3393,17 +3399,20 @@ mod tests {
         ];
         for (pointer, value) in mutations {
             let mut changed = added.clone();
-            *changed.pointer_mut(pointer).unwrap() = value.clone();
+            let (parent, field) = pointer.rsplit_once('/').unwrap();
+            changed.pointer_mut(parent).unwrap()[field] = value.clone();
             assert!(
                 ingest_added_local_value(changed).is_err(),
                 "{pointer} = {value} must be refused"
             );
         }
         let mut remote = added;
-        remote["transport"] =
-            serde_json::json!({"kind": "mcp_remote", "url": "https://example.test/mcp", "server": "acme-files"});
+        remote["transport"] = serde_json::json!({"kind": "mcp_remote", "url": "https://example.test/mcp", "server": "acme-files"});
         assert!(ingest_added_local_value(remote.clone()).is_err());
-        assert!(ingest_value(remote).is_err(), "only mcp_stdio names a server");
+        assert!(
+            ingest_value(remote).is_err(),
+            "only mcp_stdio names a server"
+        );
     }
 
     /// A reviewed catalog manifest that names `mcp_stdio` is refused, and the

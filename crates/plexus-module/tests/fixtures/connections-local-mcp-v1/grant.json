@@ -1,0 +1,86 @@
+{
+  "accepted": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "plugin_access.grant",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Let Ada use Files"
+    },
+    "reply": {
+      "body": {
+        "result": {
+          "state": "granted"
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "plugin_access.grant",
+      "params": {
+        "agent_id": "local-picks-ada",
+        "package": "@local/plugin-acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "entry_changed": {
+    "reply": {
+      "body": {
+        "error": {
+          "code": "server_changed",
+          "message": "this local server's settings changed after they were reviewed"
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "plugin_access.grant",
+      "params": {
+        "agent_id": "local-picks-bo",
+        "package": "@local/plugin-acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "missing_digest": {
+    "reply": {
+      "body": {
+        "error": {
+          "code": "invalid_request",
+          "field": "server_digest",
+          "message": "string_required: server_digest",
+          "reason": "string_required"
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "plugin_access.grant",
+      "params": {
+        "agent_id": "local-picks-ada",
+        "package": "@local/plugin-acme-files"
+      }
+    }
+  },
+  "server_changed": {
+    "reply": {
+      "body": {
+        "error": {
+          "code": "server_changed",
+          "message": "this local server's settings changed after they were reviewed"
+        }
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "plugin_access.grant",
+      "params": {
+        "agent_id": "local-picks-ada",
+        "package": "@local/plugin-acme-files",
+        "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+      }
+    }
+  }
+}

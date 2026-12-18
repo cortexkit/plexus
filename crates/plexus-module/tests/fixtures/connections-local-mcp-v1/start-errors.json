@@ -1,0 +1,142 @@
+{
+  "credential_unavailable": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "env_var": "FILES_TOKEN",
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "start_error": "credential_unavailable",
+    "state": "degraded"
+  },
+  "entry_removed": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "start_error": "server_not_configured",
+    "state": "degraded"
+  },
+  "initialize_failed": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "start_error": "start_failed",
+    "state": "degraded"
+  },
+  "recovered": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "state": "active"
+  },
+  "server_disabled": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "start_error": "server_disabled",
+    "state": "degraded"
+  },
+  "server_unknown": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "start_error": "server_not_configured",
+    "state": "degraded"
+  },
+  "start_failed": {
+    "app_key": "added__acme_files",
+    "args": [
+      "-y",
+      "@acme/mcp-files",
+      "/home/example/notes"
+    ],
+    "command": "npx",
+    "connection_id": "plugin-added__acme_files",
+    "credential": null,
+    "kind": "local",
+    "name": "Files",
+    "origin": "added",
+    "owner": "direct",
+    "plugin": "@local/plugin-acme-files",
+    "server": "acme-files",
+    "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+    "start_error": "start_failed",
+    "state": "degraded"
+  }
+}

@@ -67,12 +67,20 @@ fn server_entry_reads_the_vendored_replies_and_checks_each_digest() {
     let peer = Arc::new(EntryPeer::default());
     let transport = transport(&peer);
     for (file, server, command, args) in [
-        ("credential-ref.json", "credential-ref", "mcp-example", vec!["--stdio"]),
+        (
+            "credential-ref.json",
+            "credential-ref",
+            "mcp-example",
+            vec!["--stdio"],
+        ),
         ("no-cwd.json", "no-cwd", "mcp-example", vec![]),
         ("plain-value.json", "plain-value", "mcp-example", vec![]),
     ] {
         let body = sample(file);
-        peer.management.lock().unwrap().push_back(reply(body.clone()));
+        peer.management
+            .lock()
+            .unwrap()
+            .push_back(reply(body.clone()));
         let entry = transport.server_entry(server).expect(file);
         assert_eq!(entry.server, server, "{file}");
         assert_eq!(entry.command, command, "{file}");
@@ -124,7 +132,10 @@ fn server_entry_refuses_a_digest_that_does_not_describe_its_entry() {
     let mut other_server = sample("credential-ref.json");
     other_server["server"] = json!("no-cwd");
     for body in [changed, upper, other_server] {
-        peer.management.lock().unwrap().push_back(reply(body.clone()));
+        peer.management
+            .lock()
+            .unwrap()
+            .push_back(reply(body.clone()));
         assert!(
             matches!(
                 transport.server_entry("credential-ref"),
@@ -139,12 +150,16 @@ fn server_entry_refuses_a_digest_that_does_not_describe_its_entry() {
 fn discovery_keeps_the_adapter_refusal_code_and_detail() {
     let peer = Arc::new(EntryPeer::default());
     let transport = transport(&peer);
-    let detail = json!({"cause":"credential_resolution","server":"credential-ref","env_var":"TOKEN"});
-    peer.calls.lock().unwrap().push_back(Ok(McpRouteFrame::Error {
-        code: "spawn_failed".into(),
-        message: "could not start".into(),
-        detail: Some(detail.clone()),
-    }));
+    let detail =
+        json!({"cause":"credential_resolution","server":"credential-ref","env_var":"TOKEN"});
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Ok(McpRouteFrame::Error {
+            code: "spawn_failed".into(),
+            message: "could not start".into(),
+            detail: Some(detail.clone()),
+        }));
     assert_eq!(
         transport.discover_with_refusal("local").err(),
         Some(RouteDiscoveryError::Refused {
@@ -152,7 +167,10 @@ fn discovery_keeps_the_adapter_refusal_code_and_detail() {
             detail: Some(detail)
         })
     );
-    peer.calls.lock().unwrap().push_back(Err(McpRouteError::NotSent));
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Err(McpRouteError::NotSent));
     assert_eq!(
         transport.discover_with_refusal("local").err(),
         Some(RouteDiscoveryError::Route(McpRouteError::NotSent))
@@ -192,7 +210,10 @@ fn a_tool_call_that_starts_the_program_runs_the_spawn_hook_once() {
     }));
     peer.calls.lock().unwrap().push_back(success(None));
     transport.dispatch(call(), &ResolvedCredential::anonymous());
-    assert!(seen.lock().unwrap().is_empty(), "a warm child is not a start");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a warm child is not a start"
+    );
     peer.calls.lock().unwrap().push_back(success(Some(1_200)));
     transport.dispatch(call(), &ResolvedCredential::anonymous());
     assert_eq!(*seen.lock().unwrap(), ["local"]);

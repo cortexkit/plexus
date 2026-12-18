@@ -63,8 +63,11 @@ fn local_refusal(refusal: crate::local_mcp::LocalRefusal) -> ErrorBody {
 }
 
 fn local_duplicate(id: String) -> ErrorBody {
-    ErrorBody::new("server_already_added", "this local server was already added")
-        .with_detail(json!({"connection_id":id}))
+    ErrorBody::new(
+        "server_already_added",
+        "this local server was already added",
+    )
+    .with_detail(json!({"connection_id":id}))
 }
 
 fn name_in_use(id: String) -> ErrorBody {
@@ -277,11 +280,7 @@ impl Request {
         Ok(json!({"connection_id":id,"state":"pending"}))
     }
 
-    async fn add_mcp(
-        &self,
-        state: &Arc<ModuleState>,
-        params: Add,
-    ) -> Result<Value, ErrorBody> {
+    async fn add_mcp(&self, state: &Arc<ModuleState>, params: Add) -> Result<Value, ErrorBody> {
         let auth = match (
             &params.auth,
             params.header_name.as_deref(),

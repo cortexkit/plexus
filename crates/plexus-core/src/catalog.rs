@@ -103,7 +103,9 @@ impl std::fmt::Display for CatalogError {
             }
             Self::Credential => formatter.write_str("credential could not be resolved for catalog"),
             Self::Manifest => formatter.write_str("connection manifest is missing or invalid"),
-            Self::LocalServer(cause) => write!(formatter, "local MCP server refresh failed: {cause}"),
+            Self::LocalServer(cause) => {
+                write!(formatter, "local MCP server refresh failed: {cause}")
+            }
         }
     }
 }
@@ -134,11 +136,16 @@ pub enum LocalEntryCheck {
 
 /// Why a local server's program could not be used, as the connection's
 /// overview row shows it.
-fn local_start_error(code: &str, detail: Option<&serde_json::Value>) -> Option<(&'static str, Option<String>)> {
+fn local_start_error(
+    code: &str,
+    detail: Option<&serde_json::Value>,
+) -> Option<(&'static str, Option<String>)> {
     match code {
         "spawn_failed" => {
             let detail = detail?;
-            if detail.get("cause").and_then(serde_json::Value::as_str) == Some("credential_resolution") {
+            if detail.get("cause").and_then(serde_json::Value::as_str)
+                == Some("credential_resolution")
+            {
                 let env_var = detail
                     .get("env_var")
                     .and_then(serde_json::Value::as_str)
@@ -182,7 +189,13 @@ pub fn check_local_server_entry(
     let entry = match route.server_entry(&recorded.server) {
         Ok(entry) => entry,
         Err(ServerEntryError::NotConfigured) => {
-            mark_local_start_error(store, principal, connection_id, "server_not_configured", None);
+            mark_local_start_error(
+                store,
+                principal,
+                connection_id,
+                "server_not_configured",
+                None,
+            );
             return Err(CatalogError::LocalServer("server_not_configured".into()));
         }
         Err(ServerEntryError::Unavailable) => {
@@ -194,8 +207,12 @@ pub fn check_local_server_entry(
         }
     };
     match store.observe_local_server_entry(principal, connection_id, &entry)? {
-        crate::storage::catalog_plugins::LocalEntryObservation::Missing => Err(CatalogError::Manifest),
-        crate::storage::catalog_plugins::LocalEntryObservation::Unchanged => Ok(LocalEntryCheck::Unchanged),
+        crate::storage::catalog_plugins::LocalEntryObservation::Missing => {
+            Err(CatalogError::Manifest)
+        }
+        crate::storage::catalog_plugins::LocalEntryObservation::Unchanged => {
+            Ok(LocalEntryCheck::Unchanged)
+        }
         crate::storage::catalog_plugins::LocalEntryObservation::Changed => {
             crate::diag!(info catalog: "local MCP server settings changed for {connection_id}; its tools are held for review");
             Ok(LocalEntryCheck::Changed)
@@ -210,7 +227,8 @@ fn mark_local_start_error(
     start_error: &str,
     env_var: Option<&str>,
 ) {
-    let mut health = serde_json::json!({"reason": "catalog_refresh_failed", "start_error": start_error});
+    let mut health =
+        serde_json::json!({"reason": "catalog_refresh_failed", "start_error": start_error});
     if let Some(name) = env_var {
         health["env_var"] = serde_json::json!(name);
     }
@@ -718,17 +736,18 @@ impl CatalogReconciler {
         manifest: &AppManifest,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
         let id = &connection.connection_id;
-        let route = self
-            .route_transport
-            .as_ref()
-            .ok_or_else(|| CatalogError::TransportUnavailable {
-                kind: "mcp_stdio".into(),
-            })?;
+        let route =
+            self.route_transport
+                .as_ref()
+                .ok_or_else(|| CatalogError::TransportUnavailable {
+                    kind: "mcp_stdio".into(),
+                })?;
         self.register_checked(principal, id, || {
             route.register_connection(connection.clone());
         })?;
         if let Err(error) = check_local_server_entry(&self.store, route, principal, id) {
-            if !matches!(&error, CatalogError::LocalServer(cause) if cause == "server_not_configured") {
+            if !matches!(&error, CatalogError::LocalServer(cause) if cause == "server_not_configured")
+            {
                 self.mark_degraded_id(principal, id);
             }
             return Err(error);

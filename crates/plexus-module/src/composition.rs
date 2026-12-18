@@ -74,15 +74,10 @@ impl LocalAdapterPeer {
 
 impl McpRoutePeer for LocalAdapterPeer {
     fn call(&self, request: serde_json::Value) -> Result<McpRouteFrame, McpRouteError> {
-        self.current()
-            .ok_or(McpRouteError::NotSent)?
-            .call(request)
+        self.current().ok_or(McpRouteError::NotSent)?.call(request)
     }
 
-    fn management(
-        &self,
-        request: serde_json::Value,
-    ) -> Result<McpManagementReply, McpRouteError> {
+    fn management(&self, request: serde_json::Value) -> Result<McpManagementReply, McpRouteError> {
         self.current()
             .ok_or(McpRouteError::NotSent)?
             .management(request)
@@ -95,7 +90,7 @@ impl McpRoutePeer for LocalAdapterPeer {
 fn compose_local_mcp(store: &Arc<PlexusStore>) -> (Arc<LocalAdapterPeer>, Arc<LocalMcpTransport>) {
     let peer = Arc::new(LocalAdapterPeer::default());
     let transport: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
-        Arc::clone(&peer) as Arc<dyn McpRoutePeer>,
+        Arc::clone(&peer) as Arc<dyn McpRoutePeer>
     ));
     let store = Arc::clone(store);
     let route = Arc::downgrade(&transport);
@@ -270,7 +265,8 @@ impl ModuleRuntime {
             store: Arc::clone(&store),
             credential_provider: github_handle_credentials.clone(),
         }));
-        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
+        let engine =
+            with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let engine = match consent_cards {
             Some(cards) => engine.with_consent_cards(cards),
             None => engine,
@@ -354,7 +350,8 @@ impl ModuleRuntime {
             credentials as Arc<dyn CredentialSource>,
             mock_transport as Arc<dyn Transport>,
         );
-        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
+        let engine =
+            with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
@@ -426,7 +423,8 @@ impl ModuleRuntime {
                 local: Arc::clone(&local_mcp),
             }) as Arc<dyn Transport>,
         );
-        let engine = with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
+        let engine =
+            with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
@@ -789,13 +787,59 @@ mod tests {
         );
     }
 
+    /// A connection registered on the local adapter's route is sent there,
+    /// naming the adapter's server, not to the remote MCP fallback.
+    #[test]
+    fn registered_local_connections_dispatch_through_the_adapter_route() {
+        #[derive(Default)]
+        struct Adapter(std::sync::Mutex<Vec<serde_json::Value>>);
+        impl McpRoutePeer for Adapter {
+            fn call(&self, request: serde_json::Value) -> Result<McpRouteFrame, McpRouteError> {
+                self.0.lock().unwrap().push(request);
+                Ok(McpRouteFrame::Success {
+                    served_from: plexus_core::McpRouteServedFrom::Live,
+                    observed_at_ms: 1,
+                    spawn_elapsed_ms: None,
+                    payload: json!({"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}),
+                })
+            }
+        }
+        let adapter = Arc::new(Adapter::default());
+        let local: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
+            Arc::clone(&adapter) as Arc<dyn McpRoutePeer>
+        ));
+        local.register_connection(plexus_core::McpRouteConnection::new("local", "acme-files"));
+        let router = VendorTransportRouter {
+            mcp: Arc::new(McpRemoteTransport::default()),
+            rest: Arc::new(RestTransport::default()),
+            local,
+        };
+        let response = router.dispatch(
+            TransportRequest {
+                request_id: "request".to_string(),
+                connection_id: "local".to_string(),
+                action: "read_note".to_string(),
+                args: json!({}),
+                input_schema: None,
+                credential_fingerprint: "unused".to_string(),
+                consent: plexus_core::transport::DispatchConsent::None,
+                vendor_approval: Default::default(),
+            },
+            &plexus_core::ResolvedCredential::anonymous(),
+        );
+        assert_eq!(response.response, Some(json!({"ok":true})));
+        let sent = adapter.0.lock().unwrap();
+        assert_eq!(sent[0]["server"], "acme-files");
+        assert_eq!(sent[0]["op"], "tools/call");
+    }
+
     #[test]
     fn unregistered_connections_fail_closed_in_the_remote_transport() {
         let router = VendorTransportRouter {
             mcp: Arc::new(McpRemoteTransport::default()),
             rest: Arc::new(RestTransport::default()),
             local: Arc::new(McpRouteTransport::new(
-                Arc::new(LocalAdapterPeer::default()) as Arc<dyn McpRoutePeer>
+                Arc::new(LocalAdapterPeer::default()) as Arc<dyn McpRoutePeer>,
             )),
         };
         let response = router.dispatch(

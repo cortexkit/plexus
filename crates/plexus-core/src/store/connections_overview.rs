@@ -248,7 +248,11 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         let state: String = row.get(5)?;
         let kind: Option<String> = row.get(8)?;
         let local = if origin.is_some() && kind.as_deref() == Some("mcp_stdio") {
-            local_server_facts(&row.get::<_, String>(9)?, &row.get::<_, String>(10)?, &state)
+            local_server_facts(
+                &row.get::<_, String>(9)?,
+                &row.get::<_, String>(10)?,
+                &state,
+            )
         } else {
             None
         };

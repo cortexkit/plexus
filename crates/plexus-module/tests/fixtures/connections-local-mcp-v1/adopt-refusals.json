@@ -1,0 +1,177 @@
+{
+  "adapter_protocol_error": {
+    "reply": {
+      "body": {
+        "code": "adapter_protocol_error",
+        "detail": {
+          "retryable": false
+        },
+        "message": "the program that runs local servers on this computer sent an invalid reply"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "adapter_unavailable": {
+    "reply": {
+      "body": {
+        "code": "adapter_unavailable",
+        "detail": {
+          "retryable": true
+        },
+        "message": "the program that runs local servers on this computer could not be reached"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "invalid_digest": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "server_digest must be a lowercase SHA-256 hex digest"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4F4D4357A1EDB11B3C3BB4BAFFF0DEA02A4C279BA70978E337A1703D6859A575"
+      }
+    }
+  },
+  "invalid_server": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "server must be lowercase words of letters and digits joined by single hyphens, at most 64 characters"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "Acme_Files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "mixed_forms": {
+    "reply": {
+      "body": {
+        "code": "invalid_request",
+        "message": "invalid operator app parameters"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+        "url": "https://example.test/mcp"
+      }
+    }
+  },
+  "server_already_added": {
+    "reply": {
+      "body": {
+        "code": "server_already_added",
+        "detail": {
+          "connection_id": "plugin-added__acme_files"
+        },
+        "message": "this local server was already added"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "server_changed": {
+    "reply": {
+      "body": {
+        "code": "server_changed",
+        "message": "this local server's settings changed after they were reviewed"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "acme-files",
+        "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+      }
+    }
+  },
+  "server_name_in_use": {
+    "reply": {
+      "body": {
+        "code": "server_name_in_use",
+        "detail": {
+          "connection_id": "plugin-added__teamdocs"
+        },
+        "message": "another added server already uses this name"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "teamdocs",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  },
+  "server_not_configured": {
+    "reply": {
+      "body": {
+        "code": "server_not_configured",
+        "message": "this local server is not in this computer's settings"
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "connections.add_mcp",
+      "params": {
+        "name": "Files",
+        "picks": [],
+        "server": "missing-server",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    }
+  }
+}

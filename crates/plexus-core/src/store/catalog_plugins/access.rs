@@ -865,7 +865,9 @@ impl PlexusStore {
             if install.manifest_sha256 != manifest_sha256 {
                 return Ok(PluginGrantOutcome::InstallChanged);
             }
-            if let Some(entry) = super::added::local_entry_on_conn(conn, OWNER, &install.connection_id)? {
+            if let Some(entry) =
+                super::added::local_entry_on_conn(conn, OWNER, &install.connection_id)?
+            {
                 if server_digest != Some(entry.server_digest.as_str()) {
                     return Ok(PluginGrantOutcome::ServerChanged);
                 }

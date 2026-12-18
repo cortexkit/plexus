@@ -1,0 +1,26 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "app_key": "added__acme_files",
+      "args": [
+        "-y",
+        "@acme/mcp-files",
+        "/home/example/notes"
+      ],
+      "command": "npx",
+      "connection_id": "plugin-added__acme_files",
+      "credential": null,
+      "kind": "local",
+      "name": "Files",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-acme-files",
+      "server": "acme-files",
+      "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+      "state": "active"
+    }
+  ],
+  "digest": "sha256:4b6bfeed3342198da2da086f1dca783d0b67f46f2bb68a959a1bcfad96786ee8",
+  "search": []
+}

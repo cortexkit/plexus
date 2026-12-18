@@ -383,7 +383,9 @@ pub(super) async fn grant(
             )
         }) {
             Ok(PluginGrantOutcome::NotInstalled) => not_installed(),
-            Ok(PluginGrantOutcome::ServerChanged) => local_refusal(crate::local_mcp::SERVER_CHANGED),
+            Ok(PluginGrantOutcome::ServerChanged) => {
+                local_refusal(crate::local_mcp::SERVER_CHANGED)
+            }
             Ok(PluginGrantOutcome::InstallChanged) => tool_error(
                 "plugin_install_changed",
                 "the plugin install changed while awaiting confirmation",
@@ -536,6 +538,13 @@ pub(crate) mod tests {
     const TITLE: &str = "Notion workspace";
 
     pub(crate) struct FixtureFleet(Result<Value, catalog_consumer::Refusal>);
+
+    impl FixtureFleet {
+        /// A fleet whose `agent.fleet_identity` result is `identity`.
+        pub(crate) fn listing(identity: Value) -> Self {
+            Self(Ok(identity))
+        }
+    }
 
     impl Fleet for FixtureFleet {
         async fn identity(&self) -> Result<Value, catalog_consumer::Refusal> {

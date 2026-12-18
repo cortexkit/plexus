@@ -1,0 +1,812 @@
+//! Local MCP servers: the adopt form of `connections.add_mcp`, the settings
+//! digest that ties each connection to the program the person reviewed, the
+//! overview row, removal, and how the adapter's start failures show.
+
+use super::{
+    added_mcp::{connection_row, fleet_with},
+    app_ops::{answer_check, begin_check},
+    *,
+};
+use plexus_core::catalog::LocalMcpTransport;
+use plexus_core::transport::DispatchConsent;
+use plexus_core::{
+    McpManagementReply, McpRouteError, McpRouteFrame, McpRoutePeer, McpRouteServedFrom,
+    ResolvedCredential, Transport, TransportRequest,
+};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+const ADD: &str = "connections.add_mcp";
+const REMOVE: &str = "connections.remove_mcp";
+const TOOLS: &str = "connections.tools";
+const APPROVE: &str = "connections.tools.approve";
+const SERVER: &str = "acme-files";
+const PACKAGE: &str = "@local/plugin-acme-files";
+const CONNECTION: &str = "plugin-added__acme_files";
+const TOKEN_REF: &str = "apikey:mcp-env-acme-files:FILES_TOKEN";
+const PLAIN_VALUE: &str = "read-write-fixture";
+const ADA: &str = "local-picks-ada";
+const BO: &str = "local-picks-bo";
+
+/// The adapter's settings entry for the fixture server. `FILES_MODE` is a
+/// plain value and `FILES_TOKEN` a vault reference; neither may reach an
+/// overview row.
+fn entry(args: &[&str]) -> Value {
+    json!({
+        "command": "npx",
+        "args": args,
+        "env": {
+            "FILES_TOKEN": {"credential_ref": {"vault_ref": TOKEN_REF}},
+            "FILES_MODE": {"value": PLAIN_VALUE}
+        }
+    })
+}
+
+fn first_entry() -> Value {
+    entry(&["-y", "@acme/mcp-files", "/home/example/notes"])
+}
+
+fn changed_entry() -> Value {
+    entry(&[
+        "-y",
+        "@acme/mcp-files",
+        "/home/example/notes",
+        "--allow-delete",
+    ])
+}
+
+/// The digest the adapter reports: SHA-256 of the RFC 8785 bytes of `entry`.
+fn digest(entry: &Value) -> String {
+    plexus_core::jcs::sha256_hex(&plexus_core::jcs::canonicalize(entry).unwrap())
+}
+
+/// A stand-in for the stdio adapter's management route. It answers
+/// `mcp.server_entry` from its settings, lists two tools, and serves calls.
+#[derive(Default)]
+struct FakeAdapter {
+    entries: Mutex<BTreeMap<String, Value>>,
+    next_entry_reply: Mutex<Option<Result<McpManagementReply, McpRouteError>>>,
+    list_refusal: Mutex<Option<(String, Value)>>,
+    start_on_next_call: AtomicBool,
+    requests: Mutex<Vec<Value>>,
+}
+
+impl FakeAdapter {
+    fn with_entry(server: &str, entry: Value) -> Arc<Self> {
+        let adapter = Arc::new(Self::default());
+        adapter.set_entry(server, entry);
+        adapter
+    }
+
+    fn set_entry(&self, server: &str, entry: Value) {
+        self.entries.lock().unwrap().insert(server.into(), entry);
+    }
+
+    fn remove_entry(&self, server: &str) {
+        self.entries.lock().unwrap().remove(server);
+    }
+
+    fn refuse_list(&self, refusal: Option<(&str, Value)>) {
+        *self.list_refusal.lock().unwrap() =
+            refusal.map(|(code, detail)| (code.to_owned(), detail));
+    }
+
+    fn ops(&self) -> Vec<String> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request["op"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+}
+
+impl McpRoutePeer for FakeAdapter {
+    fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError> {
+        self.requests.lock().unwrap().push(request.clone());
+        assert_eq!(request["server"], SERVER, "{request}");
+        if request["op"] == "tools/list" {
+            if let Some((code, detail)) = self.list_refusal.lock().unwrap().clone() {
+                return Ok(McpRouteFrame::Error {
+                    code,
+                    message: "fixture refusal".into(),
+                    detail: Some(detail),
+                });
+            }
+            return Ok(McpRouteFrame::Success {
+                served_from: McpRouteServedFrom::Live,
+                observed_at_ms: 1,
+                spawn_elapsed_ms: None,
+                payload: json!({"result":{"tools":[
+                    {"name":"read_note","title":"Read note","inputSchema":{"type":"object"},
+                        "annotations":{"readOnlyHint":true}},
+                    {"name":"write_note","title":"Write note","inputSchema":{"type":"object"}}
+                ]}}),
+            });
+        }
+        Ok(McpRouteFrame::Success {
+            served_from: McpRouteServedFrom::Live,
+            observed_at_ms: 2,
+            spawn_elapsed_ms: self
+                .start_on_next_call
+                .swap(false, Ordering::SeqCst)
+                .then_some(800),
+            payload: json!({"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}),
+        })
+    }
+
+    fn management(&self, request: Value) -> Result<McpManagementReply, McpRouteError> {
+        self.requests.lock().unwrap().push(request.clone());
+        if let Some(reply) = self.next_entry_reply.lock().unwrap().take() {
+            return reply;
+        }
+        assert_eq!(request["op"], "mcp.server_entry", "{request}");
+        let server = request["server"].as_str().unwrap();
+        Ok(match self.entries.lock().unwrap().get(server) {
+            Some(entry) => McpManagementReply::Response(
+                json!({"server":server,"entry":entry,"server_digest":digest(entry)}),
+            ),
+            None => McpManagementReply::Error {
+                code: "server_not_configured".into(),
+                message: "MCP server is not configured".into(),
+                detail: None,
+            },
+        })
+    }
+}
+
+/// A rig whose adapter route is `adapter`. With `held` false the connector
+/// home lease is not held, so adding a server starts no discovery and the
+/// test runs discovery itself.
+fn local_rig(adapter: &Arc<FakeAdapter>, held: bool) -> (Scratch, Rig) {
+    let scratch = Scratch::directory("local-mcp-app");
+    let mut rig = Rig::new();
+    let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    if !held {
+        runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
+            &scratch.join("missing-connection.json"),
+        ));
+    }
+    runtime.plugin_access_fleet = Some(crate::plugin_access::tests::FixtureFleet::listing(
+        json!({"agents":[{"agentId":ADA,"displayName":"Ada"},{"agentId":BO,"displayName":"Bo"}]}),
+    ));
+    runtime
+        .local_adapter
+        .set(Arc::clone(adapter) as Arc<dyn McpRoutePeer>);
+    (scratch, rig)
+}
+
+fn adopt(server: &str, server_digest: &str, picks: &[&str]) -> Value {
+    json!({"name":"Files","server":server,"server_digest":server_digest,"picks":picks})
+}
+
+fn sample(method: &str, params: Value, frame: &Frame) -> Value {
+    json!({"request":{"method":method,"params":params},"reply":sample_frame(frame)})
+}
+
+/// Run discovery for the connection, as the health probe does.
+fn probe(rig: &Rig) -> Result<(), String> {
+    rig.state
+        .runtime
+        .reconciler
+        .health_probe_connection(
+            "direct",
+            CONNECTION,
+            rig.state.runtime.credential_source().as_ref(),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+async fn overview(rig: &mut Rig) -> Value {
+    body(&rig.call(OVERVIEW, json!({})).await)
+}
+
+async fn local_row(rig: &mut Rig) -> Value {
+    connection_row(&overview(rig).await, &json!(CONNECTION))
+}
+
+async fn tools(rig: &mut Rig) -> Value {
+    body(&rig.call(TOOLS, json!({"connection_id":CONNECTION})).await)
+}
+
+fn tool<'a>(tools: &'a Value, name: &str) -> &'a Value {
+    tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == name)
+        .unwrap_or_else(|| panic!("{name} missing from {tools}"))
+}
+
+/// Add the fixture server with no picks and list its tools.
+async fn added_and_listed(adapter: &Arc<FakeAdapter>) -> (Scratch, Rig, Frame) {
+    let (scratch, mut rig) = local_rig(adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let reply = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    probe(&rig).unwrap();
+    (scratch, rig, reply)
+}
+
+/// No plain value or vault reference from the entry's environment, and no
+/// variable name except the one a credential failure names.
+fn assert_no_env(value: &Value) {
+    let text = value.to_string();
+    for secret in [PLAIN_VALUE, TOKEN_REF, "FILES_MODE", "credential_ref"] {
+        assert!(!text.contains(secret), "{secret} leaked into {text}");
+    }
+}
+
+#[tokio::test]
+async fn adopting_without_picks_asks_nothing_and_discovers_under_the_lease() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig) = local_rig(&adapter, true);
+    rig.bind(Some("alfonso-desktop")).await;
+    // `call` reads the next frame on the route: a presence check would arrive
+    // there instead of the reply.
+    let reply = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    assert_eq!(
+        body(&reply),
+        json!({"connection_id":CONNECTION,"state":"pending"})
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if tools(&mut rig).await["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.len() == 2)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("discovery ran after the add");
+    let listed = tools(&mut rig).await;
+    assert_eq!(tool(&listed, "read_note")["status"], "active");
+    assert_eq!(tool(&listed, "read_note")["label"], "read");
+    // Service Connections only reads the adapter's settings and lists tools.
+    assert!(adapter
+        .ops()
+        .iter()
+        .all(|op| op == "mcp.server_entry" || op == "tools/list"));
+    let store = rig.state.store();
+    let install = store
+        .catalog_plugin_installs()
+        .unwrap()
+        .into_iter()
+        .find(|install| install.package == PACKAGE)
+        .expect("local install");
+    assert_eq!(install.connection_id, CONNECTION);
+    assert_eq!(
+        store
+            .connection("direct", CONNECTION)
+            .unwrap()
+            .unwrap()
+            .status,
+        "active"
+    );
+}
+
+/// Each refusal is recorded with the request that caused it; nothing is
+/// written for any of them.
+async fn adopt_refusals(rig: &mut Rig, adapter: &FakeAdapter) -> Value {
+    let good = digest(&first_entry());
+    let mut refusals = serde_json::Map::new();
+    let mut refuse = |name: &str, params: Value, frame: Frame, code: &str| {
+        refused(&frame, code);
+        refusals.insert(name.into(), sample(ADD, params, &frame));
+    };
+    let request = adopt("missing-server", &good, &[]);
+    refuse(
+        "server_not_configured",
+        request.clone(),
+        rig.call(ADD, request).await,
+        "server_not_configured",
+    );
+    let request = adopt(SERVER, &digest(&changed_entry()), &[]);
+    refuse(
+        "server_changed",
+        request.clone(),
+        rig.call(ADD, request).await,
+        "server_changed",
+    );
+    *adapter.next_entry_reply.lock().unwrap() = Some(Err(McpRouteError::NotSent));
+    let request = adopt(SERVER, &good, &[]);
+    let frame = rig.call(ADD, request.clone()).await;
+    assert_eq!(body(&frame)["detail"]["retryable"], true);
+    refuse("adapter_unavailable", request, frame, "adapter_unavailable");
+    let mut forged = json!({"server":SERVER,"entry":first_entry(),"server_digest":good});
+    forged["entry"]["args"] = json!(["-y", "@acme/other-package"]);
+    *adapter.next_entry_reply.lock().unwrap() = Some(Ok(McpManagementReply::Response(forged)));
+    let request = adopt(SERVER, &good, &[]);
+    let frame = rig.call(ADD, request.clone()).await;
+    assert_eq!(body(&frame)["detail"]["retryable"], false);
+    refuse(
+        "adapter_protocol_error",
+        request,
+        frame,
+        "adapter_protocol_error",
+    );
+    let request = adopt(SERVER, &good.to_ascii_uppercase(), &[]);
+    refuse(
+        "invalid_digest",
+        request.clone(),
+        rig.call(ADD, request).await,
+        "invalid_request",
+    );
+    let request = adopt("Acme_Files", &good, &[]);
+    refuse(
+        "invalid_server",
+        request.clone(),
+        rig.call(ADD, request).await,
+        "invalid_request",
+    );
+    let mut request = adopt(SERVER, &good, &[]);
+    request["url"] = json!("https://example.test/mcp");
+    refuse(
+        "mixed_forms",
+        request.clone(),
+        rig.call(ADD, request).await,
+        "invalid_request",
+    );
+    Value::Object(refusals)
+}
+
+#[tokio::test]
+async fn adopt_refuses_a_missing_changed_or_unreadable_entry_without_writing() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig) = local_rig(&adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let before = overview(&mut rig).await;
+    adopt_refusals(&mut rig, &adapter).await;
+    assert_eq!(overview(&mut rig).await, before);
+    assert!(rig
+        .state
+        .store()
+        .catalog_plugin_installs()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn adopt_refuses_a_second_add_and_a_name_a_remote_server_holds() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    adapter.set_entry("teamdocs", first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    let again = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    refused(&again, "server_already_added");
+    assert_eq!(body(&again)["detail"]["connection_id"], CONNECTION);
+    // A remote server named "Team docs" holds @local/plugin-teamdocs.
+    let (id, check, _) = begin_check(
+        &mut rig,
+        ADD,
+        json!({"name":"Team docs","url":"https://docs.example.test/mcp","auth":"none","picks":[]}),
+    )
+    .await;
+    let remote = answer_check(&mut rig, id, &check, None).await;
+    let remote_id = body(&remote)["connection_id"].clone();
+    let taken = rig
+        .call(ADD, adopt("teamdocs", &digest(&first_entry()), &[]))
+        .await;
+    refused(&taken, "server_name_in_use");
+    assert_eq!(body(&taken)["detail"]["connection_id"], remote_id);
+}
+
+#[tokio::test]
+async fn adopting_with_picks_takes_one_presence_check_naming_the_program() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (scratch, mut rig) = local_rig(&adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let fleet = fleet_with(&mut rig, &scratch, vec![(ADA.to_owned(), "Ada".to_owned())]).await;
+    let request = adopt(SERVER, &digest(&first_entry()), &[ADA]);
+    let (id, check, wire) = begin_check(&mut rig, ADD, request).await;
+    assert_eq!(
+        wire["summary"],
+        "Let Ada use the local program \u{201c}Files\u{201d} (npx -y @acme/mcp-files /home/example/notes)"
+    );
+    let reply = answer_check(&mut rig, id, &check, None).await;
+    fleet.await.unwrap();
+    assert_eq!(
+        body(&reply),
+        json!({"connection_id":CONNECTION,"state":"pending"})
+    );
+    let listed = body(
+        &rig.call(crate::plugin_access::LIST, json!({"agent_id":ADA}))
+            .await,
+    );
+    assert_eq!(listed["result"]["plugins"][0]["package"], PACKAGE);
+    assert_eq!(listed["result"]["plugins"][0]["state"], "granted");
+}
+
+/// Change the adapter's entry, list again, and show what the person sees.
+async fn rehold(rig: &mut Rig, adapter: &FakeAdapter) -> Value {
+    let before = tools(rig).await;
+    let old_revision = tool(&before, "write_note")["revision"].clone();
+    assert_eq!(tool(&before, "write_note")["status"], "active");
+    adapter.set_entry(SERVER, changed_entry());
+    probe(rig).unwrap();
+    let after = tools(rig).await;
+    for name in ["read_note", "write_note"] {
+        assert_eq!(tool(&after, name)["status"], "held", "{after}");
+        assert_eq!(
+            tool(&after, name)["held_reason"],
+            "tool_changed_requires_approval"
+        );
+    }
+    assert_ne!(tool(&after, "write_note")["revision"], old_revision);
+    let row = local_row(rig).await;
+    assert_eq!(row["server_digest"], digest(&changed_entry()));
+    assert_eq!(row["args"][3], "--allow-delete");
+    // An approval for the revision the person saw before the change is stale.
+    // It is refused before the person is asked to confirm anything.
+    let params =
+        json!({"connection_id":CONNECTION,"tools":[{"name":"write_note","revision":old_revision}]});
+    let stale = rig.call(APPROVE, params.clone()).await;
+    refused(&stale, "tool_revision_changed");
+    json!({
+        "tools_before": before,
+        "entry_after": {"server": SERVER, "server_digest": digest(&changed_entry())},
+        "tools_after": after,
+        "row_after": row,
+        "stale_approval": sample(APPROVE, params, &stale),
+    })
+}
+
+#[tokio::test]
+async fn a_changed_settings_entry_holds_every_tool_and_refuses_stale_approvals() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    rehold(&mut rig, &adapter).await;
+    // Listing again with the same entry keeps the hold until approved.
+    probe(&rig).unwrap();
+    assert_eq!(tool(&tools(&mut rig).await, "read_note")["status"], "held");
+}
+
+fn call_request() -> TransportRequest {
+    TransportRequest {
+        request_id: "local-call".into(),
+        connection_id: CONNECTION.into(),
+        action: "read_note".into(),
+        args: json!({}),
+        input_schema: None,
+        credential_fingerprint: "unused".into(),
+        consent: DispatchConsent::None,
+        vendor_approval: Default::default(),
+    }
+}
+
+fn dispatch(transport: &LocalMcpTransport) {
+    let response = transport.dispatch(call_request(), &ResolvedCredential::anonymous());
+    assert_eq!(response.response, Some(json!({"ok":true})), "{response:?}");
+}
+
+#[tokio::test]
+async fn a_program_start_reads_the_settings_entry_once_more() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    let transport = Arc::clone(&rig.state.runtime.local_mcp);
+    assert!(transport.has_connection(CONNECTION));
+    adapter.set_entry(SERVER, changed_entry());
+    let reads = |adapter: &FakeAdapter| {
+        adapter
+            .ops()
+            .iter()
+            .filter(|op| *op == "mcp.server_entry")
+            .count()
+    };
+    let before = reads(&adapter);
+    // A warm child: no start, so the entry is not read.
+    dispatch(&transport);
+    assert_eq!(reads(&adapter), before);
+    assert_eq!(
+        tool(&tools(&mut rig).await, "read_note")["status"],
+        "active"
+    );
+    // This call started the program: the entry is read once and the change
+    // holds every tool.
+    adapter.start_on_next_call.store(true, Ordering::SeqCst);
+    dispatch(&transport);
+    assert_eq!(reads(&adapter), before + 1);
+    assert_eq!(tool(&tools(&mut rig).await, "read_note")["status"], "held");
+    assert_eq!(
+        local_row(&mut rig).await["server_digest"],
+        digest(&changed_entry())
+    );
+}
+
+/// Each start failure the adapter reports, and the row it leaves.
+async fn start_failures(rig: &mut Rig, adapter: &FakeAdapter) -> Value {
+    let mut rows = serde_json::Map::new();
+    for (name, code, detail) in [
+        (
+            "credential_unavailable",
+            "spawn_failed",
+            json!({"cause":"credential_resolution","server":SERVER,"env_var":"FILES_TOKEN"}),
+        ),
+        (
+            "start_failed",
+            "spawn_failed",
+            json!({"cause":"exec","retry_after_ms":60000}),
+        ),
+        ("initialize_failed", "initialize_failed", json!({})),
+        ("server_disabled", "server_disabled", json!({})),
+        ("server_unknown", "server_unknown", json!({})),
+    ] {
+        adapter.refuse_list(Some((code, detail)));
+        assert!(probe(rig).is_err(), "{name}");
+        let row = local_row(rig).await;
+        assert_eq!(row["state"], "degraded", "{name}: {row}");
+        let expected = match name {
+            "initialize_failed" => "start_failed",
+            "server_unknown" => "server_not_configured",
+            other => other,
+        };
+        assert_eq!(row["start_error"], expected, "{name}: {row}");
+        assert_eq!(
+            row.get("env_var").cloned(),
+            (name == "credential_unavailable").then(|| json!("FILES_TOKEN")),
+            "{name}: {row}"
+        );
+        rows.insert(name.into(), row);
+    }
+    // A refusal that says nothing about starting leaves a plain degraded row.
+    adapter.refuse_list(Some(("child_capacity", json!({}))));
+    assert!(probe(rig).is_err());
+    let row = local_row(rig).await;
+    assert_eq!(row["state"], "degraded");
+    assert!(row.get("start_error").is_none(), "{row}");
+    // The entry is gone from the adapter's settings.
+    adapter.refuse_list(None);
+    adapter.remove_entry(SERVER);
+    assert!(probe(rig).is_err());
+    let row = local_row(rig).await;
+    assert_eq!(row["start_error"], "server_not_configured", "{row}");
+    rows.insert("entry_removed".into(), row);
+    // The next successful list clears the start failure.
+    adapter.set_entry(SERVER, first_entry());
+    probe(rig).unwrap();
+    let row = local_row(rig).await;
+    assert_eq!(row["state"], "active", "{row}");
+    assert!(row.get("start_error").is_none(), "{row}");
+    rows.insert("recovered".into(), row);
+    Value::Object(rows)
+}
+
+#[tokio::test]
+async fn start_failures_show_on_the_row_and_clear_on_the_next_list() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    let rows = start_failures(&mut rig, &adapter).await;
+    assert_no_env(&rows);
+}
+
+#[tokio::test]
+async fn the_overview_row_names_the_program_and_never_its_environment() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    let overview = overview(&mut rig).await;
+    assert_no_env(&overview);
+    assert!(!overview.to_string().contains("FILES_TOKEN"), "{overview}");
+    let row = connection_row(&overview, &json!(CONNECTION));
+    assert_eq!(
+        row,
+        json!({
+            "connection_id": CONNECTION, "app_key": "added__acme_files", "name": "Files",
+            "owner": "direct", "plugin": PACKAGE, "origin": "added", "credential": null,
+            "state": "active", "kind": "local", "server": SERVER, "command": "npx",
+            "args": ["-y", "@acme/mcp-files", "/home/example/notes"],
+            "server_digest": digest(&first_entry()),
+        })
+    );
+}
+
+#[tokio::test]
+async fn removing_a_local_server_drops_its_connection_and_grants_only() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (scratch, mut rig) = local_rig(&adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let fleet = fleet_with(&mut rig, &scratch, vec![(ADA.to_owned(), "Ada".to_owned())]).await;
+    let (id, check, _) = begin_check(
+        &mut rig,
+        ADD,
+        adopt(SERVER, &digest(&first_entry()), &[ADA]),
+    )
+    .await;
+    answer_check(&mut rig, id, &check, None).await;
+    fleet.await.unwrap();
+    let store = rig.state.store().clone();
+    assert!(store
+        .list_all_grants("direct")
+        .unwrap()
+        .iter()
+        .any(|grant| grant.state != "revoked"));
+    let (id, check, wire) =
+        begin_check(&mut rig, REMOVE, json!({"connection_id":CONNECTION})).await;
+    assert!(wire["summary"].as_str().unwrap().contains("Files"));
+    let removed = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(body(&removed), json!({"outcome":"removed"}));
+    assert!(store.connection("direct", CONNECTION).unwrap().is_none());
+    assert!(store
+        .list_all_grants("direct")
+        .unwrap()
+        .iter()
+        .all(|grant| grant.state == "revoked"));
+    assert!(!rig.state.runtime.local_mcp.has_connection(CONNECTION));
+    // The adapter's settings are untouched: only reads ever reached it.
+    assert!(adapter.ops().iter().all(|op| op == "mcp.server_entry"));
+    assert!(adapter.entries.lock().unwrap().contains_key(SERVER));
+    // The person can add it again from the same settings.
+    let again = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    assert_eq!(again.header.ty, FrameType::Response, "{}", body(&again));
+}
+
+/// Giving a Fonso (agent) use of the server later carries the digest the
+/// person saw.
+async fn grants(rig: &mut Rig, adapter: &FakeAdapter) -> Value {
+    let grant = crate::plugin_access::GRANT;
+    let mut samples = serde_json::Map::new();
+    let missing = json!({"agent_id":ADA,"package":PACKAGE});
+    let frame = rig.call(grant, missing.clone()).await;
+    assert_eq!(
+        body(&frame)["error"]["field"],
+        "server_digest",
+        "{}",
+        body(&frame)
+    );
+    samples.insert("missing_digest".into(), sample(grant, missing, &frame));
+    let stale = json!({"agent_id":ADA,"package":PACKAGE,"server_digest":digest(&changed_entry())});
+    let frame = rig.call(grant, stale.clone()).await;
+    assert_eq!(
+        body(&frame)["error"]["code"],
+        "server_changed",
+        "{}",
+        body(&frame)
+    );
+    samples.insert("server_changed".into(), sample(grant, stale, &frame));
+    let seen = json!({"agent_id":ADA,"package":PACKAGE,"server_digest":digest(&first_entry())});
+    let (id, check, wire) = begin_check(rig, grant, seen.clone()).await;
+    let frame = answer_check(rig, id, &check, None).await;
+    assert_eq!(
+        body(&frame)["result"]["state"],
+        "granted",
+        "{}",
+        body(&frame)
+    );
+    samples.insert(
+        "accepted".into(),
+        json!({"request":{"method":grant,"params":seen},"check":wire,"reply":sample_frame(&frame)}),
+    );
+    // The settings changed after the person looked: the digest they carry no
+    // longer matches the adapter's, and reading the change holds the tools.
+    adapter.set_entry(SERVER, changed_entry());
+    let seen = json!({"agent_id":BO,"package":PACKAGE,"server_digest":digest(&first_entry())});
+    let frame = rig.call(grant, seen.clone()).await;
+    assert_eq!(
+        body(&frame)["error"]["code"],
+        "server_changed",
+        "{}",
+        body(&frame)
+    );
+    assert_eq!(tool(&tools(rig).await, "read_note")["status"], "held");
+    samples.insert("entry_changed".into(), sample(grant, seen, &frame));
+    Value::Object(samples)
+}
+
+#[tokio::test]
+async fn turning_an_alfonso_on_later_carries_the_digest_the_person_saw() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    grants(&mut rig, &adapter).await;
+    // A package that is not a local server, such as a remote added server,
+    // takes no digest.
+    let (id, check, _) = begin_check(
+        &mut rig,
+        ADD,
+        json!({"name":"Team docs","url":"https://docs.example.test/mcp","auth":"none","picks":[]}),
+    )
+    .await;
+    answer_check(&mut rig, id, &check, None).await;
+    let frame = rig
+        .call(
+            crate::plugin_access::GRANT,
+            json!({"agent_id":ADA,"package":"@local/plugin-teamdocs","server_digest":digest(&first_entry())}),
+        )
+        .await;
+    assert_eq!(body(&frame)["error"]["code"], "invalid_request");
+    assert_eq!(body(&frame)["error"]["field"], "server_digest");
+}
+
+#[tokio::test]
+async fn local_mcp_samples() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (scratch, mut rig) = local_rig(&adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let refusals = adopt_refusals(&mut rig, &adapter).await;
+
+    let request = adopt(SERVER, &digest(&first_entry()), &[]);
+    let added = rig.call(ADD, request.clone()).await;
+    assert_eq!(added.header.ty, FrameType::Response, "{}", body(&added));
+    let no_picks = sample(ADD, request.clone(), &added);
+    let duplicate = rig.call(ADD, request.clone()).await;
+    refused(&duplicate, "server_already_added");
+    let mut refusals = refusals;
+    refusals["server_already_added"] = sample(ADD, request, &duplicate);
+    probe(&rig).unwrap();
+    let listed_overview = overview(&mut rig).await;
+    assert_no_env(&listed_overview);
+    let failures = start_failures(&mut rig, &adapter).await;
+    let grant_samples = grants(&mut rig, &adapter).await;
+    // A remote server named "Team docs" holds @local/plugin-teamdocs.
+    let (id, check, _) = begin_check(
+        &mut rig,
+        ADD,
+        json!({"name":"Team docs","url":"https://docs.example.test/mcp","auth":"none","picks":[]}),
+    )
+    .await;
+    let remote = answer_check(&mut rig, id, &check, None).await;
+    let request = adopt("teamdocs", &digest(&first_entry()), &[]);
+    let taken = rig.call(ADD, request.clone()).await;
+    refused(&taken, "server_name_in_use");
+    assert_eq!(
+        body(&taken)["detail"]["connection_id"],
+        body(&remote)["connection_id"]
+    );
+    refusals["server_name_in_use"] = sample(ADD, request, &taken);
+
+    // A second rig records the picks form, the re-hold and removal.
+    let adapter_two = FakeAdapter::with_entry(SERVER, first_entry());
+    let (scratch_two, mut two) = local_rig(&adapter_two, false);
+    two.bind(Some("alfonso-desktop")).await;
+    let fleet = fleet_with(
+        &mut two,
+        &scratch_two,
+        vec![(ADA.to_owned(), "Ada".to_owned())],
+    )
+    .await;
+    let request = adopt(SERVER, &digest(&first_entry()), &[ADA]);
+    let (id, check, wire) = begin_check(&mut two, ADD, request.clone()).await;
+    let reply = answer_check(&mut two, id, &check, None).await;
+    fleet.await.unwrap();
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    let with_picks = json!({"request":{"method":ADD,"params":request},"check":wire,"reply":sample_frame(&reply)});
+    probe(&two).unwrap();
+    let rehold = rehold(&mut two, &adapter_two).await;
+    let remove = json!({"connection_id":CONNECTION});
+    let (id, check, wire) = begin_check(&mut two, REMOVE, remove.clone()).await;
+    let removed = answer_check(&mut two, id, &check, None).await;
+    assert_eq!(body(&removed), json!({"outcome":"removed"}));
+    let after_remove = overview(&mut two).await;
+    assert!(connection_row(&after_remove, &json!(CONNECTION)).is_null());
+    drop(scratch);
+    crate::test_fixtures::check_captured_samples(
+        "connections-local-mcp-v1",
+        "PLEXUS_REGENERATE_LOCAL_MCP_FIXTURES",
+        vec![
+            (
+                "adopt.json",
+                json!({"no_picks":no_picks,"with_picks":with_picks}),
+            ),
+            ("adopt-refusals.json", refusals),
+            ("overview.json", listed_overview),
+            ("start-errors.json", failures),
+            ("rehold.json", rehold),
+            (
+                "remove.json",
+                json!({"request":{"method":REMOVE,"params":remove},"check":wire,"reply":sample_frame(&removed)}),
+            ),
+            ("grant.json", grant_samples),
+        ],
+    );
+}

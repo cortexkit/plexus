@@ -22,7 +22,8 @@ pub(crate) struct LocalRefusal {
 
 impl LocalRefusal {
     pub(crate) fn detail(&self) -> Option<Value> {
-        self.retryable.map(|retryable| json!({"retryable": retryable}))
+        self.retryable
+            .map(|retryable| json!({"retryable": retryable}))
     }
 }
 
