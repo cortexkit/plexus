@@ -334,11 +334,163 @@ async fn dynamic_catalog_lists_server_tools_for_code_programs() {
         let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/tool-catalog-dynamic-v1");
         let sums = std::fs::read_to_string(directory.join("SHA256SUMS")).unwrap();
-        let bytes = std::fs::read(directory.join("catalog.json")).unwrap();
-        assert_eq!(sums, format!("{:x}  catalog.json\n", Sha256::digest(bytes)));
+        let expected: String = [
+            "catalog.json",
+            "discovery-granted.json",
+            "discovery-ungranted.json",
+        ]
+        .into_iter()
+        .map(|name| {
+            let bytes = std::fs::read(directory.join(name)).unwrap();
+            format!("{:x}  {name}\n", Sha256::digest(bytes))
+        })
+        .collect();
+        assert_eq!(sums, expected);
     }
 }
 
+/// A preset-less catalog request carrying only empty params, the read
+/// Automations makes on a program's route before admitting plugin tools.
+fn discovery_request() -> Value {
+    json!({"name":TOOL_CATALOG,"arguments":{"params":{}}})
+}
+
+fn tool_names(sample: &Value) -> Vec<String> {
+    sample["reply"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tools: {sample}"))
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// tool-catalog-dynamic/v1: on a code program's own route, a preset-less
+/// `tool.catalog` lists the two search tools and the plugin tools the run's
+/// Fonso may use now, exactly as the `head` preset defines them. A Fonso
+/// without the plugin grant, or whose grant was revoked, sees only the
+/// search tools.
+#[tokio::test]
+async fn code_program_discovery_lists_the_fonsos_granted_plugin_tools() {
+    let (state, transport) = mock_module();
+    install_server_tools(&state);
+    let head = |tools: Value| json!({"name":TOOL_CATALOG,"arguments":{"preset":"head","params":{"tools":tools}}});
+    let read = |agent: &'static str, request: Value| {
+        let state = state.clone();
+        async move {
+            recorded_call(
+                &state,
+                "basal",
+                stamp(agent, Some(RUN)),
+                CallMode::Codemode,
+                request,
+            )
+            .await
+        }
+    };
+
+    let granted = read(AGENT, discovery_request()).await;
+    let reply = &granted["reply"];
+    let selected = read(
+        AGENT,
+        head(json!([
+            "web_search",
+            "github_code_search",
+            "plugin:zeta/v1"
+        ])),
+    )
+    .await;
+    assert_eq!(reply["tools"], selected["reply"]["tools"], "{granted}");
+    let names = tool_names(&granted);
+    assert_eq!(
+        names[..2],
+        ["web_search", "github_code_search"],
+        "{names:?}"
+    );
+    assert!(names[2..].iter().all(|name| name.starts_with("zeta_")));
+    assert_eq!(names.len(), 8, "{names:?}");
+    assert_eq!(reply["capabilities"], json!({"call_key": true}));
+    assert_eq!(
+        reply["presets"],
+        json!(["head", "worker", "reader", "flow"])
+    );
+    assert!(reply.get("capability_guides").is_none(), "{reply}");
+
+    let searches_only = read(AGENT, head(json!(["web_search", "github_code_search"]))).await;
+    let ungranted = read("agent-not-picked", discovery_request()).await;
+    assert_eq!(
+        ungranted["reply"]["tools"], searches_only["reply"]["tools"],
+        "{ungranted}"
+    );
+    assert_eq!(tool_names(&ungranted), ["web_search", "github_code_search"]);
+
+    state
+        .store()
+        .revoke_catalog_plugin_access(AGENT, SERVER_PACKAGE, "reserved:prefrontal")
+        .unwrap();
+    let revoked = read(AGENT, discovery_request()).await;
+    assert_eq!(tool_names(&revoked), ["web_search", "github_code_search"]);
+    assert!(transport.requests().is_empty());
+
+    pinned_in(
+        "tool-catalog-dynamic-v1",
+        "discovery-granted.json",
+        &granted,
+    );
+    pinned_in(
+        "tool-catalog-dynamic-v1",
+        "discovery-ungranted.json",
+        &ungranted,
+    );
+}
+
+/// The same preset-less read on any route other than a Basal code program's
+/// keeps the discovery answer: presets and no tools, byte for byte.
+#[tokio::test]
+async fn discovery_on_other_routes_lists_no_tools() {
+    let (state, _) = mock_module();
+    install_server_tools(&state);
+    let unscoped = {
+        let routes = Arc::new(RouteBindings::new());
+        let bind = bind_route(&state, &routes, principal("basal"), None, None).await;
+        assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
+        routes
+    };
+    let flow_stamp = {
+        let stamp = stamp(AGENT, None);
+        let attributes = stamp.attributes.clone().with_flow_id(Some("flow-1".into()));
+        stamp.with_attributes(attributes)
+    };
+    let routes = [
+        ("unscoped", unscoped),
+        (
+            "flow",
+            bound(&state, "basal", flow_stamp, CallMode::Flow).await,
+        ),
+        (
+            "prefrontal",
+            bound(
+                &state,
+                "prefrontal",
+                stamp(AGENT, Some(RUN)),
+                CallMode::Codemode,
+            )
+            .await,
+        ),
+    ];
+    for (route, bindings) in routes {
+        let reply = call_request(&state, &bindings, &discovery_request()).await;
+        assert_eq!(
+            plexus_core::jcs_sha256(&reply).unwrap(),
+            DISCOVERY_DIGEST,
+            "{route}: {reply}"
+        );
+    }
+}
+
+/// SHA-256 of the JCS form of the discovery reply above, recorded before
+/// code-program routes listed tools for a preset-less read.
+const DISCOVERY_DIGEST: &str =
+    "sha256:aebb9bf00e3f1701b007689a77c12ae61c500f7adc8f15fe31b7be9953ef4944";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();

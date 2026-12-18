@@ -22,51 +22,94 @@ impl AuthorizationRequest {
     }
 }
 
+/// How a connection's plugin grant stands for one Fonso.
+enum PluginPair {
+    /// The connection is not an installed catalog plugin.
+    NotPlugin,
+    Granted,
+    /// No complete grant. `still_gated` means the store holds a grant that
+    /// the standing-allow drain has not released yet.
+    Missing {
+        still_gated: bool,
+    },
+    /// The connection is a plugin, but the call names no acting Fonso.
+    AgentRequired,
+}
+
 impl<C, T> GovernanceEngine<C, T>
 where
     C: CredentialSource + ?Sized,
     T: Transport + ?Sized,
 {
-    fn check_plugin_pair(&self, request: &AuthorizationRequest) -> Result<bool, Denial> {
-        use crate::grant_refusal::{Cause, Layer};
+    /// Read how the plugin installed on `connection_id` stands for `agent_id`.
+    /// With `wait`, a grant still held back by the standing-allow drain waits
+    /// for that drain; without it, such a grant reports as missing at once.
+    fn plugin_pair(
+        &self,
+        connection_id: &str,
+        agent_id: Option<&str>,
+        wait: bool,
+    ) -> Result<PluginPair, Denial> {
         use crate::storage::catalog_plugins::PluginAccessState;
 
-        let awaiting_recovery = || {
-            self.store
-                .catalog_plugin_awaiting_recovery(&request.connection_id)
-        };
+        let awaiting_recovery = || self.store.catalog_plugin_awaiting_recovery(connection_id);
         if awaiting_recovery() {
             return Err(Denial::PluginToolUnavailable);
         }
-        let agent_id = request.acting_agent();
         let access = || {
             self.store
-                .catalog_plugin_call_access(&request.connection_id, agent_id)
+                .catalog_plugin_call_access(connection_id, agent_id)
                 .map_err(|_| Denial::StoreFailure)
         };
         let mut current = access()?;
         if current == Some(PluginAccessState::Granted) && !self.standing_allows_ready() {
-            if !self.wait_for_standing_allows() {
+            if !wait || !self.wait_for_standing_allows() {
                 // Plugin installation selections have no per-call card. Treat a
                 // still-gated selection as missing, but let the caller retry.
-                return Err(Denial::PluginAgentGrantAbsent(
-                    layered_grant_refusal(request, Layer::Agent, Cause::Missing)
-                        .while_waiting_for_drain(),
-                ));
+                return Ok(PluginPair::Missing { still_gated: true });
             }
             current = access()?;
         }
         if awaiting_recovery() {
             return Err(Denial::PluginToolUnavailable);
         }
-        match current {
-            None => Ok(false),
-            Some(_) if agent_id.is_none() => Err(Denial::AgentScopeRequired),
-            Some(PluginAccessState::None) => Err(Denial::PluginAgentGrantAbsent(
-                layered_grant_refusal(request, Layer::Agent, Cause::Missing),
-            )),
-            Some(PluginAccessState::Granted) => Ok(true),
+        Ok(match current {
+            None => PluginPair::NotPlugin,
+            Some(_) if agent_id.is_none() => PluginPair::AgentRequired,
+            Some(PluginAccessState::None) => PluginPair::Missing { still_gated: false },
+            Some(PluginAccessState::Granted) => PluginPair::Granted,
+        })
+    }
+
+    fn check_plugin_pair(&self, request: &AuthorizationRequest) -> Result<bool, Denial> {
+        use crate::grant_refusal::{Cause, Layer};
+
+        match self.plugin_pair(&request.connection_id, request.acting_agent(), true)? {
+            PluginPair::NotPlugin => Ok(false),
+            PluginPair::Granted => Ok(true),
+            PluginPair::AgentRequired => Err(Denial::AgentScopeRequired),
+            PluginPair::Missing { still_gated } => {
+                let refusal = layered_grant_refusal(request, Layer::Agent, Cause::Missing);
+                Err(Denial::PluginAgentGrantAbsent(if still_gated {
+                    refusal.while_waiting_for_drain()
+                } else {
+                    refusal
+                }))
+            }
         }
+    }
+
+    /// Whether `agent_id` may use the plugin installed on `connection_id`
+    /// right now, judged by the same plugin grant a named plugin call checks
+    /// before dispatch. It never waits for the standing-allow drain and
+    /// records nothing; a plugin that is recovering or unreadable counts as
+    /// not granted. This only describes access: each call is still
+    /// authorized on its own.
+    pub fn plugin_granted_now(&self, connection_id: &str, agent_id: &str) -> bool {
+        matches!(
+            self.plugin_pair(connection_id, Some(agent_id), false),
+            Ok(PluginPair::Granted)
+        )
     }
 
     /// Pure grant and policy evaluation shared by dispatch and restoration checks.

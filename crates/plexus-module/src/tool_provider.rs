@@ -849,11 +849,58 @@ fn select_with_plugin_tags(
     Ok(tools)
 }
 
+/// Who reads a `tool.catalog`, where that changes what a request without a
+/// preset lists.
+#[derive(Clone, Copy)]
+enum CatalogReader<'a> {
+    /// Every reader not named below: a request without a preset discovers
+    /// presets and lists no tools.
+    Default,
+    /// Chat Views, which finds the tools whose views it can join.
+    Display,
+    /// A local code program run by Automations. The function says whether
+    /// the run's Fonso may use the plugin installed on a connection now.
+    CodeProgram(&'a dyn Fn(&str) -> bool),
+}
+
+/// The tools a code program may call: the two search tools, as the `head`
+/// preset serves them, then every advertised plugin tool whose plugin the
+/// run's Fonso may use now. Automations admits a plugin tool in a program
+/// only if its own catalog read lists it; every call is still authorized.
+fn code_program_tools(
+    params: &Map<String, Value>,
+    tools: Vec<CatalogTool>,
+    plugins: &PluginSnapshot,
+    granted: &dyn Fn(&str) -> bool,
+) -> Result<Vec<CatalogTool>, ErrorBody> {
+    let mut tools = tools_for(Some("head"), params, tools, plugins)?;
+    let advertised = || plugins.tools.values().filter(|tool| tool.advertised);
+    // Check each plugin once, not once per tool: each check reads the store.
+    let usable: BTreeSet<&str> = advertised()
+        .map(|tool| tool.connection.as_str())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|connection| granted(connection))
+        .collect();
+    tools.extend(
+        advertised()
+            .filter(|tool| usable.contains(tool.connection.as_str()))
+            .map(|tool| tool.definition.clone()),
+    );
+    Ok(tools)
+}
+
 #[cfg(test)]
 fn catalog(request: &CatalogRequest, definitions: &[Tool]) -> Result<CatalogAnswer, ErrorBody> {
     let tools = catalog_tools(definitions);
     let digest = generation(&tools);
-    catalog_answer(request, tools, digest, &PluginSnapshot::default(), false)
+    catalog_answer(
+        request,
+        tools,
+        digest,
+        &PluginSnapshot::default(),
+        CatalogReader::Default,
+    )
 }
 
 fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
@@ -884,11 +931,26 @@ fn catalog_answer(
     tools: Vec<CatalogTool>,
     generation: String,
     plugins: &PluginSnapshot,
-    display_reader: bool,
+    reader: CatalogReader<'_>,
 ) -> Result<CatalogAnswer, ErrorBody> {
     // Generation identifies the full advertised definitions, independent of
     // tool selection; catalog_digest covers the actual answer.
-    let display_discovery = display_reader && request.preset.is_none() && request.params.is_empty();
+    let display_discovery = matches!(reader, CatalogReader::Display)
+        && request.preset.is_none()
+        && request.params.is_empty();
+    // A code program's request without a preset or explicit selection asks
+    // for the tools that program may call. Other selections keep their
+    // ordinary answer on every route.
+    let code_program_grants = match reader {
+        CatalogReader::CodeProgram(granted)
+            if request.preset.is_none()
+                && !request.params.contains_key("tools")
+                && !request.params.contains_key("direct") =>
+        {
+            Some(granted)
+        }
+        _ => None,
+    };
     let tools = if display_discovery {
         // Chat Views uses the default catalog to find the tools whose views it
         // can join. Other callers use that catalog to discover presets only.
@@ -896,11 +958,14 @@ fn catalog_answer(
             .into_iter()
             .filter(|tool| crate::tool_display::has_search_view(&tool.name))
             .collect()
+    } else if let Some(granted) = code_program_grants {
+        code_program_tools(&request.params, tools, plugins, granted)?
     } else {
         tools_for(request.preset.as_deref(), &request.params, tools, plugins)?
     };
     let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
     if display_discovery
+        || code_program_grants.is_some()
         || request.preset.is_some()
         || request.params.contains_key("tools")
         || request.params.contains_key("direct")
@@ -1014,20 +1079,30 @@ pub(super) fn reply_for_snapshot(
     if name == ops::TOOL_VIEWS {
         return crate::tool_display::views_reply(arguments);
     }
-    catalog_reply(arguments, plugins, false)
+    catalog_reply(arguments, plugins, CatalogReader::Default)
 }
 
 pub(super) fn display_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
 ) -> Result<Value, ErrorBody> {
-    catalog_reply(arguments, plugins, true)
+    catalog_reply(arguments, plugins, CatalogReader::Display)
+}
+
+/// Answer `tool.catalog` on a local code-program route. `granted` says
+/// whether the run's Fonso may use the plugin installed on a connection now.
+pub(super) fn code_program_catalog_reply(
+    arguments: &Map<String, Value>,
+    plugins: &PluginSnapshot,
+    granted: &dyn Fn(&str) -> bool,
+) -> Result<Value, ErrorBody> {
+    catalog_reply(arguments, plugins, CatalogReader::CodeProgram(granted))
 }
 
 fn catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
-    display_reader: bool,
+    reader: CatalogReader<'_>,
 ) -> Result<Value, ErrorBody> {
     // The wire type permits additive members; this provider refuses axes it
     // cannot implement rather than silently returning the default catalog.
@@ -1059,7 +1134,7 @@ fn catalog_reply(
         .as_ref()
         .unwrap_or(facade_generation)
         .clone();
-    let answer = catalog_answer(&request, tools.clone(), generation, plugins, display_reader)?;
+    let answer = catalog_answer(&request, tools.clone(), generation, plugins, reader)?;
     let tools = wire_tools(&answer.tools);
     let mut wire = serde_json::to_value(answer).expect("catalog answer serializes");
     wire["tools"] = tools;
