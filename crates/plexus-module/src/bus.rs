@@ -977,6 +977,9 @@ pub(crate) fn spawn_outbox_drain(
                             .runtime
                             .route_facts
                             .bind(client, &state.runtime.connector_home);
+                        // Startup can observe offers before this binding exists.
+                        // Release their held notices as soon as the session opens.
+                        state.runtime.plugin_tools.wake_offer_watch();
                         if let Some(gate) = state.runtime.engine.grant_revoke_gate() {
                             // Outside effects already require connector home. While it
                             // is absent the durable retains revokes, and the next
