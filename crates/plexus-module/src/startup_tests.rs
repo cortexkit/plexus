@@ -510,9 +510,12 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
         .await
     });
     let hello = hello(&mut input, &mut responses).await;
+    // Composition starts only after the store is created, migrated and has
+    // ingested the catalog, which can outlast RESPONSE_DEADLINE on a loaded
+    // Windows runner. The store start-up bound only catches a hang.
     recv_within(
         async { composing.await.ok() },
-        RESPONSE_DEADLINE,
+        READY_UPDATE_DEADLINE,
         "composition delay reached",
     )
     .await;
