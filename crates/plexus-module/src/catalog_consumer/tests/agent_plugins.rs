@@ -108,6 +108,28 @@ async fn installed_old_form_present_pin_never_reads_catalog_files() {
     }
 }
 
+#[tokio::test]
+async fn unmarked_exact_installed_old_form_pin_passes_a_generation_check() {
+    // Entorhinal checks every package of a new install generation as a plain entry.
+    // On 18 Dec an unchanged old-form Linear refused every install on a computer.
+    let store = crate::test_support::open_memory_store("plain-old-linear");
+    let prior = pre_agent_plugin("linear");
+    install_pre_agent_plugin(&store, &prior);
+    for review in [None, Some("compact/v2")] {
+        let mut params = json!({"plan_id":"generation","packages":[prior.pin.clone()]});
+        if let Some(review) = review {
+            params["review"] = json!(review);
+        }
+        let reply = dispatch(CHECK, &params, &Folders(&[&prior]), &store, &EmptyFleet).await;
+        assert_eq!(reply["result"]["ok"], true, "{review:?}: {reply}");
+    }
+    // Without the install record the same old-form package is still refused.
+    let fresh = crate::test_support::open_memory_store("plain-old-linear-fresh");
+    let params = json!({"plan_id":"fresh","packages":[prior.pin.clone()]});
+    let reply = dispatch(CHECK, &params, &Folders(&[&prior]), &fresh, &EmptyFleet).await;
+    super::assert_check_refusal(&reply, "manifest_invalid", "body.connector");
+}
+
 fn republished_plugin(slug: &str) -> SignedFolder {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../plugins")

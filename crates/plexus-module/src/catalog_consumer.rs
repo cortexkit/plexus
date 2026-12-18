@@ -304,6 +304,12 @@ async fn review_packages(
             continue;
         }
         let install = installed.iter().find(|row| row.package == package.name);
+        // Entorhinal checks a new install generation with every package in it as a
+        // plain entry, so an unchanged installed plugin arrives without `present`.
+        let unchanged = entry.replaces.is_none()
+            && install.is_some_and(|row| {
+                package.matches_install(row) && package.version() == row.version
+            });
         if entry.status == PackageStatus::Present {
             if let Err(refusal) = check_present(package, install, deadline, peer).await {
                 refusals.push(refusal.entry(&package.name));
@@ -334,6 +340,10 @@ async fn review_packages(
         };
         let connector = match result.unwrap_or_else(|| Err(check_timeout())) {
             Ok(connector) => connector,
+            // The exact installed pin was reviewed when it was installed. A package
+            // published in a format this build no longer reads stays usable, and is
+            // left out of the review instead of refusing every other package.
+            Err(error) if unchanged && error.code == "manifest_invalid" => continue,
             Err(error) => {
                 refusals.push(error.entry(&package.name));
                 continue;

@@ -247,7 +247,13 @@ async fn check_package_review(
     );
     assert_eq!(result["needs"], needs);
 
-    assert_eq!(ck["version"], "1.0.0");
+    // Linear and Notion were republished in the Agent Plugins form as 1.0.1.
+    let version = if matches!(plugin, "linear" | "notion") {
+        "1.0.1"
+    } else {
+        "1.0.0"
+    };
+    assert_eq!(ck["version"], version, "{plugin}");
     let capability = &ck["body"]["capability"];
     assert_eq!(capability["tag"], plugin_capability_tag(&name, 1).unwrap());
     assert_eq!(ck["title"], title);
