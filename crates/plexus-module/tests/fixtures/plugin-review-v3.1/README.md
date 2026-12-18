@@ -2,7 +2,7 @@
 
 These are complete replies from the real `catalog_consumer.check` handler with
 `review: "compact/v2"`. Both use `valid-email-tools`, the Example Mail source
-package in the Agents and Projects (`prefrontal`) repository's
+package in the Agent Coordination (`prefrontal`) repository's
 `ck-catalog-v1-agent-plugins-r5` vector corpus (commit
 `cdbdb7cfd6e2314f339eeaf030827905c7667e31`).
 
