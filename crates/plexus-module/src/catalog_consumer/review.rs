@@ -230,6 +230,10 @@ fn connector_fact(manifest: &AppManifest) -> Value {
     fact
 }
 
+/// Build the update half of a review. The flag says the update asks for nothing
+/// new (`asks: false`): it is true only when the Fonsos keep their access. Every
+/// other update waits for a person, including connector removal and a prior
+/// connector known only from the replaced package.
 fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> (Value, bool) {
     let old = prior.connector();
     let before = old.as_ref().map(|connector| connector.manifest);
