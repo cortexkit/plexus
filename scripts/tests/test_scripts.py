@@ -284,6 +284,36 @@ class WatchCiTests(Scratch):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("CI_DONE run=12345 conclusion=success", result.stdout)
 
+    def test_required_shard_inventory_is_checked_even_when_the_run_is_green(self):
+        gh = """
+        #!/bin/sh
+        case "$*" in
+          *'select(.conclusion=="failure")'*) echo "" ;;
+          *"--json jobs"*) echo "bad=Test (windows-x64 / core-lib)" ;;
+          *status*) echo completed ;;
+          *conclusion*) echo success ;;
+          *url*) echo https://example.invalid/run ;;
+        esac
+        """
+        result = self.watch(gh, {"WATCH_CI_REQUIRED_CHECKS_JSON": '["Test (windows-x64 / core-lib)"]'})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("required_checks_failed='Test (windows-x64 / core-lib)'", result.stdout)
+
+    def test_complete_successful_required_shard_inventory_lands(self):
+        gh = """
+        #!/bin/sh
+        case "$*" in
+          *'select(.conclusion=="failure")'*) echo "" ;;
+          *"--json jobs"*) echo bad= ;;
+          *status*) echo completed ;;
+          *conclusion*) echo success ;;
+          *url*) echo https://example.invalid/run ;;
+        esac
+        """
+        result = self.watch(gh, {"WATCH_CI_REQUIRED_CHECKS_JSON": '["Test (macos-arm64 / core-lib)"]'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CI_DONE run=12345 conclusion=success", result.stdout)
+
     def test_failed_train_preconditions_are_red_even_when_test_is_skipped(self):
         gh = """
         #!/bin/sh

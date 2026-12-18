@@ -7,17 +7,18 @@ from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, run, write_executable
 
 
 class NatsInstallerTests(Scratch):
-    def installer_fixture(self):
-        archive = self.tmp / 'nats.tar.gz'
+    def installer_fixture(self, platform='linux-amd64'):
+        archive = self.tmp / f'{platform}.tar.gz'
         payload = b'#!/bin/sh\necho fixture\n'
         with tarfile.open(archive, 'w:gz') as output:
-            entry = tarfile.TarInfo('nats-server-v2.15.0-linux-amd64/nats-server')
+            entry = tarfile.TarInfo(f'nats-server-v2.15.0-{platform}/nats-server')
             entry.size, entry.mode = len(payload), 0o755
             output.addfile(entry, io.BytesIO(payload))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         tools = self.tmp / 'bin'
         calls = self.tmp / 'installation'
-        write_executable(tools / 'uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
+        system, machine = ('Linux', 'x86_64') if platform == 'linux-amd64' else ('Darwin', 'arm64')
+        write_executable(tools / 'uname', f'#!/bin/sh\ncase "$1" in -s) echo {system};; -m) echo {machine};; esac\n')
         write_executable(tools / 'curl', '''#!/bin/sh
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --output ]; then cp "$NATS_FIXTURE" "$2"; exit 0; fi
@@ -27,8 +28,10 @@ exit 99
 ''')
         write_executable(tools / 'sudo', '#!/bin/sh\nprintf "%s\\n" "$*" > "$NATS_CALLS"\n')
         write_executable(tools / 'nats-server', '#!/bin/sh\necho "nats-server: v2.15.0"\n')
+        write_executable(tools / 'shasum', '#!/bin/sh\nprintf "%s  %s\\n" "$NATS_FIXTURE_DIGEST" "$3"\n')
+        digest_variable = 'NATS_SERVER_LINUX_AMD64_SHA256' if platform == 'linux-amd64' else 'NATS_SERVER_DARWIN_ARM64_SHA256'
         env = {'PATH': f'{tools}:{SYSTEM_PATH}', 'NATS_SERVER_VERSION': '2.15.0',
-               'NATS_SERVER_LINUX_AMD64_SHA256': digest, 'NATS_FIXTURE': str(archive),
+               digest_variable: digest, 'NATS_FIXTURE': str(archive), 'NATS_FIXTURE_DIGEST': digest,
                'NATS_CALLS': str(calls), 'TMPDIR': str(self.tmp)}
         return env, calls, payload
 
@@ -42,6 +45,17 @@ exit 99
         self.assertNotEqual(invalid.returncode, 0, 'mismatched archive digest must refuse installation')
         self.assertIn('checksum verification failed', invalid.stderr)
         self.assertFalse(calls.exists(), 'checksum refusal must precede sudo install')
+
+    def test_macos_arm64_uses_its_own_pinned_archive_and_checksum(self):
+        env, calls, payload = self.installer_fixture('darwin-arm64')
+        env['NATS_SERVER_INSTALL_DIR'] = str(self.tmp / 'macos tools')
+        valid = run(['bash', SCRIPTS / 'install-nats-server.sh'], env=env)
+        self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+        self.assertEqual((self.tmp / 'macos tools/nats-server').read_bytes(), payload)
+        invalid = run(['bash', SCRIPTS / 'install-nats-server.sh'],
+                      env={**env, 'NATS_SERVER_DARWIN_ARM64_SHA256': '0' * 64})
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn('darwin-arm64.tar.gz', invalid.stderr)
 
     def test_private_install_directory_needs_no_sudo_and_preserves_checksum_guard(self):
         env, calls, payload = self.installer_fixture()

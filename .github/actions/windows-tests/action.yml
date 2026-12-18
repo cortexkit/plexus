@@ -1,5 +1,10 @@
 name: Native Windows tests
-description: Verify the native Rust host, install pinned NATS, and test the workspace.
+description: Verify the native Rust host, install pinned NATS, and test one workspace shard.
+inputs:
+  shard:
+    description: core-lib, module-lib, workspace-rest, or workspace (the release default).
+    required: true
+    default: workspace
 runs:
   using: composite
   steps:
@@ -40,10 +45,11 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw 'Could not run pinned nats-server' }
         $binDir >> $env:GITHUB_PATH
 
-    - name: Run the full workspace suite
-      shell: pwsh
+    - name: Run the selected workspace tests
+      shell: bash
       env:
+        TEST_SHARD: ${{ inputs.shard }}
         CARGO_PROFILE_DEV_DEBUG: '0'
         CARGO_PROFILE_TEST_DEBUG: '0'
         CARGO_INCREMENTAL: '0'
-      run: cargo test --locked --workspace --no-fail-fast
+      run: bash scripts/ci-test-shard.sh "$TEST_SHARD"

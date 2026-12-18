@@ -1,5 +1,6 @@
 """Public-CI security policy and runner-allocation regressions."""
 
+import json
 import unittest
 
 from test_scripts import REPO, load_gates_module
@@ -14,7 +15,8 @@ class PublicCiTests(unittest.TestCase):
         self.workflow = parser(str(REPO / ".github/workflows/ci.yml"))
         self.jobs = self.workflow["jobs"]
         self.steps = [step for job in self.jobs.values() for step in job["steps"]]
-        self.windows_action = parser(str(REPO / WINDOWS_ACTION / "action.yml"))["runs"]
+        self.windows_document = parser(str(REPO / WINDOWS_ACTION / "action.yml"))
+        self.windows_action = self.windows_document["runs"]
 
     def test_workflow_has_read_only_permissions_and_unpersisted_checkout_credentials(self):
         permissions = self.workflow["permissions"]
@@ -52,36 +54,74 @@ class PublicCiTests(unittest.TestCase):
         self.assertLess(names.index("Train preconditions"),
                         names.index("Check for an already successful train run"))
         self.assertIn("./scripts/check-train-preconditions.sh", [step.get("run") for step in plan_steps])
-        for name in ("test", "windows"):
+        for name in ("test", "windows", "macos"):
             with self.subTest(job=name):
                 self.assertEqual(self.jobs[name].get("needs"), "plan")
                 self.assertEqual(self.jobs[name].get("if"), "needs.plan.outputs.skip-test != 'true'")
         self.assertEqual(self.jobs["test"]["timeout-minutes"], "40")
-        self.assertEqual(set(self.jobs), {"plan", "test", "guest", "windows"})
+        self.assertEqual(set(self.jobs), {"plan", "test", "guest", "windows", "macos"})
         self.assertEqual(load_gates_module().precondition_failures(self.workflow), [])
 
-    def test_windows_runs_the_locked_workspace_suite_on_both_native_runners(self):
+    def test_windows_runs_three_shards_on_both_native_runners(self):
         job = self.jobs["windows"]
+        self.assertEqual(job["name"], "Test (${{ matrix.target }} / ${{ matrix.shard }})")
         self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
-        self.assertCountEqual(job["strategy"]["matrix"]["include"], [
-            {"target": "windows-x64", "runner": "windows-latest"},
-            {"target": "windows-arm64", "runner": "windows-11-arm"},
-        ])
+        expected = [
+            {"target": target, "runner": runner, "shard": shard, "timeout_minutes": timeout}
+            for target, runner in (("windows-x64", "windows-latest"), ("windows-arm64", "windows-11-arm"))
+            for shard, timeout in (("core-lib", "60"), ("module-lib", "55"), ("workspace-rest", "45"))
+        ]
+        self.assertCountEqual(job["strategy"]["matrix"]["include"], expected)
         self.assertEqual(job["strategy"]["fail-fast"], "false")
-        self.assertEqual(job["timeout-minutes"], "100")
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.timeout_minutes }}")
         self.assertNotIn("continue-on-error", job)
         uses = [step.get("uses", "") for step in job["steps"]]
         checkout = next(i for i, action in enumerate(uses) if action.startswith("actions/checkout@"))
         toolchain = next(i for i, action in enumerate(uses) if action.startswith("dtolnay/rust-toolchain@"))
+        cache = next(i for i, action in enumerate(uses) if action.startswith("actions/cache@"))
         gate = uses.index(WINDOWS_ACTION)
         self.assertLess(checkout, toolchain)
-        self.assertLess(toolchain, gate)
+        self.assertLess(toolchain, cache)
+        self.assertLess(cache, gate)
+        self.assertIn("target", job["steps"][cache]["with"]["path"])
+        self.assertIn("${{ matrix.shard }}", job["steps"][cache]["with"]["key"])
+        self.assertEqual(job["steps"][gate]["with"]["shard"], "${{ matrix.shard }}")
         suite = next(step for step in self.windows_action["steps"]
-                     if step.get("run") == "cargo test --locked --workspace --no-fail-fast")
-        self.assertEqual(suite["shell"], "pwsh")
+                     if step.get("run") == 'bash scripts/ci-test-shard.sh "$TEST_SHARD"')
+        self.assertEqual(suite["shell"], "bash")
+        self.assertEqual(suite["env"]["TEST_SHARD"], "${{ inputs.shard }}")
+        self.assertEqual(self.windows_document["inputs"]["shard"]["default"], "workspace")
         for step in (job["steps"][checkout], job["steps"][toolchain], job["steps"][gate], suite):
             self.assertNotIn("if", step)
             self.assertNotIn("continue-on-error", step)
+
+    def test_macos_runs_the_same_shards_with_native_nats_and_cache(self):
+        job = self.jobs["macos"]
+        self.assertEqual(job["runs-on"], "macos-latest")
+        self.assertCountEqual(job["strategy"]["matrix"]["include"], [
+            {"target": "macos-arm64", "shard": shard, "timeout_minutes": timeout}
+            for shard, timeout in (("core-lib", "60"), ("module-lib", "55"), ("workspace-rest", "45"))
+        ])
+        self.assertEqual(job["steps"][0]["uses"].split("@")[0], "actions/checkout")
+        self.assertIn("aarch64-apple-darwin", next(step["run"] for step in job["steps"]
+                      if step.get("name") == "Check native Rust architecture"))
+        self.assertTrue(any(step.get("run") == "bash scripts/install-nats-server.sh" for step in job["steps"]))
+        shard_step = next(step for step in job["steps"] if step.get("name") == "Run the selected workspace tests")
+        self.assertEqual(shard_step["env"]["TEST_SHARD"], "${{ matrix.shard }}")
+        self.assertEqual(shard_step["run"], 'bash scripts/ci-test-shard.sh "$TEST_SHARD"')
+        cache = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/cache@"))
+        self.assertIn("${{ matrix.shard }}", cache["with"]["key"])
+        self.assertIn("NATS_SERVER_DARWIN_ARM64_SHA256", self.workflow["env"])
+        self.assertRegex(self.workflow["env"]["NATS_SERVER_DARWIN_ARM64_SHA256"], r"^[0-9a-f]{64}$")
+
+    def test_required_check_inventory_matches_every_generated_test_job(self):
+        expected = json.loads((REPO / "scripts/ci-test-checks.json").read_text())
+        generated = ["Test (ubuntu)"]
+        for job_name in ("windows", "macos"):
+            generated.extend(f"Test ({entry['target']} / {entry['shard']})"
+                             for entry in self.jobs[job_name]["strategy"]["matrix"]["include"])
+        self.assertCountEqual(expected, generated)
+        self.assertEqual(len(expected), len(set(expected)))
 
     def test_main_test_skip_uses_only_a_read_only_fail_safe_lookup(self):
         self.assertEqual(self.workflow["permissions"]["actions"], "read")
@@ -103,7 +143,7 @@ class PublicCiTests(unittest.TestCase):
 
     def test_test_job_has_nats_setup_and_layout_runs_once_in_the_gate(self):
         installers = [step for step in self.steps if step.get('name') == 'Install pinned nats-server']
-        self.assertEqual(len(installers), 1)
+        self.assertEqual(len(installers), 2)
         self.assertTrue(all(step.get('run') == 'bash scripts/install-nats-server.sh' for step in installers))
         self.assertNotIn('CortexKit layout', [step.get('name') for step in self.steps])
 

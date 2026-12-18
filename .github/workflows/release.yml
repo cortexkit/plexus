@@ -65,20 +65,22 @@ jobs:
             echo "::error::$REVISION has not landed on origin/main"
             exit 1
           fi
+          required_checks="$(cat scripts/ci-test-checks.json)"
           runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$REVISION" \
             --event push --status success --limit 100 --json databaseId,headBranch \
             --jq '.[] | select(.headBranch == "main" or (.headBranch | startswith("train/"))) | .databaseId')
           for run in $runs; do
-            # Inspect the same run for the test job; a skipped job can leave
-            # the workflow conclusion green without ever exercising the suite.
+            # The workflow conclusion is not a test receipt. Every current
+            # Ubuntu, Windows and macOS shard must occur once and be successful;
+            # a missing, duplicate or skipped job never authorizes a release.
             green=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status,conclusion,jobs \
-              --jq '[select(.status == "completed" and .conclusion == "success") | .jobs[] | select(.name == "Test (ubuntu)") | .conclusion] == ["success"]')
+              --jq "$required_checks as \$required | .status == \"completed\" and .conclusion == \"success\" and ([\$required[] as \$name | [.jobs[] | select(.name == \$name)] | select(length == 1) | select(.[0].conclusion == \"success\")] | length) == (\$required | length)")
             if [[ "$green" == true ]]; then
               echo "Verified push CI run $run for $REVISION"
               exit 0
             fi
           done
-          echo "::error::no successful ci.yml push run on main/train for $REVISION ran Test (ubuntu) successfully"
+          echo "::error::no successful ci.yml push run on main/train for $REVISION ran every required test check successfully"
           exit 1
 
   build:

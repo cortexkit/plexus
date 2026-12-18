@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Shared Linux CI setup; version and digest come from the workflow's pinned env.
+# Shared Linux/macOS CI setup; version and digest come from the workflow's pinned env.
 set -euo pipefail
 # Bash 3.2 can lose an unset-variable error status in EXIT; success must be explicit.
 finished=0
 : "${NATS_SERVER_VERSION:?NATS_SERVER_VERSION is required}"
-: "${NATS_SERVER_LINUX_AMD64_SHA256:?NATS_SERVER_LINUX_AMD64_SHA256 is required}"
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) ;;
-  *) echo "install-nats-server: requires Linux x86_64" >&2; exit 2 ;;
+  Linux-x86_64)
+    platform=linux-amd64
+    digest="${NATS_SERVER_LINUX_AMD64_SHA256:?NATS_SERVER_LINUX_AMD64_SHA256 is required}"
+    checksum=sha256sum
+    ;;
+  Darwin-arm64)
+    platform=darwin-arm64
+    digest="${NATS_SERVER_DARWIN_ARM64_SHA256:?NATS_SERVER_DARWIN_ARM64_SHA256 is required}"
+    checksum=shasum
+    ;;
+  *) echo "install-nats-server: requires Linux x86_64 or macOS arm64" >&2; exit 2 ;;
 esac
 install_dir="$(mktemp -d)"
 cleanup_install() {
@@ -19,16 +27,22 @@ cleanup_install() {
   exit "$status"
 }
 trap cleanup_install EXIT
-archive="nats-server-v${NATS_SERVER_VERSION}-linux-amd64.tar.gz"
+archive="nats-server-v${NATS_SERVER_VERSION}-${platform}.tar.gz"
 curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 120 \
   "https://github.com/nats-io/nats-server/releases/download/v${NATS_SERVER_VERSION}/${archive}" \
   --output "$install_dir/$archive"
-if ! printf '%s  %s\n' "$NATS_SERVER_LINUX_AMD64_SHA256" "$install_dir/$archive" | sha256sum --check --strict -; then
-  echo "install-nats-server: checksum verification failed" >&2
+archive_path="$install_dir/$archive"
+if [ "$checksum" = sha256sum ]; then
+  actual_digest="$(sha256sum "$archive_path" | cut -d' ' -f1)"
+else
+  actual_digest="$(shasum -a 256 "$archive_path" | cut -d' ' -f1)"
+fi
+if [ "$actual_digest" != "$digest" ]; then
+  echo "install-nats-server: checksum verification failed for $archive" >&2
   exit 1
 fi
-tar -xzf "$install_dir/$archive" -C "$install_dir"
-binary="$install_dir/nats-server-v${NATS_SERVER_VERSION}-linux-amd64/nats-server"
+tar -xzf "$archive_path" -C "$install_dir"
+binary="$install_dir/nats-server-v${NATS_SERVER_VERSION}-${platform}/nats-server"
 if [ -n "${NATS_SERVER_INSTALL_DIR:-}" ]; then
   mkdir -p "$NATS_SERVER_INSTALL_DIR"
   install -m 0755 "$binary" "$NATS_SERVER_INSTALL_DIR/nats-server"

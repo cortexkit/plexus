@@ -139,14 +139,19 @@ exit "${REMOTE_RC:-0}"
     def prepare_hook(self):
         (self.checkout / '.githooks').mkdir()
         shutil.copy2(REPO / '.githooks/pre-push', self.checkout / '.githooks/pre-push')
+        shutil.copy2(SCRIPTS / 'ci-test-checks.json', self.checkout / 'scripts/ci-test-checks.json')
         write_executable(self.checkout / 'scripts/lib/repository-identity.sh',
                          'require_github_repository() { echo cortexkit/plexus; }\n')
         write_executable(self.checkout / 'scripts/lib/operator-gh.sh', 'OPERATOR_GH=gh\n')
         tools = self.tmp / 'bin'
-        write_executable(tools / 'gh', '''#!/bin/sh
-printf 'Test (ubuntu)\t%s\n' "${CI_CONCLUSION:-success}"
-''')
+        native_successes = ''.join(
+            f"printf '{name}\\tsuccess\\n'\n"
+            for name in json.loads((SCRIPTS / 'ci-test-checks.json').read_text())[1:])
+        write_executable(tools / 'gh', f'''#!/bin/sh
+printf 'Test (ubuntu)\t%s\n' "${{CI_CONCLUSION:-success}}"
+{native_successes}''')
         self.commit()
+
 
     def hook(self, updates, **env):
         return run(['bash', self.checkout / '.githooks/pre-push', 'origin'],
@@ -174,7 +179,7 @@ printf 'Test (ubuntu)\t%s\n' "${CI_CONCLUSION:-success}"
         self.assertEqual(self.hook(update).returncode, 0)
         failed = self.hook(update, CI_CONCLUSION='failure')
         self.assertNotEqual(failed.returncode, 0)
-        self.assertIn('Test (ubuntu) did not succeed', failed.stderr)
+        self.assertIn('required native test shard did not succeed', failed.stderr)
 
     def test_train_requires_the_current_sha_on_every_push_round(self):
         self.assertEqual(self.prepush().returncode, 0)

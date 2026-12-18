@@ -6,7 +6,7 @@ on:
     # CI runs there, and main only ever fast-forwards to an already-green
     # sha. Required status checks on main depend on this trigger existing -
     # without it a train push gets no run and main becomes unpushable.
-    branches: [main, 'train/**']
+    branches: [main, 'train/**', 'ci-split-*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -33,6 +33,9 @@ env:
   # https://api.github.com/repos/nats-io/nats-server/releases/assets/570234667
   NATS_SERVER_VERSION: '2.15.0'
   NATS_SERVER_LINUX_AMD64_SHA256: 5d2c51caca950333aba84911df7d377f826f3a59ec36061c6539105084f65c92
+  # Official nats-io/nats-server v2.15.0 darwin-arm64 release asset digest,
+  # read from the same GitHub release-assets API as the Linux pin above.
+  NATS_SERVER_DARWIN_ARM64_SHA256: e1c4e22d70bd44abfa0bcb3c16f7cf0c66f648c2e728c58924e8a1ce88913cc8
 
 jobs:
   plan:
@@ -149,23 +152,42 @@ jobs:
         run: bash scripts/run-conformance-fixtures.sh
 
   windows:
-    name: Test (${{ matrix.target }})
+    name: Test (${{ matrix.target }} / ${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.skip-test != 'true'
     runs-on: ${{ matrix.runner }}
-    # A full run takes 53 to 65 minutes on GitHub's hosted Windows machines.
-    # On 11 Dec 2026 a slow x64 machine ran the module suite in 1,176 s
-    # (864 s on the run before) and was cut off at 70 minutes with every
-    # test passing. 100 minutes matches the release workflow's Windows limit.
-    timeout-minutes: 100
+    # The 18 Dec x64 baseline spent about 6 minutes compiling, then 27 minutes
+    # in core lib, 21 in module lib, and 6.5 in module integration tests. The
+    # per-shard limits retain at least 25 minutes of margin over those phases.
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: windows-x64
             runner: windows-latest
+            shard: core-lib
+            timeout_minutes: 60
+          - target: windows-x64
+            runner: windows-latest
+            shard: module-lib
+            timeout_minutes: 55
+          - target: windows-x64
+            runner: windows-latest
+            shard: workspace-rest
+            timeout_minutes: 45
           - target: windows-arm64
             runner: windows-11-arm
+            shard: core-lib
+            timeout_minutes: 60
+          - target: windows-arm64
+            runner: windows-11-arm
+            shard: module-lib
+            timeout_minutes: 55
+          - target: windows-arm64
+            runner: windows-11-arm
+            shard: workspace-rest
+            timeout_minutes: 45
     steps:
       - name: Preserve pinned fixture bytes on checkout
         run: git config --global core.autocrlf false
@@ -173,7 +195,73 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - name: Rust compiler identity
+        id: rust-identity
+        shell: bash
+        run: echo "version=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache Rust build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-
       - uses: ./.github/actions/windows-tests
+        with:
+          shard: ${{ matrix.shard }}
+
+  macos:
+    name: Test (${{ matrix.target }} / ${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.skip-test != 'true'
+    runs-on: macos-latest
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            shard: core-lib
+            timeout_minutes: 60
+          - target: macos-arm64
+            shard: module-lib
+            timeout_minutes: 55
+          - target: macos-arm64
+            shard: workspace-rest
+            timeout_minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - name: Rust compiler identity
+        id: rust-identity
+        run: echo "version=$(rustc -Vv | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache Rust build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-
+      - name: Check native Rust architecture
+        run: |
+          case "$(rustc -vV)" in
+            *"host: aarch64-apple-darwin"*) ;;
+            *) rustc -vV; echo "Rust is not native to this Apple silicon runner" >&2; exit 1 ;;
+          esac
+      - name: Install pinned nats-server
+        run: bash scripts/install-nats-server.sh
+      - name: Run the selected workspace tests
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+        run: bash scripts/ci-test-shard.sh "$TEST_SHARD"
 
   guest:
     name: Embedded probe guest

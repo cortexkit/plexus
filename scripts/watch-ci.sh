@@ -83,6 +83,9 @@ done
 WATCH_STARTED=$SECONDS
 POLL_ERRORS=0
 WATCH_ATTEMPT="${WATCH_CI_ATTEMPT:-}"
+# train-push supplies the current required test check names as a JSON array.
+# Standalone watchers retain their generic whole-workflow behaviour.
+REQUIRED_CHECKS_JSON="${WATCH_CI_REQUIRED_CHECKS_JSON:-}"
 if [ -n "$WATCH_ATTEMPT" ]; then
   if ! [[ "$WATCH_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
     echo "watch-ci: WATCH_CI_ATTEMPT must be a positive integer" >&2
@@ -156,6 +159,17 @@ verdict_query() {
     [ "$attempt" -lt 3 ] && watch_sleep "${WATCH_CI_VERDICT_RETRY_SLEEP:-5}"
   done
   return 1
+}
+
+required_check_failures() {
+  if [ -z "$REQUIRED_CHECKS_JSON" ]; then
+    printf 'bad='
+    return 0
+  fi
+  # A successful workflow can contain a missing or skipped matrix job. Compare
+  # the run's actual jobs with every required name, and reject duplicates too.
+  verdict_query "$RID" --json jobs \
+    --jq "$REQUIRED_CHECKS_JSON as \$required | \"bad=\" + ([\$required[] as \$name | [.jobs[] | select(.name == \$name)] | select(length != 1 or .[0].conclusion != \"success\") | \$name] | join(\", \"))"
 }
 
 undetermined() {
@@ -285,6 +299,14 @@ while true; do
   if [ "$STATUS" = "completed" ]; then
     if ! CONC=$(verdict_query "$RID" --json conclusion --jq '.conclusion'); then
       undetermined "could not read the run conclusion"
+    fi
+    if ! REQUIRED_BAD=$(required_check_failures); then
+      undetermined "could not verify the required test checks (conclusion=$CONC)"
+    fi
+    REQUIRED_BAD="${REQUIRED_BAD#bad=}"
+    if [ -n "$REQUIRED_BAD" ]; then
+      echo "CI_DONE run=$RID conclusion=$CONC required_checks_failed='$REQUIRED_BAD'${WATCH_ATTEMPT:+ attempt=$WATCH_ATTEMPT}"
+      exit 1
     fi
     if [ "$CONC" = "success" ]; then
       echo "CI_DONE run=$RID conclusion=$CONC${WATCH_ATTEMPT:+ attempt=$WATCH_ATTEMPT}"

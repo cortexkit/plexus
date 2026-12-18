@@ -85,32 +85,41 @@ if ! checks="$("$OPERATOR_GH" api "repos/$repo_slug/commits/$sha/check-runs" \
 fi
 
 tab="$(printf '\t')"
-tested=0
-verdicts=""
-while IFS="$tab" read -r check_name conclusion; do
-    [ "$check_name:$conclusion" = "Test (ubuntu):success" ] && tested=1
-done <<EOF
-$checks
-EOF
-while IFS="$tab" read -r check_name conclusion; do
-    [ -n "$check_name" ] || continue
-    verdicts="${verdicts:+$verdicts,}${conclusion:-pending}"
-done <<EOF
-$checks
-EOF
-
-# A third-party green check cannot substitute for this repository's test job.
-if [ "$tested" -ne 1 ]; then
-    echo "pre-push: refusing — Test (ubuntu) did not succeed; no check is green enough to land $sha (not every check is green)." >&2
-    exit 1
-fi
-
 if [ -z "$checks" ]; then
     echo "pre-push: refusing — no CI run exists for $sha." >&2
     echo "  A commit reaches main only after CI has gone green on its exact sha." >&2
     echo "  Land it with: scripts/train.sh <name>" >&2
     exit 1
 fi
+
+# A green workflow summary is not enough: for every current Ubuntu, Windows and
+# macOS test check, the newest result under that check name must be successful.
+# Missing, superseded, pending and skipped shards therefore all fail closed.
+if ! required_check_names="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)))' < "$repo_root/scripts/ci-test-checks.json")" ||
+    [ -z "$required_check_names" ]; then
+    echo "pre-push: refusing — could not read the required CI test check names." >&2
+    exit 1
+fi
+missing_required=""
+while IFS= read -r required; do
+    [ -n "$required" ] || continue
+    if ! grep -Fqx -- "${required}${tab}success" <<<"$checks"; then
+        missing_required="${missing_required:+$missing_required, }$required"
+    fi
+done <<<"$required_check_names"
+if [ -n "$missing_required" ]; then
+    echo "pre-push: refusing — Test (ubuntu) or a required native test shard did not succeed on $sha." >&2
+    echo "  Missing or non-successful required checks: $missing_required" >&2
+    exit 1
+fi
+
+verdicts=""
+while IFS="$tab" read -r check_name conclusion; do
+    [ -n "$check_name" ] || continue
+    verdicts="${verdicts:+$verdicts,}${conclusion:-pending}"
+done <<EOF
+$checks
+EOF
 
 # Every check's latest verdict must be success. One non-success is a refusal,
 # and the message names the whole set so the reader sees which check dissented.
