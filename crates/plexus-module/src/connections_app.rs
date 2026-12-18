@@ -6,7 +6,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 pub(super) const OVERVIEW: &str = "connections.overview";
-const EMAIL_SENDERS: &str = "connections.email_senders";
+pub(super) const EMAIL_SENDERS: &str = "connections.email_senders";
 pub(super) const SIGN_IN_SCOPES: &str = "connections.sign_in_scopes";
 pub(super) const WATCH: &str = "connections.watch";
 pub(super) const LIMIT: &str = "search.set_monthly_limit";

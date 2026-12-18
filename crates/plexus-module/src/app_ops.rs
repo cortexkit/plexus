@@ -989,22 +989,32 @@ fn policy_row<'a>(
     let effective = exact
         .filter(|row| row.state != "expired")
         .or_else(|| wildcard.filter(|row| row.state != "expired"));
-    let in_force = catalog_policy_effect(action, effective.map(|row| row.effect.as_str()), None);
     let action_label = action_title(action);
     let baseline = manifest
         .actions_baseline
         .iter()
         .find(|row| row.name == action.name);
+    let email_send = baseline.is_some_and(|row| row.email_send == Some(true));
+    let effect = catalog_policy_effect(action, effective.map(|row| row.effect.as_str()), None);
+    let in_force = if email_send && effect != "block" {
+        "ask_first"
+    } else {
+        effect
+    };
     let words = baseline.and_then(|row| row.words.as_ref());
     let vendor = &manifest.name;
     let phrase = if action.name == "*" {
         format!("use “{vendor}” for actions without their own setting")
     } else if let Some(words) = words {
-        format!("{} with “{vendor}”", words.to)
+        let verb = action_verb_phrase(vendor, &action.name, action_label, Some(&words.to));
+        format!("{verb} with “{vendor}”")
     } else {
         format!("use “{vendor}” for {action_label}")
     };
     let label = match in_force {
+        "ask_first" if email_send => {
+            "Sends email only with Send once or a matching email rule".to_owned()
+        }
         "ask_first" => format!("Ask first before letting a Fonso {phrase}"),
         "block" => format!("The connection setting blocks calls to {phrase}"),
         _ => format!("The connection setting allows calls to {phrase}"),
@@ -1029,9 +1039,7 @@ fn policy_row<'a>(
         in_force: Some(in_force),
         label: bounded_label(&label, 200).unwrap_or(label),
         available: (!available).then_some(false),
-        email_send: baseline
-            .is_some_and(|row| row.email_send == Some(true))
-            .then_some(true),
+        email_send: email_send.then_some(true),
     }
 }
 

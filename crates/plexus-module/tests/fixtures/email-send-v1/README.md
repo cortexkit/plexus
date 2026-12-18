@@ -24,12 +24,17 @@ original `SHA256SUMS` has SHA-256
 `65851e7a2f60454fb29e53aaf7f7fa1ca7b19b145c555042d200dd7c6432da4e`.
 Cingulate filters `email_scope` by `clientFeatures` for its app readers;
 Plexus includes the member in its provider reply. Gmail lists only the
-verified sign-in address in `from`, not aliases.
+verified sign-in address in `from`, not aliases. Each `email_scope` also names
+the bound Service Connections `connection_id`. The `shared_sign_in` recording
+adds rules for two connections bound to the same sign-in and recipient, then
+revokes one and lists the remaining rule.
 
-The `policies.list` recording contains a mail-send action and an ordinary
-action. The mail-send action has `email_send: true` from its reviewed manifest;
-the ordinary action omits the member. `policies.set` refuses an Allow on the
-named mail action with `email_rule_required`, before requesting confirmation.
+The `policies.list` recordings include a mail-send action and ordinary
+actions. The mail-send action has `email_send: true` from its reviewed manifest;
+ordinary actions omit the member. With no named setting, an inherited wildcard
+Allow still reports `ask_first`: sending requires Send once or a matching email
+rule. `policies.set` refuses an Allow on the named mail action with
+`email_rule_required`, before requesting confirmation.
 
 The policy cases record a generic wildcard Don't-allow rule blocking a send
 before a card; a wildcard Block policy doing the same; a named Block overriding

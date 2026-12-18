@@ -46,9 +46,34 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         Some("Service Connections")
     );
     assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
+    // Keep the earlier compatibility pins comparable to the declaration before
+    // email sender discovery was added to the management and phone surfaces.
+    let email_operation = body
+        .manifest
+        .provides
+        .iter()
+        .find_map(|role| {
+            if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } =
+                role
+            {
+                operations
+                    .iter()
+                    .find(|op| op.name == crate::connections_app::EMAIL_SENDERS)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let operation_bytes = format!("{},", serde_json::to_string(email_operation).unwrap());
+    let phone_bytes = format!("{},", serde_json::to_string(&json!({"surface":"management", "name":crate::connections_app::EMAIL_SENDERS, "audience":["phone"]})).unwrap());
+    assert_eq!(comparable.matches(&operation_bytes).count(), 1);
+    assert_eq!(comparable.matches(&phone_bytes).count(), 1);
+    let before_email = comparable
+        .replacen(&operation_bytes, "", 1)
+        .replacen(&phone_bytes, "", 1);
     let replaces_capability = ",\"ck-catalog-consumer-check-replaces/v1\"";
-    assert_eq!(comparable.matches(replaces_capability).count(), 1);
-    let before_replaces = comparable.replacen(replaces_capability, "", 1);
+    assert_eq!(before_email.matches(replaces_capability).count(), 1);
+    let before_replaces = before_email.replacen(replaces_capability, "", 1);
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_replaces.as_bytes()),
         "1e95152449e88fa9ce57ca76ff81978bc6fa00559d6ca064570d7fe38263ecdf",
@@ -121,7 +146,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "50a7008b2f2b51a053939c2fa5189547439e1c63efeb580977e3e5822b459bab",
+        "1811dfbcf68205e08aad9c0b490f87b9dae7a6968a586a85cc42c4cb4517ca02",
         "registration HELLO bytes outside build provenance changed"
     );
 }

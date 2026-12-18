@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 const OWNER: &str = "direct";
 const CONNECTION: &str = "gmail-work";
+const SECOND_CONNECTION: &str = "gmail-personal";
 const ACTION: &str = "send_message";
 const AGENT: &str = "agent-mail";
 const CREDENTIAL: &str = "oauth:google-workspace";
@@ -300,6 +301,16 @@ impl Fixture {
                 effect: "allow".into(),
                 expires_at: None,
             })
+            .unwrap();
+    }
+
+    fn remove_send_tool_label(&self) {
+        rusqlite::Connection::open(self.scratch.path())
+            .unwrap()
+            .execute(
+                "UPDATE catalog_actions SET tool_label=NULL WHERE connection_id=?1 AND name=?2",
+                (CONNECTION, ACTION),
+            )
             .unwrap();
     }
 }
@@ -724,6 +735,51 @@ fn paired_email_answer_rechecks_generic_deny() {
 }
 
 #[tokio::test]
+async fn policies_list_mail_inherits_wildcard_block_but_not_allow() {
+    for (effect, in_force, label) in [
+        (
+            "allow",
+            "ask_first",
+            "Sends email only with Send once or a matching email rule",
+        ),
+        (
+            "block",
+            "block",
+            "The connection setting blocks calls to send email with “Gmail”",
+        ),
+    ] {
+        let mut f = Fixture::new(true, "approve");
+        f.remove_send_tool_label();
+        f.rig.bind(Some("alfonso-desktop")).await;
+        let params = json!({"connection_id":CONNECTION,"action":"*","effect":effect});
+        let reply = if effect == "allow" {
+            let (id, check, _) = app_ops::begin_check(&mut f.rig, "policies.set", params).await;
+            app_ops::answer_check(&mut f.rig, id, &check, None).await
+        } else {
+            f.rig.call("policies.set", params).await
+        };
+        assert_eq!(body(&reply)["outcome"], "set");
+        let reply = f
+            .rig
+            .call("policies.list", json!({"connection_id":CONNECTION}))
+            .await;
+        assert_eq!(reply.header.ty, FrameType::Response);
+        let listed = body(&reply);
+        let row = listed["policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["action"] == ACTION)
+            .unwrap();
+        assert_eq!(row["setting"], Value::Null);
+        assert_eq!(row["default"], "ask_first");
+        assert_eq!(row["email_send"], true);
+        assert_eq!(row["in_force"], in_force);
+        assert_eq!(row["label"], label);
+    }
+}
+
+#[tokio::test]
 async fn email_policy_allow_is_refused_before_confirmation() {
     let mut f = Fixture::new(true, "approve");
     f.rig.bind(Some("alfonso-desktop")).await;
@@ -1038,6 +1094,129 @@ fn email_params(kind: &str, value: Option<&str>, effect: &str) -> Value {
             "recipients":recipients}})
 }
 
+async fn shared_sign_in_rule_recording() -> Value {
+    let mut f = Fixture::new(true, "approve");
+    f.store()
+        .insert_connection(OWNER, SECOND_CONNECTION, "gmail", "active", &json!({}))
+        .unwrap();
+    let schema = json!({"type":"object"});
+    f.store()
+        .upsert_catalog_action(&CatalogActionInput {
+            connection_id: SECOND_CONNECTION.into(),
+            principal: OWNER.into(),
+            name: ACTION.into(),
+            title: None,
+            schema_hash: plexus_core::jcs::jcs_sha256(&schema).unwrap(),
+            schema,
+            risk: "write".into(),
+            severity: "S1".into(),
+            ask_first: true,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+        })
+        .unwrap();
+    let generation = f
+        .store()
+        .connection(OWNER, SECOND_CONNECTION)
+        .unwrap()
+        .unwrap()
+        .generation;
+    assert!(f
+        .store()
+        .rebind_credential_reference(OWNER, SECOND_CONNECTION, generation, CREDENTIAL)
+        .unwrap());
+    f.rig.bind(Some("alfonso-desktop")).await;
+    let mut params = email_params("exact", Some(TO), "allow");
+    params["email"]["accounts"].as_array_mut().unwrap().push(json!({
+        "connection_id":SECOND_CONNECTION,"credential_id":CREDENTIAL,"account_id":ACCOUNT,"address":ADDRESS
+    }));
+    let (id, check, _) = app_ops::begin_check(&mut f.rig, "rules.add", params.clone()).await;
+    let added = app_ops::answer_check(&mut f.rig, id, &check, None).await;
+    assert_eq!(added.header.ty, FrameType::Response);
+    let mut added_body = body(&added);
+    let rows = added_body["rules"].as_array_mut().unwrap();
+    assert_eq!(rows.len(), 2);
+    let mut ids = Vec::new();
+    for row in rows.iter_mut() {
+        let connection = row["email_scope"]["connection_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        ids.push((connection.clone(), row["id"].as_str().unwrap().to_owned()));
+        normalize_rule(row, &connection);
+    }
+    rows.sort_by(|a, b| {
+        a["email_scope"]["connection_id"]
+            .as_str()
+            .cmp(&b["email_scope"]["connection_id"].as_str())
+    });
+    let mut first = rows[0].clone();
+    let mut second = rows[1].clone();
+    assert_ne!(first["email_scope"], second["email_scope"]);
+    for row in [&mut first, &mut second] {
+        row.as_object_mut().unwrap().remove("id");
+        row["email_scope"]
+            .as_object_mut()
+            .unwrap()
+            .remove("connection_id");
+    }
+    assert_eq!(first, second);
+    let list_params = json!({"agent_id":AGENT});
+    let before = body(&f.rig.call("permissions.list", list_params.clone()).await);
+    let normalize_list = |reply: Value| {
+        let mut rows: Vec<Value> = reply["result"]["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row.get("email_scope").is_some())
+            .cloned()
+            .collect();
+        for row in &mut rows {
+            let connection = row["email_scope"]["connection_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            normalize_rule(row, &connection);
+        }
+        rows.sort_by(|a, b| {
+            a["email_scope"]["connection_id"]
+                .as_str()
+                .cmp(&b["email_scope"]["connection_id"].as_str())
+        });
+        rows
+    };
+    let before = normalize_list(before);
+    assert_eq!(before, *added_body["rules"].as_array().unwrap());
+    let revoke_id = &ids
+        .iter()
+        .find(|(connection, _)| connection == CONNECTION)
+        .unwrap()
+        .1;
+    let revoke_params = json!({"id":revoke_id});
+    let (id, check, _) =
+        app_ops::begin_check(&mut f.rig, "permissions.revoke", revoke_params).await;
+    let revoked = app_ops::answer_check(&mut f.rig, id, &check, None).await;
+    assert_eq!(body(&revoked)["result"]["outcome"], "revoked");
+    let after = normalize_list(body(
+        &f.rig.call("permissions.list", list_params.clone()).await,
+    ));
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["email_scope"]["connection_id"], SECOND_CONNECTION);
+    assert_eq!(after[0], before[0]);
+    json!({
+        "rules_add":{"request":{"method":"rules.add","params":params},"reply":added_body},
+        "permissions_list_before":{"request":{"method":"permissions.list","params":list_params},"reply":{"result":{"grants":before}}},
+        "permissions_revoke":{"request":{"method":"permissions.revoke","params":{"id":format!("plxe_fixture_{CONNECTION}")}},"reply":body(&revoked)},
+        "permissions_list_after":{"request":{"method":"permissions.list","params":list_params},"reply":{"result":{"grants":after}}}
+    })
+}
+
+#[tokio::test]
+async fn shared_sign_in_rules_keep_connection_identity_on_revoke() {
+    shared_sign_in_rule_recording().await;
+}
+
 #[tokio::test]
 async fn email_send_recordings() {
     let mut f = Fixture::new(true, "approve");
@@ -1048,6 +1227,7 @@ async fn email_send_recordings() {
         "account_id":ACCOUNT,"address":ADDRESS,"available":true}]});
     assert_eq!(body(&local), expected);
     let mut recordings = json!({"discovery": {"request": {"method":"connections.email_senders","params":{}}, "reply": body(&local)}});
+    recordings["shared_sign_in"] = shared_sign_in_rule_recording().await;
     rusqlite::Connection::open(f.scratch.path())
         .unwrap()
         .execute(
@@ -1071,6 +1251,24 @@ async fn email_send_recordings() {
     }
     recordings["policies_list"] =
         json!({"request":{"method":"policies.list","params":list_params},"reply":list_reply});
+    let mut inherited = Fixture::new(true, "approve");
+    inherited.remove_send_tool_label();
+    inherited.rig.bind(Some("alfonso-desktop")).await;
+    let setup_params = json!({"connection_id":CONNECTION,"action":"*","effect":"allow"});
+    let (id, check, _) =
+        app_ops::begin_check(&mut inherited.rig, "policies.set", setup_params.clone()).await;
+    let setup = app_ops::answer_check(&mut inherited.rig, id, &check, None).await;
+    assert_eq!(body(&setup)["outcome"], "set");
+    let list_params = json!({"connection_id":CONNECTION});
+    let listed = inherited
+        .rig
+        .call("policies.list", list_params.clone())
+        .await;
+    assert_eq!(listed.header.ty, FrameType::Response);
+    recordings["policies_list_inherited_allow"] = json!({
+        "setup":{"request":{"method":"policies.set","params":setup_params},"reply":body(&setup)},
+        "request":{"method":"policies.list","params":list_params},"reply":body(&listed)
+    });
     let allow_params = json!({"connection_id":CONNECTION,"action":ACTION,"effect":"allow"});
     let allow = f.rig.call("policies.set", allow_params.clone()).await;
     refused(&allow, "email_rule_required");

@@ -572,7 +572,10 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     assert_eq!(pick(&list, "inspect")["title"], "Inspect");
     assert_eq!(pick(&list, "inspect")["targets"], json!([]));
     assert!(pick(&list, "inspect").get("words").is_none());
-    assert!(send["label"].as_str().unwrap().contains("Test Mail"));
+    assert_eq!(
+        send["label"],
+        "The connection setting blocks calls to send mail with “Test Mail”"
+    );
     assert_eq!(pick(&list, "inspect")["default"], "allow");
 
     rig.state

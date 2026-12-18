@@ -1032,6 +1032,7 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::plugin_access::GRANT,
             crate::plugin_access::REVOKE,
             "connections.overview",
+            "connections.email_senders",
             "connections.sign_in_scopes",
             "connections.watch",
             "search.set_monthly_limit",
@@ -1079,6 +1080,25 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::relay::STATUS_OP,
         ]
     );
+}
+
+#[test]
+fn email_senders_handler_is_declared_for_management_and_phone() {
+    let method = crate::connections_app::EMAIL_SENDERS;
+    assert!(crate::connections_app::is_method(method));
+    let manifest = build("plexus");
+    let ProviderRole::ManagementSurface { operations, .. } = &manifest.provides[1] else {
+        panic!("plexus must expose a ManagementSurface role");
+    };
+    assert!(operations
+        .iter()
+        .any(|op| op.name == method && op.kind == ManagementOperationKind::Query));
+    let wire = serde_json::to_value(manifest).unwrap();
+    let phone_operations = wire["provider_declarations"]["callosum"]["phone_operations"]
+        .as_array()
+        .expect("phone operations");
+    assert!(phone_operations
+        .contains(&json!({"surface":"management", "name":method, "audience":["phone"]})));
 }
 #[test]
 fn declares_registration_channel_without_changing_capabilities() {

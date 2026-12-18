@@ -45,7 +45,7 @@
             "action_label": "navigate",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting a Fonso navigate to with “Test Mail”",
+            "label": "Ask first before letting a Fonso navigate with “Test Mail”",
             "setting": null,
             "targets": [
               "web.host"
@@ -61,7 +61,7 @@
             "action_label": "send",
             "default": "ask_first",
             "in_force": "ask_first",
-            "label": "Ask first before letting a Fonso send mail to with “Test Mail”",
+            "label": "Ask first before letting a Fonso send mail with “Test Mail”",
             "setting": null,
             "targets": [
               "email"

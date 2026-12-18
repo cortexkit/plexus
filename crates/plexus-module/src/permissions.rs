@@ -343,7 +343,7 @@ pub(super) fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Opti
         "holder":{"kind":"agent", "agent_id":rule.agent_id, "label":holder},
         "subject_label":"Gmail", "scope":"email_send", "scope_label":email_rule_label(rule, &holder),
         "granted_at_ms": rule.created_at_ms,
-        "email_scope": {"method":"gmail", "computer":computer, "account":rule.account,
+        "email_scope": {"method":"gmail", "computer":computer, "connection_id":rule.connection_id, "account":rule.account,
             "from":[rule.account.address], "recipients":rule.recipients},
     });
     if rule.effect == RuleEffect::Deny {

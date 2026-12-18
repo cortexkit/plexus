@@ -236,7 +236,7 @@
             "action_label": "navigate",
             "default": "ask_first",
             "in_force": "block",
-            "label": "The connection setting blocks calls to navigate to with “Test Mail”",
+            "label": "The connection setting blocks calls to navigate with “Test Mail”",
             "setting": null,
             "targets": [
               "web.host"
@@ -252,7 +252,7 @@
             "action_label": "send",
             "default": "ask_first",
             "in_force": "block",
-            "label": "The connection setting blocks calls to send mail to with “Test Mail”",
+            "label": "The connection setting blocks calls to send mail with “Test Mail”",
             "setting": null,
             "targets": [
               "email"

@@ -19,7 +19,7 @@
             "available": false,
             "default": "ask_first",
             "in_force": "allow",
-            "label": "The connection setting allows calls to send mail to with “Test Mail”",
+            "label": "The connection setting allows calls to send mail with “Test Mail”",
             "setting": "allow",
             "targets": [
               "email"
