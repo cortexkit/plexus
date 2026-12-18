@@ -441,6 +441,73 @@ async fn agent_plugins_review_samples_match_the_real_handler() {
 }
 
 #[tokio::test]
+async fn email_tools_review_samples_match_the_real_handler() {
+    const NAME: &str = "@sample-labs/plugin-example-mail";
+    let next = SignedFolder::from_dir(&vectors().join("valid-email-tools"));
+    let mut members = next.members.clone();
+    let mut ck: Value = serde_json::from_slice(&members.remove("ck.json").unwrap()).unwrap();
+    let mut portable: Value = serde_json::from_slice(&members["plugin.json"]).unwrap();
+    let mut mcp: Value = serde_json::from_slice(&members["mcp.json"]).unwrap();
+    ck["version"] = json!("0.9.0");
+    portable["version"] = ck["version"].clone();
+    for tool in mcp["mcpServers"]["mail"]["extensions"]["io.cortexkit"]["tools"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        for member in ["args_allowed", "args_fixed", "email_send", "unavailable"] {
+            tool.as_object_mut().unwrap().remove(member);
+        }
+    }
+    members.insert("plugin.json".into(), serde_json::to_vec(&portable).unwrap());
+    members.insert("mcp.json".into(), serde_json::to_vec(&mcp).unwrap());
+    let old = SignedFolder::assemble(ck, members);
+    let store = crate::test_support::open_memory_store("email-tools-review-update");
+    apply_pins_for_test(&store, &Folders(&[&old]), vec![old.pin.clone()]).await;
+    store
+        .grant_catalog_plugin_access(
+            AGENT,
+            NAME,
+            old.pin["manifest_sha256"].as_str().unwrap(),
+            "first-review",
+        )
+        .unwrap();
+    assert_eq!(
+        store.catalog_plugin_access_state(AGENT, NAME).unwrap(),
+        PluginAccessState::Granted
+    );
+    let update = dispatch(
+        CHECK,
+        &json!({"plan_id":"agent-plugins-check","review":"compact/v2","packages":[next.pin]}),
+        &Folders(&[&next]),
+        &store,
+        &EmptyFleet,
+    )
+    .await;
+    let root = fixtures().join("plugin-review-v3.1");
+    let regenerate =
+        std::env::var("PLEXUS_REGENERATE_PLUGIN_REVIEW_V3_1_REPLIES").as_deref() == Ok("1");
+    for (name, reply) in [
+        ("email-tools-first-install", check(&next).await),
+        ("email-tools-update", update),
+    ] {
+        assert_eq!(reply["result"]["ok"], true, "{name}: {reply}");
+        let actual = serde_json::to_vec(&reply).unwrap();
+        let path = root.join(format!("{name}.json"));
+        if regenerate {
+            fs::create_dir_all(&root).unwrap();
+            fs::write(path, actual).unwrap();
+        } else {
+            assert_eq!(
+                String::from_utf8(actual).unwrap(),
+                fs::read_to_string(path).unwrap(),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn skills_only_review_keeps_the_v2_shape_and_bytes() {
     let folder = SignedFolder::plugin(
         "@cortexkit/plugin-skills-only",
