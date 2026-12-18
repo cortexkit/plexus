@@ -343,7 +343,16 @@ async fn review_packages(
             // The exact installed pin was reviewed when it was installed. A package
             // published in a format this build no longer reads stays usable, and is
             // left out of the review instead of refusing every other package.
-            Err(error) if unchanged && error.code == "manifest_invalid" => continue,
+            Err(error) if unchanged && error.code == "manifest_invalid" => {
+                // Entorhinal requires a card line for every plain entry it sends,
+                // even in a generation check that shows no card.
+                let title = install
+                    .and_then(|row| blocking_section(|| store.cached_manifest(&row.key)).ok())
+                    .map(|manifest| manifest.name.clone())
+                    .unwrap_or_else(|| package.name.clone());
+                sections.push(format!("{title}: already installed, unchanged."));
+                continue;
+            }
             Err(error) => {
                 refusals.push(error.entry(&package.name));
                 continue;
