@@ -2429,10 +2429,17 @@ mod tests {
 
     #[test]
     fn timeout_after_the_request_was_written_is_outcome_unknown() {
-        let (endpoint, task) = start_server(1, |_index, _request| {
-            // The request was fully read before this sleep, so the timeout fires
-            // after the write: the vendor may have acted on it.
-            std::thread::sleep(Duration::from_millis(150));
+        let (read, reads) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (endpoint, task) = start_server(1, move |_index, _request| {
+            // The fixture calls this handler only after reading the whole
+            // request, so the request was written before the client timed
+            // out: the vendor may have acted on it. Hold the answer until
+            // dispatch has returned, so the timeout always fires while the
+            // vendor still holds it. The 10 s bound outlasts the client's
+            // timeout and only ends the hold if the client never gives up.
+            read.send(()).unwrap();
+            let _ = released.recv_timeout(Duration::from_secs(10));
             http_response(200, r#"{"ok":true}"#)
         });
         let mut rest_config = config(
@@ -2442,13 +2449,19 @@ mod tests {
                 http_op(HttpMethod::Get, "/v1/issues/{issue_id}"),
             )],
         );
-        rest_config.request_timeout = Duration::from_millis(40);
+        // Long enough that connect and write always fit on a slow hosted
+        // runner; the held answer, not this value, makes the timeout fire.
+        rest_config.request_timeout = Duration::from_secs(3);
         let transport = RestTransport::new(rest_config);
         let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
         let result = transport.dispatch(
             request("rest", "get_issue", json!({"issue_id": "1"})),
             &credential,
         );
+        let _ = release.send(());
+        reads
+            .recv_timeout(crate::bounded::WAIT)
+            .expect("the vendor read the whole request");
         assert_eq!(result.transmission, TransmissionState::OutcomeUnknown);
         assert_eq!(result.retryability, Retryability::Terminal);
         assert_eq!(result.error_code.as_deref(), Some("timeout"));
