@@ -6,6 +6,17 @@ use crate::test_scratch::Scratch;
 use crate::CredentialSource;
 use std::thread;
 
+/// A per-request timeout that connect and write always fit within on a slow
+/// hosted runner. Tests that need a timeout to fire hold the stub's answer
+/// on a channel instead of racing a short timeout against a sleep, so a
+/// generous value costs only its own duration and never decides the outcome.
+const SLOW_HOST_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long a stub holds an answer the test has not released yet. Longer
+/// than `SLOW_HOST_REQUEST_TIMEOUT`, so the client's timeout always fires
+/// first; it only ends the hold if the client never gives up.
+const HELD_RESPONSE_BOUND: Duration = Duration::from_secs(10);
+
 #[test]
 fn mcp_lookup_reserves_lease_before_releasing_the_pool_map() {
     for discovery in [false, true] {
@@ -293,20 +304,26 @@ fn sse_matching_answer_finishes_without_waiting_for_stream_eof() {
 fn initialize_timeout_is_not_sent_with_zero_tool_calls() {
     let calls = Arc::new(AtomicU64::new(0));
     let observed = Arc::clone(&calls);
+    let (release, released) = std::sync::mpsc::channel::<()>();
     let (endpoint, task) = start_server(1, move |_, wire| {
         if wire.contains("tools/call") {
             observed.fetch_add(1, Ordering::Relaxed);
         }
         assert!(wire.contains("initialize"));
-        thread::sleep(Duration::from_millis(150));
+        // Hold the initialize answer until the test has seen dispatch return,
+        // so the client's timeout always fires during initialize, never
+        // during the discovery probe before it. The bound only stops a client
+        // that ignores its timeout from hanging the test.
+        let _ = released.recv_timeout(HELD_RESPONSE_BOUND);
         response(200, r#"{"id":1,"result":{}}"#, "")
     });
     let mut cfg = config(endpoint);
-    cfg.request_timeout = Duration::from_millis(40);
+    cfg.request_timeout = SLOW_HOST_REQUEST_TIMEOUT;
     let result = McpRemoteTransport::new(cfg).dispatch(
         request("init-timeout", "write_tool"),
         &ResolvedCredential::anonymous(),
     );
+    let _ = release.send(());
     task.join().unwrap();
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(result.transmission, TransmissionState::NotSent);
@@ -718,21 +735,32 @@ fn a_json_payload_in_an_mcp_text_block_is_decoded() {
 
 #[test]
 fn request_timeout_is_outcome_unknown_and_is_not_retried() {
-    let (endpoint, task) = start_server(3, |index, _request| {
+    let (read, reads) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (endpoint, task) = start_server(3, move |index, _request| {
         if index == 0 {
             return response(200, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#, "");
         }
         if index == 1 {
             return notification_response();
         }
-        std::thread::sleep(Duration::from_millis(150));
+        // The fixture calls this handler only after reading the whole
+        // request, so the tool call is on the wire before the client times
+        // out. Hold the answer until dispatch has returned, so the timeout
+        // always fires while the vendor still holds it.
+        read.send(()).unwrap();
+        let _ = released.recv_timeout(HELD_RESPONSE_BOUND);
         response(200, r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#, "")
     });
     let mut remote_config = config(endpoint);
-    remote_config.request_timeout = Duration::from_millis(40);
+    remote_config.request_timeout = SLOW_HOST_REQUEST_TIMEOUT;
     let transport = McpRemoteTransport::new(remote_config);
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let result = transport.dispatch(request("timeout", "read_tool"), &credential);
+    let _ = release.send(());
+    reads
+        .recv_timeout(crate::bounded::WAIT)
+        .expect("the vendor read the whole tool call");
     assert_eq!(result.transmission, TransmissionState::OutcomeUnknown);
     assert_eq!(result.retryability, Retryability::Terminal);
     task.join().expect("timeout server exits after one request");

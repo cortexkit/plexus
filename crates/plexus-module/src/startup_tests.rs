@@ -905,9 +905,13 @@ async fn stop_notice_during_warmup_exits_without_waiting_for_startup() {
         .await
     });
     hello(&mut input, &mut responses).await;
+    // Composition starts only after the store is created, migrated and has
+    // ingested the catalog, which outlasted RESPONSE_DEADLINE on a loaded
+    // Windows runner. Wait for the event itself under the store start-up
+    // bound, which only catches a hang.
     recv_within(
         async { composing.await.ok() },
-        RESPONSE_DEADLINE,
+        READY_UPDATE_DEADLINE,
         "composition delay reached",
     )
     .await;
