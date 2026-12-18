@@ -14,6 +14,7 @@ mod ci_runs;
 pub(crate) use accounting::forget_subscription;
 pub use accounting::{poll_accounting_metrics, DropReason};
 use budget::expired as pass_budget_expired;
+pub use budget::{LegInFlight, LegMarker, VendorLegWatch};
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -1402,6 +1403,9 @@ pub(crate) fn strategy_for(
 }
 
 pub(crate) const CONNECTOR_HOME_NOT_HELD: &str = "connector_home_not_held";
+/// Deferral reason for a poll that held back a vendor leg because its
+/// scheduler is stopping.
+pub(crate) const SCHEDULER_STOPPING: &str = "scheduler_stopping";
 
 /// The terminal state of one poll cycle. Callers (and tests) assert on this and
 /// on the stored subscription state; the two together prove each guard.
@@ -1792,7 +1796,52 @@ where
         subscription: &TriggerSubscription,
         deadline: Option<std::time::Instant>,
     ) -> PollCycle {
-        let cycle = budget::with_deadline(deadline, || {
+        self.poll_with_limits(
+            principal,
+            subscription,
+            budget::PollLimits {
+                deadline,
+                shutdown: None,
+            },
+        )
+    }
+
+    /// [`Self::poll_loaded`] under a scheduler that may be stopping.
+    ///
+    /// Every vendor leg checks `stop` right before it is authorized and sent;
+    /// once it is set, no further leg goes out and the poll ends as
+    /// [`PollCycle::Deferred`] without committing anything. A leg already sent
+    /// cannot be recalled, so it runs to its answer or timeout; while it does,
+    /// `legs` names it.
+    pub(crate) fn poll_scheduled(
+        &self,
+        principal: &str,
+        subscription: &TriggerSubscription,
+        deadline: Option<std::time::Instant>,
+        stop: &Arc<std::sync::atomic::AtomicBool>,
+        legs: &VendorLegWatch,
+    ) -> PollCycle {
+        self.poll_with_limits(
+            principal,
+            subscription,
+            budget::PollLimits {
+                deadline,
+                shutdown: Some(Arc::new(budget::PollShutdown::new(
+                    Arc::clone(stop),
+                    &subscription.subscription_id,
+                    legs.clone(),
+                ))),
+            },
+        )
+    }
+
+    fn poll_with_limits(
+        &self,
+        principal: &str,
+        subscription: &TriggerSubscription,
+        limits: budget::PollLimits,
+    ) -> PollCycle {
+        let cycle = budget::with_limits(limits, || {
             if pass_budget_expired() {
                 return PollCycle::Deferred {
                     reason: "poll_pass_budget".into(),
@@ -2202,7 +2251,7 @@ where
         } else {
             None
         };
-        if request.is_none() || pass_budget_expired() {
+        if request.is_none() || pass_budget_expired() || budget::shutdown_requested() {
             if resolution_due && request.is_none() {
                 store
                     .record_repo_id_resolution(&name, None, at_ms)
@@ -2403,7 +2452,7 @@ where
             subscription_id: subscription.subscription_id.clone(),
             fixed_args: subscription.fixed_args.clone(),
             action_failure: Arc::clone(&action_failure),
-            deadline: budget::deadline(),
+            limits: budget::current(),
         };
         let observed = match sandbox.run(&probe.script_source, json!({}), &schema, invoker) {
             Ok(value) => probe_value_json(&value),
@@ -2449,6 +2498,9 @@ where
             })
             .collect();
         let retire = probe.rearm == "once" && !inputs.is_empty();
+        if let Some(stopped) = stopped_before_commit() {
+            return stopped;
+        }
         match store.commit_probe_success(
             principal,
             &subscription.connection_id,
@@ -2588,7 +2640,10 @@ where
                 self.suspend(principal, subscription_id, denial.reason_code())
             }
             GovernedReadFailure::NotSent { ref code, .. }
-                if matches!(code.as_str(), "poll_pass_budget" | CONNECTOR_HOME_NOT_HELD) =>
+                if matches!(
+                    code.as_str(),
+                    "poll_pass_budget" | CONNECTOR_HOME_NOT_HELD | SCHEDULER_STOPPING
+                ) =>
             {
                 PollCycle::Deferred {
                     reason: code.clone(),
@@ -2779,6 +2834,9 @@ where
         }
         let (actor_logins, envelope_contexts) =
             self.enrich_actor_logins(principal, subscription, &advance.events, item_kind);
+        if let Some(stopped) = stopped_before_commit() {
+            return stopped;
+        }
         let inputs: Vec<KeyedPollEventInput<'_>> = advance
             .events
             .iter()
@@ -3947,6 +4005,19 @@ pub(crate) fn needs_credential_repair(cycle: &PollCycle) -> bool {
 /// successful poll on the connection removes the entry and logs the recovery
 /// once. Logging on state changes only keeps a credential shared by many
 /// watches from writing a line per watch per poll.
+/// The outcome for a poll that held back a vendor leg because its scheduler is
+/// stopping, or `None` to go on and commit.
+///
+/// Checked right before each commit: an actor or page read that was held back
+/// leaves the gathered result incomplete, so nothing of it is committed. The
+/// deferral does not count toward the failure streak or record a coverage
+/// gap, and the watch stays due for the next run.
+fn stopped_before_commit() -> Option<PollCycle> {
+    budget::shutdown_refused_a_leg().then(|| PollCycle::Deferred {
+        reason: SCHEDULER_STOPPING.into(),
+    })
+}
+
 fn track_credential_repair(principal: &str, connection_id: &str, cycle: &PollCycle) {
     let connection = format!("{principal}/{connection_id}");
     match cycle {
@@ -4070,12 +4141,21 @@ where
             message: "poll pass deadline reached".into(),
         });
     }
+    // The last point at which a stopping scheduler can keep a leg from going
+    // out: once dispatched, a blocking vendor call cannot be recalled.
+    if budget::refuse_leg_for_shutdown() {
+        return Err(GovernedReadFailure::NotSent {
+            code: SCHEDULER_STOPPING.into(),
+            message: "the scheduler is stopping".into(),
+        });
+    }
     let reservation = engine.authorize(request).map_err(|denial| match denial {
         Denial::StoreFailure => GovernedReadFailure::StoreFailed {
             reason: "store_failure".to_string(),
         },
         denial => GovernedReadFailure::Denied(denial),
     })?;
+    let _in_flight = budget::enter_leg(&reservation.connection_id, &reservation.action);
     match engine.revalidate_and_dispatch(&reservation).outcome {
         TransportOutcome::Completed { response } => Ok(response),
         TransportOutcome::VendorFailed { code, message } => {
@@ -4150,7 +4230,8 @@ where
     subscription_id: String,
     fixed_args: Value,
     action_failure: Arc<Mutex<Option<ProbeActionFailure>>>,
-    deadline: Option<std::time::Instant>,
+    /// The poll's limits, carried to the worker thread that sends the leg.
+    limits: budget::PollLimits,
 }
 
 impl<C, T> ActionInvoker for ProbeActionDispatch<C, T>
@@ -4201,7 +4282,7 @@ where
         let connection_id = self.connection_id.clone();
         let subscription_id = self.subscription_id.clone();
         let action = action.to_string();
-        let deadline = self.deadline;
+        let limits = self.limits.clone();
         let abandoned = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_abandoned = Arc::clone(&abandoned);
         let (sender, receiver) = mpsc::channel();
@@ -4221,7 +4302,7 @@ where
                     }));
                     return;
                 }
-                let result = budget::with_deadline(deadline, || {
+                let result = budget::with_limits(limits, || {
                     dispatch_probe_action(
                         &engine,
                         &principal,

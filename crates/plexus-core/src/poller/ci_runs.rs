@@ -716,6 +716,9 @@ where
             })
             .collect::<Vec<_>>();
         let mut relay_activity = Vec::new();
+        if let Some(stopped) = super::stopped_before_commit() {
+            return stopped;
+        }
         match store.commit_keyed_poll_success_observing_relay(
             principal,
             &sub.connection_id,

@@ -303,6 +303,8 @@ where
     pass_budget: std::time::Duration,
     approval_retry_budget: std::time::Duration,
     stop: Arc<AtomicBool>,
+    /// The vendor leg a poll of this scheduler is waiting on, if any.
+    vendor_legs: crate::poller::VendorLegWatch,
     connector_home: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     resume_after: Mutex<Option<(String, String)>>,
     last_housekeeping: Mutex<Option<std::time::Instant>>,
@@ -372,6 +374,7 @@ where
             pass_budget: POLL_PASS_BUDGET,
             approval_retry_budget: WAITING_APPROVAL_RETRY_BUDGET,
             stop: Arc::new(AtomicBool::new(false)),
+            vendor_legs: Default::default(),
             connector_home: None,
             resume_after: Mutex::new(None),
             last_housekeeping: Mutex::new(None),
@@ -391,12 +394,20 @@ where
         self.audit_retention_window_ms = window_ms;
     }
 
-    /// Stop starting work when the owner sets this flag. Checks happen only
-    /// between phases and whole subscription polls: an in-flight poll must
-    /// finish recording its attempt and committing its result before stopping.
+    /// Stop starting work when the owner sets this flag. Checks happen between
+    /// phases and whole subscription polls, and inside a poll right before each
+    /// vendor leg is sent. A poll that holds a leg back ends deferred and
+    /// commits nothing. A leg already sent cannot be recalled: the poll waits
+    /// for its answer or timeout, then commits as usual.
     pub fn with_stop_flag(mut self, stop: Arc<AtomicBool>) -> Self {
         self.stop = stop;
         self
+    }
+
+    /// The vendor leg this scheduler's current poll is waiting on, so shutdown
+    /// can tell a pass blocked on a vendor from one stuck elsewhere.
+    pub fn vendor_leg_watch(&self) -> crate::poller::VendorLegWatch {
+        self.vendor_legs.clone()
     }
 
     pub fn with_connector_home_check(
@@ -757,9 +768,13 @@ where
                     // A simulated deadline cannot bound real transport I/O.
                     // The scheduler still uses it to decide when to start a poll.
                     let poll_deadline = test_clock.is_none().then_some(deadline);
-                    let cycle = self
-                        .poller
-                        .poll_loaded(&principal, &subscription, poll_deadline);
+                    let cycle = self.poller.poll_scheduled(
+                        &principal,
+                        &subscription,
+                        poll_deadline,
+                        &self.stop,
+                        &self.vendor_legs,
+                    );
                     let lost_home = matches!(&cycle, PollCycle::Deferred { reason }
                         if reason == crate::poller::CONNECTOR_HOME_NOT_HELD);
                     // A miss discovered by this poll releases the remaining

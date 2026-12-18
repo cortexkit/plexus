@@ -1426,6 +1426,80 @@ async fn shutdown_aborts_a_task_that_does_not_stop_within_its_grace() {
     assert!(abort.is_finished(), "the stuck task must be aborted");
 }
 
+/// A scheduler that overruns its shutdown grace while waiting on a vendor
+/// leg is doing what a blocking leg must do, so shutdown names the leg at
+/// info instead of warning. Without a leg in flight the warning stays.
+#[test]
+fn shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription() {
+    const TEST: &str =
+        "tests::shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription";
+    if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
+        let output = crate::bounded::child_output(
+            std::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args(["--exact", TEST, "--nocapture"])
+                .env("PLEXUS_LOG_STDERR_CHILD", "1"),
+            "shutdown overrun diagnostic child",
+        )
+        .expect("run shutdown overrun child");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let in_leg: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("leg-test scheduler"))
+            .collect();
+        assert_eq!(in_leg.len(), 1, "one line for the in-leg overrun: {stderr}");
+        // The leg's age varies, so check the logger and level, then the text
+        // on either side of it.
+        let parsed = cortexkit_log::parse_line(in_leg[0]).expect("fleet-formatted diagnostic");
+        assert_eq!(parsed.logger, "plexus.wire", "{}", in_leg[0]);
+        assert_eq!(
+            parsed.level,
+            cortexkit_log::ParsedLevel::Info,
+            "{}",
+            in_leg[0]
+        );
+        assert!(
+            in_leg[0].contains("leg-test scheduler task is waiting on a vendor leg for subscription sub-stuck (conn-stuck read_action, running ")
+                && in_leg[0].ends_with("at the end of its 50ms shutdown grace; aborting the task without waiting for the vendor"),
+            "{}",
+            in_leg[0]
+        );
+        let elsewhere: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("idle-test scheduler"))
+            .collect();
+        assert_eq!(
+            elsewhere.len(),
+            1,
+            "one line for the other overrun: {stderr}"
+        );
+        logging::assert_diagnostic(
+            elsewhere[0],
+            cortexkit_log::ParsedLevel::Warn,
+            "plexus.wire",
+            "idle-test scheduler task did not stop within 50ms of shutdown; aborting it",
+        );
+        return;
+    }
+    logging::init_child();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("paused runtime");
+    runtime.block_on(async {
+        let grace = std::time::Duration::from_millis(50);
+        let legs = plexus_core::poller::VendorLegWatch::default();
+        let leg = legs.enter("sub-stuck", "conn-stuck", "read_action");
+        let stuck = tokio::spawn(std::future::pending::<()>());
+        stop_task_watching("leg-test scheduler", stuck, grace, Some(&legs)).await;
+        drop(leg);
+        // The same watch with no leg in flight: the overrun is a real fault.
+        let stuck = tokio::spawn(std::future::pending::<()>());
+        stop_task_watching("idle-test scheduler", stuck, grace, Some(&legs)).await;
+    });
+}
+
 /// Send one management call bound as `principal` and return its response
 /// body through the same management handler the admin client uses.
 fn management_call(
