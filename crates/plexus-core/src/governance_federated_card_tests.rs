@@ -901,7 +901,7 @@ fn a_call_already_held_keeps_its_card_after_another_call_mints_the_row() {
             self.release
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(HANDOFF_WAIT)
                 .unwrap();
         }
         fn after_wait(&self) {}
@@ -914,7 +914,7 @@ fn a_call_already_held_keeps_its_card_after_another_call_mints_the_row() {
     }));
     std::thread::scope(|scope| {
         let waiter = scope.spawn(|| run(&held, second));
-        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        started_rx.recv_timeout(HANDOFF_WAIT).unwrap();
         requester.answer(0, "answered", Some("allow_always"));
         sent(&engine, first);
         assert_eq!(count(&db, "federated_rows"), 1);

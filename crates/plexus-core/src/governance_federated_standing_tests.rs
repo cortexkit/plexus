@@ -1,7 +1,6 @@
 use super::*;
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeStatus};
 use std::sync::Mutex;
-use std::time::Duration;
 
 pub(super) fn fixture() -> (Engine, rusqlite::Connection) {
     let (engine, db) = super::fixture();
@@ -485,14 +484,14 @@ fn revoke_during_held_describe_commits_without_waiting_and_never_admits() {
         release: Mutex::new(release_rx),
     }));
     let authorize = std::thread::spawn(move || engine.authorize(request(None)));
-    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    entered_rx.recv_timeout(HANDOFF_WAIT).unwrap();
     let (deleted_tx, deleted_rx) = std::sync::mpsc::channel();
     let revoke = std::thread::spawn(move || {
         deleted_tx
             .send(crate::permissions::revoke(&store, "direct", &id, 1).unwrap())
             .unwrap();
     });
-    let deleted = deleted_rx.recv_timeout(Duration::from_secs(5));
+    let deleted = deleted_rx.recv_timeout(HANDOFF_WAIT);
     release_tx.send(()).unwrap();
     revoke.join().unwrap();
     let result = authorize.join().unwrap();

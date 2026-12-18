@@ -279,7 +279,7 @@ fn two_held_answers_absorb_then_revoke_and_restore_cannot_remint() {
             self.release
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(HANDOFF_WAIT)
                 .unwrap();
         }
         fn after_wait(&self) {}
@@ -298,7 +298,7 @@ fn two_held_answers_absorb_then_revoke_and_restore_cannot_remint() {
             done_tx.send(()).unwrap();
             result
         });
-        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        started_rx.recv_timeout(HANDOFF_WAIT).unwrap();
         requester.answer(0, "answered", Some("allow_always"));
         sent(&engine, first.clone());
         assert_eq!(count(&db, "federated_rows"), 1);
