@@ -97,6 +97,25 @@ fn invoke_records_credentialed_but_not_anonymous_dispatches() {
     use crate::transport::MockResponse;
 
     let (engine, transport) = super::super::super::tests::granted_exa_engine("invoke-usage");
+    // Make Exa's other reviewed actions callable so each one's report can be
+    // checked against the catalog row its manifest declares.
+    engine
+        .store()
+        .seed_catalog_from_manifest("direct", "exa", "exa_rest")
+        .unwrap();
+    engine
+        .store()
+        .insert_grant(&GrantInput {
+            principal: "direct".into(),
+            connection_id: "exa".into(),
+            grant_id: "exa-other-actions".into(),
+            grantee_principal: "direct".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["get_contents".into(), "find_similar".into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        })
+        .unwrap();
     connect(
         engine.store(),
         CONNECTION,
@@ -104,30 +123,48 @@ fn invoke_records_credentialed_but_not_anonymous_dispatches() {
         "https://example.test/",
         false,
     );
-    for (connection, arguments) in [
-        ("exa", json!({"query":"fixture"})),
-        (CONNECTION, json!({"q":"fixture"})),
+    for (connection, action, arguments) in [
+        ("exa", "search", json!({"query":"fixture"})),
+        (
+            "exa",
+            "get_contents",
+            json!({"urls":["https://example.com"]}),
+        ),
+        ("exa", "find_similar", json!({"url":"https://example.com"})),
+        (CONNECTION, "search", json!({"q":"fixture"})),
     ] {
         transport.set_response(MockResponse::Success(json!({"results":[]})));
         let outcome = engine
             .invoke_held_with_usage(
-                AuthorizationRequest::new("direct", connection, "search", arguments),
+                AuthorizationRequest::new("direct", connection, action, arguments),
                 Instant::now() + Duration::from_secs(3),
                 None,
             )
             .unwrap();
-        assert_eq!(outcome.transmission, TransmissionState::Sent);
+        assert_eq!(outcome.transmission, TransmissionState::Sent, "{action}");
     }
     let requests = transport.requests();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 4);
+    // The anonymous SearXNG call reports nothing.
     let rows = engine.store().pending_usage(10).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].producer_ref, requests[0].request_id);
-    let params: Value = serde_json::from_str(&rows[0].params_json).unwrap();
-    assert_eq!(params["model"], "search");
-    assert_eq!(params["measurements"].as_array().unwrap().len(), 1);
-    assert!(params.get("budget_request_id").is_none());
-    assert!(params.get("owner").is_none());
+    assert_eq!(rows.len(), 3);
+    // Exa's reviewed manifest bills each action as its catalog row, not the
+    // app key `exa_rest` and action name, which match no rate.
+    for ((row, request), model) in
+        rows.iter()
+            .zip(&requests)
+            .zip(["search", "contents", "find-similar"])
+    {
+        assert_eq!(row.producer_ref, request.request_id);
+        let params: Value = serde_json::from_str(&row.params_json).unwrap();
+        assert_eq!(params["provider"], "exa", "{params}");
+        assert_eq!(params["model"], model, "{params}");
+        // A connector report names the vault credential its dispatch used.
+        assert_eq!(params["auth_selection"], "test:exa", "{params}");
+        assert_eq!(params["measurements"].as_array().unwrap().len(), 1);
+        assert!(params.get("budget_request_id").is_none());
+        assert!(params.get("owner").is_none());
+    }
 }
 
 struct Recorded {

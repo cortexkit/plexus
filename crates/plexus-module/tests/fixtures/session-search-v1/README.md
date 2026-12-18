@@ -22,11 +22,11 @@ Session scope (one scope, `session-search` epoch 1, synced by `prefrontal`):
 | --- | --- | --- |
 | `01-broca-web-search.reply.json` | 1 | `web_search` carried by `reserved:broca` is allowed |
 | `01-broca-budget-verdict.request.json` | 1 | spend check carries `project_id`, no `agent_id` |
-| `01-broca-usage.request.json` | 1 | usage report owner carries `project_id`, no `agent_id` |
+| `01-broca-usage.request.json` | 1 | usage report owner carries `project_id`, no `agent_id`; `auth_selection` names the vault credential the search was sent with |
 | `01-broca-audit.json` | 5 | audit row: `scope_kind` head, no agent, carrier as acting principal |
 | `02-thalamus-web-search.reply.json` | 2 | same search carried by `reserved:thalamus-harness` is allowed |
 | `02-thalamus-budget-verdict.request.json` | 2 | spend check carries `project_id`, no `agent_id` |
-| `02-thalamus-usage.request.json` | 2 | usage report owner carries `project_id`, no `agent_id` |
+| `02-thalamus-usage.request.json` | 2 | usage report owner carries `project_id`, no `agent_id`; `auth_selection` names the vault credential the search was sent with |
 | `03-code-search.reply.json` | 3 | `github_code_search` from the session scope (carried by `reserved:broca`) is allowed |
 | `04-control-refused.reply.json` | 4 | same scope carried by `reserved:aft` (no search grant) is refused with the existing `web_search_not_granted` refusal; it never reaches the spend check and reports no usage |
 

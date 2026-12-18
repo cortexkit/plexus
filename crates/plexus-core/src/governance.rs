@@ -2542,11 +2542,37 @@ where
             self.abandon_marked_transmit(reservation);
             self.abandon_unsent_reservation(reservation);
         }
+        // The reviewed manifest may name the Model Catalog row a connector
+        // action is billed as; without one the report keeps the app key and
+        // action name. Read it only when a connector report can be written.
+        let manifest = (search_usage.is_none() && self.connector_usage_owner.is_some())
+            .then(|| {
+                self.store
+                    .parsed_manifest(crate::storage::CATALOG_PRINCIPAL, &connection.app_key)
+                    .ok()
+                    .flatten()
+                    .and_then(Result::ok)
+            })
+            .flatten();
+        let billed_as = manifest
+            .as_deref()
+            .and_then(|manifest| {
+                manifest
+                    .actions_baseline
+                    .iter()
+                    .find(|action| action.name == reservation.action)
+            })
+            .and_then(|action| action.usage.as_ref());
         let usage = || {
+            // Name the vault credential this dispatch resolved the key from,
+            // not one read separately, so a rebind cannot mislabel the call.
+            let auth_selection = handle
+                .as_ref()
+                .map(|crate::credentials::ConnectionCredentialBinding::Reference(id)| id.as_str());
             if response.transmission == TransmissionState::NotSent {
                 None
             } else if let Some(build) = search_usage {
-                build(&response)
+                build(&response).map(|report| report.with_auth_selection(auth_selection))
             } else {
                 self.connector_usage_owner
                     .as_ref()
@@ -2554,11 +2580,13 @@ where
                     .map(|owner| {
                         crate::usage::Report::request(
                             &reservation.request_id,
-                            &connection.app_key,
-                            &reservation.action,
+                            billed_as
+                                .map_or(connection.app_key.as_str(), |row| row.provider.as_str()),
+                            billed_as.map_or(reservation.action.as_str(), |row| row.model.as_str()),
                             occurred_at_ms,
                             Some(owner),
                         )
+                        .with_auth_selection(auth_selection)
                     })
             }
         };
