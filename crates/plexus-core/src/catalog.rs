@@ -21,6 +21,11 @@ use cortexkit_store::StoreError;
 /// Classify an action against the reviewed manifest, not an unreviewed catalog row.
 /// Missing or invalid authority is treated as facade-only so an ordinary invoke
 /// cannot bypass the facade when classification fails.
+///
+/// A manifest that takes its tool list from the server names only its
+/// exceptions in `actions_baseline`, so a tool absent there is an ordinary
+/// server-listed tool, not an unreviewed one. Facade-only actions are GitHub
+/// REST actions, which such a manifest cannot declare.
 pub fn facade_only_from_stored_manifest(store: &PlexusStore, action: &CatalogAction) -> bool {
     let Ok(Some(connection)) = store.connection(&action.principal, &action.connection_id) else {
         return true;
@@ -31,11 +36,14 @@ pub fn facade_only_from_stored_manifest(store: &PlexusStore, action: &CatalogAct
     let Ok(manifest) = crate::manifest::validated_manifest(&value) else {
         return true;
     };
-    manifest
+    match manifest
         .actions_baseline
         .iter()
         .find(|declared| declared.name == action.name)
-        .is_none_or(|declared| declared.facade_only)
+    {
+        Some(declared) => declared.facade_only,
+        None => manifest.tools != Some(crate::manifest::Tools::FromServer),
+    }
 }
 
 /// Whether this call performed successful catalog discovery or used an existing observation.
