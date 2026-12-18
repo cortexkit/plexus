@@ -560,6 +560,46 @@ fn missing_manifest_or_action_is_classified_facade_only() {
     assert!(facade_only_from_stored_manifest(&store, &action));
 }
 
+/// A manifest that takes its tools from the server lists only exceptions in
+/// `actions_baseline`. Its server-listed tools must not read as facade-only,
+/// or every plugin call is refused `bot_action_requires_facade`.
+#[test]
+fn server_listed_tools_are_not_facade_only() {
+    let (store, _) = installed_catalog();
+    let manifest = ingest_value(json!({
+        "schema_version": 1, "key": "server_plugin", "name": "Plugin fixture",
+        "description": "A server-listed test connector", "tools": "from_server",
+        "reuse_path": "mcp_direct", "reuse_rationale": "test fixture", "tier": "S1",
+        "transport": {"kind": "mcp_remote", "url": "https://example.invalid/mcp"},
+        "auth": {"mode": "none"}, "credential_bindings": [],
+        "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+        "actions_baseline": [],
+        "defaults": {"ask_first_risk": ["write"], "rate_limit": {"calls_per_min": 60}},
+        "availability": "ga"
+    }))
+    .unwrap();
+    store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
+    store
+        .insert_connection(
+            "direct",
+            "plugin-server",
+            "server_plugin",
+            "active",
+            &json!({}),
+        )
+        .unwrap();
+    let mut action = store
+        .catalog_action("direct", "github-connection", "github.issue.get")
+        .unwrap()
+        .unwrap();
+    action.connection_id = "plugin-server".into();
+    action.name = "whoami".into();
+    assert!(!facade_only_from_stored_manifest(&store, &action));
+    // A reviewed manifest keeps failing closed on an undeclared action.
+    action.connection_id = "github-connection".into();
+    assert!(facade_only_from_stored_manifest(&store, &action));
+}
+
 /// The facade enforces its reaction list because nothing validates the
 /// catalog's args_schema on invoke. The shipped catalog and that list must name
 /// the same reactions, or one of them is lying about what an agent may place.

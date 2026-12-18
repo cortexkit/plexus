@@ -668,7 +668,12 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
     }
     selectors.extend(tags.iter().rev().cloned());
     let arguments = json!({"preset":"head","params":{"tools":selectors}});
-    let wire = catalog_reply(arguments.as_object().unwrap(), &snapshot, false).unwrap();
+    let wire = catalog_reply(
+        arguments.as_object().unwrap(),
+        &snapshot,
+        CatalogReader::Default,
+    )
+    .unwrap();
     let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
     check_capability_guides(&answer).unwrap();
     assert_eq!(answer.tools.len(), 35);

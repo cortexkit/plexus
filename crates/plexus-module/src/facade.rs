@@ -486,10 +486,25 @@ fn facade_tool_reply_inner(
         // Metadata needs only the existing route admission, not connector
         // authority. Composition is opaque, so secret-shaped keys inside it
         // must not pass through the connector-argument filter.
+        // Automations reads the catalog on its program's own route and admits
+        // only the plugin tools listed there, so that read lists the plugins
+        // the run's Fonso may use now. Listing grants nothing: each call
+        // still passes both grant checks at dispatch.
+        let code_program_agent = route_scope
+            .as_ref()
+            .and_then(CallScope::plugin_run_agent)
+            .filter(|_| local_code_program && principal_key == principal::BASAL_PRINCIPAL);
         let answer = if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG
             && principal::is_tool_display_reader(&principal)
         {
             tool_provider::display_catalog_reply(arguments, &plugins)
+        } else if let (cortexkit_role_tool_provider::ops::TOOL_CATALOG, Some(agent)) =
+            (name, code_program_agent)
+        {
+            let engine = &state.runtime.engine;
+            tool_provider::code_program_catalog_reply(arguments, &plugins, &|connection| {
+                engine.plugin_granted_now(connection, agent)
+            })
         } else {
             tool_provider::reply_for_snapshot(name, arguments, &plugins)
         };
