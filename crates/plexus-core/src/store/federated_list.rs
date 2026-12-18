@@ -75,32 +75,7 @@ impl PlexusStore {
     ) -> Result<Vec<Value>, ListError> {
         // Release the connection before describing: a revoke must never wait
         // for the daemon while holding the store's writer fence.
-        let rows: Vec<Row> = self.inner.with_read(|conn| {
-            conn.prepare(
-                "SELECT id,peer_fingerprint,pairing_id,peer_class,selector,claim_json,
-                    peer_name,owner_principal,subject,scope,effect,granted_at_ms,card_ref
-                 FROM federated_rows ORDER BY id",
-            )?
-            .query_map([], |row| {
-                let claim: Option<String> = row.get(5)?;
-                Ok(Row {
-                    id: row.get(0)?,
-                    fingerprint: row.get(1)?,
-                    pairing: row.get(2)?,
-                    peer_class: row.get(3)?,
-                    selector: row.get(4)?,
-                    claim: claim.as_deref().map(parse_json_column).transpose()?,
-                    peer_name: row.get(6)?,
-                    owner: row.get(7)?,
-                    subject: row.get(8)?,
-                    scope: row.get(9)?,
-                    effect: row.get(10)?,
-                    granted_at_ms: row.get(11)?,
-                    card_ref: row.get(12)?,
-                })
-            })?
-            .collect()
-        })?;
+        let rows = self.federated_rows(None)?;
         let pairs: BTreeSet<_> = rows
             .iter()
             .map(|row| (&row.fingerprint, &row.pairing))
@@ -144,6 +119,58 @@ impl PlexusStore {
             .map(|row| row.to_wire(self))
             .collect()
     }
+
+    /// One federated row as `permissions.list` shows it, read without
+    /// checking peer liveness, so a revoke can tell whether it removes a
+    /// standing denial. `None` when no row has this id.
+    pub fn federated_revoke_row(&self, id: &str) -> Result<Option<FederatedRevokeRow>, ListError> {
+        let Some(row) = self.federated_rows(Some(id))?.into_iter().next() else {
+            return Ok(None);
+        };
+        if row.effect != "deny" {
+            return Ok(Some(FederatedRevokeRow::Allow));
+        }
+        row.to_wire(self)
+            .map(|wire| Some(FederatedRevokeRow::Deny(wire)))
+    }
+
+    /// Every federated row, or the one with `id`, in id order.
+    fn federated_rows(&self, id: Option<&str>) -> Result<Vec<Row>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(
+                "SELECT id,peer_fingerprint,pairing_id,peer_class,selector,claim_json,
+                    peer_name,owner_principal,subject,scope,effect,granted_at_ms,card_ref
+                 FROM federated_rows WHERE ?1 IS NULL OR id=?1 ORDER BY id",
+            )?
+            .query_map([id], |row| {
+                let claim: Option<String> = row.get(5)?;
+                Ok(Row {
+                    id: row.get(0)?,
+                    fingerprint: row.get(1)?,
+                    pairing: row.get(2)?,
+                    peer_class: row.get(3)?,
+                    selector: row.get(4)?,
+                    claim: claim.as_deref().map(parse_json_column).transpose()?,
+                    peer_name: row.get(6)?,
+                    owner: row.get(7)?,
+                    subject: row.get(8)?,
+                    scope: row.get(9)?,
+                    effect: row.get(10)?,
+                    granted_at_ms: row.get(11)?,
+                    card_ref: row.get(12)?,
+                })
+            })?
+            .collect()
+        })
+    }
+}
+
+/// What a revoke of one federated row would remove.
+pub enum FederatedRevokeRow {
+    /// A standing allow.
+    Allow,
+    /// A standing denial, with its `permissions.list` row.
+    Deny(Value),
 }
 
 impl Row {

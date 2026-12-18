@@ -51,20 +51,23 @@ pub(crate) fn label(text: &str, max_chars: usize, fallback: &str) -> String {
 }
 
 pub(crate) async fn agent_name(state: &crate::ModuleState, agent_id: &str) -> String {
+    fleet_label(state, agent_id)
+        .await
+        .unwrap_or_else(|| agent_id.to_owned())
+}
+
+/// The agent's name from the fleet, or `None` when the fleet doesn't name it.
+pub(crate) async fn fleet_label(state: &crate::ModuleState, agent_id: &str) -> Option<String> {
     use crate::catalog_consumer::{card_fleet_labels, EntorhinalFleet};
 
     #[cfg(test)]
     if let Some(fleet) = state.runtime.plugin_access_fleet.as_ref() {
-        return card_fleet_labels(fleet, &[agent_id])
-            .await
-            .remove(agent_id)
-            .unwrap_or_else(|| agent_id.to_owned());
+        return card_fleet_labels(fleet, &[agent_id]).await.remove(agent_id);
     }
     let fleet = EntorhinalFleet(state.runtime.catalog_consumer_connection_file.as_deref());
     card_fleet_labels(&fleet, &[agent_id])
         .await
         .remove(agent_id)
-        .unwrap_or_else(|| agent_id.to_owned())
 }
 
 pub(crate) fn plugin_revoke_summary(agent: &str, plugin: &str) -> String {
@@ -235,7 +238,32 @@ impl ConfirmRoute<'_> {
         method: &str,
         summary: &str,
     ) -> Result<Option<Value>, crate::ModuleError> {
-        let refusal = match confirm(
+        self.check_as(state, method, summary, false).await
+    }
+
+    /// The device check before a change that can widen access, such as
+    /// removing a standing denial. `operation` must not be in the manifest's
+    /// `confirm_operations`, so the daemon always asks the person and never
+    /// confirms silently for a trusted app. A check that could not complete
+    /// refuses exactly like a declined one, `operator_confirmation_declined`,
+    /// so apps show one outcome: nothing was removed.
+    pub async fn check_device(
+        &self,
+        state: &crate::ModuleState,
+        operation: &str,
+        summary: &str,
+    ) -> Result<Option<Value>, crate::ModuleError> {
+        self.check_as(state, operation, summary, true).await
+    }
+
+    async fn check_as(
+        &self,
+        state: &crate::ModuleState,
+        method: &str,
+        summary: &str,
+        failure_declines: bool,
+    ) -> Result<Option<Value>, crate::ModuleError> {
+        let mut refusal = match confirm(
             method,
             summary,
             self.route,
@@ -255,6 +283,9 @@ impl ConfirmRoute<'_> {
             }
             Ok(()) => return Ok(None),
         };
+        if failure_declines {
+            refusal.code = "operator_confirmation_declined";
+        }
         Ok(Some(crate::blocking_section(|| {
             audit_refusal(state, method, &refusal)
         })))

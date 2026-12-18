@@ -261,6 +261,84 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     }
 }
 
+/// tool-catalog-dynamic/v1: a code program's head-preset `tool.catalog`
+/// lists server-listed plugin tools, which the static tool list never names,
+/// with `codemode` in `modes` and their `plugin:` tag, and the static tools'
+/// entries stay as they were before any plugin was installed.
+#[tokio::test]
+async fn dynamic_catalog_lists_server_tools_for_code_programs() {
+    use sha2::{Digest, Sha256};
+
+    let (state, _) = mock_module();
+    let run = stamp(AGENT, Some(RUN));
+    let catalog = |tools: Value| json!({"name":TOOL_CATALOG, "arguments":{"preset":"head","params":{"tools":tools}}});
+    let entry = |sample: &Value, name: &str| {
+        sample["reply"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} is not listed: {sample}"))
+    };
+    let before = recorded_call(
+        &state,
+        "prefrontal",
+        run.clone(),
+        CallMode::Codemode,
+        catalog(json!(["web_search"])),
+    )
+    .await;
+    install_server_tools(&state);
+    let sample = recorded_call(
+        &state,
+        "prefrontal",
+        run,
+        CallMode::Codemode,
+        catalog(json!(["web_search", "plugin:zeta/v1"])),
+    )
+    .await;
+
+    let server = entry(&sample, "zeta_search");
+    assert!(
+        server["modes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|mode| mode == "codemode"),
+        "{server}"
+    );
+    assert_eq!(server["capabilities"], json!(["plugin:zeta/v1"]));
+    let manifest = crate::manifest::build(crate::DEFAULT_MODULE_ID);
+    assert!(
+        !serde_json::to_string(&manifest).unwrap().contains("zeta_"),
+        "the static tool list never names a server-listed tool"
+    );
+    assert!(manifest
+        .capabilities
+        .unwrap()
+        .provides
+        .iter()
+        .any(|token| token == crate::manifest::TOOL_CATALOG_DYNAMIC_CAPABILITY));
+
+    let fixed = entry(&sample, "web_search");
+    assert_eq!(fixed, entry(&before, "web_search"));
+    assert!(!fixed["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tag| tag.as_str().unwrap().starts_with("plugin:")));
+
+    pinned_in("tool-catalog-dynamic-v1", "catalog.json", &sample);
+    if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() != Ok("1") {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/tool-catalog-dynamic-v1");
+        let sums = std::fs::read_to_string(directory.join("SHA256SUMS")).unwrap();
+        let bytes = std::fs::read(directory.join("catalog.json")).unwrap();
+        assert_eq!(sums, format!("{:x}  catalog.json\n", Sha256::digest(bytes)));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();

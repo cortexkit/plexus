@@ -1081,6 +1081,9 @@ pub enum DurableRevokeOutcome {
     Revoked,
     KeptRegranted,
     NotFound,
+    /// The row is a standing denial and the revoke event did not say that the
+    /// person passed the device check, so the denial stays in place.
+    CheckRequired,
 }
 
 /// Holds back standing allows that came from a person's card answer until the
@@ -1153,21 +1156,35 @@ impl Drop for GrantRevokeDrain {
 /// once and retains its per-grant commits on partial failure. A queued revoke
 /// must compare the live row's time and remove it under one writer fence, so
 /// a concurrent grant change cannot turn an old revoke into a new one.
+///
+/// `device_checked` says the revoke event carried `check: "device"`: the
+/// person passed the device check before Cingulate accepted it. Removing a
+/// standing denial can widen access, so a denial is removed only then;
+/// otherwise it stays and the outcome is `CheckRequired`. Allows are applied
+/// the same way either way.
 pub fn apply_durable_revoke(
     store: &PlexusStore,
     id: &str,
     requested_at: i64,
     now: i64,
+    device_checked: bool,
     mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<DurableRevokeOutcome, StoreError> {
     use DurableRevokeOutcome as Outcome;
     const CALLER: &str = "reserved:cingulate";
     if id.starts_with("plxr_") || id.starts_with("plxe_") {
-        return store.apply_rule_revoke(RULE_OWNER, id, rule_revoke_actor(CALLER), requested_at);
+        return store.apply_rule_revoke(
+            RULE_OWNER,
+            id,
+            rule_revoke_actor(CALLER),
+            requested_at,
+            device_checked,
+        );
     }
     if id.starts_with("plxf_") {
-        return store.apply_federated_revoke(id, CALLER, requested_at, now);
+        return store.apply_federated_revoke(id, CALLER, requested_at, now, device_checked);
     }
+    // The remaining namespace, `plx_`, lists only allows.
     if !id.starts_with("plx_") {
         return Ok(Outcome::NotFound);
     }

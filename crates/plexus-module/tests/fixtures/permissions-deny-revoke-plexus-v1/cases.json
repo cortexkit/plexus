@@ -1,0 +1,735 @@
+{
+  "cases": {
+    "approvals-revoke-deny": {
+      "operator_confirm": null,
+      "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxr_deny"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "reserved:cingulate"
+      },
+      "row_still_listed": false
+    },
+    "direct-revoke-allow": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.revoke",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Remove: Agent-alf may send mail to anyone at anyone.example.test"
+      },
+      "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxr_allow"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "direct"
+      },
+      "row_still_listed": false
+    },
+    "direct-revoke-deny-check-unavailable": {
+      "daemon_answer": {
+        "error": {
+          "code": "operator_presence_unavailable",
+          "message": "The device check could not complete."
+        }
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+      },
+      "reply_body": "{\"error\":{\"code\":\"operator_confirmation_declined\",\"message\":\"operator_presence_unavailable: The device check could not complete.\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxr_deny"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "direct"
+      },
+      "row_still_listed": true
+    },
+    "direct-revoke-deny-checked": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+      },
+      "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxr_deny"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "direct"
+      },
+      "row_still_listed": false
+    },
+    "direct-revoke-deny-declined": {
+      "daemon_answer": {
+        "error": {
+          "code": "operator_declined",
+          "message": "The person declined."
+        }
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+      },
+      "reply_body": "{\"error\":{\"code\":\"operator_confirmation_declined\",\"message\":\"operator_declined: The person declined.\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxr_deny"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "direct"
+      },
+      "row_still_listed": true
+    },
+    "direct-revoke-email-block": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Remove the \"Don't allow\" rule \"a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+      },
+      "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxe_block"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "direct"
+      },
+      "row_still_listed": false
+    },
+    "direct-revoke-federated-deny": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Remove the \"Don't allow\" rule \"never search the web\" for Juniper · any program in Service Connections"
+      },
+      "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
+      "reply_frame_type": "Response",
+      "request": {
+        "method": "permissions.revoke",
+        "params": {
+          "id": "plxf_deny"
+        }
+      },
+      "route": {
+        "call_mode": "classic",
+        "principal": "direct"
+      },
+      "row_still_listed": false
+    },
+    "event-allow-unchecked": {
+      "confirmation": {
+        "grant_id": "plxr_allow",
+        "outcome": "revoked",
+        "revoke_id": "rvk_1"
+      },
+      "event": {
+        "grant_id": "plxr_allow",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1060000,
+        "revoke_id": "rvk_1"
+      },
+      "inventory_after": [
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "inventory_before": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "row_still_listed": false
+    },
+    "event-deny-checked": {
+      "confirmation": {
+        "grant_id": "plxr_deny",
+        "outcome": "revoked",
+        "revoke_id": "rvk_1"
+      },
+      "event": {
+        "check": "device",
+        "grant_id": "plxr_deny",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1060000,
+        "revoke_id": "rvk_1"
+      },
+      "inventory_after": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "inventory_before": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "row_still_listed": false
+    },
+    "event-deny-unchecked": {
+      "confirmation": {
+        "grant_id": "plxr_deny",
+        "outcome": "check_required",
+        "revoke_id": "rvk_older"
+      },
+      "event": {
+        "grant_id": "plxr_deny",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1060000,
+        "revoke_id": "rvk_older"
+      },
+      "inventory_after": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "inventory_before": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "row_still_listed": true
+    },
+    "event-email-block-unchecked": {
+      "confirmation": {
+        "grant_id": "plxe_block",
+        "outcome": "check_required",
+        "revoke_id": "rvk_older"
+      },
+      "event": {
+        "grant_id": "plxe_block",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1060000,
+        "revoke_id": "rvk_older"
+      },
+      "inventory_after": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "inventory_before": [
+        {
+          "agent_id": "agent-alf",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_allow",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxr_deny",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail"
+        },
+        {
+          "agent_id": "agent-alf",
+          "effect": "deny",
+          "email_scope": {
+            "account": {
+              "account_id": "acct-1",
+              "address": "sender@example.test",
+              "credential_id": "cred-1"
+            },
+            "computer": "0123456789abcdef0123456789abcdef",
+            "connection_id": "test-mail",
+            "from": [
+              "sender@example.test"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "domain",
+              "value": "example.test"
+            }
+          },
+          "granted_at_ms": 1000000,
+          "holder": {
+            "agent_id": "agent-alf",
+            "kind": "agent",
+            "label": "a Fonso (agent-alf)"
+          },
+          "id": "plxe_block",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail"
+        }
+      ],
+      "row_still_listed": true
+    },
+    "event-federated-deny-unchecked": {
+      "confirmation": {
+        "grant_id": "plxf_deny",
+        "outcome": "check_required",
+        "revoke_id": "rvk_older"
+      },
+      "event": {
+        "grant_id": "plxf_deny",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1060000,
+        "revoke_id": "rvk_older"
+      },
+      "inventory_after": null,
+      "inventory_before": null,
+      "row_still_listed": true
+    }
+  }
+}

@@ -314,6 +314,7 @@ pub mod permissions_store;
 
 #[path = "store/federated.rs"]
 pub(crate) mod federated_store;
+pub use federated_store::FederatedRevokeRow;
 
 #[cfg(test)]
 #[path = "store/connection_delete_tests.rs"]

@@ -196,6 +196,10 @@ fn build_git_sha_source(build_commit: &str) -> subc_protocol::manifest::BuildGit
 /// The name the apps and `ck` show for plexus.
 pub const DISPLAY_NAME: &str = "Service Connections";
 
+/// Declares that plugin-tagged tools in this module's live `tool.catalog`
+/// may be called from code programs; see the capability list in `build`.
+pub const TOOL_CATALOG_DYNAMIC_CAPABILITY: &str = "tool-catalog-dynamic/v1";
+
 pub fn build(module_id: &str) -> ModuleManifest {
     build_with_launch_nonce_source(module_id, None)
 }
@@ -256,8 +260,13 @@ pub fn build_with_launch_nonce_source(
         // that plexus serves the web_search agent tool, governed web search
         // through the person's search provider keys. tool-views/v1 publishes
         // the search tools' record-only views for transcript display.
+        // tool-catalog-dynamic/v1 says that the tools this module lists in
+        // its live tool.catalog with a `plugin:` tag may be called from code
+        // programs even though the static tool list doesn't name them.
+        // Automations decides which programs may call them; this module still
+        // checks every grant on each call.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string()],
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))

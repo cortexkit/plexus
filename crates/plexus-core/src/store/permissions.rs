@@ -177,19 +177,29 @@ impl PlexusStore {
         id: &str,
         actor: super::AuditActor<'_>,
         requested_at: i64,
+        device_checked: bool,
     ) -> Result<crate::permissions::DurableRevokeOutcome, StoreError> {
         use crate::permissions::DurableRevokeOutcome as Outcome;
         self.inner.with_conn_fenced(|tx| {
             let email = id.starts_with("plxe_");
-            let table = if email { "email_rules" } else { "target_rules" };
-            let created_at = tx.query_row(
-                &format!("SELECT created_at_ms FROM {table} WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL"),
+            // The stored denial value differs by table: email rules say
+            // "block", generic rules say "deny".
+            let (table, denial) = if email {
+                ("email_rules", "block")
+            } else {
+                ("target_rules", "deny")
+            };
+            let live = tx.query_row(
+                &format!("SELECT created_at_ms, effect FROM {table} WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL"),
                 (owner, id),
-                |row| row.get::<_, i64>(0),
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
             ).optional()?;
-            match created_at {
+            match live {
                 None => Ok(Outcome::NotFound),
-                Some(at) if at > requested_at => Ok(Outcome::KeptRegranted),
+                Some((at, _)) if at > requested_at => Ok(Outcome::KeptRegranted),
+                Some((_, effect)) if effect == denial && !device_checked => {
+                    Ok(Outcome::CheckRequired)
+                }
                 Some(_) => {
                     if email { self.revoke_email_rule_on(tx, owner, id, actor)?; }
                     else { self.revoke_target_rule_on(tx, owner, id, actor)?; }
@@ -205,20 +215,30 @@ impl PlexusStore {
         actor: &str,
         requested_at: i64,
         now: i64,
+        device_checked: bool,
     ) -> Result<crate::permissions::DurableRevokeOutcome, StoreError> {
         use crate::permissions::DurableRevokeOutcome as Outcome;
         self.inner.with_conn_fenced(|tx| {
             let live = tx
                 .query_row(
-                    "SELECT granted_at_ms, owner_principal FROM federated_rows WHERE id=?1",
+                    "SELECT granted_at_ms, owner_principal, effect FROM federated_rows WHERE id=?1",
                     [id],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
                 )
                 .optional()?;
             match live {
                 None => Ok(Outcome::NotFound),
-                Some((at, _)) if at > requested_at => Ok(Outcome::KeptRegranted),
-                Some((_, owner)) => {
+                Some((at, _, _)) if at > requested_at => Ok(Outcome::KeptRegranted),
+                Some((_, _, effect)) if effect == "deny" && !device_checked => {
+                    Ok(Outcome::CheckRequired)
+                }
+                Some((_, owner, _)) => {
                     self.delete_federated_row_on_conn(tx, id, None, now)?;
                     let mut audit = AuditRecord::ceremony(
                         &owner,
