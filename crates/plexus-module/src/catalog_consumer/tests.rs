@@ -25,6 +25,20 @@ fn json_text(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+fn review_json(mut reply: Value) -> String {
+    // Agents and Projects removes `asks` from each fact before review and hashing.
+    if let Some(facts) = reply
+        .get_mut("result")
+        .and_then(|result| result.get_mut("facts"))
+        .and_then(Value::as_array_mut)
+    {
+        for fact in facts {
+            fact.as_object_mut().unwrap().remove("asks");
+        }
+    }
+    serde_json::to_string(&reply).unwrap()
+}
+
 fn plan_params(manifest: &[u8]) -> Value {
     let mut params = json_text(CHECK_SAMPLE)[0]["requests"][1]["params"].clone();
     let package = &mut params["packages"][0];
