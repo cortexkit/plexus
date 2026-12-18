@@ -18,7 +18,7 @@ const MANIFEST: &str = include_str!("../doctor-manifest.json");
 const CATALOG_UNREADABLE: &str = "Service Connections won't start because it can't read some catalog files. Run ck-plexus --check-catalog on the folder shown, or restore Service Connections from Backup & Restore in Alfonso Desktop.";
 const JOURNAL_UNREADABLE: &str = "A record of removed permissions is damaged, so Service Connections won't start. Restore Service Connections from Backup & Restore in Alfonso Desktop.";
 const STORE_IN_USE: &str = "Service Connections' store is in use, so this check skipped it.";
-const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it, but may ignore what the newer build added until that build runs again.";
+const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it but may ignore what the newer build added. Run `ck upgrade` to install the newest release.";
 const STORE_CORRUPT: &str = "Service Connections' store failed its integrity check. Restore Service Connections from Backup & Restore in Alfonso Desktop.";
 
 pub fn run(args: &[impl AsRef<OsStr>]) -> ExitCode {
