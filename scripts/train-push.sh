@@ -5,7 +5,8 @@
 # the shim is only for AI agent commands.
 #
 # Lifting this into another repository: carry scripts/train-push.sh,
-# scripts/watch-ci.sh, scripts/lib/{operator-gh.sh,repository-identity.sh,
+# scripts/ci-test-checks.json (replaced with that repository's required test
+# check names), scripts/watch-ci.sh, scripts/lib/{operator-gh.sh,repository-identity.sh,
 # workflow-gates.py} and a .github/repository-id resolved from its GitHub API —
 # plus `python3`, `git`, and the real `gh` on PATH. The default branch
 # is read from origin/HEAD, and repo-local preflights run only when their
@@ -337,6 +338,12 @@ fi
 
 # watch-ci.sh receives the GitHub slug for its own REPO interface at each call;
 # this process keeps REPO as the stable checkout path used by every git command.
+# The same current test-check inventory gates both fresh and recovered watches,
+# so a green summary with a missing or skipped native shard cannot land.
+if ! ci_test_checks_json="$(cat "$REPO/scripts/ci-test-checks.json")"; then
+  refuse "could not read scripts/ci-test-checks.json"
+fi
+[ -n "$ci_test_checks_json" ] || refuse "scripts/ci-test-checks.json is empty"
 
 # Read the default branch off the remote. Every later message, the moved-branch
 # check and the fast-forward target all come from this one answer.
@@ -620,7 +627,9 @@ if [ "$recover_existing" -eq 1 ]; then
     say "sha already ran in ${run_url:-run $run_id} ($run_conclusion); rerunning its failed and cancelled jobs (attempt $rerun_attempt)"
   fi
 
-  if [ "$run_status" != "completed" ] || [ -n "$rerun_attempt" ]; then
+  # A completed successful run still needs its job inventory checked: the
+  # recovery path used to land it without entering the watcher at all.
+  if [ "$run_status" != "completed" ] || [ -n "$rerun_attempt" ] || [ "$run_conclusion" = "success" ]; then
     watch_target="${run_id:-$verified_sha}"
     if [ -z "$rerun_attempt" ]; then
       say "attaching to CI for existing $remote/$train_ref at $verified_sha"
@@ -628,6 +637,7 @@ if [ "$recover_existing" -eq 1 ]; then
     set +e
     (cd "$REPO" && REPO="$repo_slug" WATCH_CI_BRANCH="$train_ref" WATCH_CI_HEARTBEAT="$watch_heartbeat" \
       WATCH_CI_ATTEMPT="$rerun_attempt" \
+      WATCH_CI_REQUIRED_CHECKS_JSON="$ci_test_checks_json" \
       WATCH_CI_WORKFLOW="$tests_workflow_name" "$script_dir/watch-ci.sh" "$watch_target") 2>&1 | tee "$watch_log"
     watch_rc="${PIPESTATUS[0]}"
     set -e
@@ -1049,6 +1059,7 @@ while true; do
   say "watching CI for $head_sha on $train_ref in $repo_slug (round $round of $max_rounds)"
   set +e
   (cd "$REPO" && REPO="$repo_slug" WATCH_CI_BRANCH="$train_ref" WATCH_CI_HEARTBEAT="$watch_heartbeat" \
+    WATCH_CI_REQUIRED_CHECKS_JSON="$ci_test_checks_json" \
     WATCH_CI_WORKFLOW="$tests_workflow_name" "$script_dir/watch-ci.sh" "$head_sha") 2>&1 | tee "$watch_log"
   watch_rc="${PIPESTATUS[0]}"
   set -e

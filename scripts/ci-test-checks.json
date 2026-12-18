@@ -1,0 +1,12 @@
+[
+  "Test (ubuntu)",
+  "Test (windows-x64 / core-lib)",
+  "Test (windows-x64 / module-lib)",
+  "Test (windows-x64 / workspace-rest)",
+  "Test (windows-arm64 / core-lib)",
+  "Test (windows-arm64 / module-lib)",
+  "Test (windows-arm64 / workspace-rest)",
+  "Test (macos-arm64 / core-lib)",
+  "Test (macos-arm64 / module-lib)",
+  "Test (macos-arm64 / workspace-rest)"
+]

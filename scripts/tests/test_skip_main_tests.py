@@ -25,15 +25,23 @@ def train_run(sha, **overrides):
         "head_sha": sha,
         "head_branch": "train/ci-speed-proof",
         "conclusion": "success",
+        "id": 12345,
     }
     run.update(overrides)
     return run
 
 
+def successful_test_jobs():
+    return [{"name": name, "conclusion": "success"}
+            for name in SKIP_MAIN_TESTS.EXPECTED_TEST_CHECKS]
+
+
 class SkipMainTests(unittest.TestCase):
-    def main_skip_for(self, sha, runs):
+    def main_skip_for(self, sha, runs, jobs=None):
         def open_api(request, timeout):
-            return io.BytesIO(json.dumps({"workflow_runs": runs}).encode())
+            payload = {"jobs": successful_test_jobs() if jobs is None else jobs} \
+                if "/jobs?" in request.full_url else {"workflow_runs": runs}
+            return io.BytesIO(json.dumps(payload).encode())
 
         return SKIP_MAIN_TESTS.should_skip_tests(
             "push", "refs/heads/main", "cortexkit/plexus", sha,
@@ -54,7 +62,8 @@ class SkipMainTests(unittest.TestCase):
 
         def open_api(request, timeout):
             calls.append((request, timeout))
-            return io.BytesIO(json.dumps({"workflow_runs": runs}).encode())
+            payload = {"jobs": successful_test_jobs()} if "/jobs?" in request.full_url else {"workflow_runs": runs}
+            return io.BytesIO(json.dumps(payload).encode())
 
         self.assertTrue(SKIP_MAIN_TESTS.has_successful_train_run(
             "cortexkit/plexus", sha, "read-only-token", opener=open_api))
@@ -120,6 +129,8 @@ class SkipMainTests(unittest.TestCase):
         requested_pages = []
 
         def open_api(request, timeout):
+            if "/jobs?" in request.full_url:
+                return io.BytesIO(json.dumps({"jobs": successful_test_jobs()}).encode())
             page = int(parse_qs(urlsplit(request.full_url).query)["page"][0])
             requested_pages.append(page)
             return io.BytesIO(json.dumps({"workflow_runs": pages[page - 1]}).encode())
@@ -128,6 +139,23 @@ class SkipMainTests(unittest.TestCase):
             "push", "refs/heads/main", "cortexkit/plexus", sha,
             "read-only-token", opener=open_api))
         self.assertEqual(requested_pages, [1, 2])
+
+    def test_successful_train_run_requires_every_shard_and_rejects_skips_and_duplicates(self):
+        sha = "3" * 40
+        complete = successful_test_jobs()
+        variants = [
+            complete[:-1],
+            [*complete[:-1], {**complete[-1], "conclusion": "skipped"}],
+            [*complete, dict(complete[-1])],
+        ]
+        for jobs in variants:
+            with self.subTest(jobs=jobs[-1]):
+                self.assertFalse(self.main_skip_for(sha, [train_run(sha)], jobs=jobs))
+
+    def test_unrelated_green_jobs_cannot_substitute_for_a_missing_shard(self):
+        sha = "4" * 40
+        jobs = [*successful_test_jobs()[1:], {"name": "Unrelated app", "conclusion": "success"}]
+        self.assertFalse(self.main_skip_for(sha, [train_run(sha)], jobs=jobs))
 
     def test_nightly_dispatch_and_train_push_always_run_without_a_lookup(self):
         opener = Mock(side_effect=AssertionError("unexpected API lookup"))

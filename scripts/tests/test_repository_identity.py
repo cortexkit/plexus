@@ -1,5 +1,6 @@
 """Repository-identity landing guards, with GitHub reads and network Git stubbed."""
 
+import json
 import shutil
 
 from test_scripts import REPO, SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_executable
@@ -7,6 +8,13 @@ from test_scripts import REPO, SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_ex
 
 PRIVATE_ID = "1309965040"
 PUBLIC_ID = "42"
+REQUIRED_TEST_CHECKS = json.loads((SCRIPTS / "ci-test-checks.json").read_text())
+
+
+def green_checks(ubuntu_conclusion="success", extra=""):
+    conclusions = [ubuntu_conclusion, *("success" for _ in REQUIRED_TEST_CHECKS[1:])]
+    return "".join(f"{name}\\t{conclusion}\\n"
+                    for name, conclusion in zip(REQUIRED_TEST_CHECKS, conclusions)) + extra
 
 
 class RepositoryIdentityTests(Scratch):
@@ -19,6 +27,7 @@ class RepositoryIdentityTests(Scratch):
         shutil.copytree(SCRIPTS / "lib", self.checkout / "scripts/lib")
         shutil.copy2(SCRIPTS / "train-push.sh", self.checkout / "scripts/train-push.sh")
         shutil.copy2(SCRIPTS / "install-hooks.sh", self.checkout / "scripts/install-hooks.sh")
+        shutil.copy2(SCRIPTS / "ci-test-checks.json", self.checkout / "scripts/ci-test-checks.json")
         # Identity/CI cases use synthetic SHAs; receipt semantics have their own
         # real-repository tests in test_prepush.py.
         write_executable(self.checkout / "scripts/prepush.sh", '#!/bin/sh\n[ "$1" = --require-pass ]\n')
@@ -59,6 +68,7 @@ exec "{real_git}" "$@"
                     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
     def hook(self, ref="refs/heads/main", sha="a" * 40, **env):
+        env.setdefault("MOCK_VERDICTS", green_checks())
         return run(["sh", self.checkout / ".githooks/pre-push", "origin", self.origin],
                    cwd=self.checkout, env={**self.env, **env},
                    input_text=f"refs/heads/work {sha} {ref} {'b' * 40}\n")
@@ -89,14 +99,28 @@ exec "{real_git}" "$@"
         self.assertIn(f"repos/cortexkit/plexus/commits/{'a' * 40}/check-runs", self.calls.read_text())
         for conclusion in ["failure", "skipped", "pending", "cancelled"]:
             with self.subTest(conclusion=conclusion):
-                red = self.hook(MOCK_VERDICTS=f"Test (ubuntu)\\t{conclusion}\\nLint\\tsuccess")
+                red = self.hook(MOCK_VERDICTS=green_checks(conclusion, "Lint\\tsuccess\\n"))
                 self.assertEqual(red.returncode, 1, red.stderr)
-                self.assertIn("Test (ubuntu) did not succeed", red.stderr)
+                self.assertIn("required native test shard did not succeed", red.stderr)
 
     def test_unrelated_green_check_cannot_substitute_for_the_test_job(self):
         result = self.hook(MOCK_VERDICTS="Unrelated app\\tsuccess")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Test (ubuntu)", result.stderr)
+
+    def test_hook_refuses_one_missing_or_skipped_native_shard(self):
+        target = "Test (windows-arm64 / workspace-rest)"
+        for conclusion in ("missing", "skipped"):
+            with self.subTest(conclusion=conclusion):
+                checks = green_checks()
+                if conclusion == "missing":
+                    checks = "\\n".join(line for line in checks.split("\\n")
+                                               if not line.startswith(target + "\\t"))
+                else:
+                    checks = checks.replace(target + "\\tsuccess", target + "\\tskipped")
+                refused = self.hook(MOCK_VERDICTS=checks)
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn(target, refused.stderr)
 
     def test_hook_installation_is_explicit_and_preserves_custom_hooks(self):
         result = run(['bash', self.checkout / 'scripts/install-hooks.sh'], cwd=self.checkout, env=self.env)
@@ -116,10 +140,10 @@ exec "{real_git}" "$@"
     def test_hook_requires_success_from_every_check_beside_the_test_job(self):
         for conclusion in ["failure", "skipped", "pending", "cancelled"]:
             with self.subTest(conclusion=conclusion):
-                refused = self.hook(MOCK_VERDICTS=f"Test (ubuntu)\\tsuccess\\nLint\\t{conclusion}")
+                refused = self.hook(MOCK_VERDICTS=green_checks(extra=f"Lint\\t{conclusion}\\n"))
                 self.assertEqual(refused.returncode, 1, refused.stderr)
                 self.assertIn("not every check is green", refused.stderr)
-        accepted = self.hook(MOCK_VERDICTS="Test (ubuntu)\\tsuccess\\nLint\\tsuccess")
+        accepted = self.hook(MOCK_VERDICTS=green_checks(extra="Lint\\tsuccess\\n"))
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
 
     def test_hook_accepts_renamed_repository_with_the_same_id(self):
