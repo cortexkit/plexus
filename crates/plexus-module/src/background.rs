@@ -38,13 +38,20 @@ pub(super) struct BackgroundTasks {
         tokio::task::JoinHandle<()>,
         std::time::Duration,
     )>,
+    /// The vendor leg the trigger scheduler is waiting on, if any, consulted
+    /// when that task overruns its shutdown grace.
+    scheduler_legs: plexus_core::poller::VendorLegWatch,
 }
+
+/// The trigger scheduler's task name in shutdown logs.
+const SCHEDULER_TASK: &str = "trigger scheduler";
 
 impl BackgroundTasks {
     pub(super) async fn stop(self) {
         drop(self.shutdown);
         for (name, task, grace) in self.tasks {
-            stop_task(name, task, grace).await;
+            let legs = (name == SCHEDULER_TASK).then_some(&self.scheduler_legs);
+            stop_task_watching(name, task, grace, legs).await;
         }
     }
 }
@@ -132,8 +139,12 @@ pub(super) fn spawn_background_tasks(
         }
     });
     let (scheduler_shutdown, scheduler_stop) = mpsc::channel::<()>(1);
-    let scheduler_task =
-        spawn_trigger_scheduler(Arc::clone(&state), scheduler_stop, audit_retention);
+    let (scheduler_task, scheduler_legs) = spawn_watched_trigger_scheduler(
+        SCHEDULER_TICK,
+        Arc::clone(&state),
+        scheduler_stop,
+        audit_retention,
+    );
 
     let (outbox_shutdown, outbox_stop) = mpsc::channel::<()>(1);
     let outbox_task = crate::bus::spawn_outbox_drain(
@@ -185,7 +196,7 @@ pub(super) fn spawn_background_tasks(
         tasks: vec![
             ("connector-home lease", lease_task, TASK_SHUTDOWN_GRACE),
             ("connector-home refresh", claim_task, TASK_SHUTDOWN_GRACE),
-            ("trigger scheduler", scheduler_task, TASK_SHUTDOWN_GRACE),
+            (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
             ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
@@ -200,6 +211,7 @@ pub(super) fn spawn_background_tasks(
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
         ],
+        scheduler_legs,
     }
 }
 
@@ -215,10 +227,27 @@ const BUS_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3
 /// Every outcome other than a clean stop is logged by name. Abort takes effect
 /// at the task's next await, so a task inside a blocking call finishes that
 /// call first, but shutdown itself no longer waits on it.
+#[cfg(test)]
 pub(super) async fn stop_task(
+    name: &str,
+    task: tokio::task::JoinHandle<()>,
+    grace: std::time::Duration,
+) {
+    stop_task_watching(name, task, grace, None).await;
+}
+
+/// [`stop_task`] for a task that may be blocked on a vendor leg.
+///
+/// Vendor calls block their thread and cannot be recalled once sent, so a task
+/// waiting on one when the grace ends is doing what it was designed to do,
+/// not failing to stop. That case is logged at info with the leg's
+/// subscription, connection, action and age; a task overrunning anywhere else
+/// is still a warning.
+pub(super) async fn stop_task_watching(
     name: &str,
     mut task: tokio::task::JoinHandle<()>,
     grace: std::time::Duration,
+    legs: Option<&plexus_core::poller::VendorLegWatch>,
 ) {
     match tokio::time::timeout(grace, &mut task).await {
         Ok(Ok(())) => {}
@@ -226,7 +255,14 @@ pub(super) async fn stop_task(
             eprintln!(warn wire: "{name} task ended abnormally before shutdown: {error}");
         }
         Err(_) => {
-            eprintln!(warn wire: "{name} task did not stop within {grace:?} of shutdown; aborting it");
+            match legs.and_then(|legs| legs.current()) {
+                Some(leg) => plexus_core::diag!(info wire:
+                    "{name} task is waiting on a vendor leg for subscription {} ({} {}, running {:?}) at the end of its {grace:?} shutdown grace; aborting the task without waiting for the vendor",
+                    leg.subscription_id, leg.connection_id, leg.action, leg.started.elapsed()),
+                None => {
+                    eprintln!(warn wire: "{name} task did not stop within {grace:?} of shutdown; aborting it")
+                }
+            }
             task.abort();
         }
     }
@@ -240,6 +276,7 @@ pub(super) fn connector_gate_transition(gate: &Value) -> (Value, Value, Value) {
     )
 }
 
+#[cfg(test)]
 pub(super) fn spawn_trigger_scheduler(
     state: Arc<ModuleState>,
     stop: mpsc::Receiver<()>,
@@ -251,12 +288,27 @@ pub(super) fn spawn_trigger_scheduler(
 /// `spawn_trigger_scheduler` with its tick interval named. The module always
 /// runs `SCHEDULER_TICK`; tests pass a short tick so that waiting for the
 /// scheduler's next pass takes milliseconds instead of a second.
+#[cfg(test)]
 pub(super) fn spawn_trigger_scheduler_every(
+    tick_interval: std::time::Duration,
+    state: Arc<ModuleState>,
+    stop: mpsc::Receiver<()>,
+    audit_retention: impl Into<settings::AuditRetention>,
+) -> tokio::task::JoinHandle<()> {
+    spawn_watched_trigger_scheduler(tick_interval, state, stop, audit_retention).0
+}
+
+/// `spawn_trigger_scheduler_every`, also returning the scheduler's view of
+/// the vendor leg it is waiting on, for shutdown to report.
+fn spawn_watched_trigger_scheduler(
     tick_interval: std::time::Duration,
     state: Arc<ModuleState>,
     mut stop: mpsc::Receiver<()>,
     audit_retention: impl Into<settings::AuditRetention>,
-) -> tokio::task::JoinHandle<()> {
+) -> (
+    tokio::task::JoinHandle<()>,
+    plexus_core::poller::VendorLegWatch,
+) {
     let audit_retention = audit_retention.into();
     let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let scheduler =
@@ -274,7 +326,8 @@ pub(super) fn spawn_trigger_scheduler_every(
         Some(registry) => scheduler.with_repository_registry(Arc::clone(registry)),
         None => scheduler,
     };
-    tokio::spawn(async move {
+    let legs = scheduler.vendor_leg_watch();
+    let task = tokio::spawn(async move {
         // A separate task can receive shutdown while the pass is inside
         // block_in_place. The JoinSet aborts the listener if the scheduler
         // unwinds or is aborted, rather than leaving a detached task behind.
@@ -427,7 +480,8 @@ pub(super) fn spawn_trigger_scheduler_every(
                 }
             }
         }
-    })
+    });
+    (task, legs)
 }
 
 #[derive(Default)]
