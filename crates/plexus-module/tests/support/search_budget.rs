@@ -72,6 +72,7 @@ struct Peer {
     calls: Arc<Mutex<Vec<RecordedCall>>>,
     answer: Arc<Mutex<Option<Value>>>,
     refusal: Arc<Mutex<Option<Value>>>,
+    selection: Arc<Mutex<Option<Value>>>,
     bound: Arc<Notify>,
     usage_received: Arc<Notify>,
 }
@@ -89,6 +90,8 @@ impl Peer {
         let scripted = answer.clone();
         let refusal = Arc::new(Mutex::new(None::<Value>));
         let refused = refusal.clone();
+        let selection = Arc::new(Mutex::new(None::<Value>));
+        let selected = selection.clone();
         let bound = Arc::new(Notify::new());
         let route_bound = bound.clone();
         let usage_received = Arc::new(Notify::new());
@@ -114,7 +117,13 @@ impl Peer {
                     match request["method"].as_str().unwrap() {
                         "role.describe" => json!({"result":FakeRouter::serving_search_describe()}),
                         "route.select" => {
-                            let mut result = json!({"decision_id":"search-decision","engine":{"provider":"exa","model":"search"}});
+                            let engine = selected
+                                .lock()
+                                .unwrap()
+                                .clone()
+                                .unwrap_or_else(|| json!({"provider":"exa","model":"search"}));
+                            let mut result =
+                                json!({"decision_id":"search-decision","engine":engine});
                             if let Some(price) = scripted.lock().unwrap().clone() {
                                 result["price"] = price;
                             }
@@ -170,6 +179,7 @@ impl Peer {
             calls,
             answer,
             refusal,
+            selection,
             bound,
             usage_received,
         }
@@ -177,6 +187,10 @@ impl Peer {
 
     fn set_answer(&self, answer: Option<Value>) {
         *self.answer.lock().unwrap() = answer;
+    }
+
+    fn set_selection(&self, provider: &str, model: &str) {
+        *self.selection.lock().unwrap() = Some(json!({"provider":provider,"model":model}));
     }
 
     fn set_refusal(&self, refusal: Option<Value>) {

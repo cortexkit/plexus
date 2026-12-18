@@ -1,46 +1,46 @@
 # Search usage reports v1
 
-These samples are the literal request bodies Service Connections sends to the
-Spending Tracker's `spend.event.ingest` method for credential-backed search
-connector calls. The test invokes each shipped provider action through
-`GovernanceEngine::invoke_held_with_usage`, then delivers the durable outbox rows
-through `UsageDrain` and a real daemon route to the Spending Tracker stand-in.
-Exa contents and find-similar use the same governed connector path as Exa search.
+These samples are the request bodies a supervised Service Connections process
+sends to the Spending Tracker's `spend.event.ingest` method. Each search row is
+a real `web_search` tool call through the production search chain: routing
+selects the provider and model, the real backend dispatches through its reviewed
+REST catalog, the usage outbox drains through `UsageDrain`, and the daemon route
+delivers the frame to the Tracker stand-in. There is one row for every provider
+in `SEARCH_ROUTES`, the complete set the chain can select today.
 
-The test supplies synthetic credentials only. It fixes the governance clock and
-request ids so the captured bytes are deterministic; no dynamic fields are
-rewritten after capture. Each JSON file is one compact request body plus a
-trailing newline. `SHA256SUMS` covers every request body and this README.
+Exa contents and find-similar are separate live callers of raw `invoke` with
+`op = "call"`. That facade branch uses `invoke_held_with_usage`; plugin tool
+calls use `invoke_held` and do not emit these reports. No generic-invoke search
+rows are included for the `web_search` providers.
 
-All reports contain one **billed** `request` measurement with
-`quantity_units = 1` and `quantity_exponent = 0`, and none contains
-`charge_basis`. The Tracker derives the sign-in method from the prefix of
-`auth_selection`.
+The test uses synthetic credentials and local vendor stand-ins. It checks the
+literal frame's provider, model, credential, measurements, and absence of
+`charge_basis` before normalizing only the random `producer_ref` and wall-clock
+`occurred_at_ms`, as the existing session-search samples do. A provider id that
+falls back to an app key such as `brave_rest` fails the check and stops
+regeneration. Each JSON file is one compact request body plus a trailing
+newline. `SHA256SUMS` covers every request body and this README.
 
-| Provider | Provider id sent | Model sent | `auth_selection` form (synthetic) | Unit and quantities |
+`web_search` rows contain one **billed** `request` measurement with
+`quantity_units = 1` and one **observed** `result` measurement with
+`quantity_units = 1`; both use `quantity_exponent = 0`. The routing stand-in
+prices requests but not results. Raw-invoke rows contain only the billed request
+measurement.
+
+| Provider / live path | Provider id sent | Model sent | `auth_selection` form (synthetic) | Unit and quantities |
 | --- | --- | --- | --- | --- |
-| Exa search | `exa` | `search` | `apikey:exa` | `request`: 1 billed |
-| Exa contents | `exa` | `contents` | `apikey:exa` | `request`: 1 billed |
-| Exa find-similar | `exa` | `find-similar` | `apikey:exa` | `request`: 1 billed |
-| Tavily | `tavily_rest` | `search` | `apikey:tavily` | `request`: 1 billed |
-| Brave | `brave_rest` | `search` | `apikey:brave` | `request`: 1 billed |
-| DeepSeek | `deepseek_rest` | `search` | `apikey:deepseek` | `request`: 1 billed |
-| Firecrawl | `firecrawl_rest` | `search` | `apikey:firecrawl` | `request`: 1 billed |
-| Jina | `jina_rest` | `search` | `apikey:jina` | `request`: 1 billed |
-| Kagi | `kagi_rest` | `search` | `apikey:kagi` | `request`: 1 billed |
-| Kimi | `kimi_rest` | `search` | `apikey:kimi-for-coding` | `request`: 1 billed |
-| Ollama | `ollama_rest` | `search` | `apikey:ollama-cloud` | `request`: 1 billed |
-| Parallel | `parallel_rest` | `search` | `apikey:parallel` | `request`: 1 billed |
-| Perplexity | `perplexity_rest` | `search` | `apikey:perplexity` | `request`: 1 billed |
-| Synthetic | `synthetic_rest` | `search` | `apikey:synthetic` | `request`: 1 billed |
-| TinyFish | `tinyfish_rest` | `search` | `apikey:tinyfish` | `request`: 1 billed |
-| SearXNG (credentialed) | `searxng_rest` | `search` | `apikey:searxng` | `request`: 1 billed |
-| Z.AI | `zai` | `web_search_prime` | `apikey:zai` | `request`: 1 billed |
+| Exa / `web_search` | `exa` | `search` | `apikey:exa` | `request`: 1 billed; `result`: 1 observed |
+| Tavily / `web_search` | `tavily` | `search` | `apikey:tavily` | `request`: 1 billed; `result`: 1 observed |
+| Brave / `web_search` | `brave` | `web-search` | `apikey:brave` | `request`: 1 billed; `result`: 1 observed |
+| DeepSeek / `web_search` | `deepseek` | `search` | `apikey:deepseek` | `request`: 1 billed; `result`: 1 observed |
+| Kimi / `web_search` | `kimi-for-coding` | `search` | `apikey:kimi-for-coding` | `request`: 1 billed; `result`: 1 observed |
+| Ollama / `web_search` | `ollama-cloud` | `web-search` | `apikey:ollama-cloud` | `request`: 1 billed; `result`: 1 observed |
+| Exa contents / raw `invoke` | `exa` | `contents` | `apikey:exa` | `request`: 1 billed |
+| Exa find-similar / raw `invoke` | `exa` | `find-similar` | `apikey:exa` | `request`: 1 billed |
 
-An action with a reviewed manifest `usage` declaration reports that Model
-Catalog provider and model (the three Exa rows). Without one, the generic
-connector report retains the connection's app key and action name, as the other
-rows show.
+Firecrawl, Jina, Kagi, Parallel, Perplexity, SearXNG, Synthetic, TinyFish, and
+Z.AI have backends but no `SEARCH_ROUTES` row today, so the production chain
+cannot select them and a `web_search` usage sample cannot be recorded for them.
 
 ## Regenerate
 
