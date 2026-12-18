@@ -3,6 +3,6 @@
   "name": "linear",
   "displayName": "Linear",
   "description": "Track issues and projects in Linear.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

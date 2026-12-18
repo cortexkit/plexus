@@ -23,34 +23,53 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const LINEAR: &str = "@cortexkit/plugin-linear";
 const AGENT: &str = "agent_0000000000000001";
+const REPUBLISHED_SERVERS: [(&str, &str, &str); 2] = [
+    ("linear", "Linear", "mcp.linear.app"),
+    ("notion", "Notion", "mcp.notion.com"),
+];
 
-fn installed_linear(store: &PlexusStore) -> Value {
-    let ck = include_bytes!("../../../tests/fixtures/linear-pre-agent-plugins/ck.json");
-    let connector = include_str!("../../../tests/fixtures/linear-pre-agent-plugins/connector.json");
-    let manifest_sha256 = sha256_hex(ck);
-    let archive_sha256 = sha256_hex(b"legacy Linear archive");
+fn pre_agent_plugin(slug: &str) -> SignedFolder {
+    // The original package members are from commit 04573168, before the format changed.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(format!("{slug}-pre-agent-plugins"));
+    let prior = SignedFolder::from_dir(&path);
+    assert_eq!(prior.pin["version"], "1.0.0");
+    prior
+}
+
+fn install_pre_agent_plugin(store: &PlexusStore, prior: &SignedFolder) {
+    let ck: Value = serde_json::from_slice(&prior.members["ck.json"]).unwrap();
+    let package = ck["name"].as_str().unwrap();
+    let body = &ck["body"];
+    let member =
+        |path: &Value| std::str::from_utf8(&prior.members[path.as_str().unwrap()]).unwrap();
+    let connector = member(&body["connector"]["manifest"]);
+    let capability = &body["capability"];
+    // Old-form activation stored the parsed connector and the capability guide,
+    // not the package manifest that referenced those files.
     let manifest = crate::catalog_loader::parse_catalog_manifest(connector).unwrap();
     store
         .apply_catalog_plugins_with_access(
             "old",
             &[ReviewedPlugin {
-                package: LINEAR.into(),
-                version: "1.0.0".into(),
-                manifest_sha256: manifest_sha256.clone(),
-                archive_sha256: archive_sha256.clone(),
+                package: package.into(),
+                version: prior.pin["version"].as_str().unwrap().into(),
+                manifest_sha256: prior.pin["manifest_sha256"].as_str().unwrap().into(),
+                archive_sha256: prior.pin["archive_sha256"].as_str().unwrap().into(),
                 key_provider: None,
                 scopes: BTreeSet::new(),
                 manifest,
             }],
             &BTreeSet::new(),
             &BTreeMap::from([(
-                LINEAR.into(),
+                package.into(),
                 PluginPackageAccess {
                     capability: PluginCapability {
-                        tag: "plugin:cortexkit.linear/v1".into(),
-                        title: "Linear".into(),
-                        summary: "Track issues and projects in Linear.".into(),
-                        guide: "Previously reviewed guide".into(),
+                        tag: capability["tag"].as_str().unwrap().into(),
+                        title: capability["title"].as_str().unwrap().into(),
+                        summary: capability["summary"].as_str().unwrap().into(),
+                        guide: member(&capability["guide"]).into(),
                     },
                     tool_names: BTreeSet::new(),
                     picks: Some(InstallPicks {
@@ -61,13 +80,14 @@ fn installed_linear(store: &PlexusStore) -> Value {
             )]),
         )
         .unwrap();
-    json!({"name":LINEAR,"kind":"plugin","version":"1.0.0","manifest_sha256":manifest_sha256,"archive_sha256":archive_sha256})
 }
 
 #[tokio::test]
 async fn installed_old_form_present_pin_never_reads_catalog_files() {
     let store = crate::test_support::open_memory_store("present-old-linear");
-    let mut pin = installed_linear(&store);
+    let prior = pre_agent_plugin("linear");
+    install_pre_agent_plugin(&store, &prior);
+    let mut pin = prior.pin;
     pin["status"] = json!("present");
     let peer =
         |method, _| -> Result<Value, Refusal> { panic!("existing installed pin read {method}") };
@@ -88,45 +108,107 @@ async fn installed_old_form_present_pin_never_reads_catalog_files() {
     }
 }
 
+fn republished_plugin(slug: &str) -> SignedFolder {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins")
+        .join(slug);
+    let next = SignedFolder::from_dir(&path);
+    let portable: Value = serde_json::from_slice(&next.members["plugin.json"]).unwrap();
+    assert_eq!(next.pin["version"], "1.0.1");
+    assert_eq!(portable["version"], "1.0.1");
+    next
+}
+
+fn republish_params(next: &SignedFolder) -> Value {
+    json!({"plan_id":"republish","review":"compact/v2","packages":[next.pin]})
+}
+
+fn expected_republish_review(slug: &str, title: &str, host: &str) -> Value {
+    let url = format!("https://{host}/mcp");
+    let need = json!({"provider":"mcp","resource":url});
+    json!({"result": {
+        "ok": true,
+        "card_section": format!("{title}\nCalls: mcp_remote · {host}\nSign-in: oauth (mcp)\n\
+            Its tools are listed after you connect. Each one asks you first unless the service marks it read-only."),
+        "needs": [need],
+        "facts": [{
+            "package": format!("@cortexkit/plugin-{slug}"),
+            "version": "1.0.1",
+            "connector": {"name":title,"url":url,"tools":"from_server"},
+            "needs": [need],
+            "update": null,
+            "warnings": [],
+            "choices": [],
+        }],
+    }})
+}
+
 #[tokio::test]
-async fn linear_format_only_update_preserves_reviewed_authority_and_fonso_access() {
-    let store = crate::test_support::open_memory_store("linear-format-update");
-    let prior = installed_linear(&store);
-    assert_eq!(
-        store.catalog_plugin_access_state(AGENT, LINEAR).unwrap(),
-        PluginAccessState::Granted
-    );
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/linear");
-    let mut next = SignedFolder::from_dir(&path);
-    let mut ck: Value = serde_json::from_slice(&next.members.remove("ck.json").unwrap()).unwrap();
-    let mut portable: Value = serde_json::from_slice(&next.members["plugin.json"]).unwrap();
-    ck["version"] = json!("1.0.1");
-    portable["version"] = ck["version"].clone();
-    next.members
-        .insert("plugin.json".into(), serde_json::to_vec(&portable).unwrap());
-    let next = SignedFolder::assemble(ck, next.members);
-    let folders = [&next];
-    let peer = Folders(&folders);
-    let mut params =
-        json!({"plan_id":"linear-republish","review":"compact/v2","packages":[next.pin]});
-    params["packages"][0]["replaces"] = prior;
-    let reply = dispatch(CHECK, &params, &peer, &store, &EmptyFleet).await;
-    assert_eq!(
-        reply["result"]["facts"][0]["update"],
-        json!({"from_version":"1.0.0","keeps_access":true,"rows":[]}),
-        "{reply}"
-    );
-    apply_pins_for_test(&store, &peer, vec![next.pin.clone()]).await;
-    assert_eq!(
-        store.catalog_plugin_access_state(AGENT, LINEAR).unwrap(),
-        PluginAccessState::Granted
-    );
-    let installed = store.catalog_plugin_installs().unwrap().pop().unwrap();
-    assert_eq!(installed.connection_id, "plugin-cortexkit__linear");
-    assert_eq!(
-        installed.capability_guide.as_deref().unwrap().as_bytes(),
-        next.members["skills/linear-guide/SKILL.md"]
-    );
+async fn format_only_update_preserves_reviewed_authority_and_fonso_access() {
+    for (slug, title, host) in REPUBLISHED_SERVERS {
+        let store = crate::test_support::open_memory_store("format-update");
+        let prior = pre_agent_plugin(slug);
+        install_pre_agent_plugin(&store, &prior);
+        let package = prior.pin["name"].as_str().unwrap();
+        assert_eq!(
+            store.catalog_plugin_access_state(AGENT, package).unwrap(),
+            PluginAccessState::Granted
+        );
+        let next = republished_plugin(slug);
+        // The peer serves only 1.0.1. Trying to read either old digest fails the test.
+        let peer = |method: &'static str, params: Value| next.read(method, &params);
+        let mut params = republish_params(&next);
+        let mut expected = expected_republish_review(slug, title, host);
+        let fact = &mut expected["result"]["facts"][0];
+        fact["asks"] = json!(false);
+        fact["update"] = json!({"from_version":"1.0.0","keeps_access":true,"rows":[]});
+        for replaces in [None, Some(&prior.pin)] {
+            if let Some(replaces) = replaces {
+                params["packages"][0]["replaces"] = replaces.clone();
+            }
+            let reply = dispatch(CHECK, &params, &peer, &store, &EmptyFleet).await;
+            assert_eq!(reply, expected, "{slug}; replaces={replaces:?}");
+        }
+        apply_pins_for_test(&store, &peer, vec![next.pin.clone()]).await;
+        assert_eq!(
+            store.catalog_plugin_access_state(AGENT, package).unwrap(),
+            PluginAccessState::Granted
+        );
+        let installed = store.catalog_plugin_installs().unwrap().pop().unwrap();
+        assert_eq!(installed.connection_id, format!("plugin-cortexkit__{slug}"));
+        assert_eq!(
+            installed.capability_guide.as_deref().unwrap().as_bytes(),
+            next.members[&format!("skills/{slug}-guide/SKILL.md")]
+        );
+    }
+}
+
+#[tokio::test]
+async fn republish_without_install_refuses_the_old_form_replaces_pin() {
+    for (slug, _, _) in REPUBLISHED_SERVERS {
+        let prior = pre_agent_plugin(slug);
+        let next = republished_plugin(slug);
+        let peer = Folders(&[&next, &prior]);
+        let mut params = republish_params(&next);
+        params["packages"][0]["replaces"] = prior.pin.clone();
+        let reply = check_without_fleet(CHECK, &params, &peer).await;
+        assert_eq!(
+            reply,
+            json!({"result":{"ok":false,"refusals":[{
+                "package": prior.pin["name"],
+                "reason":"replaced_package_unavailable: could not review the replaced package (manifest_invalid: body.connector: unknown field)",
+            }]}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn republish_without_install_or_replaces_passes_fresh_check() {
+    for (slug, title, host) in REPUBLISHED_SERVERS {
+        let next = republished_plugin(slug);
+        let reply = check_without_fleet(CHECK, &republish_params(&next), &Folders(&[&next])).await;
+        assert_eq!(reply, expected_republish_review(slug, title, host));
+    }
 }
 
 #[tokio::test]
