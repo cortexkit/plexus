@@ -400,9 +400,10 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
         }
         match self.peer.call(frame) {
             Ok(response) => {
-                // A reply that paid a start, or a refusal that can follow one
-                // (the child failed to start, or died or stalled during the
-                // call), may come from a program started on changed settings.
+                // A reply that records a start (`spawn_elapsed_ms` is set), or
+                // a refusal that can follow one (the child failed to start, or
+                // died or stalled during the call), may come from a program
+                // started on changed settings.
                 let spawned = match &response {
                     McpRouteFrame::Success {
                         spawn_elapsed_ms, ..
