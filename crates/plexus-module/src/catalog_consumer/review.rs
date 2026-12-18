@@ -263,12 +263,17 @@ fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> (Value, bool) 
     }
     let old_need = old.as_ref().and_then(Connector::sign_in);
     let next_need = next.and_then(Connector::sign_in);
-    let api_key_binding_changed = before.zip(after).is_some_and(|(old, next)| {
-        old.auth.mode == AuthMode::ApiKey
-            && next.auth.mode == AuthMode::ApiKey
-            && old.credential_bindings != next.credential_bindings
-    });
-    if old_need != next_need || api_key_binding_changed {
+    let sign_in_changed =
+        before
+            .zip(after)
+            .is_some_and(|(old, next)| match (old.auth.mode, next.auth.mode) {
+                (AuthMode::Oauth, AuthMode::ApiKey) | (AuthMode::ApiKey, AuthMode::Oauth) => true,
+                (AuthMode::ApiKey, AuthMode::ApiKey) => {
+                    old.credential_bindings != next.credential_bindings
+                }
+                _ => false,
+            });
+    if old_need != next_need || sign_in_changed {
         let change = match (&old_need, &next_need) {
             (None, Some(_)) => "added",
             (Some(_), None) => "removed",
@@ -281,6 +286,8 @@ fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> (Value, bool) 
         action_rows(before, after, &mut rows);
     }
     let keeps_access = match (prior, next) {
+        // Connectorless versions have no local connector grants to remove.
+        _ if before.is_none() && after.is_none() => true,
         (Prior::Installed(install, old), Some(next)) => preserves_plugin_authority(
             old,
             next.manifest,
@@ -309,14 +316,7 @@ fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> (Value, bool) 
             old_scopes.difference(next_scopes),
         ));
     }
-    // An update asks for nothing new only when it keeps the Fonsos' access, or when
-    // neither version has a connector. Everything else waits for a person, even
-    // where Service Connections gains no authority: removing the connector, a prior
-    // connector known only from the replaced package, and tier or defaults changes.
-    (
-        update,
-        keeps_access || (before.is_none() && after.is_none()),
-    )
+    (update, keeps_access)
 }
 
 fn tool_listing(manifest: &AppManifest) -> &'static str {
@@ -353,45 +353,116 @@ fn action_projection(action: &ActionBaseline, server_listed: bool) -> Value {
             Some(words.to.as_str()),
         ));
     }
+    for (member, present) in [
+        ("email_send", action.email_send == Some(true)),
+        ("unavailable", action.unavailable.is_some()),
+        ("returns_credentials", action.returns_credentials),
+        (
+            "limited_inputs",
+            action.args_allowed.is_some() || action.args_fixed.is_some(),
+        ),
+    ] {
+        if present {
+            projection[member] = Value::Bool(true);
+        }
+    }
     projection
 }
 
+fn also_changed(
+    old: &ActionBaseline,
+    next: &ActionBaseline,
+    before: &Value,
+    after: &Value,
+) -> BTreeSet<&'static str> {
+    let destinations = old.targets != next.targets && before["targets"] == after["targets"];
+    let inputs = old.input_schema != next.input_schema
+        || (before["limited_inputs"] == true
+            && after["limited_inputs"] == true
+            && (old.args_allowed != next.args_allowed || old.args_fixed != next.args_fixed));
+    let wording = old.words.as_ref().map(|words| &words.does)
+        != next.words.as_ref().map(|words| &words.does)
+        || (old.words != next.words && before["title"] == after["title"]);
+    let other = old.poll != next.poll
+        || old.reconciliation != next.reconciliation
+        || old.error_signals != next.error_signals
+        || old.facade_only != next.facade_only
+        || old.idempotency != next.idempotency
+        || old.http != next.http
+        || (old.ask_first != next.ask_first && before["ask_first"] == after["ask_first"])
+        || (old.email_send != next.email_send && before["email_send"] == after["email_send"])
+        || (old.unavailable != next.unavailable && before["unavailable"] == after["unavailable"]);
+
+    let mut reasons: BTreeSet<_> = [
+        ("destinations", destinations),
+        ("inputs", inputs),
+        ("other", other),
+        ("preview", old.transient_preview != next.transient_preview),
+        ("risk_source", old.use_server_risk != next.use_server_risk),
+        ("wording", wording),
+    ]
+    .into_iter()
+    .filter_map(|(reason, changed)| changed.then_some(reason))
+    .collect();
+    // The store checks the whole entry before keeping access, including fields the review
+    // may not yet name.
+    if reasons.is_empty() && before == after && old != next {
+        reasons.insert("other");
+    }
+    reasons
+}
+
 fn action_rows(old: Option<&AppManifest>, next: Option<&AppManifest>, rows: &mut Vec<Value>) {
-    let before = old
-        .into_iter()
-        .flat_map(|manifest| {
-            manifest.actions_baseline.iter().map(|action| {
-                (
-                    action.name.as_str(),
-                    action_projection(action, manifest.tools.is_some()),
-                )
+    fn by_name(manifest: Option<&AppManifest>) -> BTreeMap<&str, (&ActionBaseline, bool)> {
+        manifest
+            .into_iter()
+            .flat_map(|manifest| {
+                manifest
+                    .actions_baseline
+                    .iter()
+                    .map(|action| (action.name.as_str(), (action, manifest.tools.is_some())))
             })
-        })
-        .collect::<BTreeMap<_, _>>();
-    let after = next
-        .into_iter()
-        .flat_map(|manifest| {
-            manifest.actions_baseline.iter().map(|action| {
-                (
-                    action.name.as_str(),
-                    action_projection(action, manifest.tools.is_some()),
-                )
-            })
-        })
-        .collect::<BTreeMap<_, _>>();
+            .collect()
+    }
+
+    let before = by_name(old);
+    let after = by_name(next);
     let names = before
         .keys()
         .chain(after.keys())
         .copied()
         .collect::<BTreeSet<_>>();
     for name in names {
-        match (before.get(name), after.get(name)) {
-            (Some(old), None) => rows.push(row("removed", name, Some(old.clone()), None)),
-            (None, Some(next)) => rows.push(row("added", name, None, Some(next.clone()))),
-            (Some(old), Some(next)) if old != next => {
-                rows.push(row("changed", name, Some(old.clone()), Some(next.clone())))
+        match (before.get(name).copied(), after.get(name).copied()) {
+            (Some((old, listed)), None) => {
+                rows.push(row(
+                    "removed",
+                    name,
+                    Some(action_projection(old, listed)),
+                    None,
+                ));
             }
-            _ => {}
+            (None, Some((next, listed))) => {
+                rows.push(row(
+                    "added",
+                    name,
+                    None,
+                    Some(action_projection(next, listed)),
+                ));
+            }
+            (Some((old, was_listed)), Some((next, is_listed))) => {
+                let before = action_projection(old, was_listed);
+                let after = action_projection(next, is_listed);
+                let reasons = also_changed(old, next, &before, &after);
+                if before != after || !reasons.is_empty() {
+                    let mut changed = row("changed", name, Some(before), Some(after));
+                    if !reasons.is_empty() {
+                        changed["also_changed"] = json!(reasons);
+                    }
+                    rows.push(changed);
+                }
+            }
+            (None, None) => unreachable!("name came from one of the two maps"),
         }
     }
 }
@@ -428,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn action_rows_expose_only_risk_ask_first_target_kinds_and_short_title() {
+    fn added_action_rows_show_review_state() {
         let next = gmail();
         let mut rows = Vec::new();
         action_rows(None, Some(&next), &mut rows);
@@ -446,30 +517,148 @@ mod tests {
     }
 
     #[test]
-    fn action_rows_ignore_schema_http_and_error_signal_only_changes() {
-        use plexus_core::manifest::{ErrorMatch, ErrorSignal, ErrorSignalRule};
+    fn each_authority_changing_action_field_has_a_disclosure() {
+        // Compare parsed entries directly: some fields belong to reviewed actions, and
+        // others can only be declared by a server-listed override.
+        let template = gmail();
+        let baseline = serde_json::to_value(&template.actions_baseline[0]).unwrap();
+        let state_cases = [
+            ("risk", json!("destructive"), "risk"),
+            ("ask_first", json!(true), "ask_first"),
+            ("targets/0/kind", json!("web.host"), "targets"),
+            ("words/to", json!("deliver mail to"), "title"),
+            ("email_send", json!(true), "email_send"),
+            ("unavailable", json!("held"), "unavailable"),
+            ("returns_credentials", json!(true), "returns_credentials"),
+            ("args_allowed", json!(["to"]), "limited_inputs"),
+            ("args_fixed", json!({"subject":"Hello"}), "limited_inputs"),
+        ];
+        let reason_cases = [
+            ("input_schema", json!({"type":"object"}), "inputs"),
+            ("targets/0/pointer", json!("/recipient"), "destinations"),
+            ("targets/0/optional", json!(true), "destinations"),
+            ("words/does", json!("delivers mail"), "wording"),
+            ("transient_preview", json!(true), "preview"),
+            ("use_server_risk", json!(true), "risk_source"),
+            (
+                "poll",
+                json!({"cursor_kind":"sync_token","item_kind":"message"}),
+                "other",
+            ),
+            (
+                "reconciliation",
+                json!({"correlation_fields":["id"],"read_back_action":"get","timeout_s":30}),
+                "other",
+            ),
+            (
+                "error_signals",
+                json!([{"status":429,"signal":"quota_exhausted","matches":{"kind":"json","pointer":"/error","value":"quota"}}]),
+                "other",
+            ),
+            ("facade_only", json!(false), "other"),
+            ("idempotency", json!("natural"), "other"),
+            ("http/path", json!("/internal/v2/send"), "other"),
+            ("http/args_schema", json!({"type":"object"}), "other"),
+            ("args_allowed", json!(["to", "subject"]), "inputs"),
+            ("args_fixed", json!({"subject":"New subject"}), "inputs"),
+            ("unavailable", json!("different_hold"), "other"),
+            ("ask_first", json!(false), "other"),
+        ];
+        for (disclosed_in_state, (field, value, disclosure)) in state_cases
+            .into_iter()
+            .map(|case| (true, case))
+            .chain(reason_cases.into_iter().map(|case| (false, case)))
+        {
+            let mut original = baseline.clone();
+            if !disclosed_in_state {
+                match field {
+                    "args_allowed" => original[field] = json!(["to"]),
+                    "args_fixed" => original[field] = json!({"subject":"Hello"}),
+                    "unavailable" => original[field] = json!("held"),
+                    "facade_only" => original[field] = json!(true),
+                    "ask_first" => {
+                        original.as_object_mut().unwrap().remove(field);
+                    }
+                    _ => (),
+                }
+            }
+            let mut changed = original.clone();
+            if let Some((parent, key)) = field.rsplit_once('/') {
+                changed.pointer_mut(&format!("/{parent}")).unwrap()[key] = value;
+            } else {
+                changed[field] = value;
+            }
+            let mut old = template.clone();
+            old.actions_baseline[0] = serde_json::from_value(original).unwrap();
+            let mut next = template.clone();
+            next.actions_baseline[0] = serde_json::from_value(changed).unwrap();
+            let scopes = BTreeSet::new();
+            assert!(
+                !preserves_plugin_authority(&old, &next, None, None, &scopes, &scopes),
+                "{field}"
+            );
+            let mut rows = Vec::new();
+            action_rows(Some(&old), Some(&next), &mut rows);
+            assert_eq!(rows.len(), 1, "{field}");
+            let row = &rows[0];
+            assert_eq!(row["change"], "changed", "{field}: {row}");
+            assert_eq!(row["label"], "gmail.send", "{field}: {row}");
+            if disclosed_in_state {
+                assert_ne!(
+                    row["before"][disclosure], row["after"][disclosure],
+                    "{field}: {row}"
+                );
+                assert!(row.get("also_changed").is_none(), "{field}: {row}");
+            } else {
+                assert_eq!(row["before"], row["after"], "{field}: {row}");
+                assert_eq!(row["also_changed"], json!([disclosure]), "{field}: {row}");
+            }
+        }
+    }
 
+    #[test]
+    fn action_state_is_independent_and_only_true_on_each_side() {
+        let mut old = gmail();
+        let action = &mut old.actions_baseline[0];
+        action.email_send = Some(true);
+        action.unavailable = Some("held".into());
+        action.returns_credentials = true;
+        action.args_allowed = Some(vec!["to".into()]);
+        let mut next = gmail();
+        next.actions_baseline[0].email_send = Some(false);
+        let mut rows = Vec::new();
+        action_rows(Some(&old), Some(&next), &mut rows);
+        assert_eq!(rows.len(), 1);
+        for member in [
+            "email_send",
+            "unavailable",
+            "returns_credentials",
+            "limited_inputs",
+        ] {
+            assert_eq!(rows[0]["before"][member], true, "{member}");
+            assert!(rows[0]["after"].get(member).is_none(), "{member}");
+        }
+        assert!(rows[0].get("also_changed").is_none());
+    }
+
+    #[test]
+    fn reasons_are_sorted_and_unique_even_when_state_also_changes() {
         let old = gmail();
         let mut next = old.clone();
         let action = &mut next.actions_baseline[0];
-        let http = action.http.as_mut().unwrap();
-        http.path = "/internal/v2/send".into();
-        http.args_schema = json!({"internal":{"schema":"x".repeat(4096)}});
-        action.error_signals = Some(vec![ErrorSignalRule {
-            status: 429,
-            signal: ErrorSignal::QuotaExhausted,
-            matches: ErrorMatch::Json {
-                pointer: "/error".into(),
-                value: json!("quota"),
-            },
-        }]);
+        action.http.as_mut().unwrap().path = "/new".into();
+        action.idempotency = Some(plexus_core::manifest::Idempotency::Natural);
+        action.words.as_mut().unwrap().does = "delivers mail".into();
+        action.targets.as_mut().unwrap()[0].pointer = "/recipient".into();
+        action.risk = Risk::Destructive;
 
         let mut rows = Vec::new();
         action_rows(Some(&old), Some(&next), &mut rows);
-        assert_eq!(rows, Vec::<Value>::new());
-        let scopes = BTreeSet::new();
-        assert!(!preserves_plugin_authority(
-            &old, &next, None, None, &scopes, &scopes
-        ));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["after"]["risk"], "destructive");
+        assert_eq!(
+            rows[0]["also_changed"],
+            json!(["destinations", "other", "wording"])
+        );
     }
 }

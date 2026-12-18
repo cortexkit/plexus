@@ -18,6 +18,7 @@ const BLOB_RECORDS: &str = include_str!("../../tests/fixtures/catalog-generation
 mod agent_plugins;
 mod replaces_v1;
 mod review_v2;
+mod review_v3_2;
 pub(super) mod signed_folder;
 use crate::catalog_loader::parse_catalog_manifest;
 
