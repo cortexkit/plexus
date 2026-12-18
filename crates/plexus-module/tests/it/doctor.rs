@@ -11,12 +11,14 @@ use rusqlite::Connection;
 
 const VALID_CATALOG: &str = include_str!("../../../../catalog/github_rest.jsonc");
 
+// Join each part: the conformance kit may hand out Windows verbatim roots, where
+// `/` inside a path is not a separator.
 fn data_dir(data: &Path) -> PathBuf {
-    data.join("cortexkit/plexus")
+    data.join("cortexkit").join("plexus")
 }
 
 fn settings_path(config: &Path) -> PathBuf {
-    config.join("cortexkit/plexus.jsonc")
+    config.join("cortexkit").join("plexus.jsonc")
 }
 
 fn seed(data: &Path, config: &Path) -> std::io::Result<()> {
@@ -79,8 +81,9 @@ fn expect_finding<'a>(output: &'a CheckOutput, id: &str) -> &'a Finding {
 }
 
 fn expect_path(finding: &Finding, name: &str, path: &Path) {
+    // Compare as paths: on Windows the data folder can mix `/` and `\` separators.
     assert!(finding.evidence().iter().any(|entry| {
-        entry.name() == name && matches!(entry.value(), EvidenceValue::Path { path: actual, .. } if actual == &path.to_string_lossy())
+        entry.name() == name && matches!(entry.value(), EvidenceValue::Path { path: actual, .. } if Path::new(actual) == path)
     }), "missing {name} for {path:?} in {:?}", finding.evidence());
 }
 

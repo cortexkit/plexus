@@ -54,8 +54,10 @@ fn check_homes(mode: Mode) -> Result<Vec<Finding>, CheckError> {
     if !data_home.is_absolute() || !config_home.is_absolute() {
         return Err(CheckError);
     }
-    let store_path = PathBuf::from(cortexkit_store_types::module_store_path(DEFAULT_MODULE_ID));
-    let data_dir = store_path.parent().ok_or(CheckError)?;
+    // Join each part as a path. The shared store path is a `/`-joined string, and
+    // under a Windows verbatim root (`\\?\C:\...`) `/` is not a separator.
+    let data_dir = &data_home.join("cortexkit").join(DEFAULT_MODULE_ID);
+    let store_path = data_dir.join("store.db");
     let mut findings = Vec::new();
     if confined_data_dir(&data_home, data_dir)? {
         store::check(mode, &store_path, &mut findings)?;
