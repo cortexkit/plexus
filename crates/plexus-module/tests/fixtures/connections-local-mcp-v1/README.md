@@ -60,7 +60,23 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   a tool call starts the program. When the adapter advertises
   `mcp-expect-digest/v1`, every list and call also carries the reviewed
   digest as `expect_digest`, and the adapter refuses `server_changed` before
-  starting the program.
+  starting the program. Until a catalog read has shown whether the adapter
+  checks the digest, local calls are refused as not sent with
+  `adapter_unavailable`; once the adapter has advertised the check, it is
+  always sent.
+- Accepting a changed program: approving a held tool of a local server
+  whose entry is not the reviewed one records the new digest as reviewed.
+  Only this computer's own desktop app may do that; any other route,
+  including a paired desktop or a phone, is refused with
+  `local_server_needs_this_computer` before the presence check. That check
+  names the program being accepted. An approval that activates no held tool,
+  or a declined check, leaves the reviewed digest unchanged.
+- Recovering when the first list is refused with `server_changed`: the
+  adapter checked the reviewed digest and refused before listing anything,
+  so the connection has no tool rows to approve. Either restore the
+  reviewed settings entry in the adapter's settings, after which the next
+  list succeeds, or remove the server with `connections.remove_mcp` and add
+  it again with the adopt form at the new digest.
 - `remove.json`: `connections.remove_mcp` after the presence check removes the
   connection, its grants and its rules. The adapter's settings are untouched;
   the Desktop removes the entry with its own settings change.

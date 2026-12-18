@@ -100,8 +100,8 @@ pub trait McpRoutePeer: Send + Sync {
     }
 
     /// Whether the adapter advertises [`EXPECT_DIGEST_CAPABILITY`].
-    fn supports_expect_digest(&self) -> bool {
-        false
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        ExpectDigestSupport::Unsupported
     }
 }
 
@@ -140,6 +140,66 @@ pub enum RouteDiscoveryError {
 /// The capability an adapter advertises in its HELLO when it accepts
 /// `expect_digest` on `tools/list` and `tools/call`.
 pub const EXPECT_DIGEST_CAPABILITY: &str = "mcp-expect-digest/v1";
+
+/// Whether requests to the adapter carry `expect_digest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpectDigestSupport {
+    Supported,
+    Unsupported,
+    /// No catalog read has succeeded yet, so it is not known whether the
+    /// adapter would check the digest. Local calls are not sent.
+    Unknown,
+}
+
+/// When the adapter's capabilities were last asked for, and what is known.
+/// Once the adapter has advertised [`EXPECT_DIGEST_CAPABILITY`] in this
+/// process, `expect_digest` keeps being sent: a later failed or older
+/// catalog read never drops the check. A read, successful or not, is reused
+/// for [`CAPABILITY_CACHE`], so requests in that window never wait on the
+/// catalog again.
+#[derive(Debug, Default)]
+pub struct CapabilityCache {
+    state: Mutex<CapabilityState>,
+}
+
+#[derive(Debug, Default)]
+struct CapabilityState {
+    asked_at: Option<std::time::Instant>,
+    last_answer: Option<bool>,
+    ever_advertised: bool,
+}
+
+impl CapabilityCache {
+    /// The current answer, asking `read` (the catalog) when the last ask is
+    /// older than [`CAPABILITY_CACHE`]. `read` returns whether the adapter
+    /// advertises the capability, or `None` when the catalog can't be read.
+    pub fn support(
+        &self,
+        now: std::time::Instant,
+        read: impl FnOnce() -> Option<bool>,
+    ) -> ExpectDigestSupport {
+        let Ok(mut state) = self.state.lock() else {
+            return ExpectDigestSupport::Unknown;
+        };
+        if state
+            .asked_at
+            .is_none_or(|asked| now.saturating_duration_since(asked) >= CAPABILITY_CACHE)
+        {
+            state.asked_at = Some(now);
+            if let Some(advertised) = read() {
+                state.last_answer = Some(advertised);
+                state.ever_advertised |= advertised;
+            }
+        }
+        if state.ever_advertised {
+            return ExpectDigestSupport::Supported;
+        }
+        match state.last_answer {
+            Some(_) => ExpectDigestSupport::Unsupported,
+            None => ExpectDigestSupport::Unknown,
+        }
+    }
+}
 
 /// What the route transport asks of the owner of its local connections.
 pub trait LocalRouteObserver: Send + Sync {
@@ -239,7 +299,7 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
             .map_err(RouteDiscoveryError::Route)?;
         let expect = self
             .expect_digest(connection_id)
-            .map_err(RouteDiscoveryError::Route)?;
+            .map_err(|_| RouteDiscoveryError::Route(McpRouteError::NotSent))?;
         collect_tool_pages(|params| {
             let mut request = adapter_request(server.clone(), "tools/list", params);
             if let Some(digest) = &expect {
@@ -293,14 +353,18 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
 
     /// The `expect_digest` member for a request, when the adapter accepts
     /// one. A connection whose reviewed digest cannot be read is not sent.
-    fn expect_digest(&self, connection_id: &str) -> Result<Option<String>, McpRouteError> {
+    fn expect_digest(&self, connection_id: &str) -> Result<Option<String>, ExpectDigestError> {
         let Some(observer) = self.observer.get() else {
             return Ok(None);
         };
         let digest = observer
             .expected_digest(connection_id)
-            .ok_or(McpRouteError::NotSent)?;
-        Ok(self.peer.supports_expect_digest().then_some(digest))
+            .ok_or(ExpectDigestError::RecordUnreadable)?;
+        match self.peer.expect_digest_support() {
+            ExpectDigestSupport::Supported => Ok(Some(digest)),
+            ExpectDigestSupport::Unsupported => Ok(None),
+            ExpectDigestSupport::Unknown => Err(ExpectDigestError::CapabilityUnknown),
+        }
     }
 
     fn server_for(&self, connection_id: &str) -> Result<String, McpRouteError> {
@@ -315,9 +379,16 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
 
     fn dispatch_for_server(&self, request: TransportRequest, server: String) -> TransportResponse {
         let connection_id = request.connection_id.clone();
-        let Ok(expect) = self.expect_digest(&connection_id) else {
-            eprintln!(warn transport: "local MCP server record for {connection_id} is unreadable; the call was not sent");
-            return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
+        let expect = match self.expect_digest(&connection_id) {
+            Ok(expect) => expect,
+            Err(ExpectDigestError::RecordUnreadable) => {
+                eprintln!(warn transport: "local MCP server record for {connection_id} is unreadable; the call was not sent");
+                return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
+            }
+            Err(ExpectDigestError::CapabilityUnknown) => {
+                eprintln!(warn transport: "the local MCP adapter's capabilities could not be read; the call to {connection_id} was not sent");
+                return adapter_unavailable();
+            }
         };
         let mut frame = adapter_request(
             server,
@@ -329,13 +400,22 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
         }
         match self.peer.call(frame) {
             Ok(response) => {
-                let spawned = matches!(
-                    response,
+                // A reply that paid a start, or a refusal that can follow one
+                // (the child failed to start, or died or stalled during the
+                // call), may come from a program started on changed settings.
+                let spawned = match &response {
                     McpRouteFrame::Success {
-                        spawn_elapsed_ms: Some(_),
-                        ..
-                    }
-                );
+                        spawn_elapsed_ms, ..
+                    } => spawn_elapsed_ms.is_some(),
+                    McpRouteFrame::Error { code, .. } => matches!(
+                        code.as_str(),
+                        "spawn_failed"
+                            | "initialize_failed"
+                            | "call_outcome_unknown"
+                            | "child_unresponsive"
+                            | "child_framing_error"
+                    ),
+                };
                 let changed = matches!(
                     &response,
                     McpRouteFrame::Error { code, .. } if code == "server_changed"
@@ -374,6 +454,30 @@ impl<P: McpRoutePeer + ?Sized> Transport for McpRouteTransport<P> {
             return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
         };
         self.dispatch_for_server(request, server)
+    }
+}
+
+/// Why a request could not be given its `expect_digest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectDigestError {
+    RecordUnreadable,
+    CapabilityUnknown,
+}
+
+/// A local call refused before sending because it is not yet known whether
+/// the adapter checks the reviewed digest. Retried once the catalog answers.
+fn adapter_unavailable() -> TransportResponse {
+    TransportResponse {
+        transmission: TransmissionState::NotSent,
+        retryability: Retryability::AutoRetryable,
+        response: None,
+        error_code: Some("adapter_unavailable".to_string()),
+        error_message: Some(OPERATOR_DIAGNOSTIC_MESSAGE.to_string()),
+        vendor_request_id: None,
+        served_from: None,
+        observed_at_ms: None,
+        retry_after_ms: None,
+        error_signal: None,
     }
 }
 
@@ -604,9 +708,8 @@ pub struct SubcMcpRoutePeer {
     target: subc_protocol::RouteTarget,
     identity: subc_protocol::BindIdentity,
     runtime: Option<Arc<tokio::runtime::Runtime>>,
-    /// The last catalog answer to whether the adapter advertises
-    /// [`EXPECT_DIGEST_CAPABILITY`], and when it was read.
-    expect_digest: Mutex<Option<(std::time::Instant, bool)>>,
+    /// Whether the adapter advertises [`EXPECT_DIGEST_CAPABILITY`].
+    expect_digest: CapabilityCache,
 }
 
 /// How long one catalog read of the adapter's capabilities is reused. An
@@ -674,7 +777,7 @@ impl SubcMcpRoutePeer {
             },
             identity,
             runtime: Some(runtime),
-            expect_digest: Mutex::new(None),
+            expect_digest: CapabilityCache::default(),
         })
     }
 }
@@ -710,43 +813,32 @@ impl McpRoutePeer for SubcMcpRoutePeer {
         })
     }
 
-    fn supports_expect_digest(&self) -> bool {
-        if let Ok(cached) = self.expect_digest.lock() {
-            if let Some((read_at, supported)) = *cached {
-                if read_at.elapsed() < CAPABILITY_CACHE {
-                    return supported;
-                }
-            }
-        }
-        let subc_protocol::RouteTarget::ManagementSurface { module_id } = self.target.clone()
-        else {
-            return false;
-        };
-        let Some(runtime) = self.runtime.as_ref() else {
-            return false;
-        };
-        let consumer = Arc::clone(&self.consumer);
-        // A catalog that cannot be read counts as not advertised, and is
-        // asked again on the next request.
-        let Ok(supported) = run_on(runtime, async move {
-            let list =
-                tokio::time::timeout(std::time::Duration::from_secs(2), consumer.catalog_list())
-                    .await
-                    .map_err(|_| McpRouteError::NotSent)?
-                    .map_err(|_| McpRouteError::NotSent)?;
-            let modules = serde_json::to_value(list.modules).map_err(|_| McpRouteError::NotSent)?;
-            Ok(catalog_advertises(
-                &modules,
-                &module_id,
-                EXPECT_DIGEST_CAPABILITY,
-            ))
-        }) else {
-            return false;
-        };
-        if let Ok(mut cached) = self.expect_digest.lock() {
-            *cached = Some((std::time::Instant::now(), supported));
-        }
-        supported
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        self.expect_digest.support(std::time::Instant::now(), || {
+            let subc_protocol::RouteTarget::ManagementSurface { module_id } = self.target.clone()
+            else {
+                return None;
+            };
+            let runtime = self.runtime.as_ref()?;
+            let consumer = Arc::clone(&self.consumer);
+            run_on(runtime, async move {
+                let list = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    consumer.catalog_list(),
+                )
+                .await
+                .map_err(|_| McpRouteError::NotSent)?
+                .map_err(|_| McpRouteError::NotSent)?;
+                let modules =
+                    serde_json::to_value(list.modules).map_err(|_| McpRouteError::NotSent)?;
+                Ok(catalog_advertises(
+                    &modules,
+                    &module_id,
+                    EXPECT_DIGEST_CAPABILITY,
+                ))
+            })
+            .ok()
+        })
     }
 
     fn management(&self, request: Value) -> Result<McpManagementReply, McpRouteError> {

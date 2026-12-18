@@ -43,8 +43,12 @@ impl McpRoutePeer for EntryPeer {
             .unwrap_or(Err(McpRouteError::NotSent))
     }
 
-    fn supports_expect_digest(&self) -> bool {
-        self.expect_digest
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        if self.expect_digest {
+            ExpectDigestSupport::Supported
+        } else {
+            ExpectDigestSupport::Unsupported
+        }
     }
 }
 
@@ -365,5 +369,120 @@ fn decode_keeps_a_numeric_spawn_time_only() {
             panic!("success frame");
         };
         assert_eq!(spawn_elapsed_ms, expected);
+    }
+}
+
+#[test]
+fn the_capability_cache_fails_closed_and_keeps_an_advertised_check() {
+    let start = std::time::Instant::now();
+    let later = |secs: u64| start + std::time::Duration::from_secs(secs);
+    let reads = std::cell::Cell::new(0);
+    let read = |answer: Option<bool>| {
+        let reads = &reads;
+        move || {
+            reads.set(reads.get() + 1);
+            answer
+        }
+    };
+    let cache = CapabilityCache::default();
+    // No catalog read has succeeded: unknown, and not asked again in the window.
+    assert_eq!(
+        cache.support(start, read(None)),
+        ExpectDigestSupport::Unknown
+    );
+    assert_eq!(
+        cache.support(later(30), read(Some(true))),
+        ExpectDigestSupport::Unknown
+    );
+    assert_eq!(reads.get(), 1);
+    // Advertised once: kept through failed and older answers.
+    assert_eq!(
+        cache.support(later(61), read(Some(true))),
+        ExpectDigestSupport::Supported
+    );
+    assert_eq!(
+        cache.support(later(122), read(None)),
+        ExpectDigestSupport::Supported
+    );
+    assert_eq!(
+        cache.support(later(183), read(Some(false))),
+        ExpectDigestSupport::Supported
+    );
+    assert_eq!(reads.get(), 4);
+    // An adapter that never advertised it stays without it after a failed read.
+    let older = CapabilityCache::default();
+    assert_eq!(
+        older.support(start, read(Some(false))),
+        ExpectDigestSupport::Unsupported
+    );
+    assert_eq!(
+        older.support(later(61), read(None)),
+        ExpectDigestSupport::Unsupported
+    );
+}
+
+/// A peer whose catalog has never answered.
+#[derive(Default)]
+struct UnknownPeer {
+    sent: Mutex<Vec<Value>>,
+}
+
+impl McpRoutePeer for UnknownPeer {
+    fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError> {
+        self.sent.lock().unwrap().push(request);
+        success(None)
+    }
+
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        ExpectDigestSupport::Unknown
+    }
+}
+
+#[test]
+fn a_local_call_is_not_sent_while_the_capability_is_unknown() {
+    let peer = Arc::new(UnknownPeer::default());
+    let transport: McpRouteTransport<dyn McpRoutePeer> =
+        McpRouteTransport::new(Arc::clone(&peer) as Arc<dyn McpRoutePeer>);
+    transport.register_connection(McpRouteConnection::new("local", "credential-ref"));
+    transport.set_observer(Arc::new(Observer {
+        digest: Some(REVIEWED.into()),
+        ..Default::default()
+    }));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("adapter_unavailable"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(
+        response.retryability,
+        crate::transport::Retryability::AutoRetryable
+    );
+    assert!(transport.discover("local").is_err());
+    assert!(peer.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_call_refused_after_a_start_reports_the_start() {
+    for (code, started) in [
+        ("call_outcome_unknown", true),
+        ("child_unresponsive", true),
+        ("spawn_failed", true),
+        ("server_unknown", false),
+        ("child_capacity", false),
+    ] {
+        let peer = Arc::new(EntryPeer::default());
+        let (transport, observer) = observed(&peer, Some(REVIEWED));
+        peer.calls
+            .lock()
+            .unwrap()
+            .push_back(Ok(McpRouteFrame::Error {
+                code: code.into(),
+                message: "refused".into(),
+                detail: None,
+            }));
+        let _ = transport.dispatch(call(), &ResolvedCredential::anonymous());
+        assert_eq!(
+            observer.started.lock().unwrap().len(),
+            usize::from(started),
+            "{code}"
+        );
     }
 }

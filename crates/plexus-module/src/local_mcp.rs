@@ -52,6 +52,16 @@ pub(crate) const ADAPTER_PROTOCOL_ERROR: LocalRefusal = LocalRefusal {
     retryable: Some(false),
 };
 
+/// A local program's command line for a presence-check summary: the
+/// program and its arguments, bounded to 72 characters. Never its environment.
+pub(crate) fn program_line(command: &str, args: &[String]) -> String {
+    let line = std::iter::once(command)
+        .chain(args.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    plexus_core::text::bounded_label(&line, 72).unwrap_or_default()
+}
+
 /// True for a lowercase SHA-256 hex digest, the form the adapter reports.
 pub(crate) fn valid_server_digest(digest: &str) -> bool {
     digest.len() == 64

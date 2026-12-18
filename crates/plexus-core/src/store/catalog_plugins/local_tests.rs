@@ -332,3 +332,69 @@ fn catalog_installs_refuse_local_packages_and_the_adapter_transport() {
     }
     assert!(store.catalog_plugin_installs().unwrap().is_empty());
 }
+
+fn reviewed_digest(store: &PlexusStore) -> String {
+    let LocalServer::Record(record) = store.local_server(OWNER, ID).unwrap() else {
+        panic!("local record");
+    };
+    record.reviewed_digest
+}
+
+fn revision(store: &PlexusStore) -> crate::storage::ToolRevision {
+    let tools = store.server_tools(OWNER, ID).unwrap().unwrap();
+    crate::storage::ToolRevision {
+        name: "read_note".into(),
+        revision: tools[0].revision.clone(),
+    }
+}
+
+/// Accepting a changed local program needs the caller to be this computer's
+/// desktop app, and only an approval that activates a held revision records
+/// the new digest as reviewed.
+#[test]
+fn only_an_activating_approval_from_this_computer_accepts_a_changed_program() {
+    let (_scratch, store) = open("local-approve-review");
+    let first = adapter_entry(&[]);
+    add_local(&store, &entry(&first), &digest(&first));
+    let adapter = Arc::new(Adapter::default());
+    *adapter.entry.lock().unwrap() = Some(first.clone());
+    let (reconciler, _) = with_adapter(&store, &adapter);
+    reconciler
+        .health_probe_connection(OWNER, ID, &StubCredentialSource::default())
+        .unwrap();
+    let stale = "0".repeat(64);
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE connections SET transport_config=json_set(transport_config,'$.reviewed_digest',?1)
+             WHERE connection_id=?2",
+            (&stale, ID),
+        )
+    });
+    // The tool is active, so approving it activates nothing.
+    assert_eq!(
+        store
+            .approve_server_tools_as(OWNER, ID, &[revision(&store)], true)
+            .unwrap(),
+        Ok(())
+    );
+    assert_eq!(reviewed_digest(&store), stale);
+    assert!(store
+        .hold_local_server(OWNER, ID, "server_changed")
+        .unwrap());
+    assert_eq!(
+        store
+            .approve_server_tools_as(OWNER, ID, &[revision(&store)], false)
+            .unwrap(),
+        Err(crate::storage::ToolRefusal::LocalChangeNeedsThisComputer)
+    );
+    assert_eq!(reviewed_digest(&store), stale);
+    assert_eq!(tool_status(&store), "quarantined");
+    assert_eq!(
+        store
+            .approve_server_tools_as(OWNER, ID, &[revision(&store)], true)
+            .unwrap(),
+        Ok(())
+    );
+    assert_eq!(reviewed_digest(&store), digest(&first));
+    assert_eq!(tool_status(&store), "active");
+}

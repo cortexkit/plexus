@@ -77,6 +77,12 @@ struct FakeAdapter {
     list_message: Mutex<Option<String>>,
     /// The `tools/call` result to serve instead of a plain success.
     call_result: Mutex<Option<Value>>,
+    /// A refusal code to answer the next `tools/call` with.
+    call_refusal: Mutex<Option<String>>,
+    /// An entry that replaces the server's entry right after the next
+    /// `mcp.server_entry` answer: the settings change between the read and
+    /// the list that follows it.
+    change_after_read: Mutex<Option<Value>>,
     requests: Mutex<Vec<Value>>,
 }
 
@@ -111,8 +117,12 @@ impl FakeAdapter {
 }
 
 impl McpRoutePeer for FakeAdapter {
-    fn supports_expect_digest(&self) -> bool {
-        self.expect_digest.load(Ordering::SeqCst)
+    fn expect_digest_support(&self) -> plexus_core::ExpectDigestSupport {
+        if self.expect_digest.load(Ordering::SeqCst) {
+            plexus_core::ExpectDigestSupport::Supported
+        } else {
+            plexus_core::ExpectDigestSupport::Unsupported
+        }
     }
 
     fn call(&self, request: Value) -> Result<McpRouteFrame, McpRouteError> {
@@ -152,6 +162,13 @@ impl McpRoutePeer for FakeAdapter {
                 ]}}),
             });
         }
+        if let Some(code) = self.call_refusal.lock().unwrap().take() {
+            return Ok(McpRouteFrame::Error {
+                code,
+                message: "fixture refusal".into(),
+                detail: None,
+            });
+        }
         Ok(McpRouteFrame::Success {
             served_from: McpRouteServedFrom::Live,
             observed_at_ms: 2,
@@ -172,7 +189,7 @@ impl McpRoutePeer for FakeAdapter {
         }
         assert_eq!(request["op"], "mcp.server_entry", "{request}");
         let server = request["server"].as_str().unwrap();
-        Ok(match self.entries.lock().unwrap().get(server) {
+        let reply = match self.entries.lock().unwrap().get(server) {
             Some(entry) => McpManagementReply::Response(
                 json!({"server":server,"entry":entry,"server_digest":digest(entry)}),
             ),
@@ -181,7 +198,11 @@ impl McpRoutePeer for FakeAdapter {
                 message: "MCP server is not configured".into(),
                 detail: None,
             },
-        })
+        };
+        if let Some(next) = self.change_after_read.lock().unwrap().take() {
+            self.set_entry(server, next);
+        }
+        Ok(reply)
     }
 }
 
@@ -1125,4 +1146,129 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
     *adapter.call_result.lock().unwrap() =
         Some(json!({"result":{"isError":true,"content":[{"type":"text","text":leak}]}}));
     let _ = dispatch(&rig.state.runtime.local_mcp);
+}
+
+/// The settings change after the entry is read and before the tools are
+/// listed. With the capability the adapter refuses the list, so nothing from
+/// the changed program is activated. Without it the list is served and its
+/// tools go active, and the next read of the entry holds them all.
+#[tokio::test]
+async fn a_change_between_the_entry_read_and_the_list() {
+    for capability in [true, false] {
+        let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+        adapter.expect_digest.store(capability, Ordering::SeqCst);
+        let (_scratch, mut rig) = local_rig(&adapter, false);
+        rig.bind(Some("alfonso-desktop")).await;
+        let reply = rig
+            .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+            .await;
+        assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+        *adapter.change_after_read.lock().unwrap() = Some(changed_entry());
+        let listed = probe(&rig);
+        let row = local_row(&mut rig).await;
+        if capability {
+            assert_eq!(
+                listed.unwrap_err(),
+                "local MCP server refresh failed: server_changed"
+            );
+            assert!(tools(&mut rig).await["tools"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert_eq!(row["start_error"], "server_changed");
+        } else {
+            listed.unwrap();
+            assert_eq!(
+                tool(&tools(&mut rig).await, "read_note")["status"],
+                "active"
+            );
+            assert!(probe(&rig).is_err());
+            assert_eq!(tool(&tools(&mut rig).await, "read_note")["status"], "held");
+            assert_eq!(local_row(&mut rig).await["start_error"], "server_changed");
+        }
+    }
+}
+
+/// A call whose reply is a refusal can still follow a start of the program on
+/// changed settings, so the entry is read again.
+#[tokio::test]
+async fn a_refused_call_after_a_start_reads_the_entry_again() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    adapter.set_entry(SERVER, changed_entry());
+    *adapter.call_refusal.lock().unwrap() = Some("call_outcome_unknown".into());
+    let refused_call = dispatch(&rig.state.runtime.local_mcp);
+    assert_eq!(
+        refused_call.error_code.as_deref(),
+        Some("call_outcome_unknown")
+    );
+    assert_eq!(tool(&tools(&mut rig).await, "read_note")["status"], "held");
+    assert_eq!(
+        local_row(&mut rig).await["server_digest"],
+        digest(&changed_entry())
+    );
+}
+
+fn reviewed(rig: &Rig) -> String {
+    match rig
+        .state
+        .store()
+        .local_server("direct", CONNECTION)
+        .unwrap()
+    {
+        plexus_core::storage::catalog_plugins::LocalServer::Record(record) => {
+            record.reviewed_digest
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Accepting a changed program by approving a held tool: only this
+/// computer's desktop app may, its presence check names the program, and a
+/// declined check leaves the reviewed digest as it was.
+#[tokio::test]
+async fn accepting_a_changed_program_needs_this_computer_and_names_it() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    adapter.set_entry(SERVER, changed_entry());
+    assert!(probe(&rig).is_err());
+    let listed = tools(&mut rig).await;
+    let params = json!({"connection_id":CONNECTION,"tools":[{"name":"write_note","revision":tool(&listed, "write_note")["revision"]}]});
+    let before = reviewed(&rig);
+    assert_eq!(before, digest(&first_entry()));
+    // A paired desktop is refused before any presence check.
+    assert_eq!(
+        rig.bind_wire(paired_bind("fed-app", "app")).await.header.ty,
+        FrameType::Response
+    );
+    let elsewhere = rig.call(APPROVE, params.clone()).await;
+    refused(&elsewhere, "local_server_needs_this_computer");
+    assert_eq!(reviewed(&rig), before);
+    // This computer's app: the check names the program; declining changes nothing.
+    rig.bind(Some("alfonso-desktop")).await;
+    let (id, check, wire) = begin_check(&mut rig, APPROVE, params.clone()).await;
+    assert_eq!(
+        wire["summary"],
+        "Accept the changed local program \u{201c}Files\u{201d} (npx -y @acme/mcp-files /home/example/notes --allow-delete) and approve \"write_note\""
+    );
+    let declined = answer_check(
+        &mut rig,
+        id,
+        &check,
+        Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+    )
+    .await;
+    assert_eq!(body(&declined), json!({"outcome":"declined"}));
+    assert_eq!(reviewed(&rig), before);
+    assert_eq!(tool(&tools(&mut rig).await, "write_note")["status"], "held");
+    // Confirmed: the changed program is reviewed.
+    let (id, check, _) = begin_check(&mut rig, APPROVE, params).await;
+    let approved = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(
+        approved.header.ty,
+        FrameType::Response,
+        "{}",
+        body(&approved)
+    );
+    assert_eq!(reviewed(&rig), digest(&changed_entry()));
 }

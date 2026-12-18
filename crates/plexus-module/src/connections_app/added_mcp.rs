@@ -80,11 +80,7 @@ fn name_in_use(id: String) -> ErrorBody {
 
 /// The presence check for picks names the program they will be able to use.
 fn local_summary(name: &str, entry: &LocalServerEntry, labels: &[String]) -> String {
-    let line = std::iter::once(entry.command.as_str())
-        .chain(entry.args.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let program = bounded_label(&line, 72).unwrap_or_default();
+    let program = crate::local_mcp::program_line(&entry.command, &entry.args);
     let tail = format!(" use the local program “{name}” ({program})");
     let names = labels
         .iter()
@@ -194,7 +190,7 @@ impl Request {
 
     /// Whether this request came on this computer's own desktop app route:
     /// the person, unscoped, in classic mode, and not through a paired device.
-    fn on_this_computers_app(&self) -> Result<bool, ErrorBody> {
+    pub(super) fn on_this_computers_app(&self) -> Result<bool, ErrorBody> {
         let binding = self
             .bindings
             .binding(self.route.channel, self.route.epoch)

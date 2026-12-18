@@ -14,11 +14,11 @@ use plexus_core::storage::github_store::GithubGovernanceSeams;
 use plexus_core::web_search::WebSearchService;
 use plexus_core::{
     AgentRegistry, CatalogReconciler, CatalogRefreshPolicy, CkcredCredentialSource, ConsentCards,
-    CredentialSource, EntorhinalAgentRegistry, FailClosedAgentRegistry, FailClosedCredentialSource,
-    Freshness, GovernanceEngine, LocalRouteObserver, McpManagementReply, McpRemoteTransport,
-    McpRouteError, McpRouteFrame, McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport,
-    SubcCkcredRoutePeer, SubcMcpRoutePeer, SubcPrefrontalRoutePeer, Transport, TransportRequest,
-    TransportResponse,
+    CredentialSource, EntorhinalAgentRegistry, ExpectDigestSupport, FailClosedAgentRegistry,
+    FailClosedCredentialSource, Freshness, GovernanceEngine, LocalRouteObserver,
+    McpManagementReply, McpRemoteTransport, McpRouteError, McpRouteFrame, McpRoutePeer,
+    McpRouteTransport, PlexusStore, RestTransport, SubcCkcredRoutePeer, SubcMcpRoutePeer,
+    SubcPrefrontalRoutePeer, Transport, TransportRequest, TransportResponse,
 };
 #[cfg(any(test, feature = "test-support"))]
 use plexus_core::{MockTransport, StubAgentRegistry, StubCredentialSource};
@@ -83,9 +83,10 @@ impl McpRoutePeer for LocalAdapterPeer {
             .ok_or(McpRouteError::NotSent)?
             .management(request)
     }
-    fn supports_expect_digest(&self) -> bool {
-        self.current()
-            .is_some_and(|peer| peer.supports_expect_digest())
+    fn expect_digest_support(&self) -> ExpectDigestSupport {
+        self.current().map_or(ExpectDigestSupport::Unknown, |peer| {
+            peer.expect_digest_support()
+        })
     }
 }
 
