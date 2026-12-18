@@ -100,6 +100,73 @@ fn agent(id: &str) -> RuleHolder {
     RuleHolder::Agent(id.into())
 }
 
+#[test]
+fn email_claim_rechecks_generic_denies_even_against_specific_allows() {
+    let (_scratch, store) = open();
+    let holder = agent("agent-a");
+    for (action, target, effect) in [
+        ("*", RuleTarget::Action, RuleEffect::Deny),
+        (
+            ACTION,
+            RuleTarget::Target {
+                kind: TargetKind::Email,
+                scope: TargetScope::Exact,
+                value: BOB.into(),
+            },
+            RuleEffect::Allow,
+        ),
+    ] {
+        store
+            .add_target_rule(
+                OWNER,
+                CONNECTION,
+                &NewTargetRule {
+                    holder: holder.clone(),
+                    action: action.into(),
+                    target,
+                    effect,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+    }
+    let check = TargetRuleCheck {
+        holder,
+        targets: vec![bob()],
+        email_sender: Some(crate::email::Account {
+            credential_id: "credential".into(),
+            account_id: "account".into(),
+            address: "sender@example.com".into(),
+        }),
+        requires_rule_allow: false,
+        include_card_allows: false,
+    };
+    let reservation = ReservationRecord {
+        reservation_id: "reservation".into(),
+        principal: OWNER.into(),
+        connection_id: CONNECTION.into(),
+        action: ACTION.into(),
+        grant_id: "grant".into(),
+        snapshot: SnapshotGenerations {
+            connection: 0,
+            catalog_action: 0,
+            grant: 0,
+            policy: 0,
+            policy_id: None,
+        },
+        approved_args_hash: String::new(),
+        schema_hash: String::new(),
+        expires_at: 0,
+        status: "reserved".into(),
+        agent_grant: None,
+    };
+    let matched = store
+        .inner
+        .with_read(|conn| check.evaluate(conn, &reservation))
+        .unwrap();
+    assert_eq!(matched.first_deny().unwrap().effect, RuleEffect::Deny);
+}
+
 fn email_rule(
     holder: RuleHolder,
     action: &str,

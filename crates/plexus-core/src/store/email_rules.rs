@@ -77,6 +77,13 @@ impl PlexusStore {
         approved: Option<&str>,
     ) -> Result<TargetRuleMatches, Denial> {
         let matches = |conn: &Connection| {
+            let holder = super::target_rules::LocalRuleHolder::new(agent).as_rule_holder();
+            let denies = super::target_rules::match_generic_denies_on(
+                conn, owner, connection, action, &holder, recipients,
+            )?;
+            if denies.first_deny().is_some() {
+                return Ok(denies);
+            }
             match_rules_on(conn, owner, connection, action, agent, account, recipients)
         };
         if let Some(id) = approved {

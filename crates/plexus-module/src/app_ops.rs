@@ -540,6 +540,7 @@ impl Request {
                 in_force: None,
                 label: "the setting for actions without their own".into(),
                 available: None,
+                email_send: None,
             });
         }
         rules.sort_unstable_by(|a, b| rule_sort_key(a).cmp(&rule_sort_key(b)));
@@ -585,6 +586,10 @@ impl Request {
                 .store_work(state.store(), move |store| {
                     let connection = operator_connection(store, &params.connection_id)?;
                     let manifest = reviewed_manifest(store, &connection)?;
+                    if params.action != "*" && manifest.actions_baseline.iter().any(|action| action.name == params.action && action.email_send == Some(true)) {
+                        return Err(ErrorBody::new("email_rule_required", "Email actions need an account-bound email rule")
+                            .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(&params.action)})));
+                    }
                     let owner = &connection.principal;
                     let label = if params.action == "*" {
                         "*".to_string()
@@ -970,6 +975,8 @@ struct PolicyRow<'a> {
     label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     available: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email_send: Option<bool>,
 }
 
 fn policy_row<'a>(
@@ -1022,6 +1029,9 @@ fn policy_row<'a>(
         in_force: Some(in_force),
         label: bounded_label(&label, 200).unwrap_or(label),
         available: (!available).then_some(false),
+        email_send: baseline
+            .is_some_and(|row| row.email_send == Some(true))
+            .then_some(true),
     }
 }
 

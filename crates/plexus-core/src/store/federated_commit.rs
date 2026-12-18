@@ -186,16 +186,29 @@ pub(super) fn validate_invoke_grant_on_conn(
     if declaration.is_email_send() != grant.offer.email_sender.is_some() {
         return Ok(Err(unavailable()));
     }
-    let targets = declaration
-        .targets
-        .as_ref()
-        .map(|targets| crate::targets::collect_targets(targets, grant.args))
-        .transpose()
-        .map_err(|_| rusqlite::Error::InvalidQuery)?
-        .unwrap_or_default();
+    let targets = if let Some(sender) = &grant.offer.email_sender {
+        match crate::consent_card::email::build(grant.args, sender, &binding.action) {
+            Ok((_, recipients)) => recipients,
+            Err(denial) => return Ok(Err(denial)),
+        }
+    } else {
+        declaration
+            .targets
+            .as_ref()
+            .map(|targets| crate::targets::collect_targets(targets, grant.args))
+            .transpose()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?
+            .unwrap_or_default()
+    };
     let matches = if declaration.is_email_send() {
-        // An email rule names a local agent, never a paired caller.
-        crate::storage::target_rules::TargetRuleMatches::Action(None)
+        super::target_rules::match_generic_denies_on(
+            tx,
+            &binding.owner_principal,
+            &binding.subject,
+            &binding.action,
+            &holder.as_rule_holder(),
+            &targets,
+        )?
     } else {
         match_target_rules_on_conn(
             tx,

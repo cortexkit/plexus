@@ -413,6 +413,21 @@ impl PlexusStore {
             })
             .map_err(|_| Denial::StoreFailure)
     }
+
+    pub(crate) fn match_generic_denies(
+        &self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        holder: &RuleHolder,
+        targets: &[Target],
+    ) -> Result<TargetRuleMatches, Denial> {
+        self.inner
+            .with_read(|conn| {
+                match_generic_denies_on(conn, owner, connection, action, holder, targets)
+            })
+            .map_err(|_| Denial::StoreFailure)
+    }
 }
 
 impl TargetRuleCheck {
@@ -422,6 +437,17 @@ impl TargetRuleCheck {
         reservation: &ReservationRecord,
     ) -> rusqlite::Result<TargetRuleMatches> {
         if let Some(account) = &self.email_sender {
+            let denies = match_generic_denies_on(
+                conn,
+                &reservation.principal,
+                &reservation.connection_id,
+                &reservation.action,
+                &self.holder,
+                &self.targets,
+            )?;
+            if denies.first_deny().is_some() {
+                return Ok(denies);
+            }
             let agent = match &self.holder {
                 RuleHolder::Agent(id) => Some(id.as_str()),
                 _ => None,
@@ -875,10 +901,47 @@ pub(super) fn match_target_rules_for_call_on(
     targets: &[Target],
     include_card_allows: bool,
 ) -> rusqlite::Result<TargetRuleMatches> {
+    match_rules_filtered_on(
+        conn,
+        owner,
+        connection,
+        action,
+        holder,
+        targets,
+        include_card_allows,
+        false,
+    )
+}
+
+pub(super) fn match_generic_denies_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+    holder: &RuleHolder,
+    targets: &[Target],
+) -> rusqlite::Result<TargetRuleMatches> {
+    match_rules_filtered_on(
+        conn, owner, connection, action, holder, targets, false, true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn match_rules_filtered_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+    holder: &RuleHolder,
+    targets: &[Target],
+    include_card_allows: bool,
+    denies_only: bool,
+) -> rusqlite::Result<TargetRuleMatches> {
     let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
     let winner = |target| {
         rules
             .iter()
+            .filter(|row| !denies_only || row.rule.effect == RuleEffect::Deny)
             // Only allows from a card wait for the revoke drain. App and
             // migration rules still work, and all rules can be revoked.
             .filter(|row| {

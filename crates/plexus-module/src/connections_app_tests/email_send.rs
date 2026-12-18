@@ -94,6 +94,7 @@ struct Cards {
     transient: bool,
     choice: &'static str,
     filed: Mutex<Vec<Value>>,
+    on_await: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl ElicitationRoute for Cards {
@@ -112,6 +113,9 @@ impl ElicitationRoute for Cards {
         if method == "consent.request" {
             filed.push(params);
             return Ok(json!({"elicitation_id":format!("el_mail_{}", filed.len())}));
+        }
+        if let Some(callback) = self.on_await.lock().unwrap().take() {
+            callback();
         }
         if method == "consent.await" && self.choice == "pending" {
             return Err(ElicitationCallError::NotSent);
@@ -150,7 +154,8 @@ fn manifest() -> Value {
              "words":{"to":"send email to","does":"sends email"},
              "args_allowed":["to","cc","bcc","subject","body","includeSignature"],"args_fixed":{"includeSignature":false}},
             {"name":"reply","risk":"write","unavailable":"email_route_unverified"},
-            {"name":"forward","risk":"write","unavailable":"email_route_unverified"}
+            {"name":"forward","risk":"write","unavailable":"email_route_unverified"},
+            {"name":"inspect","risk":"read"}
         ],"defaults":{"ask_first_risk":["write"]},"availability":"ga"})
 }
 
@@ -168,7 +173,7 @@ impl Fixture {
             .insert_connection(OWNER, CONNECTION, "gmail", "active", &json!({}))
             .unwrap();
         bind_sender(&store, CREDENTIAL);
-        for name in [ACTION, "reply", "forward"] {
+        for name in [ACTION, "reply", "forward", "inspect"] {
             let schema = json!({"type":"object", "required":["to"], "properties":{
                 "to":{"type":"array","items":{"type":"string"}}, "cc":{"type":"array","items":{"type":"string"}},
                 "bcc":{"type":"array","items":{"type":"string"}}, "subject":{"type":"string"}, "body":{"type":"string"},
@@ -216,6 +221,7 @@ impl Fixture {
             transient,
             choice,
             filed: Mutex::default(),
+            on_await: Mutex::default(),
         });
         let mut rig = Rig::with_store(store);
         let state = Arc::get_mut(&mut rig.state).unwrap();
@@ -496,6 +502,263 @@ fn policy_allow_and_legacy_rules_do_not_skip_the_ordinary_send_card() {
     ));
     assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
     assert_eq!(f.count("reservations"), 0);
+}
+
+#[test]
+fn email_policy_precedence_before_recording() {
+    use plexus_core::storage::PolicyInput;
+    for (wildcard, named, card) in [
+        ("block", None, false),
+        ("allow", Some("block"), false),
+        ("block", Some("ask_first"), true),
+    ] {
+        let f = Fixture::new(false, "pending");
+        for (selector, effect) in [("*", Some(wildcard)), (ACTION, named)] {
+            if let Some(effect) = effect {
+                f.store()
+                    .insert_policy(&PolicyInput {
+                        policy_id: format!("policy-{selector}"),
+                        principal: OWNER.into(),
+                        connection_id: CONNECTION.into(),
+                        action_selector: selector.into(),
+                        effect: effect.into(),
+                        expires_at: None,
+                    })
+                    .unwrap();
+            }
+        }
+        let denial = f.authorize(args()).unwrap_err();
+        if card {
+            assert!(
+                matches!(denial, Denial::ActionRequestCreated { .. }),
+                "{denial:?}"
+            );
+            assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+        } else {
+            assert_eq!(denial.reason_code(), "policy_blocked", "{denial:?}");
+            assert!(f.cards.filed.lock().unwrap().is_empty());
+        }
+    }
+}
+
+fn generic_rule(
+    f: &Fixture,
+    holder: RuleHolder,
+    action: &str,
+    target: RuleTarget,
+    effect: RuleEffect,
+) {
+    f.store()
+        .add_target_rule(
+            OWNER,
+            CONNECTION,
+            &NewTargetRule {
+                holder,
+                action: action.into(),
+                target,
+                effect,
+                made_by: RuleOrigin::App,
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn generic_email_deny_and_allow_precedence() {
+    for (holder, effect, email_allow, denied) in [
+        (AGENT, RuleEffect::Deny, false, true),
+        ("other-agent", RuleEffect::Deny, false, false),
+        (AGENT, RuleEffect::Allow, false, false),
+        (AGENT, RuleEffect::Deny, true, true),
+    ] {
+        let f = Fixture::new(false, "pending");
+        if email_allow {
+            f.add(&Recipients::Anyone, RuleEffect::Allow);
+        }
+        generic_rule(
+            &f,
+            RuleHolder::Agent(holder.into()),
+            "*",
+            RuleTarget::Action,
+            effect,
+        );
+        let denial = f.authorize(args()).unwrap_err();
+        if denied {
+            assert_eq!(denial.reason_code(), "target_denied");
+            assert!(f.cards.filed.lock().unwrap().is_empty());
+        } else {
+            assert!(
+                matches!(denial, Denial::ActionRequestCreated { .. }),
+                "{denial:?}"
+            );
+            assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+        }
+    }
+    let f = Fixture::new(false, "pending");
+    f.add(&Recipients::Anyone, RuleEffect::Allow);
+    generic_rule(
+        &f,
+        RuleHolder::Agent(AGENT.into()),
+        ACTION,
+        RuleTarget::Target {
+            kind: plexus_core::manifest::TargetKind::Email,
+            scope: plexus_core::targets::TargetScope::Exact,
+            value: TO.into(),
+        },
+        RuleEffect::Deny,
+    );
+    let denial = f.authorize(args()).unwrap_err();
+    assert_eq!(denial.reason_code(), "target_denied");
+    assert!(f.cards.filed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn paired_email_generic_deny_matches_only_its_caller() {
+    use plexus_core::manifest::TargetKind;
+    use plexus_core::targets::TargetScope;
+    for matches_caller in [true, false] {
+        let f = Fixture::new(true, "pending");
+        let attributes = subc_protocol::scope::FederatedAttributes::new(
+            subc_protocol::scope::FederatedPeerClass::Computer,
+            "a".repeat(32),
+            "pairing".into(),
+            "Peer".into(),
+        );
+        let caller = plexus_core::federated::FederatedCaller::from_attributes(attributes).unwrap();
+        let mut identity = plexus_core::federated::card::CallerIdentity::from(&caller);
+        if !matches_caller {
+            identity.pairing_id = "other".into();
+        }
+        generic_rule(
+            &f,
+            RuleHolder::Paired {
+                caller: identity,
+                selector: "claimless".into(),
+            },
+            "*",
+            RuleTarget::Target {
+                kind: TargetKind::Email,
+                scope: TargetScope::Exact,
+                value: TO.into(),
+            },
+            RuleEffect::Deny,
+        );
+        let call = AuthorizationRequest::new("reserved:callosum", CONNECTION, ACTION, args())
+            .with_scope(CallScope {
+                owner: "reserved:callosum".into(),
+                scope_ref: "fed-claim:route-one".into(),
+                kind: Some("federated".into()),
+                agent_id: None,
+                delegates: false,
+                owner_authorized: false,
+                ..scope()
+            })
+            .with_federated_caller(caller)
+            .with_federated_held_reply(true);
+        let result = f
+            .engine()
+            .invoke_held(call, Instant::now() + Duration::from_secs(2));
+        if matches_caller {
+            let refusal = result.unwrap_err();
+            assert_eq!(refusal.reason_code(), "target_denied");
+            assert!(f.cards.filed.lock().unwrap().is_empty());
+        } else {
+            assert!(!f.cards.filed.lock().unwrap().is_empty(), "{result:?}");
+        }
+    }
+}
+
+#[test]
+fn paired_email_answer_rechecks_generic_deny() {
+    let f = Fixture::new(true, "approve");
+    let attributes = subc_protocol::scope::FederatedAttributes::new(
+        subc_protocol::scope::FederatedPeerClass::Computer,
+        "a".repeat(32),
+        "pairing".into(),
+        "Peer".into(),
+    );
+    let caller = plexus_core::federated::FederatedCaller::from_attributes(attributes).unwrap();
+    let identity = plexus_core::federated::card::CallerIdentity::from(&caller);
+    let store = Arc::clone(f.rig.state.store());
+    *f.cards.on_await.lock().unwrap() = Some(Box::new(move || {
+        store
+            .add_target_rule(
+                OWNER,
+                CONNECTION,
+                &NewTargetRule {
+                    holder: RuleHolder::Paired {
+                        caller: identity,
+                        selector: "claimless".into(),
+                    },
+                    action: "*".into(),
+                    target: RuleTarget::Target {
+                        kind: plexus_core::manifest::TargetKind::Email,
+                        scope: plexus_core::targets::TargetScope::Exact,
+                        value: TO.into(),
+                    },
+                    effect: RuleEffect::Deny,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+    }));
+    let call = AuthorizationRequest::new("reserved:callosum", CONNECTION, ACTION, args())
+        .with_scope(CallScope {
+            owner: "reserved:callosum".into(),
+            scope_ref: "fed-claim:route-one".into(),
+            kind: Some("federated".into()),
+            agent_id: None,
+            delegates: false,
+            owner_authorized: false,
+            ..scope()
+        })
+        .with_federated_caller(caller)
+        .with_federated_held_reply(true);
+    let refusal = f
+        .engine()
+        .invoke_held(call, Instant::now() + Duration::from_secs(2))
+        .unwrap_err();
+    assert_eq!(refusal.reason_code(), "target_denied");
+    assert_eq!(f.cards.filed.lock().unwrap().len(), 1);
+    assert!(f.transport.requests().is_empty());
+}
+
+#[tokio::test]
+async fn email_policy_allow_is_refused_before_confirmation() {
+    let mut f = Fixture::new(true, "approve");
+    f.rig.bind(Some("alfonso-desktop")).await;
+    let params = json!({"connection_id":CONNECTION,"action":ACTION,"effect":"allow"});
+    let reply = f.rig.call("policies.set", params.clone()).await;
+    refused(&reply, "email_rule_required");
+    assert_eq!(
+        body(&reply)["detail"],
+        json!({"field":"action","action":ACTION})
+    );
+    assert!(f
+        .store()
+        .list_policies(OWNER, Some(CONNECTION))
+        .unwrap()
+        .is_empty());
+    for effect in ["block", "ask_first"] {
+        let reply = f
+            .rig
+            .call(
+                "policies.set",
+                json!({"connection_id":CONNECTION,"action":ACTION,"effect":effect}),
+            )
+            .await;
+        assert_eq!(body(&reply)["outcome"], "set");
+    }
+    let (id, check, _) = app_ops::begin_check(
+        &mut f.rig,
+        "policies.set",
+        json!({"connection_id":CONNECTION,"action":"*","effect":"allow"}),
+    )
+    .await;
+    assert_eq!(
+        body(&app_ops::answer_check(&mut f.rig, id, &check, None).await)["outcome"],
+        "set"
+    );
 }
 
 #[test]
@@ -785,6 +1048,38 @@ async fn email_send_recordings() {
         "account_id":ACCOUNT,"address":ADDRESS,"available":true}]});
     assert_eq!(body(&local), expected);
     let mut recordings = json!({"discovery": {"request": {"method":"connections.email_senders","params":{}}, "reply": body(&local)}});
+    rusqlite::Connection::open(f.scratch.path())
+        .unwrap()
+        .execute(
+            "DELETE FROM catalog_actions WHERE connection_id=?1 AND name IN ('reply','forward')",
+            [CONNECTION],
+        )
+        .unwrap();
+    let list_params = json!({"connection_id":CONNECTION});
+    let listed = f.rig.call("policies.list", list_params.clone()).await;
+    assert_eq!(listed.header.ty, FrameType::Response);
+    let list_reply = body(&listed);
+    let policies = list_reply["policies"].as_array().unwrap();
+    assert_eq!(policies.len(), 2);
+    for row in policies {
+        if row["action"] == ACTION {
+            assert_eq!(row["email_send"], true);
+        } else {
+            assert_eq!(row["action"], "inspect");
+            assert!(row.get("email_send").is_none());
+        }
+    }
+    recordings["policies_list"] =
+        json!({"request":{"method":"policies.list","params":list_params},"reply":list_reply});
+    let allow_params = json!({"connection_id":CONNECTION,"action":ACTION,"effect":"allow"});
+    let allow = f.rig.call("policies.set", allow_params.clone()).await;
+    refused(&allow, "email_rule_required");
+    assert_eq!(
+        body(&allow)["detail"],
+        json!({"field":"action","action":ACTION})
+    );
+    recordings["refusals"]["policy_email_rule_required"] =
+        json!({"request":{"method":"policies.set","params":allow_params},"reply":body(&allow)});
     for (name, bind) in [
         ("paired_desktop", paired_bind("fed-app", "app")),
         ("paired_phone", phone_bind(None)),
@@ -898,6 +1193,73 @@ async fn email_send_recordings() {
         rows.push(row);
     }
     recordings["permissions_list"] = json!({"request":{"method":"permissions.list","params":params},"reply":{"result":{"grants":rows}}});
+
+    for (name, settings, generic_deny, card_expected) in [
+        ("wildcard_rule_deny", vec![], true, false),
+        ("wildcard_policy_block", vec![("*", "block")], false, false),
+        (
+            "named_block_over_wildcard_allow",
+            vec![("*", "allow"), (ACTION, "block")],
+            false,
+            false,
+        ),
+        (
+            "named_ask_over_wildcard_block",
+            vec![("*", "block"), (ACTION, "ask_first")],
+            false,
+            true,
+        ),
+    ] {
+        let mut case = Fixture::new(true, "pending");
+        case.rig.bind(Some("alfonso-desktop")).await;
+        let mut setup = Vec::new();
+        for (action, effect) in settings {
+            let params = json!({"connection_id":CONNECTION,"action":action,"effect":effect});
+            let reply = if effect == "allow" {
+                let (id, check, _) =
+                    app_ops::begin_check(&mut case.rig, "policies.set", params.clone()).await;
+                app_ops::answer_check(&mut case.rig, id, &check, None).await
+            } else {
+                case.rig.call("policies.set", params.clone()).await
+            };
+            assert_eq!(body(&reply)["outcome"], "set");
+            setup.push(
+                json!({"request":{"method":"policies.set","params":params},"reply":body(&reply)}),
+            );
+        }
+        if generic_deny {
+            let params = json!({"connection_id":CONNECTION,"action":"*","holder":{"kind":"agent","agent_id":AGENT},"effect":"deny"});
+            let reply = case.rig.call("rules.add", params.clone()).await;
+            assert_eq!(body(&reply)["outcome"], "added");
+            setup.push(json!({"request":{"method":"rules.add","params":params}}));
+        }
+        let denial = case.authorize(args()).unwrap_err();
+        let outcome = if card_expected {
+            assert!(
+                matches!(denial, Denial::ActionRequestCreated { .. }),
+                "{denial:?}"
+            );
+            let mut card = case.cards.filed.lock().unwrap()[0].clone();
+            assert_send_card(&card, true);
+            card["expires_in_ms"] = json!(60_000);
+            card["dedup_key"] = json!("req_mail_fixture");
+            card["requester_ref"] = json!("req_mail_fixture");
+            json!({"consent_request":{"method":"consent.request","params":card}})
+        } else {
+            assert_eq!(
+                denial.reason_code(),
+                if generic_deny {
+                    "target_denied"
+                } else {
+                    "policy_blocked"
+                }
+            );
+            assert!(case.cards.filed.lock().unwrap().is_empty());
+            json!({"reply":crate::replies::denial_response(&denial)})
+        };
+        recordings["policy_cases"][name] =
+            json!({"setup":setup,"action":ACTION,"args":args(),"outcome":outcome});
+    }
 
     let f = Fixture::new(true, "approve");
     let mut unsupported = args();

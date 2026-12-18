@@ -343,6 +343,16 @@ where
                 }
                 let holder = PairedRuleHolder::new((&caller).into());
                 if let Some((sender, _)) = email {
+                    let denies = self.store.match_generic_denies(
+                        &connection.principal,
+                        &connection.connection_id,
+                        &action.name,
+                        &holder.as_rule_holder(),
+                        targets,
+                    )?;
+                    if denies.first_deny().is_some() {
+                        return Err(Denial::Policy(PolicyDenial::TargetDenied));
+                    }
                     rule_check = Some(TargetRuleCheck {
                         holder: holder.as_rule_holder(),
                         targets: targets.to_vec(),

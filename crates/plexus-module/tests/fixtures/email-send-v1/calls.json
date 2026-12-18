@@ -299,6 +299,279 @@
       }
     }
   },
+  "policies_list": {
+    "reply": {
+      "policies": [
+        {
+          "action": "inspect",
+          "action_label": "inspect",
+          "default": "ask_first",
+          "in_force": "ask_first",
+          "label": "Ask first before letting a Fonso use “Gmail” for inspect",
+          "setting": null,
+          "targets": [],
+          "title": "Inspect"
+        },
+        {
+          "action": "send_message",
+          "action_label": "send_message",
+          "default": "ask_first",
+          "email_send": true,
+          "in_force": "ask_first",
+          "label": "Ask first before letting a Fonso send email to with “Gmail”",
+          "setting": null,
+          "targets": [],
+          "title": "Send email",
+          "words": {
+            "does": "sends email",
+            "to": "send email to"
+          }
+        }
+      ],
+      "rules": []
+    },
+    "request": {
+      "method": "policies.list",
+      "params": {
+        "connection_id": "gmail-work"
+      }
+    }
+  },
+  "policy_cases": {
+    "named_ask_over_wildcard_block": {
+      "action": "send_message",
+      "args": {
+        "bcc": [
+          "lee@example.com"
+        ],
+        "body": "First line.\nSecond line.",
+        "cc": [
+          "sam@example.com"
+        ],
+        "subject": "Status",
+        "to": [
+          "zoe@example.com"
+        ]
+      },
+      "outcome": {
+        "consent_request": {
+          "method": "consent.request",
+          "params": {
+            "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
+            "dedup_key": "req_mail_fixture",
+            "default": "deny",
+            "expires_in_ms": 60000,
+            "facts": [
+              {
+                "label": "Action",
+                "value": "Send message"
+              },
+              {
+                "label": "Effect",
+                "value": "Changes data"
+              },
+              {
+                "label": "Signature",
+                "value": "None added"
+              }
+            ],
+            "kind": "consent",
+            "late_execution": "notify_only",
+            "material_damage": true,
+            "on_expiry": "deny",
+            "options": [
+              {
+                "effect": "grant",
+                "id": "approve",
+                "label": "Send",
+                "once": true
+              },
+              {
+                "effect": "decline",
+                "id": "deny",
+                "label": "Don't send"
+              }
+            ],
+            "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
+            "requester_ref": "req_mail_fixture",
+            "target": {
+              "kind": "service",
+              "label": "Gmail"
+            },
+            "title": "Send message on Gmail",
+            "transient_preview": {
+              "complete": true,
+              "label": "What it sends",
+              "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
+            },
+            "urgency": "normal"
+          }
+        }
+      },
+      "setup": [
+        {
+          "reply": {
+            "outcome": "set"
+          },
+          "request": {
+            "method": "policies.set",
+            "params": {
+              "action": "*",
+              "connection_id": "gmail-work",
+              "effect": "block"
+            }
+          }
+        },
+        {
+          "reply": {
+            "outcome": "set"
+          },
+          "request": {
+            "method": "policies.set",
+            "params": {
+              "action": "send_message",
+              "connection_id": "gmail-work",
+              "effect": "ask_first"
+            }
+          }
+        }
+      ]
+    },
+    "named_block_over_wildcard_allow": {
+      "action": "send_message",
+      "args": {
+        "bcc": [
+          "lee@example.com"
+        ],
+        "body": "First line.\nSecond line.",
+        "cc": [
+          "sam@example.com"
+        ],
+        "subject": "Status",
+        "to": [
+          "zoe@example.com"
+        ]
+      },
+      "outcome": {
+        "reply": {
+          "error": {
+            "code": "policy_blocked",
+            "message": "governance denied the connector operation",
+            "terminal": true
+          }
+        }
+      },
+      "setup": [
+        {
+          "reply": {
+            "outcome": "set"
+          },
+          "request": {
+            "method": "policies.set",
+            "params": {
+              "action": "*",
+              "connection_id": "gmail-work",
+              "effect": "allow"
+            }
+          }
+        },
+        {
+          "reply": {
+            "outcome": "set"
+          },
+          "request": {
+            "method": "policies.set",
+            "params": {
+              "action": "send_message",
+              "connection_id": "gmail-work",
+              "effect": "block"
+            }
+          }
+        }
+      ]
+    },
+    "wildcard_policy_block": {
+      "action": "send_message",
+      "args": {
+        "bcc": [
+          "lee@example.com"
+        ],
+        "body": "First line.\nSecond line.",
+        "cc": [
+          "sam@example.com"
+        ],
+        "subject": "Status",
+        "to": [
+          "zoe@example.com"
+        ]
+      },
+      "outcome": {
+        "reply": {
+          "error": {
+            "code": "policy_blocked",
+            "message": "governance denied the connector operation",
+            "terminal": true
+          }
+        }
+      },
+      "setup": [
+        {
+          "reply": {
+            "outcome": "set"
+          },
+          "request": {
+            "method": "policies.set",
+            "params": {
+              "action": "*",
+              "connection_id": "gmail-work",
+              "effect": "block"
+            }
+          }
+        }
+      ]
+    },
+    "wildcard_rule_deny": {
+      "action": "send_message",
+      "args": {
+        "bcc": [
+          "lee@example.com"
+        ],
+        "body": "First line.\nSecond line.",
+        "cc": [
+          "sam@example.com"
+        ],
+        "subject": "Status",
+        "to": [
+          "zoe@example.com"
+        ]
+      },
+      "outcome": {
+        "reply": {
+          "error": {
+            "code": "target_denied",
+            "message": "governance denied the connector operation",
+            "terminal": true
+          }
+        }
+      },
+      "setup": [
+        {
+          "request": {
+            "method": "rules.add",
+            "params": {
+              "action": "*",
+              "connection_id": "gmail-work",
+              "effect": "deny",
+              "holder": {
+                "agent_id": "agent-mail",
+                "kind": "agent"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
   "refusals": {
     "email_argument_unsupported": {
       "action": "send_message",
@@ -416,6 +689,24 @@
             "agent_id": "agent-mail",
             "kind": "agent"
           }
+        }
+      }
+    },
+    "policy_email_rule_required": {
+      "reply": {
+        "code": "email_rule_required",
+        "detail": {
+          "action": "send_message",
+          "field": "action"
+        },
+        "message": "Email actions need an account-bound email rule"
+      },
+      "request": {
+        "method": "policies.set",
+        "params": {
+          "action": "send_message",
+          "connection_id": "gmail-work",
+          "effect": "allow"
         }
       }
     },

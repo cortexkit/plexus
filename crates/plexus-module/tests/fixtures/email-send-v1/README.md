@@ -26,6 +26,17 @@ Cingulate filters `email_scope` by `clientFeatures` for its app readers;
 Plexus includes the member in its provider reply. Gmail lists only the
 verified sign-in address in `from`, not aliases.
 
+The `policies.list` recording contains a mail-send action and an ordinary
+action. The mail-send action has `email_send: true` from its reviewed manifest;
+the ordinary action omits the member. `policies.set` refuses an Allow on the
+named mail action with `email_rule_required`, before requesting confirmation.
+
+The policy cases record a generic wildcard Don't-allow rule blocking a send
+before a card; a wildcard Block policy doing the same; a named Block overriding
+wildcard Allow; and a named Ask overriding wildcard Block and filing a Send-once
+card. Generic allows do not authorize mail sends; account-bound email rules
+and Send-once approval remain separate from generic rules.
+
 The test substitutes stable request and rule IDs and timestamps. It puts the
 permission rows in the same scope order as the rule-save examples, rather than
 the sort order of their generated IDs.
