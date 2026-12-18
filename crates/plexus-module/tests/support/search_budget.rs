@@ -18,6 +18,8 @@ use subc_protocol::manifest::{
 };
 use tokio::sync::Notify;
 
+#[path = "search_budget/usage_reports.rs"]
+mod usage_reports;
 #[path = "search_budget/wire.rs"]
 mod wire;
 
