@@ -301,6 +301,7 @@ pub enum ChargeBasisSource {
 pub struct VaultChargeMetadata {
     pub basis: Option<ChargeBasis>,
     pub source: Option<ChargeBasisSource>,
+    pub has_monthly_allowance: bool,
 }
 
 /// The long-lived web search state: compatibility backend, chain backends,

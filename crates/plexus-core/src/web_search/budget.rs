@@ -1,17 +1,20 @@
 //! Spending Tracker checks for paid web-search attempts.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cortexkit_role_budget as contract;
+use serde::Deserialize;
 
 use super::WebSearchRefusal;
 use crate::github_identity::SubcPrefrontalRoutePeer;
 use crate::transport::TransmissionState;
 
 const TIMEOUT: Duration = Duration::from_millis(300);
+const ALLOWANCE_TIMEOUT: Duration = Duration::from_millis(30);
+const ALLOWANCE_LEFT: &str = "allowance.left";
 
 mod route;
 #[cfg(test)]
@@ -23,6 +26,7 @@ pub use crate::usage::Attribution;
 pub struct CatalogBudgetPeer {
     endpoint: Endpoint,
     outage: AtomicBool,
+    allowance_outage: AtomicBool,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
 }
 
@@ -50,6 +54,7 @@ impl CatalogBudgetPeer {
                 route,
             },
             outage: AtomicBool::new(false),
+            allowance_outage: AtomicBool::new(false),
             unknown_limits: Mutex::default(),
         }
     }
@@ -59,6 +64,7 @@ impl CatalogBudgetPeer {
         Self {
             endpoint: Endpoint::StandIn { card_wait, respond },
             outage: AtomicBool::default(),
+            allowance_outage: AtomicBool::default(),
             unknown_limits: Mutex::default(),
         }
     }
@@ -68,6 +74,39 @@ impl CatalogBudgetPeer {
             Endpoint::Catalog { warm, .. } => warm.tracker_absent(),
             #[cfg(any(test, feature = "test-support"))]
             Endpoint::StandIn { .. } => false,
+        }
+    }
+
+    pub(super) fn credits_left(&self, credentials: BTreeSet<&str>) -> HashSet<String> {
+        if credentials.is_empty() {
+            return HashSet::new();
+        }
+        let credentials: Vec<_> = credentials.into_iter().take(64).collect();
+        let request = route::request_body(
+            ALLOWANCE_LEFT,
+            &serde_json::json!({"credentials": credentials}),
+        );
+        let credits = if self.tracker_absent() {
+            None
+        } else {
+            self.call_with_bound(request, None, Some(ALLOWANCE_TIMEOUT))
+                .ok()
+                .and_then(|(_, reply)| decode_allowance_left_reply(&reply))
+        };
+        match credits {
+            Some(mut credits) => {
+                if self.allowance_outage.swap(false, Ordering::Relaxed) {
+                    diag!(info web_search: "Spending Tracker recovered; web searches are receiving allowance balances again");
+                }
+                credits.retain(|id| credentials.binary_search(&id.as_str()).is_ok());
+                credits
+            }
+            None => {
+                if !self.allowance_outage.swap(true, Ordering::Relaxed) {
+                    diag!(warn web_search: "Spending Tracker allowance balances unavailable; web searches are routing without them");
+                }
+                HashSet::new()
+            }
         }
     }
 
@@ -153,8 +192,17 @@ impl CatalogBudgetPeer {
         body: Vec<u8>,
         card_owner: Option<&str>,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
+        self.call_with_bound(body, card_owner, None)
+    }
+
+    fn call_with_bound(
+        &self,
+        body: Vec<u8>,
+        card_owner: Option<&str>,
+        optional_timeout: Option<Duration>,
+    ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
         match &self.endpoint {
-            Endpoint::Catalog { warm, .. } => warm.call(body, card_owner),
+            Endpoint::Catalog { warm, .. } => warm.call(body, card_owner, optional_timeout),
             #[cfg(any(test, feature = "test-support"))]
             Endpoint::StandIn { card_wait, respond } => {
                 if card_owner.is_some() && !*card_wait {
@@ -208,6 +256,47 @@ impl CatalogBudgetPeer {
         .ok_or(VerdictFailure::Decode)?;
         Ok((owner, decision))
     }
+}
+
+#[derive(Deserialize)]
+struct AllowanceBalances {
+    #[serde(rename = "month")]
+    _month: String,
+    #[serde(rename = "time_zone")]
+    _time_zone: String,
+    keys: Vec<KeyBalance>,
+}
+
+#[derive(Deserialize)]
+struct KeyBalance {
+    credential: String,
+    status: String,
+    left: Option<String>,
+}
+
+fn decode_allowance_left_reply(body: &[u8]) -> Option<HashSet<String>> {
+    // The pinned budget crate exposes decoders for its own methods only.
+    // An allowance reply uses the same bare object with a sole `result` member.
+    let reply: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let envelope = reply.as_object().filter(|envelope| envelope.len() == 1)?;
+    let result = envelope.get("result")?;
+    result.as_object()?;
+    let balances = AllowanceBalances::deserialize(result).ok()?;
+    Some(
+        balances
+            .keys
+            .into_iter()
+            .filter(|key| {
+                key.status == "active"
+                    && key
+                        .left
+                        .as_deref()
+                        .and_then(|left| left.parse::<f64>().ok())
+                        .is_some_and(|left| left.is_finite() && left > 0.0)
+            })
+            .map(|key| key.credential)
+            .collect(),
+    )
 }
 
 pub(super) enum Check<'a> {

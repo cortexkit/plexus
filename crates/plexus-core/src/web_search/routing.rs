@@ -179,9 +179,8 @@ pub fn select_request(eligible: &[RouteRef], allowance_left: &[RouteRef]) -> Val
     json!({"method": "route.select", "params": select_params(eligible, allowance_left)})
 }
 
-/// The `params` of [`select_request`]. `allowance_left` lists the eligible
-/// routes whose operator-set monthly allowance still has searches left, which
-/// routing prices at zero; it is always sent, empty when there are none.
+/// The `params` of [`select_request`]. Routing prices eligible routes listed in
+/// `allowance_left` at zero. The list is always sent, empty when there are none.
 pub fn select_params(eligible: &[RouteRef], allowance_left: &[RouteRef]) -> Value {
     let sorted = |routes: &[RouteRef]| {
         let mut routes = routes.to_vec();

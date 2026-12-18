@@ -66,6 +66,22 @@ fn vault_charge_cases() -> Value {
 }
 
 #[test]
+fn scoped_charge_metadata_marks_the_recorded_monthly_allowance() {
+    let bytes = include_bytes!("../tests/fixtures/vault-charge-allowance-v1/scoped.json");
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "28db5412d4d1f0cb68ee8ba0e75082e14d5eb04eddab5506a5a54c7557d3ac09"
+    );
+    let fixture: Value = serde_json::from_slice(bytes).unwrap();
+    let mut row = fixture["list_scoped_row"].clone();
+    assert!(charge_metadata(&row).unwrap().has_monthly_allowance);
+    row.as_object_mut().unwrap().remove("charge_allowance");
+    assert!(!charge_metadata(&row).unwrap().has_monthly_allowance);
+    row["charge_allowance"] = Value::Null;
+    assert!(!charge_metadata(&row).unwrap().has_monthly_allowance);
+}
+
+#[test]
 fn scoped_charge_metadata_replays_vault_listing_and_digest_wakes() {
     use ChargeBasis::{MeteredApi, SubscriptionIncluded};
     use ChargeBasisSource::{Method, Override, Plan};

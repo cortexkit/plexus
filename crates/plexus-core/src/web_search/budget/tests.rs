@@ -1,4 +1,5 @@
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::CatalogBudgetPeer;
 use super::{contract, decision_from_verdict, Decision, WebSearchRefusal};
@@ -18,6 +19,30 @@ macro_rules! vector {
 fn result_body(vector: &[u8]) -> Vec<u8> {
     let result: serde_json::Value = serde_json::from_slice(vector).unwrap();
     serde_json::to_vec(&json!({"result": result})).unwrap()
+}
+
+#[test]
+fn allowance_left_decodes_the_recorded_tracker_reply_body() {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plexus-module/tests/fixtures/allowance-left-v1/exchanges.json"
+    ));
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "1b0a1b1453d7796b07133ca1552886a7b49a7d8a53685fffcc320752631e7240"
+    );
+    let exchange: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let decode = |body: &serde_json::Value| {
+        super::decode_allowance_left_reply(&serde_json::to_vec(body).unwrap())
+    };
+    assert_eq!(
+        decode(&exchange["reply"]).unwrap(),
+        ["apikey:tavily:search".into(), "apikey:openai:cash".into()]
+            .into_iter()
+            .collect()
+    );
+    assert!(decode(&exchange["reply"]["result"]).is_none());
+    assert!(decode(&json!({"result": exchange["reply"]})).is_none());
 }
 
 #[test]

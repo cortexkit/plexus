@@ -129,6 +129,7 @@ impl WarmRoute {
         &self,
         body: Vec<u8>,
         card_owner: Option<&str>,
+        optional_timeout: Option<Duration>,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
         let owner = self.catalog.cache().ready.clone()?;
         if let Some(expected) = card_owner {
@@ -144,6 +145,7 @@ impl WarmRoute {
         let handle = owner.handle;
         let catalog = self.catalog.clone();
         let (send, receive) = mpsc::sync_channel(1);
+        let timeout = optional_timeout.unwrap_or(TIMEOUT);
         runtime.spawn(async move {
             let started = time::Instant::now();
             // Let the client enforce the deadline so it can also send Cancel
@@ -154,20 +156,33 @@ impl WarmRoute {
                     &handle,
                     body,
                     CallOptions {
-                        timeout: TIMEOUT,
+                        timeout,
                         ..Default::default()
                     },
                 )
                 .await;
             let result = match answer {
                 Ok(reply) => Ok(reply),
-                Err(error) => {
-                    Err(catalog.request_failure(handle, error, started.elapsed() >= TIMEOUT))
-                }
+                Err(error) => Err(catalog.request_failure(
+                    handle,
+                    error,
+                    started.elapsed() >= timeout,
+                    optional_timeout.is_none(),
+                )),
             };
             let _ = send.send(result);
         });
-        let reply = wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
+        // The optional read's deadline includes waiting for the runtime to
+        // schedule the request, not just the time the client waits for a reply.
+        let reply = match optional_timeout {
+            Some(timeout) => {
+                wait_for_reply(|| receive.recv_timeout(timeout)).map_err(|error| match error {
+                    mpsc::RecvTimeoutError::Timeout => VerdictFailure::Timeout,
+                    mpsc::RecvTimeoutError::Disconnected => VerdictFailure::Transport,
+                })
+            }
+            None => wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport),
+        }??;
         Ok((owner.discovery, reply))
     }
 }
@@ -356,6 +371,7 @@ impl CatalogRoute {
         handle: RouteHandle,
         error: CallError,
         deadline_elapsed: bool,
+        retire_on_timeout: bool,
     ) -> VerdictFailure {
         match error {
             CallError::Module(body) => VerdictFailure::Refusal {
@@ -376,7 +392,11 @@ impl CatalogRoute {
                 failure
             }
             error if error.outcome_cause() == Some(OutcomeUnknownCause::Deadline) => {
-                self.invalidate(handle, VerdictFailure::RouteNotReady, true);
+                // A slow optional read must not take away the route used for
+                // the selected provider's spend check.
+                if retire_on_timeout {
+                    self.invalidate(handle, VerdictFailure::RouteNotReady, true);
+                }
                 VerdictFailure::Timeout
             }
             _ if deadline_elapsed => VerdictFailure::Timeout,
