@@ -118,11 +118,18 @@ pub(super) async fn run(
         }
     }
     if matches!(binding.principal, Principal::Direct) {
-        let summary = match revoke_summary(state, id, now).await {
-            Ok(summary) => summary,
+        // Cingulate's own route is not asked again: Approvals already asked
+        // the person, with the device check for a denial, before calling.
+        let refusal = match revoke_check(state, id, now).await {
+            Ok(RevokeCheck::Revoke(summary)) => route.check(state, method, &summary).await?,
+            Ok(RevokeCheck::Device(summary)) => {
+                route
+                    .check_device(state, UNBLOCK_OPERATION, &summary)
+                    .await?
+            }
             Err(reply) => return Ok(reply),
         };
-        if let Some(refusal) = route.check(state, method, &summary).await? {
+        if let Some(refusal) = refusal {
             return Ok(refusal);
         }
     }
@@ -131,13 +138,66 @@ pub(super) async fn run(
     }))
 }
 
-async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<String, Value> {
+/// The operation the device check names. It is deliberately absent from the
+/// manifest's `confirm_operations`, so the daemon never confirms it silently
+/// for a trusted app and always asks the person.
+pub(super) const UNBLOCK_OPERATION: &str = "permissions.unblock";
+
+/// The confirmation a direct `permissions.revoke` needs before it changes
+/// anything.
+enum RevokeCheck {
+    /// An allow: the declared `permissions.revoke` confirmation, which the
+    /// daemon may answer silently for the trusted Desktop app.
+    Revoke(String),
+    /// A standing denial, or a row whose effect could not be read. Removing a
+    /// denial can widen access, so the person must pass the device check.
+    Device(String),
+}
+
+/// The device check's summary for removing a denial: it names the rule, its
+/// holder and this module, so the check covers that one removal.
+fn denial_summary(scope_label: &str, holder: Option<&str>) -> String {
+    const HEAD: &str = "Remove the \"Don't allow\" rule \"";
+    let holder = holder
+        .and_then(|holder| summary_part(holder, 60))
+        .map(|holder| format!(" for {holder}"))
+        .unwrap_or_default();
+    let tail = format!("\"{holder} in {}", manifest::DISPLAY_NAME);
+    // The daemon refuses summaries over 200 characters, so the rule's label
+    // gets whatever room the fixed words and the holder leave.
+    let room = 200 - HEAD.chars().count() - tail.chars().count();
+    let scope = summary_part(scope_label, room).unwrap_or_else(|| "unnamed".into());
+    format!("{HEAD}{scope}{tail}")
+}
+
+fn unreadable_summary() -> String {
+    format!(
+        "Remove a permission {} couldn't read",
+        manifest::DISPLAY_NAME
+    )
+}
+
+/// Row text for a summary: control, format and separator characters become
+/// spaces, and text longer than `max_chars` is shortened with `…`.
+fn summary_part(text: &str, max_chars: usize) -> Option<String> {
+    let clean: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    Some(operator_confirmation::label(&clean, max_chars, "")).filter(|part| !part.is_empty())
+}
+
+async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeCheck, Value> {
     use operator_confirmation::{agent_name, label};
 
     let store = state.store();
     let missing = || json!({"result":{"outcome":"not_found"}});
+    let unreadable = |error: &dyn std::fmt::Debug| {
+        plexus_core::diag!(warn governance: "permissions.revoke could not read row {id} before confirming: {error:?}");
+        RevokeCheck::Device(unreadable_summary())
+    };
     if id.starts_with("plxe_") {
-        let rule = blocking_section(|| {
+        let rule = blocking_section(|| -> Result<_, cortexkit_store::StoreError> {
             let revoked = store.email_rule_revoked("direct", id)?;
             if revoked != Some(false) {
                 return Ok((revoked, None));
@@ -147,23 +207,36 @@ async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<Strin
                 .into_iter()
                 .find(|row| row.rule_id == id);
             Ok((revoked, rule))
-        })
-        .map_err(revoke_failure)?;
+        });
+        let rule = match rule {
+            Ok(rule) => rule,
+            Err(error) => return Ok(unreadable(&error)),
+        };
         return match rule {
             (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
+            (Some(false), Some(rule)) if rule.effect == RuleEffect::Deny => {
+                // Name the holder and rule exactly as `permissions.list` does.
+                let fleet = operator_confirmation::fleet_label(state, &rule.agent_id).await;
+                let holder = RuleHolder::Agent(rule.agent_id.clone())
+                    .local_label(fleet.as_deref())
+                    .expect("an email rule holder is local");
+                let scope = email_rule_label(&rule, &holder);
+                Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
+            }
             (Some(false), Some(rule)) => {
                 let agent = agent_name(state, &rule.agent_id).await;
                 let scope = email_rule_label(&rule, &agent);
-                Ok(format!(
+                Ok(RevokeCheck::Revoke(format!(
                     "Remove: {}",
                     label(&scope, 192, "this standing email rule")
-                ))
+                )))
             }
-            _ => Err(missing()),
+            (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
+            (None, _) => Err(missing()),
         };
     }
     if id.starts_with("plxr_") {
-        let (revoked, rule) = blocking_section(|| {
+        let read = blocking_section(|| {
             let revoked = store.target_rule_revoked("direct", id)?;
             let rule = if revoked == Some(false) {
                 core_permissions::list_rules(store, None, now, RuleDateZone::Local)?
@@ -173,36 +246,66 @@ async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<Strin
                 None
             };
             Ok::<_, cortexkit_store::StoreError>((revoked, rule))
-        })
-        .map_err(revoke_failure)?;
+        });
+        let (revoked, rule) = match read {
+            Ok(read) => read,
+            Err(error) => return Ok(unreadable(&error)),
+        };
         return match (revoked, rule) {
             (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
+            (Some(false), Some(rule)) if rule.rule().rule.effect == RuleEffect::Deny => {
+                // Name the holder and rule exactly as `permissions.list` does.
+                let fleet = match rule.agent_id() {
+                    Some(id) => operator_confirmation::fleet_label(state, id).await,
+                    None => None,
+                };
+                let holder = rule.holder_label(fleet.as_deref(), None);
+                let scope = rule.scope_label(&holder);
+                Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
+            }
             (Some(false), Some(rule)) => {
                 let agent = match rule.agent_id() {
                     Some(id) => Some(agent_name(state, id).await),
                     None => None,
                 };
                 let holder = rule.holder_label(agent.as_deref(), None);
-                Ok(format!(
+                Ok(RevokeCheck::Revoke(format!(
                     "Remove: {}",
                     label(&rule.scope_label(&holder), 192, "this standing rule")
-                ))
+                )))
             }
-            (Some(false), None) => Ok(format!("Remove standing rule {}", label(id, 100, "by ID"))),
+            (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
             (None, _) => Err(missing()),
         };
     }
     if id.starts_with("plxf_") {
+        use plexus_core::storage::FederatedRevokeRow;
+        match blocking_section(|| store.federated_revoke_row(id)) {
+            Ok(None) => return Err(missing()),
+            Ok(Some(FederatedRevokeRow::Deny(row))) => {
+                let scope = row["scope_label"]
+                    .as_str()
+                    .or_else(|| row["subject_label"].as_str())
+                    .unwrap_or_default();
+                return Ok(RevokeCheck::Device(denial_summary(
+                    scope,
+                    row["holder"]["label"].as_str(),
+                )));
+            }
+            Ok(Some(FederatedRevokeRow::Allow)) => {}
+            Err(error) => return Ok(unreadable(&error)),
+        }
         let (peer, scope, subject) = blocking_section(|| store.federated_revoke_labels(id))
             .map_err(revoke_failure)?
             .ok_or_else(missing)?;
-        return Ok(format!(
+        return Ok(RevokeCheck::Revoke(format!(
             "Remove {} access to {} for {}",
             label(&scope, 40, "standing"),
             label(&subject, 65, "this service"),
             label(&peer, 60, "a paired computer")
-        ));
+        )));
     }
+    // The `plx_` rows are always allows.
     if !id.starts_with("plx_") {
         return Err(missing());
     }
@@ -222,8 +325,8 @@ async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<Strin
     };
     let subject = row["subject_label"].as_str().unwrap_or("this service");
     if row["scope"] == "plugin_access" {
-        return Ok(operator_confirmation::plugin_revoke_summary(
-            &holder, subject,
+        return Ok(RevokeCheck::Revoke(
+            operator_confirmation::plugin_revoke_summary(&holder, subject),
         ));
     }
     let scope = label(
@@ -232,11 +335,11 @@ async fn revoke_summary(state: &ModuleState, id: &str, now: i64) -> Result<Strin
         "standing permission",
     );
     let scope = scope.trim_end_matches('.');
-    Ok(format!(
+    Ok(RevokeCheck::Revoke(format!(
         "Remove permission for {} on {}: {scope}",
         label(&holder, 42, "this caller"),
         label(subject, 55, "this service")
-    ))
+    )))
 }
 
 pub(super) async fn list_reply(

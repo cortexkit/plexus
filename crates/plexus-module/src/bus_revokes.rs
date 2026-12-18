@@ -16,16 +16,20 @@ use crate::ModuleState;
 pub(super) const DURABLE: &str = "m_plexus_revokes";
 
 #[derive(Deserialize)]
-struct Revoke {
+pub(super) struct Revoke {
     revoke_id: String,
     module: String,
     grant_id: String,
     // The sender's optional snapshot timestamp is not used to compare grants.
     requested_at_ms: i64,
+    /// `"device"` when the person passed the device check before Cingulate
+    /// accepted this revoke. Any other value, or none, removes no denial.
+    #[serde(default)]
+    check: Option<String>,
 }
 
 #[derive(Serialize)]
-struct Confirmation {
+pub(super) struct Confirmation {
     revoke_id: String,
     grant_id: String,
     outcome: DurableRevokeOutcome,
@@ -128,28 +132,7 @@ pub(super) async fn apply_next(
         diag!(warn bus: "dropping a grant revoke addressed to another module");
         return event.term().await.map_err(|_| "terminate");
     }
-    if revoke.grant_id.starts_with("plxe_") {
-        crate::permissions::email_computer(state).map_err(|_| "email rule computer identity")?;
-    }
-    let state = state.clone();
-    let confirm = tokio::task::spawn_blocking(move || {
-        let outcome = apply_durable_revoke(
-            state.store(),
-            &revoke.grant_id,
-            revoke.requested_at_ms,
-            now_ms(),
-            |changes, recovery| crate::permissions::publish_changes(&state, changes, recovery),
-        )
-        .map_err(|_| "apply")?;
-        Ok::<_, &'static str>(Confirmation {
-            revoke_id: revoke.revoke_id,
-            grant_id: revoke.grant_id,
-            outcome,
-            applied_at_ms: now_ms(),
-        })
-    })
-    .await
-    .map_err(|_| "apply task")??;
+    let confirm = apply_revoke(state, revoke).await?;
     let body = serde_json::to_vec(&confirm).map_err(|_| "encode confirmation")?;
     // Each delivery gets its own confirmation, even when a prior attempt
     // applied this revoke and the repeated attempt now finds no live row.
@@ -167,4 +150,38 @@ pub(super) async fn apply_next(
         return Err("confirmation id collision");
     }
     event.ack().await.map_err(|_| "acknowledge")
+}
+
+/// Apply one revoke addressed to this module and build its confirmation. A
+/// standing denial is removed only when the event says the person passed the
+/// device check; otherwise it stays and is confirmed `check_required`, which
+/// clears the page's pending state so the person can remove it again.
+pub(super) async fn apply_revoke(
+    state: &Arc<ModuleState>,
+    revoke: Revoke,
+) -> Result<Confirmation, &'static str> {
+    if revoke.grant_id.starts_with("plxe_") {
+        crate::permissions::email_computer(state).map_err(|_| "email rule computer identity")?;
+    }
+    let device_checked = revoke.check.as_deref() == Some("device");
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let outcome = apply_durable_revoke(
+            state.store(),
+            &revoke.grant_id,
+            revoke.requested_at_ms,
+            now_ms(),
+            device_checked,
+            |changes, recovery| crate::permissions::publish_changes(&state, changes, recovery),
+        )
+        .map_err(|_| "apply")?;
+        Ok::<_, &'static str>(Confirmation {
+            revoke_id: revoke.revoke_id,
+            grant_id: revoke.grant_id,
+            outcome,
+            applied_at_ms: now_ms(),
+        })
+    })
+    .await
+    .map_err(|_| "apply task")?
 }

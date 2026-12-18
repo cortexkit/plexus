@@ -1,0 +1,1445 @@
+{
+  "cases": {
+    "all-computers-after-check-required": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "earlier_confirmation": {
+        "applied_at_ms": 1059500,
+        "grant_id": "plxr_fleet_deny",
+        "outcome": "check_required",
+        "revoke_id": "rvk_older"
+      },
+      "earlier_revoke": {
+        "fleet": {
+          "grant_id": "0123456789abcdef0123456789abcdef",
+          "row_key": "computer|connection:example|*",
+          "scope": "all_computers"
+        },
+        "grant_id": "plxr_fleet_deny",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1059000,
+        "revoke_id": "rvk_older"
+      },
+      "kept_row_revoke_id": "rvk_1",
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke 1 permission on all computers, including the \"Don't allow\" rule \"Sending email to example.test from every computer\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "fleet": {
+            "grant_id": "0123456789abcdef0123456789abcdef",
+            "row_key": "computer|connection:example|*",
+            "scope": "all_computers"
+          },
+          "grant_id": "plxr_fleet_deny",
+          "granted_at_ms": 1000000,
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "results": [
+          {
+            "id": "plxr_fleet_deny",
+            "module": "plexus",
+            "outcome": "pending",
+            "row_key": "computer|connection:example|*"
+          }
+        ]
+      },
+      "request": {
+        "scope": "all_computers",
+        "targets": [
+          {
+            "grant_id": "0123456789abcdef0123456789abcdef",
+            "id": "plxr_fleet_deny",
+            "module": "plexus",
+            "row_key": "computer|connection:example|*"
+          }
+        ]
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "all-computers-unchecked-revoke-pending": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "earlier_revoke": {
+        "fleet": {
+          "grant_id": "0123456789abcdef0123456789abcdef",
+          "row_key": "computer|connection:example|*",
+          "scope": "all_computers"
+        },
+        "grant_id": "plxr_fleet_deny",
+        "granted_at_ms": 1000000,
+        "module": "plexus",
+        "requested_at_ms": 1059000,
+        "revoke_id": "rvk_older"
+      },
+      "kept_row_revoke_id": "rvk_older",
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke 1 permission on all computers, including the \"Don't allow\" rule \"Sending email to example.test from every computer\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "fleet": {
+            "grant_id": "0123456789abcdef0123456789abcdef",
+            "row_key": "computer|connection:example|*",
+            "scope": "all_computers"
+          },
+          "grant_id": "plxr_fleet_deny",
+          "granted_at_ms": 1000000,
+          "module": "plexus",
+          "requested_at_ms": 1059000,
+          "revoke_id": "rvk_older"
+        }
+      ],
+      "reply": {
+        "results": [
+          {
+            "id": "plxr_fleet_deny",
+            "module": "plexus",
+            "outcome": "pending",
+            "row_key": "computer|connection:example|*"
+          }
+        ]
+      },
+      "request": {
+        "scope": "all_computers",
+        "targets": [
+          {
+            "grant_id": "0123456789abcdef0123456789abcdef",
+            "id": "plxr_fleet_deny",
+            "module": "plexus",
+            "row_key": "computer|connection:example|*"
+          }
+        ]
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "guard-confirms-check-required": {
+      "confirmation": {
+        "applied_at_ms": 1060000,
+        "grant_id": "plxr_deny",
+        "outcome": "check_required",
+        "revoke_id": "rvk_older"
+      },
+      "inventory_after_confirmation": {
+        "modules": [
+          {
+            "grants": [
+              {
+                "agent_id": "agent-alf",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_allow",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Sending email to anyone",
+                "subject_label": "Send email"
+              },
+              {
+                "agent_id": "agent-alf",
+                "effect": "deny",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_deny",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Sending email to example.test",
+                "subject_label": "Send email"
+              },
+              {
+                "agent_id": "agent-alf",
+                "effect": "hold_for_review",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_hold",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Holding email to example.org for review",
+                "subject_label": "Send email"
+              }
+            ],
+            "module": "plexus",
+            "status": "ok"
+          }
+        ],
+        "version": "fadf0aa0e7fb83846b09f8570951c101979b9929708c49a2d39f7ed959c23af5"
+      },
+      "inventory_before_request": {
+        "modules": [
+          {
+            "grants": [
+              {
+                "agent_id": "agent-alf",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_allow",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Sending email to anyone",
+                "subject_label": "Send email"
+              },
+              {
+                "agent_id": "agent-alf",
+                "effect": "deny",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_deny",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Sending email to example.test",
+                "subject_label": "Send email"
+              },
+              {
+                "agent_id": "agent-alf",
+                "effect": "hold_for_review",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_hold",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Holding email to example.org for review",
+                "subject_label": "Send email"
+              }
+            ],
+            "module": "plexus",
+            "status": "ok"
+          }
+        ],
+        "version": "fadf0aa0e7fb83846b09f8570951c101979b9929708c49a2d39f7ed959c23af5"
+      },
+      "inventory_revoke_pending": {
+        "modules": [
+          {
+            "grants": [
+              {
+                "agent_id": "agent-alf",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_allow",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Sending email to anyone",
+                "subject_label": "Send email"
+              },
+              {
+                "agent_id": "agent-alf",
+                "effect": "deny",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_deny",
+                "module": "plexus",
+                "revoke_pending": {
+                  "requested_at_ms": 1059000
+                },
+                "scope": "target_rule",
+                "scope_label": "Sending email to example.test",
+                "subject_label": "Send email"
+              },
+              {
+                "agent_id": "agent-alf",
+                "effect": "hold_for_review",
+                "granted_at_ms": 1000000,
+                "holder": {
+                  "agent_id": "agent-alf",
+                  "kind": "agent",
+                  "label": "Alf"
+                },
+                "id": "plxr_hold",
+                "module": "plexus",
+                "scope": "target_rule",
+                "scope_label": "Holding email to example.org for review",
+                "subject_label": "Send email"
+              }
+            ],
+            "module": "plexus",
+            "status": "ok"
+          }
+        ],
+        "version": "7d652624a273b95b604f3ad57f3d583033f4e74717f48f8f6041ca5d8e1d1807"
+      }
+    },
+    "revoke-allow-ck": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.revoke",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke this permission in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_allow",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "ck",
+        "operator_surface": false,
+        "principal": "direct"
+      }
+    },
+    "revoke-allow-local-desktop": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.revoke",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke this permission in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_allow",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "local-desktop",
+        "operator_app": "alfonso-desktop",
+        "operator_surface": true,
+        "principal": "direct"
+      }
+    },
+    "revoke-allow-paired-desktop": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.revoke",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke this permission in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_allow",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-app:fedcba9876543210fedcba9876543210",
+        "operator_surface": true,
+        "principal": "reserved:callosum"
+      }
+    },
+    "revoke-allow-phone": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.revoke",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke this permission in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_allow",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "revoke-deny-check-declined": {
+      "daemon_answer": {
+        "refused": "operator_declined"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        }
+      ],
+      "published": [],
+      "reply": {
+        "code": "operator_confirmation_declined",
+        "outcome": "refused"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "revoke-deny-check-failed": {
+      "daemon_answer": {
+        "refused": "operator_presence_unavailable"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        }
+      ],
+      "published": [],
+      "reply": {
+        "code": "operator_confirmation_declined",
+        "outcome": "refused"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-app:fedcba9876543210fedcba9876543210",
+        "operator_surface": true,
+        "principal": "reserved:callosum"
+      }
+    },
+    "revoke-deny-ck": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_deny",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "ck",
+        "operator_surface": false,
+        "principal": "direct"
+      }
+    },
+    "revoke-deny-local-desktop": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_deny",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "local-desktop",
+        "operator_app": "alfonso-desktop",
+        "operator_surface": true,
+        "principal": "direct"
+      }
+    },
+    "revoke-deny-paired-desktop": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_deny",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-app:fedcba9876543210fedcba9876543210",
+        "operator_surface": true,
+        "principal": "reserved:callosum"
+      }
+    },
+    "revoke-deny-phone": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_deny",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "revoke-inventory-read-failed": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove a permission Approvals couldn't read in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_deny",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "pending"
+      },
+      "request": {
+        "id": "plxr_deny",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "revoke-unknown-effect-ck": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the rule \"Holding email to example.org for review\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_hold"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_hold",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_hold",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "ck",
+        "operator_surface": false,
+        "principal": "direct"
+      }
+    },
+    "revoke-unknown-effect-local-desktop": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the rule \"Holding email to example.org for review\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_hold"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_hold",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_hold",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "local-desktop",
+        "operator_app": "alfonso-desktop",
+        "operator_surface": true,
+        "principal": "direct"
+      }
+    },
+    "revoke-unknown-effect-paired-desktop": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the rule \"Holding email to example.org for review\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_hold"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_hold",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_hold",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-app:fedcba9876543210fedcba9876543210",
+        "operator_surface": true,
+        "principal": "reserved:callosum"
+      }
+    },
+    "revoke-unknown-effect-phone": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Remove the rule \"Holding email to example.org for review\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_hold"
+          }
+        }
+      ],
+      "published": [
+        {
+          "check": "device",
+          "grant_id": "plxr_hold",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        }
+      ],
+      "reply": {
+        "outcome": "revoked"
+      },
+      "request": {
+        "id": "plxr_hold",
+        "module": "plexus"
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "targets-allow-and-deny": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke 2 permissions on this computer, including the \"Don't allow\" rule \"Sending email to example.test\" for Alf in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_2"
+        }
+      ],
+      "reply": {
+        "results": [
+          {
+            "id": "plxr_allow",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny",
+            "module": "plexus",
+            "outcome": "revoked"
+          }
+        ]
+      },
+      "request": {
+        "scope": "this_computer",
+        "targets": [
+          {
+            "id": "plxr_allow",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny",
+            "module": "plexus"
+          }
+        ]
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "targets-long-labels-shortened": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke 3 permissions on this computer, including the \"Don't allow\" rule \"first-long-partner-domain.… in Service Connections; the \"Don't allow\" rule \"second-long-partner-domain… in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny_long_1"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny_long_2"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny_long_1",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_2"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny_long_2",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_3"
+        }
+      ],
+      "reply": {
+        "results": [
+          {
+            "id": "plxr_allow",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny_long_1",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny_long_2",
+            "module": "plexus",
+            "outcome": "revoked"
+          }
+        ]
+      },
+      "request": {
+        "scope": "this_computer",
+        "targets": [
+          {
+            "id": "plxr_allow",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny_long_1",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny_long_2",
+            "module": "plexus"
+          }
+        ]
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    },
+    "targets-too-long-counted": {
+      "daemon_answer": {
+        "result": "confirmed"
+      },
+      "operator_confirm": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "permissions.unblock",
+        "route_channel": 7,
+        "route_epoch": 11,
+        "summary": "Revoke 5 permissions on this computer, including 4 \"Don't allow\" rules in Service Connections"
+      },
+      "provider_calls": [
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.list",
+          "module": "plexus",
+          "params": {}
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_allow"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny_long_1"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny_long_2"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny_long_3"
+          }
+        },
+        {
+          "method": "permissions.revoke",
+          "module": "plexus",
+          "params": {
+            "id": "plxr_deny_long_4"
+          }
+        }
+      ],
+      "published": [
+        {
+          "grant_id": "plxr_allow",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_1"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny_long_1",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_2"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny_long_2",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_3"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny_long_3",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_4"
+        },
+        {
+          "check": "device",
+          "grant_id": "plxr_deny_long_4",
+          "module": "plexus",
+          "requested_at_ms": 1060000,
+          "revoke_id": "rvk_5"
+        }
+      ],
+      "reply": {
+        "results": [
+          {
+            "id": "plxr_allow",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny_long_1",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny_long_2",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny_long_3",
+            "module": "plexus",
+            "outcome": "revoked"
+          },
+          {
+            "id": "plxr_deny_long_4",
+            "module": "plexus",
+            "outcome": "revoked"
+          }
+        ]
+      },
+      "request": {
+        "scope": "this_computer",
+        "targets": [
+          {
+            "id": "plxr_allow",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny_long_1",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny_long_2",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny_long_3",
+            "module": "plexus"
+          },
+          {
+            "id": "plxr_deny_long_4",
+            "module": "plexus"
+          }
+        ]
+      },
+      "route": {
+        "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+        "operator_surface": true,
+        "principal": "reserved:callosum",
+        "production_peer_build": true
+      }
+    }
+  },
+  "provider": {
+    "display_name": "Service Connections",
+    "module": "plexus",
+    "rows": [
+      {
+        "agent_id": "agent-alf",
+        "granted_at_ms": 1000000,
+        "holder": {
+          "agent_id": "agent-alf",
+          "kind": "agent",
+          "label": "Alf"
+        },
+        "id": "plxr_allow",
+        "module": "plexus",
+        "scope": "target_rule",
+        "scope_label": "Sending email to anyone",
+        "subject_label": "Send email"
+      },
+      {
+        "agent_id": "agent-alf",
+        "effect": "deny",
+        "granted_at_ms": 1000000,
+        "holder": {
+          "agent_id": "agent-alf",
+          "kind": "agent",
+          "label": "Alf"
+        },
+        "id": "plxr_deny",
+        "module": "plexus",
+        "scope": "target_rule",
+        "scope_label": "Sending email to example.test",
+        "subject_label": "Send email"
+      },
+      {
+        "agent_id": "agent-alf",
+        "effect": "hold_for_review",
+        "granted_at_ms": 1000000,
+        "holder": {
+          "agent_id": "agent-alf",
+          "kind": "agent",
+          "label": "Alf"
+        },
+        "id": "plxr_hold",
+        "module": "plexus",
+        "scope": "target_rule",
+        "scope_label": "Holding email to example.org for review",
+        "subject_label": "Send email"
+      }
+    ]
+  }
+}

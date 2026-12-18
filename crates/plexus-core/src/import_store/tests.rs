@@ -374,7 +374,7 @@ fn imported_future_grant_is_revocable_on_the_destination_clock() {
         .find(|row| row.to_wire()["scope"] == "web_search")
         .unwrap();
     assert_eq!(
-        apply_durable_revoke(&store, row.id(), requested, requested, |_, _| {}).unwrap(),
+        apply_durable_revoke(&store, row.id(), requested, requested, false, |_, _| {}).unwrap(),
         DurableRevokeOutcome::Revoked
     );
     assert!(store.grant_by_id("direct", "future").unwrap().is_none());

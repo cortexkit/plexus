@@ -68,9 +68,15 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let phone_bytes = format!("{},", serde_json::to_string(&json!({"surface":"management", "name":crate::connections_app::EMAIL_SENDERS, "audience":["phone"]})).unwrap());
     assert_eq!(comparable.matches(&operation_bytes).count(), 1);
     assert_eq!(comparable.matches(&phone_bytes).count(), 1);
-    let before_email = comparable
-        .replacen(&operation_bytes, "", 1)
-        .replacen(&phone_bytes, "", 1);
+    // tool-catalog-dynamic/v1 is the newest capability. Leave it out of every
+    // earlier compatibility pin; the last pin covers the whole manifest.
+    let dynamic_capability = ",\"tool-catalog-dynamic/v1\"";
+    assert_eq!(comparable.matches(dynamic_capability).count(), 1);
+    let before_dynamic = comparable.replacen(dynamic_capability, "", 1);
+    let before_email =
+        before_dynamic
+            .replacen(&operation_bytes, "", 1)
+            .replacen(&phone_bytes, "", 1);
     let replaces_capability = ",\"ck-catalog-consumer-check-replaces/v1\"";
     assert_eq!(before_email.matches(replaces_capability).count(), 1);
     let before_replaces = before_email.replacen(replaces_capability, "", 1);
@@ -146,7 +152,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "1811dfbcf68205e08aad9c0b490f87b9dae7a6968a586a85cc42c4cb4517ca02",
+        "9f6b7bce943e8e18b53a87d78e9a49c02502b93237f850c543f9574bc24cd256",
         "registration HELLO bytes outside build provenance changed"
     );
 }

@@ -10,6 +10,7 @@ pub(crate) mod commit;
 
 #[path = "federated_list.rs"]
 mod list;
+pub use list::FederatedRevokeRow;
 
 #[path = "federated_search.rs"]
 mod search;

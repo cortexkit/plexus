@@ -6,6 +6,8 @@
 //! into `crates/plexus-module/tests/fixtures/permissions-v1/`.
 use super::*;
 
+#[path = "permissions_deny_revoke_tests.rs"]
+mod deny_revoke_tests;
 #[path = "permissions_federated_revoke_tests.rs"]
 mod federated_revoke_tests;
 #[path = "permissions_rule_tests.rs"]
@@ -258,6 +260,23 @@ async fn route_call_with_confirmation(
     body: Value,
     expect_prompt: bool,
 ) -> Value {
+    let answered = route_call_answering(state, principal, mode, body, DaemonAnswer::Confirm).await;
+    assert_eq!(answered.prompts.len(), usize::from(expect_prompt));
+    for prompt in &answered.prompts {
+        assert_eq!(prompt["operation"], plexus_core::permissions::REVOKE_METHOD);
+    }
+    answered.reply()
+}
+
+/// Bind a route as `principal`, send one request body on it, and answer any
+/// `operator.confirm` request the way `answer` says.
+async fn route_call_answering(
+    state: &Arc<ModuleState>,
+    principal: Principal,
+    mode: CallMode,
+    body: Value,
+    answer: DaemonAnswer,
+) -> Answered {
     let routes = Arc::new(RouteBindings::new());
     let bind = Frame::build(
         FrameType::Request,
@@ -304,40 +323,42 @@ async fn route_call_with_confirmation(
     .unwrap();
     let (writer, mut responses) = mpsc::channel(1);
     let receive = async {
-        let mut prompted = false;
+        let mut prompts = Vec::new();
         loop {
             let reply: Frame =
                 recv_within(responses.recv(), Duration::from_secs(5), "route reply").await;
             if reply.header.channel != 0 {
-                assert_eq!(prompted, expect_prompt);
-                break reply;
+                break (reply, prompts);
             }
             if let Ok(prompt) = serde_json::from_slice::<
                 subc_protocol::session::OperatorConfirmRequest,
             >(&reply.body)
             {
-                assert!(
-                    expect_prompt && !prompted,
-                    "unexpected confirmation request"
-                );
-                assert_eq!(
-                    prompt.operation.as_deref(),
-                    Some(plexus_core::permissions::REVOKE_METHOD)
-                );
+                assert!(prompts.is_empty(), "a second confirmation request");
                 assert!(operator_confirmation::valid_summary(&prompt.summary));
-                prompted = true;
+                prompts.push(serde_json::from_slice::<Value>(&reply.body).unwrap());
+                let (ty, body) = match answer {
+                    DaemonAnswer::Confirm => (
+                        FrameType::Response,
+                        serde_json::to_vec(
+                            &subc_protocol::session::OperatorConfirmReply::confirmed(),
+                        )
+                        .unwrap(),
+                    ),
+                    DaemonAnswer::Refuse(code, message) => (
+                        FrameType::Error,
+                        serde_json::to_vec(&subc_protocol::ErrorBody::new(code, message)).unwrap(),
+                    ),
+                };
                 assert!(routes.control_replies.complete(
                     Frame::build_with_version(
                         reply.header.ver,
-                        FrameType::Response,
+                        ty,
                         wire::control_flags(),
                         0,
                         0,
                         reply.header.corr,
-                        serde_json::to_vec(
-                            &subc_protocol::session::OperatorConfirmReply::confirmed()
-                        )
-                        .unwrap()
+                        body,
                     )
                     .unwrap()
                 ));
@@ -371,10 +392,37 @@ async fn route_call_with_confirmation(
             ));
         }
     };
-    let (handled, reply) =
+    let (handled, (reply, prompts)) =
         tokio::join!(handle_tool_request(frame, &writer, state, &routes), receive);
     handled.unwrap();
-    serde_json::from_slice(&reply.body).unwrap()
+    Answered {
+        frame_type: reply.header.ty,
+        body: String::from_utf8(reply.body.to_vec()).unwrap(),
+        prompts,
+    }
+}
+
+/// How the fake daemon answers an `operator.confirm` request.
+#[derive(Clone, Copy)]
+enum DaemonAnswer {
+    Confirm,
+    /// An Error frame with this code and message.
+    Refuse(&'static str, &'static str),
+}
+
+/// One route call as the caller received it, with every `operator.confirm`
+/// request the module sent while serving it.
+struct Answered {
+    frame_type: FrameType,
+    /// The reply frame body, byte for byte.
+    body: String,
+    prompts: Vec<Value>,
+}
+
+impl Answered {
+    fn reply(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap()
+    }
 }
 
 async fn list(state: &Arc<ModuleState>, params: Value) -> Value {
