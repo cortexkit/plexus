@@ -1,4 +1,8 @@
-use super::{json_text, linear, mcp_connector, signed_folder::SignedFolder, EmptyFleet};
+use super::{
+    json_text, linear, mcp_connector, review_json,
+    signed_folder::{Folders, SignedFolder},
+    EmptyFleet,
+};
 use crate::catalog_consumer::{blobs::CatalogPeer, connector_key, dispatch, picks, Refusal, CHECK};
 use plexus_core::{
     jcs::{canonicalize, sha256_hex},
@@ -156,7 +160,7 @@ fn assert_sample(name: &str, actual: &Value) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/plugin-review-v2")
         .join(name);
-    let bytes = serde_json::to_string(actual).unwrap();
+    let bytes = review_json(actual.clone());
     assert_eq!(bytes, std::fs::read_to_string(path).unwrap(), "{name}");
 }
 
@@ -165,6 +169,109 @@ fn only_fact(reply: &Value) -> &Value {
     let facts = reply["result"]["facts"].as_array().unwrap();
     assert_eq!(facts.len(), 1, "{reply}");
     &facts[0]
+}
+
+fn assert_check_asks_sample(name: &str, reply: &Value, asks: Option<bool>) {
+    assert_eq!(
+        only_fact(reply).get("asks"),
+        asks.map(Value::Bool).as_ref(),
+        "{name}: {reply}"
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plugin-check-asks-v1");
+    let path = root.join(format!("{name}.json"));
+    let raw = serde_json::to_string(reply).unwrap();
+    if std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_ASKS_V1_REPLIES").as_deref() == Ok("1") {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(path, raw).unwrap();
+    } else {
+        assert_eq!(raw, std::fs::read_to_string(path).unwrap(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn check_asks_samples_match_the_real_handler() {
+    const READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
+    const COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+    const METADATA: &str = "mail.example/metadata";
+    let review = Some(json!("compact/v2"));
+    let store = memory_store();
+    let old = SignedPackage::google_mail("1.0.0", &[READ, METADATA]);
+    let reply = check(&store, &[&old], review.clone()).await;
+    assert_check_asks_sample("first-install", &reply, None);
+
+    install(&store, &old).await;
+    let name = old.pin["name"].as_str().unwrap();
+    for (sample, next, asks) in [
+        (
+            "keeps-access",
+            SignedPackage::google_mail("2.0.0", &[READ]),
+            Some(false),
+        ),
+        (
+            "widens-scopes",
+            SignedPackage::google_mail("2.0.0", &[READ, METADATA, COMPOSE]),
+            None,
+        ),
+        (
+            "removes-connector",
+            SignedPackage::without_connector(name, "2.0.0"),
+            None,
+        ),
+    ] {
+        let reply = check(&store, &[&next], review.clone()).await;
+        assert_check_asks_sample(sample, &reply, asks);
+    }
+
+    let store = memory_store();
+    let name = "@cortexkit/plugin-linear";
+    let old = SignedPackage::linear(name, "1.0.0", AuthMode::None);
+    install(&store, &old).await;
+    let mut connector: Value = serde_json::from_slice(&old.connector).unwrap();
+    let action = &mut connector["actions_baseline"][0];
+    assert_eq!(action["name"], "search_issues");
+    action["ask_first"] = json!(true);
+    let next = SignedPackage::new(name, "2.0.0", connector, json!({"method":"none"}));
+    let reply = check(&store, &[&next], review).await;
+    assert_check_asks_sample("changes-tool-exception", &reply, None);
+
+    let store = memory_store();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/agent-plugins-v1/valid-skills-only");
+    let old = SignedFolder::from_dir(&root);
+    let mut members = old.members.clone();
+    let mut ck: Value = serde_json::from_slice(&members.remove("ck.json").unwrap()).unwrap();
+    let mut portable: Value = serde_json::from_slice(&members["plugin.json"]).unwrap();
+    ck["version"] = json!("2.0.0");
+    portable["version"] = ck["version"].clone();
+    members.insert("plugin.json".into(), serde_json::to_vec(&portable).unwrap());
+    let next = SignedFolder::assemble(ck, members);
+    let reply = dispatch(
+        CHECK,
+        &json!({"plan_id":"skills-update","review":"compact/v2","packages":[next.pin]}),
+        &Folders(&[&next]),
+        &store,
+        &EmptyFleet,
+    )
+    .await;
+    assert!(only_fact(&reply).get("asks").is_none());
+    for (pin, asks) in [(&next.pin, Some(false)), (&old.pin, None)] {
+        let mut params = json!({"plan_id":"skills-update","review":"compact/v2","packages":[pin]});
+        params["packages"][0]["replaces"] = old.pin.clone();
+        let reply = dispatch(
+            CHECK,
+            &params,
+            &Folders(&[&old, &next]),
+            &store,
+            &EmptyFleet,
+        )
+        .await;
+        if asks.is_some() {
+            assert_check_asks_sample("skills-only-update", &reply, asks);
+        } else {
+            assert!(only_fact(&reply).get("asks").is_none(), "{reply}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -360,6 +467,7 @@ async fn removing_an_override_requires_review_and_an_unchanged_update_has_no_row
     assert!(rows[0].get("after").is_none());
 
     let unchanged = check(&store, &[&old], Some(json!("compact/v2"))).await;
+    assert!(only_fact(&unchanged).get("asks").is_none(), "{unchanged}");
     assert_eq!(
         only_fact(&unchanged)["update"],
         json!({"from_version":"1.0.0","keeps_access":true,"rows":[]})

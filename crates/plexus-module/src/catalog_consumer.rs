@@ -493,7 +493,7 @@ async fn review_replaced<'a>(
         )
     })?;
     Ok(Some(review::Prior::Replaced(
-        replaces.version(),
+        replaces,
         connector.map(Box::new),
     )))
 }

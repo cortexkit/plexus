@@ -1,0 +1,1 @@
+{"result":{"card_section":"Adds no service connection.","facts":[{"asks":false,"choices":[],"connector":null,"needs":[],"package":"@cortexkit/plugin-notes","update":{"from_version":"1.0.0","keeps_access":false,"rows":[]},"version":"2.0.0","warnings":[]}],"ok":true}}

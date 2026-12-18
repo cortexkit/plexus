@@ -125,7 +125,7 @@ pub(super) fn sign_in_need(manifest: &AppManifest, key_provider: Option<&str>) -
 
 pub(super) enum Prior<'a> {
     Installed(&'a Install, Arc<AppManifest>),
-    Replaced(&'a str, Option<Box<ReviewedConnector>>),
+    Replaced(&'a Package, Option<Box<ReviewedConnector>>),
 }
 
 impl Prior<'_> {
@@ -143,8 +143,19 @@ impl Prior<'_> {
     fn version(&self) -> &str {
         match self {
             Self::Installed(install, _) => &install.version,
-            Self::Replaced(version, _) => version,
+            Self::Replaced(package, _) => package.version(),
         }
+    }
+
+    fn matches_pin(&self, package: &Package) -> bool {
+        package.version() == self.version()
+            && match self {
+                Self::Installed(install, _) => package.matches_install(install),
+                Self::Replaced(replaced, _) => {
+                    package.manifest_sha256 == replaced.manifest_sha256
+                        && package.archive_sha256 == replaced.archive_sha256
+                }
+            }
     }
 }
 
@@ -185,8 +196,11 @@ pub(super) fn fact(
 ) -> Value {
     let connector = connector.map(Connector::from);
     let needs = connector.as_ref().and_then(Connector::sign_in);
-    let update = prior.map(|prior| update_for(prior, connector.as_ref()));
-    json!({
+    let (update, no_new_asks) = prior.map_or((Value::Null, false), |prior| {
+        let (update, no_new_asks) = update_for(prior, connector.as_ref());
+        (update, no_new_asks && !prior.matches_pin(package))
+    });
+    let mut fact = json!({
         "package":package.name,
         "version":package.version(),
         "connector":connector.as_ref().map(Connector::fact),
@@ -194,7 +208,11 @@ pub(super) fn fact(
         "update":update,
         "warnings":connector.as_ref().map(|connector| exception_warnings(connector.manifest)).unwrap_or_default(),
         "choices":[],
-    })
+    });
+    if no_new_asks {
+        fact["asks"] = json!(false);
+    }
+    fact
 }
 
 fn connector_fact(manifest: &AppManifest) -> Value {
@@ -212,7 +230,7 @@ fn connector_fact(manifest: &AppManifest) -> Value {
     fact
 }
 
-fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> Value {
+fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> (Value, bool) {
     let old = prior.connector();
     let before = old.as_ref().map(|connector| connector.manifest);
     let after = next.map(|connector| connector.manifest);
@@ -291,7 +309,14 @@ fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> Value {
             old_scopes.difference(next_scopes),
         ));
     }
-    update
+    // Keep connector removal, a prior connector known only from the archive, and
+    // changes to tier or defaults unrelated to prompting for approval in review.
+    // Without an installed connector's preserved access, only two connectorless
+    // versions can skip review.
+    (
+        update,
+        keeps_access || (before.is_none() && after.is_none()),
+    )
 }
 
 fn tool_listing(manifest: &AppManifest) -> &'static str {

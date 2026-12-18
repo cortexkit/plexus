@@ -1,5 +1,5 @@
 use super::{
-    check_without_fleet,
+    check_without_fleet, review_json,
     signed_folder::{Folders, SignedFolder},
     CHECK,
 };
@@ -425,17 +425,13 @@ async fn agent_plugins_review_samples_match_the_real_handler() {
         let folder = SignedFolder::from_dir(&dir);
         let reply = check(&folder).await;
         assert_eq!(reply["result"]["ok"], true, "{name}: {reply}");
-        let actual = serde_json::to_vec(&reply).unwrap();
+        let actual = review_json(reply);
         let path = root.join(format!("{name}.json"));
         if regenerate {
             fs::create_dir_all(&root).unwrap();
             fs::write(path, actual).unwrap();
         } else {
-            assert_eq!(
-                String::from_utf8(actual).unwrap(),
-                fs::read_to_string(path).unwrap(),
-                "{name}"
-            );
+            assert_eq!(actual, fs::read_to_string(path).unwrap(), "{name}");
         }
     }
 }
@@ -492,17 +488,13 @@ async fn email_tools_review_samples_match_the_real_handler() {
         ("email-tools-update", update),
     ] {
         assert_eq!(reply["result"]["ok"], true, "{name}: {reply}");
-        let actual = serde_json::to_vec(&reply).unwrap();
+        let actual = review_json(reply);
         let path = root.join(format!("{name}.json"));
         if regenerate {
             fs::create_dir_all(&root).unwrap();
             fs::write(path, actual).unwrap();
         } else {
-            assert_eq!(
-                String::from_utf8(actual).unwrap(),
-                fs::read_to_string(path).unwrap(),
-                "{name}"
-            );
+            assert_eq!(actual, fs::read_to_string(path).unwrap(), "{name}");
         }
     }
 }
@@ -516,7 +508,7 @@ async fn skills_only_review_keeps_the_v2_shape_and_bytes() {
         None,
         |_| {},
     );
-    let actual = serde_json::to_string(&check(&folder).await).unwrap();
+    let actual = review_json(check(&folder).await);
     assert_eq!(
         actual,
         include_str!("../../../tests/fixtures/plugin-review-v2/connectorless.json")
