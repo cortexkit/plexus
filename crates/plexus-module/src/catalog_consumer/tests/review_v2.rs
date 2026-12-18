@@ -178,10 +178,10 @@ fn assert_check_asks_sample(name: &str, reply: &Value, asks: Option<bool>) {
         "{name}: {reply}"
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/plugin-check-asks-v1");
+        .join("tests/fixtures/plugin-check-asks-v1.1");
     let path = root.join(format!("{name}.json"));
     let raw = serde_json::to_string(reply).unwrap();
-    if std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_ASKS_V1_REPLIES").as_deref() == Ok("1") {
+    if std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_ASKS_V1_1_REPLIES").as_deref() == Ok("1") {
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(path, raw).unwrap();
     } else {
@@ -235,6 +235,11 @@ async fn check_asks_samples_match_the_real_handler() {
     let reply = check(&store, &[&next], review).await;
     assert_check_asks_sample("changes-tool-exception", &reply, None);
 
+    let reply = skills_only_update_reply().await;
+    assert_check_asks_sample("skills-only-update", &reply, Some(false));
+}
+
+pub(super) async fn skills_only_update_reply() -> Value {
     let store = memory_store();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/agent-plugins-v1/valid-skills-only");
@@ -255,23 +260,32 @@ async fn check_asks_samples_match_the_real_handler() {
     )
     .await;
     assert!(only_fact(&reply).get("asks").is_none());
-    for (pin, asks) in [(&next.pin, Some(false)), (&old.pin, None)] {
+    let check_replacement = async |pin: &Value| {
         let mut params = json!({"plan_id":"skills-update","review":"compact/v2","packages":[pin]});
         params["packages"][0]["replaces"] = old.pin.clone();
-        let reply = dispatch(
+        dispatch(
             CHECK,
             &params,
             &Folders(&[&old, &next]),
             &store,
             &EmptyFleet,
         )
-        .await;
-        if asks.is_some() {
-            assert_check_asks_sample("skills-only-update", &reply, asks);
-        } else {
-            assert!(only_fact(&reply).get("asks").is_none(), "{reply}");
-        }
-    }
+        .await
+    };
+    let same_pin = check_replacement(&old.pin).await;
+    assert!(only_fact(&same_pin).get("asks").is_none(), "{same_pin}");
+    check_replacement(&next.pin).await
+}
+
+pub(super) async fn scope_only_update_reply() -> Value {
+    const READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
+    const COMPOSE: &str = "https://www.googleapis.com/auth/gmail.compose";
+    const METADATA: &str = "mail.example/metadata";
+    let store = memory_store();
+    let old = SignedPackage::google_mail("1.0.0", &[READ, METADATA]);
+    let next = SignedPackage::google_mail("2.0.0", &[READ, METADATA, COMPOSE]);
+    install(&store, &old).await;
+    check(&store, &[&next], Some(json!("compact/v2"))).await
 }
 
 #[tokio::test]
@@ -513,7 +527,7 @@ async fn reviewed_action_update_samples_include_titles_and_preserved_access() {
                 {"change":"removed", "label":"get_issue", "before":{
                     "risk":"read", "ask_first":false, "targets":[], "title":"Read an issue"
                 }},
-                {"change":"changed", "label":"search_issues", "before":{
+                {"change":"changed", "label":"search_issues", "also_changed":["wording"], "before":{
                     "risk":"read", "ask_first":false, "targets":[]
                 }, "after":{"risk":"write", "ask_first":true, "targets":["web.host"], "title":"Send issue searches"}},
                 {"change":"added", "label":"send_email", "after":{
