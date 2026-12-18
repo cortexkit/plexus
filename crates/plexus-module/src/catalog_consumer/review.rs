@@ -309,10 +309,10 @@ fn update_for(prior: &Prior<'_>, next: Option<&Connector<'_>>) -> (Value, bool) 
             old_scopes.difference(next_scopes),
         ));
     }
-    // Keep connector removal, a prior connector known only from the archive, and
-    // changes to tier or defaults unrelated to prompting for approval in review.
-    // Without an installed connector's preserved access, only two connectorless
-    // versions can skip review.
+    // An update asks for nothing new only when it keeps the Fonsos' access, or when
+    // neither version has a connector. Everything else waits for a person, even
+    // where Service Connections gains no authority: removing the connector, a prior
+    // connector known only from the replaced package, and tier or defaults changes.
     (
         update,
         keeps_access || (before.is_none() && after.is_none()),
