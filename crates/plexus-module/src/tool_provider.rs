@@ -248,6 +248,11 @@ impl PluginTools {
         }
     }
 
+    /// Wake offer publication when its bus session becomes ready.
+    pub(crate) fn wake_offer_watch(&self) {
+        self.status_changed.notify_one();
+    }
+
     pub(super) fn replace(&self, store: &PlexusStore) {
         let mut state = self.state.write().expect("plugin snapshot lock");
         let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);

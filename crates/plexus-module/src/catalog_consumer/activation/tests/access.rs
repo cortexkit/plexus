@@ -491,6 +491,91 @@ async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noo
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn startup_offer_notice_is_held_until_session_opens_without_warning() {
+    use crate::tool_provider::offer_watch;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+    use tracing_subscriber::prelude::*;
+
+    let signed = Signed::server_listed(PACKAGE, "https://example.test/mcp");
+    let (state, _) = crate::facade::plugin_tests::mock_module();
+    let store = state.store();
+    let pins = [&signed];
+    let offer = stored_offer(store, &check(store, &pins, &fleet()).await);
+    Peer::new("install", &pins)
+        .card(Ok(approved(&offer.picks_digest, &[A])))
+        .apply(&mut Activation::default(), store, &Events::default())
+        .await
+        .unwrap();
+    status::observe(&state, &signed, &["first"]);
+
+    let logs = Scratch::directory("startup-plugin-offer-notice");
+    let mut log_config = cortexkit_log::Config::in_dir("plexus", logs.path());
+    log_config.spec = Some("warn".into());
+    let (layer, handle) = crate::bus::safe_log_layer(log_config).unwrap();
+    let _subscriber =
+        tracing::subscriber::set_default(tracing_subscriber::Registry::default().with(layer));
+
+    let session_open = Arc::new(AtomicBool::new(false));
+    let attempted = Arc::new(tokio::sync::Notify::new());
+    let (notice_sink, mut notices) = mpsc::unbounded_channel();
+    let (shutdown, stop) = mpsc::channel(1);
+    let task = offer_watch::spawn_for_test(Arc::clone(&state), stop, {
+        let session_open = Arc::clone(&session_open);
+        let attempted = Arc::clone(&attempted);
+        move |change| {
+            let body = crate::plugin_access::event_body(&change);
+            let session_open = Arc::clone(&session_open);
+            let attempted = Arc::clone(&attempted);
+            let notice_sink = notice_sink.clone();
+            async move {
+                if !session_open.load(Ordering::SeqCst) {
+                    attempted.notify_one();
+                    return Err("route_fact_session_absent");
+                }
+                notice_sink
+                    .send(body)
+                    .map_err(|_| "test_notice_sink_closed")?;
+                Ok(())
+            }
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), attempted.notified())
+        .await
+        .expect("startup offer observation");
+    assert!(
+        notices.try_recv().is_err(),
+        "the offer notice must be held before the session opens"
+    );
+    let log = std::fs::read_to_string(handle.path()).unwrap();
+    assert!(
+        !log.contains(" WARN "),
+        "an expected absent session must not warn at startup: {log}"
+    );
+
+    session_open.store(true, Ordering::SeqCst);
+    state.runtime.plugin_tools.wake_offer_watch();
+    let notice = tokio::time::timeout(Duration::from_secs(2), notices.recv())
+        .await
+        .expect("held notice publishes when the session opens")
+        .unwrap();
+    assert_eq!(notice, event(A, "granted"));
+    tokio::task::yield_now().await;
+    assert!(
+        notices.try_recv().is_err(),
+        "the newly observed offer must publish only once"
+    );
+
+    drop(shutdown);
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("offer watch shutdown")
+        .unwrap();
+}
+
 #[tokio::test]
 async fn identical_picks_cannot_rebind_another_packages_approval() {
     let first = Signed::new(PACKAGE, "1.0.0", AuthMode::None);

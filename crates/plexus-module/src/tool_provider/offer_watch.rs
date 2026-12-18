@@ -81,35 +81,52 @@ impl OfferWatch {
 
 pub(crate) fn spawn(
     state: Arc<ModuleState>,
-    mut stop: mpsc::Receiver<()>,
+    stop: mpsc::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
+    let bus = Arc::clone(&state.runtime.route_facts);
+    spawn_with_publisher(state, stop, move |change| {
+        let bus = Arc::clone(&bus);
+        async move {
+            let body = plugin_access::event_body(&change).to_string().into_bytes();
+            bus.publish_plugin_access(&change.agent_id, &change.package, body)
+                .await
+        }
+    })
+}
+
+fn spawn_with_publisher<F, Fut>(
+    state: Arc<ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+    mut publish: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(PluginPairChange) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), &'static str>> + Send + 'static,
+{
     let mut store_changes = state.store().subscribe_connections_overview();
     tokio::spawn(async move {
         let mut watch = OfferWatch::default();
         let mut last_error = None;
         loop {
             let structure = store_changes.borrow_and_update().structure;
-            let refresh = watch.refresh(&state, |change| {
-                let bus = Arc::clone(&state.runtime.route_facts);
-                async move {
-                    let body = plugin_access::event_body(&change).to_string().into_bytes();
-                    bus.publish_plugin_access(&change.agent_id, &change.package, body)
-                        .await
-                }
-            });
+            let refresh = watch.refresh(&state, &mut publish);
             let result = tokio::select! {
                 _ = stop.recv() => return,
                 result = refresh => result,
             };
             let error = result.err();
+            let waiting_for_session = error == Some("route_fact_session_absent");
             if error != last_error {
                 if let Some(code) = error {
-                    plexus_core::diag!(warn bus: "plugin offer notice not published: {code}");
+                    if !waiting_for_session {
+                        plexus_core::diag!(warn bus: "plugin offer notice not published: {code}");
+                    }
                 }
                 last_error = error;
             }
             // Startup may observe live grants before the bus session is ready.
-            // Retry failed sends without repeating notices the bus accepted.
+            // Keep those notices pending without warning or polling: the session
+            // open hook wakes this task. Other failures retain the retry fallback.
             let changed = async {
                 while store_changes.changed().await.is_ok() {
                     if store_changes.borrow_and_update().structure != structure {
@@ -122,8 +139,21 @@ pub(crate) fn spawn(
                 _ = stop.recv() => return,
                 still_open = changed => if !still_open { return; },
                 () = state.runtime.plugin_tools.status_changed.notified() => {},
-                () = tokio::time::sleep(Duration::from_secs(5)), if error.is_some() => {},
+                () = tokio::time::sleep(Duration::from_secs(5)), if error.is_some() && !waiting_for_session => {},
             }
         }
     })
+}
+
+#[cfg(test)]
+pub(crate) fn spawn_for_test<F, Fut>(
+    state: Arc<ModuleState>,
+    stop: mpsc::Receiver<()>,
+    publish: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(PluginPairChange) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), &'static str>> + Send + 'static,
+{
+    spawn_with_publisher(state, stop, publish)
 }
