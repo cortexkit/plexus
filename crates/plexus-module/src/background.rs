@@ -227,6 +227,7 @@ const BUS_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3
 /// Every outcome other than a clean stop is logged by name. Abort takes effect
 /// at the task's next await, so a task inside a blocking call finishes that
 /// call first, but shutdown itself no longer waits on it.
+#[cfg(test)]
 pub(super) async fn stop_task(
     name: &str,
     task: tokio::task::JoinHandle<()>,
@@ -275,6 +276,7 @@ pub(super) fn connector_gate_transition(gate: &Value) -> (Value, Value, Value) {
     )
 }
 
+#[cfg(test)]
 pub(super) fn spawn_trigger_scheduler(
     state: Arc<ModuleState>,
     stop: mpsc::Receiver<()>,
@@ -286,6 +288,7 @@ pub(super) fn spawn_trigger_scheduler(
 /// `spawn_trigger_scheduler` with its tick interval named. The module always
 /// runs `SCHEDULER_TICK`; tests pass a short tick so that waiting for the
 /// scheduler's next pass takes milliseconds instead of a second.
+#[cfg(test)]
 pub(super) fn spawn_trigger_scheduler_every(
     tick_interval: std::time::Duration,
     state: Arc<ModuleState>,
