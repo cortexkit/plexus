@@ -4,12 +4,18 @@ samples, and the four `packages/*.tar` archives were copied byte for byte from
 the Agents and Projects (`cortexkit/entorhinal`) export of
 `catalog-consumer-replaces-v1`, rebuilt from real plugin packages.
 
-- Upstream commit: `9f003f1d` (main).
+- Upstream commit: `94b9e331f45e0b8523b467c7e98b505f335474b8` (before its tag).
 - Upstream tag: pending.
 - Upstream folder `SHA256SUMS` SHA-256:
-  `2d995342d4a7120047cfea137c932ec79dbe5a3151196e07331c27ff81c9ac81`.
+  `c4b8f4023c3d5e370bdad4036d8f2dc28a14b011b6466a61a5688635fb8c9de1`.
 
-Every vendored file has the same SHA-256 here as in the upstream `SHA256SUMS`.
+At this commit every compact/v2 request carries `accepts: ["picks.note"]`
+as the first member of `params`; the requests are otherwise unchanged from the
+earlier vendored copy (upstream `9f003f1d`), and the archives are the same.
+
+Every vendored sample and archive has the same SHA-256 here as in the upstream
+`SHA256SUMS`. Upstream no longer lists `README.md` there, so its line in this
+folder's `SHA256SUMS` was computed from the vendored copy.
 Verify the vendored subset with `shasum -a 256 -c SHA256SUMS` from this directory.
 The upstream `null-update.json` and `phone-*.json` samples are not vendored:
 they record Agents and Projects' own review and phone flows, not inputs to

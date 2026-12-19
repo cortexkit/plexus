@@ -268,6 +268,7 @@ pub(super) async fn offer(
     prior: Option<&Install>,
     store: &PlexusStore,
     fleet: &impl Fleet,
+    picks_note: bool,
 ) -> Result<Option<Offer>, Refusal> {
     let FleetIdentity { mut agents } = decode_fleet(fleet.identity().await?)?;
     if agents.is_empty() {
@@ -290,7 +291,7 @@ pub(super) async fn offer(
         Some((scope, _)) if scope != "cortexkit" => format!("{title} (@{scope})"),
         _ => title.clone(),
     };
-    let label = if let Some(prior) = prior {
+    let (label, note) = if let Some(prior) = prior {
         let old = blocking_section(|| store.cached_manifest(&prior.key))
             .map_err(super::claims::store_read_failure)?;
         if preserves_plugin_authority(
@@ -316,20 +317,35 @@ pub(super) async fn offer(
             if agents.is_empty() {
                 return Ok(None);
             }
-            format!(
-                "Give more Fonsos access to {title}? Fonsos that already use it keep their access."
-            )
+            const KEEPS_ACCESS: &str = "Fonsos that already use it keep their access.";
+            let question = format!("Give more Fonsos access to {title}?");
+            // A build that reads section notes shows the reassurance under the
+            // question; older builds get both sentences in the label.
+            if picks_note {
+                (question, Some(KEEPS_ACCESS))
+            } else {
+                (format!("{question} {KEEPS_ACCESS}"), None)
+            }
         } else {
-            format!("Which Fonsos may use {title} after this update? Access ends for anyone not picked.")
+            (
+                format!("Which Fonsos may use {title} after this update? Access ends for anyone not picked."),
+                None,
+            )
         }
     } else {
-        format!("Which Fonsos may use {title}?")
+        (format!("Which Fonsos may use {title}?"), None)
     };
     let options = pick_options(&agents);
-    let card_picks = json!({"sections":[{
+    let mut section = json!({
         "key":ALFONSOS,"kind":"alfonso","label":pick_label(&label),
         "min":0,"max":options.len(),"options":options,
-    }]});
+    });
+    if let Some(note) = note {
+        // The note is held to the label's text rules and length cap.
+        section["note"] = json!(pick_label(note));
+    }
+    // The note is part of the section, so the picks digest covers it.
+    let card_picks = json!({"sections":[section]});
     let digest = sha256_hex(&canonicalize(&card_picks).map_err(|_| fleet_unavailable())?);
     let saved = blocking_section(|| {
         store.save_catalog_plugin_pick_offer(&PluginPickOffer {

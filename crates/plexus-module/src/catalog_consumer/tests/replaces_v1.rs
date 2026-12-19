@@ -40,6 +40,9 @@ const ARCHIVES: [&[u8]; 4] = [
     ),
 ];
 const LINEAR: &str = "@cortexkit/plugin-linear";
+const PICKS_NOTE_CONSUMER: &[u8] = include_bytes!(
+    "../../../tests/fixtures/catalog-review-v2-picks-note/plugin-update-picks-note-consumer.json"
+);
 
 fn request_params(sample: &[u8]) -> Value {
     let [exchange]: [Value; 1] = serde_json::from_slice(sample).unwrap();
@@ -93,6 +96,74 @@ fn ento_update_decodes_the_replaced_pin_and_ignores_extra_members() {
         }
     }
     assert_update(params);
+}
+
+/// Every compact/v2 check request Agents and Projects sends lists the optional
+/// reply features it accepts. The request must still reach the package reads:
+/// with the catalog route down, each package is refused as unreadable rather
+/// than the whole request being refused as malformed.
+#[tokio::test]
+async fn ento_requests_listing_accepts_reach_the_handler() {
+    for sample in [
+        FIRST_INSTALL,
+        UPDATE,
+        UPDATE_WITHOUT_CAPABILITY,
+        PRESENT_DEPENDENCY,
+        REPLACES_MISMATCH,
+        REPLACED_PACKAGE_UNAVAILABLE,
+        PICKS_NOTE_CONSUMER,
+    ] {
+        let params = request_params(sample);
+        assert_eq!(params["accepts"], json!(["picks.note"]));
+        let reply = dispatch(
+            CHECK,
+            &params,
+            &blobs::Entorhinal::new(None),
+            &memory_store(),
+            &EmptyFleet,
+        )
+        .await;
+        assert_eq!(reply["result"]["ok"], false, "{reply}");
+        let refusals = reply["result"]["refusals"].as_array().unwrap();
+        assert!(!refusals.is_empty(), "{reply}");
+        for refusal in refusals {
+            assert!(
+                refusal["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Entorhinal route unavailable"),
+                "{reply}"
+            );
+        }
+    }
+}
+
+/// A missing `accepts` is an empty list, but a list that is not an array of
+/// strings is a malformed request, refused before any package is read.
+#[tokio::test]
+async fn ento_malformed_accepts_is_refused_as_invalid_params() {
+    for accepts in [
+        json!("picks.note"),
+        json!({"picks.note":true}),
+        json!(null),
+        json!(["picks.note", 1]),
+        json!([["picks.note"]]),
+    ] {
+        let mut params = request_params(UPDATE);
+        params["accepts"] = accepts.clone();
+        let reply = check_without_fleet(CHECK, &params, &|method: &'static str, _: Value| {
+            panic!("malformed accepts ({accepts}) must not trigger {method}")
+        })
+        .await;
+        assert_eq!(
+            reply["error"]["code"], "invalid_params",
+            "{accepts}: {reply}"
+        );
+        assert_eq!(
+            reply["error"]["message"], "expected plan_id and packages",
+            "{accepts}: {reply}"
+        );
+    }
 }
 
 #[test]

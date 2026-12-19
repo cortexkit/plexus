@@ -362,6 +362,152 @@ async fn preserving_update_offers_no_section_when_every_fonso_has_access() {
     assert!(reply["result"].get("picks_digest").is_none(), "{reply}");
 }
 
+/// Agents and Projects' sample of a compact check reply whose pick section
+/// carries a `note`. Its request is a connector-added update, for which this
+/// build sends the first-install label and no note; only the pick section and
+/// its digest are compared, against a preserving update of a plugin titled
+/// Linear with Ada as the one Fonso offered.
+const PICKS_NOTE_SAMPLE: &[u8] = include_bytes!(
+    "../../../../tests/fixtures/catalog-review-v2-picks-note/plugin-update-picks-note-consumer.json"
+);
+
+const NOTE_LABEL: &str = "Give more Fonsos access to Linear?";
+const KEEPS_ACCESS_NOTE: &str = "Fonsos that already use it keep their access.";
+
+async fn check_with(
+    store: &PlexusStore,
+    signed: &[&Signed],
+    fleet: &impl Fleet,
+    members: Value,
+) -> Value {
+    let peer = Peer::new("check", signed);
+    let packages: Vec<_> = signed.iter().map(|s| s.pin.clone()).collect();
+    let mut params = json!({"plan_id":"plan-1","packages":packages});
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(members.as_object().unwrap().clone());
+    dispatch(CHECK, &params, &peer, store, fleet).await
+}
+
+/// Ada (A) and Bo (B), with Bo picked at install. The 1.1.0 update keeps the
+/// Linear connector unchanged, so it keeps Bo's grant and offers only Ada.
+struct NoteUpdate {
+    store: PlexusStore,
+    v2: Signed,
+    fleet: FleetReply,
+}
+
+async fn note_update(name: &str) -> NoteUpdate {
+    let store = crate::test_support::open_memory_store(name);
+    let fleet = FleetReply(Ok(json!({"agents":[
+        {"agentId":A,"displayName":"Ada"},
+        {"agentId":B,"displayName":"Bo"},
+    ]})));
+    let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let v2 = variant(&v1, "1.1.0", |_| {});
+    let offer = stored_offer(&store, &check(&store, &[&v1], &fleet).await);
+    let events = Events::default();
+    Peer::new("install", &[&v1])
+        .card(Ok(approved(&offer.picks_digest, &[B])))
+        .apply(&mut Activation::default(), &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take().len(), 1);
+    NoteUpdate { store, v2, fleet }
+}
+
+fn only_section(reply: &Value) -> &Value {
+    let sections = reply["result"]["card_picks"]["sections"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no pick sections: {reply}"));
+    assert_eq!(sections.len(), 1, "{reply}");
+    &sections[0]
+}
+
+#[tokio::test]
+async fn preserving_update_sends_the_recorded_note_section_when_accepted() {
+    let update = note_update("preserving-picks-note").await;
+    let reply = check_with(
+        &update.store,
+        &[&update.v2],
+        &update.fleet,
+        // Unknown features are ignored.
+        json!({"accepts":["other.feature","picks.note"],"review":"compact/v2"}),
+    )
+    .await;
+    assert_eq!(
+        only_section(&reply),
+        &json!({"key":"alfonsos","kind":"alfonso","label":NOTE_LABEL,"note":KEEPS_ACCESS_NOTE,
+            "min":0,"max":1,"options":[{"id":A,"label":"Ada"}]})
+    );
+
+    let [exchange]: [Value; 1] = serde_json::from_slice(PICKS_NOTE_SAMPLE).unwrap();
+    let recorded_bytes = exchange["reply_bytes"].as_str().unwrap();
+    let recorded: Value = serde_json::from_str(recorded_bytes).unwrap();
+    let card_picks = &reply["result"]["card_picks"];
+    let canonical = String::from_utf8(plexus_core::jcs::canonicalize(card_picks).unwrap()).unwrap();
+    // The recorded reply is canonical JSON, so the section bytes appear in it
+    // exactly as Plexus canonicalizes them.
+    assert!(
+        recorded_bytes.contains(&format!("\"card_picks\":{canonical},")),
+        "{canonical}\n{recorded_bytes}"
+    );
+    assert_eq!(card_picks, &recorded["result"]["card_picks"]);
+    assert_eq!(
+        reply["result"]["picks_digest"],
+        recorded["result"]["picks_digest"]
+    );
+    assert_eq!(
+        stored_offer(&update.store, &reply).option_ids,
+        [A.into()].into()
+    );
+}
+
+#[tokio::test]
+async fn preserving_update_keeps_the_single_label_unless_a_compact_check_accepts_notes() {
+    let update = note_update("preserving-picks-no-note").await;
+    let single = format!("{NOTE_LABEL} {KEEPS_ACCESS_NOTE}");
+    for members in [
+        json!({"review":"compact/v2"}),
+        json!({"accepts":[],"review":"compact/v2"}),
+        json!({"accepts":["other.feature"],"review":"compact/v2"}),
+        // The consent card refuses a note, so only the compact review gets one.
+        json!({"accepts":["picks.note"]}),
+        json!({}),
+    ] {
+        let reply = check_with(&update.store, &[&update.v2], &update.fleet, members.clone()).await;
+        let section = only_section(&reply);
+        assert_eq!(section["label"], single, "{members}: {reply}");
+        assert!(section.get("note").is_none(), "{members}: {reply}");
+    }
+}
+
+#[tokio::test]
+async fn first_install_and_revoking_sections_never_carry_a_note() {
+    let accepts = json!({"accepts":["picks.note"],"review":"compact/v2"});
+    let fresh = crate::test_support::open_memory_store("first-install-picks-note");
+    let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let install = check_with(&fresh, &[&v1], &fleet(), accepts.clone()).await;
+    assert_eq!(
+        only_section(&install)["label"],
+        "Which Fonsos may use Linear?",
+        "{install}"
+    );
+    assert!(only_section(&install).get("note").is_none(), "{install}");
+
+    let update = note_update("revoking-picks-note").await;
+    // A 2.x package moves to another server address, which ends every grant.
+    let revoking = Signed::new(PACKAGE, "2.0.0", AuthMode::None);
+    let reply = check_with(&update.store, &[&revoking], &update.fleet, accepts).await;
+    assert_eq!(
+        only_section(&reply)["label"],
+        "Which Fonsos may use Linear after this update? Access ends for anyone not picked.",
+        "{reply}"
+    );
+    assert!(only_section(&reply).get("note").is_none(), "{reply}");
+}
+
 #[tokio::test]
 async fn transport_is_registered_after_sign_in() {
     use plexus_core::{McpRemoteTransport, StubCredentialSource};

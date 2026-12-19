@@ -16,7 +16,7 @@ fixture connection reference, so it does not have to mask request bytes.
 | `null-update.json` | An opted-in consumer answers with `update: null`. The review fails with `consumer_contract_violation`. |
 | `replaces-mismatch.json` | An opted-in consumer reports `replaces_mismatch`. The review fails with `consumer_refused`. |
 | `replaced-package-unavailable.json` | An opted-in consumer reports `replaced_package_unavailable`. The review fails with retryable `consumer_unavailable`. |
-| `phone-update.json` | The paired phone prepares a successful update review, applies it, and reads its applied status. |
+| `phone-update.json` | The paired phone prepares a successful update review, applies it with `catalog.review_apply_checked`, and reads its applied status. |
 | `phone-null-update.json` | The paired phone's prepare fails with `consumer_contract_violation`. |
 | `phone-replaces-mismatch.json` | The paired phone's prepare fails with `consumer_refused`, preserving `replaces_mismatch`. |
 | `phone-replaced-package-unavailable.json` | The paired phone's prepare gets a retryable refusal. A read failure at apply finishes that key as refused. A new review applies with a fresh key, both with and without `replaces` on prepare. The two recovery flows start from separate copies of the same installed version. |
@@ -30,6 +30,10 @@ after the leading code and colon.
 The paired-phone samples record the app's requests and handler outcomes as
 `request_bytes` and `reply_bytes`. These samples mask generated review IDs,
 connection references, and review digests consistently across each exchange.
+Every apply uses `catalog.review_apply_checked` on the paired phone route:
+`phone-apply` in `phone-update.json`, and `phone-replacement-apply-unavailable`,
+`phone-replacement-apply-new-key`, `phone-plain-apply-unavailable`, and
+`phone-plain-apply-new-key` in `phone-replaced-package-unavailable.json`.
 Only apply creates a review status entry. If the consumer is unavailable
 before the write, the immediate apply refusal has `detail.retryable: true`.
 `catalog.review_status` reports `{state: "refused", code: "consumer_unavailable"}`
@@ -69,7 +73,9 @@ The Linear archives derive from the Linear plugin published from plexus commit
 - `plugin-linear-1.0.0.tar` holds the published `ck.json` and `GUIDE.md`. Its
   `connector.json` changes only the server address to
   `https://mcp.linear.app/sse`, and its `ck.json` lists that file's new
-  `sha256`. The update therefore has one changed `url` row.
+  `sha256`. The update therefore has two changed rows: `url`, from the old
+  to the new server address, and `sign_in`, from the `mcp` sign-in at the old
+  address to the `mcp` sign-in at the new one.
 - `plugin-dependent-1.0.0.tar` has a full connector manifest in the same shape,
   copied from the Linear one with its own key, name, description, and address
   `https://mcp.example.com/dependent/mcp`.
@@ -78,7 +84,13 @@ The Linear archives derive from the Linear plugin published from plexus commit
 The request bytes and package archives are real end-to-end inputs for a
 plugin consumer. The consumer replies (`consumer_reply_bytes`, and the review
 facts inside the paired-phone `reply_bytes`) come from a stand-in shaped like
-Service Connections' replies for these packages.
+Service Connections' replies for these packages. The Linear `1.0.0` to
+`2.0.0` update fact, including its `needs`, is copied exactly from the reply
+Service Connections' real handler gave for these archives. Every connector
+fact, with or without an update, needs the `mcp` sign-in at its server
+address, so a successful paired-phone review also lists that sign-in in its
+review-level `needs`, with a masked `connect_ref`. The connectorless plugin
+needs nothing.
 
 Verify or regenerate from the worktree root (addition of the environment
 variable writes the samples):

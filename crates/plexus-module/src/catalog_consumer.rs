@@ -135,6 +135,23 @@ impl Package {
 struct Check {
     plan_id: String,
     packages: Vec<CheckPackage>,
+    #[serde(default, deserialize_with = "decode_accepts")]
+    accepts: Accepts,
+}
+
+/// The optional reply features the checking build reads, from the request's
+/// `accepts` list. Features this build does not know are ignored.
+#[derive(Default, Clone, Copy)]
+struct Accepts {
+    /// The pick section may carry a plain-text `note` under its label.
+    picks_note: bool,
+}
+
+fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Accepts, D::Error> {
+    let features = Vec::<String>::deserialize(deserializer)?;
+    Ok(Accepts {
+        picks_note: features.iter().any(|feature| feature == "picks.note"),
+    })
 }
 
 #[derive(Deserialize)]
@@ -190,7 +207,12 @@ async fn dispatch(
     if method == PREFETCH {
         return json!({"result": {"ready": true}});
     }
-    let Ok(Check { plan_id, packages }) = serde_json::from_value(params.clone()) else {
+    let Ok(Check {
+        plan_id,
+        packages,
+        accepts,
+    }) = serde_json::from_value(params.clone())
+    else {
         return tool_error("invalid_params", "expected plan_id and packages");
     };
     if packages.iter().any(|p| p.status == PackageStatus::Invalid) {
@@ -217,7 +239,10 @@ async fn dispatch(
     // Entorhinal has 20 seconds for the whole call; leave time for the response.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(19);
     let compact = params.get("review").and_then(Value::as_str) == Some("compact/v2");
-    check_packages(&packages, deadline, peer, store, fleet, compact).await
+    // Only the compact review reads a pick section note; the consent card
+    // refuses one whatever the request lists.
+    let picks_note = compact && accepts.picks_note;
+    check_packages(&packages, deadline, peer, store, fleet, compact, picks_note).await
 }
 
 fn finish_check<'a>(
@@ -255,6 +280,7 @@ async fn check_packages(
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
     compact: bool,
+    picks_note: bool,
 ) -> Value {
     let installed = blocking_section(|| {
         let records = store
@@ -267,7 +293,10 @@ async fn check_packages(
         Ok(installed) => installed,
         Err(error) => return finish_check(Err(error), packages.iter(), compact),
     };
-    let reply = review_packages(packages, installed, deadline, peer, store, fleet, compact).await;
+    let reply = review_packages(
+        packages, installed, deadline, peer, store, fleet, compact, picks_note,
+    )
+    .await;
     finish_check(
         reply,
         packages
@@ -277,6 +306,7 @@ async fn check_packages(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn review_packages(
     entries: &[CheckPackage],
     InstalledPlugins {
@@ -288,6 +318,7 @@ async fn review_packages(
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
     compact: bool,
+    picks_note: bool,
 ) -> Result<Value, Refusal> {
     let mut sections = Vec::new();
     let mut needs = Vec::new();
@@ -402,7 +433,7 @@ async fn review_packages(
         if let [(package, connector, prior)] = &candidates[..] {
             match tokio::time::timeout_at(
                 deadline,
-                picks::offer(package, connector, *prior, store, fleet),
+                picks::offer(package, connector, *prior, store, fleet, picks_note),
             )
             .await
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))
