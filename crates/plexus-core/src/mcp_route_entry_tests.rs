@@ -602,3 +602,162 @@ fn a_call_refused_after_a_start_reports_the_start() {
         );
     }
 }
+
+/// An adapter refusal sample decoded the way the route peer receives one: a
+/// subc `ErrorBody` from the adapter's ERROR frame, carried over unchanged.
+fn refusal_frame(name: &str) -> McpRouteFrame {
+    let body: subc_protocol::ErrorBody =
+        serde_json::from_slice(&sample_bytes(name)).expect("adapter error body");
+    McpRouteFrame::Error {
+        code: body.code,
+        message: body.message,
+        detail: body.detail,
+    }
+}
+
+/// A transport for `plain-value`, the server the `expect_digest` samples
+/// name, whose reviewed digest is the one `plain-value.json` reports.
+fn plain_value(peer: &Arc<EntryPeer>) -> (McpRouteTransport<dyn McpRoutePeer>, Arc<Observer>) {
+    let transport = McpRouteTransport::new(Arc::clone(peer) as Arc<dyn McpRoutePeer>);
+    transport.register_connection(McpRouteConnection::new("local", "plain-value"));
+    let observer = Arc::new(Observer {
+        digest: sample("plain-value.json")["server_digest"]
+            .as_str()
+            .map(str::to_owned),
+        ..Default::default()
+    });
+    transport.set_observer(Arc::clone(&observer) as Arc<dyn LocalRouteObserver>);
+    (transport, observer)
+}
+
+fn checking_peer() -> Arc<EntryPeer> {
+    Arc::new(EntryPeer {
+        expect_digest: true,
+        ..Default::default()
+    })
+}
+
+#[test]
+fn expect_digest_requests_match_the_vendored_request() {
+    let vendored = sample("expect-digest-request.json");
+    assert_eq!(
+        vendored["expect_digest"],
+        sample("plain-value.json")["server_digest"]
+    );
+    let peer = checking_peer();
+    let (transport, _) = plain_value(&peer);
+    peer.calls.lock().unwrap().push_back(success(None));
+    transport.discover("local").unwrap();
+    peer.calls.lock().unwrap().push_back(success(None));
+    transport.dispatch(call(), &ResolvedCredential::anonymous());
+    let sent = std::mem::take(&mut *peer.sent.lock().unwrap());
+    let [mut list, call] = <[Value; 2]>::try_from(sent).expect("one list and one call");
+    // Plexus always sends `params`, `{}` for a first page; the sample leaves
+    // it out. MCP accepts either, and everything else matches byte for byte.
+    assert_eq!(
+        list["payload"].as_object_mut().unwrap().remove("params"),
+        Some(json!({}))
+    );
+    assert_eq!(
+        String::from_utf8(serde_json::to_vec(&list).unwrap()).unwrap(),
+        String::from_utf8(sample_bytes("expect-digest-request.json")).unwrap()
+    );
+    // A call carries the same member in the same place, beside its own op and
+    // payload.
+    let mut expected = vendored;
+    expected["op"] = json!("tools/call");
+    expected["payload"] = json!({"method":"tools/call","params":{"name":"read","arguments":{}}});
+    assert_eq!(
+        serde_json::to_vec(&call).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
+    );
+}
+
+/// The adapter serves the request whose digest matches, here from its
+/// `tools/list` cache. Its `payload` is the server's bare MCP `result`.
+#[test]
+fn the_vendored_accepted_reply_decodes_as_a_served_frame() {
+    assert_eq!(
+        decode_success_frame(&sample_bytes("expect-digest-accepted.json")),
+        Ok(McpRouteFrame::Success {
+            served_from: McpRouteServedFrom::Cache,
+            observed_at_ms: 1_700_000_000_000,
+            spawn_elapsed_ms: None,
+            payload: json!({"tools":[{"name":"example"}]}),
+        })
+    );
+}
+
+#[test]
+fn the_vendored_stale_refusal_is_reported_and_never_retried() {
+    let stale = refusal_frame("expect-digest-stale.json");
+    let peer = checking_peer();
+    let (transport, observer) = plain_value(&peer);
+    peer.calls.lock().unwrap().push_back(Ok(stale.clone()));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("server_changed"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(
+        response.retryability,
+        crate::transport::Retryability::Terminal
+    );
+    // The caller gets the fixed phrase, not the adapter's text.
+    assert_ne!(
+        response.error_message.as_deref(),
+        Some("MCP server entry changed since it was reviewed")
+    );
+    assert_eq!(*observer.changed.lock().unwrap(), ["local"]);
+    assert_eq!(
+        peer.sent.lock().unwrap().len(),
+        1,
+        "the call is not retried"
+    );
+    // Discovery keeps the code and detail for the catalog, which holds the
+    // server's tools, and stops at the refused page.
+    peer.calls.lock().unwrap().push_back(Ok(stale));
+    assert_eq!(
+        transport.discover_with_refusal("local").err(),
+        Some(RouteDiscoveryError::Refused {
+            code: "server_changed".into(),
+            detail: Some(json!({"server":"plain-value"})),
+        })
+    );
+    assert_eq!(peer.sent.lock().unwrap().len(), 2);
+}
+
+/// Plexus cannot send the malformed request: the digest it sends is the one
+/// it recorded from `mcp.server_entry`, and an entry reply whose digest is
+/// uppercase is refused. Should the adapter refuse `invalid_params` anyway,
+/// the call is final, was not sent, and does not mark the server changed.
+#[test]
+fn the_vendored_malformed_digest_is_never_recorded_and_its_refusal_is_final() {
+    let upper = sample("expect-digest-malformed-request.json")["expect_digest"].clone();
+    let mut entry = sample("plain-value.json");
+    assert_eq!(
+        upper,
+        json!(entry["server_digest"]
+            .as_str()
+            .unwrap()
+            .to_ascii_uppercase())
+    );
+    let peer = checking_peer();
+    let (transport, observer) = plain_value(&peer);
+    entry["server_digest"] = upper;
+    peer.management.lock().unwrap().push_back(reply(entry));
+    assert!(matches!(
+        transport.server_entry("plain-value"),
+        Err(ServerEntryError::Protocol(_))
+    ));
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Ok(refusal_frame("expect-digest-malformed.json")));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("invalid_params"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(
+        response.retryability,
+        crate::transport::Retryability::Terminal
+    );
+    assert!(observer.changed.lock().unwrap().is_empty());
+}
