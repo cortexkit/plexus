@@ -129,6 +129,33 @@ pub enum ServerEntryError {
     Protocol(String),
 }
 
+/// One server in the adapter's settings, as `mcp.server_list` lists it. The
+/// list names each server and the digest of its settings entry; reading the
+/// program itself takes `mcp.server_entry`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalServerListing {
+    pub server: String,
+    /// Lowercase SHA-256 hex of the RFC 8785 canonical JSON of the server's
+    /// entry, the same digest `mcp.server_entry` reports for it.
+    pub server_digest: String,
+    /// Whether the adapter's settings turn the server off.
+    pub disabled: bool,
+}
+
+/// Why the adapter's list of servers could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerListError {
+    /// The adapter refused the request with this code: an adapter without
+    /// `mcp.server_list` refuses the operation, and the adapter refuses any
+    /// caller other than Plexus.
+    Refused(String),
+    /// The route could not carry the request, or its outcome is unknown.
+    Unavailable,
+    /// The adapter answered with a reply that breaks its contract. The text
+    /// is for the operator log and names no settings value.
+    Protocol(&'static str),
+}
+
 /// Why a route `tools/list` walk failed: the route itself, or a refusal in the
 /// adapter's closed vocabulary with its machine detail.
 #[derive(Debug, Clone, PartialEq)]
@@ -351,6 +378,18 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
         }
     }
 
+    /// List the servers in the adapter's settings with `mcp.server_list`,
+    /// sorted by server name. Like `mcp.server_entry`, the adapter neither
+    /// starts a program nor resolves credentials to answer. Nothing is logged
+    /// here: callers that read the list repeatedly decide what to report.
+    pub fn server_list(&self) -> Result<Vec<LocalServerListing>, ServerListError> {
+        match self.peer.management(json!({"op": "mcp.server_list"})) {
+            Ok(McpManagementReply::Response(body)) => parse_server_list(&body),
+            Ok(McpManagementReply::Error { code, .. }) => Err(ServerListError::Refused(code)),
+            Err(_) => Err(ServerListError::Unavailable),
+        }
+    }
+
     /// The `expect_digest` member for a request, when the adapter accepts
     /// one. A connection whose reviewed digest cannot be read is not sent.
     fn expect_digest(&self, connection_id: &str) -> Result<Option<String>, ExpectDigestError> {
@@ -536,6 +575,64 @@ fn parse_server_entry(server: &str, body: &Value) -> Result<LocalServerEntry, Se
         args,
         server_digest: digest.to_string(),
     })
+}
+
+/// Read an `mcp.server_list` reply: `{"servers": [{server, server_digest,
+/// disabled}]}`. Every listed server needs a name, a lowercase SHA-256 hex
+/// digest and a boolean `disabled`, and no name may appear twice; otherwise
+/// the whole reply is refused rather than partly trusted.
+fn parse_server_list(body: &Value) -> Result<Vec<LocalServerListing>, ServerListError> {
+    let servers =
+        body.get("servers")
+            .and_then(Value::as_array)
+            .ok_or(ServerListError::Protocol(
+                "mcp.server_list reply has no servers list",
+            ))?;
+    let mut listed =
+        servers
+            .iter()
+            .map(|item| {
+                let server = item
+                    .get("server")
+                    .and_then(Value::as_str)
+                    .filter(|server| !server.is_empty())
+                    .ok_or(ServerListError::Protocol(
+                        "mcp.server_list item has no server name",
+                    ))?;
+                let server_digest = item
+                    .get("server_digest")
+                    .and_then(Value::as_str)
+                    .filter(|digest| lowercase_sha256_hex(digest))
+                    .ok_or(ServerListError::Protocol(
+                        "mcp.server_list item has no lowercase sha256 digest",
+                    ))?;
+                let disabled = item.get("disabled").and_then(Value::as_bool).ok_or(
+                    ServerListError::Protocol("mcp.server_list item has no disabled flag"),
+                )?;
+                Ok(LocalServerListing {
+                    server: server.to_string(),
+                    server_digest: server_digest.to_string(),
+                    disabled,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+    listed.sort_by(|left, right| left.server.cmp(&right.server));
+    if listed
+        .windows(2)
+        .any(|pair| pair[0].server == pair[1].server)
+    {
+        return Err(ServerListError::Protocol(
+            "mcp.server_list names a server twice",
+        ));
+    }
+    Ok(listed)
+}
+
+fn lowercase_sha256_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn adapter_response(frame: McpRouteFrame) -> TransportResponse {

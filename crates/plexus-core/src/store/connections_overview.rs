@@ -26,6 +26,10 @@ pub struct ConnectionsOverview {
     pub month_starts_again_ms: i64,
     #[serde(skip)]
     pub server_tools_fingerprint: Option<String>,
+    /// The adapter servers that a local connection already uses, read in the
+    /// same transaction as the rows.
+    #[serde(skip)]
+    pub added_local_servers: std::collections::BTreeSet<String>,
 }
 
 #[derive(Serialize)]
@@ -148,6 +152,7 @@ impl PlexusStore {
                 search,
                 month_starts_again_ms,
                 server_tools_fingerprint: server_tools_fingerprint(conn)?,
+                added_local_servers: added_local_servers(conn)?,
             })
         })
     }
@@ -176,6 +181,21 @@ impl PlexusStore {
             None => name,
         })
     }
+}
+
+/// Every adapter server a local connection uses, matched the way adding one
+/// refuses `server_already_added`.
+fn added_local_servers(conn: &Connection) -> rusqlite::Result<std::collections::BTreeSet<String>> {
+    let mut query = conn.prepare(
+        "SELECT json_extract(c.transport_config,'$.server') FROM catalog_plugin_installs i
+         JOIN connections c ON c.principal=?1 AND c.connection_id=i.connection_id AND c.app_key=i.key
+         WHERE i.package GLOB '@local/*' AND json_valid(c.transport_config)
+           AND json_type(c.transport_config,'$.server')='text'",
+    )?;
+    let servers = query
+        .query_map([super::catalog_plugins::OWNER], |row| row.get(0))?
+        .collect();
+    servers
 }
 
 fn server_tools_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {

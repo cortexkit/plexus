@@ -8,8 +8,11 @@
 
 use plexus_core::catalog::{check_local_server_entry, CatalogError, LocalEntryCheck};
 use plexus_core::storage::catalog_plugins::LocalServerRecord;
-use plexus_core::{LocalServerEntry, ServerEntryError};
+use plexus_core::{LocalServerEntry, LocalServerListing, ServerEntryError, ServerListError};
 use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::ModuleState;
 
@@ -127,4 +130,183 @@ pub(crate) fn still_reviewed(
             Err(ADAPTER_UNAVAILABLE)
         }
     }
+}
+
+/// How long one read of the adapter's server list is reused. The overview
+/// watch also reads the list afresh at this interval, so a server added to or
+/// removed from the adapter's settings shows within it.
+pub(crate) const ADAPTER_LIST_MAX_AGE: Duration = Duration::from_secs(60);
+
+/// The servers in the local MCP adapter's settings that no connection uses
+/// yet, for the overview's `not_added` rows. The adapter sends no notice when
+/// its settings change, so the list is read again once it is older than the
+/// refresh interval. Each server's program comes from its `mcp.server_entry`
+/// read, which is kept while the list reports the same digest.
+pub(crate) struct AdapterServers {
+    state: Mutex<ListState>,
+    refresh: Duration,
+}
+
+impl Default for AdapterServers {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            refresh: ADAPTER_LIST_MAX_AGE,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ListState {
+    read_at: Option<Instant>,
+    /// The enabled servers from the last read; empty after a failed read.
+    listed: Vec<LocalServerListing>,
+    /// Entries read for listed servers, by server, each at its listed digest.
+    entries: HashMap<String, LocalServerEntry>,
+    /// Server and digest pairs whose entry read failed since the last list
+    /// read; they are tried again after the next one.
+    tried: HashSet<(String, String)>,
+    /// Server and digest pairs whose failure was already logged.
+    warned: HashSet<(String, String)>,
+    /// The last list failure logged, so a lasting failure is logged once.
+    list_failure: Option<String>,
+}
+
+impl AdapterServers {
+    /// A list that is read again after `refresh` instead of the usual
+    /// interval, so tests need not wait a minute.
+    #[cfg(test)]
+    pub(crate) fn with_refresh(refresh: Duration) -> Self {
+        Self {
+            state: Mutex::default(),
+            refresh,
+        }
+    }
+
+    pub(crate) fn refresh_interval(&self) -> Duration {
+        self.refresh
+    }
+
+    /// The listed, enabled servers outside `added`, each with the program
+    /// its entry names, in server-name order. The list is read again when
+    /// `fresh` is set or the last read is older than the refresh interval.
+    /// An unreachable adapter, an adapter without `mcp.server_list`, or a
+    /// refused or invalid reply gives no servers; a server whose entry cannot
+    /// be read, or whose entry's digest is not the listed one, is left out.
+    /// Never fails. Blocks on the adapter's route.
+    pub(crate) fn not_added(
+        &self,
+        transport: &plexus_core::catalog::LocalMcpTransport,
+        added: &BTreeSet<String>,
+        fresh: bool,
+    ) -> Vec<LocalServerEntry> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let state = &mut *guard;
+        let now = Instant::now();
+        if fresh
+            || state
+                .read_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= self.refresh)
+        {
+            state.read_at = Some(now);
+            state.listed = match transport.server_list() {
+                Ok(listed) => {
+                    state.list_failure = None;
+                    listed
+                        .into_iter()
+                        .filter(|server| !server.disabled)
+                        .collect()
+                }
+                Err(error) => {
+                    note_list_failure(&mut state.list_failure, &error);
+                    Vec::new()
+                }
+            };
+            let listed: HashMap<&str, &str> = state
+                .listed
+                .iter()
+                .map(|server| (server.server.as_str(), server.server_digest.as_str()))
+                .collect();
+            state.entries.retain(|server, entry| {
+                listed.get(server.as_str()) == Some(&entry.server_digest.as_str())
+            });
+            state
+                .warned
+                .retain(|(server, digest)| listed.get(server.as_str()) == Some(&digest.as_str()));
+            state.tried.clear();
+        }
+        let mut servers = Vec::new();
+        for listing in &state.listed {
+            if added.contains(&listing.server)
+                || !plexus_core::manifest::valid_local_server_name(&listing.server)
+            {
+                continue;
+            }
+            if let Some(entry) = state.entries.get(&listing.server) {
+                servers.push(entry.clone());
+                continue;
+            }
+            let key = (listing.server.clone(), listing.server_digest.clone());
+            if !state.tried.insert(key.clone()) {
+                continue;
+            }
+            match listed_entry(transport, listing) {
+                Ok(entry) => {
+                    state.entries.insert(listing.server.clone(), entry.clone());
+                    servers.push(entry);
+                }
+                Err(code) => {
+                    if state.warned.insert(key) {
+                        plexus_core::diag!(warn wire: "local MCP server {} left out of the overview: {code}", listing.server);
+                    }
+                }
+            }
+        }
+        servers
+    }
+}
+
+/// Read the entry for a listed server and require the listed digest. The
+/// error is the refusal code the overview log names.
+fn listed_entry(
+    transport: &plexus_core::catalog::LocalMcpTransport,
+    listing: &LocalServerListing,
+) -> Result<LocalServerEntry, &'static str> {
+    let entry = transport
+        .server_entry(&listing.server)
+        .map_err(|error| match error {
+            ServerEntryError::NotConfigured => SERVER_NOT_CONFIGURED.code,
+            ServerEntryError::Unavailable => ADAPTER_UNAVAILABLE.code,
+            ServerEntryError::Protocol(_) => ADAPTER_PROTOCOL_ERROR.code,
+        })?;
+    if entry.server_digest != listing.server_digest {
+        return Err(SERVER_CHANGED.code);
+    }
+    Ok(entry)
+}
+
+/// Log a failed list read once until the failure changes or a read succeeds.
+/// An adapter that cannot be reached is common (it may not be installed), so
+/// it is logged at debug level.
+fn note_list_failure(last: &mut Option<String>, error: &ServerListError) {
+    let code = match error {
+        ServerListError::Refused(code) => plexus_core::text::refusal_echo(code).into_owned(),
+        ServerListError::Unavailable => ADAPTER_UNAVAILABLE.code.to_owned(),
+        ServerListError::Protocol(_) => ADAPTER_PROTOCOL_ERROR.code.to_owned(),
+    };
+    if last.as_deref() == Some(code.as_str()) {
+        return;
+    }
+    match error {
+        ServerListError::Unavailable => {
+            plexus_core::diag!(debug wire: "local MCP adapter server list not read: {code}");
+        }
+        ServerListError::Refused(_) => {
+            plexus_core::diag!(warn wire: "local MCP adapter refused its server list: '{code}'");
+        }
+        ServerListError::Protocol(reason) => {
+            plexus_core::diag!(warn wire: "local MCP adapter server list not read: {code}: {reason}");
+        }
+    }
+    *last = Some(code);
 }

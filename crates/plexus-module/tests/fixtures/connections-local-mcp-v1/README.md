@@ -40,6 +40,19 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   row: `origin: "added"`, `kind: "local"`, `server`, the program as `command`
   and `args` from the adapter's entry, and `server_digest`. The row never
   carries the entry's environment: neither plain values nor vault references.
+  Next to it is a server in the adapter's settings that no connection uses
+  (`acme-notes`): `origin: "adapter"`, `state: "not_added"`, `kind: "local"`,
+  `server`, the program as `command` and `args` from its `mcp.server_entry`
+  read, and `server_digest`, so the person sees the program before adding it
+  with the adopt form. Service Connections reads the adapter's list with
+  `mcp.server_list`, reuses it for at most a minute, and reads each listed
+  server's entry, whose digest must be the listed one. A server the settings
+  turn off, a server a connection already uses, and a server whose entry
+  cannot be read or has another digest get no such row. An adapter without
+  `mcp.server_list`, or one that cannot be reached or answers wrongly, gives
+  no such rows and the overview still answers. The overview watch reads the
+  list again every minute, so the digest changes within a minute when the
+  adapter's settings gain or lose a server.
 - `start-errors.json`: the row after each adapter start failure. The
   connection's `state` is `degraded` and `start_error` says why:
   `credential_unavailable` (a vault value the program reads could not be

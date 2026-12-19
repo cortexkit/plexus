@@ -242,6 +242,10 @@ async fn observe(
     let mut store_changes = state.store().subscribe_connections_overview();
     let mut previous = *store_changes.borrow_and_update();
     let mut recompute = true;
+    // The adapter sends no notice when its settings change, so the list of
+    // its servers is read afresh on a timer rather than on store changes.
+    let mut fresh_list = true;
+    let list_interval = state.runtime.adapter_servers.refresh_interval();
     let mut count_changed = false;
     let mut counts = CountNotices::default();
     let mut next_structural_timer = None;
@@ -251,6 +255,7 @@ async fn observe(
         let mut structural_notice = false;
         if recompute {
             let state = state.clone();
+            let fresh = std::mem::take(&mut fresh_list);
             let read = tokio::task::spawn_blocking(move || {
                 let search = &state.runtime.web_search;
                 let facts = state
@@ -258,7 +263,9 @@ async fn observe(
                     .connections_overview(search.now_ms(), false)
                     .map_err(|error| store_failure(&error))?;
                 let until_next_month = facts.month_starts_again_ms.saturating_sub(search.now_ms());
-                let reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
+                let mut reply =
+                    serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
+                add_adapter_rows(&state, &facts.added_local_servers, &mut reply, fresh);
                 Ok::<_, ErrorBody>((
                     digest(&reply, facts.server_tools_fingerprint.as_deref())?,
                     Duration::from_millis(until_next_month.max(1) as u64),
@@ -271,7 +278,7 @@ async fn observe(
                 Ok((digest, until_next_month)) => (Ok(digest), until_next_month),
                 Err(error) => (Err(error), COUNT_INTERVAL),
             };
-            next_structural_timer = Some(Instant::now() + until_timer);
+            next_structural_timer = Some(Instant::now() + until_timer.min(list_interval));
             structural_notice = latest.as_ref() != Some(&result);
             latest = Some(result);
         }
@@ -303,7 +310,10 @@ async fn observe(
                 count_changed = changes.counts != previous.counts;
                 previous = changes;
             }
-            _ = deadline(next_structural_timer) => recompute = true,
+            _ = deadline(next_structural_timer) => {
+                recompute = true;
+                fresh_list = true;
+            }
             _ = deadline(counts.deadline()) => {},
         }
     }

@@ -207,6 +207,9 @@ pub struct ModuleRuntime {
     /// Route transport to the local MCP adapter, for servers the person added
     /// from programs on this computer.
     pub(crate) local_mcp: Arc<LocalMcpTransport>,
+    /// The adapter's configured servers that no connection uses yet, for the
+    /// overview's `not_added` rows.
+    pub(crate) adapter_servers: Arc<crate::local_mcp::AdapterServers>,
     /// The slot holding the adapter peer, so tests can put a stand-in in it.
     #[cfg(test)]
     pub(crate) local_adapter: Arc<LocalAdapterPeer>,
@@ -343,6 +346,7 @@ impl ModuleRuntime {
             mcp_transport,
             rest_transport,
             local_mcp,
+            adapter_servers: Default::default(),
             #[cfg(test)]
             local_adapter,
             agent_registry,
@@ -417,6 +421,7 @@ impl ModuleRuntime {
             mcp_transport,
             rest_transport,
             local_mcp,
+            adapter_servers: Default::default(),
             #[cfg(test)]
             local_adapter,
             agent_registry,
@@ -490,6 +495,7 @@ impl ModuleRuntime {
             mcp_transport,
             rest_transport,
             local_mcp,
+            adapter_servers: Default::default(),
             #[cfg(test)]
             local_adapter,
             agent_registry,

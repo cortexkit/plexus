@@ -13,7 +13,7 @@ use plexus_core::{
     McpManagementReply, McpRouteError, McpRouteFrame, McpRoutePeer, McpRouteServedFrom,
     ResolvedCredential, Transport, TransportRequest,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -28,6 +28,8 @@ const TOKEN_REF: &str = "apikey:mcp-env-acme-files:FILES_TOKEN";
 const PLAIN_VALUE: &str = "read-write-fixture";
 const ADA: &str = "local-picks-ada";
 const BO: &str = "local-picks-bo";
+/// A second server in the adapter's settings, which no connection uses.
+const NOTES: &str = "acme-notes";
 
 /// The adapter's settings entry for the fixture server. `FILES_MODE` is a
 /// plain value and `FILES_TOKEN` a vault reference; neither may reach an
@@ -45,6 +47,12 @@ fn entry(args: &[&str]) -> Value {
 
 fn first_entry() -> Value {
     entry(&["-y", "@acme/mcp-files", "/home/example/notes"])
+}
+
+/// The entry for [`NOTES`]. Its environment is the fixture's, so a leak of
+/// it into a `not_added` row shows the same way.
+fn notes_entry() -> Value {
+    entry(&["-y", "@acme/mcp-notes"])
 }
 
 fn changed_entry() -> Value {
@@ -83,6 +91,12 @@ struct FakeAdapter {
     /// `mcp.server_entry` answer: the settings change between the read and
     /// the list that follows it.
     change_after_read: Mutex<Option<Value>>,
+    /// Servers the adapter's settings turn off; they are listed as disabled.
+    disabled: Mutex<BTreeSet<String>>,
+    /// Listed digests that differ from the server's entry.
+    listed_digest: Mutex<BTreeMap<String, String>>,
+    /// The answer to every `mcp.server_list` instead of the list, when set.
+    list_reply: Mutex<Option<Result<McpManagementReply, McpRouteError>>>,
     requests: Mutex<Vec<Value>>,
 }
 
@@ -184,6 +198,28 @@ impl McpRoutePeer for FakeAdapter {
 
     fn management(&self, request: Value) -> Result<McpManagementReply, McpRouteError> {
         self.requests.lock().unwrap().push(request.clone());
+        if request["op"] == "mcp.server_list" {
+            assert_eq!(request, json!({"op":"mcp.server_list"}));
+            if let Some(reply) = self.list_reply.lock().unwrap().clone() {
+                return reply;
+            }
+            let disabled = self.disabled.lock().unwrap();
+            let listed_digest = self.listed_digest.lock().unwrap();
+            let servers: Vec<Value> = self
+                .entries
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(server, entry)| {
+                    json!({
+                        "server": server,
+                        "server_digest": listed_digest.get(server).cloned().unwrap_or_else(|| digest(entry)),
+                        "disabled": disabled.contains(server),
+                    })
+                })
+                .collect();
+            return Ok(McpManagementReply::Response(json!({"servers": servers})));
+        }
         if let Some(reply) = self.next_entry_reply.lock().unwrap().take() {
             return reply;
         }
@@ -809,6 +845,9 @@ async fn turning_an_alfonso_on_later_carries_the_digest_the_person_saw() {
 #[tokio::test]
 async fn local_mcp_samples() {
     let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    // A second server in the adapter's settings that no connection uses: the
+    // overview offers it as `not_added`.
+    adapter.set_entry(NOTES, notes_entry());
     let (scratch, mut rig) = local_rig(&adapter, false);
     rig.bind(Some("alfonso-desktop")).await;
     let refusals = adopt_refusals(&mut rig, &adapter).await;
@@ -1271,4 +1310,177 @@ async fn accepting_a_changed_program_needs_this_computer_and_names_it() {
         body(&approved)
     );
     assert_eq!(reviewed(&rig), digest(&changed_entry()));
+}
+
+/// A rig whose adapter list is read again after `refresh` instead of a
+/// minute, so a test can change the adapter's settings and see it.
+fn list_rig(adapter: &Arc<FakeAdapter>, refresh: std::time::Duration) -> (Scratch, Rig) {
+    let (scratch, mut rig) = local_rig(adapter, false);
+    Arc::get_mut(&mut rig.state)
+        .unwrap()
+        .runtime
+        .adapter_servers = Arc::new(crate::local_mcp::AdapterServers::with_refresh(refresh));
+    (scratch, rig)
+}
+
+/// The overview's rows for servers in the adapter's settings.
+fn adapter_rows(overview: &Value) -> Vec<Value> {
+    overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["origin"] == "adapter")
+        .cloned()
+        .collect()
+}
+
+fn not_added_row(server: &str, entry: &Value) -> Value {
+    json!({
+        "origin": "adapter", "state": "not_added", "kind": "local", "server": server,
+        "command": entry["command"], "args": entry["args"], "server_digest": digest(entry),
+    })
+}
+
+fn op_count(adapter: &FakeAdapter, op: &str) -> usize {
+    adapter.ops().iter().filter(|seen| *seen == op).count()
+}
+
+#[tokio::test]
+async fn listed_servers_no_connection_uses_show_as_not_added_rows() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    adapter.set_entry(NOTES, notes_entry());
+    // Turned off in the adapter's settings: never offered.
+    adapter.set_entry("acme-off", entry(&["acme-off"]));
+    adapter.disabled.lock().unwrap().insert("acme-off".into());
+    // Listed at a digest its entry does not have: left out.
+    adapter.set_entry("acme-moved", entry(&["acme-moved"]));
+    adapter
+        .listed_digest
+        .lock()
+        .unwrap()
+        .insert("acme-moved".into(), digest(&entry(&["elsewhere"])));
+    let (_scratch, mut rig) = list_rig(&adapter, std::time::Duration::ZERO);
+    rig.bind(Some("alfonso-desktop")).await;
+    let before = overview(&mut rig).await;
+    assert_eq!(
+        adapter_rows(&before),
+        [
+            not_added_row(SERVER, &first_entry()),
+            not_added_row(NOTES, &notes_entry())
+        ],
+        "{before}"
+    );
+    assert_no_env(&before);
+
+    // Adding the server replaces its `not_added` row with the added row.
+    let reply = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    let after = overview(&mut rig).await;
+    assert_eq!(
+        adapter_rows(&after),
+        [not_added_row(NOTES, &notes_entry())],
+        "{after}"
+    );
+    let added = connection_row(&after, &json!(CONNECTION));
+    assert_eq!(added["origin"], "added");
+    assert_eq!(added["server"], SERVER);
+    assert_no_env(&after);
+    assert_ne!(before["digest"], after["digest"]);
+
+    // Entries are read once per listed digest; the mismatched one is tried
+    // again after each list read, and the disabled one never.
+    let reads = adapter.ops();
+    assert!(!reads.iter().any(|op| op == "tools/call"), "{reads:?}");
+    let entry_reads: Vec<_> = adapter
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["op"] == "mcp.server_entry")
+        .map(|request| request["server"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        entry_reads.iter().filter(|server| *server == NOTES).count(),
+        1,
+        "{entry_reads:?}"
+    );
+    assert!(!entry_reads.iter().any(|server| server == "acme-off"));
+    assert!(entry_reads.iter().any(|server| server == "acme-moved"));
+}
+
+#[tokio::test]
+async fn the_adapter_list_is_reused_for_a_minute() {
+    let adapter = FakeAdapter::with_entry(NOTES, notes_entry());
+    let (_scratch, mut rig) = local_rig(&adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let first = overview(&mut rig).await;
+    assert_eq!(adapter_rows(&first), [not_added_row(NOTES, &notes_entry())]);
+    adapter.remove_entry(NOTES);
+    let second = overview(&mut rig).await;
+    assert_eq!(second, first);
+    assert_eq!(op_count(&adapter, "mcp.server_list"), 1);
+    assert_eq!(op_count(&adapter, "mcp.server_entry"), 1);
+}
+
+#[tokio::test]
+async fn an_adapter_without_a_usable_list_gives_no_rows_and_a_working_overview() {
+    let refusal = |code: &str| -> Result<McpManagementReply, McpRouteError> {
+        Ok(McpManagementReply::Error {
+            code: code.into(),
+            message: "fixture refusal".into(),
+            detail: None,
+        })
+    };
+    let adapter = FakeAdapter::with_entry(NOTES, notes_entry());
+    let (_scratch, mut rig) = list_rig(&adapter, std::time::Duration::ZERO);
+    rig.bind(Some("alfonso-desktop")).await;
+    let plain = {
+        *adapter.list_reply.lock().unwrap() = Some(Err(McpRouteError::NotSent));
+        overview(&mut rig).await
+    };
+    for reply in [
+        // An adapter older than `mcp.server_list` refuses the operation.
+        refusal("bad_request"),
+        refusal("invalid_params"),
+        refusal("not admitted"),
+        Err(McpRouteError::NotSent),
+        Err(McpRouteError::OutcomeUnknown),
+        Ok(McpManagementReply::Response(json!({"servers": "none"}))),
+    ] {
+        *adapter.list_reply.lock().unwrap() = Some(reply.clone());
+        let frame = rig.call(OVERVIEW, json!({})).await;
+        assert_eq!(frame.header.ty, FrameType::Response, "{reply:?}");
+        let overview = body(&frame);
+        assert!(adapter_rows(&overview).is_empty(), "{reply:?}: {overview}");
+        assert_eq!(overview, plain, "{reply:?}");
+    }
+    assert_eq!(op_count(&adapter, "mcp.server_entry"), 0);
+}
+
+#[tokio::test]
+async fn the_watch_digest_follows_the_adapter_list() {
+    let adapter = Arc::new(FakeAdapter::default());
+    let (_scratch, mut rig) = list_rig(&adapter, std::time::Duration::from_millis(50));
+    rig.bind(Some("alfonso-desktop")).await;
+    let watch = rig
+        .request(
+            17,
+            3,
+            json!({"method":"connections.watch","params":{"digest":"stale"}}),
+        )
+        .await;
+    let first = body(&rig.frame(watch).await);
+    // No store change: only the adapter's settings gain a server.
+    adapter.set_entry(NOTES, notes_entry());
+    let update = body(&rig.frame(watch).await);
+    assert_ne!(update, first);
+    let overview = overview(&mut rig).await;
+    assert_eq!(
+        adapter_rows(&overview),
+        [not_added_row(NOTES, &notes_entry())]
+    );
+    assert_eq!(update, json!({"digest": overview["digest"]}));
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 }

@@ -11,6 +11,10 @@ const SAMPLES: &str = concat!(
     "/../plexus-module/tests/fixtures/mcp-server-entry-v1"
 );
 
+fn sample_bytes(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{SAMPLES}/{name}")).expect("vendored sample")
+}
+
 fn sample(name: &str) -> Value {
     let bytes = std::fs::read(format!("{SAMPLES}/{name}")).expect("vendored sample");
     serde_json::from_slice(&bytes).expect("sample JSON")
@@ -153,6 +157,118 @@ fn server_entry_refuses_a_digest_that_does_not_describe_its_entry() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn server_list_reads_the_vendored_replies() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    peer.management
+        .lock()
+        .unwrap()
+        .push_back(reply(sample("server-list.json")));
+    let listed = transport.server_list().expect("server-list.json");
+    // The list carries the same digests as the entry replies.
+    let digest_of = |file: &str| sample(file)["server_digest"].as_str().unwrap().to_owned();
+    assert_eq!(
+        listed,
+        [
+            LocalServerListing {
+                server: "credential-ref".into(),
+                server_digest: digest_of("credential-ref.json"),
+                disabled: true,
+            },
+            LocalServerListing {
+                server: "plain-value".into(),
+                server_digest: digest_of("plain-value.json"),
+                disabled: false,
+            },
+        ]
+    );
+    // The request Plexus sends is the vendored request, byte for byte.
+    let sent = peer.sent.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        serde_json::to_vec(&sent).unwrap(),
+        sample_bytes("server-list-request.json")
+    );
+    peer.management
+        .lock()
+        .unwrap()
+        .push_back(reply(sample("server-list-empty.json")));
+    assert_eq!(transport.server_list(), Ok(vec![]));
+}
+
+#[test]
+fn server_list_maps_the_adapter_refusals() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    // The extra-field request is the adapter's own vector; Plexus never sends
+    // one, but its refusal decodes like any other.
+    let extra: Value = sample("server-list-extra-field-request.json");
+    assert_eq!(extra["op"], "mcp.server_list");
+    assert!(extra.get("server").is_some());
+    let refused = sample("server-list-extra-field.json");
+    assert_eq!(refused["detail"]["field"], "params");
+    for (file, code) in [
+        ("server-list-extra-field.json", "invalid_params"),
+        ("server-list-caller-refused.json", "not admitted"),
+    ] {
+        peer.management
+            .lock()
+            .unwrap()
+            .push_back(refusal(&sample(file)));
+        assert_eq!(
+            transport.server_list(),
+            Err(ServerListError::Refused(code.into())),
+            "{file}"
+        );
+    }
+    // Nothing queued: the route did not carry the request.
+    assert_eq!(transport.server_list(), Err(ServerListError::Unavailable));
+}
+
+#[test]
+fn server_list_refuses_a_reply_that_breaks_its_shape() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let digest = sample("plain-value.json")["server_digest"].clone();
+    let item = |server: Value, digest: Value, disabled: Value| json!({"server": server, "server_digest": digest, "disabled": disabled});
+    let upper = json!(digest.as_str().unwrap().to_ascii_uppercase());
+    for body in [
+        json!({}),
+        json!({"servers": {}}),
+        json!({"servers": [item(json!(""), digest.clone(), json!(false))]}),
+        json!({"servers": [item(json!("a"), upper, json!(false))]}),
+        json!({"servers": [item(json!("a"), digest.clone(), json!("false"))]}),
+        json!({"servers": [
+            item(json!("a"), digest.clone(), json!(false)),
+            item(json!("a"), digest.clone(), json!(true))
+        ]}),
+    ] {
+        peer.management
+            .lock()
+            .unwrap()
+            .push_back(reply(body.clone()));
+        assert!(
+            matches!(transport.server_list(), Err(ServerListError::Protocol(_))),
+            "{body}"
+        );
+    }
+    // Listed out of order: kept, and sorted by name.
+    peer.management
+        .lock()
+        .unwrap()
+        .push_back(reply(json!({"servers": [
+            item(json!("b"), digest.clone(), json!(false)),
+            item(json!("a"), digest.clone(), json!(false))
+        ]})));
+    let names: Vec<_> = transport
+        .server_list()
+        .unwrap()
+        .into_iter()
+        .map(|listing| listing.server)
+        .collect();
+    assert_eq!(names, ["a", "b"]);
 }
 
 #[test]
