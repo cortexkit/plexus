@@ -1041,6 +1041,9 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     };
     const OUTAGE: &str = "Spending Tracker unavailable; paid web searches";
     const RECOVERY: &str = "Spending Tracker recovered; paid web searches";
+    // Logged only by test-support builds, each time the budget route reads
+    // a catalog snapshot.
+    const TRACKER_ABSENT: &str = "Spending Tracker installed=false";
 
     for query in ["no owner first", "no owner second"] {
         let body = federated_body(search(&mut head, query).await);
@@ -1294,8 +1297,20 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     // Let the four unchecked searches report before replacing the stand-in.
     budget.wait_usage(initial_probes + 10).await;
     let mut verdicts = budget.calls("budget.verdict");
+    let absent_reads = warning_count(TRACKER_ABSENT);
     drop(budget);
     wait_for_peer_state(&mut operator, "astrocyte", false).await;
+    // The daemon catalog can drop the Tracker before Service Connections
+    // reads that change. Until then its budget route still holds the closed
+    // route, and a search would rightly warn about an unavailable Tracker.
+    // Search only once the route has read a snapshot without the Tracker.
+    timeout(Duration::from_secs(5), async {
+        while warning_count(TRACKER_ABSENT) == absent_reads {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Service Connections should read the catalog without the Tracker");
     let body = federated_body(search(&mut head, "running owner went away").await);
     assert!(body.get("result").is_some(), "{body}");
     assert_eq!(warning_count(OUTAGE), initial_outages + 3);

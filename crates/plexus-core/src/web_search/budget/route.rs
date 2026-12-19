@@ -301,6 +301,11 @@ impl CatalogRoute {
                 .ok()?;
         // Installation comes from the snapshot, even if opening a route fails.
         self.cache().tracker_installed = Some(catalog.tracker_installed);
+        // Live-daemon tests wait for this line before searching, since the
+        // daemon's own catalog can drop the Tracker before this route has
+        // read that change and stopped using the Tracker's closed route.
+        #[cfg(feature = "test-support")]
+        diag!(info web_search: "budget route read catalog generation {}: Spending Tracker installed={}", catalog.generation, catalog.tracker_installed);
         let owner = catalog_owner_entry(&catalog.modules, contract::CONTRACT)
             .map(|(module, entry)| Discovery {
                 module: module.to_owned(),
