@@ -10,8 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use crate::mcp_payload::{
-    collect_tool_pages, decode_tool_result, tool_result_from_response, tools_call_params,
-    ToolPagesError,
+    collect_tool_pages, decode_tool_result, tools_call_params, ToolPage, ToolPagesError,
 };
 use crate::mcp_remote::DiscoveredAction;
 use crate::transport::{
@@ -65,7 +64,8 @@ pub enum McpRouteFrame {
         /// Present when this call started the server's program: the adapter
         /// spawned and initialized a fresh child before serving it.
         spawn_elapsed_ms: Option<u64>,
-        /// The child's MCP JSON-RPC response, without the adapter envelope.
+        /// The server's bare MCP `result`, or its bare JSON-RPC `error`
+        /// object; `served_outcome` tells them apart.
         payload: Value,
     },
     Error {
@@ -337,9 +337,12 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 .call(request)
                 .map_err(RouteDiscoveryError::Route)?
             {
-                McpRouteFrame::Success { payload, .. } => {
-                    Ok(crate::mcp_payload::ToolPage::unfiltered(payload))
-                }
+                McpRouteFrame::Success { payload, .. } => match served_outcome(payload) {
+                    Ok(result) => Ok(ToolPage::from_result(result)),
+                    // An error object holds no tools: the page is refused like
+                    // any other malformed page.
+                    Err(_) => Err(RouteDiscoveryError::Route(McpRouteError::Transport)),
+                },
                 McpRouteFrame::Error {
                     code,
                     message,
@@ -521,6 +524,16 @@ fn adapter_unavailable() -> TransportResponse {
     }
 }
 
+/// Read a served payload as the server's MCP `result` (`Ok`) or its
+/// JSON-RPC `error` object (`Err`). The adapter's success `payload` is one of
+/// the two, bare, whether served live or from its cache; it is never the
+/// whole JSON-RPC response. The adapter does not mark which one it sent yet.
+/// A marker saying so is coming, and this is the one place that will read it;
+/// until then every payload is read as a result.
+fn served_outcome(payload: Value) -> Result<Value, Value> {
+    Ok(payload)
+}
+
 fn adapter_request(server: String, op: &str, params: Value) -> Value {
     json!({
         "server": server,
@@ -652,7 +665,7 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             payload,
             ..
         } => {
-            let Ok(result) = tool_result_from_response(payload) else {
+            let Some(result) = served_outcome(payload).ok().filter(Value::is_object) else {
                 eprintln!(warn transport: "local MCP adapter returned an invalid tool response");
                 return with_provenance(
                     TransportResponse::unknown_with_error("mcp_protocol_error"),
@@ -1149,12 +1162,16 @@ mod tests {
     fn route_discovery_reads_all_pages_and_rejects_cursor_cycles() {
         for repeat in [false, true] {
             let (transport, peer) = transport();
-            peer.push_success(McpRouteServedFrom::Live, 1, json!({"result":{"tools":[{"name":"first", "inputSchema":{}}], "nextCursor":"next"}}));
+            peer.push_success(
+                McpRouteServedFrom::Live,
+                1,
+                json!({"tools":[{"name":"first", "inputSchema":{}}], "nextCursor":"next"}),
+            );
             let mut page = json!({"tools":[{"name":"second", "inputSchema":{}}]});
             if repeat {
                 page["nextCursor"] = json!("next");
             }
-            peer.push_success(McpRouteServedFrom::Live, 1, json!({"result":page}));
+            peer.push_success(McpRouteServedFrom::Live, 1, page);
             let actions = transport.discover("local");
             if repeat {
                 assert_eq!(actions.unwrap_err(), McpRouteError::Transport);
@@ -1184,7 +1201,7 @@ mod tests {
             peer.push_success(
                 McpRouteServedFrom::Live,
                 1,
-                json!({"result":{"tools":[],"nextCursor":format!("page-{page}")}}),
+                json!({"tools":[],"nextCursor":format!("page-{page}")}),
             );
         }
         assert_eq!(
@@ -1217,9 +1234,9 @@ mod tests {
         peer.push_success(
             McpRouteServedFrom::Live,
             1_710_000_000_000,
-            json!({"result": {"isError": true, "content": [{
+            json!({"isError": true, "content": [{
                 "type": "text", "text": "ghs_SECRET123 https://example.test/?token=abc"
-            }]}}),
+            }]}),
         );
         let response = transport.dispatch(
             request(),
@@ -1242,7 +1259,7 @@ mod tests {
             peer.push_success(
                 McpRouteServedFrom::Live,
                 1_710_000_000_000,
-                json!({"result":{"isError":flag,"content":[]}}),
+                json!({"isError":flag,"content":[]}),
             );
             let malformed = transport.dispatch(request(), &ResolvedCredential::anonymous());
             assert_eq!(
@@ -1260,11 +1277,9 @@ mod tests {
         peer.push_success(
             McpRouteServedFrom::Live,
             1_710_000_000_000,
-            json!({
-                "result": {"tools": [{
-                    "name": "list_issues", "inputSchema": {"type": "object"}
-                }]}
-            }),
+            json!({"tools": [{
+                "name": "list_issues", "inputSchema": {"type": "object"}
+            }]}),
         );
         let actions = transport.discover("local").expect("adapter tools/list");
         assert_eq!(actions[0].name, "list_issues");
@@ -1276,10 +1291,8 @@ mod tests {
             McpRouteServedFrom::Cache,
             1_710_000_000_123,
             json!({
-                "result": {
-                    "content": [{"type": "text", "text": "{\"issues\":[{\"number\":4}]}"}],
-                    "error": {"code": "child_capacity"}
-                }
+                "content": [{"type": "text", "text": "{\"issues\":[{\"number\":4}]}"}],
+                "error": {"code": "child_capacity"}
             }),
         );
         let response = transport.dispatch(request(), &ResolvedCredential::anonymous());
@@ -1323,7 +1336,7 @@ mod tests {
         ] {
             let mut response = json!({
                 "served_from": "live", "observed_at_ms": 1_710_000_000_000u64,
-                "payload": {"result": {"content": []}}
+                "payload": {"content": []}
             });
             if let Some(metadata) = metadata {
                 response["spawn_elapsed_ms"] = metadata;
@@ -1695,9 +1708,7 @@ mod tests {
             McpRouteServedFrom::Live,
             1_710_000_000_000,
             json!({
-                "result": {
-                    "structuredContent": {"items": [], "next_cursor": "after-shed"}
-                }
+                "structuredContent": {"items": [], "next_cursor": "after-shed"}
             }),
         );
 

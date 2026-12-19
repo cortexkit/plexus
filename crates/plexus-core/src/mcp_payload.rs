@@ -45,6 +45,13 @@ impl ToolPage {
             keep: |_| true,
         }
     }
+
+    /// A page whose `tools/list` result arrived without its JSON-RPC
+    /// envelope, as the local MCP adapter serves it. The walk reads JSON-RPC
+    /// responses, so the result goes back under `result`.
+    pub(crate) fn from_result(result: Value) -> Self {
+        Self::unfiltered(json!({ "result": result }))
+    }
 }
 
 /// Walk `tools/list` pages through `fetch`, which sends one request with the

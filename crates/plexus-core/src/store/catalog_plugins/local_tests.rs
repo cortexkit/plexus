@@ -151,9 +151,9 @@ impl McpRoutePeer for Adapter {
             served_from: McpRouteServedFrom::Live,
             observed_at_ms: 1,
             spawn_elapsed_ms: None,
-            payload: json!({"result":{"tools":[
+            payload: json!({"tools":[
                 {"name":"read_note","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}
-            ]}}),
+            ]}),
         })
     }
 

@@ -165,11 +165,11 @@ impl McpRoutePeer for FakeAdapter {
                 served_from: McpRouteServedFrom::Live,
                 observed_at_ms: 1,
                 spawn_elapsed_ms: None,
-                payload: json!({"result":{"tools":[
+                payload: json!({"tools":[
                     {"name":"read_note","title":"Read note","inputSchema":{"type":"object"},
                         "annotations":{"readOnlyHint":true}},
                     {"name":"write_note","title":"Write note","inputSchema":{"type":"object"}}
-                ]}}),
+                ]}),
             });
         }
         if let Some(code) = self.call_refusal.lock().unwrap().take() {
@@ -186,9 +186,12 @@ impl McpRoutePeer for FakeAdapter {
                 .start_on_next_call
                 .swap(false, Ordering::SeqCst)
                 .then_some(800),
-            payload: self.call_result.lock().unwrap().clone().unwrap_or_else(
-                || json!({"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}),
-            ),
+            payload: self
+                .call_result
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| json!({"content":[{"type":"text","text":"{\"ok\":true}"}]})),
         })
     }
 
@@ -1249,7 +1252,7 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
     assert!(probe(&rig).is_err());
     adapter.refuse_list(None);
     *adapter.call_result.lock().unwrap() =
-        Some(json!({"result":{"isError":true,"content":[{"type":"text","text":leak}]}}));
+        Some(json!({"isError":true,"content":[{"type":"text","text":leak}]}));
     let _ = dispatch(&rig.state.runtime.local_mcp);
 }
 

@@ -307,7 +307,7 @@ fn success(spawn_elapsed_ms: Option<u64>) -> Result<McpRouteFrame, McpRouteError
         served_from: McpRouteServedFrom::Live,
         observed_at_ms: 1,
         spawn_elapsed_ms,
-        payload: json!({"result":{"content":[],"tools":[]}}),
+        payload: json!({"content":[],"tools":[]}),
     })
 }
 
@@ -473,7 +473,7 @@ fn decode_keeps_a_numeric_spawn_time_only() {
         (Some(json!("4000")), None),
     ] {
         let mut response = json!({
-            "served_from": "live", "observed_at_ms": 1u64, "payload": {"result": {}}
+            "served_from": "live", "observed_at_ms": 1u64, "payload": {}
         });
         if let Some(metadata) = metadata {
             response["spawn_elapsed_ms"] = metadata;
@@ -760,4 +760,87 @@ fn the_vendored_malformed_digest_is_never_recorded_and_its_refusal_is_final() {
         crate::transport::Retryability::Terminal
     );
     assert!(observer.changed.lock().unwrap().is_empty());
+}
+
+/// The adapter's success payload is the server's bare MCP `result`. Served
+/// for a tool call, the accepted sample's result is the call's answer, with
+/// the sample's provenance; read as a `tools/list` page, its tools are found.
+#[test]
+fn the_vendored_accepted_payload_is_read_as_the_bare_result() {
+    let frame = decode_success_frame(&sample_bytes("expect-digest-accepted.json")).unwrap();
+    let McpRouteFrame::Success { payload, .. } = frame.clone() else {
+        panic!("success frame");
+    };
+    let page = ToolPage::from_result(served_outcome(payload).unwrap());
+    assert_eq!(
+        crate::mcp_payload::tools_from_response(&page.response).unwrap(),
+        [json!({"name":"example"})]
+    );
+    let peer = checking_peer();
+    let (transport, _) = plain_value(&peer);
+    peer.calls.lock().unwrap().push_back(Ok(frame));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code, None);
+    assert_eq!(
+        response.response,
+        Some(json!({"tools":[{"name":"example"}]}))
+    );
+    assert_eq!(response.served_from.as_deref(), Some("cache"));
+    assert_eq!(response.observed_at_ms, Some(1_700_000_000_000));
+}
+
+/// A server's tools over two `tools/list` pages, each served as a bare
+/// result: the first page's `nextCursor` asks for the second, and every tool
+/// is discovered with its schema. A `tools/call` result is decoded the same
+/// way a remote server's is.
+#[test]
+fn tool_pages_and_call_results_are_read_from_bare_results() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let read_schema = json!({
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"]
+    });
+    let served = |payload: Value| {
+        Ok(McpRouteFrame::Success {
+            served_from: McpRouteServedFrom::Live,
+            observed_at_ms: 1,
+            spawn_elapsed_ms: None,
+            payload,
+        })
+    };
+    peer.calls.lock().unwrap().extend([
+        served(json!({
+            "tools": [{
+                "name": "read_note",
+                "title": "Read note",
+                "description": "Read one note.",
+                "inputSchema": read_schema,
+                "annotations": {"readOnlyHint": true}
+            }],
+            "nextCursor": "page-2"
+        })),
+        served(json!({
+            "tools": [{"name": "write_note", "inputSchema": {"type": "object"}}]
+        })),
+    ]);
+    let actions = transport.discover("local").expect("two pages of tools");
+    let names: Vec<_> = actions.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["read_note", "write_note"]);
+    assert_eq!(actions[0].title.as_deref(), Some("Read note"));
+    assert_eq!(actions[0].input_schema, read_schema);
+    let sent = std::mem::take(&mut *peer.sent.lock().unwrap());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["payload"]["params"], json!({}));
+    assert_eq!(sent[1]["payload"]["params"], json!({"cursor": "page-2"}));
+
+    peer.calls.lock().unwrap().push_back(served(json!({
+        "content": [{"type": "text", "text": "{\"text\":\"hello\"}"}],
+        "structuredContent": {"text": "hello"},
+        "isError": false
+    })));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code, None);
+    assert_eq!(response.response, Some(json!({"text": "hello"})));
 }
