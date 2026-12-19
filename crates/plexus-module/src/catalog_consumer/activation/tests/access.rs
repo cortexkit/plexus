@@ -174,6 +174,22 @@ fn event(agent: &str, state: &str) -> Value {
     json!({"agent_id":agent,"package":PACKAGE,"state":state})
 }
 
+/// The offer watch's granted notice for `agent`, which also carries the
+/// install's stored title and summary.
+fn offered(store: &PlexusStore, agent: &str) -> Value {
+    let install = store
+        .catalog_plugin_installs()
+        .unwrap()
+        .into_iter()
+        .find(|install| install.package == PACKAGE)
+        .unwrap();
+    let mut body = event(agent, "granted");
+    body["title"] = json!(install.capability_title.expect("stored title"));
+    body["summary"] = json!(install.capability_summary.expect("stored summary"));
+    assert_eq!(body["summary"], "Review issues.");
+    body
+}
+
 fn assert_fixture(file: &str, actual: Value) {
     assert_fixture_in("plugin-access-v1", file, actual);
 }
@@ -713,7 +729,7 @@ async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noo
         Err("route_fact_session_absent")
     );
     watch.refresh(&state, publish).await.unwrap();
-    let picked = [event(A, "granted"), event(B, "granted")];
+    let picked = [offered(store, A), offered(store, B)];
     assert_eq!(
         notices.take(),
         picked,
@@ -830,7 +846,7 @@ async fn startup_offer_notice_is_held_until_session_opens_without_warning() {
         .await
         .expect("held notice publishes when the session opens")
         .unwrap();
-    assert_eq!(notice, event(A, "granted"));
+    assert_eq!(notice, offered(store, A));
     tokio::task::yield_now().await;
     assert!(
         notices.try_recv().is_err(),

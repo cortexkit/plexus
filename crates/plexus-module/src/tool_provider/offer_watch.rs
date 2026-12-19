@@ -9,7 +9,9 @@ use tokio::sync::mpsc;
 #[derive(Default)]
 pub(crate) struct OfferWatch {
     observed: BTreeMap<String, String>,
-    pending: BTreeSet<(String, String)>,
+    /// Pairs still to notify, with the plugin title and summary read when the
+    /// pair was queued, so a retried notice publishes the same body.
+    pending: BTreeMap<(String, String), (Option<String>, Option<String>)>,
 }
 
 impl OfferWatch {
@@ -43,11 +45,30 @@ impl OfferWatch {
         if recovering() {
             return Err("plugin_access_recovery_pending");
         }
-        self.pending.retain(|pair| live.contains(pair));
-        self.pending.extend(
-            live.into_iter()
-                .filter(|(package, _)| self.observed.get(package) != offers.get(package)),
-        );
+        self.pending.retain(|pair, _| live.contains(pair));
+        let changed: Vec<_> = live
+            .into_iter()
+            .filter(|(package, _)| self.observed.get(package) != offers.get(package))
+            .filter(|pair| !self.pending.contains_key(pair))
+            .collect();
+        if !changed.is_empty() {
+            let labels: BTreeMap<_, _> = state
+                .store()
+                .catalog_plugin_installs()
+                .map_err(|_| "plugin_access_store_unavailable")?
+                .into_iter()
+                .map(|install| {
+                    (
+                        install.package,
+                        (install.capability_title, install.capability_summary),
+                    )
+                })
+                .collect();
+            for pair in changed {
+                let label = labels.get(&pair.0).cloned().unwrap_or_default();
+                self.pending.insert(pair, label);
+            }
+        }
         self.observed.clone_from(offers);
         Ok(())
     }
@@ -62,11 +83,13 @@ impl OfferWatch {
     {
         blocking_section(|| self.observe(state))?;
         let mut failure = None;
-        for (package, agent_id) in self.pending.clone() {
+        for ((package, agent_id), (title, summary)) in self.pending.clone() {
             let change = PluginPairChange {
                 package: package.clone(),
                 agent_id: agent_id.clone(),
                 state: PluginAccessState::Granted,
+                title,
+                summary,
             };
             match publish(change).await {
                 Ok(()) => {

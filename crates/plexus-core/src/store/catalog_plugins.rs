@@ -14,7 +14,10 @@ mod access;
 #[path = "catalog_plugins/added.rs"]
 mod added;
 pub(super) use access::RecoveryFence;
-use access::{current_pairs, pair_changes, GrantPlan, Grants, Guard, JournalIds, Served, Source};
+use access::{
+    current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
+    Served, Source,
+};
 pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange};
 pub use added::{
     is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
@@ -489,9 +492,13 @@ impl PlexusStore {
                     .map_err(|error| plugin_error(&prior.package, error))?;
             }
             let after = current_pairs(conn, packages.values(), now)?;
+            // A removed install keeps the name it had; a kept one reports its
+            // name after this apply.
+            let mut names = labels(&installed);
+            names.extend(labels_on_conn(conn, packages.values())?);
             Ok(CatalogPluginApply {
                 changed_connections,
-                pair_changes: pair_changes(&before, &after),
+                pair_changes: pair_changes(&before, &after, &names),
             })
         })
     }

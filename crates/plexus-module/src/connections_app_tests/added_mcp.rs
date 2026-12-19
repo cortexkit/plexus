@@ -625,10 +625,12 @@ async fn capture_access() -> Value {
         .unwrap()
         .into_iter()
         .collect();
-    assert_eq!(
-        *events.lock().unwrap(),
-        [json!({"agent_id":AGENT,"package":PACKAGE,"state":"granted"})]
-    );
+    // An added server's notices name it as the person did.
+    let named = |state| {
+        json!({"agent_id":AGENT,"package":PACKAGE,"state":state,"title":"Team docs",
+            "summary":"Provides tools from an MCP server added by the operator."})
+    };
+    assert_eq!(*events.lock().unwrap(), [named("granted")]);
 
     let store = rig.state.store().clone();
     store
@@ -652,10 +654,7 @@ async fn capture_access() -> Value {
         2
     );
     let events = events.lock().unwrap();
-    assert_eq!(
-        events[1],
-        json!({"agent_id":AGENT,"package":PACKAGE,"state":"none"})
-    );
+    assert_eq!(events[1], named("none"));
     assert_eq!(events.len(), 2);
     json!({"list":list,"plugin_access_changed":[
         {"version":1,"headers":headers,"body":events[0]},

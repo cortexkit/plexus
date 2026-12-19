@@ -32,7 +32,9 @@ refuses every invoke on that pair, even for an action the grant names. The id
 is a removal handle, not evidence that the plugin can be used.
 
 `switch.json` pins the grant, get and revoke replies and a version 1
-`plugin_access_changed` event with its filter headers. `switch-*.json` pins
+`plugin_access_changed` event with its filter headers. The event body carries
+the install's stored `title` and `summary` beside `state`; either member is left
+out when the install has none stored. `switch-*.json` pins
 refusals and the admin revoke reply. `migration.json` pins the legacy permissions
 row before and after capability metadata backfill, and its revoke reply.
 

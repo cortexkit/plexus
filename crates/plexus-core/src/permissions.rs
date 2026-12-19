@@ -1984,6 +1984,8 @@ mod plugin_tests {
             package: PACKAGE.into(),
             agent_id: agent.into(),
             state: PluginAccessState::None,
+            title: Some("Alpha tools".into()),
+            summary: Some("Finds pages in a workspace.".into()),
         }
     }
 

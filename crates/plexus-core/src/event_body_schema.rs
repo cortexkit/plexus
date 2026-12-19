@@ -12,17 +12,28 @@ pub fn for_event(name: &str, version: u8) -> Option<Value> {
         (GITHUB_PR_DEQUEUED, 1) => dequeued(),
         (GITHUB_PR_REVIEW_SUBMITTED, 1) => review(false),
         (GITHUB_PR_REVIEW_COMMENT_CREATED, 1) => review(true),
-        (PLUGIN_ACCESS_CHANGED, 1) => Object::default().require([
-            ("agent_id", field("string", "The Fonso's id.")),
-            (
-                "package",
-                field("string", "The installed plugin's package name."),
-            ),
-            (
-                "state",
-                json!({"type":"string", "enum":["granted", "none"]}),
-            ),
-        ]),
+        (PLUGIN_ACCESS_CHANGED, 1) => Object::default()
+            .require([
+                ("agent_id", field("string", "The Fonso's id.")),
+                (
+                    "package",
+                    field("string", "The installed plugin's package name."),
+                ),
+                (
+                    "state",
+                    json!({"type":"string", "enum":["granted", "none"]}),
+                ),
+            ])
+            .allow([
+                (
+                    "title",
+                    field("string", "The plugin's display name, or the name the operator gave an added MCP server. Absent when the install has none stored."),
+                ),
+                (
+                    "summary",
+                    field("string", "One line describing what the plugin offers. Absent when the install has none stored."),
+                ),
+            ]),
         (_, 1) => vendor_object(GithubEventKind::parse(name).ok()?),
         (_, 2) => envelope(GithubEventKind::parse(name).ok()?),
         _ => return None,

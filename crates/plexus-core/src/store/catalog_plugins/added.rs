@@ -524,9 +524,10 @@ impl PlexusStore {
             append_audit_on_conn(conn, &AuditRecord::ceremony(OWNER, Some(key), Some(&id),
                 "add_mcp", "read", None), None, None, None, None)?;
             let after = current_pairs(conn, [&local.package], now)?;
+            let names = labels_on_conn(conn, [&local.package])?;
             Ok(AddLocalMcpOutcome::Added(CatalogPluginApply {
                 changed_connections: vec![id],
-                pair_changes: pair_changes(&BTreeSet::new(), &after),
+                pair_changes: pair_changes(&BTreeSet::new(), &after, &names),
             }))
         })
     }
@@ -597,9 +598,10 @@ impl PlexusStore {
             append_audit_on_conn(conn, &AuditRecord::ceremony(OWNER, Some(&key), Some(&id),
                 "add_mcp", "read", None), None, None, None, None)?;
             let after = current_pairs(conn, [&local.package], now)?;
+            let names = labels_on_conn(conn, [&local.package])?;
             Ok(AddMcpOutcome::Added(CatalogPluginApply {
                 changed_connections: vec![id],
-                pair_changes: pair_changes(&BTreeSet::new(), &after),
+                pair_changes: pair_changes(&BTreeSet::new(), &after, &names),
             }))
         })
     }
@@ -657,7 +659,7 @@ impl PlexusStore {
             )?;
             Ok(Some(CatalogPluginApply {
                 changed_connections: vec![id.clone()],
-                pair_changes: pair_changes(&before, &BTreeSet::new()),
+                pair_changes: pair_changes(&before, &BTreeSet::new(), &labels([&current])),
             }))
         })
     }
