@@ -45,12 +45,12 @@ recorded frames, not additional fields on the wire.
   The opaque revision covers the current schema and annotations hashes and the
   exact server URL, not the tool's title or description. Removed tools are not listed.
 - `tools-approve.json`: approval of a held tool at its displayed revision, after
-  the operator presence check. A batch checks every revision before approving any.
+  the operator completes Verify it's you. A batch checks every revision before approving any.
   An already active tool at the requested revision counts as approved without a change.
 - `tools-set.json`: switch a tool off or label it write or destructive without a
-  revision or presence check. Turning it back on or marking it read requires both.
-- `tools-stale-revision.json`: discovery changes the requested tool while the
-  presence check is open, so the approval refuses with `tool_revision_changed`.
+  revision or Verify it's you. Turning it back on or marking it read requires both.
+- `tools-stale-revision.json`: discovery changes the requested tool while
+  Verify it's you is open, so the approval refuses with `tool_revision_changed`.
 - `mcp-add.json`: add an OAuth, API-key, or anonymous MCP server. The first
   waits for sign-in at its exact address. The other two queue discovery. The API
   key request contains only the scoped vault reference and its header name. The
@@ -59,8 +59,8 @@ recorded frames, not additional fields on the wire.
   names the server address it may be sent to.
 - `mcp-add-refusals.json`: validation, address-bound key mismatch
   (`wrong_prefix`, `wrong_address`), an unknown picked Fonso
-  (`unknown_pick`), duplicate address, and presence-check outcomes. The
-  address check runs before the vault listing and the presence check. The
+  (`unknown_pick`), duplicate address, and Verify it's you outcomes. The
+  address check runs before the vault listing and Verify it's you. The
   unknown-pick refusal is recorded through the real fleet handler with a
   stand-in listing two Fonsos: one picked id is not in the fleet, so the add
   is refused with `unknown_agent` and nothing is written. The duplicate
@@ -68,10 +68,10 @@ recorded frames, not additional fields on the wire.
 - `mcp-add-two-picks.json`: a successful OAuth add with two picked Fonsos,
   recorded through the real handler with a fleet stand-in listing two Fonsos
   under synthetic ids and labels. It shows the request with both ids in
-  `picks`, the presence-check summary naming both, the reply, and the
+  `picks`, the Verify it's you summary naming both, the reply, and the
   resulting `plugin_access.list` rows for both Fonsos (both `granted`;
   `permission_id` values are redacted to stable `plx_fixture_*` placeholders).
-- `mcp-remove.json`: remove an added server after the presence check. A
+- `mcp-remove.json`: remove an added server after Verify it's you. A
   connection that was not added by the person is refused without a check.
 - `mcp-overview-row.json`: an added server carries `origin: "added"` and its
   unmodified `url`. Its local plugin identity is not a catalog package.

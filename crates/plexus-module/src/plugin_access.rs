@@ -362,7 +362,7 @@ pub(super) async fn grant(
     if bindings.binding(route.channel, route.epoch)?.is_none() {
         let refusal = operator_confirmation::Refusal {
             code: "operator_confirmation_unavailable",
-            reason: "the caller route closed while awaiting confirmation".to_string(),
+            reason: "the caller route closed while waiting for you to verify it's you".to_string(),
         };
         return Ok(blocking_section(|| {
             operator_confirmation::audit_refusal(state, GRANT, &refusal)
@@ -388,7 +388,7 @@ pub(super) async fn grant(
             }
             Ok(PluginGrantOutcome::InstallChanged) => tool_error(
                 "plugin_install_changed",
-                "the plugin install changed while awaiting confirmation",
+                "the plugin install changed while waiting for you to verify it's you",
             ),
             Ok(PluginGrantOutcome::Applied {
                 state: access,

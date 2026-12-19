@@ -244,8 +244,8 @@ so **no per-key vault grant step is needed**. This
 existing vault permission is separate from each caller's Plexus invoke grants.
 Do not print, export, copy into a manifest, or retrieve a raw key for a probe.
 
-Steps 3 and 4 are one command per provider, `add-web-search-provider`, with
-one operator confirmation. It reads the app, action, vault credential name and
+Steps 3 and 4 are one command per provider, `add-web-search-provider`, after
+you verify it's you once. It reads the app, action, vault credential name and
 connection id from the provider name table (`conn-web-search-<name>`; Exa keeps
 `conn-exa-rest`), places the credential reference and issues the ticket,
 connects with discovery, then mints every caller's invoke grant at read risk on
@@ -274,7 +274,7 @@ export CONNECTION_ID=conn-web-search-tavily
 **Pass:** the preview names the intended connection, app and inventory
 credential name (never key bytes), a `read` ceiling on exactly the search action
 (`web_search_prime` for Z.AI) and one invoke grant per caller. The apply asks
-for exactly one confirmation, whose prompt names the provider, connection,
+you to verify it's you exactly once, with a prompt naming the provider, connection,
 ceiling and every grantee, and prints `discovery:  complete` with each grant
 `minted` (or `already_present` on a rerun). Set `CONNECTION_ID` to the printed
 connection for step 5. A connection for the provider that already exists with
@@ -282,13 +282,13 @@ the same app and credential, under any id, is reused; one bound to another app,
 credential or instance is refused by name and nothing is changed. If discovery
 does not complete (`discovery_incomplete`), the connection stays active and no
 grant is minted: fix the cause below, then rerun the same command, which
-finishes under one new confirmation without duplicating anything. A declined
-or unavailable confirmation writes nothing but its refusal audit row.
+finishes after you verify it's you once more without duplicating anything. A
+declined or incomplete Verify it's you writes nothing but its refusal audit row.
 
 For **SearXNG**, add `--instance-url "$SEARXNG_INSTANCE"` (see below). It is
 anonymous unless `--with-key` binds `apikey:searxng`; every other provider
 refuses `--with-key`. The address is stored on the connection and is never
-printed, logged or shown in the confirmation prompt.
+printed, logged or shown in the Verify it's you prompt.
 
 ### Manual fallback: ticket and connect
 
@@ -298,7 +298,7 @@ ticket command below. Repeat for every inventory row, substituting its name,
 app and credential. All REST rows use `<name>_rest` and `search`; Z.AI uses
 `zai` and `web_search_prime`. Keep existing Exa if it resolves uniquely;
 inspect before creating a second eligible connection. The same applies to
-retries after a consumed ticket. This sequence asks for one confirmation per
+retries after a consumed ticket. This sequence asks you to verify it's you once per
 ticket and per grant.
 
 ```sh
@@ -370,7 +370,7 @@ probe only after resolving the failure. A schema quarantine is not a key error.
 After `add-web-search-provider`, the grants already exist; only the listing and
 schema review below remain. Mint a grant by hand only on the manual fallback
 path, or for a caller added later; the `grant` line is that fallback and asks
-for one confirmation per caller.
+you to verify it's you once per caller.
 
 ```sh
 export CALLER=direct

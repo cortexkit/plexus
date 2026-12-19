@@ -218,7 +218,7 @@ pub(crate) fn audit_refusal(state: &crate::ModuleState, method: &str, refusal: &
     audit.outcome = Some("refused".to_string());
     audit.request_id = Some(crate::fresh_request_id());
     if let Err(error) = state.store().append_audit(&audit) {
-        crate::warn_audit_failed(&mut response, "operator confirmation refusal", &error);
+        crate::warn_audit_failed(&mut response, "the Verify it's you refusal", &error);
     }
     response
 }
@@ -279,7 +279,9 @@ impl ConfirmRoute<'_> {
                     .binding(self.route.channel, self.route.epoch)?
                     .is_none() =>
             {
-                Refusal::unavailable("the caller route closed while awaiting confirmation")
+                Refusal::unavailable(
+                    "the caller route closed while waiting for you to verify it's you",
+                )
             }
             Ok(()) => return Ok(None),
         };
@@ -361,7 +363,7 @@ pub(crate) async fn confirm_with_timeout(
     if !valid_summary(summary) {
         return Err(Refusal {
             code: "operator_summary_invalid",
-            reason: "operator confirmation summary must be 1–200 characters, with no surrounding whitespace, control characters or invisible formatting characters".to_string(),
+            reason: "the Verify it's you summary must be 1–200 characters, with no surrounding whitespace, control characters or invisible formatting characters".to_string(),
         });
     }
     let deadline = tokio::time::Instant::now() + timeout;
@@ -394,7 +396,7 @@ pub(crate) async fn confirm_with_timeout(
     .map_err(Refusal::unavailable)?;
     tokio::time::timeout_at(deadline, writer.send(frame))
         .await
-        .map_err(|_| Refusal::unavailable("operator confirmation send deadline elapsed"))?
+        .map_err(|_| Refusal::unavailable("the deadline to send Verify it's you elapsed"))?
         .map_err(|_| Refusal::unavailable("the daemon connection is closed"))?;
     withdrawal.accepted = true;
     // PendingControlReplies returns synchronous receivers for its scope.describe
@@ -405,18 +407,14 @@ pub(crate) async fn confirm_with_timeout(
     });
     let reply = tokio::time::timeout_at(deadline, wait)
         .await
-        .map_err(|_| Refusal::unavailable("operator confirmation deadline elapsed"))?
+        .map_err(|_| Refusal::unavailable("the deadline for Verify it's you elapsed"))?
         .map_err(Refusal::unavailable)?
-        .map_err(|_| {
-            Refusal::unavailable("the daemon did not answer operator confirmation in time")
-        })?;
+        .map_err(|_| Refusal::unavailable("the daemon did not answer Verify it's you in time"))?;
     withdrawal.answered = true;
     if reply.header.ty == FrameType::Response {
         return match serde_json::from_slice::<OperatorConfirmReply>(&reply.body) {
             Ok(reply) if reply.outcome == "confirmed" => Ok(()),
-            _ => Err(Refusal::unavailable(
-                "unrecognized operator confirmation reply",
-            )),
+            _ => Err(Refusal::unavailable("unrecognized Verify it's you reply")),
         };
     }
     match serde_json::from_slice::<ErrorBody>(&reply.body) {
@@ -428,9 +426,7 @@ pub(crate) async fn confirm_with_timeout(
             },
             reason: format!("{}: {}", error.code, error.message),
         }),
-        _ => Err(Refusal::unavailable(
-            "unreadable operator confirmation refusal",
-        )),
+        _ => Err(Refusal::unavailable("unreadable Verify it's you refusal")),
     }
 }
 

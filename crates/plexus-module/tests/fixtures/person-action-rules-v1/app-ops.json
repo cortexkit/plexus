@@ -83,9 +83,9 @@
     "body": {
       "code": "operator_confirmation_unavailable",
       "detail": {
-        "reason": "the confirmation summary is 311 characters; the computer accepts at most 200"
+        "reason": "the Verify it's you summary is 311 characters; the computer accepts at most 200"
       },
-      "message": "the computer could not check this change"
+      "message": "Nothing changed. Verifying it's you didn't complete."
     },
     "type": "Error"
   },
@@ -104,7 +104,7 @@
         "detail": {
           "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
         },
-        "message": "the computer could not check this change"
+        "message": "Nothing changed. Verifying it's you didn't complete."
       },
       "type": "Error"
     },
@@ -405,7 +405,7 @@
         "detail": {
           "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
         },
-        "message": "the computer could not check this change"
+        "message": "Nothing changed. Verifying it's you didn't complete."
       },
       "type": "Error"
     },

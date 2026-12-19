@@ -194,7 +194,7 @@ target/debug/ck-plexus-admin list-grants --subc <connection file>
 ```
 
 An operator intent that takes several steps, each giving Fonsos more access,
-costs one operator confirmation when it runs as one composite command. Each previews by default
+asks you to verify it's you only once when it runs as one composite command. Each previews by default
 (writing nothing and contacting no vendor beyond what planning reads), refuses
 before asking if anything in its plan is wrong, asks once with a summary naming
 every change, and is safe to rerun:

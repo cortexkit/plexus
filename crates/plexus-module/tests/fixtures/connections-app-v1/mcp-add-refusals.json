@@ -273,7 +273,7 @@
         "detail": {
           "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
         },
-        "message": "the computer could not check this change"
+        "message": "Nothing changed. Verifying it's you didn't complete."
       },
       "type": "Error"
     },

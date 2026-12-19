@@ -90,7 +90,7 @@ and `allow` or `deny` effect. With a target, it supplies the kind, `exact` or
 `domain` scope, and value; without one, the rule covers the action itself.
 `policies.list` and `policies.set` read and change connection policy; `audit.list`
 pages through invoke decisions without returning message text. Adding a rule or
-changing a policy to `allow` requires the person's confirmation on the computer.
+changing a policy to `allow` requires the person to complete Verify it's you on the computer.
 
 `permissions.list` shows each live rule as a separate Permissions row, with its
 own stable ID, holder, allow or deny effect, and a readable description of its
