@@ -362,11 +362,9 @@ async fn preserving_update_offers_no_section_when_every_fonso_has_access() {
     assert!(reply["result"].get("picks_digest").is_none(), "{reply}");
 }
 
-/// Agents and Projects' sample of a compact check reply whose pick section
-/// carries a `note`. Its request is a connector-added update, for which this
-/// build sends the first-install label and no note; only the pick section and
-/// its digest are compared, against a preserving update of a plugin titled
-/// Linear with Ada as the one Fonso offered.
+/// Agents and Projects' sample of the compact check it sends for a Linear
+/// 1.0.0 to 1.1.0 update, with the pick section reply it expects from a build
+/// that sends notes on an update that keeps access.
 const PICKS_NOTE_SAMPLE: &[u8] = include_bytes!(
     "../../../../tests/fixtures/catalog-review-v2-picks-note/plugin-update-picks-note-consumer.json"
 );
@@ -390,10 +388,12 @@ async fn check_with(
     dispatch(CHECK, &params, &peer, store, fleet).await
 }
 
-/// Ada (A) and Bo (B), with Bo picked at install. The 1.1.0 update keeps the
-/// Linear connector unchanged, so it keeps Bo's grant and offers only Ada.
+/// A Linear 1.1.0 update whose connector is unchanged, so it keeps every
+/// grant. Ada (A) and Bo (B) are the fleet, with Bo picked at install, so only
+/// Ada is offered.
 struct NoteUpdate {
     store: PlexusStore,
+    v1: Signed,
     v2: Signed,
     fleet: FleetReply,
 }
@@ -414,7 +414,12 @@ async fn note_update(name: &str) -> NoteUpdate {
         .await
         .unwrap();
     assert_eq!(events.take().len(), 1);
-    NoteUpdate { store, v2, fleet }
+    NoteUpdate {
+        store,
+        v1,
+        v2,
+        fleet,
+    }
 }
 
 fn only_section(reply: &Value) -> &Value {
@@ -426,23 +431,34 @@ fn only_section(reply: &Value) -> &Value {
 }
 
 #[tokio::test]
-async fn preserving_update_sends_the_recorded_note_section_when_accepted() {
+async fn recorded_request_gets_the_recorded_note_section_on_an_update_that_keeps_access() {
     let update = note_update("preserving-picks-note").await;
-    let reply = check_with(
-        &update.store,
-        &[&update.v2],
-        &update.fleet,
-        // Unknown features are ignored.
-        json!({"accepts":["other.feature","picks.note"],"review":"compact/v2"}),
-    )
-    .await;
-    assert_eq!(
-        only_section(&reply),
-        &json!({"key":"alfonsos","kind":"alfonso","label":NOTE_LABEL,"note":KEEPS_ACCESS_NOTE,
-            "min":0,"max":1,"options":[{"id":A,"label":"Ada"}]})
-    );
-
     let [exchange]: [Value; 1] = serde_json::from_slice(PICKS_NOTE_SAMPLE).unwrap();
+    let mut request: Value =
+        serde_json::from_str(exchange["request_bytes"].as_str().unwrap()).unwrap();
+    assert_eq!(request["method"], CHECK);
+    let mut params = request["params"].take();
+    // The sample's archives are not published, so its pins name this test's
+    // signed copies of the same two versions. Every other member is replayed
+    // as recorded. The recorded update removes a write action that does not
+    // ask first, which an older Plexus rule counted as keeping access; Plexus
+    // now treats that action as asking first and the update as revoking. So
+    // the copies keep the connector unchanged, and only the pick section and
+    // digest are compared, not the update facts.
+    let swap = |pin: &mut Value, signed: &Signed| {
+        assert_eq!(pin["version"], signed.pin["version"]);
+        for digest in ["manifest_sha256", "archive_sha256"] {
+            pin[digest] = signed.pin[digest].clone();
+        }
+    };
+    let next = &mut params["packages"][0];
+    swap(&mut next["replaces"], &update.v1);
+    swap(next, &update.v2);
+    let signed = [&update.v2, &update.v1];
+    let peer = Peer::new("check", &signed);
+    let reply = dispatch(CHECK, &params, &peer, &update.store, &update.fleet).await;
+    assert_eq!(only_fact(&reply)["update"]["keeps_access"], true, "{reply}");
+
     let recorded_bytes = exchange["reply_bytes"].as_str().unwrap();
     let recorded: Value = serde_json::from_str(recorded_bytes).unwrap();
     let card_picks = &reply["result"]["card_picks"];
@@ -462,6 +478,31 @@ async fn preserving_update_sends_the_recorded_note_section_when_accepted() {
         stored_offer(&update.store, &reply).option_ids,
         [A.into()].into()
     );
+}
+
+#[tokio::test]
+async fn preserving_update_sends_the_note_and_ignores_unknown_features() {
+    let update = note_update("preserving-picks-note-unknown").await;
+    let reply = check_with(
+        &update.store,
+        &[&update.v2],
+        &update.fleet,
+        json!({"accepts":["other.feature","picks.note"],"review":"compact/v2"}),
+    )
+    .await;
+    assert_eq!(
+        only_section(&reply),
+        &json!({"key":"alfonsos","kind":"alfonso","label":NOTE_LABEL,"note":KEEPS_ACCESS_NOTE,
+            "min":0,"max":1,"options":[{"id":A,"label":"Ada"}]})
+    );
+}
+
+fn only_fact(reply: &Value) -> &Value {
+    let facts = reply["result"]["facts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no facts: {reply}"));
+    assert_eq!(facts.len(), 1, "{reply}");
+    &facts[0]
 }
 
 #[tokio::test]

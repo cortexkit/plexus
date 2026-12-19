@@ -5,6 +5,7 @@ the Agents and Projects (`cortexkit/entorhinal`) export of
 `catalog-consumer-replaces-v1`, rebuilt from real plugin packages.
 
 - Upstream commit: `94b9e331f45e0b8523b467c7e98b505f335474b8` (before its tag).
+  The folder is unchanged at the later upstream commit `12911778`.
 - Upstream tag: pending.
 - Upstream folder `SHA256SUMS` SHA-256:
   `c4b8f4023c3d5e370bdad4036d8f2dc28a14b011b6466a61a5688635fb8c9de1`.
