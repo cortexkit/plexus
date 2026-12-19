@@ -863,6 +863,64 @@ async fn inconclusive_public_check_pauses_then_resumes_or_retires() {
     );
 }
 
+/// A public recheck the scheduler sends is named in its leg watch while it is
+/// on the wire, so shutdown can report the wait; a stop raised meanwhile
+/// starts no recheck of the next repository.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_public_recheck_on_the_wire_is_named_and_a_stop_starts_no_further_one() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    for (repository, flow) in [("outside/one", "flow-a"), ("outside/two", "flow-b")] {
+        let reply = f
+            .watch(ensure(repository, 7, now + 2 * DAY), flow, Some("agent-x"))
+            .await;
+        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    }
+    // Both repositories' public proofs are two hours old, so both are due.
+    let db = rusqlite::Connection::open(f.scratch.as_ref() as &Path).unwrap();
+    db.execute(
+        "UPDATE github_outside_watches SET last_public_check_at_ms=?1,last_public_attempt_at_ms=?1",
+        [now - DAY / 12],
+    )
+    .unwrap();
+    let checks = || {
+        f.mock
+            .requests()
+            .iter()
+            .filter(|request| request.action == "get_repository")
+            .count()
+    };
+    let before = checks();
+    let hold = f.mock.hold_action("get_repository");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let scheduler = plexus_core::Scheduler::new(f.runtime.runtime.engine.clone(), DAY)
+        .with_stop_flag(Arc::clone(&stop));
+    let legs = scheduler.vendor_leg_watch();
+    let pass = std::thread::spawn(move || scheduler.run_pass(&[], plexus_core::now_ms()));
+    assert!(
+        hold.wait_entered(std::time::Duration::from_secs(10)),
+        "the scheduler must recheck a repository"
+    );
+    let leg = legs
+        .current()
+        .expect("the recheck is named while on the wire");
+    assert_eq!(
+        (
+            leg.purpose.as_str(),
+            leg.connection_id.as_str(),
+            leg.action.as_str()
+        ),
+        ("outside watch public check", ACTIONS, "get_repository")
+    );
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Release both, so housekeeping that ignores the stop rechecks the
+    // second repository instead of hanging on the hold.
+    hold.release(2);
+    pass.join().expect("the pass ends");
+    assert_eq!(legs.current(), None, "the leg clears when it ends");
+    assert_eq!(checks() - before, 1, "no recheck starts after the stop");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_basal_selector_refuses_before_any_vendor_read() {
     let f = Fixture::new();

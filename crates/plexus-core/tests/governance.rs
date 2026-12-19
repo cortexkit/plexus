@@ -2269,6 +2269,76 @@ fn a_locked_vault_at_dispatch_keeps_the_approval_for_a_retry() {
     assert_eq!(engine.retry_waiting_approvals(16), 0);
 }
 
+/// An approval the scheduler retries is named in its leg watch while the
+/// write is on the wire, so shutdown can report the wait; a stop raised
+/// meanwhile starts no further retry, and the next approval keeps waiting.
+#[test]
+fn a_retried_approval_on_the_wire_is_named_and_a_stop_starts_no_further_retry() {
+    let (_path, engine) = seed("approval-retry-leg");
+    add_connection_admin(&engine);
+    let action = "retried_write";
+    let first = park_write_for_direct_approval(&engine, action, &json!({"team": "core"}));
+    let Err(Denial::ActionRequestCreated { request_id: second }) = engine.authorize(
+        AuthorizationRequest::new("direct", "conn-1", action, json!({"team": "edge"})),
+    ) else {
+        panic!("a second ask-first write must park a request");
+    };
+    // A locked vault at approval holds both approvals for the scheduler.
+    let handle = b"test:canary-binding-handle";
+    engine.credential_source().set_error(
+        handle,
+        CredentialError::Transient(plexus_core::TransientCredentialError::VaultLocked),
+    );
+    for request_id in [&first, &second] {
+        engine
+            .approve_request("direct", request_id, "direct")
+            .expect("the approval is decided");
+    }
+    engine
+        .credential_source()
+        .set_success(handle, b"vendor-token".to_vec(), None, 1);
+    let hold = engine.transport().hold_action(action);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let scheduler =
+        plexus_core::Scheduler::new(engine.clone(), 86_400_000).with_stop_flag(Arc::clone(&stop));
+    let legs = scheduler.vendor_leg_watch();
+    let pass = std::thread::spawn(move || scheduler.run_pass(&[], now_ms()));
+    assert!(
+        hold.wait_entered(std::time::Duration::from_secs(10)),
+        "the scheduler must retry an approval"
+    );
+    let leg = legs
+        .current()
+        .expect("the retried write is named while on the wire");
+    assert_eq!(
+        (
+            leg.purpose.as_str(),
+            leg.connection_id.as_str(),
+            leg.action.as_str()
+        ),
+        ("approval retry", "conn-1", action)
+    );
+    stop.store(true, Ordering::Relaxed);
+    // Release both, so retries that ignore the stop send the second write
+    // instead of hanging on the hold.
+    hold.release(2);
+    pass.join().expect("the pass ends");
+    assert_eq!(legs.current(), None, "the leg clears when it ends");
+    assert_eq!(
+        engine.transport().requests().len(),
+        1,
+        "no retry starts after the stop"
+    );
+    let statuses = [
+        approval_status(&engine, &first),
+        approval_status(&engine, &second),
+    ];
+    assert!(
+        statuses.contains(&"consumed".to_string()) && statuses.contains(&"approved".to_string()),
+        "one approval sent, the other still waiting: {statuses:?}"
+    );
+}
+
 /// A vendor 401 is reported back to the vault; a vendor 403 is not.
 ///
 /// The report is what moves a credential to `NeedsReauth` on the vault side, so

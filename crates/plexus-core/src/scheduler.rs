@@ -553,9 +553,14 @@ where
             return PassReport::default();
         }
         // Read uncertain writes before ordinary polls consume their timeout window.
-        if let Err(error) = self
-            .engine
-            .sweep_write_reconciliations(now_ms, self.audit_retention_window_ms)
+        if let Err(error) =
+            crate::poller::watch_vendor_calls(&self.vendor_legs, "write reconciliation", || {
+                self.engine.sweep_write_reconciliations_until(
+                    now_ms,
+                    self.audit_retention_window_ms,
+                    || self.stop_requested(),
+                )
+            })
         {
             eprintln!(warn scheduler: "write reconciliation sweep failed: {error}");
         }
@@ -612,9 +617,16 @@ where
             if let Err(error) = self.store.prune_search_cards(now_ms) {
                 crate::diag!(warn scheduler: "search card retention pass failed: {error}");
             }
-            if let Err(error) = crate::github_watch::housekeeping(&self.engine, now_ms, || {
-                self.stop_requested() || std::time::Instant::now() >= deadline
-            }) {
+            let housekeeping = crate::poller::watch_vendor_calls(
+                &self.vendor_legs,
+                "outside watch public check",
+                || {
+                    crate::github_watch::housekeeping(&self.engine, now_ms, || {
+                        self.stop_requested() || std::time::Instant::now() >= deadline
+                    })
+                },
+            );
+            if let Err(error) = housekeeping {
                 crate::diag!(warn scheduler: "outside GitHub watch housekeeping failed: {}", error.code());
             }
             if let Err(error) = self
@@ -678,12 +690,15 @@ where
         // confirmed (typically the owner has not re-synced since a daemon
         // restart). Each retry asks the daemon once; the bound keeps one pass
         // from queuing many daemon round trips, and the time budget leaves the
-        // rest of the pass to due watches.
+        // rest of the pass to due watches. A stopping scheduler starts no
+        // further retry; one already sending finishes.
         let approvals_deadline = deadline.min(budget_now() + self.approval_retry_budget);
-        let retried = self
-            .engine
-            .retry_waiting_approvals_until(WAITING_APPROVAL_RETRIES_PER_PASS, || {
-                budget_now() >= approvals_deadline
+        let retried =
+            crate::poller::watch_vendor_calls(&self.vendor_legs, "approval retry", || {
+                self.engine
+                    .retry_waiting_approvals_until(WAITING_APPROVAL_RETRIES_PER_PASS, || {
+                        self.stop_requested() || budget_now() >= approvals_deadline
+                    })
             });
         if retried > 0 {
             eprintln!(debug scheduler: "retried {retried} approval(s) waiting on a scope");

@@ -385,6 +385,9 @@ mod startup_tests;
 mod scheduler_liveness_tests;
 
 #[cfg(test)]
+mod scheduler_shutdown_leg_tests;
+
+#[cfg(test)]
 mod secret_input_tests;
 
 #[cfg(test)]

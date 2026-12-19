@@ -8,6 +8,16 @@ use std::time::Instant;
 
 thread_local! {
     static LIMITS: RefCell<PollLimits> = RefCell::new(PollLimits::default());
+    /// The scheduler work running on this thread outside a poll, and what it
+    /// is for. Empty everywhere else, so calls made for agents or operators
+    /// are never recorded.
+    static WATCHED_WORK: RefCell<Option<WatchedWork>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone)]
+struct WatchedWork {
+    legs: VendorLegWatch,
+    purpose: &'static str,
 }
 
 /// What the running poll must respect. Cloned onto a probe's action worker
@@ -110,6 +120,44 @@ pub(super) fn enter_leg(connection_id: &str, action: &str) -> Option<LegMarker> 
     })
 }
 
+/// Run `work` with every vendor call it sends on this thread recorded in
+/// `legs` under `purpose` while that call is on the wire.
+///
+/// This is for scheduler work other than polls (which record their legs
+/// through [`enter_leg`]): health probes, write reconciliation read-backs,
+/// public rechecks, approval retries. Shutdown reads the record to tell a
+/// scheduler blocked on a vendor from one stuck elsewhere. The previous
+/// setting is restored even if `work` unwinds.
+pub fn watch_vendor_calls<R>(
+    legs: &VendorLegWatch,
+    purpose: &'static str,
+    work: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<WatchedWork>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            WATCHED_WORK.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let watched = WatchedWork {
+        legs: legs.clone(),
+        purpose,
+    };
+    let _restore = Restore(WATCHED_WORK.with(|slot| slot.replace(Some(watched))));
+    work()
+}
+
+/// Record a vendor call as in flight for as long as the returned guard lives,
+/// when it runs inside [`watch_vendor_calls`]. Returns `None` anywhere else.
+pub(crate) fn enter_watched_call(connection_id: &str, action: &str) -> Option<LegMarker> {
+    WATCHED_WORK.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|work| work.legs.enter_for(work.purpose, connection_id, action))
+    })
+}
+
 /// Restore the caller's limits even if a nested poll unwinds.
 pub(crate) fn with_limits<R>(limits: PollLimits, run: impl FnOnce() -> R) -> R {
     struct Restore(Option<PollLimits>);
@@ -136,10 +184,12 @@ pub(super) fn with_deadline<R>(until: Option<Instant>, run: impl FnOnce() -> R) 
     )
 }
 
-/// One vendor leg a scheduler poll is waiting on.
+/// One vendor leg the scheduler is waiting on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegInFlight {
-    pub subscription_id: String,
+    /// What the leg is for: `subscription <id>` for a poll leg, otherwise the
+    /// scheduler work that sent it, such as `health probe`.
+    pub purpose: String,
     pub connection_id: String,
     pub action: String,
     pub started: Instant,
@@ -168,13 +218,24 @@ impl VendorLegWatch {
             .map(|(_, leg)| leg.clone())
     }
 
-    /// Record a leg as in flight until the returned marker is dropped.
+    /// Record a poll leg for `subscription_id` as in flight until the returned
+    /// marker is dropped.
     pub fn enter(&self, subscription_id: &str, connection_id: &str, action: &str) -> LegMarker {
+        self.enter_for(
+            &format!("subscription {subscription_id}"),
+            connection_id,
+            action,
+        )
+    }
+
+    /// Record a leg sent for `purpose` as in flight until the returned marker
+    /// is dropped.
+    pub fn enter_for(&self, purpose: &str, connection_id: &str, action: &str) -> LegMarker {
         let token = NEXT_LEG.fetch_add(1, Ordering::Relaxed);
         *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Some((
             token,
             LegInFlight {
-                subscription_id: subscription_id.to_string(),
+                purpose: purpose.to_string(),
                 connection_id: connection_id.to_string(),
                 action: action.to_string(),
                 started: Instant::now(),

@@ -59,6 +59,9 @@ pub enum Freshness {
 
 const DEFAULT_CATALOG_TTL: Duration = Duration::from_secs(crate::manifest::DEFAULT_CATALOG_TTL_S);
 const S3_WRITE_CEILING: Duration = Duration::from_secs(60 * 60);
+/// How a server's tool listing is named while it is on the wire, in place of
+/// an action name, when shutdown reports what the scheduler is waiting on.
+const DISCOVERY_CALL: &str = "catalog discovery";
 // Startup registration and catalog refreshes can update the same transport
 // maps. Serialize the owner-collision check and registry updates, but never
 // hold this lock during credential or vendor I/O.
@@ -342,7 +345,12 @@ impl CatalogReconciler {
         self.register_checked(principal, &connection.connection_id, || {
             self.transport.register_connection(connection.clone());
         })?;
-        let discovered = match self.transport.discover_registered(connection, credential) {
+        let listed = {
+            let _watched =
+                crate::poller::enter_watched_call(&connection.connection_id, DISCOVERY_CALL);
+            self.transport.discover_registered(connection, credential)
+        };
+        let discovered = match listed {
             Ok(discovered) => discovered,
             Err(error) => {
                 self.mark_degraded(principal, connection);
@@ -783,7 +791,11 @@ impl CatalogReconciler {
             LocalServer::Record(record) => record.reviewed(),
             _ => return Err(CatalogError::Manifest),
         };
-        let discovered = match route.discover_with_refusal(id) {
+        let listed = {
+            let _watched = crate::poller::enter_watched_call(id, DISCOVERY_CALL);
+            route.discover_with_refusal(id)
+        };
+        let discovered = match listed {
             Ok(discovered) => discovered,
             // The adapter checked `expect_digest` and its entry is not the
             // reviewed one: nothing was listed, so hold what is known.

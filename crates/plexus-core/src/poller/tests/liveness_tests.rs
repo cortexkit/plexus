@@ -355,11 +355,15 @@ fn stop_during_the_watched_read_holds_back_the_next_leg_and_commits_nothing() {
         .expect("leg named in flight");
     assert_eq!(
         (
-            seen.subscription_id.as_str(),
+            seen.purpose.as_str(),
             seen.connection_id.as_str(),
             seen.action.as_str()
         ),
-        (id.as_str(), "connection", "read_action")
+        (
+            format!("subscription {id}").as_str(),
+            "connection",
+            "read_action"
+        )
     );
     assert_eq!(
         transport.legs.current(),

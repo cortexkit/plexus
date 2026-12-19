@@ -240,9 +240,9 @@ pub(super) async fn stop_task(
 ///
 /// Vendor calls block their thread and cannot be recalled once sent, so a task
 /// waiting on one when the grace ends is doing what it was designed to do,
-/// not failing to stop. That case is logged at info with the leg's
-/// subscription, connection, action and age; a task overrunning anywhere else
-/// is still a warning.
+/// not failing to stop. That case is logged at info with what the call is for
+/// (a poll's subscription, or work such as a health probe), its connection,
+/// action and age; a task overrunning anywhere else is still a warning.
 pub(super) async fn stop_task_watching(
     name: &str,
     mut task: tokio::task::JoinHandle<()>,
@@ -257,8 +257,8 @@ pub(super) async fn stop_task_watching(
         Err(_) => {
             match legs.and_then(|legs| legs.current()) {
                 Some(leg) => plexus_core::diag!(info wire:
-                    "{name} task is waiting on a vendor leg for subscription {} ({} {}, running {:?}) at the end of its {grace:?} shutdown grace; aborting the task without waiting for the vendor",
-                    leg.subscription_id, leg.connection_id, leg.action, leg.started.elapsed()),
+                    "{name} task is waiting on a vendor leg for {} ({} {}, running {:?}) at the end of its {grace:?} shutdown grace; aborting the task without waiting for the vendor",
+                    leg.purpose, leg.connection_id, leg.action, leg.started.elapsed()),
                 None => {
                     eprintln!(warn wire: "{name} task did not stop within {grace:?} of shutdown; aborting it")
                 }
@@ -300,7 +300,7 @@ pub(super) fn spawn_trigger_scheduler_every(
 
 /// `spawn_trigger_scheduler_every`, also returning the scheduler's view of
 /// the vendor leg it is waiting on, for shutdown to report.
-fn spawn_watched_trigger_scheduler(
+pub(super) fn spawn_watched_trigger_scheduler(
     tick_interval: std::time::Duration,
     state: Arc<ModuleState>,
     mut stop: mpsc::Receiver<()>,
@@ -327,6 +327,7 @@ fn spawn_watched_trigger_scheduler(
         None => scheduler,
     };
     let legs = scheduler.vendor_leg_watch();
+    let probe_legs = legs.clone();
     let task = tokio::spawn(async move {
         // A separate task can receive shutdown while the pass is inside
         // block_in_place. The JoinSet aborts the listener if the scheduler
@@ -448,7 +449,11 @@ fn spawn_watched_trigger_scheduler(
                             .health
                             .stamp_scheduler_pass_duration(attempted, elapsed_ms);
                         if health_probe_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
-                              run_health_probes_for(&state, &principals, || stopping.load(std::sync::atomic::Ordering::Relaxed));
+                              // Each probe's discovery is a vendor call; record it so
+                              // shutdown names it rather than reporting a stuck task.
+                              plexus_core::poller::watch_vendor_calls(&probe_legs, "health probe", || {
+                                  run_health_probes_for(&state, &principals, || stopping.load(std::sync::atomic::Ordering::Relaxed));
+                              });
                         }
                         if health_probe_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
                               refresh_store_health(&state, &principals);

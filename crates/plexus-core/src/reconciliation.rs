@@ -571,6 +571,18 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         now_ms: i64,
         result_retention_window_ms: i64,
     ) -> Result<usize, cortexkit_store::StoreError> {
+        self.sweep_write_reconciliations_until(now_ms, result_retention_window_ms, || false)
+    }
+
+    /// As [`Self::sweep_write_reconciliations`], but check `stop` before each
+    /// record, so a stopping scheduler sends no further read-back. Records not
+    /// reached stay pending for a later sweep. Returns how many were handled.
+    pub(crate) fn sweep_write_reconciliations_until(
+        &self,
+        now_ms: i64,
+        result_retention_window_ms: i64,
+        stop: impl Fn() -> bool,
+    ) -> Result<usize, cortexkit_store::StoreError> {
         // A quiet tick checks read-only first and takes the fenced path only
         // when a record is due. Bound read-back calls so a backlog cannot consume
         // a whole poll pass, and load only the records this tick will process.
@@ -583,8 +595,12 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         } else {
             Vec::new()
         };
-        let count = pending.len();
+        let mut count = 0;
         for pending in pending {
+            if stop() {
+                break;
+            }
+            count += 1;
             let result = if now_ms >= pending.expires_at_ms {
                 self.finish_reconcile(
                     &pending.record,

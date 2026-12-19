@@ -402,7 +402,44 @@ pub struct MockTransport {
     /// queue is down to one element, so a sequence never silently falls back to
     /// the default poll response mid-test.
     response_sequences: Arc<Mutex<HashMap<(String, String), ResponseSequence>>>,
+    /// Actions whose dispatch stays "on the wire" until the test releases it.
+    holds: Arc<Mutex<HashMap<String, Arc<HeldAction>>>>,
 }
+
+/// The transport's side of a [`MockHold`].
+#[cfg(any(test, feature = "test-support"))]
+struct HeldAction {
+    entered: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+/// A test's handle on one held action: every dispatch of that action reports
+/// that it has started, then waits for a release before it answers.
+#[cfg(any(test, feature = "test-support"))]
+pub struct MockHold {
+    entered: std::sync::mpsc::Receiver<()>,
+    release: std::sync::mpsc::Sender<()>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl MockHold {
+    /// Wait for the next held dispatch to start; false if none started in time.
+    pub fn wait_entered(&self, within: Duration) -> bool {
+        self.entered.recv_timeout(within).is_ok()
+    }
+
+    /// Let `count` held dispatches (current or later) answer.
+    pub fn release(&self, count: usize) {
+        for _ in 0..count {
+            let _ = self.release.send(());
+        }
+    }
+}
+
+/// How long a held dispatch waits for its release before answering anyway, so
+/// a test that forgets to release fails on its assertions instead of hanging.
+#[cfg(any(test, feature = "test-support"))]
+const MOCK_HOLD_LIMIT: Duration = Duration::from_secs(30);
 
 /// A per action/method queue of responses consumed in order across successive
 /// dispatches, used to model a transient failure followed by a success.
@@ -450,6 +487,26 @@ impl MockTransport {
             .unwrap_or_default()
     }
 
+    /// Hold every later dispatch of `action` on the wire until the returned
+    /// handle releases it.
+    pub fn hold_action(&self, action: &str) -> MockHold {
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel();
+        if let Ok(mut holds) = self.holds.lock() {
+            holds.insert(
+                action.to_string(),
+                Arc::new(HeldAction {
+                    entered,
+                    release: Mutex::new(release),
+                }),
+            );
+        }
+        MockHold {
+            entered: entered_rx,
+            release: release_tx,
+        }
+    }
+
     /// This is the one intentional sink allowed to inspect the canary in the
     /// harness: the transport's Authorization header.
     pub fn authorization_headers(&self) -> Vec<Vec<u8>> {
@@ -476,9 +533,20 @@ impl Transport for MockTransport {
                 .unwrap_or_default()
                 .to_string(),
         );
+        let held = self
+            .holds
+            .lock()
+            .ok()
+            .and_then(|holds| holds.get(&request.action).cloned());
         request.args = crate::http_support::redact_value(&request.args);
         if let Ok(mut requests) = self.requests.lock() {
             requests.push(request);
+        }
+        if let Some(held) = held {
+            let _ = held.entered.send(());
+            if let Ok(release) = held.release.lock() {
+                let _ = release.recv_timeout(MOCK_HOLD_LIMIT);
+            }
         }
         if let Ok(mut headers) = self.authorization_headers.lock() {
             let mut header = b"Bearer ".to_vec();

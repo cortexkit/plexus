@@ -1479,6 +1479,23 @@ fn shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription() {
             "plexus.wire",
             "idle-test scheduler task did not stop within 50ms of shutdown; aborting it",
         );
+        let recon: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("recon-test scheduler"))
+            .collect();
+        assert_eq!(recon.len(), 1, "one line for the non-poll leg: {stderr}");
+        let parsed = cortexkit_log::parse_line(recon[0]).expect("fleet-formatted diagnostic");
+        assert_eq!(
+            parsed.level,
+            cortexkit_log::ParsedLevel::Info,
+            "{}",
+            recon[0]
+        );
+        assert!(
+            recon[0].contains("recon-test scheduler task is waiting on a vendor leg for write reconciliation (conn-recon search, running "),
+            "{}",
+            recon[0]
+        );
         return;
     }
     logging::init_child();
@@ -1497,6 +1514,11 @@ fn shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription() {
         // The same watch with no leg in flight: the overrun is a real fault.
         let stuck = tokio::spawn(std::future::pending::<()>());
         stop_task_watching("idle-test scheduler", stuck, grace, Some(&legs)).await;
+        // A leg the scheduler sent outside a poll is named by its purpose.
+        let leg = legs.enter_for("write reconciliation", "conn-recon", "search");
+        let stuck = tokio::spawn(std::future::pending::<()>());
+        stop_task_watching("recon-test scheduler", stuck, grace, Some(&legs)).await;
+        drop(leg);
     });
 }
 

@@ -13,8 +13,9 @@ mod budget;
 mod ci_runs;
 pub(crate) use accounting::forget_subscription;
 pub use accounting::{poll_accounting_metrics, DropReason};
+pub(crate) use budget::enter_watched_call;
 use budget::expired as pass_budget_expired;
-pub use budget::{LegInFlight, LegMarker, VendorLegWatch};
+pub use budget::{watch_vendor_calls, LegInFlight, LegMarker, VendorLegWatch};
 
 use std::cell::Cell;
 use std::collections::BTreeSet;

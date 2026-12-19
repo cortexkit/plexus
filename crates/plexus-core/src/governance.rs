@@ -2531,10 +2531,17 @@ where
         }
         let occurred_at_ms = self.now_ms();
         let credential_used = handle.is_some() || app_credential;
-        let response = if reservation.origin == RequestOrigin::Facade {
-            self.transport.dispatch_github_facade(request, &credential)
-        } else {
-            self.transport.dispatch(request, &credential)
+        let response = {
+            // Names the call to shutdown while it is on the wire, when the
+            // scheduler sent it outside a poll (approval retries, write
+            // reconciliation, public rechecks). Elsewhere this records nothing.
+            let _watched =
+                crate::poller::enter_watched_call(&reservation.connection_id, &reservation.action);
+            if reservation.origin == RequestOrigin::Facade {
+                self.transport.dispatch_github_facade(request, &credential)
+            } else {
+                self.transport.dispatch(request, &credential)
+            }
         };
         let lost_connector_home = response.transmission == TransmissionState::NotSent
             && response.error_code.as_deref() == Some("connector_home_not_held");

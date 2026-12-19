@@ -234,6 +234,59 @@ fn reconciliation_sweep_caps_vendor_reads_per_pass() {
     assert_eq!(pending(&f), 4);
 }
 
+/// While a read-back is on the wire the scheduler's leg watch names it, so
+/// shutdown can report the wait; a stop raised meanwhile sends no further
+/// read-back, and the records not reached stay queued.
+#[test]
+fn a_read_back_on_the_wire_is_named_and_a_stop_sends_no_further_one() {
+    let f = fixture(true);
+    for _ in 0..3 {
+        dispatch(&f, "direct", MockResponse::OutcomeUnknown);
+    }
+    f.engine
+        .transport()
+        .set_response(MockResponse::Success(json!({"title":"unique"})));
+    let hold = f.engine.transport().hold_action("search");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let scheduler = Scheduler::new(
+        f.engine.clone(),
+        30 * plexus_core::storage::AUDIT_MILLIS_PER_DAY,
+    )
+    .with_stop_flag(Arc::clone(&stop));
+    let legs = scheduler.vendor_leg_watch();
+    let pass = std::thread::spawn(move || scheduler.run_pass(&[], plexus_core::storage::now_ms()));
+    assert!(
+        hold.wait_entered(std::time::Duration::from_secs(10)),
+        "the sweep must send a read-back"
+    );
+    let leg = legs
+        .current()
+        .expect("the read-back is named while on the wire");
+    assert_eq!(
+        (
+            leg.purpose.as_str(),
+            leg.connection_id.as_str(),
+            leg.action.as_str()
+        ),
+        ("write reconciliation", "conn", "search")
+    );
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Release more than one, so a sweep that ignores the stop sends its
+    // remaining read-backs instead of hanging on the hold.
+    hold.release(3);
+    pass.join().expect("the pass ends");
+    assert_eq!(legs.current(), None, "the leg clears when it ends");
+    let searches = f
+        .engine
+        .transport()
+        .requests()
+        .iter()
+        .filter(|request| request.action == "search")
+        .count();
+    assert_eq!(searches, 1, "no read-back starts after the stop");
+    assert_eq!(pending(&f), 2, "unreached records stay queued");
+}
+
 #[test]
 fn reconciliation_completion_failure_backs_off_without_a_false_terminal_audit() {
     let f = fixture(true);
