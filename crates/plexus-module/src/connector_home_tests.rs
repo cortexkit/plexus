@@ -171,8 +171,8 @@ fn invoke_is_decided_by_the_connection_it_names() {
         );
         assert_eq!(reply["error"]["transmission"], "not_sent");
     }
-    // A search provider's connection passes both the tool check and the
-    // governance guard; what refuses it now is its missing grant.
+    // A search provider's connection passes the connector-home check; the
+    // bare fixture call then fails for its own reasons, never for the lease.
     let reply = invoke("conn-exa-rest");
     assert_ne!(reply["error"]["code"], "connector_home_not_held", "{reply}");
     assert!(reply["error"].is_object(), "{reply}");
