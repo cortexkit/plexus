@@ -19,6 +19,7 @@ impl RequestBudget {
     pub(crate) fn new() -> Arc<Self> {
         Self::until(Instant::now() + plexus_core::consent_card::HELD_CALL_BUDGET)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn until(deadline: Instant) -> Arc<Self> {
         Arc::new(Self {
             deadline,
