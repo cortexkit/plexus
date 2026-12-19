@@ -530,7 +530,7 @@ async fn discovery_on_other_routes_lists_no_tools() {
     }
 }
 
-/// SHA-256 of the JCS form of the discovery reply above. It was recorded
+/// SHA-256 of the JCS (RFC 8785 canonical JSON) form of the discovery reply above. It was recorded
 /// before code-program routes listed tools for a preset-less read, and
 /// re-recorded when plugin catalog rows gained `result_format`, which moves
 /// the plugin snapshot's generation.
