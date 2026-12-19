@@ -116,6 +116,7 @@ fn install_server_tools(state: &ModuleState) {
             title: None,
             description,
             annotations: annotations.and_then(|value| value.as_object().cloned()),
+            output_schema: None,
             input_schema: json!({"type":"object"}),
         })
         .collect();

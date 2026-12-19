@@ -1659,6 +1659,22 @@ CREATE INDEX email_rules_live ON email_rules (owner, connection_id, agent_id)
     WHERE revoked_at_ms IS NULL;
 "#,
     },
+    // What a server-listed tool's answers look like, for the `Returns:` line
+    // its description ends with. `tool_output_schema_json` is the server's
+    // own `outputSchema` from its latest tool listing. The other two hold
+    // the field names learned from successful answers, and the tool's pinned
+    // schema and annotations hashes at the time they were learned. A reader
+    // ignores a learned shape whose pins no longer match, so approving a
+    // changed tool starts learning again. None of the three is part of a
+    // pin, so changing them never holds a tool. Existing rows start empty.
+    Migration {
+        version: 88,
+        statements: r#"
+ALTER TABLE catalog_actions ADD COLUMN tool_output_schema_json TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_answer_shape_json TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_answer_shape_pins TEXT;
+"#,
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

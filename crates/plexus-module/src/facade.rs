@@ -1538,6 +1538,7 @@ pub(crate) mod plugin_tests {
             title: None,
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: json!({"type":"object","properties":{"query":{"type":"string"}}}),
         };
         let reconciler = plexus_core::CatalogReconciler::new(

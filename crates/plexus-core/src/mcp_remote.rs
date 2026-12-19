@@ -1284,6 +1284,9 @@ pub struct DiscoveredAction {
     pub input_schema: Value,
     /// Raw MCP annotations. Only `tools: from_server` uses them to label tools.
     pub annotations: Option<serde_json::Map<String, Value>>,
+    /// The server's declared `outputSchema`, when it is a JSON object. It only
+    /// describes answers, so it is stored beside the tool and never pinned.
+    pub output_schema: Option<Value>,
 }
 
 fn valid_param_headers(action: &DiscoveredAction) -> bool {
@@ -1337,6 +1340,7 @@ impl DiscoveredAction {
                 .get("annotations")
                 .and_then(Value::as_object)
                 .cloned(),
+            output_schema: object.get("outputSchema").filter(|schema| schema.is_object()).cloned(),
         })
     }
 }

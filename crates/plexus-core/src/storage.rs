@@ -192,7 +192,7 @@ pub(crate) use catalog_store::{
     seed_catalog_actions_from_manifest_on_conn, seed_catalog_from_manifest_on_conn, SeedMode,
 };
 pub(crate) use catalog_store::{ServerObservation, CHANGED_TOOL_HOLD};
-pub use catalog_store::{ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
+pub use catalog_store::{ServerToolAnswerShape, ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
 
 #[path = "store/github_outside_watches.rs"]
 mod github_outside_watches_store;

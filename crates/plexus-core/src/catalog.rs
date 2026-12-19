@@ -1235,6 +1235,7 @@ fn server_observation(
                 .map_err(|_| CatalogError::Manifest)?,
         },
         description: tool.description.clone(),
+        output_schema: tool.output_schema.clone(),
         annotations,
         annotations_hash,
         label,
@@ -1258,6 +1259,7 @@ fn discovered_from_manifest(manifest: &AppManifest) -> Vec<DiscoveredAction> {
             title: None,
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: action
                 .http
                 .as_ref()
@@ -2490,6 +2492,7 @@ mod tests {
             title: Some(name.to_string()),
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: schema,
         }
     }

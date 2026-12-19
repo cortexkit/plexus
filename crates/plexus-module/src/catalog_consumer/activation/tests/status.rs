@@ -249,6 +249,7 @@ fn observe_with(
             description: None,
             input_schema: schema(name),
             annotations: None,
+            output_schema: None,
         })
         .collect();
     state

@@ -57,6 +57,7 @@ impl Server {
             description: Some(format!("{title} in the demo service")),
             input_schema: json!({"type":"object","properties":{}}),
             annotations,
+            output_schema: None,
         };
         let mut tools = vec![tool(
             "search",

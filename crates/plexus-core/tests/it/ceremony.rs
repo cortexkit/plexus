@@ -733,6 +733,7 @@ fn an_undeclared_discovered_action_is_quarantined_not_activated() {
             title: None,
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: json!({"type": "object"}),
         },
         DiscoveredAction {
@@ -740,6 +741,7 @@ fn an_undeclared_discovered_action_is_quarantined_not_activated() {
             title: None,
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: json!({"type": "object"}),
         },
     ];

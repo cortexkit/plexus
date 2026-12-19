@@ -66,9 +66,26 @@ pub struct ServerToolRow {
     pub revision: String,
 }
 
+/// One tool's answer descriptions, from `PlexusStore::server_tool_answer_shapes`.
+#[derive(Debug, Default, PartialEq)]
+pub struct ServerToolAnswerShape {
+    /// The `outputSchema` from the server's latest tool listing.
+    pub output_schema: Option<Value>,
+    /// The learned shape as its caller stored it, still under current pins.
+    pub learned: Option<String>,
+}
+
+/// The pins a learned answer shape belongs to: the tool's approved schema
+/// and annotations hashes. A held tool keeps its old pins until it is
+/// approved, so this changes exactly when a new revision is approved.
+const ANSWER_SHAPE_PINS: &str = "(tool_pinned_schema_hash || ' ' || tool_pinned_annotations_hash)";
+
 pub(crate) struct ServerObservation {
     pub action: CatalogActionInput,
     pub description: Option<String>,
+    /// The server's `outputSchema`. Like the description, it is stored but is
+    /// part of neither pin, so a change never holds the tool.
+    pub output_schema: Option<Value>,
     pub annotations: Value,
     pub annotations_hash: String,
     pub label: &'static str,
@@ -242,6 +259,7 @@ fn observe(
         "UPDATE catalog_actions SET tool_label=?4, tool_label_source=?5, tool_tags_json=?6,
             tool_annotations_json=?7, tool_annotations_hash=?8, tool_description=?9,
             tool_pinned_schema_hash=?10, tool_pinned_annotations_hash=?11, tool_read_ask_first=?12,
+            tool_output_schema_json=?13,
             generation=generation + (tool_label IS NOT ?4 OR tool_annotations_hash IS NOT ?8)
          WHERE principal=?1 AND connection_id=?2 AND name=?3",
         rusqlite::params![
@@ -260,7 +278,8 @@ fn observe(
             observation.description,
             pins.0,
             pins.1,
-            observation.read_ask_first
+            observation.read_ask_first,
+            observation.output_schema.as_ref().map(encode).transpose()?
         ],
     )?;
     let off = choice.is_some_and(|(off, _)| off);
@@ -394,6 +413,88 @@ impl PlexusStore {
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             Ok(Ok(tools))
+        })
+    }
+
+    /// What each server-listed tool of one connection says about its answers:
+    /// the server's declared `outputSchema`, and the shape learned from its
+    /// successful answers. A learned shape is returned only while the tool's
+    /// pins are the ones it was learned under. Tools without either are left
+    /// out.
+    pub fn server_tool_answer_shapes(
+        &self,
+        principal: &str,
+        connection: &str,
+    ) -> Result<std::collections::BTreeMap<String, ServerToolAnswerShape>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(&format!(
+                "SELECT name, tool_output_schema_json,
+                    CASE WHEN tool_answer_shape_pins IS {ANSWER_SHAPE_PINS} THEN tool_answer_shape_json END
+                 FROM catalog_actions WHERE principal=?1 AND connection_id=?2
+                    AND tool_annotations_hash IS NOT NULL
+                    AND (tool_output_schema_json IS NOT NULL OR tool_answer_shape_json IS NOT NULL)"
+            ))?;
+            let shapes = query
+                .query_map((principal, connection), |row| {
+                    let output_schema = row
+                        .get::<_, Option<String>>(1)?
+                        .map(|text| parse_json_column(&text))
+                        .transpose()?;
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        ServerToolAnswerShape {
+                            output_schema,
+                            learned: row.get(2)?,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(shapes)
+        })
+    }
+
+    /// Record a server-listed tool's learned answer shape. `merge` gets the
+    /// stored shape (none when it was learned under other pins) and returns
+    /// the shape to store, or `None` to leave the row untouched. Nothing is
+    /// read or written for a tool that is held, switched off, gone or
+    /// declares an `outputSchema`. Returns whether a shape was written.
+    pub fn learn_server_tool_answer_shape(
+        &self,
+        principal: &str,
+        connection: &str,
+        name: &str,
+        merge: impl FnOnce(Option<&str>) -> Option<String>,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_overview_write(|conn| {
+            let off = tool_off_predicate!();
+            let current: Option<Option<String>> = conn
+                .query_row(
+                    &format!(
+                        "SELECT CASE WHEN tool_answer_shape_pins IS {ANSWER_SHAPE_PINS}
+                                THEN tool_answer_shape_json END
+                         FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND name=?3
+                            AND status='active' AND tool_annotations_hash IS NOT NULL
+                            AND tool_output_schema_json IS NULL AND NOT {off}"
+                    ),
+                    (principal, connection, name),
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(current) = current else {
+                return Ok(false);
+            };
+            let Some(shape) = merge(current.as_deref()) else {
+                return Ok(false);
+            };
+            conn.execute(
+                &format!(
+                    "UPDATE catalog_actions SET tool_answer_shape_json=?4,
+                        tool_answer_shape_pins={ANSWER_SHAPE_PINS}
+                     WHERE principal=?1 AND connection_id=?2 AND name=?3"
+                ),
+                (principal, connection, name, shape),
+            )?;
+            Ok(true)
         })
     }
 

@@ -891,6 +891,7 @@ mod tests {
             title: None,
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: serde_json::json!({"type": "object", "properties": properties}),
         }
     }
@@ -1099,6 +1100,7 @@ mod tests {
             title: None,
             description: None,
             annotations: None,
+            output_schema: None,
             input_schema: serde_json::json!({"type": "object"}),
         }];
         assert!(
