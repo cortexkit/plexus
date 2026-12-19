@@ -964,3 +964,187 @@ fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
         BTreeMap::from([("alpha_update".into(), PACKAGE.into())])
     );
 }
+
+/// Each connection's `enabled_for` in the connections overview, or `None`
+/// when the row has no such member.
+fn enabled_for(f: &Fixture) -> BTreeMap<String, Option<u64>> {
+    let overview = serde_json::to_value(f.store.connections_overview(now_ms(), false).unwrap())
+        .unwrap();
+    overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["connection_id"].as_str().unwrap().to_owned(),
+                row.get("enabled_for").map(|count| count.as_u64().unwrap()),
+            )
+        })
+        .collect()
+}
+
+fn plugin_count(f: &Fixture) -> Option<u64> {
+    enabled_for(f)[CONNECTION]
+}
+
+/// Run a store write and report whether it told overview watchers that the
+/// overview may have changed.
+fn wakes_watchers<T>(f: &Fixture, write: impl FnOnce() -> T) -> (T, bool) {
+    let structure = || f.store.subscribe_connections_overview().borrow().structure;
+    let before = structure();
+    let value = write();
+    (value, structure() != before)
+}
+
+fn grant(f: &Fixture, agent: &str) {
+    assert!(matches!(
+        f.store
+            .grant_catalog_plugin_access(agent, PACKAGE, "v1", agent)
+            .unwrap(),
+        PluginGrantOutcome::Applied {
+            state: PluginAccessState::Granted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn overview_counts_the_fonsos_each_plugin_install_is_enabled_for() {
+    let f = Fixture::new();
+    f.store
+        .insert_connection("direct", "brave", "brave_rest", "active", &json!({}))
+        .unwrap();
+    f.apply("install", "v1", false, &["A", "B", "C"]);
+    // A grant that does not cover every served action is not access.
+    f.insert_legacy("partial-d", Some("D"), "invoke", "read", r#"["search"]"#, None);
+    assert_eq!(f.state("D"), PluginAccessState::None);
+    assert_eq!(
+        enabled_for(&f),
+        BTreeMap::from([("brave".into(), None), (CONNECTION.into(), Some(3))])
+    );
+    f.store
+        .revoke_catalog_plugin_access("B", PACKAGE, "operator")
+        .unwrap();
+    assert_eq!(plugin_count(&f), Some(2));
+}
+
+#[test]
+fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &[]);
+    assert_eq!(plugin_count(&f), Some(0));
+
+    for agent in ["A", "B", "C", "D"] {
+        let ((), woke) = wakes_watchers(&f, || grant(&f, agent));
+        assert!(woke, "granting {agent} did not wake overview watchers");
+    }
+    assert_eq!(plugin_count(&f), Some(4));
+
+    let (changes, woke) = wakes_watchers(&f, || {
+        f.store
+            .revoke_catalog_plugin_access("A", PACKAGE, "operator")
+            .unwrap()
+    });
+    assert_eq!(changes, [change("A", PluginAccessState::None)]);
+    assert!(woke, "a plugin_access revoke did not wake overview watchers");
+    assert_eq!(plugin_count(&f), Some(3));
+
+    let (changes, woke) = wakes_watchers(&f, || {
+        f.store
+            .revoke_catalog_plugin_access("nobody", PACKAGE, "operator")
+            .unwrap()
+    });
+    assert!(changes.is_empty());
+    assert!(!woke, "a revoke that changed nothing woke overview watchers");
+
+    // Cingulate's durable revoke of a Permissions row.
+    let now = now_ms();
+    let rows = crate::permissions::list(&f.store, Some("B"), now).unwrap();
+    let row = rows
+        .iter()
+        .find(|row| matches!(row, crate::permissions::ListedRow::PluginAccess(_)))
+        .expect("B's plugin access row");
+    let (outcome, woke) = wakes_watchers(&f, || {
+        crate::permissions::apply_durable_revoke(
+            &f.store,
+            row.id(),
+            now + 60_000,
+            now,
+            false,
+            |_, _| {},
+        )
+        .unwrap()
+    });
+    assert_eq!(outcome, crate::permissions::DurableRevokeOutcome::Revoked);
+    assert!(woke, "a durable Permissions revoke did not wake overview watchers");
+    assert_eq!(plugin_count(&f), Some(2));
+
+    // An administrator revoking one grant by id.
+    let c_grant = f
+        .invokes()
+        .into_iter()
+        .find(|row| row.agent.as_deref() == Some("C"))
+        .unwrap()
+        .id;
+    let (changes, woke) = wakes_watchers(&f, || {
+        f.store
+            .revoke_catalog_plugin_grant_audited(OWNER, &c_grant, "operator", &|_| {
+                AuditRecord::ceremony(OWNER, None, Some(CONNECTION), "revoke_grant", "write", None)
+            })
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(changes, [change("C", PluginAccessState::None)]);
+    assert!(woke, "an audited grant revoke did not wake overview watchers");
+    assert_eq!(plugin_count(&f), Some(1));
+
+    // The retired-agent sweep revokes through the ordinary grant revoke.
+    let registry = crate::agent_registry::StubAgentRegistry::with_default_response(
+        crate::agent_registry::AgentLookup::Known,
+    );
+    registry.set_response("D", crate::agent_registry::AgentLookup::Retired);
+    let (sweep, woke) = wakes_watchers(&f, || {
+        crate::agent_retirement::sweep_retired_agents(&f.store, &registry).unwrap()
+    });
+    assert_eq!(sweep.agents_gone, ["D"]);
+    assert!(woke, "the retired-agent sweep did not wake overview watchers");
+    assert_eq!(plugin_count(&f), Some(0));
+
+    grant(&f, "E");
+    let (_, woke) = wakes_watchers(&f, || {
+        f.store
+            .apply_catalog_plugins("remove", &[], &BTreeSet::new())
+            .unwrap()
+    });
+    assert!(woke, "removing the plugin did not wake overview watchers");
+    assert_eq!(enabled_for(&f).get(CONNECTION), None);
+}
+
+#[test]
+fn a_plugin_awaiting_grant_recovery_counts_no_fonso_and_both_steps_wake_watchers() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &["B", "A"]);
+    assert_eq!(plugin_count(&f), Some(2));
+    f.store.sql_for_test(|conn| conn.execute_batch(
+        "CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
+         CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER fail_removal_commit AFTER DELETE ON catalog_plugin_installs
+            BEGIN INSERT INTO test_child VALUES (7); END;",
+    ));
+    let (removed, woke) = wakes_watchers(&f, || {
+        f.store
+            .apply_catalog_plugins("remove", &[], &BTreeSet::new())
+    });
+    assert!(removed.is_err());
+    assert!(woke, "a failed write left awaiting recovery did not wake overview watchers");
+    // The grants are still stored, but access reads them as gone.
+    assert_eq!(f.invokes().len(), 3);
+    assert!(f.store.catalog_plugin_awaiting_recovery(CONNECTION));
+    assert_eq!(plugin_count(&f), Some(0));
+    f.store
+        .sql_for_test(|conn| conn.execute_batch("DROP TRIGGER fail_removal_commit"));
+    let (recovered, woke) = wakes_watchers(&f, || f.store.recover_catalog_plugin_grants().unwrap());
+    assert_eq!(recovered.len(), 2);
+    assert!(woke, "finishing grant recovery did not wake overview watchers");
+    assert_eq!(plugin_count(&f), Some(0));
+}

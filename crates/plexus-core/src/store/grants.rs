@@ -888,8 +888,13 @@ impl PlexusStore {
         actor: &str,
         audit: AuditFor<'_, GrantSummary>,
     ) -> Result<bool, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
-            self.revoke_grant_on_conn(conn, principal, grant_id, actor, audit)
+        // A revoked plugin grant can lower how many agents the connections
+        // overview shows a plugin granted to, so it wakes overview watchers.
+        self.inner.with_overview_write_if(|conn| {
+            let plugin =
+                super::catalog_plugins::grant_on_plugin_install_on_conn(conn, principal, grant_id)?;
+            let applied = self.revoke_grant_on_conn(conn, principal, grant_id, actor, audit)?;
+            Ok((applied, applied && plugin))
         })
     }
 

@@ -180,21 +180,32 @@ impl Grants {
              WHERE g.principal=?1 AND g.connection_id=?2 AND (plugin_invoke OR ?4)
              ORDER BY g.agent_id, g.grant_id",
         )?;
-        let rows = query.query_map((OWNER, connection, PLUGIN_CARRIER, removal), |row| {
-            Ok(Grant {
-                id: row.get(0)?,
-                agent_id: row.get(1)?,
-                expires_at: row.get(2)?,
-                risk: Risk::parse(&row.get::<_, String>(3)?),
-                selectors: parse_json_column(&row.get::<_, String>(4)?)?,
-                source: row
-                    .get::<_, Option<String>>(5)?
-                    .zip(row.get(6)?)
-                    .map(|(kind, id)| RecordedSource { kind, id }),
-                plugin_invoke: row.get(7)?,
-            })
-        })?;
+        let rows = query.query_map((OWNER, connection, PLUGIN_CARRIER, removal), map_grant)?;
         Ok(Self(rows.collect::<rusqlite::Result<_>>()?))
+    }
+
+    /// The plugin invoke grants of every installed plugin, by connection id,
+    /// in one query. Each entry holds what [`Self::read`] returns for that
+    /// connection without removal rows.
+    fn read_installed(conn: &Connection) -> rusqlite::Result<BTreeMap<String, Self>> {
+        let mut query = conn.prepare(
+            "SELECT g.grant_id, g.agent_id, g.expires_at, g.risk_ceiling, g.action_selectors,
+                    s.source_kind, s.source_id, 1 AS plugin_invoke, g.connection_id
+             FROM grants g LEFT JOIN plugin_grant_sources s ON s.grant_id=g.grant_id
+             WHERE g.principal=?1 AND g.grantee_principal=?2 AND g.authority_kind='invoke'
+               AND g.connection_id IN (SELECT connection_id FROM catalog_plugin_installs)
+             ORDER BY g.connection_id, g.agent_id, g.grant_id",
+        )?;
+        let mut rows = query.query((OWNER, PLUGIN_CARRIER))?;
+        let mut grants = BTreeMap::<String, Self>::new();
+        while let Some(row) = rows.next()? {
+            grants
+                .entry(row.get(8)?)
+                .or_insert_with(|| Self(Vec::new()))
+                .0
+                .push(map_grant(row)?);
+        }
+        Ok(grants)
     }
 
     fn module(&self, served: &Served, now: i64) -> Option<&Grant> {
@@ -216,6 +227,53 @@ impl Grants {
             .filter_map(|grant| Some((package.to_owned(), grant.agent_id.clone()?)))
             .collect()
     }
+}
+
+fn map_grant(row: &rusqlite::Row<'_>) -> rusqlite::Result<Grant> {
+    Ok(Grant {
+        id: row.get(0)?,
+        agent_id: row.get(1)?,
+        expires_at: row.get(2)?,
+        risk: Risk::parse(&row.get::<_, String>(3)?),
+        selectors: parse_json_column(&row.get::<_, String>(4)?)?,
+        source: row
+            .get::<_, Option<String>>(5)?
+            .zip(row.get(6)?)
+            .map(|(kind, id)| RecordedSource { kind, id }),
+        plugin_invoke: row.get(7)?,
+    })
+}
+
+/// Every granted (package, agent) pair across all installed plugins, by the
+/// rule [`access_on_conn`] applies to one pair, read with two queries rather
+/// than several per plugin. A plugin whose installed manifest is missing or
+/// unreadable has no granted pair here; the per-pair reads fail instead.
+/// Recovery-pending plugins are not excluded; callers apply that rule.
+fn installed_pairs_on_conn(conn: &Connection, now: i64) -> rusqlite::Result<Pairs> {
+    let mut grants = Grants::read_installed(conn)?;
+    let mut query = conn.prepare(
+        "SELECT i.package, i.connection_id, m.manifest_json FROM catalog_plugin_installs i
+         LEFT JOIN app_manifests m ON m.principal=?1 AND m.key=i.key AND m.plugin_package=i.package",
+    )?;
+    let installs = query.query_map([CATALOG_PRINCIPAL], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut pairs = Pairs::new();
+    for install in installs {
+        let (package, connection, manifest) = install?;
+        let Some(grants) = grants.remove(&connection) else {
+            continue;
+        };
+        let served = manifest
+            .and_then(|json| parse_json_column::<AppManifest>(&json).ok())
+            .and_then(|manifest| Served::new(&manifest));
+        pairs.extend(grants.pairs(&package, served.as_ref(), now));
+    }
+    Ok(pairs)
 }
 
 pub(super) struct JournalIds(BTreeSet<String>);
@@ -642,15 +700,73 @@ impl PlexusStore {
                 "plugin grant recovery is pending".into(),
             ));
         }
-        let result = if changes_overview {
-            self.inner.with_overview_write(|conn| work(conn))
-        } else {
-            self.inner.with_conn_fenced(|conn| work(conn))
-        };
-        if result.is_ok() {
-            self.plugin_recovery.clear();
+        // The connections overview shows how many agents each plugin is granted
+        // to, so any write that moves a granted pair must wake its watchers,
+        // even when the write is not otherwise an overview change.
+        let result = self.inner.with_conn_fenced(|conn| {
+            let rows_before = conn.total_changes();
+            let pairs_before = installed_pairs_on_conn(conn, now_ms())?;
+            let value = work(conn)?;
+            let changed = (changes_overview && conn.total_changes() != rows_before)
+                || installed_pairs_on_conn(conn, now_ms())? != pairs_before;
+            Ok((value, changed))
+        });
+        // A write that began recovery hid its plugin's grants from readers
+        // until now, so a reader may have counted them as gone meanwhile.
+        let began_recovery = self.plugin_recovery.is_pending(|_| true);
+        match result {
+            Ok((value, changed)) => {
+                self.plugin_recovery.clear();
+                if changed || began_recovery {
+                    self.inner.mark_overview_structure();
+                }
+                Ok(value)
+            }
+            Err(error) => {
+                if began_recovery {
+                    self.inner.mark_overview_structure();
+                }
+                Err(error)
+            }
         }
-        result
+    }
+
+    /// How many agents each installed plugin is granted to, by package, read
+    /// in the caller's transaction. Counts the pairs
+    /// [`Self::catalog_plugin_access_list`] reports as granted, including its
+    /// rule that a plugin awaiting grant recovery has no granted agent; the
+    /// caller passes the result through
+    /// [`Self::without_recovering_plugin_counts`] after its read ends.
+    pub(in crate::storage) fn plugin_grant_counts_on_conn(
+        &self,
+        conn: &Connection,
+    ) -> rusqlite::Result<BTreeMap<String, usize>> {
+        let mut counts = BTreeMap::new();
+        for install in installs_on_conn(conn)? {
+            counts.insert(install.package, 0);
+        }
+        for (package, _) in installed_pairs_on_conn(conn, now_ms())? {
+            *counts.entry(package).or_default() += 1;
+        }
+        Ok(self.without_recovering_plugin_counts(counts))
+    }
+
+    /// Zero the counts of plugins whose grant recovery is pending. Applied
+    /// again after the read, as the access reads do, because recovery can
+    /// begin while the read is running.
+    pub(in crate::storage) fn without_recovering_plugin_counts(
+        &self,
+        mut counts: BTreeMap<String, usize>,
+    ) -> BTreeMap<String, usize> {
+        for (package, count) in &mut counts {
+            if self
+                .plugin_recovery
+                .is_pending(|packages| packages.values().any(|name| name == package))
+            {
+                *count = 0;
+            }
+        }
+        counts
     }
 
     pub fn catalog_plugin_awaiting_recovery(&self, connection_id: &str) -> bool {
@@ -820,6 +936,8 @@ impl PlexusStore {
             current_pairs(conn, packages.values(), now_ms())
         })?;
         self.plugin_recovery.clear();
+        // Readers counted the recovering plugins as having no granted agent.
+        self.inner.mark_overview_structure();
         Ok(Some(
             before
                 .difference(&after)
