@@ -9,6 +9,7 @@ mod added_mcp;
 mod app_ops;
 mod email_send;
 mod local_mcp;
+mod plugin_sign_in_watch;
 mod sign_in_scopes;
 mod tools;
 
@@ -1082,6 +1083,7 @@ async fn connections_app_samples() {
     samples.extend(tools::capture().await);
     samples.extend(added_mcp::capture().await);
     samples.extend(sign_in_scopes::capture().await);
+    samples.extend(plugin_sign_in_watch::capture().await);
     crate::test_fixtures::check_captured_samples(
         "connections-app-v1",
         "PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES",

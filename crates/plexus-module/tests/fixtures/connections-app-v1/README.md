@@ -32,6 +32,20 @@ recorded frames, not additional fields on the wire.
   committed connection health change, a search count change, and cancellation.
   The third `StreamData` has the same digest as the second; clients re-read the
   overview for counts. `StreamEnd` has no wire body (`null` in the capture).
+- `plugin-sign-in-watch.json`: an installed server-listed plugin
+  (`https://mcp.example.test/mcp`) waits for sign-in (`auth_required`). The
+  app reads `connections.overview {}` and opens `connections.watch` with its
+  digest, so no frame is sent at first. Each entry in `steps` is one change
+  and what the app sees after it: the watch `frame`, a fresh `overview`
+  whose digest equals the frame's, and the `connections.tools` reply read
+  just after it. In the first step the vault listing
+  (`credential.list_scoped`) gains an `mcp` row whose `resource` is the
+  plugin's exact address; reconcile binds it, so the row reads `active` with
+  that `credential`, and the tool list is still empty. In the second step
+  discovery stores the server's `tools/list` result: one read-only tool and
+  one that is not. `setup` holds the vault listing before sign-in. The
+  labels `setup`, `steps`, `change`, `credential.list_scoped` and
+  `tools/list` name the recorded inputs; they are not wire fields.
 - `monthly-limit.json`: set, replace and clear results, and all refusals. The
   store failure comes from a SQLite trigger rejecting the audit row; the limit
   and audit roll back together. `detail.retryable` describes that refusal.
