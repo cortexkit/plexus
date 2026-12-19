@@ -164,7 +164,7 @@ impl RouteFactBus {
         body: Vec<u8>,
     ) -> Result<(), &'static str> {
         use plexus_core::event_key::PLUGIN_ACCESS_CHANGED;
-        if body.len() > 4096 {
+        if body.len() > PLUGIN_ACCESS_BODY_LIMIT {
             return Err("plugin_access_notice_invalid");
         }
         let filters =
@@ -197,6 +197,9 @@ impl RouteFactBus {
         Ok(())
     }
 }
+
+/// The largest `plugin_access_changed` body, in bytes, that the bus publishes.
+pub(crate) const PLUGIN_ACCESS_BODY_LIMIT: usize = 4096;
 
 pub(crate) fn plugin_access_headers<'a>(
     agent: &'a str,

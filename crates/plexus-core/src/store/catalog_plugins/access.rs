@@ -14,6 +14,43 @@ pub struct PluginPairChange {
     pub package: String,
     pub agent_id: String,
     pub state: PluginAccessState,
+    /// The install's display name and one-line summary, read in the same
+    /// write that changed access, so a notice for a removed plugin still
+    /// names it. `None` when the install has no stored value.
+    pub title: Option<String>,
+    pub summary: Option<String>,
+}
+
+/// Display name and summary by package, for the notices a write reports.
+pub(super) type Labels = BTreeMap<String, (Option<String>, Option<String>)>;
+
+/// The stored title and summary of each install, ignoring blank values.
+pub(super) fn labels<'a>(installs: impl IntoIterator<Item = &'a Install>) -> Labels {
+    let present = |value: &Option<String>| value.clone().filter(|text| !text.trim().is_empty());
+    installs
+        .into_iter()
+        .map(|install| {
+            (
+                install.package.clone(),
+                (
+                    present(&install.capability_title),
+                    present(&install.capability_summary),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// [`labels`] for the named packages that are still installed.
+pub(super) fn labels_on_conn<'a>(
+    conn: &Connection,
+    packages: impl IntoIterator<Item = &'a String>,
+) -> rusqlite::Result<Labels> {
+    let mut installs = Vec::new();
+    for package in packages {
+        installs.extend(install_for_package(conn, package)?);
+    }
+    Ok(labels(&installs))
 }
 
 /// One installed plugin with the calling agent's access state, as reported
@@ -629,19 +666,38 @@ fn one_package(install: &Install) -> BTreeMap<String, String> {
     BTreeMap::from([(install.connection_id.clone(), install.package.clone())])
 }
 
-pub(super) fn pair_changes(before: &Pairs, after: &Pairs) -> Vec<PluginPairChange> {
+pub(super) fn pair_changes(
+    before: &Pairs,
+    after: &Pairs,
+    labels: &Labels,
+) -> Vec<PluginPairChange> {
     before
         .symmetric_difference(after)
-        .map(|key| PluginPairChange {
-            package: key.0.clone(),
-            agent_id: key.1.clone(),
-            state: if before.contains(key) {
+        .map(|key| {
+            let state = if before.contains(key) {
                 PluginAccessState::None
             } else {
                 PluginAccessState::Granted
-            },
+            };
+            labelled(&key.0, &key.1, state, labels)
         })
         .collect()
+}
+
+pub(super) fn labelled(
+    package: &str,
+    agent_id: &str,
+    state: PluginAccessState,
+    labels: &Labels,
+) -> PluginPairChange {
+    let (title, summary) = labels.get(package).cloned().unwrap_or_default();
+    PluginPairChange {
+        package: package.into(),
+        agent_id: agent_id.into(),
+        state,
+        title,
+        summary,
+    }
 }
 
 pub(super) fn current_pairs<'a>(
@@ -924,7 +980,7 @@ impl PlexusStore {
             };
             (pending.packages.clone(), pending.granted_before.clone())
         };
-        let after = self.inner.with_conn_fenced(|conn| {
+        let (after, names) = self.inner.with_conn_fenced(|conn| {
             if let Some(path) = self.grant_journal.as_deref() {
                 grant_journal::scan(path, |entry| {
                     grant_journal::apply(conn, &entry)
@@ -933,7 +989,10 @@ impl PlexusStore {
                 })
                 .map_err(journal_error)?;
             }
-            current_pairs(conn, packages.values(), now_ms())
+            Ok((
+                current_pairs(conn, packages.values(), now_ms())?,
+                labels_on_conn(conn, packages.values())?,
+            ))
         })?;
         self.plugin_recovery.clear();
         // Readers counted the recovering plugins as having no granted agent.
@@ -941,10 +1000,8 @@ impl PlexusStore {
         Ok(Some(
             before
                 .difference(&after)
-                .map(|(package, agent_id)| PluginPairChange {
-                    package: package.clone(),
-                    agent_id: agent_id.clone(),
-                    state: PluginAccessState::None,
+                .map(|(package, agent_id)| {
+                    labelled(package, agent_id, PluginAccessState::None, &names)
                 })
                 .collect(),
         ))
@@ -1028,7 +1085,7 @@ impl PlexusStore {
             };
             Ok(PluginGrantOutcome::Applied {
                 state,
-                pair_changes: pair_changes(&before, &after),
+                pair_changes: pair_changes(&before, &after, &labels([&install])),
             })
         })
     }
@@ -1132,7 +1189,7 @@ impl PlexusStore {
                 .into_iter()
                 .map(|grant| (grant.id, grant.agent_id))
                 .collect(),
-            pair_changes: pair_changes(&before, &after),
+            pair_changes: pair_changes(&before, &after, &labels([&install])),
         }))
     }
 
@@ -1174,7 +1231,7 @@ impl PlexusStore {
                 append_audit_for(conn, Some(audit), &summary)?;
             }
             let after = current_pairs(conn, [&package], now)?;
-            Ok(Some(pair_changes(&before, &after)))
+            Ok(Some(pair_changes(&before, &after, &labels([&install]))))
         })
     }
 

@@ -76,7 +76,8 @@ recorded frames, not additional fields on the wire.
 - `mcp-overview-row.json`: an added server carries `origin: "added"` and its
   unmodified `url`. Its local plugin identity is not a catalog package.
 - `mcp-access.json`: the row shown to a Fonso without access, and the
-  notices for a Fonso who was picked and then lost access on removal.
+  notices for a Fonso who was picked and then lost access on removal. Both
+  notices name the server as the person did.
 - `overview-two-addresses.json`: the body of `connections.overview {}` with two
   installed server-listed MCP plugins whose transport addresses differ only in
   path: `https://Mcp.example.com/team-a` and `https://Mcp.example.com/team-b`,

@@ -27,7 +27,9 @@
       "body": {
         "agent_id": "fixture-agent",
         "package": "@local/plugin-teamdocs",
-        "state": "granted"
+        "state": "granted",
+        "summary": "Provides tools from an MCP server added by the operator.",
+        "title": "Team docs"
       },
       "headers": {
         "agent": "fixture-agent",
@@ -39,7 +41,9 @@
       "body": {
         "agent_id": "fixture-agent",
         "package": "@local/plugin-teamdocs",
-        "state": "none"
+        "state": "none",
+        "summary": "Provides tools from an MCP server added by the operator.",
+        "title": "Team docs"
       },
       "headers": {
         "agent": "fixture-agent",

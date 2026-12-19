@@ -493,7 +493,21 @@ pub(super) fn publish_recovery(state: &ModuleState, changes: &[PluginPairChange]
 }
 
 pub(super) fn event_body(change: &PluginPairChange) -> Value {
-    json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)})
+    let mut body =
+        json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)});
+    // A missing name or summary is left out rather than sent as null or "".
+    let base = body.clone();
+    for (member, value) in [("title", &change.title), ("summary", &change.summary)] {
+        if let Some(text) = value.as_deref().filter(|text| !text.trim().is_empty()) {
+            body[member] = json!(text);
+        }
+    }
+    // The bus refuses bodies over 4096 bytes. Losing the name is better
+    // than losing the notice.
+    if body.to_string().len() > crate::bus::PLUGIN_ACCESS_BODY_LIMIT {
+        return base;
+    }
+    body
 }
 
 pub(super) fn bus_sink(
@@ -574,6 +588,12 @@ pub(crate) mod tests {
     }
 
     type Notices = Arc<Mutex<Vec<Value>>>;
+
+    /// The `plugin_access_changed` body for the Notion fixture install.
+    pub(crate) fn notice(agent: &str, state: &str) -> Value {
+        json!({"agent_id":agent, "package":PACKAGE, "state":state,
+            "title":TITLE, "summary":"Finds pages in a workspace."})
+    }
 
     fn module(
         store: Arc<PlexusStore>,
@@ -958,6 +978,32 @@ pub(crate) mod tests {
             .all(|op| op != GRANT));
     }
 
+    #[test]
+    fn notice_body_omits_a_missing_or_blank_title_or_summary() {
+        let change = |title: Option<&str>, summary: Option<&str>| PluginPairChange {
+            package: PACKAGE.into(),
+            agent_id: A.into(),
+            state: PluginAccessState::Granted,
+            title: title.map(Into::into),
+            summary: summary.map(Into::into),
+        };
+        assert_eq!(
+            event_body(&change(Some(TITLE), None)),
+            json!({"agent_id":A, "package":PACKAGE, "state":"granted", "title":TITLE})
+        );
+        assert_eq!(
+            event_body(&change(Some(" "), Some(""))),
+            json!({"agent_id":A, "package":PACKAGE, "state":"granted"})
+        );
+        // Labels that would push the body over the bus limit are dropped,
+        // not the notice.
+        let long = "x".repeat(crate::bus::PLUGIN_ACCESS_BODY_LIMIT);
+        assert_eq!(
+            event_body(&change(Some(TITLE), Some(&long))),
+            json!({"agent_id":A, "package":PACKAGE, "state":"granted"})
+        );
+    }
+
     #[tokio::test]
     async fn switch_round_trip_pins_replies_and_committed_notices() {
         let store = Arc::new(test_support::open_memory_store("plugin-switch"));
@@ -972,7 +1018,7 @@ pub(crate) mod tests {
         let granted = switch(&state, &service, GET, A).await;
         assert_eq!(grant, json!({"result":{"state":"granted"}}));
         assert_eq!(grant, granted);
-        let event = json!({"agent_id":A, "package":PACKAGE, "state":"granted"});
+        let event = notice(A, "granted");
         let published = take(&notices);
         assert_eq!(published, [event]);
         assert_eq!(switch(&state, &direct, GRANT, A).await, granted);
@@ -984,7 +1030,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             take(&notices),
-            [json!({"agent_id":B,"package":PACKAGE,"state":"granted"})]
+            [notice(B, "granted")]
         );
         let grants = store.list_all_grants("direct").unwrap();
         assert_eq!(
@@ -995,7 +1041,7 @@ pub(crate) mod tests {
         assert_eq!(revoke, none);
         assert_eq!(
             take(&notices),
-            [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+            [notice(A, "none")]
         );
         assert_eq!(switch(&state, &service, GET, B).await, granted);
         assert_eq!(switch(&state, &service, REVOKE, A).await, none);
@@ -1410,8 +1456,8 @@ pub(crate) mod tests {
         assert_eq!(
             losses,
             [
-                json!({"agent_id":A,"package":PACKAGE,"state":"none"}),
-                json!({"agent_id":B,"package":PACKAGE,"state":"none"})
+                notice(A, "none"),
+                notice(B, "none")
             ]
         );
         let list = Call::start(&state, &direct, json!({"method":"permissions.list"}))
@@ -1446,7 +1492,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             take(&notices),
-            [json!({"agent_id":A,"package":PACKAGE,"state":"granted"})]
+            [notice(A, "granted")]
         );
         assert_eq!(live_grant_rows(&path).len(), 2);
         assert_eq!(
@@ -1506,7 +1552,7 @@ pub(crate) mod tests {
                 assert_eq!(switch(&state, &service, REVOKE, A).await, fenced_get);
                 assert_eq!(
                     take(&notices),
-                    [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+                    [notice(A, "none")]
                 );
             }
             drop(db);
@@ -1556,7 +1602,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             take(&notices),
-            [json!({"agent_id":A,"package":PACKAGE,"state":"granted"})]
+            [notice(A, "granted")]
         );
         assert_eq!(
             switch(&state, &direct, GET, B).await["result"]["state"],
@@ -1626,7 +1672,7 @@ pub(crate) mod tests {
         let event = take(&notices);
         assert_eq!(
             event,
-            [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+            [notice(A, "none")]
         );
         assert_eq!(
             live_grant_rows(&path),

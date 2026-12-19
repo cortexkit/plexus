@@ -103,7 +103,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
         .any(|row| row.1.as_deref() == Some(A)));
     assert_eq!(
         take(&notices),
-        [json!({"agent_id":A,"package":PACKAGE,"state":"none"})]
+        [notice(A, "none")]
     );
     assert_eq!(
         Call::start(&state, &direct, body.clone()).reply().await,

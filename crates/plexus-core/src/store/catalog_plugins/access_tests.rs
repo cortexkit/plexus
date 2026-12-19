@@ -167,6 +167,8 @@ fn change(agent: &str, state: PluginAccessState) -> PluginPairChange {
         package: PACKAGE.into(),
         agent_id: agent.into(),
         state,
+        title: Some("Alpha".into()),
+        summary: Some("Finds pages in a workspace.".into()),
     }
 }
 
@@ -1176,4 +1178,60 @@ fn a_plugin_awaiting_grant_recovery_counts_no_fonso_and_both_steps_wake_watchers
         "finishing grant recovery did not wake overview watchers"
     );
     assert_eq!(plugin_count(&f), Some(0));
+}
+
+#[test]
+fn pair_changes_carry_the_install_title_and_summary_and_omit_a_missing_one() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &["A"]);
+    let named = |agent, state, summary: Option<&str>| PluginPairChange {
+        summary: summary.map(Into::into),
+        ..change(agent, state)
+    };
+    let set_summary = |summary: Option<&str>| {
+        f.store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE catalog_plugin_installs SET capability_summary=?1 WHERE package=?2",
+                (summary, PACKAGE),
+            )
+            .map(|_| ())
+        })
+    };
+
+    set_summary(None);
+    let PluginGrantOutcome::Applied { pair_changes, .. } = f
+        .store
+        .grant_catalog_plugin_access("B", PACKAGE, "v1", "request")
+        .unwrap()
+    else {
+        panic!("grant not applied");
+    };
+    assert_eq!(
+        pair_changes,
+        [named("B", PluginAccessState::Granted, None)]
+    );
+
+    // A blank stored summary is no summary.
+    set_summary(Some("  "));
+    assert_eq!(
+        f.store
+            .revoke_catalog_plugin_access("B", PACKAGE, "operator")
+            .unwrap(),
+        [named("B", PluginAccessState::None, None)]
+    );
+
+    // Removing the install still names it in the notice for each lost pair.
+    set_summary(Some("Finds pages in a workspace."));
+    let removed = f
+        .store
+        .apply_catalog_plugins_with_access("remove", &[], &BTreeSet::new(), &BTreeMap::new())
+        .unwrap();
+    assert_eq!(
+        removed.pair_changes,
+        [named(
+            "A",
+            PluginAccessState::None,
+            Some("Finds pages in a workspace.")
+        )]
+    );
 }

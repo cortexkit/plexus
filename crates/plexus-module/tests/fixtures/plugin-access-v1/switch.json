@@ -18,7 +18,9 @@
     "body": {
       "agent_id": "agent_0000000000000001",
       "package": "@cortexkit/plugin-notion",
-      "state": "granted"
+      "state": "granted",
+      "summary": "Finds pages in a workspace.",
+      "title": "Notion workspace"
     },
     "headers": {
       "agent": "agent_0000000000000001",

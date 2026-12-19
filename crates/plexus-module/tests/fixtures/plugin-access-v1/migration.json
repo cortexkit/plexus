@@ -56,6 +56,8 @@
   "plugin_access_changed": {
     "agent_id": "agent_0000000000000001",
     "package": "@cortexkit/plugin-notion",
-    "state": "none"
+    "state": "none",
+    "summary": "Finds pages in a workspace.",
+    "title": "Notion workspace"
   }
 }
