@@ -968,8 +968,8 @@ fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
 /// Each connection's `enabled_for` in the connections overview, or `None`
 /// when the row has no such member.
 fn enabled_for(f: &Fixture) -> BTreeMap<String, Option<u64>> {
-    let overview = serde_json::to_value(f.store.connections_overview(now_ms(), false).unwrap())
-        .unwrap();
+    let overview =
+        serde_json::to_value(f.store.connections_overview(now_ms(), false).unwrap()).unwrap();
     overview["connections"]
         .as_array()
         .unwrap()
@@ -1016,7 +1016,14 @@ fn overview_counts_the_fonsos_each_plugin_install_is_enabled_for() {
         .unwrap();
     f.apply("install", "v1", false, &["A", "B", "C"]);
     // A grant that does not cover every served action is not access.
-    f.insert_legacy("partial-d", Some("D"), "invoke", "read", r#"["search"]"#, None);
+    f.insert_legacy(
+        "partial-d",
+        Some("D"),
+        "invoke",
+        "read",
+        r#"["search"]"#,
+        None,
+    );
     assert_eq!(f.state("D"), PluginAccessState::None);
     assert_eq!(
         enabled_for(&f),
@@ -1046,7 +1053,10 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
             .unwrap()
     });
     assert_eq!(changes, [change("A", PluginAccessState::None)]);
-    assert!(woke, "a plugin_access revoke did not wake overview watchers");
+    assert!(
+        woke,
+        "a plugin_access revoke did not wake overview watchers"
+    );
     assert_eq!(plugin_count(&f), Some(3));
 
     let (changes, woke) = wakes_watchers(&f, || {
@@ -1055,9 +1065,13 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
             .unwrap()
     });
     assert!(changes.is_empty());
-    assert!(!woke, "a revoke that changed nothing woke overview watchers");
+    assert!(
+        !woke,
+        "a revoke that changed nothing woke overview watchers"
+    );
 
-    // Cingulate's durable revoke of a Permissions row.
+    // A durable revoke of a Permissions row, as the revoke events from the
+    // Permissions page apply it.
     let now = now_ms();
     let rows = crate::permissions::list(&f.store, Some("B"), now).unwrap();
     let row = rows
@@ -1076,7 +1090,10 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
         .unwrap()
     });
     assert_eq!(outcome, crate::permissions::DurableRevokeOutcome::Revoked);
-    assert!(woke, "a durable Permissions revoke did not wake overview watchers");
+    assert!(
+        woke,
+        "a durable Permissions revoke did not wake overview watchers"
+    );
     assert_eq!(plugin_count(&f), Some(2));
 
     // An administrator revoking one grant by id.
@@ -1095,7 +1112,10 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
             .unwrap()
     });
     assert_eq!(changes, [change("C", PluginAccessState::None)]);
-    assert!(woke, "an audited grant revoke did not wake overview watchers");
+    assert!(
+        woke,
+        "an audited grant revoke did not wake overview watchers"
+    );
     assert_eq!(plugin_count(&f), Some(1));
 
     // The retired-agent sweep revokes through the ordinary grant revoke.
@@ -1107,7 +1127,10 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
         crate::agent_retirement::sweep_retired_agents(&f.store, &registry).unwrap()
     });
     assert_eq!(sweep.agents_gone, ["D"]);
-    assert!(woke, "the retired-agent sweep did not wake overview watchers");
+    assert!(
+        woke,
+        "the retired-agent sweep did not wake overview watchers"
+    );
     assert_eq!(plugin_count(&f), Some(0));
 
     grant(&f, "E");
@@ -1136,7 +1159,10 @@ fn a_plugin_awaiting_grant_recovery_counts_no_fonso_and_both_steps_wake_watchers
             .apply_catalog_plugins("remove", &[], &BTreeSet::new())
     });
     assert!(removed.is_err());
-    assert!(woke, "a failed write left awaiting recovery did not wake overview watchers");
+    assert!(
+        woke,
+        "a failed write left awaiting recovery did not wake overview watchers"
+    );
     // The grants are still stored, but access reads them as gone.
     assert_eq!(f.invokes().len(), 3);
     assert!(f.store.catalog_plugin_awaiting_recovery(CONNECTION));
@@ -1145,6 +1171,9 @@ fn a_plugin_awaiting_grant_recovery_counts_no_fonso_and_both_steps_wake_watchers
         .sql_for_test(|conn| conn.execute_batch("DROP TRIGGER fail_removal_commit"));
     let (recovered, woke) = wakes_watchers(&f, || f.store.recover_catalog_plugin_grants().unwrap());
     assert_eq!(recovered.len(), 2);
-    assert!(woke, "finishing grant recovery did not wake overview watchers");
+    assert!(
+        woke,
+        "finishing grant recovery did not wake overview watchers"
+    );
     assert_eq!(plugin_count(&f), Some(0));
 }

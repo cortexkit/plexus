@@ -740,8 +740,8 @@ const NOTES_MANIFEST: &str = "notes-manifest";
 /// remote MCP server added for one Fonso.
 fn seed_enabled_for(store: &PlexusStore) {
     use plexus_core::storage::catalog_plugins::{
-        AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
-        InstallPicks, McpAuth, PluginCapability, PluginPackageAccess, ReviewedPlugin,
+        AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest, InstallPicks,
+        McpAuth, PluginCapability, PluginPackageAccess, ReviewedPlugin,
     };
     let tag = |package: &str| cortexkit_role_tool_provider::plugin_capability_tag(package, 1);
     let manifest = plexus_core::ingest_value(json!({
