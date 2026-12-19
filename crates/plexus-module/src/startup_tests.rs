@@ -68,12 +68,24 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let phone_bytes = format!("{},", serde_json::to_string(&json!({"surface":"management", "name":crate::connections_app::EMAIL_SENDERS, "audience":["phone"]})).unwrap());
     assert_eq!(comparable.matches(&operation_bytes).count(), 1);
     assert_eq!(comparable.matches(&phone_bytes).count(), 1);
+    // plugin_access_changed bodies gained optional title and summary members.
+    // Take their schemas out before the earlier pins, which predate them.
+    let plugin_schema =
+        plexus_core::event_body_schema::for_event(plexus_core::event_key::PLUGIN_ACCESS_CHANGED, 1)
+            .unwrap();
+    let mut before_labels = comparable.clone();
+    for member in ["title", "summary"] {
+        let schema = serde_json::to_string(&plugin_schema["properties"][member]).unwrap();
+        let bytes = format!(",\"{member}\":{schema}");
+        assert_eq!(before_labels.matches(&bytes).count(), 1, "{member}");
+        before_labels = before_labels.replacen(&bytes, "", 1);
+    }
     // tool-catalog-dynamic/v1 is the newest capability and doctor/v1 the one
     // before it. Leave both out of every earlier compatibility pin; the last
     // pin covers the whole manifest.
     let dynamic_capability = ",\"tool-catalog-dynamic/v1\"";
-    assert_eq!(comparable.matches(dynamic_capability).count(), 1);
-    let before_dynamic = comparable.replacen(dynamic_capability, "", 1);
+    assert_eq!(before_labels.matches(dynamic_capability).count(), 1);
+    let before_dynamic = before_labels.replacen(dynamic_capability, "", 1);
     let doctor_capability = ",\"doctor/v1\"]";
     assert_eq!(before_dynamic.matches(doctor_capability).count(), 1);
     let before_doctor = before_dynamic.replacen(doctor_capability, "]", 1);

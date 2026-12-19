@@ -1206,10 +1206,7 @@ fn pair_changes_carry_the_install_title_and_summary_and_omit_a_missing_one() {
     else {
         panic!("grant not applied");
     };
-    assert_eq!(
-        pair_changes,
-        [named("B", PluginAccessState::Granted, None)]
-    );
+    assert_eq!(pair_changes, [named("B", PluginAccessState::Granted, None)]);
 
     // A blank stored summary is no summary.
     set_summary(Some("  "));

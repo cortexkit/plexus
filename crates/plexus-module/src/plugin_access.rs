@@ -493,8 +493,7 @@ pub(super) fn publish_recovery(state: &ModuleState, changes: &[PluginPairChange]
 }
 
 pub(super) fn event_body(change: &PluginPairChange) -> Value {
-    let mut body =
-        json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)});
+    let mut body = json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)});
     // A missing name or summary is left out rather than sent as null or "".
     let base = body.clone();
     for (member, value) in [("title", &change.title), ("summary", &change.summary)] {
@@ -1028,10 +1027,7 @@ pub(crate) mod tests {
             approve(&state, &direct, B, "Let Lin use Notion workspace").await,
             granted
         );
-        assert_eq!(
-            take(&notices),
-            [notice(B, "granted")]
-        );
+        assert_eq!(take(&notices), [notice(B, "granted")]);
         let grants = store.list_all_grants("direct").unwrap();
         assert_eq!(
             grants.iter().filter(|g| g.state == "until_revoked").count(),
@@ -1039,10 +1035,7 @@ pub(crate) mod tests {
         );
         let revoke = switch(&state, &service, REVOKE, A).await;
         assert_eq!(revoke, none);
-        assert_eq!(
-            take(&notices),
-            [notice(A, "none")]
-        );
+        assert_eq!(take(&notices), [notice(A, "none")]);
         assert_eq!(switch(&state, &service, GET, B).await, granted);
         assert_eq!(switch(&state, &service, REVOKE, A).await, none);
         assert!(take(&notices).is_empty());
@@ -1453,13 +1446,7 @@ pub(crate) mod tests {
         let revoke = revoke.reply().await;
         assert_eq!(revoke, json!({"result":{"revoked":true}}));
         let losses = take(&notices);
-        assert_eq!(
-            losses,
-            [
-                notice(A, "none"),
-                notice(B, "none")
-            ]
-        );
+        assert_eq!(losses, [notice(A, "none"), notice(B, "none")]);
         let list = Call::start(&state, &direct, json!({"method":"permissions.list"}))
             .reply()
             .await;
@@ -1490,10 +1477,7 @@ pub(crate) mod tests {
             approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
-        assert_eq!(
-            take(&notices),
-            [notice(A, "granted")]
-        );
+        assert_eq!(take(&notices), [notice(A, "granted")]);
         assert_eq!(live_grant_rows(&path).len(), 2);
         assert_eq!(
             invoke(&state, B).await["error"]["code"],
@@ -1550,10 +1534,7 @@ pub(crate) mod tests {
             db.execute_batch("DROP TRIGGER fail_switch_revoke").unwrap();
             if recover_before_restart {
                 assert_eq!(switch(&state, &service, REVOKE, A).await, fenced_get);
-                assert_eq!(
-                    take(&notices),
-                    [notice(A, "none")]
-                );
+                assert_eq!(take(&notices), [notice(A, "none")]);
             }
             drop(db);
             drop(state);
@@ -1600,10 +1581,7 @@ pub(crate) mod tests {
             approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
-        assert_eq!(
-            take(&notices),
-            [notice(A, "granted")]
-        );
+        assert_eq!(take(&notices), [notice(A, "granted")]);
         assert_eq!(
             switch(&state, &direct, GET, B).await["result"]["state"],
             "none"
@@ -1670,10 +1648,7 @@ pub(crate) mod tests {
         .await;
         assert_eq!(revoked, json!({"result":{"outcome":"revoked"}}));
         let event = take(&notices);
-        assert_eq!(
-            event,
-            [notice(A, "none")]
-        );
+        assert_eq!(event, [notice(A, "none")]);
         assert_eq!(
             live_grant_rows(&path),
             [
