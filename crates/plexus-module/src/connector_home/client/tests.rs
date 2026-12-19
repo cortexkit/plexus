@@ -599,9 +599,9 @@ async fn insufficient_lease_refuses_at_real_rest_and_mcp_send_boundaries() {
     rig.decision(true).await;
     let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", vendor.local_addr().unwrap());
-    let rest = rest_reader(&rig.home, &endpoint);
+    let rest = rest_reader(&rig.home, &rig.store, &endpoint);
     let mcp = McpRemoteTransport::new(plexus_core::McpRemoteConfig::new(&endpoint))
-        .with_vendor_leg_gate(rig.home.vendor_gate());
+        .with_vendor_leg_gate(rig.home.vendor_gate(rig.store.clone()));
 
     let endpoint_task = tokio::spawn(async move {
         let (mut socket, request) = vendor_request(&vendor).await;
@@ -638,6 +638,7 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
     let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rest = rest_reader(
         &rig.home,
+        &rig.store,
         &format!("http://{}", vendor.local_addr().unwrap()),
     );
     let (seen, received) = tokio::sync::oneshot::channel();
@@ -659,6 +660,36 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
 
 const VENDOR_OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
 
+/// A search provider uses this computer's own key, so its leg is sent after
+/// the lease has lapsed, with no permit to take.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_provider_leg_is_sent_without_the_lease() {
+    let mut rig = Rig::new(100_000).await;
+    rig.notice(body(&samples("holding")[0], 0)).await;
+    rig.decision(true).await;
+    rig.store
+        .create_connection("direct", "fixture", "exa_rest")
+        .unwrap();
+    let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rest = rest_reader(
+        &rig.home,
+        &rig.store,
+        &format!("http://{}", vendor.local_addr().unwrap()),
+    );
+    let endpoint_task = tokio::spawn(async move {
+        let (mut socket, request) = vendor_request(&vendor).await;
+        assert!(request.starts_with(b"GET /read "));
+        socket.write_all(VENDOR_OK).await.unwrap();
+    });
+    rig.now.store(146_000, Ordering::SeqCst);
+    assert!(!rig.home.held());
+    assert!(rig.home.begin_act().is_err());
+    let reply = blocking_section(|| dispatch_read(&rest));
+    assert_eq!(reply.response, Some(json!({})), "{reply:?}");
+    timeout(LIMIT, endpoint_task).await.unwrap().unwrap();
+    rig.finish().await;
+}
+
 async fn vendor_request(vendor: &TcpListener) -> (TcpStream, Vec<u8>) {
     let (mut socket, _) = vendor.accept().await.unwrap();
     let mut request = Vec::new();
@@ -668,7 +699,11 @@ async fn vendor_request(vendor: &TcpListener) -> (TcpStream, Vec<u8>) {
     (socket, request)
 }
 
-fn rest_reader(home: &Arc<ConnectorHome>, endpoint: &str) -> RestTransport {
+fn rest_reader(
+    home: &Arc<ConnectorHome>,
+    store: &Arc<PlexusStore>,
+    endpoint: &str,
+) -> RestTransport {
     let mut config = RestConfig::new(endpoint);
     assert_eq!(config.request_timeout, Duration::from_secs(30));
     config.actions.insert(
@@ -678,7 +713,7 @@ fn rest_reader(home: &Arc<ConnectorHome>, endpoint: &str) -> RestTransport {
         }))
         .unwrap(),
     );
-    RestTransport::new(config).with_vendor_leg_gate(home.vendor_gate())
+    RestTransport::new(config).with_vendor_leg_gate(home.vendor_gate(store.clone()))
 }
 
 fn dispatch_read(transport: &dyn Transport) -> plexus_core::TransportResponse {

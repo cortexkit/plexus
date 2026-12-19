@@ -600,8 +600,19 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             if stop() {
                 break;
             }
+            let expired = now_ms >= pending.expires_at_ms;
+            // A read-back is an outside act on the record's connection. One
+            // that needs the connector home this machine lacks waits, still
+            // pending and unchanged, for a later sweep.
+            if !expired
+                && self
+                    .connector_home_denial(&pending.record.connection_id)
+                    .is_some()
+            {
+                continue;
+            }
             count += 1;
-            let result = if now_ms >= pending.expires_at_ms {
+            let result = if expired {
                 self.finish_reconcile(
                     &pending.record,
                     ReconcileResult::Ambiguous {

@@ -1080,8 +1080,11 @@ async fn older_vault_watch_error_connects_nothing_and_never_lists() {
         .is_empty());
 }
 
+/// Search providers use this computer's own vault keys, so a computer without
+/// the connector home still connects a new key's provider and revokes the
+/// connection of a removed key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_connector_home_no_connection_revoke_or_order_write_occurs() {
+async fn without_connector_home_search_keys_still_connect_and_revoke() {
     let state = fixture(true);
     Reconciler::default()
         .reconcile(&state, &only("exa"), 0, true)
@@ -1092,7 +1095,7 @@ async fn without_connector_home_no_connection_revoke_or_order_write_occurs() {
         health: state.health.clone(),
         runtime,
     });
-    let before = state.store().list_audit(OWNER).unwrap();
+    assert!(!unheld.runtime.connector_home.held());
     let mut reconciler = Reconciler::default();
     reconciler
         .reconcile(&unheld, &json!({"result":{"credentials":[]}}), 1, true)
@@ -1100,13 +1103,16 @@ async fn without_connector_home_no_connection_revoke_or_order_write_occurs() {
     reconciler
         .reconcile(&unheld, &only("kimi-for-coding"), 2, true)
         .unwrap();
-    assert_eq!(state.store().list_audit(OWNER).unwrap(), before);
-    assert_eq!(connections(state.store(), "exa_rest")[0].status, "active");
-    assert!(connections(state.store(), "kimi_rest").is_empty());
-    assert_eq!(
-        state.store().web_search_order().unwrap().unwrap(),
-        ["tavily", "exa"]
-    );
+    let actions: Vec<_> = state
+        .store()
+        .list_audit(OWNER)
+        .unwrap()
+        .into_iter()
+        .filter_map(|row| Some((row.connection_id?, row.action?)))
+        .collect();
+    assert!(actions.contains(&("conn-exa-rest".into(), "auto_key_removed".into())));
+    assert!(actions.contains(&("conn-web-search-kimi".into(), "auto_connected".into())));
+    assert_eq!(connections(state.store(), "kimi_rest").len(), 1);
 }
 
 #[path = "web_search_auto_app_tests.rs"]

@@ -37,7 +37,9 @@ fn mcp_lookup_reserves_lease_before_releasing_the_pool_map() {
         transport.entries.lock().unwrap().insert(
             "lease-gap".into(),
             Arc::new(PooledEntry {
-                state: Mutex::new(ConnectionEntry::build(&cfg, transport.clock.clone()).unwrap()),
+                state: Mutex::new(
+                    ConnectionEntry::build("lease-gap", &cfg, transport.clock.clone()).unwrap(),
+                ),
                 leases: AtomicUsize::new(0),
             }),
         );

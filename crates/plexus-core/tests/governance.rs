@@ -3576,7 +3576,7 @@ fn a_connector_home_trip_at_dispatch_abandons_and_audits_the_reservation() {
         .expect("an allowed write reserves");
     let guarded = engine
         .clone()
-        .with_connector_home_guard(Arc::new(|| Some(json!({"holder": "elsewhere"}))));
+        .with_connector_home_guard(Arc::new(|_| Some(json!({"holder": "elsewhere"}))));
     let outcome = guarded.revalidate_and_dispatch(&reservation);
     assert!(
         matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "connector_home_not_held"),
@@ -3620,7 +3620,7 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
         Arc::new(LoseHome(held.clone())),
         Arc::clone(seed_engine.transport()),
     )
-    .with_connector_home_guard(Arc::new(move || {
+    .with_connector_home_guard(Arc::new(move |_| {
         (!held.load(Ordering::SeqCst)).then(|| json!({"state":"not_held"}))
     }));
     let reservation = engine

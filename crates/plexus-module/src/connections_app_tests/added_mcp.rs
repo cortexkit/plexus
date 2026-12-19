@@ -47,6 +47,7 @@ fn offline_rig() -> (Scratch, Rig) {
     let scratch = Scratch::directory("added-mcp-app");
     let mut rig = Rig::new();
     let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    runtime.offline_added_discovery = true;
     runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
         &scratch.join("missing-connection.json"),
     ));

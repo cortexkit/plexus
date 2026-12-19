@@ -243,13 +243,15 @@ impl McpRoutePeer for FakeAdapter {
 }
 
 /// A rig whose adapter route is `adapter`. With `held` false the connector
-/// home lease is not held, so adding a server starts no discovery and the
+/// home lease is not held and adding a server starts no discovery (the
+/// offline switch, since discovery itself no longer needs the lease), so the
 /// test runs discovery itself.
 fn local_rig(adapter: &Arc<FakeAdapter>, held: bool) -> (Scratch, Rig) {
     let scratch = Scratch::directory("local-mcp-app");
     let mut rig = Rig::new();
     let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
     if !held {
+        runtime.offline_added_discovery = true;
         runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
             &scratch.join("missing-connection.json"),
         ));

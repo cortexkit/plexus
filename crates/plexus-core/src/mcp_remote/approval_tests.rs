@@ -261,7 +261,7 @@ fn the_answer_is_a_leg_the_connector_home_gate_can_refuse() {
     let counted = legs.clone();
     // Discovery and the first call are admitted; the role is lost before
     // the answer.
-    let gate = VendorLegGate::new(move || {
+    let gate = VendorLegGate::new(move |_connection_id| {
         if counted.fetch_add(1, Ordering::SeqCst) < 2 {
             Ok(None)
         } else {

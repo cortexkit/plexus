@@ -73,6 +73,7 @@ pub(super) fn download(
         credential,
         deadline,
         gate,
+        &request.connection_id,
     ) {
         Ok(url) => url,
         Err(response) => return artifact_response(*response),
@@ -85,7 +86,7 @@ pub(super) fn download(
     };
     // Fresh request: the API's Authorization and custom credential headers stay behind.
     let storage = client.get(url.clone());
-    let leg = match gate.enter() {
+    let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
         Err(message) => return TransportResponse::connector_home_refusal(message),
     };

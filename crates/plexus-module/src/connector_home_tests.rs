@@ -3,8 +3,8 @@ use crate::connector_home::{ConnectorHome, RolePeer};
 use std::sync::Mutex;
 use subc_protocol::ErrorBody;
 
-const NOT_ACTIVE_SUMMARY: &str =
-    "Not active yet: Agents and Projects hasn't given this computer the service connections role.";
+const NOT_WATCHING_SUMMARY: &str =
+    "Not watching GitHub yet: Agents and Projects hasn't given this computer the GitHub watching role.";
 
 struct Double {
     replies: Mutex<std::collections::VecDeque<Result<Value, ErrorBody>>>,
@@ -55,13 +55,9 @@ fn fixture(home: Arc<ConnectorHome>) -> (Scratch, Arc<ModuleState>) {
     };
     let mut runtime = runtime_for_test(Arc::new(PlexusStore::open(&descriptor).unwrap()));
     runtime.connector_home = home.clone();
-    runtime.engine = runtime.engine.with_connector_home_guard(Arc::new(move || {
-        if home.held() {
-            None
-        } else {
-            Some(home.status())
-        }
-    }));
+    runtime.engine = runtime
+        .engine
+        .with_connector_home_guard(home.governance_guard(Arc::clone(&runtime.store)));
     (
         scratch,
         Arc::new(ModuleState {
@@ -78,6 +74,9 @@ fn call_tool(state: &Arc<ModuleState>, name: &str, op: &str) -> Value {
     } else {
         json!({"op":op})
     };
+    call_tool_with(state, name, arguments)
+}
+fn call_tool_with(state: &Arc<ModuleState>, name: &str, arguments: Value) -> Value {
     let object = json!({"name":name,"arguments":arguments});
     let frame = Frame::build_with_version(
         PROTOCOL_VERSION,
@@ -94,15 +93,15 @@ fn call_tool(state: &Arc<ModuleState>, name: &str, op: &str) -> Value {
     facade_tool_reply(&frame, object.as_object().unwrap(), state, &routes).unwrap()
 }
 #[test]
-fn unknown_refuses_every_facade_effect_before_dispatch() {
+fn unknown_refuses_every_leased_facade_effect_before_dispatch() {
     let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
+    // Calls that name no connection, request or ticket cannot be classified,
+    // so they need the lease.
     for (name, op) in [
         ("invoke", "call"),
         ("github", "bot_request"),
         ("github_read", ""),
         ("github_react", ""),
-        ("web_search", "search"),
-        ("github_code_search", ""),
         ("requests", "approve"),
         ("requests", "deny"),
         ("connections", "connect"),
@@ -115,6 +114,14 @@ fn unknown_refuses_every_facade_effect_before_dispatch() {
         );
         assert_eq!(reply["error"]["transmission"], "not_sent");
         assert_eq!(reply["error"]["connectorHome"]["state"], "unknown");
+    }
+    // Search uses this computer's own provider connections.
+    for (name, op) in [("web_search", "search"), ("github_code_search", "")] {
+        let reply = call_tool(&state, name, op);
+        assert_ne!(
+            reply["error"]["code"], "connector_home_not_held",
+            "{name}/{op}: {reply}"
+        );
     }
     assert_ne!(
         call_tool(&state, "connections", "list")["error"]["code"],
@@ -135,6 +142,41 @@ fn agent_binding_reads_do_not_require_connector_home() {
     let reply = call_tool(&state, "github", "bindings.read_for_agent");
     assert_eq!(reply["error"]["code"], "invalid_request");
     assert_eq!(reply["error"]["field"], "agent_id");
+}
+
+#[test]
+fn invoke_is_decided_by_the_connection_it_names() {
+    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
+    state
+        .store()
+        .create_connection("direct", "conn-github-prs", "github")
+        .unwrap();
+    state
+        .store()
+        .create_connection("direct", "conn-exa-rest", "exa_rest")
+        .unwrap();
+    let invoke = |connection: &str| {
+        call_tool_with(
+            &state,
+            "invoke",
+            json!({"op":"call","connection":connection,"action":"search","args":{}}),
+        )
+    };
+    // An operator GitHub connection and a connection nobody can classify both
+    // need the lease.
+    for connection in ["conn-github-prs", "conn-unknown"] {
+        let reply = invoke(connection);
+        assert_eq!(
+            reply["error"]["code"], "connector_home_not_held",
+            "{connection}: {reply}"
+        );
+        assert_eq!(reply["error"]["transmission"], "not_sent");
+    }
+    // A search provider's connection passes the connector-home check; the
+    // bare fixture call then fails for its own reasons, never for the lease.
+    let reply = invoke("conn-exa-rest");
+    assert_ne!(reply["error"]["code"], "connector_home_not_held", "{reply}");
+    assert!(reply["error"].is_object(), "{reply}");
 }
 
 #[test]
@@ -232,7 +274,7 @@ fn health_reports_unknown_degraded_and_held_state() {
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
     assert_eq!(value["detail"], "connector_home_not_held");
-    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(value["metrics"]["connectorHome"]["state"], "unknown");
     home.refresh().unwrap();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
@@ -247,7 +289,7 @@ fn health_reports_unknown_degraded_and_held_state() {
 }
 
 #[test]
-fn health_reports_not_active_for_unknown_stale_and_integrity_failed_reads() {
+fn health_reports_not_watching_for_unknown_stale_and_integrity_failed_reads() {
     for (reply, expected_state) in [
         (Ok(role_answer(false, false, false)), "unknown"),
         (Ok(role_answer(true, false, true)), "unknown"),
@@ -259,7 +301,7 @@ fn health_reports_not_active_for_unknown_stale_and_integrity_failed_reads() {
         let value = serde_json::to_value(connector_home_health(&state)).unwrap();
         assert_eq!(value["status"], "degraded", "{reply:?}");
         assert_eq!(value["detail"], "connector_home_not_held", "{reply:?}");
-        assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY, "{reply:?}");
+        assert_eq!(value["summary"], NOT_WATCHING_SUMMARY, "{reply:?}");
         assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
     }
 }
@@ -273,7 +315,7 @@ async fn health_reports_bus_outage_alongside_other_degraded_reasons() {
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     let detail = value["detail"].as_str().unwrap();
     assert!(detail.contains("bus_unreachable:"), "{detail}");
     assert!(detail.contains("connector_home_not_held"), "{detail}");
@@ -285,7 +327,7 @@ async fn health_reports_bus_outage_alongside_other_degraded_reasons() {
     state.health.note_bus_connected();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(
         value["detail"],
         "event notice publishing is failing; see lastPublishError; connector_home_not_held"
@@ -308,9 +350,9 @@ fn health_reports_the_runtime_transports_panic_recoveries() {
     assert_eq!(value["metrics"]["transportPanicRecoveryAgeMs"], Value::Null);
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unknown_skips_whole_scheduler_pass() {
+async fn unknown_still_runs_the_scheduler_pass() {
     let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    // Ten test ticks: a scheduler that ran a pass would stamp it within one.
+    // Ten test ticks: the scheduler stamps a pass within one.
     const UNHELD_WAIT_MS: u64 = 10 * crate::test_support::TEST_SCHEDULER_TICK.as_millis() as u64;
     let (shutdown, stop) = mpsc::channel(1);
     let task = crate::test_support::spawn_test_scheduler(state.clone(), stop);
@@ -318,21 +360,23 @@ async fn unknown_skips_whole_scheduler_pass() {
     drop(shutdown);
     task.await.unwrap();
     let value = serde_json::to_value(state.health.report()).unwrap();
-    assert!(value["metrics"]["schedulerPassAgeMs"].as_u64().unwrap() >= UNHELD_WAIT_MS);
+    assert!(value["metrics"]["schedulerPassAgeMs"].as_u64().unwrap() < UNHELD_WAIT_MS);
 }
 
 #[test]
-fn unknown_core_guard_refuses_reservations_and_approved_execution() {
+fn unknown_core_guard_refuses_reservations_on_unclassified_connections() {
     let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
     let request = plexus_core::AuthorizationRequest::new("direct", "missing", "action", json!({}));
     let denial = state.runtime.engine.authorize(request).unwrap_err();
     assert_eq!(denial.reason_code(), "connector_home_not_held");
+    // Approval looks the request up first: a request that does not exist has
+    // no connection to act on, so nothing is classified or sent.
     let denial = state
         .runtime
         .engine
         .approve_request("direct", "missing", "direct")
         .unwrap_err();
-    assert_eq!(denial.reason_code(), "connector_home_not_held");
+    assert_eq!(denial.reason_code(), "approval_missing");
 }
 
 /// Require an explicit entry for every served tool in `TOOL_EFFECTS`, which
@@ -358,7 +402,7 @@ fn every_advertised_tool_has_a_connector_home_decision() {
         assert!(
             crate::connector_home::TOOL_EFFECTS
                 .iter()
-                .any(|(tool, _)| *tool == name),
+                .any(|(tool, _, _)| *tool == name),
             "tool {name} has no connector-home decision in TOOL_EFFECTS"
         );
     }
@@ -575,8 +619,8 @@ fn health_reports_standby_with_anonymous_and_named_peer_holder() {
     ])));
     let (_scratch, state) = fixture(home.clone());
     for summary in [
-        "Standing by: another computer runs service connections.",
-        "Standing by: Studio Mac runs service connections.",
+        "Standing by: another computer watches GitHub.",
+        "Standing by: Studio Mac watches GitHub.",
     ] {
         home.refresh().unwrap();
         assert!(!home.held(), "standby must not admit connector effects");
@@ -589,7 +633,7 @@ fn health_reports_standby_with_anonymous_and_named_peer_holder() {
 }
 
 #[test]
-fn health_reports_not_active_for_stale_peer_hold_even_after_standby() {
+fn health_reports_not_watching_for_stale_peer_hold_even_after_standby() {
     let fresh = peer_held_answer();
     let mut stale = fresh.clone();
     stale["stale"] = json!(true);
@@ -609,14 +653,14 @@ fn health_reports_not_active_for_stale_peer_hold_even_after_standby() {
         let value = serde_json::to_value(connector_home_health(&state)).unwrap();
         assert_eq!(value["status"], "degraded");
         assert_eq!(value["detail"], "connector_home_not_held");
-        assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+        assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
         assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
         assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
     }
 }
 
 #[test]
-fn health_reports_not_active_for_a_legacy_reader_without_held_elsewhere() {
+fn health_reports_not_watching_for_a_legacy_reader_without_held_elsewhere() {
     let mut legacy = peer_held_answer();
     legacy.as_object_mut().unwrap().remove("held_elsewhere");
     let home = Arc::new(ConnectorHome::new(Double::new(vec![Ok(legacy)])));
@@ -625,7 +669,7 @@ fn health_reports_not_active_for_a_legacy_reader_without_held_elsewhere() {
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
     assert_eq!(value["detail"], "connector_home_not_held");
-    assert_eq!(value["summary"], NOT_ACTIVE_SUMMARY);
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(value["metrics"]["connectorHome"]["state"], "not_held");
     assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
 }
@@ -646,7 +690,7 @@ async fn health_reports_bus_outage_while_standing_by() {
     assert!(!detail.contains("connector_home_not_held"), "{detail}");
     assert_eq!(
         value["summary"],
-        "Standing by: another computer runs service connections."
+        "Standing by: another computer watches GitHub."
     );
 }
 
@@ -787,7 +831,7 @@ fn entorhinal_local_lease_reads_through_real_reader() {
             assert!(answer["holder"].is_string());
             assert_eq!(health["status"], "degraded");
             assert_eq!(health["detail"], "connector_home_not_held");
-            assert_eq!(health["summary"], NOT_ACTIVE_SUMMARY);
+            assert_eq!(health["summary"], NOT_WATCHING_SUMMARY);
         }
     }
     // A never-granted role answers for the role the request named, so the

@@ -771,8 +771,7 @@ async fn webhook_ci_on_circuit_breaker_watch_is_stored_and_published() {
                 &store,
                 &cortexkit_bus_naming::AccountNames::derive("box_test").unwrap(),
                 &publisher,
-                64,
-                &|| true
+                64
             )
             .await
             .unwrap(),

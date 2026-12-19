@@ -127,7 +127,7 @@ async fn admitted_event_bytes_match_github_in_storage_and_on_publish() {
 
         let publisher = MockPublisher::default();
         assert_eq!(
-            crate::bus::drain_pass(&store, &accounts, &publisher, 64, &|| true)
+            crate::bus::drain_pass(&store, &accounts, &publisher, 64)
                 .await
                 .unwrap(),
             2

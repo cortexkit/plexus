@@ -18,22 +18,31 @@ use crate::credentials::ResolvedCredential;
 use crate::fingerprint;
 
 type LeaseAdmission = Option<(Box<dyn Send>, Duration)>;
-type AdmitLeg = dyn Fn() -> Result<LeaseAdmission, String> + Send + Sync;
+type AdmitLeg = dyn Fn(&str) -> Result<LeaseAdmission, String> + Send + Sync;
 
 /// Fence each outbound leg after its local preparation and connection locks.
+/// The gate is asked with the leg's connection id, so it can admit acts that
+/// need no connector-home lease without a permit or a timeout clamp.
 /// Dropping the returned permit tells the lease holder the leg has settled.
 #[derive(Clone, Default)]
 pub struct VendorLegGate(Option<Arc<AdmitLeg>>);
 
 impl VendorLegGate {
-    pub fn new(admit: impl Fn() -> Result<LeaseAdmission, String> + Send + Sync + 'static) -> Self {
+    pub fn new(
+        admit: impl Fn(&str) -> Result<LeaseAdmission, String> + Send + Sync + 'static,
+    ) -> Self {
         Self(Some(Arc::new(admit)))
     }
 
-    pub(crate) fn enter(&self) -> Result<VendorLeg, String> {
+    pub(crate) fn enter(&self, connection_id: &str) -> Result<VendorLeg, String> {
         // Start the budget before asking the gate so admission work cannot extend it.
         let started = Instant::now();
-        let admission = self.0.as_ref().map(|admit| admit()).transpose()?.flatten();
+        let admission = self
+            .0
+            .as_ref()
+            .map(|admit| admit(connection_id))
+            .transpose()?
+            .flatten();
         let (permit, deadline) = match admission {
             Some((permit, remaining)) => (Some(permit), started.checked_add(remaining)),
             None => (None, None),

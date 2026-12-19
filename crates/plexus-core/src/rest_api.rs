@@ -716,7 +716,7 @@ impl RestTransport {
         let deadline = Instant::now()
             .checked_add(config.request_timeout)
             .unwrap_or_else(Instant::now);
-        let leg = match self.leg_gate.enter() {
+        let leg = match self.leg_gate.enter(&request.connection_id) {
             Ok(permit) => permit,
             Err(message) => return TransportResponse::connector_home_refusal(message),
         };

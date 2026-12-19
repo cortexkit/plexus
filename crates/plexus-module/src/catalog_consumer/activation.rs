@@ -666,14 +666,18 @@ pub(crate) fn refresh_tools(state: &ModuleState, ids: Vec<String>, refresh: bool
 }
 
 pub(crate) fn discover_added(state: &ModuleState, id: &str) {
-    if !state.runtime.connector_home.held()
+    #[cfg(test)]
+    if state.runtime.offline_added_discovery {
+        return;
+    }
+    if !state.runtime.connector_home.admits(state.store(), id)
         || !state.store().connection(OWNER, id).is_ok_and(|row| {
             row.is_some_and(|row| matches!(row.status.as_str(), "active" | "degraded"))
         })
     {
         return;
     }
-    // The transport checks the lease again before each outgoing MCP leg.
+    // The transport checks the connection's lease again before each outgoing MCP leg.
     let result = state.runtime.reconciler.health_probe_connection(
         OWNER,
         id,

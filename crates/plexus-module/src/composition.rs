@@ -196,6 +196,10 @@ pub struct ModuleRuntime {
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
     #[cfg(test)]
     pub(crate) plugin_access_fleet: Option<crate::plugin_access::tests::FixtureFleet>,
+    /// Keeps a test offline: added-server discovery, which now runs on every
+    /// computer, would otherwise reach the fixture's unreachable server.
+    #[cfg(test)]
+    pub(crate) offline_added_discovery: bool,
     pub(crate) plugin_tools: Arc<crate::tool_provider::PluginTools>,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
     pub connector_home: Arc<crate::connector_home::ConnectorHome>,
@@ -259,7 +263,7 @@ impl ModuleRuntime {
         let connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
             connection_file,
         ));
-        let leg_gate = connector_home.vendor_gate();
+        let leg_gate = connector_home.vendor_gate(Arc::clone(&store));
         let connect_diagnostics = plexus_core::VendorConnectDiagnostics::default();
         let mcp_transport = Arc::new(
             McpRemoteTransport::default()
@@ -287,7 +291,6 @@ impl ModuleRuntime {
         let agent_registry = production_agent_registry(connection_file);
         let github_handle_credentials = production_handle_credential_provider(connection_file);
         let consent_cards = production_consent_cards(connection_file);
-        let guard_home = Arc::clone(&connector_home);
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
             credentials,
@@ -297,13 +300,7 @@ impl ModuleRuntime {
                 local: Arc::clone(&local_mcp),
             }) as Arc<dyn Transport>,
         )
-        .with_connector_home_guard(Arc::new(move || {
-            if guard_home.held() {
-                None
-            } else {
-                Some(guard_home.refusal_status())
-            }
-        }))
+        .with_connector_home_guard(connector_home.governance_guard(Arc::clone(&store)))
         .with_grant_revoke_gate(Arc::default())
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: Arc::clone(&store),
@@ -336,6 +333,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            offline_added_discovery: false,
             plugin_tools,
             vault_peer,
             machine_id: None,
@@ -411,6 +410,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            offline_added_discovery: false,
             plugin_tools,
             vault_peer: None,
             machine_id: None,
@@ -485,6 +486,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            offline_added_discovery: false,
             plugin_tools,
             vault_peer: None,
             machine_id: None,
@@ -957,7 +960,7 @@ mod github_facade_wiring_tests {
         // refuses lets this test reach the check it is about: a bot write sent
         // straight to `authorize` is refused unless it came through the GitHub
         // bot-request entry point.
-        runtime.engine = runtime.engine.with_connector_home_guard(Arc::new(|| None));
+        runtime.engine = runtime.engine.with_connector_home_guard(Arc::new(|_| None));
         let denied = runtime.engine.authorize(AuthorizationRequest::new(
             "direct",
             "github-connection",

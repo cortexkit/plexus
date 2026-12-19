@@ -261,7 +261,7 @@ where
         mut request: AuthorizationRequest,
         preflight: bool,
     ) -> Result<Option<Reservation>, Denial> {
-        if let Some(denial) = self.connector_home_denial() {
+        if let Some(denial) = self.connector_home_denial(&request.connection_id) {
             return Err(denial);
         }
         // Early refusals use the submitted arguments only for their audit.

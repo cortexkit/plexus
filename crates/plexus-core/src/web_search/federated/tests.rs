@@ -435,7 +435,7 @@ fn connector_home_refusal_cannot_serve_cache_or_spend_rate_tokens() {
         let live = f.engine.clone();
         f.engine = f
             .engine
-            .with_connector_home_guard(Arc::new(|| Some(json!({"state":"unavailable"}))));
+            .with_connector_home_guard(Arc::new(|_| Some(json!({"state":"unavailable"}))));
         assert_eq!(
             f.search(&caller()).unwrap_err()["error"]["code"],
             "connector_home_not_held"

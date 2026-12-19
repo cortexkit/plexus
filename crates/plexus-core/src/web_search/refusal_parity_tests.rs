@@ -420,7 +420,7 @@ fn run_case(name: &str, tool: Tool) -> Option<[String; 2]> {
         "home_not_held" => {
             fixture.engine = fixture
                 .engine
-                .with_connector_home_guard(Arc::new(|| Some("not-held".into())));
+                .with_connector_home_guard(Arc::new(|_| Some("not-held".into())));
         }
         "store_failure" => {
             let db = rusqlite::Connection::open(fixture.path.path()).unwrap();

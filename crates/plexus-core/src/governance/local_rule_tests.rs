@@ -916,7 +916,7 @@ fn claim_refuses_a_late_deny_without_queueing_the_approval() {
     let mutation_engine = engine.clone();
     let rule = Arc::new(std::sync::Mutex::new(None));
     let saved_rule = rule.clone();
-    let engine = engine.with_connector_home_guard(Arc::new(move || {
+    let engine = engine.with_connector_home_guard(Arc::new(move |_| {
         // The second home check is the first dispatch fence, after the
         // approval passed authorization and acquired a reservation.
         if calls.fetch_add(1, Ordering::SeqCst) == 1 {

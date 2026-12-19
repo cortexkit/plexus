@@ -1,8 +1,12 @@
-//! Fence outside effects to the machine holding Entorhinal's connector-home lease.
+//! Fence the fleet's GitHub watching to the machine holding Entorhinal's
+//! connector-home lease. Plugin, added-server and search acts use this
+//! computer's own sign-ins and run without it; the store's
+//! `connector_home_lease` decides which is which.
 pub(crate) mod client;
 mod clock;
 mod gate;
-use plexus_core::SubcPrefrontalRoutePeer;
+use plexus_core::storage::ConnectorHomeLease;
+use plexus_core::{PlexusStore, SubcPrefrontalRoutePeer};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use subc_protocol::ErrorBody;
@@ -347,15 +351,53 @@ impl ConnectorHome {
         self.gate.begin().map(Some).ok_or(())
     }
 
-    pub(crate) fn vendor_gate(self: &Arc<Self>) -> plexus_core::transport::VendorLegGate {
+    /// The leg gate every vendor transport asks before it sends. A leg on a
+    /// connection that needs no connector-home lease (see
+    /// [`PlexusStore::connector_home_lease`]) goes out without a permit or a
+    /// timeout clamp; every other leg needs a live lease.
+    pub(crate) fn vendor_gate(
+        self: &Arc<Self>,
+        store: Arc<PlexusStore>,
+    ) -> plexus_core::transport::VendorLegGate {
         let home = self.clone();
-        plexus_core::transport::VendorLegGate::new(move || {
+        plexus_core::transport::VendorLegGate::new(move |connection_id| {
+            if !store.connector_home_lease(connection_id).required() {
+                return Ok(None);
+            }
             home.begin_act()
                 .map(|admission| {
                     admission
                         .map(|(permit, remaining)| (Box::new(permit) as Box<dyn Send>, remaining))
                 })
                 .map_err(|()| format!("connector home not held: {}", home.refusal_status()))
+        })
+    }
+
+    /// Whether this machine may act on `connection_id` now: always for a
+    /// connection that needs no connector-home lease, otherwise only while
+    /// the lease is held.
+    pub(crate) fn admits(&self, store: &PlexusStore, connection_id: &str) -> bool {
+        !store.connector_home_lease(connection_id).required() || self.held()
+    }
+
+    /// The tool refusal for an act classified as `lease`, or `None` when it may run.
+    pub(crate) fn refusal_for(&self, lease: ConnectorHomeLease) -> Option<Value> {
+        if lease.required() {
+            self.refusal()
+        } else {
+            None
+        }
+    }
+
+    /// The governance guard for this machine: an act on a connection that
+    /// needs the lease is refused with the refusal state while it is not held.
+    pub(crate) fn governance_guard(
+        self: &Arc<Self>,
+        store: Arc<PlexusStore>,
+    ) -> plexus_core::governance::ConnectorHomeGuard {
+        let home = self.clone();
+        Arc::new(move |connection_id: &str| {
+            (!home.admits(&store, connection_id)).then(|| home.refusal_status())
         })
     }
 
@@ -410,33 +452,89 @@ pub enum ToolEffect {
     Never,
 }
 
+/// Which connection a tool call acts on, for tools whose lease is decided by
+/// that connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActConnection {
+    /// `invoke op=call` names it in `connection`.
+    InvokeArgument,
+    /// The stored request named by `request_id`.
+    Request,
+    /// The connection the binding ticket `ticket_id` completes.
+    Ticket,
+    /// The call held under `arguments.call_key` by `carrier` (or the caller).
+    WithdrawnCall,
+}
+
+/// Whether a tool's outside effects need the connector-home lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolLease {
+    /// GitHub watching and bot work, which one computer does for the fleet.
+    Required,
+    /// Search through this computer's own provider connections.
+    NotNeeded,
+    /// Decided by the connection the call acts on; one that cannot be found
+    /// needs the lease.
+    ByConnection(ActConnection),
+}
+
 /// The decision for every tool served on the tool route. An effect is a
 /// vendor call (including public search backends), a phone consent card filed
-/// or withdrawn through prefrontal, or an approved request executed; those
-/// run only while this machine holds the connector home.
+/// or withdrawn through prefrontal, or an approved request executed. The
+/// lease column says whether the effect waits for this machine to hold the
+/// connector home. Named plugin tools are not listed: a call to one is
+/// decided by the plugin's connection.
 ///
 /// A tool missing from this table requires the gate as a safe fallback. A test
 /// also requires every advertised tool to have an entry so adding a tool forces
 /// an explicit effect decision.
-pub const TOOL_EFFECTS: &[(&str, ToolEffect)] = &[
-    ("invoke", ToolEffect::Always),
-    ("web_search", ToolEffect::Always),
+pub const TOOL_EFFECTS: &[(&str, ToolEffect, ToolLease)] = &[
+    (
+        "invoke",
+        ToolEffect::Always,
+        ToolLease::ByConnection(ActConnection::InvokeArgument),
+    ),
+    ("web_search", ToolEffect::Always, ToolLease::NotNeeded),
     // Calls grep.app, a public backend outside this machine.
-    (crate::manifest::CODE_SEARCH_TOOL, ToolEffect::Always),
+    (
+        crate::manifest::CODE_SEARCH_TOOL,
+        ToolEffect::Always,
+        ToolLease::NotNeeded,
+    ),
     // Both bindings.read and bindings.read_for_agent only inspect the store.
-    ("github", ToolEffect::Ops(&["bot_request"])),
-    ("github_read", ToolEffect::Except(&["github.bindings.list"])),
+    (
+        "github",
+        ToolEffect::Ops(&["bot_request"]),
+        ToolLease::Required,
+    ),
+    (
+        "github_read",
+        ToolEffect::Except(&["github.bindings.list"]),
+        ToolLease::Required,
+    ),
     // Every call posts a reaction on GitHub as the agent's bot.
-    ("github_react", ToolEffect::Always),
+    ("github_react", ToolEffect::Always, ToolLease::Required),
     // Ensuring a watch can dispatch reads and start background polls. Ending
     // one also updates the shared subscription on the home store.
-    ("github_watch", ToolEffect::Always),
-    ("connections", ToolEffect::Ops(&["connect"])),
-    ("requests", ToolEffect::Ops(&["approve", "deny"])),
-    ("tool.withdraw", ToolEffect::Always),
-    ("catalog", ToolEffect::Never),
-    ("events", ToolEffect::Never),
-    ("events_get", ToolEffect::Never),
+    ("github_watch", ToolEffect::Always, ToolLease::Required),
+    (
+        "connections",
+        ToolEffect::Ops(&["connect"]),
+        ToolLease::ByConnection(ActConnection::Ticket),
+    ),
+    (
+        "requests",
+        ToolEffect::Ops(&["approve", "deny"]),
+        ToolLease::ByConnection(ActConnection::Request),
+    ),
+    (
+        "tool.withdraw",
+        ToolEffect::Always,
+        ToolLease::ByConnection(ActConnection::WithdrawnCall),
+    ),
+    ("catalog", ToolEffect::Never, ToolLease::NotNeeded),
+    ("events", ToolEffect::Never, ToolLease::NotNeeded),
+    ("events_get", ToolEffect::Never, ToolLease::NotNeeded),
 ];
 
 /// Whether this tool call has an effect outside this store; see [`TOOL_EFFECTS`].
@@ -444,8 +542,8 @@ pub const TOOL_EFFECTS: &[(&str, ToolEffect)] = &[
 pub fn tool_effect(name: &str, op: Option<&str>) -> bool {
     match TOOL_EFFECTS
         .iter()
-        .find(|(tool, _)| *tool == name)
-        .map(|(_, effect)| *effect)
+        .find(|(tool, _, _)| *tool == name)
+        .map(|(_, effect, _)| *effect)
     {
         Some(ToolEffect::Always) => true,
         Some(ToolEffect::Ops(ops)) => op.is_some_and(|op| ops.contains(&op)),
@@ -453,6 +551,63 @@ pub fn tool_effect(name: &str, op: Option<&str>) -> bool {
         Some(ToolEffect::Never) => false,
         None => true,
     }
+}
+
+/// A tool call, as the connector-home check needs to see it.
+pub(crate) struct ToolAct<'a> {
+    pub name: &'a str,
+    /// The operation, or the action for `github_read`.
+    pub op: Option<&'a str>,
+    pub arguments: &'a serde_json::Map<String, Value>,
+    pub principal: &'a str,
+    /// The connection of a named plugin tool, when the call is one.
+    pub plugin_connection: Option<&'a str>,
+}
+
+/// The `connector_home_not_held` refusal for a tool call whose outside
+/// effect needs the lease this machine lacks, or `None` when it may run.
+/// A named plugin tool is decided by its connection; any other tool by its
+/// [`TOOL_EFFECTS`] entry. A tool missing from the table, or a connection
+/// that cannot be found, needs the lease.
+pub(crate) fn tool_call_refusal(
+    home: &ConnectorHome,
+    store: &PlexusStore,
+    act: &ToolAct<'_>,
+) -> Option<Value> {
+    if !tool_effect(act.name, act.op) {
+        return None;
+    }
+    if let Some(connection_id) = act.plugin_connection {
+        return home.refusal_for(store.connector_home_lease(connection_id));
+    }
+    let lease = TOOL_EFFECTS
+        .iter()
+        .find(|(tool, _, _)| *tool == act.name)
+        .map_or(ToolLease::Required, |(_, _, lease)| *lease);
+    let text = |field: &str| act.arguments.get(field).and_then(Value::as_str);
+    let lease = match lease {
+        ToolLease::Required => ConnectorHomeLease::Required,
+        ToolLease::NotNeeded => ConnectorHomeLease::NotNeeded,
+        ToolLease::ByConnection(ActConnection::InvokeArgument) => text("connection")
+            .map_or(ConnectorHomeLease::Required, |connection| {
+                store.connector_home_lease(connection)
+            }),
+        ToolLease::ByConnection(ActConnection::Request) => text("request_id")
+            .map_or(ConnectorHomeLease::Required, |request_id| {
+                store.request_connector_home_lease(act.principal, request_id)
+            }),
+        ToolLease::ByConnection(ActConnection::Ticket) => text("ticket_id")
+            .map_or(ConnectorHomeLease::Required, |ticket_id| {
+                store.ticket_connector_home_lease(act.principal, ticket_id)
+            }),
+        ToolLease::ByConnection(ActConnection::WithdrawnCall) => {
+            text("call_key").map_or(ConnectorHomeLease::Required, |call_key| {
+                let carrier = text("carrier").unwrap_or(act.principal);
+                store.keyed_request_connector_home_lease(carrier, call_key)
+            })
+        }
+    };
+    home.refusal_for(lease)
 }
 
 #[cfg(test)]

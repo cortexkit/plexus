@@ -113,7 +113,7 @@ pub(super) fn send(
         .checked_add(config.request_timeout)
         .unwrap_or_else(Instant::now);
     let method = reqwest::Method::GET;
-    let leg = match gate.enter() {
+    let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
         Err(message) => return TransportResponse::connector_home_refusal(message),
     };
