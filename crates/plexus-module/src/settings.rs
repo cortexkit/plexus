@@ -99,7 +99,7 @@ fn settings_schema() -> Value {
                     },
                     "card_check": {
                         "type": "string",
-                        "title": "Verify it's you on approval cards",
+                        "title": "Verify it's you for approvals",
                         "description": "Choose whether approval cards also ask you to verify it's you when supported.",
                         "enum": ["tap", "tap_and_id"],
                         "default": "tap",

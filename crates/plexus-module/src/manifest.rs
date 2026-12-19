@@ -443,7 +443,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation {
                     name: ADMIN_REVOKE_GRANT_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Revoke a grant immediately; revocation never requires step-up or approval".to_string()),
+                    description: Some("Revoke a grant; it takes effect immediately after you verify it's you once".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_LIST_GRANTS_OP.to_string(),

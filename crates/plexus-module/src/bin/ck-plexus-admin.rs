@@ -135,7 +135,7 @@ commands:
   rebind-credential replace a connection's credential reference (preview by default)
   grant          mint authority for a connection, bounded by its ceiling
   widen-ceiling  add reviewed actions to a connection ceiling (preview by default)
-  revoke-grant   remove a grant (asks you to verify it's you if found)
+  revoke-grant   remove a grant at once after you verify it's you (if found)
   list-grants    show every grant held, with its vendor and state
   set-policy     create or update a policy for matching actions
   list-policies  show policies with their vendor and derived state
@@ -230,8 +230,8 @@ grant --connection <id> --actions a,b,c|'*' [--grantee <principal>]
   module as reserved:<module-id>). It grants no polling and no invoking.
 
 revoke-grant --grant <id>
-    Removing a grant asks you to verify it's you on this computer. An unknown
-    or already revoked grant needs no check.
+    Removing a grant asks you to verify it's you once on this computer, then
+    takes effect immediately. An unknown or already revoked grant needs no check.
 
 list-grants [--connection <id>] [--all]
     Every grant you hold, with the vendor named and its state derived
