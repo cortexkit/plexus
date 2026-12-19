@@ -155,6 +155,18 @@ impl CallScope {
             .flatten()
             .filter(|agent| !agent.is_empty())
     }
+
+    /// The Fonso a flow acts as when it reads a plugin tool: the agent an
+    /// authorized owner stamped on a flow scope. A flow without one (installed
+    /// for a project or for every project) names nobody, and plugin access is
+    /// given per Fonso, so it cannot use plugins. The caller must separately
+    /// verify that the flow's carrier is admitted.
+    pub fn plugin_flow_agent(&self) -> Option<&str> {
+        (self.owner_authorized && self.flow_id.is_some())
+            .then_some(self.agent_id.as_deref())
+            .flatten()
+            .filter(|agent| !agent.is_empty())
+    }
 }
 
 /// Who a call is attributed to. Whether the call also acts as that agent, and

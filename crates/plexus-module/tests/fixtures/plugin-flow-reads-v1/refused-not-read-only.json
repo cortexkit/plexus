@@ -1,0 +1,42 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "tool_not_read_only: flows can call only plugin tools marked read-only",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "tool_not_read_only",
+      "message": "flows can call only plugin tools marked read-only",
+      "transmission": "not_sent"
+    },
+    "isError": true
+  },
+  "request": {
+    "arguments": {},
+    "name": "zeta_create_issue"
+  },
+  "route": {
+    "call_mode": "flow",
+    "consumer_capabilities": null,
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "flow_id": "morning-digest"
+      },
+      "kind": "head",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "basal"
+      },
+      "owner_authorized": true,
+      "ref": "morning-digest",
+      "scope_epoch": 1
+    }
+  }
+}

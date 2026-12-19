@@ -361,7 +361,7 @@ where
         } else {
             false
         };
-        if request.plugin_run_id.is_some() && !plugin_grant {
+        if request.is_named_plugin_call() && !plugin_grant {
             let denial = Denial::PluginToolUnavailable;
             self.audit_denial(
                 &request,

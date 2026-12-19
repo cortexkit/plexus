@@ -33,12 +33,35 @@ mod tests;
 pub struct CardWaitCancellation {
     cancelled: Mutex<bool>,
     wake: Condvar,
+    /// Run once by [`Self::cancel`]; see [`Self::on_cancel`].
+    hooks: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl CardWaitCancellation {
     pub fn cancel(&self) {
-        *self.cancelled.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        let mut cancelled = self.cancelled.lock().unwrap_or_else(|e| e.into_inner());
+        *cancelled = true;
+        let hooks = std::mem::take(&mut *self.hooks.lock().unwrap_or_else(|e| e.into_inner()));
         self.wake.notify_all();
+        drop(cancelled);
+        for hook in hooks {
+            hook();
+        }
+    }
+
+    /// Run `hook` when the request is cancelled, or now if it already was.
+    /// Other waits that are not card waits use this to stop at once.
+    pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static) {
+        let cancelled = self.cancelled.lock().unwrap_or_else(|e| e.into_inner());
+        if *cancelled {
+            drop(cancelled);
+            hook();
+        } else {
+            self.hooks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Box::new(hook));
+        }
     }
 
     fn is_cancelled(&self) -> bool {

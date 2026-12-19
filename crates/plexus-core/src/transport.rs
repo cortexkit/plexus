@@ -47,11 +47,61 @@ impl VendorLegGate {
             Some((permit, remaining)) => (Some(permit), started.checked_add(remaining)),
             None => (None, None),
         };
+        let call = CALL_LIMIT.with(|limit| limit.borrow().as_ref().map(|limit| limit.deadline));
+        let deadline = match (deadline, call) {
+            (Some(lease), Some(call)) => Some(lease.min(call)),
+            (lease, call) => lease.or(call),
+        };
         Ok(VendorLeg {
             _permit: permit,
             deadline,
         })
     }
+}
+
+/// A deadline for every vendor leg one call makes, and a mark set when the
+/// call is handed to its transport to send.
+struct CallLimit {
+    deadline: Instant,
+    left: Arc<std::sync::atomic::AtomicBool>,
+}
+
+thread_local! {
+    static CALL_LIMIT: std::cell::RefCell<Option<CallLimit>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Note that the current call is being handed to its transport, so the
+/// vendor may see it from now on. Does nothing outside [`with_call_deadline`].
+pub(crate) fn mark_call_leaving() {
+    CALL_LIMIT.with(|limit| {
+        if let Some(limit) = limit.borrow().as_ref() {
+            limit.left.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+}
+
+/// Run `call` with every vendor leg it starts on this thread cut off at
+/// `deadline`, as well as at the transport's own limits. `left` is set when
+/// the call is handed to its transport, so a caller that gives up waiting can
+/// tell whether the vendor may have seen the request. Only transports that
+/// send on the calling thread through a [`VendorLegGate`] (remote MCP and
+/// REST) are cut off; others keep their own limits.
+pub fn with_call_deadline<T>(
+    deadline: Instant,
+    left: Arc<std::sync::atomic::AtomicBool>,
+    call: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<CallLimit>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            CALL_LIMIT.with(|limit| *limit.borrow_mut() = previous);
+        }
+    }
+    let previous =
+        CALL_LIMIT.with(|limit| limit.borrow_mut().replace(CallLimit { deadline, left }));
+    let _reset = Reset(previous);
+    call()
 }
 
 pub(crate) struct VendorLeg {
@@ -651,6 +701,35 @@ pub(crate) const OPERATOR_DIAGNOSTIC_MESSAGE: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Inside `with_call_deadline` every vendor leg ends by the call's
+    /// deadline, whether or not a lease also limits it, and the call is
+    /// marked as handed to its transport only when that happens. Outside,
+    /// legs keep their own limits.
+    #[test]
+    fn call_deadline_cuts_off_every_leg() {
+        let now = Instant::now();
+        let call = now + Duration::from_secs(25);
+        let far = now + Duration::from_secs(300);
+        let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let leased = VendorLegGate::new(|| {
+            Ok(Some((
+                Box::new(()) as Box<dyn Send>,
+                Duration::from_secs(60),
+            )))
+        });
+        let (open, lease) = with_call_deadline(call, left.clone(), || {
+            let open = VendorLegGate::default().enter().unwrap().deadline(far);
+            let lease = leased.enter().unwrap().deadline(far);
+            assert!(!left.load(std::sync::atomic::Ordering::SeqCst));
+            mark_call_leaving();
+            (open, lease)
+        });
+        assert_eq!(open, call);
+        assert_eq!(lease, call);
+        assert!(left.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(VendorLegGate::default().enter().unwrap().deadline(far), far);
+    }
 
     #[test]
     fn provider_auth_status_is_limited_to_401() {

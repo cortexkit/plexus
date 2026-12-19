@@ -1,0 +1,52 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "{\n  \"error\": {\n    \"code\": \"agent_grant_absent\",\n    \"detail\": {\n      \"action\": \"list_issues\",\n      \"cause\": \"missing\",\n      \"connection\": \"plugin-ck__zeta\",\n      \"grant\": \"g1.eyJhY3Rpb24iOiJsaXN0X2lzc3VlcyIsImNvbm5lY3Rpb24iOiJwbHVnaW4tY2tfX3pldGEiLCJncmFudGVlIjoiYWdlbnQtYSIsImxheWVyIjoiYWdlbnQiLCJ0b29sIjoiaW52b2tlIn0\",\n      \"grant_label\": \"invoke: list_issues on plugin-ck__zeta (agent grant for agent-a)\",\n      \"layer\": \"agent\"\n    },\n    \"message\": \"governance denied the connector operation. Ask for access on this Fonso's page.\",\n    \"terminal\": true\n  }\n}",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "agent_grant_absent",
+      "detail": {
+        "action": "list_issues",
+        "cause": "missing",
+        "connection": "plugin-ck__zeta",
+        "grant": "g1.eyJhY3Rpb24iOiJsaXN0X2lzc3VlcyIsImNvbm5lY3Rpb24iOiJwbHVnaW4tY2tfX3pldGEiLCJncmFudGVlIjoiYWdlbnQtYSIsImxheWVyIjoiYWdlbnQiLCJ0b29sIjoiaW52b2tlIn0",
+        "grant_label": "invoke: list_issues on plugin-ck__zeta (agent grant for agent-a)",
+        "layer": "agent"
+      },
+      "message": "governance denied the connector operation. Ask for access on this Fonso's page.",
+      "terminal": true
+    },
+    "isError": true
+  },
+  "request": {
+    "arguments": {
+      "team": "web"
+    },
+    "name": "zeta_list_issues"
+  },
+  "route": {
+    "call_mode": "flow",
+    "consumer_capabilities": null,
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "flow_id": "morning-digest"
+      },
+      "kind": "head",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "basal"
+      },
+      "owner_authorized": true,
+      "ref": "morning-digest",
+      "scope_epoch": 1
+    }
+  }
+}

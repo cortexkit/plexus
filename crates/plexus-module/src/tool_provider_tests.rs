@@ -656,6 +656,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
             PluginTool {
                 definition: CatalogTool::new(&name, schema_digest(&schema).unwrap(), 1, schema)
                     .with_capabilities(vec![tag.clone()]),
+                flow: None,
                 connection: format!("workspace{i:02}"),
                 action: "search".into(),
                 advertised: true,
@@ -1648,4 +1649,35 @@ async fn provider_refusals_warn_once_without_request_values() {
     )
     .await;
     assert_eq!(frame.header.ty, subc_protocol::FrameType::Response);
+}
+
+/// A flow card's access line is one sentence: titles that end or contain a
+/// sentence are trimmed, long titles are cut, and a tool without a title uses
+/// its action name in words.
+#[test]
+fn flow_access_line_stays_one_sentence() {
+    assert_eq!(
+        access_line("Linear", Some("List issues."), "list_issues"),
+        "Linear: List issues"
+    );
+    assert_eq!(
+        access_line(" Acme\tWiki. ", Some("Find! pages? now"), "find"),
+        "Acme Wiki: Find pages now"
+    );
+    assert_eq!(
+        access_line("Linear", None, "list_issues"),
+        "Linear: List issues"
+    );
+    assert_eq!(
+        access_line("Linear", Some(" . "), "get-team"),
+        "Linear: Get team"
+    );
+    let long = access_line("Linear", Some(&"a".repeat(200)), "x");
+    assert_eq!(long, format!("Linear: {}…", "a".repeat(79)));
+    let row = flow_row(
+        &CatalogTool::new("linear_list_issues", "d", 1, json!({"type":"object"})),
+        "Linear: List issues",
+    );
+    assert_eq!(row.description.as_deref(), Some("Linear: List issues."));
+    assert!(row.read_only);
 }

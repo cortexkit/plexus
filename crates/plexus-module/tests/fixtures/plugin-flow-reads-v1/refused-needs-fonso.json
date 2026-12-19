@@ -1,0 +1,43 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "plugin_needs_fonso: plugin access is given per Fonso, and this flow belongs to no Fonso",
+        "type": "text"
+      }
+    ],
+    "error": {
+      "code": "plugin_needs_fonso",
+      "message": "plugin access is given per Fonso, and this flow belongs to no Fonso",
+      "transmission": "not_sent"
+    },
+    "isError": true
+  },
+  "request": {
+    "arguments": {
+      "team": "web"
+    },
+    "name": "zeta_list_issues"
+  },
+  "route": {
+    "call_mode": "flow",
+    "consumer_capabilities": null,
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "flow_id": "morning-digest"
+      },
+      "kind": "head",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "basal"
+      },
+      "owner_authorized": true,
+      "ref": "morning-digest",
+      "scope_epoch": 1
+    }
+  }
+}

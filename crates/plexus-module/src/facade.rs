@@ -423,10 +423,23 @@ fn facade_tool_reply_inner(
             .as_ref()
             .and_then(CallScope::plugin_run_agent)
             .is_some();
-    if plugin_tool.is_some() && (mode_refusal.is_some() || !local_code_program) {
+    // A flow carried by Automations may call a plugin's read tools as the
+    // Fonso stamped on it. The checks particular to that call run below, once
+    // the flow carrier is admitted.
+    let flow_plugin_call = plugin_tool.is_some()
+        && mode == CallMode::Flow
+        && !federated_route
+        && federated_caller.is_none()
+        && moved.is_none()
+        && principal_key == principal::BASAL_PRINCIPAL
+        && route_scope
+            .as_ref()
+            .is_some_and(|scope| scope.flow_id.is_some());
+    if plugin_tool.is_some() && !flow_plugin_call && (mode_refusal.is_some() || !local_code_program)
+    {
         return Ok(plugin_mode_refusal());
     }
-    if let Some(refusal) = mode_refusal {
+    if let Some(refusal) = mode_refusal.filter(|_| !flow_plugin_call) {
         return Ok(json!({"error": refusal}));
     }
     if name == manifest::GITHUB_TOOL {
@@ -482,6 +495,11 @@ fn facade_tool_reply_inner(
             "transmission": "not_sent",
         }}));
     }
+    if let (true, Some(tool), Some(scope)) = (flow_plugin_call, plugin_tool, route_scope.as_ref()) {
+        if let Err(refusal) = flow_plugin::admit(state, tool, scope) {
+            return Ok(refusal);
+        }
+    }
     if tool_provider::is_metadata_op(name) {
         // Metadata needs only the existing route admission, not connector
         // authority. Composition is opaque, so secret-shaped keys inside it
@@ -494,6 +512,17 @@ fn facade_tool_reply_inner(
             .as_ref()
             .and_then(CallScope::plugin_run_agent)
             .filter(|_| local_code_program && principal_key == principal::BASAL_PRINCIPAL);
+        // Automations' flows read the `flow` preset: a flow that names its
+        // Fonso on that Fonso's route, and Automations itself on its unscoped
+        // route when it checks a flow version's ops at install.
+        let automations = principal_key == principal::BASAL_PRINCIPAL
+            && !federated_route
+            && federated_caller.is_none();
+        let flow_agent = route_scope
+            .as_ref()
+            .and_then(CallScope::plugin_flow_agent)
+            .filter(|_| automations);
+        let flow_install = automations && route_scope.is_none();
         let answer = if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG
             && principal::is_tool_display_reader(&principal)
         {
@@ -505,6 +534,17 @@ fn facade_tool_reply_inner(
             tool_provider::code_program_catalog_reply(arguments, &plugins, &|connection| {
                 engine.plugin_granted_now(connection, agent)
             })
+        } else if let (cortexkit_role_tool_provider::ops::TOOL_CATALOG, Some(agent)) =
+            (name, flow_agent)
+        {
+            let engine = &state.runtime.engine;
+            tool_provider::flow_catalog_reply(
+                arguments,
+                &plugins,
+                Some(&|connection| engine.plugin_granted_now(connection, agent)),
+            )
+        } else if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG && flow_install {
+            tool_provider::flow_catalog_reply(arguments, &plugins, None)
         } else {
             tool_provider::reply_for_snapshot(name, arguments, &plugins)
         };
@@ -1050,7 +1090,9 @@ fn facade_tool_reply_inner(
                 request = request.with_attributed_agent(agent_id);
             }
             if let Some(scope) = route_scope.clone() {
-                request = if let (Some(_), Some(run_id)) = (plugin_tool, run_id) {
+                request = if flow_plugin_call {
+                    request.with_plugin_flow_scope(scope)
+                } else if let (Some(_), Some(run_id)) = (plugin_tool, run_id) {
                     request.with_plugin_run_scope(scope, run_id)
                 } else {
                     request.with_scope(scope)
@@ -1098,6 +1140,9 @@ fn facade_tool_reply_inner(
                     Ok(true) => return plugin_mode_refusal(),
                     Ok(false) => {}
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
+                }
+                if flow_plugin_call {
+                    return flow_plugin::dispatch(engine, request, &budget);
                 }
                 let result = if name == manifest::INVOKE_TOOL {
                     engine.invoke_held_with_usage(
@@ -1169,7 +1214,7 @@ fn facade_tool_reply_inner(
                         budget_attribution: budget_attribution.as_ref(),
                         deadline: held_deadline,
                         wait_for_spending_card,
-                        cancellation: budget.search_cancel.clone(),
+                        cancellation: budget.cancel.clone(),
                         defer_handoff: true,
                     },
                     |query| {
@@ -1298,6 +1343,7 @@ pub(crate) mod plugin_tests {
     use subc_protocol::scope::{FederatedAttributes, FederatedPeerClass};
 
     mod codemode;
+    mod flow_reads;
 
     const REST_TOOL: &str = "alpha_docs_find_page";
     const MCP_TOOL: &str = "zeta_search";
@@ -1793,9 +1839,11 @@ pub(crate) mod plugin_tests {
             ("federated", CallMode::Codemode, "ephemeral", false, true),
         ] {
             let routes = routes(mode, kind, Some(AGENT), flow, federated);
-            let named = call(&state, &routes, REST_TOOL, json!({}));
             let raw = call(&state, &routes, "invoke", raw_read());
-            for refusal in [&named, &raw] {
+            // A Fonso-stamped flow may call the named read tool (see
+            // `flow_reads`), but generic invoke stays closed to it.
+            let named = (label != "flow").then(|| call(&state, &routes, REST_TOOL, json!({})));
+            for refusal in named.iter().chain([&raw]) {
                 assert_eq!(
                     refusal["error"]["code"], "plugin_call_mode_unsupported",
                     "{label}: {refusal}"

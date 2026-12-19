@@ -608,8 +608,12 @@ async fn run_authority_is_limited_to_named_plugin_tools() {
     assert!(transport.requests().is_empty());
 }
 
+/// Basal's plugin grants admit only code programs with a run stamp and
+/// flows in flow mode, which have their own checks (see `flow_reads`). A flow
+/// stamp on a route in another call mode, or a code program without a run,
+/// gets nothing.
 #[tokio::test]
-async fn basal_plugin_grants_do_not_admit_flows_or_routes_without_a_run_stamp() {
+async fn basal_plugin_grants_do_not_admit_routes_without_a_run_or_flow_mode() {
     let (state, transport) = mock_module();
     install_read(&state);
     let flow = |run| {
@@ -619,7 +623,7 @@ async fn basal_plugin_grants_do_not_admit_flows_or_routes_without_a_run_stamp() 
     };
     let request = json!({"name":REST_TOOL,"arguments":{}});
     for (mode, stamp) in [
-        (CallMode::Flow, flow(None)),
+        (CallMode::Classic, flow(None)),
         (CallMode::Codemode, flow(Some(RUN))),
         (CallMode::Codemode, stamp(AGENT, None)),
     ] {
