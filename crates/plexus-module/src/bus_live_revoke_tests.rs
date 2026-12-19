@@ -457,43 +457,68 @@ async fn denial_and_module_grants_work_before_first_drain() {
     task.await.unwrap();
 }
 
+struct FirstTransport {
+    runtime: SessionRuntime,
+    maintenance: watch::Receiver<u64>,
+}
+
+struct InterruptibleSessions {
+    path: PathBuf,
+    first_transport: Mutex<Option<tokio::sync::oneshot::Sender<FirstTransport>>>,
+}
+
+#[async_trait]
+impl SessionFactory for InterruptibleSessions {
+    fn needs_idle_session(&self) -> bool {
+        true
+    }
+
+    async fn open(&self) -> Result<BusSession, BusConnectError> {
+        let mut session = build_session(self.path.clone()).await?;
+        if let Some(first) = self.first_transport.lock().unwrap().take() {
+            // Let the test shut down the first transport without stopping the outbox.
+            let transport = FirstTransport {
+                runtime: session._transport.take().unwrap(),
+                maintenance: session.client.as_ref().unwrap().connection_changes(),
+            };
+            assert!(first.send(transport).is_ok());
+        }
+        Ok(session)
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claim_handover_keeps_a_card_authorized_reservation_unsent_until_drain() {
+async fn replacement_session_keeps_a_card_authorized_reservation_unsent_until_drain() {
     use plexus_core::governance::TransportOutcome;
     let _serial = LIVE.lock().await;
     let rig = LiveRig::start(false).await;
     provision(&rig).await;
-    let (_scratch, store) = tests::test_store("live-revoke-handover");
+    let (_scratch, store) = tests::test_store("live-revoke-replacement");
     seed_mail(&store, "direct");
     store
         .set_connection_filters("direct", MAIL, &json!({"write_enabling":["to"]}))
         .unwrap();
     mail_grant(&store, "direct", SEND);
-    exact_allow(&store, "direct");
-    let home = Arc::new(Home(std::sync::atomic::AtomicBool::new(true)));
-    let mut state = runtime(store);
-    let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::new(home.clone()));
-    runtime.connector_home.refresh().unwrap();
-    let claim = runtime.connector_home.clone();
-    runtime.engine = runtime
-        .engine
-        .clone()
-        .with_connector_home_guard(Arc::new(move |_| {
-            (!claim.held()).then(|| claim.refusal_status())
-        }));
-
-    let client = Arc::new(Mutex::new(None));
+    let rule_id = exact_allow(&store, "direct");
+    let state = runtime(store.clone());
+    let sub = tests::seed_connection_and_subscription(&store, "conn-1");
+    let (first_transport, transport) = tokio::sync::oneshot::channel();
     let (stop, rx) = mpsc::channel(1);
     let task = spawn_outbox_drain(
         state.clone(),
         rx,
-        Arc::new(TrackedSessions {
+        Arc::new(InterruptibleSessions {
             path: rig.path.clone(),
-            client: client.clone(),
+            first_transport: Mutex::new(Some(first_transport)),
         }),
     );
-    until(|| client.lock().unwrap().is_some()).await;
+    let FirstTransport {
+        runtime,
+        mut maintenance,
+    } = tokio::time::timeout(LIMIT, transport)
+        .await
+        .unwrap()
+        .unwrap();
     let engine = state.runtime.engine.clone();
     let reservation = tokio::task::spawn_blocking(move || {
         engine
@@ -506,27 +531,62 @@ async fn claim_handover_keeps_a_card_authorized_reservation_unsent_until_drain()
     .await
     .unwrap();
 
-    home.0.store(false, Ordering::SeqCst);
-    state.runtime.connector_home.refresh().unwrap();
+    // Delete the durable before publishing the revoke so JetStream retains it
+    // but cannot deliver it to either session until the durable is recreated.
+    stream(&rig).await.delete_consumer(DURABLE).await.unwrap();
+    send_revoke(
+        &rig,
+        "message-during-replacement",
+        json!({
+            "module":"plexus", "grant_id":rule_id, "revoke_id":"replacement-revoke",
+            "requested_at_ms":now_ms()
+        }),
+    )
+    .await;
+    drop(runtime);
+    tokio::time::timeout(LIMIT, maintenance.wait_for(|_| false))
+        .await
+        .expect("the first session's maintenance task shut down")
+        .expect_err("the maintenance watch must close");
+    // Wake the outbox even when idle. A successful publish proves the
+    // outbox has opened the replacement and started its readers.
+    let key = "a".repeat(64);
+    tests::insert_test_event(
+        &store,
+        &sub,
+        &key,
+        "github_issue_changed",
+        "owner/repo",
+        &json!({}),
+    );
     until(|| {
-        client
-            .lock()
+        store
+            .canonical_event_by_key(&key)
             .unwrap()
-            .as_ref()
-            .is_some_and(|client| client.upgrade().is_none())
+            .unwrap()
+            .published_at_ms
+            .is_some()
     })
     .await;
-    stream(&rig).await.delete_consumer(DURABLE).await.unwrap();
-    home.0.store(true, Ordering::SeqCst);
-    state.runtime.connector_home.refresh().unwrap();
-    until(|| rig.provider.issued_count() == 2).await;
+    assert_eq!(rig.provider.issued_count(), 2);
+    assert_eq!(
+        store.list_target_rules("direct", None).unwrap()[0].rule_id,
+        rule_id
+    );
     let engine = state.runtime.engine.clone();
     let outcome = tokio::task::spawn_blocking(move || engine.revalidate_and_dispatch(&reservation))
         .await
         .unwrap();
     assert!(
-        matches!(outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "aborted_stale_authorization")
+        matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "aborted_stale_authorization"),
+        "dispatch must refuse before the pending revoke is applied: {:?}",
+        outcome.outcome
     );
+
+    let (_revokes, confirmations) = provision(&rig).await;
+    let applied = confirmation(&confirmations).await;
+    assert_eq!(applied["revoke_id"], "replacement-revoke");
+    assert_eq!(applied["outcome"], "revoked");
     stop.send(()).await.unwrap();
     task.await.unwrap();
 }
