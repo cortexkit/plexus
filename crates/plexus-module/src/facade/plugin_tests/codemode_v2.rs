@@ -176,7 +176,32 @@ async fn negotiated_plugin_replies_carry_only_the_vendor_answer() {
     assert!(error["reservation_id"].is_string(), "{reply}");
     assert!(!reply.to_string().contains("LIN-1"), "{reply}");
 
-    for sample in [&structured, &from_text, &from_prose, &vendor_error] {
+    // A connection that drops after the MCP call was sent has no vendor
+    // CallToolResult to record, and its outcome cannot be inferred.
+    transport.set_response(MockResponse::OutcomeUnknown);
+    let outcome_unknown = recorded_on(
+        &state,
+        &routes,
+        negotiated(),
+        None,
+        search("fixture/outcome-unknown"),
+    )
+    .await;
+    let reply = &outcome_unknown["reply"];
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert_eq!(reply["errorCode"], "outcome_unknown", "{reply}");
+    assert_eq!(
+        reply["structuredContent"]["transmission"], "outcome_unknown",
+        "{reply}"
+    );
+
+    for sample in [
+        &structured,
+        &from_text,
+        &from_prose,
+        &vendor_error,
+        &outcome_unknown,
+    ] {
         let reply = &sample["reply"];
         for member in ["result", "reservation_id", "retryability", "transmission"] {
             assert!(reply.get(member).is_none(), "{member}: {reply}");
@@ -206,6 +231,7 @@ async fn negotiated_plugin_replies_carry_only_the_vendor_answer() {
         ("success-json-text.json", &from_text),
         ("success-prose.json", &from_prose),
         ("vendor-error.json", &vendor_error),
+        ("outcome-unknown.json", &outcome_unknown),
         ("success-not-negotiated.json", &unchanged),
     ] {
         pinned_in(VERSION, name, sample);
@@ -437,6 +463,7 @@ fn samples_match_their_checksums() {
     let expected: String = [
         "card-declined.json",
         "catalog.json",
+        "outcome-unknown.json",
         "success-json-text.json",
         "success-not-negotiated.json",
         "success-prose.json",

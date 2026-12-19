@@ -44,6 +44,7 @@ that decoder's output, so the reply is what a real MCP server's reply produces.
 - `success-json-text.json`: the vendor sent its answer as one JSON text block.
 - `success-prose.json`: the vendor sent prose only.
 - `vendor-error.json`: the vendor reported a tool error.
+- `outcome-unknown.json`: the connection dropped after the call was sent.
 - `success-not-negotiated.json`: the structured success on a route that did not
   declare `tool-result/v1`, with today's legacy body.
 - `card-declined.json`: a destructive tool's card declined by the person.
