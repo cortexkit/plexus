@@ -608,3 +608,90 @@ fn cancel_answers_at_once() {
         ),
     );
 }
+
+/// A route bound for `carrier`, inserted directly so route admission cannot
+/// refuse the carrier first: in flow mode under a flow scope stamped with
+/// Fonso `agent-a`, or unscoped in classic mode.
+fn carrier_route(carrier: &str, flow: bool) -> Arc<RouteBindings> {
+    let routes = Arc::new(RouteBindings::new());
+    let scope = flow.then(|| CallScope::from_stamp(&flow_stamp(Some(AGENT))));
+    routes
+        .insert_bound(
+            (17, 3),
+            principal(carrier),
+            scope,
+            if flow {
+                CallMode::Flow
+            } else {
+                CallMode::Classic
+            },
+            None,
+            None,
+            None,
+            false,
+            false,
+            None,
+            false,
+            None,
+            false,
+        )
+        .unwrap();
+    routes
+}
+
+fn zeta_rows(reply: &Value) -> Vec<String> {
+    reply["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str())
+        .filter(|name| name.starts_with("zeta_"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Only Automations carries flows' plugin reads. Another module's route in
+/// flow mode, under a flow scope naming a Fonso who may use the plugin, keeps
+/// the plugin mode refusal, sends nothing, and is offered no plugin rows.
+#[tokio::test]
+async fn only_automations_carries_flow_plugin_reads() {
+    let (state, transport) = mock_module();
+    install(&state, false);
+    for carrier in ["prefrontal", "thalamus-harness"] {
+        let routes = carrier_route(carrier, true);
+        let reply = call(&state, &routes, READ_TOOL, json!({"team": "web"}));
+        assert_eq!(
+            reply["error"]["code"], "plugin_call_mode_unsupported",
+            "{carrier}: {reply}"
+        );
+        assert!(
+            reply["error"]
+                .get("transmission")
+                .is_none_or(|transmission| transmission == "not_sent"),
+            "{carrier}: {reply}"
+        );
+        let catalog = call(&state, &routes, TOOL_CATALOG, json!({"preset": "flow"}));
+        assert!(zeta_rows(&catalog).is_empty(), "{carrier}: {catalog}");
+        let unscoped = call(
+            &state,
+            &carrier_route(carrier, false),
+            TOOL_CATALOG,
+            json!({"preset": "flow"}),
+        );
+        assert!(unscoped.get("tools").is_some(), "{carrier}: {unscoped}");
+        assert!(zeta_rows(&unscoped).is_empty(), "{carrier}: {unscoped}");
+    }
+    assert!(
+        transport.requests().is_empty(),
+        "{:?}",
+        transport.requests()
+    );
+    // The same Fonso's flow carried by Automations is served.
+    let served = call_request(
+        &state,
+        &flow_route(&state, Some(AGENT), None).await,
+        &json!({"name": READ_TOOL, "arguments": {"team": "web"}}),
+    )
+    .await;
+    assert!(served.get("error").is_none(), "{served}");
+}
