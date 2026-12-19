@@ -122,7 +122,12 @@ async fn step(rig: &mut Rig, watch: u64, previous: &Value) -> (Value, Value, Val
     let frame = rig.frame(watch).await;
     assert_eq!(frame.header.ty, FrameType::StreamData, "{}", body(&frame));
     let overview = rig.call(OVERVIEW, json!({})).await;
-    assert_eq!(overview.header.ty, FrameType::Response, "{}", body(&overview));
+    assert_eq!(
+        overview.header.ty,
+        FrameType::Response,
+        "{}",
+        body(&overview)
+    );
     let digest = &body(&overview)["digest"];
     assert_eq!(body(&frame), json!({"digest":digest}));
     assert_ne!(digest, previous, "each change must move the digest");
@@ -167,7 +172,12 @@ async fn record(before: Value, signed_in: Value, tools_list: Value) -> Value {
     rig.bind(Some("alfonso-desktop")).await;
     let overview_params = json!({});
     let overview = rig.call(OVERVIEW, overview_params.clone()).await;
-    assert_eq!(overview.header.ty, FrameType::Response, "{}", body(&overview));
+    assert_eq!(
+        overview.header.ty,
+        FrameType::Response,
+        "{}",
+        body(&overview)
+    );
     let waiting = body(&overview);
     let plugin = row(&waiting);
     assert_eq!(plugin["plugin"], PACKAGE);
