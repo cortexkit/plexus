@@ -307,7 +307,7 @@ fn success(spawn_elapsed_ms: Option<u64>) -> Result<McpRouteFrame, McpRouteError
         served_from: McpRouteServedFrom::Live,
         observed_at_ms: 1,
         spawn_elapsed_ms,
-        payload: json!({"result":{"content":[],"tools":[]}}),
+        payload: json!({"content":[],"tools":[]}),
     })
 }
 
@@ -473,7 +473,7 @@ fn decode_keeps_a_numeric_spawn_time_only() {
         (Some(json!("4000")), None),
     ] {
         let mut response = json!({
-            "served_from": "live", "observed_at_ms": 1u64, "payload": {"result": {}}
+            "served_from": "live", "observed_at_ms": 1u64, "payload": {}
         });
         if let Some(metadata) = metadata {
             response["spawn_elapsed_ms"] = metadata;
@@ -601,4 +601,246 @@ fn a_call_refused_after_a_start_reports_the_start() {
             "{code}"
         );
     }
+}
+
+/// An adapter refusal sample decoded the way the route peer receives one: a
+/// subc `ErrorBody` from the adapter's ERROR frame, carried over unchanged.
+fn refusal_frame(name: &str) -> McpRouteFrame {
+    let body: subc_protocol::ErrorBody =
+        serde_json::from_slice(&sample_bytes(name)).expect("adapter error body");
+    McpRouteFrame::Error {
+        code: body.code,
+        message: body.message,
+        detail: body.detail,
+    }
+}
+
+/// A transport for `plain-value`, the server the `expect_digest` samples
+/// name, whose reviewed digest is the one `plain-value.json` reports.
+fn plain_value(peer: &Arc<EntryPeer>) -> (McpRouteTransport<dyn McpRoutePeer>, Arc<Observer>) {
+    let transport = McpRouteTransport::new(Arc::clone(peer) as Arc<dyn McpRoutePeer>);
+    transport.register_connection(McpRouteConnection::new("local", "plain-value"));
+    let observer = Arc::new(Observer {
+        digest: sample("plain-value.json")["server_digest"]
+            .as_str()
+            .map(str::to_owned),
+        ..Default::default()
+    });
+    transport.set_observer(Arc::clone(&observer) as Arc<dyn LocalRouteObserver>);
+    (transport, observer)
+}
+
+fn checking_peer() -> Arc<EntryPeer> {
+    Arc::new(EntryPeer {
+        expect_digest: true,
+        ..Default::default()
+    })
+}
+
+#[test]
+fn expect_digest_requests_match_the_vendored_request() {
+    let vendored = sample("expect-digest-request.json");
+    assert_eq!(
+        vendored["expect_digest"],
+        sample("plain-value.json")["server_digest"]
+    );
+    let peer = checking_peer();
+    let (transport, _) = plain_value(&peer);
+    peer.calls.lock().unwrap().push_back(success(None));
+    transport.discover("local").unwrap();
+    peer.calls.lock().unwrap().push_back(success(None));
+    transport.dispatch(call(), &ResolvedCredential::anonymous());
+    let sent = std::mem::take(&mut *peer.sent.lock().unwrap());
+    let [mut list, call] = <[Value; 2]>::try_from(sent).expect("one list and one call");
+    // Plexus always sends `params`, `{}` for a first page; the sample leaves
+    // it out. MCP accepts either, and everything else matches byte for byte.
+    assert_eq!(
+        list["payload"].as_object_mut().unwrap().remove("params"),
+        Some(json!({}))
+    );
+    assert_eq!(
+        String::from_utf8(serde_json::to_vec(&list).unwrap()).unwrap(),
+        String::from_utf8(sample_bytes("expect-digest-request.json")).unwrap()
+    );
+    // A call carries the same member in the same place, beside its own op and
+    // payload.
+    let mut expected = vendored;
+    expected["op"] = json!("tools/call");
+    expected["payload"] = json!({"method":"tools/call","params":{"name":"read","arguments":{}}});
+    assert_eq!(
+        serde_json::to_vec(&call).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
+    );
+}
+
+/// The adapter serves the request whose digest matches, here from its
+/// `tools/list` cache. Its `payload` is the server's bare MCP `result`.
+#[test]
+fn the_vendored_accepted_reply_decodes_as_a_served_frame() {
+    assert_eq!(
+        decode_success_frame(&sample_bytes("expect-digest-accepted.json")),
+        Ok(McpRouteFrame::Success {
+            served_from: McpRouteServedFrom::Cache,
+            observed_at_ms: 1_700_000_000_000,
+            spawn_elapsed_ms: None,
+            payload: json!({"tools":[{"name":"example"}]}),
+        })
+    );
+}
+
+#[test]
+fn the_vendored_stale_refusal_is_reported_and_never_retried() {
+    let stale = refusal_frame("expect-digest-stale.json");
+    let peer = checking_peer();
+    let (transport, observer) = plain_value(&peer);
+    peer.calls.lock().unwrap().push_back(Ok(stale.clone()));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("server_changed"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(
+        response.retryability,
+        crate::transport::Retryability::Terminal
+    );
+    // The caller gets the fixed phrase, not the adapter's text.
+    assert_ne!(
+        response.error_message.as_deref(),
+        Some("MCP server entry changed since it was reviewed")
+    );
+    assert_eq!(*observer.changed.lock().unwrap(), ["local"]);
+    assert_eq!(
+        peer.sent.lock().unwrap().len(),
+        1,
+        "the call is not retried"
+    );
+    // Discovery keeps the code and detail for the catalog, which holds the
+    // server's tools, and stops at the refused page.
+    peer.calls.lock().unwrap().push_back(Ok(stale));
+    assert_eq!(
+        transport.discover_with_refusal("local").err(),
+        Some(RouteDiscoveryError::Refused {
+            code: "server_changed".into(),
+            detail: Some(json!({"server":"plain-value"})),
+        })
+    );
+    assert_eq!(peer.sent.lock().unwrap().len(), 2);
+}
+
+/// Plexus cannot send the malformed request: the digest it sends is the one
+/// it recorded from `mcp.server_entry`, and an entry reply whose digest is
+/// uppercase is refused. Should the adapter refuse `invalid_params` anyway,
+/// the call is final, was not sent, and does not mark the server changed.
+#[test]
+fn the_vendored_malformed_digest_is_never_recorded_and_its_refusal_is_final() {
+    let upper = sample("expect-digest-malformed-request.json")["expect_digest"].clone();
+    let mut entry = sample("plain-value.json");
+    assert_eq!(
+        upper,
+        json!(entry["server_digest"]
+            .as_str()
+            .unwrap()
+            .to_ascii_uppercase())
+    );
+    let peer = checking_peer();
+    let (transport, observer) = plain_value(&peer);
+    entry["server_digest"] = upper;
+    peer.management.lock().unwrap().push_back(reply(entry));
+    assert!(matches!(
+        transport.server_entry("plain-value"),
+        Err(ServerEntryError::Protocol(_))
+    ));
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(Ok(refusal_frame("expect-digest-malformed.json")));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("invalid_params"));
+    assert_eq!(response.transmission, TransmissionState::NotSent);
+    assert_eq!(
+        response.retryability,
+        crate::transport::Retryability::Terminal
+    );
+    assert!(observer.changed.lock().unwrap().is_empty());
+}
+
+/// The adapter's success payload is the server's bare MCP `result`. Served
+/// for a tool call, the accepted sample's result is the call's answer, with
+/// the sample's provenance; read as a `tools/list` page, its tools are found.
+#[test]
+fn the_vendored_accepted_payload_is_read_as_the_bare_result() {
+    let frame = decode_success_frame(&sample_bytes("expect-digest-accepted.json")).unwrap();
+    let McpRouteFrame::Success { payload, .. } = frame.clone() else {
+        panic!("success frame");
+    };
+    let page = ToolPage::from_result(served_outcome(payload).unwrap());
+    assert_eq!(
+        crate::mcp_payload::tools_from_response(&page.response).unwrap(),
+        [json!({"name":"example"})]
+    );
+    let peer = checking_peer();
+    let (transport, _) = plain_value(&peer);
+    peer.calls.lock().unwrap().push_back(Ok(frame));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code, None);
+    assert_eq!(
+        response.response,
+        Some(json!({"tools":[{"name":"example"}]}))
+    );
+    assert_eq!(response.served_from.as_deref(), Some("cache"));
+    assert_eq!(response.observed_at_ms, Some(1_700_000_000_000));
+}
+
+/// A server's tools over two `tools/list` pages, each served as a bare
+/// result: the first page's `nextCursor` asks for the second, and every tool
+/// is discovered with its schema. A `tools/call` result is decoded the same
+/// way a remote server's is.
+#[test]
+fn tool_pages_and_call_results_are_read_from_bare_results() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let read_schema = json!({
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"]
+    });
+    let served = |payload: Value| {
+        Ok(McpRouteFrame::Success {
+            served_from: McpRouteServedFrom::Live,
+            observed_at_ms: 1,
+            spawn_elapsed_ms: None,
+            payload,
+        })
+    };
+    peer.calls.lock().unwrap().extend([
+        served(json!({
+            "tools": [{
+                "name": "read_note",
+                "title": "Read note",
+                "description": "Read one note.",
+                "inputSchema": read_schema,
+                "annotations": {"readOnlyHint": true}
+            }],
+            "nextCursor": "page-2"
+        })),
+        served(json!({
+            "tools": [{"name": "write_note", "inputSchema": {"type": "object"}}]
+        })),
+    ]);
+    let actions = transport.discover("local").expect("two pages of tools");
+    let names: Vec<_> = actions.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["read_note", "write_note"]);
+    assert_eq!(actions[0].title.as_deref(), Some("Read note"));
+    assert_eq!(actions[0].input_schema, read_schema);
+    let sent = std::mem::take(&mut *peer.sent.lock().unwrap());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["payload"]["params"], json!({}));
+    assert_eq!(sent[1]["payload"]["params"], json!({"cursor": "page-2"}));
+
+    peer.calls.lock().unwrap().push_back(served(json!({
+        "content": [{"type": "text", "text": "{\"text\":\"hello\"}"}],
+        "structuredContent": {"text": "hello"},
+        "isError": false
+    })));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code, None);
+    assert_eq!(response.response, Some(json!({"text": "hello"})));
 }

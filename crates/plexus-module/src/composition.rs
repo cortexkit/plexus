@@ -847,7 +847,7 @@ mod tests {
                     served_from: plexus_core::McpRouteServedFrom::Live,
                     observed_at_ms: 1,
                     spawn_elapsed_ms: None,
-                    payload: json!({"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}),
+                    payload: json!({"content":[{"type":"text","text":"{\"ok\":true}"}]}),
                 })
             }
         }
