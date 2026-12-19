@@ -343,6 +343,11 @@ async fn preserving_update_offers_only_fonsos_without_access() {
         offer.option_ids,
         [B.into(), "agent_0000000000000003".into()].into()
     );
+    let section = &card_picks["sections"][0];
+    let options = section["options"].as_array().unwrap();
+    assert_eq!(section["max"], options.len());
+    assert!(options.iter().all(|option| option["id"] != A));
+    assert_fixture_in("plugin-access-v1.7", "check-partial-access.json", reply);
 }
 
 #[tokio::test]

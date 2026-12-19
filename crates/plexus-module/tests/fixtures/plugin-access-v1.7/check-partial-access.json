@@ -1,0 +1,28 @@
+{
+  "result": {
+    "card_picks": {
+      "sections": [
+        {
+          "key": "alfonsos",
+          "kind": "alfonso",
+          "label": "Give more Fonsos access to Linear issues? Fonsos that already use it keep their access.",
+          "max": 2,
+          "min": 0,
+          "options": [
+            {
+              "id": "agent_0000000000000002",
+              "label": "Ada"
+            },
+            {
+              "id": "agent_0000000000000003",
+              "label": "Sam"
+            }
+          ]
+        }
+      ]
+    },
+    "card_section": "Linear issues\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+    "ok": true,
+    "picks_digest": "bcac0b4440494616ec0b52f7f33ed49a9e2d21e87aa31f223ad3b341f7b1a69d"
+  }
+}
