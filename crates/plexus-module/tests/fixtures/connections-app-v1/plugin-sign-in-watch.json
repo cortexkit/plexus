@@ -1,0 +1,241 @@
+{
+  "overview": {
+    "reply": {
+      "body": {
+        "bots": [],
+        "connections": [
+          {
+            "app_key": "ck__demo_mcp",
+            "connection_id": "plugin-ck__demo_mcp",
+            "credential": null,
+            "enabled_for": 0,
+            "name": "Demo MCP",
+            "owner": "direct",
+            "plugin": "@cortexkit/plugin-demo-mcp",
+            "state": "auth_required",
+            "url": "https://mcp.example.test/mcp"
+          }
+        ],
+        "digest": "sha256:db3e5959f64f4a6d79d5e77e8073efe9f61c8294d81f8ebaabd70032f8d9392e",
+        "search": []
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.overview",
+      "params": {}
+    }
+  },
+  "setup": {
+    "credential.list_scoped": {
+      "result": {
+        "credentials": [],
+        "grant_tuples": [
+          {
+            "operation": "list",
+            "selector": "connector",
+            "selector_kind": "category"
+          },
+          {
+            "operation": "read",
+            "selector": "connector",
+            "selector_kind": "category"
+          }
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "change": "vault_sign_in",
+      "credential.list_scoped": {
+        "result": {
+          "credentials": [
+            {
+              "account_id": "demo-account",
+              "auth_method": "oauth",
+              "categories": [
+                "connector",
+                "mcp-native"
+              ],
+              "email": "demo@example.invalid",
+              "hosts": [
+                "mcp.example.test"
+              ],
+              "id": "oauth:mcp:demo",
+              "incarnation": "00000000000000000000000000000001",
+              "operations": [
+                "read",
+                "list"
+              ],
+              "org_name": "Demo Org",
+              "plan_tier_observed_at_ms": null,
+              "provider": "mcp",
+              "provider_ids": [],
+              "record_version": 1,
+              "refresh_adapter": "mcp",
+              "resource": "https://mcp.example.test/mcp",
+              "serves": [],
+              "state": "active",
+              "type": "oauth"
+            }
+          ],
+          "grant_tuples": [
+            {
+              "operation": "list",
+              "selector": "connector",
+              "selector_kind": "category"
+            },
+            {
+              "operation": "read",
+              "selector": "connector",
+              "selector_kind": "category"
+            }
+          ]
+        }
+      },
+      "frame": {
+        "body": {
+          "digest": "sha256:037f496143196ba753c33ff7420d9157ba93b96b17fe7a1bc37ca6e6a927a51b"
+        },
+        "type": "StreamData"
+      },
+      "overview": {
+        "body": {
+          "bots": [],
+          "connections": [
+            {
+              "account": "demo",
+              "app_key": "ck__demo_mcp",
+              "connection_id": "plugin-ck__demo_mcp",
+              "credential": "oauth:mcp:demo",
+              "enabled_for": 0,
+              "name": "Demo MCP",
+              "owner": "direct",
+              "plugin": "@cortexkit/plugin-demo-mcp",
+              "state": "active",
+              "url": "https://mcp.example.test/mcp"
+            }
+          ],
+          "digest": "sha256:037f496143196ba753c33ff7420d9157ba93b96b17fe7a1bc37ca6e6a927a51b",
+          "search": []
+        },
+        "type": "Response"
+      },
+      "tools": {
+        "reply": {
+          "body": {
+            "tools": []
+          },
+          "type": "Response"
+        },
+        "request": {
+          "method": "connections.tools",
+          "params": {
+            "connection_id": "plugin-ck__demo_mcp"
+          }
+        }
+      }
+    },
+    {
+      "change": "discovery",
+      "frame": {
+        "body": {
+          "digest": "sha256:c3901bdb2f73699d0a28f507bbb72e2b28490185da2dde86c547a55754897bb6"
+        },
+        "type": "StreamData"
+      },
+      "overview": {
+        "body": {
+          "bots": [],
+          "connections": [
+            {
+              "account": "demo",
+              "app_key": "ck__demo_mcp",
+              "connection_id": "plugin-ck__demo_mcp",
+              "credential": "oauth:mcp:demo",
+              "enabled_for": 0,
+              "name": "Demo MCP",
+              "owner": "direct",
+              "plugin": "@cortexkit/plugin-demo-mcp",
+              "state": "active",
+              "url": "https://mcp.example.test/mcp"
+            }
+          ],
+          "digest": "sha256:c3901bdb2f73699d0a28f507bbb72e2b28490185da2dde86c547a55754897bb6",
+          "search": []
+        },
+        "type": "Response"
+      },
+      "tools": {
+        "reply": {
+          "body": {
+            "tools": [
+              {
+                "description": "Create a note in the demo service",
+                "label": "write",
+                "label_source": "server",
+                "name": "create_note",
+                "revision": "sha256:208d0734ea46426cbfc66702837b17d4f7e470d5371bf15d64cbe2aeab6ecfb6",
+                "status": "active",
+                "tags": [],
+                "title": "Create a note"
+              },
+              {
+                "description": "Search notes in the demo service",
+                "label": "read",
+                "label_source": "server",
+                "name": "search_notes",
+                "revision": "sha256:5172a5a138565c73e221a395f6bae9b93e75fecf19818a80d2b79ae100fb212d",
+                "status": "active",
+                "tags": [],
+                "title": "Search notes"
+              }
+            ]
+          },
+          "type": "Response"
+        },
+        "request": {
+          "method": "connections.tools",
+          "params": {
+            "connection_id": "plugin-ck__demo_mcp"
+          }
+        }
+      },
+      "tools/list": {
+        "tools": [
+          {
+            "annotations": {
+              "readOnlyHint": true
+            },
+            "description": "Search notes in the demo service",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "search_notes",
+            "title": "Search notes"
+          },
+          {
+            "annotations": {
+              "readOnlyHint": false
+            },
+            "description": "Create a note in the demo service",
+            "inputSchema": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "create_note",
+            "title": "Create a note"
+          }
+        ]
+      }
+    }
+  ],
+  "watch": {
+    "method": "connections.watch",
+    "params": {
+      "digest": "sha256:db3e5959f64f4a6d79d5e77e8073efe9f61c8294d81f8ebaabd70032f8d9392e"
+    }
+  }
+}
