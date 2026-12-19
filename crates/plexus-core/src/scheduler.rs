@@ -312,6 +312,10 @@ where
     /// because the event scan runs hourly while the bounded deletes run every
     /// minute; one stamp cannot gate both cadences.
     last_event_retention: Mutex<Option<std::time::Instant>>,
+    /// Every task gate the passes reached, so a test can check that each
+    /// [`PassTask`] is still asked for.
+    #[cfg(test)]
+    tasks_asked: Mutex<Vec<PassTask>>,
 }
 
 /// The outcome of one subscription within a scheduling pass.
@@ -327,6 +331,76 @@ pub struct PassOutcome {
 pub struct PassReport {
     pub outcomes: Vec<PassOutcome>,
     pub selection_failures: u64,
+}
+
+/// The tasks one scheduler pass runs. Every task is classified by what it
+/// serves, so a computer without the connector-home lease still does its own
+/// work: only the fleet's GitHub watching waits for the lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PassTask {
+    RepositoryOwnership,
+    WriteReconciliation,
+    EventRetention,
+    SearchCardRetention,
+    OutsideWatchHousekeeping,
+    CeremonyRetention,
+    AuditRetention,
+    ReceiptSweep,
+    ReservationRetention,
+    ApprovalRetry,
+    Polls,
+    RetiredAgentSweep,
+}
+
+/// What a [`PassTask`] needs before it may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassTaskLease {
+    /// Serves the fleet's GitHub watching, so it runs only while this machine
+    /// holds the connector-home lease.
+    GithubWatching,
+    /// Acts on stored connections. The governance engine's connector-home
+    /// guard decides each connection, so leased connections wait while the
+    /// rest proceed.
+    PerConnection,
+    /// Changes only this computer's own store, or revokes its own grants.
+    Local,
+}
+
+impl PassTask {
+    pub const ALL: [PassTask; 12] = [
+        PassTask::RepositoryOwnership,
+        PassTask::WriteReconciliation,
+        PassTask::EventRetention,
+        PassTask::SearchCardRetention,
+        PassTask::OutsideWatchHousekeeping,
+        PassTask::CeremonyRetention,
+        PassTask::AuditRetention,
+        PassTask::ReceiptSweep,
+        PassTask::ReservationRetention,
+        PassTask::ApprovalRetry,
+        PassTask::Polls,
+        PassTask::RetiredAgentSweep,
+    ];
+
+    pub fn lease(self) -> PassTaskLease {
+        match self {
+            PassTask::RepositoryOwnership
+            | PassTask::OutsideWatchHousekeeping
+            | PassTask::ReceiptSweep
+            | PassTask::Polls => PassTaskLease::GithubWatching,
+            PassTask::WriteReconciliation | PassTask::ApprovalRetry => PassTaskLease::PerConnection,
+            PassTask::EventRetention
+            | PassTask::SearchCardRetention
+            | PassTask::CeremonyRetention
+            | PassTask::AuditRetention
+            | PassTask::ReservationRetention
+            | PassTask::RetiredAgentSweep => PassTaskLease::Local,
+        }
+    }
+
+    pub fn needs_connector_home(self) -> bool {
+        self.lease() == PassTaskLease::GithubWatching
+    }
 }
 
 impl PassReport {
@@ -379,6 +453,8 @@ where
             resume_after: Mutex::new(None),
             last_housekeeping: Mutex::new(None),
             last_event_retention: Mutex::new(None),
+            #[cfg(test)]
+            tasks_asked: Mutex::new(Vec::new()),
         }
     }
 
@@ -410,6 +486,9 @@ where
         self.vendor_legs.clone()
     }
 
+    /// Tell the pass whether this machine holds the connector-home lease. Only
+    /// the GitHub-watching tasks (see [`PassTask::needs_connector_home`]) wait
+    /// for it; every other task runs on every computer.
     pub fn with_connector_home_check(
         mut self,
         held: impl Fn() -> bool + Send + Sync + 'static,
@@ -420,7 +499,22 @@ where
 
     fn stop_requested(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
-            || self.connector_home.as_ref().is_some_and(|held| !held())
+    }
+
+    fn holds_connector_home(&self) -> bool {
+        self.connector_home.as_ref().is_none_or(|held| held())
+    }
+
+    /// Whether `task` may start (or continue) now: never once the owner asked
+    /// the scheduler to stop, and a GitHub-watching task only while this
+    /// machine holds the connector home.
+    fn may_run(&self, task: PassTask) -> bool {
+        #[cfg(test)]
+        self.tasks_asked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(task);
+        !self.stop_requested() && (!task.needs_connector_home() || self.holds_connector_home())
     }
 
     /// Enable the hourly sweep that revokes grants of agents the registry
@@ -539,30 +633,34 @@ where
         }
         let budget_now = test_clock.unwrap_or(&std::time::Instant::now);
         let deadline = budget_now() + self.pass_budget;
-        if let Some(registry) = &self.repository_registry {
-            if self.ownership_throttle.due(now_ms) {
-                crate::repository_ownership::run_and_report(
-                    &self.store,
-                    registry.as_ref(),
-                    now_ms,
-                    &self.ownership_resume,
-                );
+        if self.may_run(PassTask::RepositoryOwnership) {
+            if let Some(registry) = &self.repository_registry {
+                if self.ownership_throttle.due(now_ms) {
+                    crate::repository_ownership::run_and_report(
+                        &self.store,
+                        registry.as_ref(),
+                        now_ms,
+                        &self.ownership_resume,
+                    );
+                }
             }
         }
         if self.stop_requested() {
             return PassReport::default();
         }
         // Read uncertain writes before ordinary polls consume their timeout window.
-        if let Err(error) =
-            crate::poller::watch_vendor_calls(&self.vendor_legs, "write reconciliation", || {
-                self.engine.sweep_write_reconciliations_until(
-                    now_ms,
-                    self.audit_retention_window_ms,
-                    || self.stop_requested(),
-                )
-            })
-        {
-            eprintln!(warn scheduler: "write reconciliation sweep failed: {error}");
+        if self.may_run(PassTask::WriteReconciliation) {
+            if let Err(error) =
+                crate::poller::watch_vendor_calls(&self.vendor_legs, "write reconciliation", || {
+                    self.engine.sweep_write_reconciliations_until(
+                        now_ms,
+                        self.audit_retention_window_ms,
+                        || self.stop_requested(),
+                    )
+                })
+            {
+                eprintln!(warn scheduler: "write reconciliation sweep failed: {error}");
+            }
         }
         if self.stop_requested() {
             return PassReport::default();
@@ -591,7 +689,7 @@ where
                 false
             }
         };
-        if event_retention_due {
+        if event_retention_due && self.may_run(PassTask::EventRetention) {
             if let Err(error) = self.store.prune_route_facts(now_ms) {
                 eprintln!(warn scheduler: "route fact retention failed: {error}");
             }
@@ -614,72 +712,85 @@ where
             return PassReport::default();
         }
         if housekeeping_due {
-            if let Err(error) = self.store.prune_search_cards(now_ms) {
-                crate::diag!(warn scheduler: "search card retention pass failed: {error}");
+            if self.may_run(PassTask::SearchCardRetention) {
+                if let Err(error) = self.store.prune_search_cards(now_ms) {
+                    crate::diag!(warn scheduler: "search card retention pass failed: {error}");
+                }
             }
-            let housekeeping = crate::poller::watch_vendor_calls(
-                &self.vendor_legs,
-                "outside watch public check",
-                || {
-                    crate::github_watch::housekeeping(&self.engine, now_ms, || {
-                        self.stop_requested() || std::time::Instant::now() >= deadline
-                    })
-                },
-            );
-            if let Err(error) = housekeeping {
-                crate::diag!(warn scheduler: "outside GitHub watch housekeeping failed: {}", error.code());
+            if self.may_run(PassTask::OutsideWatchHousekeeping) {
+                let housekeeping = crate::poller::watch_vendor_calls(
+                    &self.vendor_legs,
+                    "outside watch public check",
+                    || {
+                        crate::github_watch::housekeeping(&self.engine, now_ms, || {
+                            !self.may_run(PassTask::OutsideWatchHousekeeping)
+                                || std::time::Instant::now() >= deadline
+                        })
+                    },
+                );
+                if let Err(error) = housekeeping {
+                    crate::diag!(warn scheduler: "outside GitHub watch housekeeping failed: {}", error.code());
+                }
             }
-            if let Err(error) = self
-                .store
-                .prune_ceremony_history(now_ms, self.audit_retention_window_ms)
-            {
-                eprintln!(warn scheduler: "ceremony retention pass failed: {error}");
+            if self.may_run(PassTask::CeremonyRetention) {
+                if let Err(error) = self
+                    .store
+                    .prune_ceremony_history(now_ms, self.audit_retention_window_ms)
+                {
+                    eprintln!(warn scheduler: "ceremony retention pass failed: {error}");
+                }
             }
             if self.stop_requested() {
                 return PassReport::default();
             }
-            match self
-                .store
-                .prune_audit(now_ms, self.audit_retention_window_ms)
-            {
-                Ok(removed) if removed > 0 => {
-                    // Trigger-event pruning writes a marker because it can destroy an
-                    // UNACKED payload. Audit rows have no unseen/seen distinction, and
-                    // writing one audit marker per pruning tick would feed retention
-                    // back into the table with self-referential noise. The operator log
-                    // records the destructive pass without manufacturing more journal
-                    // history that will itself be pruned later.
-                    eprintln!(info scheduler: "audit retention pruned {removed} row(s)");
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!(warn scheduler: "audit retention pass failed: {error}");
+            if self.may_run(PassTask::AuditRetention) {
+                match self
+                    .store
+                    .prune_audit(now_ms, self.audit_retention_window_ms)
+                {
+                    Ok(removed) if removed > 0 => {
+                        // Trigger-event pruning writes a marker because it can destroy an
+                        // UNACKED payload. Audit rows have no unseen/seen distinction, and
+                        // writing one audit marker per pruning tick would feed retention
+                        // back into the table with self-referential noise. The operator log
+                        // records the destructive pass without manufacturing more journal
+                        // history that will itself be pruned later.
+                        eprintln!(info scheduler: "audit retention pruned {removed} row(s)");
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!(warn scheduler: "audit retention pass failed: {error}");
+                    }
                 }
             }
 
             if self.stop_requested() {
                 return PassReport::default();
             }
-            match crate::github::sweeper::sweep_receipts(&self.store, now_ms) {
-                Ok(uncertain) if !uncertain.is_empty() => {
-                    eprintln!(warn scheduler: "receipt sweep recorded {} uncertain write(s)", uncertain.len());
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!(warn scheduler: "receipt sweep failed: {error}");
+            if self.may_run(PassTask::ReceiptSweep) {
+                match crate::github::sweeper::sweep_receipts(&self.store, now_ms) {
+                    Ok(uncertain) if !uncertain.is_empty() => {
+                        eprintln!(warn scheduler: "receipt sweep recorded {} uncertain write(s)", uncertain.len());
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!(warn scheduler: "receipt sweep failed: {error}");
+                    }
                 }
             }
 
             if self.stop_requested() {
                 return PassReport::default();
             }
-            match self.store.prune_reservations(now_ms) {
-                Ok(removed) if removed > 0 => {
-                    eprintln!(info scheduler: "reservation retention pruned {removed} row(s)");
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!(warn scheduler: "reservation retention pass failed: {error}");
+            if self.may_run(PassTask::ReservationRetention) {
+                match self.store.prune_reservations(now_ms) {
+                    Ok(removed) if removed > 0 => {
+                        eprintln!(info scheduler: "reservation retention pruned {removed} row(s)");
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!(warn scheduler: "reservation retention pass failed: {error}");
+                    }
                 }
             }
         }
@@ -693,15 +804,17 @@ where
         // rest of the pass to due watches. A stopping scheduler starts no
         // further retry; one already sending finishes.
         let approvals_deadline = deadline.min(budget_now() + self.approval_retry_budget);
-        let retried =
-            crate::poller::watch_vendor_calls(&self.vendor_legs, "approval retry", || {
-                self.engine
-                    .retry_waiting_approvals_until(WAITING_APPROVAL_RETRIES_PER_PASS, || {
-                        self.stop_requested() || budget_now() >= approvals_deadline
-                    })
-            });
-        if retried > 0 {
-            eprintln!(debug scheduler: "retried {retried} approval(s) waiting on a scope");
+        if self.may_run(PassTask::ApprovalRetry) {
+            let retried =
+                crate::poller::watch_vendor_calls(&self.vendor_legs, "approval retry", || {
+                    self.engine
+                        .retry_waiting_approvals_until(WAITING_APPROVAL_RETRIES_PER_PASS, || {
+                            self.stop_requested() || budget_now() >= approvals_deadline
+                        })
+                });
+            if retried > 0 {
+                eprintln!(debug scheduler: "retried {retried} approval(s) waiting on a scope");
+            }
         }
 
         let mut outcomes = Vec::new();
@@ -709,7 +822,7 @@ where
         let mut cadences = self.polling_cadences();
         let mut candidates = Vec::new();
         for principal in principals {
-            if self.stop_requested() {
+            if !self.may_run(PassTask::Polls) {
                 break;
             }
             match self.store.due_subscriptions(principal, now_ms) {
@@ -740,11 +853,11 @@ where
             }
         }
         for (principal, subscription) in candidates {
-            if self.stop_requested() || budget_now() >= deadline {
+            if !self.may_run(PassTask::Polls) || budget_now() >= deadline {
                 break;
             }
             let decision = self.classify_subscription(&subscription, now_ms, &mut cadences);
-            if self.stop_requested() {
+            if !self.may_run(PassTask::Polls) {
                 break;
             }
             *self.resume_after.lock().unwrap_or_else(|p| p.into_inner()) =
@@ -804,10 +917,9 @@ where
                         cycle,
                     });
                     if lost_home {
-                        return PassReport {
-                            outcomes,
-                            selection_failures,
-                        };
+                        // Only the polls wait for the connector home; the
+                        // local tasks after them still run.
+                        break;
                     }
                 }
             }
@@ -815,7 +927,7 @@ where
         // After the polls, not beside the other housekeeping above: the sweep
         // makes one registry round trip per agent, and running it first would
         // hold this pass's polls behind that traffic once an hour.
-        if !self.stop_requested() && budget_now() < deadline {
+        if self.may_run(PassTask::RetiredAgentSweep) && budget_now() < deadline {
             self.sweep_retired_agents_if_due(now_ms);
         }
         PassReport {
@@ -1482,7 +1594,7 @@ mod tests {
         ids.sort();
         let initial = stored(&store, &ids[0]);
         let engine =
-            engine.with_connector_home_guard(Arc::new(|| Some(json!({"state":"not_held"}))));
+            engine.with_connector_home_guard(Arc::new(|_| Some(json!({"state":"not_held"}))));
         let scheduler = Scheduler::new(engine, 86_400_000);
 
         let report = scheduler.run_pass_report(&principals(), now_ms());
@@ -1610,6 +1722,80 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "the scheduler pass did not run reservation retention"
+        );
+    }
+
+    /// Without the connector-home lease the pass skips the GitHub-watching
+    /// tasks (a due watch is not polled and nothing is sent) while the local
+    /// tasks still run.
+    #[test]
+    fn without_the_lease_the_pass_skips_polls_and_still_runs_local_tasks() {
+        let (store, transport, engine) = scheduler_engine(json!({"items": []}));
+        let id = subscribe(&store, 30);
+        let audit_retention_window_ms = DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY;
+        let scheduler =
+            Scheduler::new(engine, audit_retention_window_ms).with_connector_home_check(|| false);
+        let now = now_ms();
+        store
+            .append_audit_at_for_test("direct", now - audit_retention_window_ms - 1, "expired")
+            .expect("insert expired audit row");
+
+        let report = scheduler.run_pass_report(&principals(), now);
+
+        assert!(report.outcomes.is_empty(), "{:?}", report.outcomes);
+        assert!(stored(&store, &id).last_polled_at_ms.is_none());
+        assert!(transport.requests().is_empty());
+        assert!(
+            store.list_audit("direct").unwrap().is_empty(),
+            "audit retention is local and runs without the lease"
+        );
+    }
+
+    /// Every task gate in the pass is reached, so a task cannot run outside
+    /// the classification, and the classification is the agreed one.
+    #[test]
+    fn every_pass_task_is_asked_and_classified() {
+        let (_store, _transport, engine) = scheduler_engine(json!({"items": []}));
+        let scheduler = Scheduler::new(engine, 86_400_000).with_connector_home_check(|| true);
+        scheduler.run_pass_report(&principals(), now_ms());
+        let asked: std::collections::BTreeSet<PassTask> = scheduler
+            .tasks_asked
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .collect();
+        let all: std::collections::BTreeSet<PassTask> = PassTask::ALL.into_iter().collect();
+        assert_eq!(asked, all);
+        let of = |lease| {
+            PassTask::ALL
+                .into_iter()
+                .filter(|task| task.lease() == lease)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of(PassTaskLease::GithubWatching),
+            [
+                PassTask::RepositoryOwnership,
+                PassTask::OutsideWatchHousekeeping,
+                PassTask::ReceiptSweep,
+                PassTask::Polls,
+            ]
+        );
+        assert_eq!(
+            of(PassTaskLease::PerConnection),
+            [PassTask::WriteReconciliation, PassTask::ApprovalRetry]
+        );
+        assert_eq!(
+            of(PassTaskLease::Local),
+            [
+                PassTask::EventRetention,
+                PassTask::SearchCardRetention,
+                PassTask::CeremonyRetention,
+                PassTask::AuditRetention,
+                PassTask::ReservationRetention,
+                PassTask::RetiredAgentSweep,
+            ]
         );
     }
 

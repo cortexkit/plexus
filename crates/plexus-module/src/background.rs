@@ -110,10 +110,13 @@ pub(super) fn spawn_background_tasks(
                         }
                         last_refresh_error = code;
                     }
+                    // Search runs on every computer, so its spending-card
+                    // withdrawals are retried with or without the lease.
+                    if let Err(error) = blocking_section(|| claim_state.runtime.web_search.retry_spending_withdrawals(claim_state.store())) {
+                        plexus_core::diag!(warn wire: "could not retry search card withdrawals: {error}");
+                    }
+                    // The Fonso bot policy is GitHub bot work for the fleet.
                     if claim_state.runtime.connector_home.held() {
-                        if let Err(error) = blocking_section(|| claim_state.runtime.web_search.retry_spending_withdrawals(claim_state.store())) {
-                            plexus_core::diag!(warn wire: "could not retry search card withdrawals: {error}");
-                        }
                         if last_policy_backstop.elapsed() >= agent_policy::BACKSTOP_INTERVAL {
                             last_policy_backstop = tokio::time::Instant::now();
                             policy_maintenance.read.notify_one();
@@ -378,7 +381,10 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         eprintln!(info scheduler: "connector home scheduler gate: {gate}");
                         last_gate_state = Some(transition);
                     }
-                    if !state.runtime.connector_home.held() { continue; }
+                    // Every computer runs the pass. The scheduler itself skips
+                    // the GitHub-watching tasks while this machine lacks the
+                    // connector-home lease, and the probes below skip
+                    // connections that need it.
                     state.health.note_host_suspension();
                     state.health.stamp_scheduler_pass();
                     // Poll for the same principals the health probes refresh:
@@ -548,35 +554,27 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
             rest: state.runtime.rest_transport.panic_recoveries(),
         }));
     if let ModuleControlResponse::HealthCheck {
-        status,
-        detail,
-        summary,
-        metrics,
+        summary, metrics, ..
     } = &mut report
     {
         let home = &state.runtime.connector_home;
         let connector_home = home.health_status();
         if !home.held() {
-            // A released role can still name its former holder. Standby means
-            // Entorhinal has confirmed that a peer still holds a live lease.
-            if connector_home["held_elsewhere"] == true {
-                let holder = connector_home["holder_name"]
-                    .as_str()
-                    .unwrap_or("another computer");
-                *summary = Some(format!("Standing by: {holder} runs service connections."));
+            // Without the lease this computer only stands by for the fleet's
+            // GitHub watching; its plugins, added servers and search run as
+            // usual, so not holding the role is no reason to report degraded.
+            // The holder is named only when Entorhinal confirms that a peer
+            // still holds a live lease: a released role can still name its
+            // former holder.
+            let holder = if connector_home["held_elsewhere"] == true {
+                connector_home["holder_name"].as_str()
             } else {
-                if *status == subc_protocol::session::HealthStatus::Ok {
-                    *status = subc_protocol::session::HealthStatus::Degraded;
-                }
-                match detail {
-                    Some(detail) => detail.push_str("; connector_home_not_held"),
-                    None => *detail = Some("connector_home_not_held".into()),
-                }
-                *summary = Some(
-                    "Not active yet: Agents and Projects hasn't given this computer the service connections role."
-                        .into(),
-                );
-            }
+                None
+            };
+            *summary = Some(format!(
+                "Standing by: {} runs service connections.",
+                holder.unwrap_or("another computer")
+            ));
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
@@ -750,6 +748,16 @@ pub(super) fn run_health_probes_for(
             // is neither probed nor logged here. No production path writes any
             // further status, so none is probed for recovery.
             if summary.status != "active" && summary.status != "degraded" {
+                continue;
+            }
+            // A probe's discovery is an outside act on the connection, so a
+            // connection that needs the connector home this machine lacks is
+            // neither probed nor counted.
+            if !state
+                .runtime
+                .connector_home
+                .admits(state.store(), &summary.connection_id)
+            {
                 continue;
             }
             if stop_requested() {

@@ -63,7 +63,6 @@ impl Harness {
             run(
                 Source {
                     store: state.store(),
-                    home: &state.runtime.connector_home,
                     registry: state.runtime.agent_registry.as_ref(),
                     peer: &TestPeer(calls_tx),
                     wakes: &state.runtime.catalog_plugin_wakes.uses,

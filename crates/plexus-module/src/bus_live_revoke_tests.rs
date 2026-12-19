@@ -479,7 +479,7 @@ async fn claim_handover_keeps_a_card_authorized_reservation_unsent_until_drain()
     runtime.engine = runtime
         .engine
         .clone()
-        .with_connector_home_guard(Arc::new(move || {
+        .with_connector_home_guard(Arc::new(move |_| {
             (!claim.held()).then(|| claim.refusal_status())
         }));
 

@@ -703,10 +703,18 @@ fn facade_tool_reply_inner(
     } else {
         op
     };
-    if connector_home::tool_effect(name, effect_op) {
-        if let Some(refusal) = state.runtime.connector_home.refusal() {
-            return Ok(refusal);
-        }
+    if let Some(refusal) = connector_home::tool_call_refusal(
+        &state.runtime.connector_home,
+        state.store(),
+        &connector_home::ToolAct {
+            name,
+            op: effect_op,
+            arguments,
+            principal: &principal_key,
+            plugin_connection: plugin_tool.map(|tool| tool.connection.as_str()),
+        },
+    ) {
+        return Ok(refusal);
     }
     let call = FacadeArguments {
         state,
@@ -1070,13 +1078,14 @@ fn facade_tool_reply_inner(
             // runs before sending may contact the vendor, so it never runs for
             // a caller the engine refused.
             let home = state.runtime.connector_home.clone();
+            let guard_store = Arc::clone(&state.runtime.store);
             let guard_budget = budget.clone();
             let engine = state
                 .runtime
                 .engine
                 .clone()
-                .with_connector_home_guard(Arc::new(move || {
-                    home.refusal()
+                .with_connector_home_guard(Arc::new(move |connection_id: &str| {
+                    home.refusal_for(guard_store.connector_home_lease(connection_id))
                         .or_else(|| guard_budget.expired().then(request_expired_reply))
                 }));
             blocking_section(|| {
@@ -1138,13 +1147,14 @@ fn facade_tool_reply_inner(
             // undeclared identity-token fields were already refused at ingress.
             blocking_section(|| {
                 let home = state.runtime.connector_home.clone();
+                let guard_store = Arc::clone(&state.runtime.store);
                 let guard_budget = budget.clone();
                 let engine = state
                     .runtime
                     .engine
                     .clone()
-                    .with_connector_home_guard(Arc::new(move || {
-                        home.refusal()
+                    .with_connector_home_guard(Arc::new(move |connection_id: &str| {
+                        home.refusal_for(guard_store.connector_home_lease(connection_id))
                             .or_else(|| guard_budget.expired().then(request_expired_reply))
                     }));
                 let outcome = state.runtime.web_search.search_call(
@@ -1826,8 +1836,10 @@ pub(crate) mod plugin_tests {
         assert!(transport.requests().is_empty());
     }
 
+    /// A plugin acts with this computer's own sign-in, so a named plugin call
+    /// is sent on a computer that does not hold the connector home.
     #[test]
-    fn named_plugin_calls_send_nothing_without_the_connector_home() {
+    fn named_plugin_calls_run_without_the_connector_home() {
         let store = Arc::new(test_support::open_memory_store("plugin-tools-no-home"));
         let transport = Arc::new(MockTransport::default());
         let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
@@ -1836,6 +1848,10 @@ pub(crate) mod plugin_tests {
             Arc::clone(&transport),
         );
         runtime.connector_home = Arc::new(connector_home::ConnectorHome::unavailable());
+        let home = Arc::clone(&runtime.connector_home);
+        runtime.engine = runtime
+            .engine
+            .with_connector_home_guard(home.governance_guard(Arc::clone(&runtime.store)));
         let state = module(runtime);
         let routes = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
         refresh(
@@ -1847,10 +1863,10 @@ pub(crate) mod plugin_tests {
                 &[],
             ),
         );
+        assert!(!state.runtime.connector_home.held());
         let named = call(&state, &routes, REST_TOOL, json!({}));
-        assert_eq!(named["error"]["code"], "connector_home_not_held");
-        assert!(transport.requests().is_empty());
-        pinned("tools-no-home.json", &named);
+        assert_eq!(named["result"]["transmission"], "completed", "{named}");
+        assert_eq!(transport.requests().len(), 1);
     }
 
     #[test]

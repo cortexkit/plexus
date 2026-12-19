@@ -118,7 +118,9 @@ pub(crate) async fn add(
             route_bindings,
             method: manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP,
         },
-        ConnectorHome::BeforeApplying,
+        // A search provider connection uses this computer's own vault key,
+        // so adding one needs no connector-home lease.
+        ConnectorHome::NotNeeded,
         || plan(state, principal_key, params),
         |plan| apply(state, principal_key, plan),
     )
@@ -731,9 +733,8 @@ pub(crate) fn auto_plan_and_apply(
     credential_id: &str,
     before_apply: impl FnOnce(&str) -> Result<(), Value>,
 ) -> Result<(String, Value), Value> {
-    if let Some(refusal) = state.runtime.connector_home.refusal() {
-        return Err(refusal);
-    }
+    // Search providers use this computer's own vault keys, so connecting one
+    // needs no connector-home lease.
     let plan = plan_with_credential(
         state,
         principal,

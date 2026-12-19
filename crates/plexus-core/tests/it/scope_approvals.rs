@@ -657,7 +657,7 @@ fn a_passing_refusal_at_reauthorization_keeps_a_held_approval_waiting() {
     let elsewhere = fixture
         .engine
         .clone()
-        .with_connector_home_guard(Arc::new(|| Some(json!({"holder": "another instance"}))));
+        .with_connector_home_guard(Arc::new(|_| Some(json!({"holder": "another instance"}))));
     assert_eq!(elsewhere.retry_waiting_approvals(16), 1);
     let held = fixture.request(&request_id);
     assert_eq!(

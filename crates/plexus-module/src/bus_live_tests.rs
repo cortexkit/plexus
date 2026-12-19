@@ -183,9 +183,8 @@ async fn route_fact_exact_body_id_ack_and_duplicate_drain() {
     let rig = LiveRig::start(false).await;
     let session = rig.session().await;
     let (_scratch, store) = tests::test_store("live-route-facts");
-    let home = Arc::new(crate::connector_home::ConnectorHome::test_admitted());
     let publisher = Arc::new(RouteFactBus::default());
-    publisher.bind(session.client.as_ref().unwrap(), &home);
+    publisher.bind(session.client.as_ref().unwrap());
     struct Gated {
         inner: Arc<RouteFactBus>,
         release: tokio::sync::Notify,
@@ -516,8 +515,11 @@ impl crate::connector_home::RolePeer for Home {
     }
 }
 
+/// The shared session runs on every computer, so losing the connector home
+/// keeps it open: outbox rows, route facts, change-register wakes and the
+/// module-event reader keep working.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claim_loss_destroys_shared_session_and_stops_all_paths() {
+async fn claim_loss_keeps_the_shared_session_and_all_its_paths() {
     use futures_util::FutureExt;
     let _serial = LIVE.lock().await;
     let rig = LiveRig::start(true).await;
@@ -568,14 +570,6 @@ async fn claim_loss_destroys_shared_session_and_stops_all_paths() {
     until(|| peer.0.lock().unwrap().len() == 1).await;
     home.0.store(false, Ordering::SeqCst);
     state.runtime.connector_home.refresh().unwrap();
-    until(|| {
-        client
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|client| client.upgrade().is_none())
-    })
-    .await;
     let sub = tests::seed_connection_and_subscription(&store, "conn-1");
     let key = "f".repeat(64);
     tests::insert_test_event(
@@ -608,21 +602,30 @@ async fn claim_loss_destroys_shared_session_and_stops_all_paths() {
         include_bytes!("../tests/fixtures/card-settled-v1/plexus.plexus.body.json"),
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(peer.0.lock().unwrap().len(), 1);
-    assert!(state
-        .runtime
-        .manifest_binding_wake
-        .notified()
-        .now_or_never()
-        .is_none());
-    assert_eq!(store.pending_route_facts(10).unwrap().len(), 1);
-    assert!(store
-        .canonical_event_by_key(&key)
+    until(|| store.pending_route_facts(10).unwrap().is_empty()).await;
+    until(|| {
+        store
+            .canonical_event_by_key(&key)
+            .unwrap()
+            .unwrap()
+            .published_at_ms
+            .is_some()
+    })
+    .await;
+    until(|| {
+        state
+            .runtime
+            .manifest_binding_wake
+            .notified()
+            .now_or_never()
+            .is_some()
+    })
+    .await;
+    assert!(client
+        .lock()
         .unwrap()
-        .unwrap()
-        .published_at_ms
-        .is_none());
+        .as_ref()
+        .is_some_and(|client| client.upgrade().is_some()));
     assert_eq!(rig.provider.issued_count(), 1);
     assert!(!task.is_finished());
     stop.send(()).await.unwrap();

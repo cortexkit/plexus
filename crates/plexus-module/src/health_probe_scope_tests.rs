@@ -439,3 +439,72 @@ async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
         "the next scheduler pass must not run another health probe"
     );
 }
+
+/// Plugins and search providers use this computer's own sign-ins, so a
+/// computer without the connector home still probes (and counts) them, while
+/// a GitHub connection that needs the lease is neither probed nor counted.
+#[test]
+fn without_the_connector_home_only_connections_that_need_no_lease_are_probed() {
+    use subc_protocol::session::ModuleControlResponse;
+
+    let store = Arc::new(crate::test_support::open_memory_store(format!(
+        "probe-no-home-{}",
+        std::process::id()
+    )));
+    let manifest_source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/exa_rest.jsonc"),
+    )
+    .expect("read rest manifest");
+    let normalized = subc_jsonc::jsonc_to_json(&manifest_source).expect("normalize jsonc");
+    let ingested = plexus_core::ingest_value(
+        serde_json::from_str::<serde_json::Value>(&normalized).expect("parse manifest"),
+    )
+    .expect("ingest manifest");
+    store
+        .upsert_manifest("system", &ingested)
+        .expect("store manifest");
+    store
+        .insert_connection(
+            "direct",
+            "conn-rest",
+            &ingested.manifest.key,
+            "pending",
+            &json!({"required": [], "optional": [], "write_enabling": []}),
+        )
+        .expect("connection");
+    let ticket = store
+        .create_binding_ticket("direct", "conn-rest", b"test:probe-no-home-handle")
+        .expect("binding ticket");
+    store
+        .connect_with_ticket("direct", &ticket.ticket_id)
+        .expect("consume ticket")
+        .expect("connection activated");
+    store
+        .create_connection("direct", "conn-github-prs", "github")
+        .expect("github connection");
+    store
+        .set_connection_health("direct", "conn-github-prs", "active", &json!({}))
+        .expect("activate github connection");
+
+    let mut runtime = runtime_for_test(Arc::clone(&store));
+    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    let state = ModuleState {
+        health: Arc::new(health::HealthState::new()),
+        runtime,
+    };
+    assert!(!state.runtime.connector_home.held());
+
+    run_health_probes(&state);
+
+    let ModuleControlResponse::HealthCheck { metrics, .. } = state.health.report() else {
+        panic!("expected a health check response");
+    };
+    assert_eq!(
+        metrics
+            .expect("metrics present")
+            .get("connections")
+            .and_then(serde_json::Value::as_u64),
+        Some(1),
+        "only the search provider connection is probed without the lease"
+    );
+}

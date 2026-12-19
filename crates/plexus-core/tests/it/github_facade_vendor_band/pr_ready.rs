@@ -190,7 +190,7 @@ fn connector_home_loss_during_bot_token_preparation_skips_the_write_leg() {
     run.engine = run
         .engine
         .clone()
-        .with_connector_home_guard(Arc::new(move || {
+        .with_connector_home_guard(Arc::new(move |_| {
             (calls.load(Ordering::SeqCst) >= 2).then(|| json!({"state":"not_held"}))
         }));
 

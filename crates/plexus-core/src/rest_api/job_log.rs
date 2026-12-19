@@ -72,6 +72,7 @@ pub(super) fn api_redirect(
     credential: &ResolvedCredential,
     deadline: Duration,
     gate: &crate::transport::VendorLegGate,
+    connection_id: &str,
 ) -> Result<reqwest::Url, Box<TransportResponse>> {
     let prepared = match prepare_request(&config.base_url, operation, args) {
         Ok(prepared) if prepared.method == reqwest::Method::GET => prepared,
@@ -81,7 +82,7 @@ pub(super) fn api_redirect(
     let headers = build_headers(&config.credential_bindings, credential)
         .map_err(|_| Box::new(local_not_sent()))?;
     let leg = gate
-        .enter()
+        .enter(connection_id)
         .map_err(|message| Box::new(TransportResponse::connector_home_refusal(message)))?;
     let response = client
         .get(&prepared.url)
@@ -207,6 +208,7 @@ pub(super) fn download(
         credential,
         deadline,
         gate,
+        &request.connection_id,
     ) {
         Ok(url) => url,
         Err(response) => return *response,
@@ -223,7 +225,7 @@ pub(super) fn download(
     let Some(time) = remaining() else {
         return refused("job_log_read_limit");
     };
-    let head_leg = match gate.enter() {
+    let head_leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
         Err(message) => return TransportResponse::connector_home_refusal(message),
     };
@@ -255,7 +257,7 @@ pub(super) fn download(
             format!("bytes={}-", length.saturating_sub(max_bytes as u64)),
         );
     }
-    let leg = match gate.enter() {
+    let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
         Err(message) => return TransportResponse::connector_home_refusal(message),
     };
@@ -370,6 +372,7 @@ fn download_range(
         credential,
         deadline,
         gate,
+        &request.connection_id,
     ) {
         Ok(url) => url,
         Err(response) => return *response,
@@ -382,7 +385,7 @@ fn download_range(
     };
     // A new request, not a copy of the API request: no credential header
     // leaves the API origin.
-    let leg = match gate.enter() {
+    let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
         Err(message) => return TransportResponse::connector_home_refusal(message),
     };

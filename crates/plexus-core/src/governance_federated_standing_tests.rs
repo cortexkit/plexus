@@ -220,7 +220,7 @@ fn kept_gates_win_over_both_standing_effects() {
             engine.authorize(request(None)).unwrap_err().reason_code(),
             "policy_blocked"
         );
-        let engine = engine.with_connector_home_guard(Arc::new(|| {
+        let engine = engine.with_connector_home_guard(Arc::new(|_| {
             Some(json!({"error":{"code":"connector_home_not_held"}}))
         }));
         assert_eq!(

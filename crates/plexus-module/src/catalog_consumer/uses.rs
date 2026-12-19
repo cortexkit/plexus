@@ -1,7 +1,7 @@
 //! Report committed plugin permissions through the catalog management peer.
 
 use super::{activation::INSTALL_GENERATION, blobs::Entorhinal};
-use crate::{blocking_section, connector_home::ConnectorHome, ModuleState};
+use crate::{blocking_section, ModuleState};
 use plexus_core::{
     agent_registry::{AgentLookup, AgentRegistry},
     diag,
@@ -124,40 +124,23 @@ fn store_error(error_from_store: cortexkit_store::StoreError) -> ErrorBody {
     error("catalog_use_store", error_from_store.to_string())
 }
 
-async fn call(
-    home: &ConnectorHome,
-    peer: &impl Peer,
-    method: &'static str,
-    params: Value,
-) -> Result<Value, ErrorBody> {
-    let admission = home
-        .begin_act()
-        .map_err(|()| error("not_home", "connector home not held"))?;
-    let result = if let Some((_, remaining)) = &admission {
-        tokio::time::timeout(*remaining, peer.call(method, params))
-            .await
-            .map_err(|_| error("catalog_use_timeout", "connector home lease expired"))?
-    } else {
-        peer.call(method, params).await
-    };
-    drop(admission);
-    result
+/// Uses go to this computer's own Agents and Projects, about this computer's
+/// installs, so they need no connector-home lease.
+async fn call(peer: &impl Peer, method: &'static str, params: Value) -> Result<Value, ErrorBody> {
+    peer.call(method, params).await
 }
 
 async fn read_locked(
-    home: &ConnectorHome,
     peer: &impl Peer,
     last_applied: Option<u64>,
 ) -> Result<(Option<u64>, Locked), ErrorBody> {
-    let view: InstallView = serde_json::from_value(
-        call(home, peer, INSTALL_GENERATION, json!({})).await?,
-    )
-    .map_err(|_| {
-        error(
-            "catalog_generation_invalid",
-            "install generation has no valid locked packages",
-        )
-    })?;
+    let view: InstallView =
+        serde_json::from_value(call(peer, INSTALL_GENERATION, json!({})).await?).map_err(|_| {
+            error(
+                "catalog_generation_invalid",
+                "install generation has no valid locked packages",
+            )
+        })?;
     if view
         .generation
         .is_some_and(|number| Some(number) < last_applied)
@@ -247,8 +230,7 @@ struct Reporter {
 
 impl Reporter {
     async fn refresh_locked(&mut self, source: &Source<'_, impl Peer>) -> Result<(), ErrorBody> {
-        let (number, locked) =
-            read_locked(source.home, source.peer, self.install_generation).await?;
+        let (number, locked) = read_locked(source.peer, self.install_generation).await?;
         self.install_generation = number.or(self.install_generation);
         self.locked = Some(locked);
         Ok(())
@@ -399,7 +381,7 @@ impl Reporter {
             }
         };
         params["request_key"] = json!(request.key);
-        let reply = call(source.home, source.peer, method, params).await?;
+        let reply = call(source.peer, method, params).await?;
         serde_json::from_value::<Reply>(reply).map_err(|_| {
             error(
                 "catalog_use_reply_invalid",
@@ -434,9 +416,7 @@ impl Reporter {
     }
 
     fn failed(&mut self, source: &Source<'_, impl Peer>, mut job: Job, refusal: &ErrorBody) {
-        if refusal.code != "not_home" {
-            self.warn(refusal);
-        }
+        self.warn(refusal);
         if matches!(refusal.code.as_str(), "use_stale" | "package_not_installed") {
             self.locked = None;
             self.schedule_sync();
@@ -509,7 +489,6 @@ fn uses_by_user<'a>(
 
 struct Source<'a, P> {
     store: &'a PlexusStore,
-    home: &'a ConnectorHome,
     registry: &'a dyn AgentRegistry,
     peer: &'a P,
     wakes: &'a Wakes,
@@ -526,27 +505,13 @@ async fn run(source: Source<'_, impl Peer>, mut stop: mpsc::Receiver<()>) {
         initial: true,
         ..Default::default()
     };
-    let mut decisions = source.home.decisions();
-    let mut was_home = false;
+    reporter.schedule_sync();
     loop {
-        if !source.home.held() {
-            was_home = false;
-            tokio::select! {
-                _ = stop.recv() => return,
-                changed = decisions.changed() => if changed.is_err() { return; },
-            }
-            continue;
-        }
-        if !was_home {
-            reporter.schedule_sync();
-            was_home = true;
-        }
         reporter.receive(std::mem::take(&mut *source.wakes.pending.lock().unwrap()));
         let next = reporter.jobs.iter().map(|job| job.due).min();
         tokio::select! {
             biased;
             _ = stop.recv() => return,
-            changed = decisions.changed() => if changed.is_err() { return; },
             _ = source.wakes.ready.notified() => {},
             _ = async {
                 match next {
@@ -575,7 +540,6 @@ pub(crate) fn spawn(
         run(
             Source {
                 store: state.store(),
-                home: &state.runtime.connector_home,
                 registry: state.runtime.agent_registry.as_ref(),
                 peer: &Routes(path),
                 wakes: &state.runtime.catalog_plugin_wakes.uses,

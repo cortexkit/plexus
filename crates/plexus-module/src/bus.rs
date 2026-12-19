@@ -122,39 +122,25 @@ impl EventPublisher for ClientEventPublisher {
 }
 
 /// Searches only enqueue. The outbox task supplies a weak reference to its bus
-/// session, which exists only while this machine holds the connector-home role
-/// (the one machine allowed to act on outside services). The weak reference
-/// means a search cannot keep the session alive after that role is lost.
+/// session, so a search or a plugin-access notice cannot keep the session
+/// alive after the outbox task drops it.
 #[derive(Default)]
 pub(crate) struct RouteFactBus {
-    binding: Mutex<Option<RouteFactBinding>>,
-}
-
-struct RouteFactBinding {
-    client: std::sync::Weak<BusClient>,
-    home: std::sync::Weak<crate::connector_home::ConnectorHome>,
+    binding: Mutex<Option<std::sync::Weak<BusClient>>>,
 }
 
 impl RouteFactBus {
-    fn bind(&self, client: &Arc<BusClient>, home: &Arc<crate::connector_home::ConnectorHome>) {
-        *self.binding.lock().unwrap_or_else(|p| p.into_inner()) = Some(RouteFactBinding {
-            client: Arc::downgrade(client),
-            home: Arc::downgrade(home),
-        });
+    fn bind(&self, client: &Arc<BusClient>) {
+        *self.binding.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::downgrade(client));
     }
 
     fn session(&self) -> Result<Arc<BusClient>, &'static str> {
-        let (client, home) = self
-            .binding
+        self.binding
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .as_ref()
-            .and_then(|binding| Some((binding.client.upgrade()?, binding.home.upgrade()?)))
-            .ok_or("route_fact_session_absent")?;
-        if !home.held() {
-            return Err("connector_home_not_held");
-        }
-        Ok(client)
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or("route_fact_session_absent")
     }
 
     pub(crate) async fn publish_plugin_access(
@@ -472,14 +458,12 @@ pub async fn drain_pass(
     account: &AccountNames,
     publisher: &(impl EventPublisher + ?Sized),
     batch_size: usize,
-    held: &(impl Fn() -> bool + Sync),
 ) -> Result<usize, String> {
     drain_pass_skipping(
         store,
         account,
         publisher,
         batch_size,
-        held,
         &UnpublishableRows::default(),
     )
     .await
@@ -492,7 +476,6 @@ pub(crate) async fn drain_pass_skipping(
     account: &AccountNames,
     publisher: &(impl EventPublisher + ?Sized),
     batch_size: usize,
-    held: &(impl Fn() -> bool + Sync),
     unpublishable: &UnpublishableRows,
 ) -> Result<usize, String> {
     let mut published = 0;
@@ -503,7 +486,6 @@ pub(crate) async fn drain_pass_skipping(
             account,
             publisher,
             batch_size,
-            held,
             version,
             unpublishable,
         )
@@ -551,7 +533,6 @@ async fn drain_version_pass(
     account: &AccountNames,
     publisher: &(impl EventPublisher + ?Sized),
     batch_size: usize,
-    held: &(impl Fn() -> bool + Sync),
     version: u8,
     unpublishable: &UnpublishableRows,
 ) -> Result<usize, String> {
@@ -609,13 +590,6 @@ async fn drain_version_pass(
             );
         }
 
-        // Re-check that this machine still holds connector home before publishing:
-        // it may have lost the claim during awaited work, including session setup
-        // or the previous publish's ack.
-        if !held() {
-            first_error = Some("connector_home_not_held".to_owned());
-            break;
-        }
         let receipt = match publisher
             .publish(&subject, &notice_id, digest, headers)
             .await
@@ -687,12 +661,14 @@ pub(crate) struct BusSession {
     publisher: Box<dyn EventPublisher>,
     _transport: Option<SessionRuntime>,
     wakes: Option<crate::bus_wakes::WakeTask>,
+    events: Option<crate::bus_wakes::WakeTask>,
     revokes: Option<crate::bus_revokes::RevokeTask>,
 }
 
 impl Drop for BusSession {
     fn drop(&mut self) {
         drop(self.wakes.take());
+        drop(self.events.take());
         drop(self.revokes.take());
         // Stop the transport before dropping the last client sender: sender
         // closure must not give the library a chance to flush queued commands.
@@ -780,6 +756,7 @@ async fn build_session(path: PathBuf) -> Result<BusSession, BusConnectError> {
         publisher: Box::new(ClientEventPublisher(client)),
         _transport: Some(transport),
         wakes: None,
+        events: None,
         revokes: None,
     })
 }
@@ -793,11 +770,6 @@ impl SessionFactory for ProductionSessions {
         let path = self.path.as_ref().ok_or("ckbus_connection_file_absent")?;
         build_session(path.clone()).await
     }
-}
-
-async fn wait_for_claim_loss(state: &ModuleState) {
-    let mut claim = state.runtime.connector_home.decisions();
-    let _ = claim.wait_for(|held| !*held).await;
 }
 
 // A full batch can have more rows behind it; otherwise a notification or the
@@ -906,7 +878,11 @@ impl From<String> for OutboxPassError {
     }
 }
 
-/// Run the publisher until shutdown, cancelling in-flight work on claim loss.
+/// Run the publisher until shutdown. The session runs on every computer: the
+/// outbox holds GitHub events only on the computer that polls and relays them
+/// (which needs the connector-home lease), and its plugin-access notices,
+/// search route facts, card settlements and revocations are this computer's
+/// own.
 pub(crate) fn spawn_outbox_drain(
     state: Arc<ModuleState>,
     mut stop: mpsc::Receiver<()>,
@@ -923,26 +899,18 @@ pub(crate) fn spawn_outbox_drain(
         let mut failures = 0u32;
         let mut connect_failure_logged = false;
         let mut no_setup_logged = false;
-        let mut claim = state.runtime.connector_home.decisions();
         loop {
             tokio::select! {
                 biased;
                 _ = stop.recv() => break,
-                _ = claim.changed() => {},
                 _ = BusConnectionWatch::during(
                     &mut connection_watch,
                     &state.health,
                     wait_for_outbox(state.store(), delay, failures),
                 ) => {}
             }
-            delay = OUTBOX_IDLE;
             if let Err(error) = refresh_unpublishable_count(&state).await {
                 state.health.record_publish_error(error);
-            }
-            if !state.runtime.connector_home.held() {
-                connection_watch = None;
-                session = None;
-                continue;
             }
             let work = async {
                 let pending = outbox_has_pending(state.store()).await?;
@@ -970,20 +938,20 @@ pub(crate) fn spawn_outbox_drain(
                     return Err(OutboxPassError::Connect("ckbus_maintenance_stopped".into()));
                 }
                 if active.wakes.is_none() {
-                    // Share the held session and its claim-loss teardown. Loss wakes
-                    // refresh promptly; acquisition still uses connector-home's 30 s role.read tick.
+                    // Share the session with route facts, the change watch, the
+                    // module-event reader and revocations. The durable readers
+                    // bind this computer's own JetStream, so they see every event
+                    // published here. Each wake's outside acts pass their own
+                    // connector-home check.
                     if let Some(client) = &active.client {
-                        state
-                            .runtime
-                            .route_facts
-                            .bind(client, &state.runtime.connector_home);
+                        state.runtime.route_facts.bind(client);
                         // Startup can observe offers before this binding exists.
                         // Release their held notices as soon as the session opens.
                         state.runtime.plugin_tools.wake_offer_watch();
                         if let Some(gate) = state.runtime.engine.grant_revoke_gate() {
-                            // Outside effects already require connector home. While it
-                            // is absent the durable retains revokes, and the next
-                            // claim-bound session drains them before using standing allows.
+                            // Standing allows wait until this session has drained
+                            // the revocations the durable retained while no session
+                            // was open.
                             active.revokes = Some(crate::bus_revokes::spawn(
                                 state.clone(),
                                 client.clone(),
@@ -991,6 +959,10 @@ pub(crate) fn spawn_outbox_drain(
                                 gate.begin(),
                             ));
                         }
+                        active.events = Some(crate::bus_wakes::spawn_module_events(
+                            state.clone(),
+                            client.clone(),
+                        ));
                         active.wakes = Some(crate::bus_wakes::spawn_session_watches(
                             state.clone(),
                             client.clone(),
@@ -1004,7 +976,6 @@ pub(crate) fn spawn_outbox_drain(
                         &active.account,
                         active.publisher.as_ref(),
                         OUTBOX_BATCH,
-                        &|| state.runtime.connector_home.held(),
                         &unpublishable,
                     )
                     .await;
@@ -1023,7 +994,6 @@ pub(crate) fn spawn_outbox_drain(
             let result = tokio::select! {
                 biased;
                 _ = stop.recv() => break,
-                _ = wait_for_claim_loss(&state) => Err(OutboxPassError::Work("connector_home_not_held".into())),
                 result = work => result,
             };
             match result {
@@ -1069,13 +1039,11 @@ pub(crate) fn spawn_outbox_drain(
                         connection_watch = None;
                         session = None;
                     }
-                    if error.as_deref() != Some("connector_home_not_held") {
-                        if let Some(error) = error {
-                            state.health.record_publish_error(error);
-                        }
-                        failures = failures.saturating_add(1);
-                        delay = reconnect_backoff(failures);
+                    if let Some(error) = error {
+                        state.health.record_publish_error(error);
                     }
+                    failures = failures.saturating_add(1);
+                    delay = reconnect_backoff(failures);
                 }
             }
         }

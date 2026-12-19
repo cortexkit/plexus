@@ -429,7 +429,7 @@ fn backend_diagnostics_are_not_exposed_and_home_gates_dispatch() {
     let previous_requests = f.transport.requests().len();
     f.engine = f
         .engine
-        .with_connector_home_guard(Arc::new(|| Some("not-held".into())));
+        .with_connector_home_guard(Arc::new(|_| Some("not-held".into())));
     assert_eq!(
         f.search("direct", None).unwrap_err().code,
         "backend_unavailable"

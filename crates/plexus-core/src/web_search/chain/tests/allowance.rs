@@ -253,7 +253,7 @@ fn authorize_and_revalidate_denials_release_their_count() {
     // and every later check deny, so the second is refused at authorize.
     let checks = Arc::new(AtomicUsize::new(0));
     let observed = checks.clone();
-    let engine = engine.with_connector_home_guard(Arc::new(move || {
+    let engine = engine.with_connector_home_guard(Arc::new(move |_| {
         (observed.fetch_add(1, Ordering::SeqCst) > 0).then(|| json!({"state":"not held"}))
     }));
     let service = service();

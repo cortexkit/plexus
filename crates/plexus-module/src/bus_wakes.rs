@@ -195,6 +195,8 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     Ok(())
 }
 
+/// Watch Entorhinal's change register for this session: plugin installs,
+/// agent and registry changes, and connector-home changes.
 pub(crate) fn spawn_session_watches(
     state: Arc<ModuleState>,
     client: Arc<BusClient>,
@@ -203,22 +205,7 @@ pub(crate) fn spawn_session_watches(
     let account = account.clone();
     let mut changes = client.connection_changes();
     let mut watch = spawn_change_watch(state.clone(), client.connection(), &account)?;
-    let events = WakeTask(tokio::spawn({
-        let client = client.clone();
-        let state = state.clone();
-        async move {
-            let mut reader = SessionEvents {
-                client,
-                state: state.clone(),
-                reader: None,
-                pending: None,
-            };
-            let (_stop, rx) = tokio::sync::mpsc::channel(1);
-            run_module_event_reader(&mut reader, rx).await;
-        }
-    }));
     Ok(WakeTask(tokio::spawn(async move {
-        let _events = events;
         loop {
             if changes.changed().await.is_err() {
                 return;
@@ -230,6 +217,21 @@ pub(crate) fn spawn_session_watches(
             };
         }
     })))
+}
+
+/// Read plexus's module events (card settlements) from the durable module
+/// consumer for this session.
+pub(crate) fn spawn_module_events(state: Arc<ModuleState>, client: Arc<BusClient>) -> WakeTask {
+    WakeTask(tokio::spawn(async move {
+        let mut reader = SessionEvents {
+            client,
+            state,
+            reader: None,
+            pending: None,
+        };
+        let (_stop, rx) = tokio::sync::mpsc::channel(1);
+        run_module_event_reader(&mut reader, rx).await;
+    }))
 }
 
 /// A missing durable is a retryable reader failure, never module startup failure.
@@ -445,6 +447,12 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
             _ = tokio::time::sleep(ownership.delay()), if ownership.pending => {
                 ownership.pending = false;
                 ownership.last = Some(tokio::time::Instant::now());
+                // Repository-ownership reconciliation serves the fleet's GitHub
+                // watching, so only the connector home runs it; the hourly
+                // scheduler task covers a wake missed while standing by.
+                if !state.runtime.connector_home.held() {
+                    continue;
+                }
                 if let Some(registry) = state.runtime.repository_registry.clone() {
                     let state = state.clone();
                     let _ = tokio::task::spawn_blocking(move || {

@@ -447,7 +447,7 @@ fn unheld_connector_home_is_authorize_unavailable_without_dispatch() {
     order(&engine, &["exa"]);
     let checks = Arc::new(AtomicUsize::new(0));
     let observed = checks.clone();
-    let engine = engine.with_connector_home_guard(Arc::new(move || {
+    let engine = engine.with_connector_home_guard(Arc::new(move |_| {
         observed.fetch_add(1, Ordering::SeqCst);
         Some(json!({"secret":"not held"}))
     }));

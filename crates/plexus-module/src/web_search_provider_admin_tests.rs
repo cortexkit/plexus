@@ -1013,11 +1013,11 @@ fn searxng_instance_address_never_reaches_the_log() {
     );
 }
 
-/// Without the connector home role this process must not enroll a provider:
-/// an applied add is refused before anyone is asked and before any ticket,
-/// connection, grant or vendor request, while a preview still works.
+/// A search provider connection uses this computer's own vault key, so a
+/// computer without the connector home role still enrolls one: the preview
+/// works and an applied add is confirmed and written as on the role's computer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_applied_add_without_the_connector_home_role_is_refused_before_asking() {
+async fn an_applied_add_without_the_connector_home_role_still_enrolls_the_provider() {
     let fixture = fixture("add-provider-no-connector-home");
     seed_exa_callers(&fixture);
     let vendor = CountingVendor::start();
@@ -1043,34 +1043,33 @@ async fn an_applied_add_without_the_connector_home_role_is_refused_before_asking
         preview.reply
     );
 
-    let refused = add(
+    let applied = add(
         &state,
         &fixture.path,
         json!({"provider":"zai","dry_run":false}),
         Ok(()),
     )
     .await;
-    assert!(
-        refused.prompts.is_empty(),
-        "an applied add without the connector home role must not ask: {:?}",
-        refused.prompts
-    );
-    assert_eq!(
-        refused.reply["error"]["code"], "connector_home_not_held",
+    assert_ne!(
+        applied.reply["error"]["code"], "connector_home_not_held",
         "{}",
-        refused.reply
+        applied.reply
     );
-    for query in [
-        "SELECT COUNT(*) FROM binding_tickets",
-        "SELECT COUNT(*) FROM connections WHERE app_key = 'zai'",
-        "SELECT COUNT(*) FROM grants WHERE connection_id <> 'conn-exa-rest'",
-    ] {
-        assert_eq!(count(&fixture.path, query), 0, "{query}");
-    }
     assert_eq!(
+        applied.reply["result"]["applied"], true,
+        "{}",
+        applied.reply
+    );
+    assert_eq!(
+        count(
+            &fixture.path,
+            "SELECT COUNT(*) FROM connections WHERE app_key = 'zai'"
+        ),
+        1
+    );
+    assert_ne!(
         snapshot(&fixture.path, true),
         before,
-        "nothing may be written without the connector home role"
+        "the provider is written without the connector home role"
     );
-    assert_eq!(vendor.contacts(), 0, "no vendor request may be sent");
 }

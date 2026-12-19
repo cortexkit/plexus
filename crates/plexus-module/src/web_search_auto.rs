@@ -137,8 +137,10 @@ impl Reconciler {
         }
     }
 
-    fn due(&self, now: i64) -> bool {
-        self.apps.due(now) || self.retries.values().any(|(next, _)| *next <= now)
+    /// Whether a re-list is due. App import retries count only on the
+    /// connector home, the one computer that imports Apps.
+    fn due(&self, now: i64, home: bool) -> bool {
+        (home && self.apps.due(now)) || self.retries.values().any(|(next, _)| *next <= now)
     }
 
     fn list_and_reconcile(
@@ -148,9 +150,6 @@ impl Reconciler {
         now: i64,
         notice: bool,
     ) {
-        if !state.runtime.connector_home.held() {
-            return;
-        }
         match peer.call("credential.list_scoped", json!({})) {
             Ok(reply) => {
                 if self
@@ -192,15 +191,18 @@ impl Reconciler {
         notice: bool,
         app_clock: &dyn Fn() -> i64,
     ) -> Result<(), cortexkit_store::StoreError> {
-        if !state.runtime.connector_home.held() {
-            return Ok(());
-        }
-        if let Some(ids) = listed_app_ids(reply) {
-            if let Err(error) = state.health.relay.observe_app_ids(state.store(), ids) {
-                diag!(warn relay: "could not cross-check vault App IDs: {error}");
+        // GitHub App import and the relay's App ID check serve the fleet's
+        // GitHub watching and need the connector home. Search provider
+        // connections use this computer's own keys and are kept on every
+        // computer.
+        if state.runtime.connector_home.held() {
+            if let Some(ids) = listed_app_ids(reply) {
+                if let Err(error) = state.health.relay.observe_app_ids(state.store(), ids) {
+                    diag!(warn relay: "could not cross-check vault App IDs: {error}");
+                }
             }
+            self.apps.reconcile(state, reply, app_clock);
         }
-        self.apps.reconcile(state, reply, app_clock);
         let active = match active_keys(reply) {
             Ok(active) => active,
             Err(()) => {
@@ -228,7 +230,7 @@ impl Reconciler {
                 .is_some_and(|connection| connection.status == "revoked")
                 || (connection.is_none() && row.appended_at_ms.is_some());
             let removed = !active.contains_key(&row.key);
-            if (removed || person_revoked) && state.runtime.connector_home.held() {
+            if removed || person_revoked {
                 if let Some(id) = store.revoke_auto_search_connection(
                     OWNER,
                     &row.key,
@@ -248,9 +250,6 @@ impl Reconciler {
             }
             if !notice && self.retries.get(key).is_some_and(|(next, _)| *next > now) {
                 continue;
-            }
-            if !state.runtime.connector_home.held() {
-                break;
             }
             let provider = plexus_core::web_search::providers::provider_named(&key.provider)
                 .expect("mapped provider");
@@ -273,7 +272,7 @@ impl Reconciler {
             let complete = applied.as_ref().is_ok_and(|(_, reply)| {
                 reply.pointer("/result/applied") == Some(&Value::Bool(true))
             });
-            if complete && state.runtime.connector_home.held() {
+            if complete {
                 if store.complete_auto_search_connection(OWNER, key)? {
                     let empty = applied
                         .as_ref()
@@ -338,7 +337,9 @@ fn spawn_with_reconnect_delay(
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
                             let home = state.runtime.connector_home.held();
-                            if home && (!was_home || reconcile.due(now)) {
+                            // Gaining the connector home re-lists at once so
+                            // the GitHub App import catches up.
+                            if reconcile.due(now, home) || (home && !was_home) {
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
                             }
                             was_home = home;

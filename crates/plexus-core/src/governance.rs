@@ -1642,7 +1642,9 @@ where
     consent_cards: Option<Arc<ConsentCards>>,
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
-    connector_home_guard: Option<Arc<dyn Fn() -> Option<Value> + Send + Sync>>,
+    /// Asked with the connection an act would use; answers the refusal state
+    /// when that act needs the connector-home lease this machine lacks.
+    connector_home_guard: Option<ConnectorHomeGuard>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
     /// Confirms an authorized write's target is still current before it is
@@ -1669,6 +1671,10 @@ type SearchUsage<'a> = &'a dyn Fn(&TransportResponse) -> Option<crate::usage::Re
 /// The pre-dispatch check that an authorized call's target is still current.
 /// `Err((code, message))` refuses the call as not sent with that code.
 pub type FreshnessCheck = Arc<dyn Fn(&Reservation) -> Result<(), (String, String)> + Send + Sync>;
+
+/// The connector-home recheck, asked with the connection id of the act.
+/// `Some(state)` refuses the act as `connector_home_not_held` with that state.
+pub type ConnectorHomeGuard = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
 
 /// Lets an executor yield scarce work capacity while the user decides. The
 /// after-wait callback runs before consent revalidation or vendor dispatch.
@@ -1793,18 +1799,18 @@ where
 
     /// Recheck connector ownership before reservations, approvals and dispatches.
     /// This closes the window where ownership changes during a scheduler pass.
-    pub fn with_connector_home_guard(
-        mut self,
-        guard: Arc<dyn Fn() -> Option<Value> + Send + Sync>,
-    ) -> Self {
+    /// The guard is called with the act's connection id, so it can let acts
+    /// that need no connector-home lease through (see
+    /// [`PlexusStore::connector_home_lease`]).
+    pub fn with_connector_home_guard(mut self, guard: ConnectorHomeGuard) -> Self {
         self.connector_home_guard = Some(guard);
         self
     }
 
-    fn connector_home_denial(&self) -> Option<Denial> {
+    pub(crate) fn connector_home_denial(&self, connection_id: &str) -> Option<Denial> {
         self.connector_home_guard
             .as_ref()
-            .and_then(|guard| guard())
+            .and_then(|guard| guard(connection_id))
             .map(|state| Denial::ConnectorHomeNotHeld { state })
     }
 
@@ -2686,14 +2692,14 @@ where
         request_id: &str,
         decider: &str,
     ) -> Result<DispatchOutcome, Denial> {
-        if let Some(denial) = self.connector_home_denial() {
-            return Err(denial);
-        }
         let request = self
             .store
             .action_request(principal, request_id)
             .map_err(|_| Denial::StoreFailure)?
             .ok_or(Denial::Policy(PolicyDenial::ApprovalMissing))?;
+        if let Some(denial) = self.connector_home_denial(&request.connection_id) {
+            return Err(denial);
+        }
         if !self.request_admin(&request, decider)? {
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
@@ -2795,6 +2801,11 @@ where
                 eprintln!(warn governance:
                     "approval {request_id} not run (scope_unverifiable): its scope was not confirmed before it expired"
                 );
+                continue;
+            }
+            // A held approval on a connection that needs the connector home
+            // this machine lacks keeps waiting, without asking the daemon.
+            if self.connector_home_denial(&request.connection_id).is_some() {
                 continue;
             }
             let decider = request.decider.clone().unwrap_or_else(|| principal.clone());
@@ -2941,7 +2952,7 @@ where
         deadline: std::time::Instant,
     ) -> Result<DispatchOutcome, Denial> {
         request.requires_session_consent = true;
-        if let Some(denial) = self.connector_home_denial() {
+        if let Some(denial) = self.connector_home_denial(&request.connection_id) {
             return Err(denial);
         }
         if request.federated_caller.is_some() {

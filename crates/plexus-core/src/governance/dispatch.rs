@@ -289,7 +289,9 @@ where
         reservation: &Reservation,
         marked_transmit: bool,
     ) -> Option<DispatchOutcome> {
-        let Some(Denial::ConnectorHomeNotHeld { state }) = self.connector_home_denial() else {
+        let Some(Denial::ConnectorHomeNotHeld { state }) =
+            self.connector_home_denial(&reservation.connection_id)
+        else {
             // A reservation can outlive a claim handover while preparing its
             // credential. Do not send on a new session that has not drained.
             if reservation.relies_on_gated_grant && !self.standing_allows_ready() {

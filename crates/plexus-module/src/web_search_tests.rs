@@ -631,6 +631,29 @@ async fn an_exa_reply_maps_onto_every_neutral_field() {
     );
 }
 
+/// Search uses this computer's own provider connections, so a computer that
+/// does not hold the connector home searches and reaches the provider.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_runs_without_the_connector_home() {
+    let fixture = Fixture::new("no-connector-home");
+    let mut runtime = fixture.runtime();
+    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    let home = Arc::clone(&runtime.connector_home);
+    runtime.engine = runtime
+        .engine
+        .with_connector_home_guard(home.governance_guard(Arc::clone(&runtime.store)));
+    assert!(!runtime.connector_home.held());
+    let reply = fixture
+        .send_with_runtime(
+            runtime,
+            Principal::Direct,
+            json!({"name":manifest::WEB_SEARCH_TOOL,"arguments":{"query":"no home"}}),
+        )
+        .await;
+    assert_eq!(reply["result"]["backend"], "exa", "{reply}");
+    assert_eq!(fixture.requests(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_caller_without_a_grant_is_refused_before_the_vendor() {
     let fixture = Fixture::new("no-grant");

@@ -469,7 +469,7 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL - 1);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
-    assert!(f.watcher.due(FIRST_PROBE + PROBE_INTERVAL));
+    assert!(f.watcher.due(FIRST_PROBE + PROBE_INTERVAL, true));
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     let (handle, bindings) = f.handle().unwrap();
     assert_eq!(
@@ -522,7 +522,7 @@ fn revoking_the_connection_after_failed_proof_prevents_automatic_recovery() {
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
-    assert!(!f.watcher.due(i64::MAX));
+    assert!(!f.watcher.due(i64::MAX, true));
 }
 
 #[test]
@@ -550,5 +550,5 @@ fn a_manually_imported_disabled_handle_never_qualifies_for_reprobe() {
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
-    assert!(!f.watcher.due(i64::MAX));
+    assert!(!f.watcher.due(i64::MAX, true));
 }

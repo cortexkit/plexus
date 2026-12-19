@@ -1,8 +1,13 @@
 # Connector home
 
-Plexus runs connector effects only while it holds Entorhinal's lease on the
-`connector_home` role. It opens one management route to the exact module id
-`entorhinal` as `reserved:plexus` and keeps a watch open on it:
+Plexus runs the fleet's GitHub watching only while it holds Entorhinal's lease
+on the `connector_home` role, so that one computer polls GitHub, holds the
+webhook relays and acts as the GitHub bots, and nothing happens twice. Catalog
+plugins, added MCP servers and search use each computer's own sign-ins and owe
+nothing to the fleet, so they run on every computer without the lease (see
+[Effect-path census](#effect-path-census)). Plexus opens one management route
+to the exact module id `entorhinal` as `reserved:plexus` and keeps a watch open
+on it:
 
 ```
 {"method":"role.lease","params":{"role":"connector_home"}}
@@ -26,18 +31,22 @@ highest generation seen is kept in the store's `connector_home_generation`
 table, so a restarted Plexus refuses to act under an older generation.
 
 An act is one outgoing vendor leg (a REST or MCP request, an installation-token
-fetch, a relay connect). Right before a leg is sent, the gate requires a holding
-lease with at least 5 seconds left and takes a permit for the leg's lifetime.
-The leg's timeout is then the smaller of its configured timeout (for example
-the 30-second REST timeout) and the time left on the lease, so no leg outlives
-the acting window. While renewals arrive, the window stays above about 25
-seconds; it only runs down when renewals stop, which is when Plexus must stop. Waiting
+fetch, a relay connect). Right before a leg is sent, the gate asks the store
+whether the leg's connection needs the lease (`connector_home_lease`, the one
+shared check; see the census). A leg on a connection that needs it requires a
+holding lease with at least 5 seconds left and takes a permit for the leg's
+lifetime. That leg's timeout is then the smaller of its configured timeout (for
+example the 30-second REST timeout) and the time left on the lease, so no leased
+leg outlives the acting window. A leg on a connection that needs no lease goes
+out with neither a permit nor the clamp. While renewals arrive, the window stays
+above about 25 seconds; it only runs down when renewals stop, which is when
+Plexus must stop its leased acts. Waiting
 (approval holds, the search chain, gaps between polls) is not an act. The
 relay's established-socket controls (ack, ping, pong, close) are transport
 control, not acts. The relay socket is dropped as soon as the lease stops
 holding.
 
-On `handback: true`, Plexus acks, starts no new leg, waits for in-flight
+On `handback: true`, Plexus acks, starts no new leased leg, waits for in-flight
 permits to settle or for the deadline, then calls
 `role.lease.yield {role, gen}` on the watch's route. `yielded: true` stops
 service at once; `yielded: false` keeps the lease, and service resumes only on a
@@ -55,9 +64,11 @@ other refusal or a transport failure means not holding, never the fallback.
 health report. Health's `connectorHome` metric includes the role-read state
 (`held`, `not_held`, `unknown`, `integrity_failed`), epoch, source,
 `holder_name`, integrity `code` and `checkedAt`, plus
-`lease: {holding, gen, deadline_in_ms, handback, yield_pending}`. Health is
-degraded with `connector_home_not_held` unless the lease is held. State
-transitions are logged.
+`lease: {holding, gen, deadline_in_ms, handback, yield_pending}`. A computer
+without the lease is not degraded for that alone: its plugins, added servers and
+search run as usual, so health reads "Standing by: <holder> runs service
+connections.", naming the holder only when Entorhinal confirms a peer holds a
+live lease and "another computer" otherwise. State transitions are logged.
 
 ## Rollout — pending: run at deploy
 
@@ -87,28 +98,63 @@ Moving connector state still requires carrying `store.db` and
 
 ## Effect-path census
 
+One store check, `PlexusStore::connector_home_lease`, decides whether an act
+needs the lease, by the connection the act belongs to. A connection needs no
+lease only when every stored row with its id is either a catalog plugin install
+(a `catalog_plugin_installs` row whose connection is owned by
+`catalog_plugins::OWNER` under the installed key, which covers added MCP
+servers) or a search-provider connection (an app key of a web search provider
+or of grep.app). An unknown connection, a shared id with any other row, or a
+store failure needs the lease. Tools are decided by the lease column of
+`TOOL_EFFECTS`; a tool missing from it, or a call whose connection cannot be
+found, needs the lease.
+
+### Needs the lease
+
 While this machine does not hold the connector-home lease, each entry point below
 refuses before doing any work. The refusal is `connector_home_not_held`, with the
 state, epoch and holder name where known, and `transmission: not_sent`:
 
 | Entry point | Effects behind the gate |
 | --- | --- |
-| Scheduler pass | Polls, write reconciliation, receipt sweeps, waiting approvals, repository ownership reconciliation, retired Fonso sweep, health probes, transport pool sweeps |
-| `invoke.call` | Catalog freshness/discovery, authorization/reservation, vendor dispatch |
+| Scheduler pass, GitHub-watching tasks | Trigger-subscription polls, outside-repository watch housekeeping, repository-ownership reconciliation, bot receipt sweeps |
+| Bus-woken repository-ownership reconciliation | Same reconciliation, woken by a registry change |
+| Webhook relays (main and GitHub Apps) | Relay connect |
 | `github.bot_request` | Receipt reservation, ownership pre-reads, governed write legs |
-| `web_search`, `github_code_search` | Backend/cache/rate-limiter admission, public search |
-| `requests.approve` | Approval decision and execution |
-| Consent answer task | Feed polling, approval execution, settlement, feed acknowledgment |
 | `github_read` | Governed vendor reads; `github.bindings.list` only reads Plexus's store and is exempt |
-| `connections.connect` | Ticket consumption and connection discovery |
+| `github_react`, `github_watch` | Bot reactions; watch reads and polls |
 | `github.handle.import`, `.probe`, `.bind` | Installation reads and credential resolution |
 | `plexus.admin.issue_ticket`, `.rebind_credential` | Vault credential proof |
-| `requests.deny`, `tool.withdraw` | Consent-card withdrawal |
+| GitHub App import, Fonso bot policy, manifest binding | Vault App import and the relay's App ID check, bot policy and grants, manifest binding passes |
+| Acts on operator GitHub connections (`conn-github-*`) and any unclassified connection | `invoke.call`, approval execution, `requests.deny`, `tool.withdraw`, health probes, write reconciliation read-backs and every vendor leg on them |
+
+### Runs on every computer
+
+These acts use the computer's own sign-ins, take no lease permit, and keep
+their configured timeouts:
+
+| Entry point | Effects |
+| --- | --- |
+| Named plugin tools and `invoke.call` on a plugin or search-provider connection | Catalog freshness and discovery, authorization and reservation, vendor dispatch |
+| `requests.approve`, `requests.deny`, `tool.withdraw` on such a connection's request | Approval decision and execution, consent-card withdrawal |
+| `connections.connect` with a ticket for such a connection | Ticket consumption and connection discovery |
+| `web_search`, `github_code_search` | Backend, cache and rate-limiter admission, provider and public search |
+| Search provider connections | Vault-key auto-connect, `plexus.admin.add_web_search_provider`, search-card withdrawal retries |
+| Added MCP server discovery | Tool listing after an add or sign-in |
+| Scheduler pass, per-connection tasks | Health probes, write reconciliation read-backs and waiting-approval retries on such connections |
+| Scheduler pass, local tasks | Event, search-card, ceremony, audit and reservation retention, the retired-Fonso sweep, store health, search-declaration reconcile, transport pool sweeps |
+| Bus outbox session | Event publishing, plugin-access notices, search route facts, Entorhinal change wakes, card settlements and grant revocations (read from this computer's own JetStream); plugin use reports to Agents and Projects |
+
+The scheduler pass classifies every task (`PassTask::lease`): GitHub-watching
+tasks skip without the lease, per-connection tasks ask the governance guard for
+each connection, and local tasks always run.
 
 Vendor reads, discovery, handle setup, vault proof and consent-card withdrawal
-are effects too, even when they do not write to a vendor. Core governance checks before reservation,
-approval execution and revalidated dispatch, so a long scheduler pass cannot
-continue reserving or sending governed calls after the lease stops holding. This is an admission fence, not cancellation of a call already sent.
+are effects too, even when they do not write to a vendor. Core governance asks
+the guard with the act's connection before reservation, approval execution and
+revalidated dispatch, so a long scheduler pass cannot continue reserving or
+sending leased calls after the lease stops holding. This is an admission fence,
+not cancellation of a call already sent.
 
 Store-only operations remain available: connections/catalog/request/event
 list/show, bindings reads, event registration and acknowledgment, grant/policy

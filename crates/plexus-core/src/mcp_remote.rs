@@ -279,6 +279,9 @@ impl fmt::Debug for McpConnection {
 
 #[derive(Clone)]
 struct ConnectionEntry {
+    /// The connection this entry serves; each outgoing leg names it to the
+    /// vendor leg gate.
+    connection_id: String,
     client: Client,
     initialized: bool,
     /// Session id assigned by `initialize`, replayed on every later request.
@@ -306,8 +309,13 @@ struct ConnectionEntry {
 }
 
 impl ConnectionEntry {
-    fn build(config: &McpRemoteConfig, clock: TransportClock) -> Result<Self, McpRemoteError> {
+    fn build(
+        connection_id: &str,
+        config: &McpRemoteConfig,
+        clock: TransportClock,
+    ) -> Result<Self, McpRemoteError> {
         Ok(Self {
+            connection_id: connection_id.to_owned(),
             client: build_client(config)?,
             initialized: false,
             session_id: None,
@@ -333,7 +341,7 @@ impl ConnectionEntry {
     }
 
     fn rebuild(&mut self, config: &McpRemoteConfig) -> Result<(), McpRemoteError> {
-        *self = Self::build(config, self.clock.clone())?;
+        *self = Self::build(&self.connection_id, config, self.clock.clone())?;
         Ok(())
     }
 }
@@ -718,7 +726,11 @@ impl McpRemoteTransport {
             }
         }
         let entry = Arc::new(PooledEntry {
-            state: Mutex::new(ConnectionEntry::build(supplied, self.clock.clone())?),
+            state: Mutex::new(ConnectionEntry::build(
+                connection_id,
+                supplied,
+                self.clock.clone(),
+            )?),
             leases: AtomicUsize::new(0),
         });
         let mut entries = self.entries.lock().map_err(|_| poisoned_lock_error())?;
@@ -910,13 +922,17 @@ impl McpRemoteTransport {
             .post(&config.endpoint)
             .headers(headers.clone())
             .json(body);
-        let leg = self.leg_gate.enter().map_err(|message| {
-            AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
-        })?;
+        let leg = self
+            .leg_gate
+            .enter(&state.connection_id)
+            .map_err(|message| {
+                AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
+            })?;
         let deadline = leg.deadline(deadline);
         let response = self.send_leg(builder, deadline, &config.endpoint)?;
         let responder = legacy.then_some(SseResponder {
             client: &state.client,
+            connection_id: &state.connection_id,
             endpoint: &config.endpoint,
             headers,
             deadline,
@@ -962,9 +978,12 @@ impl McpRemoteTransport {
             .post(&config.endpoint)
             .headers(headers)
             .json(body);
-        let leg = self.leg_gate.enter().map_err(|message| {
-            AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
-        })?;
+        let leg = self
+            .leg_gate
+            .enter(&state.connection_id)
+            .map_err(|message| {
+                AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
+            })?;
         let response = self.send_leg(
             notification_builder,
             leg.deadline(deadline),
@@ -1647,6 +1666,7 @@ fn parse_sse_reply(text: &str, expected_id: Option<&Value>) -> Result<Value, Mcp
 
 struct SseResponder<'a> {
     client: &'a Client,
+    connection_id: &'a str,
     endpoint: &'a str,
     headers: HeaderMap,
     deadline: Instant,
@@ -1676,7 +1696,7 @@ impl SseResponder<'_> {
         let leg = self
             .transport
             .leg_gate
-            .enter()
+            .enter(self.connection_id)
             .map_err(|_| AttemptError::Local(McpRemoteError::OutcomeUnknown))?;
         let response =
             self.transport

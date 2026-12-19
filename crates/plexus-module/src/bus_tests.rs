@@ -613,14 +613,12 @@ async fn drain_v1_pass(
     account: &AccountNames,
     publisher: &(impl EventPublisher + ?Sized),
     batch_size: usize,
-    held: &(impl Fn() -> bool + Sync),
 ) -> Result<usize, String> {
     super::drain_version_pass(
         store,
         account,
         publisher,
         batch_size,
-        held,
         1,
         &super::UnpublishableRows::default(),
     )
@@ -766,6 +764,7 @@ impl SessionFactory for FixtureSessions {
         self.opened.notify_one();
         Ok(BusSession {
             wakes: None,
+            events: None,
             revokes: None,
             client: None,
             account: AccountNames::derive("box_test").unwrap(),
@@ -779,8 +778,12 @@ impl SessionFactory for FixtureSessions {
     }
 }
 
+/// The outbox session runs on every computer: GitHub event rows exist only
+/// where polls and relays (which need the lease) wrote them, and the rest are
+/// this computer's own notices. Losing the connector home while the session
+/// opens, or after the first publish's ack, therefore publishes every row.
 #[tokio::test]
-async fn task_claim_loss_during_setup_and_after_first_ack_keeps_pending() {
+async fn task_publishes_the_whole_outbox_when_the_connector_home_is_lost() {
     for setup in [true, false] {
         let (_scratch, store) = test_store(if setup { "claim_setup" } else { "claim_batch" });
         let sub = seed_connection_and_subscription(&store, "conn-1");
@@ -817,7 +820,7 @@ async fn task_claim_loss_during_setup_and_after_first_ack_keeps_pending() {
         tokio::time::timeout(Duration::from_secs(2), opened.notified())
             .await
             .unwrap();
-        // Allow the in-flight drain attempt to observe claim loss.
+        // Allow the drain to finish its batch after the claim is lost.
         // The join timeout makes broken shutdown cancellation fail instead of hanging.
         tokio::time::sleep(Duration::from_millis(350)).await;
         drop(shutdown);
@@ -825,13 +828,12 @@ async fn task_claim_loss_during_setup_and_after_first_ack_keeps_pending() {
             .await
             .unwrap()
             .unwrap();
-        let expected = usize::from(!setup);
         assert_eq!(
             publisher.published.lock().unwrap().len(),
-            expected,
-            "claim loss must fence each publish"
+            3,
+            "losing the connector home must not fence the outbox"
         );
-        assert_eq!(store.drain_event_outbox(50).unwrap().len(), 3 - expected);
+        assert_eq!(store.drain_event_outbox(50).unwrap().len(), 0);
     }
 }
 
@@ -923,6 +925,7 @@ impl SessionFactory for CountingSessions {
     async fn open(&self) -> Result<BusSession, BusConnectError> {
         Ok(BusSession {
             wakes: None,
+            events: None,
             revokes: None,
             client: None,
             account: AccountNames::derive("box_test").unwrap(),
@@ -1016,6 +1019,7 @@ impl SessionFactory for OutageSessions {
         }
         Ok(BusSession {
             wakes: None,
+            events: None,
             revokes: None,
             client: None,
             account: AccountNames::derive("box_test").unwrap(),
@@ -1222,8 +1226,10 @@ async fn bus_state_signals_report_transport_loss_until_recovery_but_ignore_idle_
     assert_eq!(status(), HealthStatus::Ok);
 }
 
+/// A computer that does not hold the connector home still drains its outbox:
+/// an existing backlog is published without waiting for the role.
 #[tokio::test]
-async fn claim_gain_wakes_an_idle_drain_with_an_existing_backlog() {
+async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
     let (_scratch, store) = test_store("drain-claim-gain");
     let sub = seed_connection_and_subscription(&store, "conn-1");
     insert_test_event(
@@ -1271,12 +1277,11 @@ async fn claim_gain_wakes_an_idle_drain_with_an_existing_backlog() {
     })
     .await
     .unwrap();
-    claim.0.store(true, std::sync::atomic::Ordering::SeqCst);
-    home.refresh().unwrap();
     let woke = tokio::time::timeout(OUTBOX_WAKE_DEADLINE, entered.notified()).await;
+    assert!(!home.held());
     drop(shutdown);
     task.await.unwrap();
-    woke.expect("claim gain must wake the drain without an insert or the thirty-second fallback");
+    woke.expect("the drain must run without the connector home");
 }
 
 async fn wait_for_outbox_empty(store: &Arc<PlexusStore>, limit: usize) {
@@ -1442,6 +1447,7 @@ async fn task_stop_cancels_real_ack_wait_and_leaves_marker_pending() {
                 }),
                 _transport: Some(transport),
                 wakes: None,
+                events: None,
                 revokes: None,
             })
         }
@@ -1582,10 +1588,7 @@ async fn assert_real_nats_ack_ordering(name: &str, outbox_read_delay: Duration) 
             Some(worker)
         };
         let db = store.clone();
-        let task =
-            tokio::spawn(
-                async move { drain_v1_pass(&db, &account, &publisher, 1, &|| true).await },
-            );
+        let task = tokio::spawn(async move { drain_v1_pass(&db, &account, &publisher, 1).await });
         tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, started.notified())
             .await
             .expect("outbox preparation must reach the publisher");
@@ -1641,7 +1644,7 @@ async fn drain_publishes_to_naming_event_subject_with_headers_and_digest() {
     let account = AccountNames::derive("box_test").unwrap();
     let publisher = MockPublisher::default();
 
-    let count = drain_v1_pass(&store, &account, &publisher, 10, &|| true)
+    let count = drain_v1_pass(&store, &account, &publisher, 10)
         .await
         .expect("drain");
     assert_eq!(count, 1);
@@ -1668,7 +1671,7 @@ async fn drain_publishes_to_naming_event_subject_with_headers_and_digest() {
     assert!(canonical.published_at_ms.is_some());
 
     // Subsequent drain pass publishes nothing
-    let count2 = drain_v1_pass(&store, &account, &publisher, 10, &|| true)
+    let count2 = drain_v1_pass(&store, &account, &publisher, 10)
         .await
         .expect("drain 2");
     assert_eq!(count2, 0);
@@ -1727,9 +1730,7 @@ async fn regression_invalid_header_does_not_block_later_notices() {
         .unwrap();
     let account = AccountNames::derive("box_test").unwrap();
     let publisher = MockPublisher::default();
-    drain_pass(&store, &account, &publisher, 10, &|| true)
-        .await
-        .unwrap();
+    drain_pass(&store, &account, &publisher, 10).await.unwrap();
     {
         let messages = publisher.published.lock().unwrap();
         assert!(messages.iter().all(|m| !m.id.starts_with(&bad)));
@@ -1821,7 +1822,6 @@ async fn isolated_refusals_need_three_successful_peer_passes_but_systemic_refusa
                     &AccountNames::derive("box_test").unwrap(),
                     &publisher,
                     50,
-                    &|| true,
                     &skips
                 )
                 .await
@@ -1879,13 +1879,13 @@ async fn an_unpublishable_outbox_row_is_skipped_and_does_not_block_the_queue() {
     let publisher = MockPublisher::default();
     let skips = super::UnpublishableRows::default();
     // A batch of one holds only the bad row: it is skipped, not an error.
-    let first = super::drain_pass_skipping(&store, &account, &publisher, 1, &|| true, &skips)
+    let first = super::drain_pass_skipping(&store, &account, &publisher, 1, &skips)
         .await
         .expect("an unpublishable row must not fail the pass");
     assert_eq!(first, 0);
     assert!(skips.len() >= 1, "the bad row is remembered");
     // The next pass reads past it to the good row.
-    let second = super::drain_pass_skipping(&store, &account, &publisher, 1, &|| true, &skips)
+    let second = super::drain_pass_skipping(&store, &account, &publisher, 1, &skips)
         .await
         .expect("second pass");
     assert!(second >= 1, "the row behind the bad one must publish");
@@ -2007,7 +2007,7 @@ async fn github_agent_header_samples_match_outbox_notices() {
     let pending = store.drain_event_outbox_version_after(10, 2, None).unwrap();
     let account = AccountNames::derive("box_test").unwrap();
     let publisher = MockPublisher::default();
-    let published = super::drain_pass(&store, &account, &publisher, 10, &|| true)
+    let published = super::drain_pass(&store, &account, &publisher, 10)
         .await
         .unwrap();
     assert_eq!(published, cases.len() * 2);
@@ -2103,7 +2103,7 @@ async fn deleted_poison_is_forgotten_after_the_next_complete_sweep() {
     let account = AccountNames::derive("box_test").unwrap();
     let publisher = MockPublisher::default();
     let skips = UnpublishableRows::default();
-    drain_pass_skipping(&store, &account, &publisher, 1, &|| true, &skips)
+    drain_pass_skipping(&store, &account, &publisher, 1, &skips)
         .await
         .unwrap();
     assert!(skips.len() > 0, "poison must be remembered before deletion");
@@ -2115,7 +2115,7 @@ async fn deleted_poison_is_forgotten_after_the_next_complete_sweep() {
     // Finish the current sweep, then scan from the beginning so a key
     // observed before its deletion is absent from the next sweep's set.
     for _ in 0..4 {
-        drain_pass_skipping(&store, &account, &publisher, 1, &|| true, &skips)
+        drain_pass_skipping(&store, &account, &publisher, 1, &skips)
             .await
             .unwrap();
     }
@@ -2149,7 +2149,7 @@ async fn v2_notice_digest_hashes_stored_envelope_and_matches_v1_labels() {
     let account = AccountNames::derive("box_test").unwrap();
     let publisher = MockPublisher::default();
     assert_eq!(
-        super::drain_pass(&store, &account, &publisher, 10, &|| true)
+        super::drain_pass(&store, &account, &publisher, 10)
             .await
             .unwrap(),
         2
@@ -2257,7 +2257,7 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
                 stream_name: account.streams().event.clone(),
             };
             assert_eq!(
-                super::drain_pass(&store, &account, &publisher, 10, &|| true)
+                super::drain_pass(&store, &account, &publisher, 10)
                     .await
                     .unwrap(),
                 2,
@@ -2299,7 +2299,7 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
                 assert!(retry.duplicate(), "NATS adapter must preserve the duplicate receipt");
                 assert_eq!(retry.stream_sequence(), sequence);
             }
-            assert_eq!(super::drain_pass(&store, &account, &publisher, 10, &|| true).await.unwrap(), 0);
+            assert_eq!(super::drain_pass(&store, &account, &publisher, 10).await.unwrap(), 0);
             assert_eq!(stream.info().await.unwrap().state.messages, 2);
         })
         .await
@@ -2345,11 +2345,9 @@ async fn v1_and_v2_publish_independently_and_retry_only_failed_version() {
             inner: MockPublisher::default(),
             version,
         };
-        assert!(
-            super::drain_pass(&store, &account, &publisher, 10, &|| true)
-                .await
-                .is_err()
-        );
+        assert!(super::drain_pass(&store, &account, &publisher, 10)
+            .await
+            .is_err());
         let event = store.canonical_event_by_key(&key).unwrap().unwrap();
         assert_eq!(event.published_at_ms.is_none(), version == 1);
         assert_eq!(event.published_v2_at_ms.is_none(), version == 2);
@@ -2370,7 +2368,7 @@ async fn v1_and_v2_publish_independently_and_retry_only_failed_version() {
             0
         );
         assert_eq!(
-            super::drain_pass(&store, &account, &publisher.inner, 10, &|| true)
+            super::drain_pass(&store, &account, &publisher.inner, 10)
                 .await
                 .unwrap(),
             1
@@ -2398,7 +2396,7 @@ async fn publish_failure_backs_off_and_does_not_stamp_published_at() {
     let publisher = MockPublisher::default();
     *publisher.fail_with.lock().unwrap() = Some("nats publish failed".to_string());
 
-    let res = drain_v1_pass(&store, &account, &publisher, 10, &|| true).await;
+    let res = drain_v1_pass(&store, &account, &publisher, 10).await;
     assert!(res.is_err());
 
     // published_at_ms must still be None
@@ -2407,7 +2405,7 @@ async fn publish_failure_backs_off_and_does_not_stamp_published_at() {
 
     // Clear error and retry: now it publishes and stamps
     *publisher.fail_with.lock().unwrap() = None;
-    let count = drain_v1_pass(&store, &account, &publisher, 10, &|| true)
+    let count = drain_v1_pass(&store, &account, &publisher, 10)
         .await
         .expect("drain retry");
     assert_eq!(count, 1);
@@ -2432,7 +2430,7 @@ async fn restart_between_commit_and_publish_publishes_exactly_once() {
     let account = AccountNames::derive("box_test").unwrap();
     // First drain after restart
     let publisher1 = MockPublisher::default();
-    let count1 = drain_v1_pass(&store, &account, &publisher1, 10, &|| true)
+    let count1 = drain_v1_pass(&store, &account, &publisher1, 10)
         .await
         .unwrap();
     assert_eq!(count1, 1);
@@ -2440,7 +2438,7 @@ async fn restart_between_commit_and_publish_publishes_exactly_once() {
 
     // Second drain after restart
     let publisher2 = MockPublisher::default();
-    let count2 = drain_v1_pass(&store, &account, &publisher2, 10, &|| true)
+    let count2 = drain_v1_pass(&store, &account, &publisher2, 10)
         .await
         .unwrap();
     assert_eq!(count2, 0);
@@ -2486,7 +2484,7 @@ async fn kill_after_ack_before_published_at_republishes_same_event_key() {
     assert!(canonical.published_at_ms.is_none());
 
     // 2. On restart / next drain pass: re-publishes with the SAME event_key
-    let count = drain_v1_pass(&store, &account, &publisher, 10, &|| true)
+    let count = drain_v1_pass(&store, &account, &publisher, 10)
         .await
         .unwrap();
     assert_eq!(count, 1);
@@ -2505,7 +2503,7 @@ async fn kill_after_ack_before_published_at_republishes_same_event_key() {
     assert!(canonical_after.published_at_ms.is_some());
 
     // 3. Subsequent pass publishes nothing
-    let count3 = drain_v1_pass(&store, &account, &publisher, 10, &|| true)
+    let count3 = drain_v1_pass(&store, &account, &publisher, 10)
         .await
         .unwrap();
     assert_eq!(count3, 0);
@@ -2646,7 +2644,7 @@ async fn duplicate_retry_after_publish_before_stamp_finishes_both_versions() {
     assert!(event.published_at_ms.is_none() && event.published_v2_at_ms.is_none());
     let restarted = publisher.clone();
     assert_eq!(
-        super::drain_pass(&store, &account, &restarted, 10, &|| true)
+        super::drain_pass(&store, &account, &restarted, 10)
             .await
             .unwrap(),
         2
@@ -2654,7 +2652,7 @@ async fn duplicate_retry_after_publish_before_stamp_finishes_both_versions() {
     let stamped = store.canonical_event_by_key(&key).unwrap().unwrap();
     assert!(stamped.published_at_ms.is_some() && stamped.published_v2_at_ms.is_some());
     assert_eq!(
-        super::drain_pass(&store, &account, &restarted, 10, &|| true)
+        super::drain_pass(&store, &account, &restarted, 10)
             .await
             .unwrap(),
         0
