@@ -75,6 +75,22 @@ async fn a_general_sign_in_wins_over_a_dedicated_profile_for_the_same_address() 
 }
 
 #[tokio::test]
+async fn a_dedicated_profile_binding_survives_a_later_general_sign_in() {
+    let (_scratch, state) = credential_fixture_for(&signed("1.0.0", NOTION)).await;
+    let mut reconcile = vault::Reconcile::default();
+    reconcile
+        .reconcile(&state, Some(&vault(vec![notion()])))
+        .unwrap();
+    assert_binding(&state, "active", Some("oauth:notion"), Some("oauth:notion"));
+
+    let mut rows = listing();
+    rows[0]["resource"] = json!(NOTION);
+    rows.push(notion());
+    reconcile.reconcile(&state, Some(&vault(rows))).unwrap();
+    assert_binding(&state, "active", Some("oauth:notion"), Some("oauth:notion"));
+}
+
+#[tokio::test]
 async fn a_dedicated_profile_sign_in_for_another_address_does_not_bind() {
     for url in ["https://mcp.notion.com/mcp/", "https://mcp.notion.com/sse"] {
         let (_scratch, state) = credential_fixture_for(&signed("1.0.0", NOTION)).await;

@@ -97,6 +97,7 @@ impl Reconcile {
             let added = is_local_plugin(&install.package);
             // A reserved provider never contributes candidates, so an install
             // that still names one stays unbound.
+            let both;
             let ids = if provider == "mcp-remote" || provider.starts_with("mcp-env-") {
                 None
             } else {
@@ -104,14 +105,29 @@ impl Reconcile {
                 // this server address. Only without them may a sign-in through
                 // another vault profile, such as a dedicated hosted one, that
                 // recorded the same exact address become a candidate.
-                keys.by_provider
-                    .get(&(kind, provider.as_str(), resource.as_deref()))
-                    .or_else(|| {
-                        resource
+                let own = keys
+                    .by_provider
+                    .get(&(kind, provider.as_str(), resource.as_deref()));
+                let other = resource
+                    .as_deref()
+                    .filter(|_| kind == "oauth")
+                    .and_then(|resource| keys.by_resource.get(resource));
+                match (own, other) {
+                    // That precedence only decides a new binding. A plugin
+                    // already bound to another profile's active sign-in for
+                    // this address keeps it when a general one appears, just
+                    // as a binding never switches accounts on its own.
+                    (Some(own), Some(other))
+                        if install
+                            .credential_id
                             .as_deref()
-                            .filter(|_| kind == "oauth")
-                            .and_then(|resource| keys.by_resource.get(resource))
-                    })
+                            .is_some_and(|id| other.contains(id)) =>
+                    {
+                        both = own | other;
+                        Some(&both)
+                    }
+                    (own, other) => own.or(other),
+                }
             };
             let default = resource.is_none().then(|| format!("{kind}:{provider}"));
             let selection = if added && kind == "apikey" {
