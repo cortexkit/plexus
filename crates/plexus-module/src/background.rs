@@ -554,27 +554,38 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
             rest: state.runtime.rest_transport.panic_recoveries(),
         }));
     if let ModuleControlResponse::HealthCheck {
-        summary, metrics, ..
+        status,
+        detail,
+        summary,
+        metrics,
     } = &mut report
     {
         let home = &state.runtime.connector_home;
         let connector_home = home.health_status();
         if !home.held() {
-            // Without the lease this computer only stands by for the fleet's
-            // GitHub watching; its plugins, added servers and search run as
-            // usual, so not holding the role is no reason to report degraded.
-            // The holder is named only when Entorhinal confirms that a peer
-            // still holds a live lease: a released role can still name its
-            // former holder.
-            let holder = if connector_home["held_elsewhere"] == true {
-                connector_home["holder_name"].as_str()
+            // Plugins, added servers and search run either way, so the summary
+            // names only GitHub watching. Standby means Entorhinal has confirmed
+            // that a peer still holds a live lease (a released role can still
+            // name its former holder). Otherwise nobody may be watching
+            // GitHub, which stays visible as degraded.
+            if connector_home["held_elsewhere"] == true {
+                let holder = connector_home["holder_name"]
+                    .as_str()
+                    .unwrap_or("another computer");
+                *summary = Some(format!("Standing by: {holder} watches GitHub."));
             } else {
-                None
-            };
-            *summary = Some(format!(
-                "Standing by: {} runs service connections.",
-                holder.unwrap_or("another computer")
-            ));
+                if *status == subc_protocol::session::HealthStatus::Ok {
+                    *status = subc_protocol::session::HealthStatus::Degraded;
+                }
+                match detail {
+                    Some(detail) => detail.push_str("; connector_home_not_held"),
+                    None => *detail = Some("connector_home_not_held".into()),
+                }
+                *summary = Some(
+                    "Not watching GitHub yet: Agents and Projects hasn't given this computer the GitHub watching role."
+                        .into(),
+                );
+            }
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);

@@ -64,11 +64,15 @@ other refusal or a transport failure means not holding, never the fallback.
 health report. Health's `connectorHome` metric includes the role-read state
 (`held`, `not_held`, `unknown`, `integrity_failed`), epoch, source,
 `holder_name`, integrity `code` and `checkedAt`, plus
-`lease: {holding, gen, deadline_in_ms, handback, yield_pending}`. A computer
-without the lease is not degraded for that alone: its plugins, added servers and
-search run as usual, so health reads "Standing by: <holder> runs service
-connections.", naming the holder only when Entorhinal confirms a peer holds a
-live lease and "another computer" otherwise. State transitions are logged.
+`lease: {holding, gen, deadline_in_ms, handback, yield_pending}`. Plugins,
+added servers and search run with or without the lease, so the summary names
+only GitHub watching. When Entorhinal confirms that a peer holds a live lease,
+health is not degraded and reads "Standing by: <holder> watches GitHub."
+("another computer" when the holder has no name). In every other state without
+the lease (nobody holds it, unknown, `integrity_failed`) nobody may be watching
+GitHub, so health is degraded with `connector_home_not_held` and reads "Not
+watching GitHub yet: Agents and Projects hasn't given this computer the GitHub
+watching role." State transitions are logged.
 
 ## Rollout — pending: run at deploy
 

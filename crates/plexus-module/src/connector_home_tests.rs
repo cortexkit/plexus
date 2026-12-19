@@ -3,7 +3,8 @@ use crate::connector_home::{ConnectorHome, RolePeer};
 use std::sync::Mutex;
 use subc_protocol::ErrorBody;
 
-const STANDING_BY_SUMMARY: &str = "Standing by: another computer runs service connections.";
+const NOT_WATCHING_SUMMARY: &str =
+    "Not watching GitHub yet: Agents and Projects hasn't given this computer the GitHub watching role.";
 
 struct Double {
     replies: Mutex<std::collections::VecDeque<Result<Value, ErrorBody>>>,
@@ -267,13 +268,13 @@ fn integrity_failure_revokes_held_admission() {
     assert!(home.refusal().is_some());
 }
 #[test]
-fn health_reports_standing_by_without_the_lease_and_ok_when_held() {
+fn health_reports_unknown_degraded_and_held_state() {
     let home = Arc::new(ConnectorHome::new(Double::new(vec![held()])));
     let (_scratch, state) = fixture(home.clone());
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-    assert_eq!(value["status"], "ok");
-    assert!(value["detail"].is_null());
-    assert_eq!(value["summary"], STANDING_BY_SUMMARY);
+    assert_eq!(value["status"], "degraded");
+    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(value["metrics"]["connectorHome"]["state"], "unknown");
     home.refresh().unwrap();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
@@ -288,7 +289,7 @@ fn health_reports_standing_by_without_the_lease_and_ok_when_held() {
 }
 
 #[test]
-fn health_stands_by_for_unknown_stale_and_integrity_failed_reads() {
+fn health_reports_not_watching_for_unknown_stale_and_integrity_failed_reads() {
     for (reply, expected_state) in [
         (Ok(role_answer(false, false, false)), "unknown"),
         (Ok(role_answer(true, false, true)), "unknown"),
@@ -298,15 +299,15 @@ fn health_stands_by_for_unknown_stale_and_integrity_failed_reads() {
         let (_scratch, state) = fixture(home.clone());
         assert_eq!(home.refresh().is_ok(), reply.is_ok());
         let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-        assert_eq!(value["status"], "ok", "{reply:?}");
-        assert!(value["detail"].is_null(), "{reply:?}");
-        assert_eq!(value["summary"], STANDING_BY_SUMMARY, "{reply:?}");
+        assert_eq!(value["status"], "degraded", "{reply:?}");
+        assert_eq!(value["detail"], "connector_home_not_held", "{reply:?}");
+        assert_eq!(value["summary"], NOT_WATCHING_SUMMARY, "{reply:?}");
         assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn health_reports_bus_outage_without_blaming_the_connector_home() {
+async fn health_reports_bus_outage_alongside_other_degraded_reasons() {
     let home = Arc::new(ConnectorHome::new(Double::new(vec![held()])));
     let (_scratch, state) = fixture(home);
     state.health.note_bus_connect_failed();
@@ -314,10 +315,10 @@ async fn health_reports_bus_outage_without_blaming_the_connector_home() {
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["summary"], STANDING_BY_SUMMARY);
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     let detail = value["detail"].as_str().unwrap();
     assert!(detail.contains("bus_unreachable:"), "{detail}");
-    assert!(!detail.contains("connector_home_not_held"), "{detail}");
+    assert!(detail.contains("connector_home_not_held"), "{detail}");
     assert!(
         detail.contains("event notice publishing is failing"),
         "{detail}"
@@ -326,10 +327,10 @@ async fn health_reports_bus_outage_without_blaming_the_connector_home() {
     state.health.note_bus_connected();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["summary"], STANDING_BY_SUMMARY);
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(
         value["detail"],
-        "event notice publishing is failing; see lastPublishError"
+        "event notice publishing is failing; see lastPublishError; connector_home_not_held"
     );
 }
 
@@ -618,8 +619,8 @@ fn health_reports_standby_with_anonymous_and_named_peer_holder() {
     ])));
     let (_scratch, state) = fixture(home.clone());
     for summary in [
-        "Standing by: another computer runs service connections.",
-        "Standing by: Studio Mac runs service connections.",
+        "Standing by: another computer watches GitHub.",
+        "Standing by: Studio Mac watches GitHub.",
     ] {
         home.refresh().unwrap();
         assert!(!home.held(), "standby must not admit connector effects");
@@ -632,7 +633,7 @@ fn health_reports_standby_with_anonymous_and_named_peer_holder() {
 }
 
 #[test]
-fn health_stands_by_without_naming_a_stale_peer_hold() {
+fn health_reports_not_watching_for_stale_peer_hold_even_after_standby() {
     let fresh = peer_held_answer();
     let mut stale = fresh.clone();
     stale["stale"] = json!(true);
@@ -650,25 +651,25 @@ fn health_stands_by_without_naming_a_stale_peer_hold() {
         }
         home.refresh().unwrap();
         let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-        assert_eq!(value["status"], "ok");
-        assert!(value["detail"].is_null());
-        assert_eq!(value["summary"], STANDING_BY_SUMMARY);
+        assert_eq!(value["status"], "degraded");
+        assert_eq!(value["detail"], "connector_home_not_held");
+        assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
         assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
         assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
     }
 }
 
 #[test]
-fn health_stands_by_for_a_legacy_reader_without_held_elsewhere() {
+fn health_reports_not_watching_for_a_legacy_reader_without_held_elsewhere() {
     let mut legacy = peer_held_answer();
     legacy.as_object_mut().unwrap().remove("held_elsewhere");
     let home = Arc::new(ConnectorHome::new(Double::new(vec![Ok(legacy)])));
     let (_scratch, state) = fixture(home.clone());
     home.refresh().unwrap();
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-    assert_eq!(value["status"], "ok");
-    assert!(value["detail"].is_null());
-    assert_eq!(value["summary"], STANDING_BY_SUMMARY);
+    assert_eq!(value["status"], "degraded");
+    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(value["metrics"]["connectorHome"]["state"], "not_held");
     assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
 }
@@ -689,7 +690,7 @@ async fn health_reports_bus_outage_while_standing_by() {
     assert!(!detail.contains("connector_home_not_held"), "{detail}");
     assert_eq!(
         value["summary"],
-        "Standing by: another computer runs service connections."
+        "Standing by: another computer watches GitHub."
     );
 }
 
@@ -828,9 +829,9 @@ fn entorhinal_local_lease_reads_through_real_reader() {
         if case == "released_read" {
             // The read still names this computer even after the lease ends.
             assert!(answer["holder"].is_string());
-            assert_eq!(health["status"], "ok");
-            assert!(health["detail"].is_null());
-            assert_eq!(health["summary"], STANDING_BY_SUMMARY);
+            assert_eq!(health["status"], "degraded");
+            assert_eq!(health["detail"], "connector_home_not_held");
+            assert_eq!(health["summary"], NOT_WATCHING_SUMMARY);
         }
     }
     // A never-granted role answers for the role the request named, so the
