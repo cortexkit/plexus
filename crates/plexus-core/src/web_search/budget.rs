@@ -153,9 +153,10 @@ impl CatalogBudgetPeer {
         let (owner, decision) = match self.call_verdict(&request, None, wait_for_spending_card) {
             Ok(verdict) => verdict,
             Err(why) => {
-                // A new catalog generation is read before its owner is known.
-                // Until then, a missing owner is expected if the last read found
-                // no Tracker, so it is not an outage worth a warning.
+                // While a new catalog generation is being read, the route still
+                // holds the owner lookup from the previous read. If that read
+                // found no Tracker, a missing owner is expected and is not an
+                // outage worth a warning.
                 let expected =
                     matches!(why, VerdictFailure::OwnerAbsent) && self.tracker_last_read_absent();
                 if !expected && !self.outage.swap(true, Ordering::Relaxed) {
@@ -245,7 +246,8 @@ impl CatalogBudgetPeer {
             Endpoint::Cached { cache, calls } => {
                 calls.fetch_add(1, Ordering::Relaxed);
                 cache.lock().unwrap().owner()?;
-                // No connection carries a request to a cached owner.
+                // This test endpoint has no connection, so even a cached owner
+                // cannot answer.
                 Err(VerdictFailure::Transport)
             }
         }
