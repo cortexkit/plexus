@@ -712,15 +712,18 @@ mod tests {
         let call = now + Duration::from_secs(25);
         let far = now + Duration::from_secs(300);
         let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let leased = VendorLegGate::new(|| {
+        let leased = VendorLegGate::new(|_| {
             Ok(Some((
                 Box::new(()) as Box<dyn Send>,
                 Duration::from_secs(60),
             )))
         });
         let (open, lease) = with_call_deadline(call, left.clone(), || {
-            let open = VendorLegGate::default().enter().unwrap().deadline(far);
-            let lease = leased.enter().unwrap().deadline(far);
+            let open = VendorLegGate::default()
+                .enter("conn-plugin")
+                .unwrap()
+                .deadline(far);
+            let lease = leased.enter("conn-github").unwrap().deadline(far);
             assert!(!left.load(std::sync::atomic::Ordering::SeqCst));
             mark_call_leaving();
             (open, lease)
@@ -728,7 +731,13 @@ mod tests {
         assert_eq!(open, call);
         assert_eq!(lease, call);
         assert!(left.load(std::sync::atomic::Ordering::SeqCst));
-        assert_eq!(VendorLegGate::default().enter().unwrap().deadline(far), far);
+        assert_eq!(
+            VendorLegGate::default()
+                .enter("conn-plugin")
+                .unwrap()
+                .deadline(far),
+            far
+        );
     }
 
     #[test]
