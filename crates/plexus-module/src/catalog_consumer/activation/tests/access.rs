@@ -175,8 +175,13 @@ fn event(agent: &str, state: &str) -> Value {
 }
 
 fn assert_fixture(file: &str, actual: Value) {
+    assert_fixture_in("plugin-access-v1", file, actual);
+}
+
+fn assert_fixture_in(folder: &str, file: &str, actual: Value) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/plugin-access-v1")
+        .join("tests/fixtures")
+        .join(folder)
         .join(file);
     let bytes = format!("{}\n", serde_json::to_string_pretty(&actual).unwrap());
     if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() == Ok("1") {
@@ -271,7 +276,7 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
             {"id":"agent_0000000000000003","label":"Sam"},
         ])
     );
-    for without_offer in [empty, many] {
+    for without_offer in [&empty, &many] {
         assert_eq!(without_offer["result"]["ok"], true);
         assert!(without_offer["result"].get("card_picks").is_none());
     }
@@ -279,6 +284,77 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
         unavailable["result"]["refusals"][0]["reason"],
         "fleet_unavailable: could not read the Fonso fleet"
     );
+    let preserving_label = preserve["result"]["card_picks"]["sections"][0]["label"].clone();
+    // The first-install, revoking-update and other replies in this sample
+    // must stay byte-identical; only the preserving update's section changed.
+    assert_fixture_in(
+        "plugin-access-v1.7",
+        "check.json",
+        json!({
+            "install":install, "upgrade_preserving":preserve, "upgrade_revoking":breaks,
+            "unchanged_and_new":one_with_unchanged, "empty_fleet":empty,
+            "two_candidates":many, "unchanged":unchanged, "fleet_unavailable":unavailable,
+        }),
+    );
+    assert_eq!(preserving_label, PRESERVING_LABEL);
+}
+
+const PRESERVING_LABEL: &str = "Give more Fonsos access to Linear issues? \
+    Fonsos that already use Linear issues keep their access.";
+
+/// Installs version 1.0.0 with the given Fonsos picked, then checks the
+/// 1.1.0 update, which only renames the connector and so keeps every grant.
+async fn check_preserving_update_after_picks(name: &str, picked: &[&str]) -> (PlexusStore, Value) {
+    let store = crate::test_support::open_memory_store(name);
+    let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+    let v2 = variant(&v1, "1.1.0", |connector| {
+        connector["name"] = json!("Linear issues");
+    });
+    let offer = stored_offer(&store, &check(&store, &[&v1], &fleet()).await);
+    let events = Events::default();
+    Peer::new("install", &[&v1])
+        .card(Ok(approved(&offer.picks_digest, picked)))
+        .apply(&mut Activation::default(), &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take().len(), picked.len());
+    let reply = check(&store, &[&v2], &fleet()).await;
+    (store, reply)
+}
+
+#[tokio::test]
+async fn preserving_update_offers_only_fonsos_without_access() {
+    let (store, reply) = check_preserving_update_after_picks("preserving-picks-some", &[A]).await;
+    let card_picks = &reply["result"]["card_picks"];
+    // A keeps access through the update, so only B and Sam are offered. B's
+    // label no longer needs its id because the other "Ada" is not listed.
+    assert_eq!(
+        card_picks,
+        &json!({"sections":[{
+            "key":"alfonsos","kind":"alfonso","label":PRESERVING_LABEL,"min":0,"max":2,
+            "options":[{"id":B,"label":"Ada"},{"id":"agent_0000000000000003","label":"Sam"}],
+        }]})
+    );
+    let digest = plexus_core::jcs::sha256_hex(&plexus_core::jcs::canonicalize(card_picks).unwrap());
+    assert_eq!(reply["result"]["picks_digest"], digest);
+    let offer = stored_offer(&store, &reply);
+    assert_eq!(offer.picks_digest, digest);
+    assert_eq!(
+        offer.option_ids,
+        [B.into(), "agent_0000000000000003".into()].into()
+    );
+}
+
+#[tokio::test]
+async fn preserving_update_offers_no_section_when_every_fonso_has_access() {
+    let (_store, reply) = check_preserving_update_after_picks(
+        "preserving-picks-all",
+        &[A, B, "agent_0000000000000003"],
+    )
+    .await;
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    assert!(reply["result"].get("card_picks").is_none(), "{reply}");
+    assert!(reply["result"].get("picks_digest").is_none(), "{reply}");
 }
 
 #[tokio::test]
@@ -934,7 +1010,8 @@ async fn upgrade_preserves_and_replaces_then_revokes_on_transport_change() {
     assert_eq!(events.take(), [event(A, "granted")]);
     let offer = stored_offer(&store, &check(&store, &[&v2], &fleet()).await);
     let pins = [&v2];
-    let mut peer = Peer::new("preserving", &pins).card(Ok(approved(&offer.picks_digest, &[A, B])));
+    // A already has access, so the preserving update offers only the others.
+    let mut peer = Peer::new("preserving", &pins).card(Ok(approved(&offer.picks_digest, &[B])));
     peer.generation["card_id"] = json!("upgrade-review");
     peer.apply(&mut activation, &store, &events).await.unwrap();
     assert_eq!(events.take(), [event(B, "granted")]);

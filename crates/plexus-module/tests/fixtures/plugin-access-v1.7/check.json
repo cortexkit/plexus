@@ -1,0 +1,159 @@
+{
+  "empty_fleet": {
+    "result": {
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true
+    }
+  },
+  "fleet_unavailable": {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@cortexkit/plugin-linear",
+          "reason": "fleet_unavailable: could not read the Fonso fleet"
+        }
+      ]
+    }
+  },
+  "install": {
+    "result": {
+      "card_picks": {
+        "sections": [
+          {
+            "key": "alfonsos",
+            "kind": "alfonso",
+            "label": "Which Fonsos may use Linear?",
+            "max": 3,
+            "min": 0,
+            "options": [
+              {
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
+              },
+              {
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
+              },
+              {
+                "id": "agent_0000000000000003",
+                "label": "Sam"
+              }
+            ]
+          }
+        ]
+      },
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true,
+      "picks_digest": "5038f0709de84bd8e8498bb8803a402e9c674c8bbeedfd3fdba3b2d272a1041b"
+    }
+  },
+  "two_candidates": {
+    "result": {
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nNotion\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true
+    }
+  },
+  "unchanged": {
+    "result": {
+      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true
+    }
+  },
+  "unchanged_and_new": {
+    "result": {
+      "card_picks": {
+        "sections": [
+          {
+            "key": "alfonsos",
+            "kind": "alfonso",
+            "label": "Which Fonsos may use Linear?",
+            "max": 3,
+            "min": 0,
+            "options": [
+              {
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
+              },
+              {
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
+              },
+              {
+                "id": "agent_0000000000000003",
+                "label": "Sam"
+              }
+            ]
+          }
+        ]
+      },
+      "card_section": "Notion\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nLinear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true,
+      "picks_digest": "5038f0709de84bd8e8498bb8803a402e9c674c8bbeedfd3fdba3b2d272a1041b"
+    }
+  },
+  "upgrade_preserving": {
+    "result": {
+      "card_picks": {
+        "sections": [
+          {
+            "key": "alfonsos",
+            "kind": "alfonso",
+            "label": "Give more Fonsos access to Linear issues? Fonsos that already use Linear issues keep their access.",
+            "max": 3,
+            "min": 0,
+            "options": [
+              {
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
+              },
+              {
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
+              },
+              {
+                "id": "agent_0000000000000003",
+                "label": "Sam"
+              }
+            ]
+          }
+        ]
+      },
+      "card_section": "Linear issues\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true,
+      "picks_digest": "d61eba269c1a056f0576e65a57023a0acd2016cab0ce1b5ef4faffc2e645234b"
+    }
+  },
+  "upgrade_revoking": {
+    "result": {
+      "card_picks": {
+        "sections": [
+          {
+            "key": "alfonsos",
+            "kind": "alfonso",
+            "label": "Which Fonsos may use Linear after this update? Access ends for anyone not picked.",
+            "max": 3,
+            "min": 0,
+            "options": [
+              {
+                "id": "agent_0000000000000002",
+                "label": "Ada (agent_0000000000000002)"
+              },
+              {
+                "id": "agent_0000000000000001",
+                "label": "Ada (served-workspace)"
+              },
+              {
+                "id": "agent_0000000000000003",
+                "label": "Sam"
+              }
+            ]
+          }
+        ]
+      },
+      "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "ok": true,
+      "picks_digest": "775cc04a18f8de91eb000f80881017e202d1d2a96532e37024fc6b303e826876"
+    }
+  }
+}

@@ -269,7 +269,7 @@ pub(super) async fn offer(
     store: &PlexusStore,
     fleet: &impl Fleet,
 ) -> Result<Option<Offer>, Refusal> {
-    let FleetIdentity { agents } = decode_fleet(fleet.identity().await?)?;
+    let FleetIdentity { mut agents } = decode_fleet(fleet.identity().await?)?;
     if agents.is_empty() {
         return Ok(None);
     }
@@ -279,7 +279,7 @@ pub(super) async fn offer(
             "the Fonso fleet exceeds the 500-option limit for an install card",
         ));
     }
-    let option_ids: BTreeSet<_> = agents.iter().map(|option| option.id.clone()).collect();
+    let mut option_ids: BTreeSet<_> = agents.iter().map(|option| option.id.clone()).collect();
     if option_ids.len() != agents.len() || !option_ids.iter().all(|id| pick_id(id)) {
         return Err(fleet_unavailable());
     }
@@ -301,7 +301,22 @@ pub(super) async fn offer(
             &prior.scopes,
             &connector.scopes,
         ) {
-            format!("Which other Fonsos may use {title}? Fonsos with access keep it.")
+            // This update keeps every current grant, so offer only the Fonsos
+            // without access. These are the pairs the store reports as granted
+            // and compares before and after the update.
+            let holders: BTreeSet<String> =
+                blocking_section(|| store.granted_catalog_plugin_pairs())
+                    .map_err(super::claims::store_read_failure)?
+                    .into_iter()
+                    .filter(|(package, _)| *package == prior.package)
+                    .map(|(_, agent)| agent)
+                    .collect();
+            agents.retain(|agent| !holders.contains(&agent.id));
+            option_ids.retain(|id| !holders.contains(id));
+            if agents.is_empty() {
+                return Ok(None);
+            }
+            format!("Give more Fonsos access to {title}? Fonsos that already use {title} keep their access.")
         } else {
             format!("Which Fonsos may use {title} after this update? Access ends for anyone not picked.")
         }
