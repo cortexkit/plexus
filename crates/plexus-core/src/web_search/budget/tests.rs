@@ -235,3 +235,94 @@ fn relays_owner_refusal_reason_in_spend_limit_detail() {
         "totals_unsynced"
     );
 }
+
+fn cached_peer(cache: super::route::RouteCache) -> CatalogBudgetPeer {
+    CatalogBudgetPeer {
+        endpoint: super::Endpoint::Cached {
+            cache: std::sync::Mutex::new(cache),
+            calls: Default::default(),
+        },
+        outage: Default::default(),
+        allowance_outage: Default::default(),
+        unknown_limits: Default::default(),
+    }
+}
+
+fn with_cache(peer: &CatalogBudgetPeer, change: impl FnOnce(&mut super::route::RouteCache)) {
+    let super::Endpoint::Cached { cache, .. } = &peer.endpoint else {
+        unreachable!("built by cached_peer");
+    };
+    change(&mut cache.lock().unwrap());
+}
+
+fn route_calls(peer: &CatalogBudgetPeer) -> usize {
+    let super::Endpoint::Cached { calls, .. } = &peer.endpoint else {
+        unreachable!("built by cached_peer");
+    };
+    calls.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn allowed_without_hold(peer: &CatalogBudgetPeer) -> bool {
+    matches!(
+        peer.check(
+            "attempt",
+            1,
+            None,
+            false,
+            crate::usage::ChargeBasis::MeteredApi
+        ),
+        Ok(super::Check::Allow(None))
+    )
+}
+
+#[test]
+fn catalog_change_without_tracker_keeps_checking_but_does_not_warn() {
+    use super::route::{RouteCache, VerdictFailure};
+    const OUTAGE: &str = "Spending Tracker unavailable";
+
+    // The last catalog read found no Tracker, so no route owner either.
+    let mut cache = RouteCache::new();
+    cache.catalog_read(false);
+    cache.publish(Err(VerdictFailure::OwnerAbsent));
+    let peer = cached_peer(cache);
+    assert!(peer.tracker_absent());
+    assert!(allowed_without_hold(&peer));
+    assert_eq!(route_calls(&peer), 0, "a known absent Tracker is not asked");
+
+    // A new generation arrives and its catalog read has not finished.
+    with_cache(&peer, RouteCache::catalog_changed);
+    assert!(
+        !peer.tracker_absent(),
+        "an unread generation must still meter and check the search"
+    );
+    let mut allowed = false;
+    let log = crate::test_log_capture::capture_logs(|| allowed = allowed_without_hold(&peer));
+    assert!(allowed, "the search proceeds without a verdict");
+    assert_eq!(
+        route_calls(&peer),
+        1,
+        "the spend check still asks the route"
+    );
+    assert!(!log.contains(OUTAGE), "{log}");
+    assert!(!log.contains("WARN"), "{log}");
+
+    // Once a read finds the Tracker installed, a missing owner is an outage.
+    with_cache(&peer, |cache| cache.catalog_read(true));
+    let log = crate::test_log_capture::capture_logs(|| allowed = allowed_without_hold(&peer));
+    assert!(allowed);
+    assert_eq!(route_calls(&peer), 2);
+    assert!(
+        log.lines().any(|line| line.contains("WARN")
+            && line.contains(OUTAGE)
+            && line.contains("owner absent from the daemon catalog")),
+        "{log}"
+    );
+
+    // A disconnect forgets the last read, since nothing is known.
+    with_cache(&peer, |cache| {
+        cache.catalog_read(false);
+        cache.disconnected();
+        assert!(!cache.tracker_absent());
+        assert!(!cache.tracker_last_read_absent());
+    });
+}

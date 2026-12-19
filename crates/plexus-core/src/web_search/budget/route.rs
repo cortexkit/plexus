@@ -63,7 +63,7 @@ impl fmt::Display for VerdictFailure {
 }
 
 #[derive(Clone)]
-struct Owner {
+pub(super) struct Owner {
     discovery: Discovery,
     handle: RouteHandle,
 }
@@ -81,10 +81,66 @@ struct CatalogRoute {
     rewarm: Notify,
 }
 
-struct RouteCache {
+pub(super) struct RouteCache {
     ready: Result<Owner, VerdictFailure>,
+    /// Whether the current catalog generation lists the Spending Tracker.
+    /// None until that generation has been read, so no spend check is skipped
+    /// on an answer from an older generation.
     tracker_installed: Option<bool>,
+    /// The answer from the last generation read on this connection. A newer
+    /// generation keeps it until its own read replaces it, and only a
+    /// disconnect clears it. It only decides whether a missing owner is worth
+    /// a warning, never whether to ask the Tracker.
+    tracker_last_read: Option<bool>,
     retire: Option<RouteHandle>,
+}
+
+impl RouteCache {
+    pub(super) fn new() -> Self {
+        Self {
+            ready: Err(VerdictFailure::CatalogUnavailable),
+            tracker_installed: None,
+            tracker_last_read: None,
+            retire: None,
+        }
+    }
+
+    pub(super) fn owner(&self) -> Result<Owner, VerdictFailure> {
+        self.ready.clone()
+    }
+
+    pub(super) fn tracker_absent(&self) -> bool {
+        self.tracker_installed == Some(false)
+    }
+
+    /// True while the last catalog read on this connection found no Tracker,
+    /// including while a newer generation is still being read.
+    pub(super) fn tracker_last_read_absent(&self) -> bool {
+        self.tracker_last_read == Some(false)
+    }
+
+    pub(super) fn catalog_read(&mut self, tracker_installed: bool) {
+        self.tracker_installed = Some(tracker_installed);
+        self.tracker_last_read = Some(tracker_installed);
+    }
+
+    pub(super) fn catalog_changed(&mut self) {
+        self.tracker_installed = None;
+    }
+
+    pub(super) fn disconnected(&mut self) {
+        self.ready = Err(VerdictFailure::CatalogUnavailable);
+        self.tracker_installed = None;
+        self.tracker_last_read = None;
+    }
+
+    pub(super) fn publish(&mut self, owner: Result<Owner, VerdictFailure>) {
+        // A verdict might time out while the watcher refreshes. Do not
+        // publish a handle before closing the route that timed out.
+        if self.retire.is_none() {
+            self.ready = owner;
+        }
+    }
 }
 
 pub(super) struct WarmRoute {
@@ -99,11 +155,7 @@ impl WarmRoute {
         let catalog = Arc::new(CatalogRoute {
             consumer: consumer.clone(),
             connection_file: connection_file.to_owned(),
-            cache: Mutex::new(RouteCache {
-                ready: Err(VerdictFailure::CatalogUnavailable),
-                tracker_installed: None,
-                retire: None,
-            }),
+            cache: Mutex::new(RouteCache::new()),
             rewarm: Notify::new(),
         });
         let watcher = runtime.map(|runtime| {
@@ -122,7 +174,11 @@ impl WarmRoute {
     }
 
     pub(super) fn tracker_absent(&self) -> bool {
-        self.catalog.cache().tracker_installed == Some(false)
+        self.catalog.cache().tracker_absent()
+    }
+
+    pub(super) fn tracker_last_read_absent(&self) -> bool {
+        self.catalog.cache().tracker_last_read_absent()
     }
 
     pub(super) fn call(
@@ -131,7 +187,7 @@ impl WarmRoute {
         card_owner: Option<&str>,
         optional_timeout: Option<Duration>,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
-        let owner = self.catalog.cache().ready.clone()?;
+        let owner = self.catalog.cache().owner()?;
         if let Some(expected) = card_owner {
             // A different budget owner cannot settle the card this owner filed.
             if expected != owner.discovery.module {
@@ -213,11 +269,7 @@ impl CatalogRoute {
             let established = self.follow(&identity, &mut ready).await;
             // The watch ends on disconnect. Its next subscription takes a new
             // snapshot and opens a route on the reconnected transport.
-            {
-                let mut cache = self.cache();
-                cache.ready = Err(VerdictFailure::CatalogUnavailable);
-                cache.tracker_installed = None;
-            }
+            self.cache().disconnected();
             signal_ready(&mut ready);
             if !established {
                 time::sleep(RETRY_DELAY).await;
@@ -265,14 +317,7 @@ impl CatalogRoute {
                 owner,
                 Err(VerdictFailure::CatalogUnavailable | VerdictFailure::RouteOpen(_))
             );
-            {
-                let mut cache = self.cache();
-                // A verdict might time out while the watcher refreshes. Do not
-                // publish a handle before closing the route that timed out.
-                if cache.retire.is_none() {
-                    cache.ready = owner;
-                }
-            }
+            self.cache().publish(owner);
             signal_ready(ready);
             let retry_at = time::Instant::now() + RETRY_DELAY;
             loop {
@@ -281,7 +326,7 @@ impl CatalogRoute {
                     next = feed.next() => match next {
                         Ok(Some(change)) if snapshot.as_ref().is_some_and(|(seen, _)| change.generation <= *seen) => continue,
                         Ok(Some(_)) => {
-                            self.cache().tracker_installed = None;
+                            self.cache().catalog_changed();
                             snapshot = None;
                             break;
                         }
@@ -300,7 +345,7 @@ impl CatalogRoute {
                 .await
                 .ok()?;
         // Installation comes from the snapshot, even if opening a route fails.
-        self.cache().tracker_installed = Some(catalog.tracker_installed);
+        self.cache().catalog_read(catalog.tracker_installed);
         // Live-daemon tests wait for this line before searching, since the
         // daemon's own catalog can drop the Tracker before this route has
         // read that change and stopped using the Tracker's closed route.

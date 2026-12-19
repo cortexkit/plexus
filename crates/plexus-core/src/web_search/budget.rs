@@ -40,6 +40,13 @@ enum Endpoint {
         card_wait: bool,
         respond: BudgetStandIn,
     },
+    /// A catalog route's cache with no connection behind it, so tests can
+    /// drive catalog changes and count the spend checks that reach the route.
+    #[cfg(test)]
+    Cached {
+        cache: Mutex<route::RouteCache>,
+        calls: std::sync::atomic::AtomicUsize,
+    },
 }
 
 /// A test-only Tracker that speaks raw budget/v1 frames.
@@ -74,6 +81,18 @@ impl CatalogBudgetPeer {
             Endpoint::Catalog { warm, .. } => warm.tracker_absent(),
             #[cfg(any(test, feature = "test-support"))]
             Endpoint::StandIn { .. } => false,
+            #[cfg(test)]
+            Endpoint::Cached { cache, .. } => cache.lock().unwrap().tracker_absent(),
+        }
+    }
+
+    fn tracker_last_read_absent(&self) -> bool {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.tracker_last_read_absent(),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { .. } => false,
+            #[cfg(test)]
+            Endpoint::Cached { cache, .. } => cache.lock().unwrap().tracker_last_read_absent(),
         }
     }
 
@@ -134,7 +153,12 @@ impl CatalogBudgetPeer {
         let (owner, decision) = match self.call_verdict(&request, None, wait_for_spending_card) {
             Ok(verdict) => verdict,
             Err(why) => {
-                if !self.outage.swap(true, Ordering::Relaxed) {
+                // A new catalog generation is read before its owner is known.
+                // Until then, a missing owner is expected if the last read found
+                // no Tracker, so it is not an outage worth a warning.
+                let expected =
+                    matches!(why, VerdictFailure::OwnerAbsent) && self.tracker_last_read_absent();
+                if !expected && !self.outage.swap(true, Ordering::Relaxed) {
                     diag!(warn web_search: "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict ({why})");
                 }
                 return Ok(Check::Allow(None));
@@ -216,6 +240,13 @@ impl CatalogBudgetPeer {
                     },
                     reply,
                 ))
+            }
+            #[cfg(test)]
+            Endpoint::Cached { cache, calls } => {
+                calls.fetch_add(1, Ordering::Relaxed);
+                cache.lock().unwrap().owner()?;
+                // No connection carries a request to a cached owner.
+                Err(VerdictFailure::Transport)
             }
         }
     }
@@ -410,6 +441,8 @@ impl Hold<'_> {
                 Endpoint::StandIn { respond, .. } => {
                     respond(&route::request_body(contract::RELEASE, &request))
                 }
+                #[cfg(test)]
+                Endpoint::Cached { .. } => None,
             };
             if let Some(reply) = reply {
                 let _ = contract::decode_release_reply(&reply);
