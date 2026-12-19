@@ -90,17 +90,45 @@ impl Reconcile {
         } else {
             // A complete reply confirms the grant is missing. Stop using live
             // bindings, but keep the remembered ids for when access returns.
-            ActiveCredentials::new()
+            ActiveCredentials::default()
         };
         let mut ambiguous = BTreeSet::new();
         for (install, kind, provider, resource) in plugins {
             let added = is_local_plugin(&install.package);
             // A reserved provider never contributes candidates, so an install
             // that still names one stays unbound.
+            let both;
             let ids = if provider == "mcp-remote" || provider.starts_with("mcp-env-") {
                 None
             } else {
-                keys.get(&(kind, provider.as_str(), resource.as_deref()))
+                // Rows of the manifest's own provider win whenever any record
+                // this server address. Only without them may a sign-in through
+                // another vault profile, such as a dedicated hosted one, that
+                // recorded the same exact address become a candidate.
+                let own = keys
+                    .by_provider
+                    .get(&(kind, provider.as_str(), resource.as_deref()));
+                let other = resource
+                    .as_deref()
+                    .filter(|_| kind == "oauth")
+                    .and_then(|resource| keys.by_resource.get(resource));
+                match (own, other) {
+                    // That precedence only decides a new binding. A plugin
+                    // already bound to another profile's active sign-in for
+                    // this address keeps it when a row of the manifest's own
+                    // provider for the address appears, just as a binding
+                    // never switches accounts on its own.
+                    (Some(own), Some(other))
+                        if install
+                            .credential_id
+                            .as_deref()
+                            .is_some_and(|id| other.contains(id)) =>
+                    {
+                        both = own | other;
+                        Some(&both)
+                    }
+                    (own, other) => own.or(other),
+                }
             };
             let default = resource.is_none().then(|| format!("{kind}:{provider}"));
             let selection = if added && kind == "apikey" {
@@ -183,7 +211,15 @@ fn listed_key(reply: &Value, id: &str) -> Result<bool, &'static str> {
             .is_some_and(|categories| categories.iter().any(|category| category == CATEGORY)))
 }
 
-type ActiveCredentials<'a> = BTreeMap<(&'a str, &'a str, Option<&'a str>), BTreeSet<&'a str>>;
+#[derive(Default)]
+struct ActiveCredentials<'a> {
+    /// Active ids by `(kind, provider, resource)`. The resource is kept only
+    /// for general MCP sign-ins, so every other row is keyed by provider alone.
+    by_provider: BTreeMap<(&'a str, &'a str, Option<&'a str>), BTreeSet<&'a str>>,
+    /// Active OAuth ids of providers other than the general MCP one that
+    /// record a server address, keyed by that address exactly as listed.
+    by_resource: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
 
 fn connector_grant(reply: &Value) -> Result<bool, &'static str> {
     let grants = reply
@@ -204,7 +240,7 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
         .pointer("/result/credentials")
         .and_then(Value::as_array)
         .ok_or(INVALID_LIST)?;
-    let mut keys = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut keys = ActiveCredentials::default();
     let mut seen = BTreeSet::new();
     for row in rows {
         let categories = row["categories"].as_array().ok_or(INVALID_LIST)?;
@@ -243,14 +279,15 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
         }
         match row["state"].as_str() {
             Some("active") => {
-                let resource = if (kind, provider) == ("oauth", MCP_OAUTH_PROFILE) {
-                    row["resource"].as_str()
-                } else {
-                    None
-                };
-                keys.entry((kind, provider, resource))
+                let resource = row["resource"].as_str();
+                let general = (kind, provider) == ("oauth", MCP_OAUTH_PROFILE);
+                keys.by_provider
+                    .entry((kind, provider, resource.filter(|_| general)))
                     .or_default()
                     .insert(id);
+                if let ("oauth", false, Some(resource)) = (kind, general, resource) {
+                    keys.by_resource.entry(resource).or_default().insert(id);
+                }
             }
             Some("needs_reauth" | "retired") => {}
             _ => return Err(INVALID_LIST),
@@ -332,6 +369,7 @@ mod tests {
         assert!(scoped_key_is_listed(&Reply(reply.clone()), id).unwrap());
         // The row carries no vault provider, so plugin candidate selection
         // sees no one to bind; personal keys are excluded either way.
-        assert!(active_credentials(&reply).unwrap().is_empty());
+        let keys = active_credentials(&reply).unwrap();
+        assert!(keys.by_provider.is_empty() && keys.by_resource.is_empty());
     }
 }
