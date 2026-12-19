@@ -830,7 +830,7 @@ async fn task_publishes_the_whole_outbox_when_the_connector_home_is_lost() {
             .unwrap();
         assert_eq!(
             publisher.published.lock().unwrap().len(),
-            3,
+            3 * plexus_core::event_key::PUBLISHED_EVENT_VERSIONS.len(),
             "losing the connector home must not fence the outbox"
         );
         assert_eq!(store.drain_event_outbox(50).unwrap().len(), 0);

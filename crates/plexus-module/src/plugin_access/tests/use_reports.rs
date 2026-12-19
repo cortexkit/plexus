@@ -306,18 +306,24 @@ async fn outage_retries_with_backoff_and_does_not_hold_up_the_grant_reply() {
     reporter.stop().await;
 }
 
+/// Use reports go to this computer's own Agents and Projects about this
+/// computer's installs, so a computer without the connector home still
+/// syncs at startup and reports a new grant.
 #[tokio::test(start_paused = true)]
-async fn grant_and_startup_send_nothing_without_connector_home() {
+async fn grant_and_startup_report_uses_without_connector_home() {
     let mut state = fixture();
     Arc::get_mut(&mut state).unwrap().runtime.connector_home =
         Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    assert!(!state.runtime.connector_home.held());
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
-    let mut reporter = Harness::start(state.clone());
+    let mut reporter = start_empty(&state).await;
     assert_eq!(
         approve(&state, &direct, A, "Let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
-    reporter.expect_idle(Duration::from_secs(60)).await;
+    let request = reporter.next("catalog.use_set").await;
+    delta(&request, "write", INC_A);
+    request.success("write");
     reporter.stop().await;
 }
 

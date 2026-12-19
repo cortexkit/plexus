@@ -196,6 +196,10 @@ pub struct ModuleRuntime {
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
     #[cfg(test)]
     pub(crate) plugin_access_fleet: Option<crate::plugin_access::tests::FixtureFleet>,
+    /// Keeps a test offline: added-server discovery, which now runs on every
+    /// computer, would otherwise reach the fixture's unreachable server.
+    #[cfg(test)]
+    pub(crate) offline_added_discovery: bool,
     pub(crate) plugin_tools: Arc<crate::tool_provider::PluginTools>,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
     pub connector_home: Arc<crate::connector_home::ConnectorHome>,
@@ -329,6 +333,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            offline_added_discovery: false,
             plugin_tools,
             vault_peer,
             machine_id: None,
@@ -404,6 +410,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            offline_added_discovery: false,
             plugin_tools,
             vault_peer: None,
             machine_id: None,
@@ -478,6 +486,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            offline_added_discovery: false,
             plugin_tools,
             vault_peer: None,
             machine_id: None,

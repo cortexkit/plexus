@@ -1867,6 +1867,15 @@ pub(crate) mod plugin_tests {
         let named = call(&state, &routes, REST_TOOL, json!({}));
         assert_eq!(named["result"]["transmission"], "completed", "{named}");
         assert_eq!(transport.requests().len(), 1);
+        // Its discovery runs too: the health probe reaches the plugin's
+        // connection instead of skipping it for the lease.
+        test_support::run_health_probes(&state);
+        let subc_protocol::session::ModuleControlResponse::HealthCheck { metrics, .. } =
+            state.health.report()
+        else {
+            panic!("expected a health check response");
+        };
+        assert_eq!(metrics.unwrap()["connections"], 1);
     }
 
     #[test]

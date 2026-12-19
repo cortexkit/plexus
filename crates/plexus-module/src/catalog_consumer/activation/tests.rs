@@ -709,6 +709,7 @@ async fn credential_fixture_for(signed: &Signed) -> (Scratch, ModuleState) {
     .await
     .unwrap();
     let mut runtime = crate::runtime_for_test(store);
+    runtime.offline_added_discovery = true;
     runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
         &scratch.with_extension("missing-connection.json"),
     ));
@@ -780,6 +781,7 @@ async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_accou
     };
     let connection = &applied.changed_connections[0];
     let mut runtime = crate::runtime_for_test(store.clone());
+    runtime.offline_added_discovery = true;
     runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
         &scratch.with_extension("missing.json"),
     ));

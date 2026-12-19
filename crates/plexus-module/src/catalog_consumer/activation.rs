@@ -666,6 +666,10 @@ pub(crate) fn refresh_tools(state: &ModuleState, ids: Vec<String>, refresh: bool
 }
 
 pub(crate) fn discover_added(state: &ModuleState, id: &str) {
+    #[cfg(test)]
+    if state.runtime.offline_added_discovery {
+        return;
+    }
     if !state.runtime.connector_home.admits(state.store(), id)
         || !state.store().connection(OWNER, id).is_ok_and(|row| {
             row.is_some_and(|row| matches!(row.status.as_str(), "active" | "degraded"))

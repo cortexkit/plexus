@@ -1055,10 +1055,9 @@ async fn an_applied_add_without_the_connector_home_role_still_enrolls_the_provid
         "{}",
         applied.reply
     );
-    assert_eq!(
-        applied.reply["result"]["applied"], true,
-        "{}",
-        applied.reply
+    assert!(
+        !applied.prompts.is_empty(),
+        "the applied add is confirmed as on the role's computer"
     );
     assert_eq!(
         count(

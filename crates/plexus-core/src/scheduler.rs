@@ -1752,7 +1752,7 @@ mod tests {
     }
 
     /// Every task gate in the pass is reached, so a task cannot run outside
-    /// the classification, and the classification is the agreed one.
+    /// the classification, and pin which tasks fall in each lease class.
     #[test]
     fn every_pass_task_is_asked_and_classified() {
         let (_store, _transport, engine) = scheduler_engine(json!({"items": []}));
