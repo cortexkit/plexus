@@ -1,0 +1,57 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "mcp_tool_error: vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)",
+        "type": "text"
+      }
+    ],
+    "errorCode": "mcp_tool_error",
+    "isError": true,
+    "structuredContent": {
+      "code": "mcp_tool_error",
+      "message": "vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)",
+      "reservation_id": "reservation-sample",
+      "retryability": "terminal",
+      "transmission": "failed"
+    }
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/vendor-error",
+    "name": "zeta_search"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "consumer_capabilities": [
+      "tool-result/v1"
+    ],
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "fixture-run"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  },
+  "vendor_reply": {
+    "content": [
+      {
+        "text": "Issue LIN-1 was not found.",
+        "type": "text"
+      }
+    ],
+    "isError": true
+  }
+}

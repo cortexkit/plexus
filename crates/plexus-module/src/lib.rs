@@ -18,6 +18,7 @@ macro_rules! eprintln {
     };
 }
 
+mod answer_shape;
 mod app_ops;
 mod background;
 mod catalog_consumer;
@@ -38,6 +39,7 @@ mod local_mcp;
 mod management;
 mod permissions;
 mod plugin_access;
+mod plugin_reply;
 mod replies;
 mod routes;
 mod runtime_loop;

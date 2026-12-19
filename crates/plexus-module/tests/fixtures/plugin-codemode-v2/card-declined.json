@@ -1,0 +1,25 @@
+{
+  "consumer_capabilities": [
+    "tool-result/v1"
+  ],
+  "reply": {
+    "content": [
+      {
+        "text": "consent_denied: consent_denied",
+        "type": "text"
+      }
+    ],
+    "errorCode": "consent_denied",
+    "isError": true,
+    "structuredContent": {
+      "code": "consent_denied",
+      "elicitation_id": "fixture-card",
+      "message": "consent_denied"
+    }
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/held",
+    "name": "zeta_remove"
+  }
+}

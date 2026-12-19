@@ -669,6 +669,13 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         .await;
     }
     let tool = object.get("name").and_then(Value::as_str);
+    // Plugin tools are named per install, so the reply's format depends on the
+    // plugin snapshot, not on a fixed tool name.
+    let plugins = tool
+        .map(|_| blocking_section(|| state.runtime.plugin_tools.current_for_store(state.store())));
+    let plugin_named = tool
+        .zip(plugins.as_deref())
+        .is_some_and(|(name, plugins)| plugins.names_plugin_tool(name));
     let search_started = tool
         .is_some_and(|name| matches!(name, manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL))
         .then(std::time::Instant::now);
@@ -721,6 +728,12 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     let reads_tool_result_v1 = route_bindings
         .binding(channel, epoch)?
         .is_some_and(|binding| binding.reads_tool_result_v1);
+    if let Some(plugin) = tool
+        .zip(plugins.as_deref())
+        .and_then(|(name, plugins)| plugins.tool(name))
+    {
+        blocking_section(|| plugin_reply::learn(state, plugin, &reply));
+    }
     let guarded_facade =
         (remaining_guard_enabled && remaining_tool_guard::covers(tool)).then(|| reply.clone());
     // Local code-search errors keep their legacy bytes. Federated callers also
@@ -754,6 +767,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         )
     } else if tool == Some(manifest::GITHUB_WATCH_TOOL) {
         reply
+    } else if plugin_named && reads_tool_result_v1 {
+        plugin_reply::negotiated(&reply)
     } else if federated_search_pending {
         // Keep the full search error envelope. The legacy access_pending branch
         // in with_call_tool_result_for_route rebuilds structuredContent and

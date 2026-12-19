@@ -710,7 +710,7 @@ fn text_content(text: String) -> Value {
     json!([{"type": "text", "text": text}])
 }
 
-fn pretty_json(value: &Value) -> String {
+pub(super) fn pretty_json(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
 }
 
@@ -718,7 +718,7 @@ fn pretty_json(value: &Value) -> String {
 /// seconds (rounded up) when the error states one, then the refused field
 /// when it names one. A model reading only this text can still tell that the
 /// call failed, why, and when it may try again.
-fn refusal_text(error: &Value) -> String {
+pub(super) fn refusal_text(error: &Value) -> String {
     let code = error.get("code").and_then(Value::as_str).unwrap_or("error");
     let mut text = match error.get("message").and_then(Value::as_str) {
         Some(message) => format!("{code}: {message}"),

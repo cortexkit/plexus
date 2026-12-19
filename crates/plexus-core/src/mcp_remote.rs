@@ -1340,7 +1340,10 @@ impl DiscoveredAction {
                 .get("annotations")
                 .and_then(Value::as_object)
                 .cloned(),
-            output_schema: object.get("outputSchema").filter(|schema| schema.is_object()).cloned(),
+            output_schema: object
+                .get("outputSchema")
+                .filter(|schema| schema.is_object())
+                .cloned(),
         })
     }
 }

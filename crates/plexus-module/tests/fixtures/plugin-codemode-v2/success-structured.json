@@ -1,0 +1,74 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "{\"documents\":[{\"id\":\"d1\",\"owner\":{\"id\":\"u1\",\"name\":\"Ada\"},\"title\":\"Launch plan\"}],\"total\":1}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "documents": [
+        {
+          "id": "d1",
+          "owner": {
+            "id": "u1",
+            "name": "Ada"
+          },
+          "title": "Launch plan"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/structured",
+    "name": "zeta_search"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "consumer_capabilities": [
+      "tool-result/v1"
+    ],
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "fixture-run"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  },
+  "vendor_reply": {
+    "content": [
+      {
+        "text": "Found 1 document.",
+        "type": "text"
+      }
+    ],
+    "structuredContent": {
+      "documents": [
+        {
+          "id": "d1",
+          "owner": {
+            "id": "u1",
+            "name": "Ada"
+          },
+          "title": "Launch plan"
+        }
+      ],
+      "total": 1
+    }
+  }
+}

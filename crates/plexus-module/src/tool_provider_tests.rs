@@ -659,6 +659,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
                 connection: format!("workspace{i:02}"),
                 action: "search".into(),
                 advertised: true,
+                learning: AnswerLearning::Off,
             },
         );
         snapshot.guides.insert(

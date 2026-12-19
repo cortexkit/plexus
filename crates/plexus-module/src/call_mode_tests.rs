@@ -49,6 +49,19 @@ pub(super) async fn bind_route(
     scope: Option<ScopeStamp>,
     mode: Option<CallMode>,
 ) -> Frame {
+    bind_route_declaring(state, routes, principal, scope, mode, None).await
+}
+
+/// `bind_route` with the consumer capabilities the bind declares, such as
+/// `tool-result/v1`.
+pub(super) async fn bind_route_declaring(
+    state: &Arc<ModuleState>,
+    routes: &Arc<RouteBindings>,
+    principal: Principal,
+    scope: Option<ScopeStamp>,
+    mode: Option<CallMode>,
+    consumer_capabilities: Option<Vec<String>>,
+) -> Frame {
     let frame = Frame::build(
         FrameType::Request,
         wire::control_flags(),
@@ -66,7 +79,7 @@ pub(super) async fn bind_route(
             scope,
             call_mode: mode,
             role_versions: None,
-            consumer_capabilities: None,
+            consumer_capabilities,
             admission_facts: None,
         })
         .unwrap(),

@@ -1,0 +1,49 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "Saved the draft.",
+        "type": "text"
+      }
+    ],
+    "isError": false
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/prose",
+    "name": "zeta_search"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "consumer_capabilities": [
+      "tool-result/v1"
+    ],
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "fixture-run"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  },
+  "vendor_reply": {
+    "content": [
+      {
+        "text": "Saved the draft.",
+        "type": "text"
+      }
+    ],
+    "isError": false
+  }
+}

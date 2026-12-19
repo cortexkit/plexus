@@ -1,0 +1,53 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "{\"body\":\"Ship it\",\"createdAt\":\"2025-01-02\",\"id\":\"c9\"}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "body": "Ship it",
+      "createdAt": "2025-01-02",
+      "id": "c9"
+    }
+  },
+  "request": {
+    "arguments": {},
+    "call_key": "fixture/text",
+    "name": "zeta_search"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "consumer_capabilities": [
+      "tool-result/v1"
+    ],
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "fixture-run"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "fixture-scope",
+      "scope_epoch": 1
+    }
+  },
+  "vendor_reply": {
+    "content": [
+      {
+        "text": "{\n  \"body\": \"Ship it\",\n  \"createdAt\": \"2025-01-02\",\n  \"id\": \"c9\"\n}",
+        "type": "text"
+      }
+    ]
+  }
+}

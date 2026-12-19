@@ -623,7 +623,9 @@ macro_rules! tool_off_predicate {
 mod server_tools;
 pub(super) use server_tools::hold_tools_for_url_change;
 pub(crate) use server_tools::{ServerObservation, CHANGED_TOOL_HOLD};
-pub use server_tools::{ServerToolAnswerShape, ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
+pub use server_tools::{
+    ServerToolAnswerShape, ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision,
+};
 
 pub(super) const CATALOG_ACTION_COLUMNS: &str = concat!(
     "connection_id, principal, name, title, schema_json, schema_hash,

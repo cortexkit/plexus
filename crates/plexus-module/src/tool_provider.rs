@@ -28,7 +28,9 @@ use subc_protocol::{
     ErrorBody,
 };
 
+use crate::answer_shape::Shape;
 use crate::manifest::{self, CODE_SEARCH_CAPABILITY, CODE_SEARCH_TOOL, WEB_SEARCH_TOOL};
+use cortexkit_role_tool_provider::result::ResultFormat;
 
 fn invalid_request(field: &str, message: impl Into<String>) -> ErrorBody {
     cortexkit_role_tool_provider::errors::invalid_request(
@@ -339,6 +341,17 @@ pub(super) struct PluginTool {
     pub(super) connection: String,
     pub(super) action: String,
     advertised: bool,
+    pub(super) learning: AnswerLearning,
+}
+
+/// Whether Plexus learns a plugin tool's answer outline from its replies.
+pub(super) enum AnswerLearning {
+    /// A reviewed tool, or a server-listed tool whose server declares an
+    /// `outputSchema`.
+    Off,
+    /// A server-listed tool without an `outputSchema`, with the shape learned
+    /// so far under its current pins, if any.
+    Learning(Option<Shape>),
 }
 
 type ServerTools = BTreeMap<String, Vec<(PluginTool, bool)>>;
@@ -494,6 +507,10 @@ impl PluginSnapshot {
                 .into_iter()
                 .filter_map(|row| row.description.map(|text| (row.name, text)))
                 .collect();
+            let answers = store.server_tool_answer_shapes(
+                plexus_core::storage::catalog_plugins::OWNER,
+                &install.connection_id,
+            )?;
             for action in store.list_catalog_actions_all(
                 plexus_core::storage::catalog_plugins::OWNER,
                 &install.connection_id,
@@ -515,29 +532,55 @@ impl PluginSnapshot {
                 };
                 let mut definition = CatalogTool::new(&name, digest, 1, action.schema)
                     .with_capabilities(vec![tag.to_owned()])
-                    .with_modes(vec![CallMode::Codemode]);
+                    .with_modes(vec![CallMode::Codemode])
+                    .with_result_format(ResultFormat::ToolResultV1);
                 let effect = if action.risk == "read" {
                     "Reads"
                 } else {
                     "Changes"
                 };
-                definition.description = Some(
-                    descriptions
-                        .get(&action.name)
-                        .and_then(|text| server_tool_description(text, label, action.ask_first))
-                        .unwrap_or_else(|| {
-                            format!(
-                                "{}: {}. {effect} data.",
-                                manifest.name,
-                                action.name.replace('_', " ")
-                            )
-                        }),
-                );
+                let answer = answers.get(&action.name);
+                let declared = answer
+                    .and_then(|answer| answer.output_schema.as_ref())
+                    .map(Shape::of_schema);
+                let learning = if declared.is_some() {
+                    AnswerLearning::Off
+                } else {
+                    AnswerLearning::Learning(
+                        answer
+                            .and_then(|answer| answer.learned.as_deref())
+                            .and_then(|stored| serde_json::from_str::<Shape>(stored).ok()),
+                    )
+                };
+                let returns = match (&declared, &learning) {
+                    (Some(shape), _) | (None, AnswerLearning::Learning(Some(shape))) => {
+                        Some(shape.outline()).filter(|outline| !outline.is_empty())
+                    }
+                    _ => None,
+                };
+                let mut description = descriptions
+                    .get(&action.name)
+                    .and_then(|text| server_tool_description(text, label, action.ask_first))
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{}: {}. {effect} data.",
+                            manifest.name,
+                            action.name.replace('_', " ")
+                        )
+                    });
+                // The answer outline comes last, on its own line, after the
+                // server's text and our sentence about what the call does.
+                if let Some(outline) = returns {
+                    description.push_str("\nReturns: ");
+                    description.push_str(&outline);
+                }
+                definition.description = Some(description);
                 let tool = PluginTool {
                     definition,
                     connection: install.connection_id.clone(),
                     action: action.name,
                     advertised: action.status == "active",
+                    learning,
                 };
                 server_tools.entry(name).or_default().push((tool, revoked));
             }
@@ -563,7 +606,8 @@ impl PluginSnapshot {
             let digest = schema_digest(schema).map_err(|_| invalid())?;
             let mut definition = CatalogTool::new(&name, digest, 1, schema.clone())
                 .with_capabilities(vec![tag.to_owned()])
-                .with_modes(vec![CallMode::Codemode]);
+                .with_modes(vec![CallMode::Codemode])
+                .with_result_format(ResultFormat::ToolResultV1);
             let effect = if action.risk == Risk::Read {
                 "Reads"
             } else {
@@ -583,6 +627,7 @@ impl PluginSnapshot {
                         connection: install.connection_id.clone(),
                         action: action.name.clone(),
                         advertised: true,
+                        learning: AnswerLearning::Off,
                     },
                 )
                 .is_some()
@@ -652,6 +697,12 @@ impl PluginSnapshot {
 
     pub(super) fn tool(&self, name: &str) -> Option<&PluginTool> {
         self.tools.get(name)
+    }
+
+    /// Whether `name` is a plugin tool's name, including one whose installed
+    /// version is revoked.
+    pub(super) fn names_plugin_tool(&self, name: &str) -> bool {
+        self.tools.contains_key(name) || self.revoked_tools.contains_key(name)
     }
 
     pub(super) fn retired(&self, name: &str) -> bool {

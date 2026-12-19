@@ -21,8 +21,8 @@
         ]
       }
     },
-    "catalog_digest": "sha256:9b6ddab733b1402d6109ac423d7425c954876643ed6b199ecf93cc3be0208b56",
-    "generation": "sha256:61e6bc9203d27b0c54c741693d192ee3e0eda205eb5372ac19e381562258cd6a",
+    "catalog_digest": "sha256:1cd7e4387af3de9358cd17682967bca0493ca3eadb49611232d28fd04e8244ff",
+    "generation": "sha256:d4c0678371fdcdf108cf5c5ee8456c5988279669ce56e679dbd4c4fbd5427758",
     "tools": [
       {
         "capabilities": [
@@ -96,6 +96,7 @@
           "codemode"
         ],
         "name": "zeta_blank",
+        "result_format": "tool-result/v1",
         "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
         "semantics": 1
       },
@@ -111,6 +112,7 @@
           "codemode"
         ],
         "name": "zeta_edit",
+        "result_format": "tool-result/v1",
         "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
         "semantics": 1
       },
@@ -126,6 +128,7 @@
           "codemode"
         ],
         "name": "zeta_export",
+        "result_format": "tool-result/v1",
         "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
         "semantics": 1
       },
@@ -141,6 +144,7 @@
           "codemode"
         ],
         "name": "zeta_missing",
+        "result_format": "tool-result/v1",
         "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
         "semantics": 1
       },
@@ -156,6 +160,7 @@
           "codemode"
         ],
         "name": "zeta_remove",
+        "result_format": "tool-result/v1",
         "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
         "semantics": 1
       },
@@ -171,6 +176,7 @@
           "codemode"
         ],
         "name": "zeta_search",
+        "result_format": "tool-result/v1",
         "schema_digest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
         "semantics": 1
       }

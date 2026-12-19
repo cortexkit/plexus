@@ -209,6 +209,12 @@ pub mod instance_url;
 pub mod jcs;
 pub mod manifest;
 mod mcp_payload;
+/// Test seam: what the MCP transports hand Plexus for a vendor's
+/// CallToolResult, so samples can start from the vendor's own reply.
+#[cfg(any(test, feature = "test-support"))]
+pub fn decode_mcp_tool_result(result: serde_json::Value) -> serde_json::Value {
+    mcp_payload::decode_tool_result(result)
+}
 pub mod mcp_remote;
 pub mod mcp_route;
 pub mod permissions;

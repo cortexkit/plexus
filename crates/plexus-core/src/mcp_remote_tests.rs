@@ -343,3 +343,23 @@ fn debug_projection_does_not_include_credential_binding_values() {
         "the projection dropped the binding count: {rendered}"
     );
 }
+
+/// A listed tool's `outputSchema` is kept when it is an object, the only
+/// form MCP allows, and dropped otherwise rather than refusing the tool.
+#[test]
+fn discovered_tools_keep_an_object_output_schema() {
+    let schema = serde_json::json!({"type": "object", "properties": {"id": {"type": "string"}}});
+    let tool = |output_schema: Value| {
+        DiscoveredAction::from_value(&serde_json::json!({
+            "name": "find", "inputSchema": {"type": "object"}, "outputSchema": output_schema,
+        }))
+        .unwrap()
+    };
+    assert_eq!(tool(schema.clone()).output_schema, Some(schema));
+    assert_eq!(tool(serde_json::json!("object")).output_schema, None);
+    let unlisted = DiscoveredAction::from_value(
+        &serde_json::json!({"name": "find", "inputSchema": {"type": "object"}}),
+    )
+    .unwrap();
+    assert_eq!(unlisted.output_schema, None);
+}

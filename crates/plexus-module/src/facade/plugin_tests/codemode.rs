@@ -45,8 +45,26 @@ async fn bound(
     stamp: ScopeStamp,
     mode: CallMode,
 ) -> Arc<RouteBindings> {
+    bound_declaring(state, carrier, stamp, mode, None).await
+}
+
+async fn bound_declaring(
+    state: &Arc<ModuleState>,
+    carrier: &str,
+    stamp: ScopeStamp,
+    mode: CallMode,
+    consumer_capabilities: Option<Vec<String>>,
+) -> Arc<RouteBindings> {
     let routes = Arc::new(RouteBindings::new());
-    let bind = bind_route(state, &routes, principal(carrier), Some(stamp), Some(mode)).await;
+    let bind = crate::call_mode_tests::bind_route_declaring(
+        state,
+        &routes,
+        principal(carrier),
+        Some(stamp),
+        Some(mode),
+        consumer_capabilities,
+    )
+    .await;
     assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
     routes
 }
@@ -67,7 +85,30 @@ fn install_read(state: &ModuleState) {
     );
 }
 
-fn install_server_tools(state: &ModuleState) {
+/// What `install_server_tools` installed, so a test can list the server's
+/// tools again.
+struct ServerInstall {
+    connection: String,
+    manifest: plexus_core::manifest::AppManifest,
+    discovered: Vec<DiscoveredAction>,
+}
+
+impl ServerInstall {
+    /// Reconcile the server's tool list again, as a later discovery would.
+    fn rediscover(&self, state: &ModuleState) {
+        let mcp = McpConnection::new(&self.connection, "https://example.test/mcp");
+        plexus_core::CatalogReconciler::new(
+            state.store().clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        )
+        .reconcile(OWNER, &mcp, &self.manifest, &self.discovered)
+        .unwrap();
+        state.runtime.plugin_tools.replace(state.store());
+    }
+}
+
+fn install_server_tools(state: &ModuleState) -> ServerInstall {
     let (mut review, mut access) = plugin(None, "1.0.0", "Work with documents.");
     let mut file = serde_json::to_value(review.manifest.manifest).unwrap();
     file["tools"] = json!("from_server");
@@ -108,26 +149,23 @@ fn install_server_tools(state: &ModuleState) {
         vec![(review, access)],
         &["@cortexkit/plugin-alpha-docs"],
     );
-    let mcp = McpConnection::new(&ids[0], "https://example.test/mcp");
-    let discovered: Vec<_> = tools
-        .into_iter()
-        .map(|(name, description, annotations)| DiscoveredAction {
-            name: name.into(),
-            title: None,
-            description,
-            annotations: annotations.and_then(|value| value.as_object().cloned()),
-            output_schema: None,
-            input_schema: json!({"type":"object"}),
-        })
-        .collect();
-    plexus_core::CatalogReconciler::new(
-        state.store().clone(),
-        Arc::new(McpRemoteTransport::default()),
-        Default::default(),
-    )
-    .reconcile(OWNER, &mcp, &manifest, &discovered)
-    .unwrap();
-    state.runtime.plugin_tools.replace(state.store());
+    let install = ServerInstall {
+        connection: ids[0].clone(),
+        manifest,
+        discovered: tools
+            .into_iter()
+            .map(|(name, description, annotations)| DiscoveredAction {
+                name: name.into(),
+                title: None,
+                description,
+                annotations: annotations.and_then(|value| value.as_object().cloned()),
+                output_schema: None,
+                input_schema: json!({"type":"object"}),
+            })
+            .collect(),
+    };
+    install.rediscover(state);
+    install
 }
 
 async fn recorded_call(
@@ -252,13 +290,17 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     }
     assert_eq!(transport.requests().len(), 1);
 
+    // Plugin rows now declare `result_format`, so the catalog sample moved to
+    // plugin-codemode-v2; the v1 file keeps the catalog as it was before.
     for (name, sample) in [
         ("read.json", read),
         ("unpicked.json", unpicked),
         ("classic.json", classic),
-        ("catalog.json", catalog),
     ] {
         pinned_in("plugin-codemode-v1", name, &sample);
+    }
+    for tool in catalog["reply"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["result_format"], "tool-result/v1", "{tool}");
     }
 }
 
@@ -488,10 +530,12 @@ async fn discovery_on_other_routes_lists_no_tools() {
     }
 }
 
-/// SHA-256 of the JCS form of the discovery reply above, recorded before
-/// code-program routes listed tools for a preset-less read.
+/// SHA-256 of the JCS form of the discovery reply above. It was recorded
+/// before code-program routes listed tools for a preset-less read, and
+/// re-recorded when plugin catalog rows gained `result_format`, which moves
+/// the plugin snapshot's generation.
 const DISCOVERY_DIGEST: &str =
-    "sha256:aebb9bf00e3f1701b007689a77c12ae61c500f7adc8f15fe31b7be9953ef4944";
+    "sha256:23e6bdd46e31a42621980c1aa2fd85de1bab8c9e74cfeab45e3ab10ae883fde0";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();
@@ -699,6 +743,18 @@ async fn answer_held_plugin_call(
     choice: &'static str,
     change: ChangeWhileHeld,
 ) -> (Value, usize) {
+    answer_held_plugin_call_on(tool, choice, change, None).await
+}
+
+/// `answer_held_plugin_call` on a route whose bind declares
+/// `consumer_capabilities`.
+async fn answer_held_plugin_call_on(
+    tool: &str,
+    choice: &'static str,
+    change: ChangeWhileHeld,
+    consumer_capabilities: Option<Vec<String>>,
+) -> (Value, usize) {
+    let negotiated = consumer_capabilities.is_some();
     let (mut state, transport) = mock_module();
     let stamp = stamp(AGENT, Some(RUN));
     let reader = Arc::new(RunReader(Mutex::new((
@@ -726,11 +782,12 @@ async fn answer_held_plugin_call(
         .with_scope_reader(reader.clone())
         .with_consent_cards(Arc::new(ConsentCards::new(cards)));
     install_server_tools(&state);
-    let routes = bound(
+    let routes = bound_declaring(
         &state,
         PLUGIN_CARRIER.strip_prefix("reserved:").unwrap(),
         stamp,
         CallMode::Codemode,
+        consumer_capabilities,
     )
     .await;
     let request = json!({"name":tool,"arguments":{},"call_key":"fixture/held"});
@@ -769,6 +826,7 @@ async fn answer_held_plugin_call(
     answer.send(choice).unwrap();
     let mut reply = held.await.unwrap();
     if choice == "detach" {
+        // Both formats name the pending card in structuredContent.
         assert_eq!(
             reply["structuredContent"]["code"], "access_pending",
             "{reply}"
@@ -776,9 +834,14 @@ async fn answer_held_plugin_call(
         assert!(transport.requests().is_empty());
         reply = call_request(&state, &routes, &request).await;
     }
-    if reply["result"]["transmission"] == "completed" {
+    // A negotiated success carries no dispatch record; it is the only
+    // reply there without isError.
+    let completed = |reply: &Value| {
+        reply["result"]["transmission"] == "completed" || (negotiated && reply["isError"] == false)
+    };
+    if completed(&reply) {
         let retry = call_request(&state, &routes, &request).await;
-        assert_ne!(retry["result"]["transmission"], "completed", "{retry}");
+        assert!(!completed(&retry), "{retry}");
     }
     (reply, transport.requests().len())
 }
@@ -826,3 +889,6 @@ async fn destructive_plugin_card_decline_and_expiry_send_nothing() {
         assert_eq!(sends, 0);
     }
 }
+
+#[path = "codemode_v2.rs"]
+mod v2;
