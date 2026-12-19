@@ -9,7 +9,9 @@ use std::time::Instant;
 
 pub(crate) struct RequestBudget {
     pub(crate) deadline: Instant,
-    pub(crate) search_cancel: Option<Arc<CardWaitCancellation>>,
+    /// Set when the caller sends CANCEL for this request. A web search's card
+    /// wait and a flow's plugin read stop on it; other calls ignore it.
+    pub(crate) cancel: Option<Arc<CardWaitCancellation>>,
     expired: std::sync::atomic::AtomicBool,
 }
 impl RequestBudget {
@@ -20,21 +22,22 @@ impl RequestBudget {
     pub(crate) fn until(deadline: Instant) -> Arc<Self> {
         Arc::new(Self {
             deadline,
-            search_cancel: None,
+            cancel: None,
             expired: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
     pub(crate) fn for_tool(started: Instant, web_search: bool) -> Arc<Self> {
-        if web_search {
-            Arc::new(Self {
-                deadline: started + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS),
-                search_cancel: Some(Arc::default()),
-                expired: std::sync::atomic::AtomicBool::new(false),
-            })
+        let deadline = if web_search {
+            started + std::time::Duration::from_millis(WEB_SEARCH_REPLY_MAX_MS)
         } else {
-            Self::until(started + plexus_core::consent_card::HELD_CALL_BUDGET)
-        }
+            started + plexus_core::consent_card::HELD_CALL_BUDGET
+        };
+        Arc::new(Self {
+            deadline,
+            cancel: Some(Arc::default()),
+            expired: std::sync::atomic::AtomicBool::new(false),
+        })
     }
     pub(crate) fn expired(&self) -> bool {
         self.expired.load(std::sync::atomic::Ordering::Relaxed) || Instant::now() >= self.deadline

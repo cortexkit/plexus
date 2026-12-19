@@ -338,10 +338,81 @@ pub(super) struct PluginSnapshot {
 
 pub(super) struct PluginTool {
     definition: CatalogTool,
+    /// The row the `flow` preset offers for this tool, present only when the
+    /// tool's effective label is `read`. See [`flow_row`].
+    flow: Option<CatalogTool>,
     pub(super) connection: String,
     pub(super) action: String,
     advertised: bool,
     pub(super) learning: AnswerLearning,
+}
+
+impl PluginTool {
+    /// Whether the plugin's tool is active: not held for review and not
+    /// switched off.
+    pub(super) fn active(&self) -> bool {
+        self.advertised
+    }
+
+    /// Whether the tool's effective label is `read`, as the snapshot saw it.
+    pub(super) fn reads(&self) -> bool {
+        self.flow.is_some()
+    }
+}
+
+/// One part of a flow card's access line: words joined by single spaces,
+/// with no sentence end inside, cut at `limit` characters. The line must
+/// stay one sentence, because Automations reads only a row's first sentence.
+fn access_part(text: &str, limit: usize) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| c.is_control() || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.trim_end_matches(['.', '!', '?']).to_owned())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let joined = words.join(" ");
+    if joined.chars().count() <= limit {
+        return joined;
+    }
+    let mut cut: String = joined.chars().take(limit - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
+}
+
+/// The line Automations shows under "Can read" on a flow's approval card:
+/// the plugin's title and the tool's title, such as "Linear: List issues".
+/// A tool without a title of its own uses its action name in words.
+fn access_line(plugin: &str, tool_title: Option<&str>, action: &str) -> String {
+    let tool = tool_title
+        .map(|title| access_part(title, 80))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| {
+            let words = access_part(&action.replace(['_', '-'], " "), 80);
+            let mut chars = words.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        });
+    format!("{}: {tool}", access_part(plugin, 60))
+}
+
+/// The `flow` preset's row for a plugin tool whose effective label is
+/// `read`. It keeps the code-program row's name, schema and reply format,
+/// is served only in flows, and is marked `read_only`, which Automations
+/// reads as a query. Its description starts with the card's access line as a
+/// sentence of its own, which Automations shows on the approval card.
+fn flow_row(definition: &CatalogTool, access: &str) -> CatalogTool {
+    let mut row = definition
+        .clone()
+        .with_modes(vec![CallMode::Flow])
+        .with_read_only();
+    row.description = Some(match &definition.description {
+        Some(text) => format!("{access}. {text}"),
+        None => format!("{access}."),
+    });
+    row
 }
 
 /// Whether Plexus learns a plugin tool's answer outline from its replies.
@@ -575,8 +646,13 @@ impl PluginSnapshot {
                     description.push_str(&outline);
                 }
                 definition.description = Some(description);
+                let flow = (label == "read").then(|| {
+                    let access = access_line(&manifest.name, action.title.as_deref(), &action.name);
+                    flow_row(&definition, &access)
+                });
                 let tool = PluginTool {
                     definition,
+                    flow,
                     connection: install.connection_id.clone(),
                     action: action.name,
                     advertised: action.status == "active",
@@ -618,12 +694,19 @@ impl PluginSnapshot {
                 manifest.name,
                 action.name.replace('_', " ")
             ));
+            let flow = (action.risk == Risk::Read).then(|| {
+                flow_row(
+                    &definition,
+                    &access_line(&manifest.name, None, &action.name),
+                )
+            });
             if self
                 .tools
                 .insert(
                     name,
                     PluginTool {
                         definition,
+                        flow,
                         connection: install.connection_id.clone(),
                         action: action.name.clone(),
                         advertised: true,
@@ -912,6 +995,15 @@ enum CatalogReader<'a> {
     /// A local code program run by Automations. The function says whether
     /// the run's Fonso may use the plugin installed on a connection now.
     CodeProgram(&'a dyn Fn(&str) -> bool),
+    /// A flow stamped with the Fonso it acts as. The `flow` preset adds the
+    /// read tools of the plugins that Fonso may use now, as the function
+    /// says per connection.
+    FonsoFlow(&'a dyn Fn(&str) -> bool),
+    /// Automations on its own unscoped route, checking a flow version's ops
+    /// at install, often before any Fonso's copy exists. The `flow` preset
+    /// adds every active plugin's read tools. These are install-time facts
+    /// only: each call still checks the Fonso's plugin permission.
+    FlowInstall,
 }
 
 /// The tools a code program may call: the two search tools, as the `head`
@@ -939,6 +1031,42 @@ fn code_program_tools(
             .map(|tool| tool.definition.clone()),
     );
     Ok(tools)
+}
+
+/// The plugin rows the `flow` preset adds for `reader`: the read tools of
+/// active plugin tools, for a Fonso's flow only those of plugins the Fonso
+/// may use now. Other readers get none. Listing grants nothing: every call
+/// is checked again.
+fn flow_plugin_rows(plugins: &PluginSnapshot, reader: CatalogReader<'_>) -> Vec<CatalogTool> {
+    let granted: Option<&dyn Fn(&str) -> bool> = match reader {
+        CatalogReader::FonsoFlow(granted) => Some(granted),
+        CatalogReader::FlowInstall => None,
+        _ => return Vec::new(),
+    };
+    let offered = || {
+        plugins
+            .tools
+            .values()
+            .filter(|tool| tool.advertised)
+            .filter_map(|tool| tool.flow.as_ref().map(|row| (tool, row)))
+    };
+    // Check each plugin once, not once per tool: each check reads the store.
+    let usable: Option<BTreeSet<&str>> = granted.map(|granted| {
+        offered()
+            .map(|(tool, _)| tool.connection.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|connection| granted(connection))
+            .collect()
+    });
+    offered()
+        .filter(|(tool, _)| {
+            usable
+                .as_ref()
+                .is_none_or(|usable| usable.contains(tool.connection.as_str()))
+        })
+        .map(|(_, row)| row.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -1012,7 +1140,11 @@ fn catalog_answer(
     } else if let Some(granted) = code_program_grants {
         code_program_tools(&request.params, tools, plugins, granted)?
     } else {
-        tools_for(request.preset.as_deref(), &request.params, tools, plugins)?
+        let mut tools = tools_for(request.preset.as_deref(), &request.params, tools, plugins)?;
+        if request.preset.as_deref() == Some("flow") && !request.params.contains_key("tools") {
+            tools.extend(flow_plugin_rows(plugins, reader));
+        }
+        tools
     };
     let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
     if display_discovery
@@ -1148,6 +1280,21 @@ pub(super) fn code_program_catalog_reply(
     granted: &dyn Fn(&str) -> bool,
 ) -> Result<Value, ErrorBody> {
     catalog_reply(arguments, plugins, CatalogReader::CodeProgram(granted))
+}
+
+/// Answer `tool.catalog` for Automations' flows: on a flow route stamped with
+/// its Fonso, `granted` says whether that Fonso may use the plugin installed
+/// on a connection now; on Automations' own unscoped route it is `None`.
+pub(super) fn flow_catalog_reply(
+    arguments: &Map<String, Value>,
+    plugins: &PluginSnapshot,
+    granted: Option<&dyn Fn(&str) -> bool>,
+) -> Result<Value, ErrorBody> {
+    let reader = match granted {
+        Some(granted) => CatalogReader::FonsoFlow(granted),
+        None => CatalogReader::FlowInstall,
+    };
+    catalog_reply(arguments, plugins, reader)
 }
 
 fn catalog_reply(

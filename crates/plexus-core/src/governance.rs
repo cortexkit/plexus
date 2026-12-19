@@ -136,6 +136,10 @@ pub struct AuthorizationRequest {
     // The local run stamp used to authorize a named plugin call. Kept apart
     // from ordinary delegation, including when a held call is restored.
     plugin_run_id: Option<String>,
+    /// A named plugin read made by a flow that acts as its Fonso. Like a
+    /// code run, it needs the Fonso's plugin grant and the carrier's module
+    /// grant, but it never files an approval card.
+    plugin_flow: bool,
     reject_plugin_connections: bool,
     /// A tool call that arrives over a route can file an approval card only
     /// when the daemon stamped a session or plugin run that can own the card.
@@ -316,6 +320,7 @@ impl AuthorizationRequest {
             scope: None,
             scope_grants_agent: false,
             plugin_run_id: None,
+            plugin_flow: false,
             reject_plugin_connections: false,
             requires_session_consent: false,
             supports_per_call_approval: true,
@@ -426,6 +431,22 @@ impl AuthorizationRequest {
         self
     }
 
+    /// Attach the flow scope from a named plugin tool's bind. The flow acts
+    /// as the Fonso stamped on it ([`CallScope::plugin_flow_agent`]); neither
+    /// value can come from the tool's arguments.
+    pub fn with_plugin_flow_scope(mut self, scope: CallScope) -> Self {
+        self.scope = Some(scope);
+        self.scope_grants_agent = false;
+        self.plugin_flow = true;
+        self
+    }
+
+    /// Whether this is a named plugin call that must act as a Fonso: a code
+    /// run's or a flow's.
+    pub(crate) fn is_named_plugin_call(&self) -> bool {
+        self.plugin_run_id.is_some() || self.plugin_flow
+    }
+
     /// Generic facade invoke must not reach a plugin installed after the
     /// facade classified the target but before governance looked it up.
     pub fn without_plugin_connections(mut self) -> Self {
@@ -434,7 +455,10 @@ impl AuthorizationRequest {
     }
 
     fn has_consent_scope(&self) -> bool {
-        if self.plugin_run_id.is_some() {
+        if self.plugin_flow {
+            // Flows have no one to show a card to.
+            false
+        } else if self.plugin_run_id.is_some() {
             self.acting_agent().is_some()
         } else {
             ConsentCards::available_scope(self.scope.as_ref())
@@ -487,6 +511,8 @@ impl AuthorizationRequest {
             // a named plugin call may act as the stamped agent without
             // `delegates`, and the plugin and module grants must both pass.
             scope.plugin_run_agent()
+        } else if self.plugin_flow {
+            scope.plugin_flow_agent()
         } else if self.scope_grants_agent {
             scope.acting_agent()
         } else {
@@ -2537,6 +2563,7 @@ where
             // reconciliation, public rechecks). Elsewhere this records nothing.
             let _watched =
                 crate::poller::enter_watched_call(&reservation.connection_id, &reservation.action);
+            crate::transport::mark_call_leaving();
             if reservation.origin == RequestOrigin::Facade {
                 self.transport.dispatch_github_facade(request, &credential)
             } else {

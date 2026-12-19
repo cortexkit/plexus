@@ -213,7 +213,7 @@ pub(super) async fn handle_frame(
                 started,
                 app_request.is_none() && is_web_search_frame(&frame),
             );
-            let search_registration = budget.search_cancel.as_ref().map(|token| {
+            let search_registration = budget.cancel.as_ref().map(|token| {
                 let key = (frame.header.channel, frame.header.epoch, frame.header.corr);
                 route_bindings.search_waits.register(key, token.clone())
             });
