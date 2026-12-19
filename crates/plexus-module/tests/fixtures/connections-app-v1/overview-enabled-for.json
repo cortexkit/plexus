@@ -1,0 +1,154 @@
+{
+  "bots": [
+    {
+      "agent_id": "agent-bot-off",
+      "app": "bot-off",
+      "credential": "github_app:bot-off",
+      "enabled": false,
+      "proved_at_ms": null,
+      "repositories": []
+    },
+    {
+      "agent_id": "agent-bot-on",
+      "app": "bot-on",
+      "credential": "github_app:bot-on",
+      "enabled": true,
+      "proved_at_ms": 1767484800000,
+      "repositories": [
+        "example/alpha",
+        "example/zeta"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "account": "work",
+      "app_key": "brave_rest",
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "name": "brave_rest",
+      "owner": "direct",
+      "state": "active"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "disabled-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "disabled"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "needs-key",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "auth_required"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "old-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "revoked"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "pending-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "pending"
+    },
+    {
+      "app_key": "added__acme_files",
+      "args": [
+        "--read-only"
+      ],
+      "command": "acme-files-mcp",
+      "connection_id": "plugin-added__acme_files",
+      "credential": null,
+      "enabled_for": 0,
+      "kind": "local",
+      "name": "Acme Files",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-acme-files",
+      "server": "acme-files",
+      "server_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "state": "active"
+    },
+    {
+      "app_key": "added__teamdocs",
+      "connection_id": "plugin-added__teamdocs",
+      "credential": null,
+      "enabled_for": 1,
+      "name": "Team Docs",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-teamdocs",
+      "state": "active",
+      "url": "https://docs.example.test/mcp"
+    },
+    {
+      "app_key": "ck__linear",
+      "connection_id": "plugin-ck__linear",
+      "credential": null,
+      "enabled_for": 0,
+      "name": "Linear",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-linear",
+      "state": "active"
+    },
+    {
+      "app_key": "ck__notes",
+      "connection_id": "plugin-ck__notes",
+      "credential": null,
+      "enabled_for": 3,
+      "name": "Notes",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-notes",
+      "state": "active"
+    },
+    {
+      "app_key": "exa_rest",
+      "connection_id": "exa",
+      "credential": null,
+      "name": "exa_rest",
+      "owner": "reserved:prefrontal",
+      "state": "degraded"
+    }
+  ],
+  "digest": "sha256:c2540eb8272201b7dd78d1fd80deab3c9d27803420c7eb9908dbddc9b3b1589b",
+  "search": [
+    {
+      "connected": true,
+      "connection_id": "exa",
+      "credential": "apikey:exa",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": null,
+      "provider": "exa",
+      "used_this_month": 1
+    },
+    {
+      "connected": true,
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 100,
+      "provider": "brave",
+      "used_this_month": 1
+    },
+    {
+      "connected": false,
+      "connection_id": null,
+      "credential": "apikey:kagi",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 10,
+      "provider": "kagi",
+      "used_this_month": 0
+    }
+  ]
+}

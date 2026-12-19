@@ -48,6 +48,9 @@ struct ConnectionRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
     state: String,
+    /// How many agents the plugin is granted to; only on plugin installs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enabled_for: Option<usize>,
     #[serde(flatten)]
     local: Option<LocalServerFacts>,
 }
@@ -131,8 +134,9 @@ impl PlexusStore {
         include_counts: bool,
     ) -> Result<ConnectionsOverview, StoreError> {
         // The store opens one deferred read transaction around this closure.
-        self.inner.with_read(|conn| {
+        let (mut overview, counts) = self.inner.with_read(|conn| {
             let connections = read_connections(conn)?;
+            let counts = self.plugin_grant_counts_on_conn(conn)?;
             let bots = read_bots(conn)?;
             let month_starts_again_ms = conn.query_row(
                 "SELECT unixepoch(?1 / 1000.0, 'unixepoch', 'start of month', '+1 month') * 1000",
@@ -146,15 +150,26 @@ impl PlexusStore {
                 month_starts_again_ms,
                 include_counts,
             )?;
-            Ok(ConnectionsOverview {
-                connections,
-                bots,
-                search,
-                month_starts_again_ms,
-                server_tools_fingerprint: server_tools_fingerprint(conn)?,
-                added_local_servers: added_local_servers(conn)?,
-            })
-        })
+            Ok((
+                ConnectionsOverview {
+                    connections,
+                    bots,
+                    search,
+                    month_starts_again_ms,
+                    server_tools_fingerprint: server_tools_fingerprint(conn)?,
+                    added_local_servers: added_local_servers(conn)?,
+                },
+                counts,
+            ))
+        })?;
+        let counts = self.without_recovering_plugin_counts(counts);
+        for row in &mut overview.connections {
+            row.enabled_for = row
+                .plugin
+                .as_ref()
+                .map(|package| counts.get(package).copied().unwrap_or(0));
+        }
+        Ok(overview)
     }
 
     /// The Overview name and account, joined for display in a single label.
@@ -287,6 +302,7 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             credential,
             account,
             state,
+            enabled_for: None,
             local,
         })
     })?;

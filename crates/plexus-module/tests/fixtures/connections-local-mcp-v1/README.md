@@ -40,6 +40,8 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   row: `origin: "added"`, `kind: "local"`, `server`, the program as `command`
   and `args` from the adapter's entry, and `server_digest`. The row never
   carries the entry's environment: neither plain values nor vault references.
+  Like every plugin install row it has `enabled_for`, how many Fonsos may use
+  the server; the `not_added` row below has none, since nothing is installed.
   Next to it is a server in the adapter's settings that no connection uses
   (`acme-notes`): `origin: "adapter"`, `state: "not_added"`, `kind: "local"`,
   `server`, the program as `command` and `args` from its `mcp.server_entry`

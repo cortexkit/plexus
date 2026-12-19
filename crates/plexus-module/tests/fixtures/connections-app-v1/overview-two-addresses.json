@@ -6,6 +6,7 @@
       "app_key": "ck__mcp_team_a",
       "connection_id": "plugin-ck__mcp_team_a",
       "credential": "oauth:mcp:team-a",
+      "enabled_for": 0,
       "name": "Team A",
       "owner": "direct",
       "plugin": "@cortexkit/plugin-mcp-team-a",
@@ -16,6 +17,7 @@
       "app_key": "ck__mcp_team_b",
       "connection_id": "plugin-ck__mcp_team_b",
       "credential": null,
+      "enabled_for": 0,
       "name": "Team B",
       "owner": "direct",
       "plugin": "@cortexkit/plugin-mcp-team-b",
@@ -23,6 +25,6 @@
       "url": "https://Mcp.example.com/team-b"
     }
   ],
-  "digest": "sha256:cf183fed06653d1dd8e7507467acdc2ace1da35137ad846f8d8686543031331f",
+  "digest": "sha256:1f7e963621b9f268fad952bc249d33ecafde9cd7514ceabfb1de72d78b7e09c2",
   "search": []
 }

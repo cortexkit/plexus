@@ -13,6 +13,16 @@ recorded frames, not additional fields on the wire.
   with an account label. The `account` contains only that label. Credential IDs
   in `credential` are vault references, never secrets. Server-listed plugin and
   added-server rows include `url`, the connector's unmodified transport address.
+  Every row that is a plugin install (catalog plugins and the MCP servers the
+  person added, remote or on this computer) has `enabled_for`: how many Fonsos
+  hold access to that plugin, counted as `plugin_access.list` reports
+  `granted`. Other rows have no `enabled_for`.
+- `overview-enabled-for.json`: the body of `connections.overview {}` with a
+  catalog plugin no Fonso may use (`plugin-ck__linear`, 0), a catalog plugin
+  enabled for three Fonsos (`plugin-ck__notes`, 3), a program on this computer
+  added with no Fonso picked (`plugin-added__acme_files`, 0) and a remote MCP
+  server added for one Fonso (`plugin-added__teamdocs`, 1). A grant or revoke
+  that changes a count changes the digest, so `connections.watch` reports it.
 - `phone-overview.json`: the bind, request and response for the same overview
   on a paired phone whose pairing carries `peer_build: production` (Connected
   Devices' proof that the phone runs a release build). Phone reads do not

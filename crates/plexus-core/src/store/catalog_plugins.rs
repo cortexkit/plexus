@@ -141,6 +141,20 @@ fn install_for_package(conn: &Connection, package: &str) -> rusqlite::Result<Opt
     .optional()
 }
 
+/// Whether the grant is on an installed plugin's connection.
+pub(crate) fn grant_on_plugin_install_on_conn(
+    conn: &Connection,
+    principal: &str,
+    grant_id: &str,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT ?1=?3 AND EXISTS(SELECT 1 FROM grants g JOIN catalog_plugin_installs i USING (connection_id)
+             WHERE g.principal=?1 AND g.grant_id=?2)",
+        (principal, grant_id, OWNER),
+        |row| row.get(0),
+    )
+}
+
 pub(crate) fn installed_manifest(
     conn: &Connection,
     install: &Install,

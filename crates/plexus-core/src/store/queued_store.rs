@@ -60,11 +60,17 @@ impl SqliteStore {
     ) -> Result<T, StoreError> {
         let (value, changed) = self.with_conn_fenced(work)?;
         if changed {
-            self.overview_changes.send_modify(|signal| {
-                signal.structure = signal.structure.wrapping_add(1);
-            });
+            self.mark_overview_structure();
         }
         Ok(value)
+    }
+
+    /// Report an overview projection change that a write decided on itself,
+    /// for example after it cleared in-memory state the overview reads.
+    pub(super) fn mark_overview_structure(&self) {
+        self.overview_changes.send_modify(|signal| {
+            signal.structure = signal.structure.wrapping_add(1);
+        });
     }
 
     pub(super) fn wake_overview_counts(&self) {
