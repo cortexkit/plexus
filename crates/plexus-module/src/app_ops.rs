@@ -140,7 +140,7 @@ fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
 fn check_unavailable(reason: &str) -> ErrorBody {
     ErrorBody::new(
         "operator_confirmation_unavailable",
-        "the computer could not check this change",
+        "Nothing changed. Verifying it's you didn't complete.",
     )
     .with_detail(json!({"reason":reason}))
 }
@@ -337,7 +337,7 @@ impl Request {
         let len = summary.chars().count();
         let (outcome, result) = if len > 200 {
             let error = check_unavailable(&format!(
-                "the confirmation summary is {len} characters; the computer accepts at most 200"
+                "the Verify it's you summary is {len} characters; the computer accepts at most 200"
             ));
             ("operator_confirmation_unavailable", Err(error))
         } else {
@@ -655,7 +655,7 @@ impl Request {
             if let Some(expected) = expected_manifest {
                 if reviewed_manifest(store, &connection)? != expected {
                     return Err(check_unavailable(
-                        "the connection's reviewed actions changed while awaiting confirmation",
+                        "the connection's reviewed actions changed while waiting for you to verify it's you",
                     ));
                 }
             }

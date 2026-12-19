@@ -2,7 +2,7 @@
   "plugin_install_changed": {
     "error": {
       "code": "plugin_install_changed",
-      "message": "the plugin install changed while awaiting confirmation"
+      "message": "the plugin install changed while waiting for you to verify it's you"
     }
   },
   "plugin_not_installed": {

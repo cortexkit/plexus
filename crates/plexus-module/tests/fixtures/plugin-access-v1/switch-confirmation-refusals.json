@@ -14,7 +14,7 @@
   "route_closed": {
     "error": {
       "code": "operator_confirmation_unavailable",
-      "message": "the caller route closed while awaiting confirmation"
+      "message": "the caller route closed while waiting for you to verify it's you"
     }
   }
 }

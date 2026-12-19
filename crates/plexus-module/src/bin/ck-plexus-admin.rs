@@ -124,9 +124,9 @@ ck-plexus-admin — operator ceremony for the connectors plane
 usage: ck-plexus-admin <command> --subc <connection file> [flags]
 
 commands:
-  label-add          confirm adding a label to a connection (or --dry-run)
-  label-remove       remove a connection label without confirmation
-  grant-label        confirm a named-action module grant for a label (or --dry-run)
+  label-add          add a label to a connection after you verify it's you (or --dry-run)
+  label-remove       remove a connection label without asking you to verify it's you
+  grant-label        grant a module named actions for a label after you verify it's you (or --dry-run)
   connector-home status
   agent-policy <preview|enable|disable>
                  read the live Entorhinal role and plexus gate
@@ -135,7 +135,7 @@ commands:
   rebind-credential replace a connection's credential reference (preview by default)
   grant          mint authority for a connection, bounded by its ceiling
   widen-ceiling  add reviewed actions to a connection ceiling (preview by default)
-  revoke-grant   remove a grant (requires a presence check if found)
+  revoke-grant   remove a grant (asks you to verify it's you if found)
   list-grants    show every grant held, with its vendor and state
   set-policy     create or update a policy for matching actions
   list-policies  show policies with their vendor and derived state
@@ -153,23 +153,23 @@ commands:
   set-web-search-order set the web search provider order
   set-web-search-allowance set a web search provider allowance
   add-web-search-provider
-                 connect a web search provider and grant its callers under one
-                 confirmation (preview by default)
+                 connect a web search provider and grant its callers after you
+                 verify it's you once (preview by default)
   add-write-connection
                  enroll a write-capable connection and the authority its Fonsos
-                 use under one confirmation (preview by default)
+                 use after you verify it's you once (preview by default)
   add-poll-connection
-                 enroll a polled connection and its event consumers under one
-                 confirmation (preview by default)
+                 enroll a polled connection and its event consumers after you
+                 verify it's you once (preview by default)
   widen-and-grant
                  widen a connection ceiling and grant the added actions in one
-                 transaction under one confirmation (preview by default)
+                 transaction after you verify it's you once (preview by default)
   onboard-github-bot
-                 import, prove, bind and grant one GitHub App handle under one
-                 confirmation (preview by default)
+                 import, prove, bind and grant one GitHub App handle after you
+                 verify it's you once (preview by default)
 
-The four commands above and add-web-search-provider each ask for one operator confirmation
-confirmation for the whole change. The single-step commands they combine stay
+The four commands above and add-web-search-provider each ask you to verify it's you
+once for the whole change. The single-step commands they combine stay
 available as the manual fallback.
 
 import-store --from <old.db> --to <new.db>
@@ -230,8 +230,8 @@ grant --connection <id> --actions a,b,c|'*' [--grantee <principal>]
   module as reserved:<module-id>). It grants no polling and no invoking.
 
 revoke-grant --grant <id>
-    Removing a grant requires the computer's presence check (Touch ID or
-    password). An unknown or already revoked grant needs no check.
+    Removing a grant asks you to verify it's you on this computer. An unknown
+    or already revoked grant needs no check.
 
 list-grants [--connection <id>] [--all]
     Every grant you hold, with the vendor named and its state derived
@@ -273,7 +273,7 @@ handle-grant (--handle <app_handle_id> | --all-handles) --actions a,b,c --carrie
     selects enabled handles and accepts only explicit reviewed facade writes,
     never wildcards. It seeds missing reviewed catalog rows without reactivating
     disabled/quarantined rows, and applies the whole plan in one audited
-    transaction with one operator confirmation. Rerunning is a no-op.
+    transaction after you verify it's you once. Rerunning is a no-op.
 
 handle-grant --handle <app_handle_id> --actions a,b --kind poll [--apply]
     Grants scheduled-poll authority for the listed reviewed reads (for example
@@ -291,8 +291,8 @@ handle-grant (--handle <app_handle_id> | --all-handles) --kind read
     for a bot job log read. Missing catalog rows are seeded from the reviewed
     manifest with AddMissing semantics; disabled/quarantined rows stay refused.
     No Fonso grants or policies change. --all-handles selects enabled handles
-    only. Preview writes nothing; --apply uses one operator confirmation and
-    one audited transaction for all selected handles. Rerunning is a no-op.
+    only. Preview writes nothing; --apply asks you to verify it's you once and
+    uses one audited transaction for all selected handles. Rerunning is a no-op.
 
 handle-unbind --handle <app_handle_id> --repo <owner/name> [--apply]
   Preview by default; removing the last repository is allowed. Grants and policies stay.
@@ -343,7 +343,7 @@ set-web-search-allowance <name> --clear [--apply]
 add-web-search-provider <name> [--grantee <principal>]... [--instance-url <url>]
                         [--with-key] [--apply]
     Does what issue-ticket, connections op=connect and one grant per caller do,
-    with one operator confirmation instead of one per step. The app, action,
+    after you verify it's you once instead of once per step. The app, action,
     vault credential name and connection id come from the provider name table;
     the connection gets a read ceiling on the search action only. Built-in
     module search permissions cover eligible providers without a separate
@@ -363,8 +363,8 @@ add-write-connection --app <key> --actions a,b --grantee <principal>...
                      [--resource-filters <json>] [--allow a,b] [--apply]
     Does what issue-ticket, connections op=connect, a connection_admin grant
     to direct, connections op=configure, one invoke grant per --grantee and
-    an allow policy (set-policy) per --allow action do, with one operator
-    confirmation instead of one per step. --actions sets the
+    an allow policy (set-policy) per --allow action do, after you verify it's
+    you once instead of once per step. --actions sets the
     connection ceiling at --risk (default write); each grantee gets an invoke
     grant at that risk on --invoke-actions (default: every action).
     --resource-filters is the JSON configure takes, for example
@@ -382,26 +382,27 @@ add-poll-connection --app <key> --actions a,b [--connection <id>]
                     [--consume-actions a,b] [--apply]
     Does what issue-ticket at read risk, connections op=connect, a poll grant
     to direct on --actions and one events_consume grant per --consumer on
-    --consume-actions do, with one operator confirmation.
+    --consume-actions do, after you verify it's you once.
     Preview, discovery, failure and rerun rules are add-write-connection's.
 
 label-add --connection <id> --label <label> [--dry-run]
     Adds a label to a connection. Modules holding grants on that label gain
-    access to it, so this asks for one operator confirmation and names them.
+    access to it, so this asks you to verify it's you once and names them.
 
 label-remove --connection <id> --label <label>
-    Removes a label at once, without confirmation, like every narrowing.
+    Removes a label at once, without asking you to verify it's you, like every
+    narrowing.
 
 grant-label --grantee <module> --label <label> --kind <invoke|poll|events_consume>
   --actions a,b,c [--label-connections c1,c2] [--widen c:action,...] [--dry-run]
     Grants a module the named actions on every connection carrying the label,
     optionally labelling connections and widening ceilings in the same
-    transaction, with one operator confirmation.
+    transaction, after you verify it's you once.
 
 widen-and-grant --connection <id> --actions a,b --grantee <principal>...
                 [--kind invoke|poll|events_consume] [--risk ...] [--apply]
     Does what widen-ceiling --apply and one grant per --grantee on exactly
-    --actions do, in one transaction with one operator confirmation: the
+    --actions do, in one transaction after you verify it's you once: the
     widening and every grant commit together or not at all. The preview runs
     the whole change and rolls it back, so it refuses exactly what an apply
     would. A rerun leaves actions already in the ceiling alone and skips a
@@ -413,14 +414,14 @@ onboard-github-bot --inventory <file> --actions a,b --carrier <principal>
                    [--shim-manifest-maps-repo] [--apply]
     Does what github.handle.import, github.handle.probe, handle-bind
     --repositories and handle-grant (the writes, then its read and poll forms
-    for --read-actions and --poll-actions) do, with one operator confirmation. --inventory is a
+    for --read-actions and --poll-actions) do, after you verify it's you once. --inventory is a
     github-grant-import.v1 JSON file holding exactly the one handle. The
     handle's installation is listed on GitHub once, while planning, even for
-    a preview; nothing is sent to GitHub after the confirmation. Binding a
+    a preview; nothing is sent to GitHub after you verify it's you. Binding a
     repository the active AFT gh shim manifest does not map to the same Fonso
     makes the shim refuse every governed bot write, so an applied run that
     binds any repository requires --shim-manifest-maps-repo, your statement
-    that the active manifest already maps them, and the confirmation repeats
+    that the active manifest already maps them, and the Verify it's you prompt repeats
     it. A rerun reuses an imported handle that matches the inventory, skips
     bindings and grants that exist, and refuses a handle that differs.
 ";
@@ -843,7 +844,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "revoke-grant",
-        "Remove a grant after a presence check",
+        "Remove a grant after you verify it's you",
         ["--grant"]
     ),
     command!(
@@ -1812,7 +1813,7 @@ fn add_web_search_provider_lines(result: &Value) -> Vec<String> {
         lines.push(format!("discovery:  {}", text(&result["discovery"])));
         lines.push("applied".into());
     } else {
-        lines.push("preview only; pass --apply to confirm once and apply".into());
+        lines.push("preview only; pass --apply to verify it's you once and apply".into());
     }
     lines
 }
@@ -2025,11 +2026,11 @@ fn composite_lines(result: &Value) -> Vec<String> {
         if let Some(discovery) = result["discovery"].as_str() {
             lines.push(format!("discovery:  {discovery}"));
         }
-        lines.push(format!("confirmed:  {}", text(&result["summary"])));
+        lines.push(format!("verified:   {}", text(&result["summary"])));
         lines.push("applied".into());
     } else {
         lines.push(format!("will ask:   {}", text(&result["summary"])));
-        lines.push("preview only; pass --apply to confirm once and apply".into());
+        lines.push("preview only; pass --apply to verify it's you once and apply".into());
     }
     lines
 }
@@ -2130,9 +2131,9 @@ fn call_module(
             Failure::transport(format!("connect {}: {error}", connection_file.display()))
         })?;
         if request["method"] == plexus_module::manifest::ADMIN_REVOKE_GRANT_OP && confirmation {
-            eprintln!("If the grant exists, confirm removal with the computer's presence check (Touch ID or password).");
+            eprintln!("If the grant exists, verify it's you on this computer to remove it.");
         } else if confirmation {
-            eprintln!("waiting for operator confirmation…");
+            eprintln!("waiting for you to verify it's you on this computer…");
         }
         let bytes = consumer
             .call(

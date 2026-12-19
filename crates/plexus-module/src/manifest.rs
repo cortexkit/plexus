@@ -374,7 +374,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: plexus_core::permissions::REVOKE_METHOD.to_string(), kind: ManagementOperationKind::Mutate, description: Some("Revoke one listed GitHub bot permission; reserved:cingulate and Direct only".to_string()) },
                 ManagementOperation { name: crate::plugin_access::GET.into(), kind: ManagementOperationKind::Query, description: Some("Read a Fonso's access to an installed plugin; reserved:prefrontal and Direct only".into()) },
                 ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List a Fonso's access to every installed plugin, sorted by package; available to Prefrontal, the local operator, paired desktops and phones".into()) },
-                ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let a Fonso use an installed plugin after operator confirmation; available to the local operator, paired desktops and production phones".into()) },
+                ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let a Fonso use an installed plugin after you verify it's you; available to the local operator, paired desktops and production phones".into()) },
                 ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke a Fonso's access to an installed plugin; available to Prefrontal, the local operator and paired desktops".into()) },
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::EMAIL_SENDERS.into(), kind: ManagementOperationKind::Query, description: Some("Read verified email sender accounts for the operator app".into()) },
@@ -382,11 +382,11 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::connections_app::WATCH.into(), kind: ManagementOperationKind::Query, description: Some("Watch for connection overview changes for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::LIMIT.into(), kind: ManagementOperationKind::Mutate, description: Some("Set or clear a search provider's monthly limit for the operator app".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListTools.name().into(), kind: ManagementOperationKind::Query, description: Some("List a connection's server-discovered tools for the operator app".into()) },
-                ManagementOperation { name: crate::app_ops::Method::ApproveTools.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Approve specific revisions of held tools after the computer checks".into()) },
+                ManagementOperation { name: crate::app_ops::Method::ApproveTools.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Approve specific revisions of held tools after you verify it's you".into()) },
                 ManagementOperation { name: crate::app_ops::Method::SetTool.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Switch a server-discovered tool off or on, or change its label".into()) },
-                ManagementOperation { name: crate::app_ops::Method::AddMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a remote MCP server after the computer checks".into()) },
-                ManagementOperation { name: crate::app_ops::Method::RemoveMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Remove an added MCP server and revoke its permissions after the computer checks".into()) },
-                ManagementOperation { name: crate::app_ops::Method::AddRule.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a person's rule for a connection after the computer checks".into()) },
+                ManagementOperation { name: crate::app_ops::Method::AddMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a remote MCP server after you verify it's you".into()) },
+                ManagementOperation { name: crate::app_ops::Method::RemoveMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Remove an added MCP server and revoke its permissions after you verify it's you".into()) },
+                ManagementOperation { name: crate::app_ops::Method::AddRule.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a person's rule for a connection after you verify it's you".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListPolicies.name().into(), kind: ManagementOperationKind::Query, description: Some("Read a connection's action settings and defaults".into()) },
                 ManagementOperation { name: crate::app_ops::Method::SetPolicy.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Set a connection's action setting".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListAudit.name().into(), kind: ManagementOperationKind::Query, description: Some("Read what was done in your name, one page at a time".into()) },
@@ -428,17 +428,17 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation {
                     name: ADMIN_LABEL_ADD_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Confirm adding a label and granting access to the modules that hold its label grants".to_string()),
+                    description: Some("Add a label after you verify it's you, granting access to the modules that hold its label grants".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_LABEL_REMOVE_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Remove a connection label immediately, without confirmation".to_string()),
+                    description: Some("Remove a connection label immediately, without asking you to verify it's you".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_GRANT_LABEL_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Confirm a named-action module grant on a label, optionally labeling connections and widening reviewed ceilings in the same transaction".to_string()),
+                    description: Some("Grant a module named actions on a label after you verify it's you, optionally labeling connections and widening reviewed ceilings in the same transaction".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_REVOKE_GRANT_OP.to_string(),
@@ -503,27 +503,27 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation {
                     name: ADMIN_ADD_WEB_SEARCH_PROVIDER_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Preview or apply one web search provider's connection and caller search grants under one confirmation; Direct only".to_string()),
+                    description: Some("Preview or apply one web search provider's connection and caller search grants after you verify it's you once; Direct only".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_ADD_WRITE_CONNECTION_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Preview or apply a write-capable connection with its admin grant, filters, invoke grants and allow policies under one confirmation; Direct only".to_string()),
+                    description: Some("Preview or apply a write-capable connection with its admin grant, filters, invoke grants and allow policies after you verify it's you once; Direct only".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_ADD_POLL_CONNECTION_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Preview or apply a polled connection with its poll and events-consume grants under one confirmation; Direct only".to_string()),
+                    description: Some("Preview or apply a polled connection with its poll and events-consume grants after you verify it's you once; Direct only".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_WIDEN_AND_GRANT_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Preview or apply a ceiling widening and the grants that use it in one transaction under one confirmation; Direct only".to_string()),
+                    description: Some("Preview or apply a ceiling widening and the grants that use it in one transaction after you verify it's you once; Direct only".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_ONBOARD_GITHUB_BOT_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Preview or apply a GitHub App handle's import, probe, bind and grants under one confirmation; Direct only".to_string()),
+                    description: Some("Preview or apply a GitHub App handle's import, probe, bind and grants after you verify it's you once; Direct only".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_AGENT_POLICY_PREVIEW_OP.to_string(),
@@ -533,7 +533,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation {
                     name: ADMIN_AGENT_POLICY_ENABLE_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Enable automatic changes from checked Fonso policies under one confirmation; Direct only".into()),
+                    description: Some("Enable automatic changes from checked Fonso policies after you verify it's you once; Direct only".into()),
                 },
                 ManagementOperation {
                     name: ADMIN_AGENT_POLICY_DISABLE_OP.to_string(),

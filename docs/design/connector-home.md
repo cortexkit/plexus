@@ -64,7 +64,7 @@ transitions are logged.
 Leases need Entorhinal 0.1.82 or later; the earlier role-read rule needs
 0.1.25 or later. Deploy Plexus with this cutover. Then **the
 operator runs `ck roles take connector_home` within the minute**, on the machine
-that should be the connector home; the command asks for operator confirmation. Plexus refuses outside
+that should be the connector home; the command asks you to verify it's you. Plexus refuses outside
 effects until it holds the lease. Plexus no longer reads or takes claims
 through Engram; only Entorhinal serves its connector-home reads.
 
@@ -80,7 +80,7 @@ role read can say `held` while Plexus still refuses, for example before its firs
 lease notice is acknowledged. `ck-plexus-admin connector-home claim` is
 removed and refuses by name, directing the operator to `ck roles take
 connector_home`. Plexus never takes the role: Entorhinal's `role.take` is
-Direct-only with operator confirmation and refuses `reserved:plexus`.
+Direct-only, asks you to verify it's you, and refuses `reserved:plexus`.
 
 Moving connector state still requires carrying `store.db` and
 `grant-revocations.jsonl` together; taking a role does not transfer the store.

@@ -16,9 +16,8 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
 
 - `adopt.json`: `connections.add_mcp {name, server, server_digest, picks}`.
   With no picks the add asks nothing, because the settings approval already
-  covered the program and no Fonso can use it yet. With picks, one presence
-  check (the computer asks the person to confirm the change) covers all of
-  them and names the program. The reply is
+  covered the program and no Fonso can use it yet. With picks, one Verify it's you
+  step covers all of them and names the program. The reply is
   `{connection_id, state}`; discovery follows while this computer holds the connector-home lease
   (the lease that lets one computer contact connected servers).
 - `adopt-refusals.json`: `server_not_configured` (the adapter has no entry for
@@ -83,7 +82,7 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   whose entry is not the reviewed one records the new digest as reviewed.
   Only this computer's own desktop app may do that; any other route,
   including a paired desktop or a phone, is refused with
-  `local_server_needs_this_computer` before the presence check. That check
+  `local_server_needs_this_computer` before Verify it's you. That check
   names the program being accepted. An approval that activates no held tool,
   or a declined check, leaves the reviewed digest unchanged.
 - Recovering when the first list is refused with `server_changed`: the
@@ -92,7 +91,7 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   reviewed settings entry in the adapter's settings, after which the next
   list succeeds, or remove the server with `connections.remove_mcp` and add
   it again with the adopt form at the new digest.
-- `remove.json`: `connections.remove_mcp` after the presence check removes the
+- `remove.json`: `connections.remove_mcp` after Verify it's you removes the
   connection, its grants and its rules. The adapter's settings are untouched;
   the Desktop removes the entry with its own settings change.
 - `grant.json`: `plugin_access.grant {agent_id, package, server_digest}` for a

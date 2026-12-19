@@ -1,6 +1,6 @@
 # Service Connections: removing a "Don't allow" rule, v1
 
-These are Service Connections' (`plexus`) own samples for the device check
+These are Service Connections' (`plexus`) own samples for Verify it's you
 before a standing denial is removed. Approvals' samples are vendored beside
 them in `../permissions-deny-revoke-v1/`. Every id, label, address and domain
 is invented.
@@ -34,9 +34,9 @@ the row is still live afterwards.
 | `direct-revoke-deny-checked` | A denial asks with `operation: "permissions.unblock"`, which is not in the manifest's `confirm_operations`, so the daemon always asks the person. The summary names the row as `permissions.list` shows it. Confirmed: `revoked`. |
 | `direct-revoke-deny-declined` | The person declined: refused, nothing removed or journaled. |
 | `direct-revoke-deny-check-unavailable` | The check could not complete (the daemon answered `operator_presence_unavailable`): the same refusal as a decline. |
-| `direct-revoke-email-block` | A Gmail Block row gets the same device check. |
-| `direct-revoke-federated-deny` | A paired computer's denial gets the same device check. |
-| `direct-revoke-allow` | An allow keeps the declared `permissions.revoke` confirmation, which the daemon may answer silently for the trusted Desktop: no device check. |
+| `direct-revoke-email-block` | A Gmail Block row gets the same Verify it's you step. |
+| `direct-revoke-federated-deny` | A paired computer's denial gets the same Verify it's you step. |
+| `direct-revoke-allow` | An allow keeps the declared `permissions.revoke` confirmation, which the daemon may answer silently for the trusted Desktop: no Verify it's you step. |
 | `approvals-revoke-deny` | A revoke from Approvals (`reserved:cingulate`) was already checked there: no `operator.confirm`, `revoked`. |
 
 ### Refusal wire shape

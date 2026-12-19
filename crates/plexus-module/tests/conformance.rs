@@ -1357,7 +1357,7 @@ async fn operator_can_reach_invoke_from_an_empty_store_over_the_wire() {
         assert!(output.status.success(), "{stderr}");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
         assert!(
-            stderr.contains("presence check (Touch ID or password)"),
+            stderr.contains("verify it's you on this computer"),
             "{stderr}"
         );
         assert_eq!(

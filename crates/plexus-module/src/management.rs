@@ -250,7 +250,8 @@ pub(super) async fn handle_management_request(
                 method,
                 &operator_confirmation::Refusal {
                     code: "operator_confirmation_unavailable",
-                    reason: "the caller route closed while awaiting confirmation".to_string(),
+                    reason: "the caller route closed while waiting for you to verify it's you"
+                        .to_string(),
                 },
             );
             return send_tool_response(writer, version, channel, epoch, correlation, response)

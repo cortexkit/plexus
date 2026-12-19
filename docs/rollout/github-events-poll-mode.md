@@ -179,9 +179,9 @@ ceiling, so no other GitHub Actions call can gain authority through it.
 
 Use `add-poll-connection`. It issues the ticket, connects, mints the poll grant
 to `direct` on the four reads and the `events_consume` grant to
-`reserved:basal` on `list_workflow_runs`, with one operator confirmation for
+`reserved:basal` on `list_workflow_runs`, after you verify it's you once for
 all of it. Preview first; the preview writes nothing and contacts nothing, and
-its `will ask:` line is the exact confirmation the apply asks for:
+its `will ask:` line is exactly what the apply asks you to verify it's you for:
 
 ```sh
 "$LIVE_BIN/ck-plexus-admin" add-poll-connection --subc "$SUBC" \
@@ -211,7 +211,7 @@ by name a connection bound to another app or credential, or with a ceiling
 that does not cover the four reads.
 
 **Manual fallback.** The same setup as separate commands, each grant asking
-for its own confirmation. Issue the ticket:
+you to verify it's you again. Issue the ticket:
 
 ```sh
 "$LIVE_BIN/ck-plexus-admin" issue-ticket --subc "$SUBC" \
@@ -264,7 +264,7 @@ reviewed catalog is loaded. Workers must not touch the live store.
 Use `widen-and-grant`. It adds the six flow reads named in `CI_FLOW_ACTIONS`
 below (job, job log, run artifacts, artifact file, run metadata and a
 workflow's runs) to the connection ceiling and mints Basal's `invoke` grant on
-exactly those six, in one transaction with one operator confirmation: both
+exactly those six, in one transaction after you verify it's you once: both
 commit or neither does. It never raises the connection's risk ceiling. The
 preview runs the whole change and rolls it back, so it refuses exactly what the
 apply would and writes nothing:
@@ -288,8 +288,8 @@ record it for rollback. `list-grants` shows that grant covering exactly the six
 actions, with the polling and consume grants still present. A rerun reports the
 actions as unchanged and the grant as `already_present`, and mints nothing.
 
-**Manual fallback.** The same change as two commands, each with its own
-confirmation, committed separately:
+**Manual fallback.** The same change as two commands, each asking you to
+verify it's you, committed separately:
 
 1. **Widen the ceiling (pending: run at deploy).** Preview adding the six flow
    reads named in `CI_FLOW_ACTIONS` below (job, job log, run artifacts, artifact
@@ -511,8 +511,8 @@ installation. If the owner Fonso has no handle yet, onboard its bot with
 `ck-plexus-admin onboard-github-bot --subc "$SUBC" --inventory <file>
 --repositories "$SCRATCH_REPO" --actions <writes> --carrier reserved:aft
 --effect allow --shim-manifest-maps-repo --apply` after the same manifest
-steps: it imports, proves, binds and grants the handle with one operator
-confirmation, and refuses to bind without `--shim-manifest-maps-repo`. Run it
+steps: it imports, proves, binds and grants the handle after you verify
+it's you once, and refuses to bind without `--shim-manifest-maps-repo`. Run it
 without `--apply` first to see what GitHub lists and what it would bind. The
 manual commands (`github.handle.import`, `github.handle.probe`, `handle-bind`,
 `handle-grant`) remain the fallback. For a global flow, use step 3's `events_consume` grant (owner

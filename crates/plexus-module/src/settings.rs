@@ -55,8 +55,8 @@ fn settings_schema() -> Value {
                 "properties": {
                     "repeat_choices": {
                         "type": "boolean",
-                        "title": "Confirm repeated choices",
-                        "description": "Ask again when enabling signed bot rules or adding a web search provider with a stored key.",
+                        "title": "Verify it's you for repeated choices",
+                        "description": "Ask you to verify it's you again when enabling signed bot rules or adding a web search provider with a stored key.",
                         "default": true,
                         "x-ck-apply": "live",
                         "x-ck-layers": ["user"],
@@ -99,8 +99,8 @@ fn settings_schema() -> Value {
                     },
                     "card_check": {
                         "type": "string",
-                        "title": "Approval card check",
-                        "description": "Choose whether approval cards also ask you to verify your presence when supported.",
+                        "title": "Verify it's you on approval cards",
+                        "description": "Choose whether approval cards also ask you to verify it's you when supported.",
                         "enum": ["tap", "tap_and_id"],
                         "default": "tap",
                         "x-ck-apply": "live",

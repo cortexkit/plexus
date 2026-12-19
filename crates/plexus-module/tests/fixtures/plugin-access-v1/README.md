@@ -40,8 +40,8 @@ row before and after capability metadata backfill, and its revoke reply.
 confirmation for direct plugin, Permissions, and admin grant revokes.
 
 `paired-grant.json` and `paired-revoke.json` record `plugin_access.grant` and
-`plugin_access.revoke` after the person confirms each operation from a paired
-desktop. The handler test uses the recorded `app` bind from
+`plugin_access.revoke` after the person completes Verify it's you for each
+operation from a paired desktop. The handler test uses the recorded `app` bind from
 [`provider-route-binds-v1`](../provider-route-binds-v1/cases.json), with no
 `peer_build` field. Only a phone grant requires `peer_build` to be `production`.
 Phones still revoke through Cingulate's `permissions.revoke`.

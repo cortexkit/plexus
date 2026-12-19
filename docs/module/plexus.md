@@ -20,7 +20,7 @@ Most of it works without any steps once it is installed.
 - **Install:** `ck setup` installs Service Connections, its operator tool `ck-plexus-admin`, and the reviewed service catalog.
 - **Add a web search provider:** store the provider's API key in the Credential Vault. Service Connections connects it on its own and adds it to the providers Fonsos can search with.
 - **Give a Fonso a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections imports it on its own. The bot starts with no repository bindings or Fonso permissions; it gets those from the bot policy you approve. Service Connections applies the policy on every computer once the bot is active.
-- **Connect another service:** use `ck-plexus-admin add-write-connection` (actions that change things) or `add-poll-connection` (watching for events). Each previews what it would do by default and asks for one confirmation at this computer before it changes anything.
+- **Connect another service:** use `ck-plexus-admin add-write-connection` (actions that change things) or `add-poll-connection` (watching for events). Each previews what it would do by default and asks you once to verify it's you on this computer before it changes anything.
 - **See and remove permissions:** the Permissions page in the Alfonso apps lists what each Fonso and module may do. Built-in search is one `web-search` row per module, covering current and future eligible providers. Automations gets three `github` rows for polling, reading CI details and consuming events on labeled connections, plus one row per bot for issue and comment reads and reactions. The bot permission doesn't bind a repository or grant a Fonso permission to react. Removed defaults stay removed across restarts and store restores. Separate permissions you explicitly grant can still apply.
 
 ## Features
@@ -38,8 +38,8 @@ Service Connections works the same way on macOS, Linux and Windows. The differen
 - **Credentials stay in the vault.** Service Connections stores only references to vault entries. It fetches a credential for one outgoing request and never returns it, logs it or shows it to a Fonso. A tool call that contains something that looks like a credential is refused.
 - **Who is asking comes from the daemon.** The calling Fonso and module are taken only from the CortexKit daemon's record of the connection, never from the request itself.
 - **Everything needs an explicit grant.** Each call needs a grant for the calling module, and actions taken as a Fonso also need a grant for that Fonso. An empty grant allows nothing.
-- **Built-in search permissions need no confirmation.** Prefrontal, Broca, Third-Party Harnesses (`thalamus-harness`), Basal, and Striatum can use `search` and `searchGitHub` on eligible operator-owned providers. No other module or action is covered. Provider credentials and the usual call checks still apply.
-- **Changing standing permissions needs you.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks for a confirmation at this computer. Revoking a grant, a standing rule, or plugin access from a terminal also needs the computer's presence check. The trusted desktop can confirm a revoke silently, and the Permissions page asks once, not again when Service Connections receives the request. Automatic cleanup does not ask.
+- **Built-in search permissions don't ask you to verify it's you.** Prefrontal, Broca, Third-Party Harnesses (`thalamus-harness`), Basal, and Striatum can use `search` and `searchGitHub` on eligible operator-owned providers. No other module or action is covered. Provider credentials and the usual call checks still apply.
+- **Changing standing permissions needs you.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks you to verify it's you on this computer. Revoking a grant, a standing rule, or plugin access from a terminal also needs you to verify it's you. The trusted desktop can confirm a revoke silently, and the Permissions page asks once, not again when Service Connections receives the request. Automatic cleanup does not ask.
 - **Reviewed actions only.** Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again.
 - **GitHub bots are fenced.** A bot posts only on its own Fonso's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions come from a policy you approved, and each request uses a key narrowed to that request.
 - **One computer talks to outside services.** If you have several computers, only the one holding the connector role sends requests to outside services, so nothing is posted twice.
@@ -63,7 +63,7 @@ A relative path is resolved from Service Connections' data folder, so the defaul
 
 ### `/confirm/repeat_choices`
 
-Ask again before enabling signed bot rules or adding a web search provider with a stored key. Default: `true`. Setting this to `false` leaves all other confirmations in place.
+Ask you to verify it's you again before enabling signed bot rules or adding a web search provider with a stored key. Default: `true`. Setting this to `false` doesn't skip Verify it's you anywhere else.
 
 ### `/approvals/ask_first_writes`
 
@@ -75,7 +75,7 @@ Ask before eligible reads from your paired computers. Default: `ask`. Use `allow
 
 ### `/approvals/card_check`
 
-Use `tap` (the default) to answer approval cards as usual, or `tap_and_id` to also ask for a presence check when your approval app supports it.
+Use `tap` (the default) to answer approval cards as usual, or `tap_and_id` to also ask you to verify it's you when your approval app supports it.
 
 ## Commands
 
@@ -84,8 +84,8 @@ Service Connections has no `ck` commands of its own. Its operator tool is `ck-pl
 - `ck-plexus-admin connector-home status`: whether this computer holds the connector role and is sending requests to outside services.
 - `ck-plexus-admin list-grants`: every grant, with its service and state.
 - `ck-plexus-admin agent-policy preview`: what the approved GitHub bot policy would change.
-- `ck-plexus-admin add-web-search-provider`, `add-write-connection`, `add-poll-connection`, `onboard-github-bot`: add something under one confirmation. Each previews by default.
-- `ck-plexus-admin revoke-grant`: remove a grant after the computer's presence check (Touch ID or password). No check is needed if the grant is already gone.
+- `ck-plexus-admin add-web-search-provider`, `add-write-connection`, `add-poll-connection`, `onboard-github-bot`: add something after you verify it's you once. Each previews by default.
+- `ck-plexus-admin revoke-grant`: remove a grant after you verify it's you on this computer. No check is needed if the grant is already gone.
 
 ## Troubleshooting
 
