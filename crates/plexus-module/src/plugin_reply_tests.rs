@@ -17,19 +17,19 @@ fn dispatched(transmission: &str, response: Value, message: Option<&str>) -> Val
 #[test]
 fn a_completed_call_answers_with_the_structured_answer_only() {
     let answer = json!({"id": "c1", "tags": ["a"]});
-    let body = negotiated(&dispatched("completed", answer.clone(), None));
+    let body = tool_result(&dispatched("completed", answer.clone(), None));
     assert_eq!(
         body,
         json!({"content": [{"type": "text", "text": answer.to_string()}],
             "isError": false, "structuredContent": answer})
     );
     // Answers that are not objects stay text only.
-    let body = negotiated(&dispatched("completed", json!([1, 2]), None));
+    let body = tool_result(&dispatched("completed", json!([1, 2]), None));
     assert_eq!(
         body,
         json!({"content": [{"type": "text", "text": "[1,2]"}], "isError": false})
     );
-    let body = negotiated(&dispatched("completed", Value::Null, None));
+    let body = tool_result(&dispatched("completed", Value::Null, None));
     assert_eq!(
         body,
         json!({"content": [{"type": "text", "text": "null"}], "isError": false})
@@ -39,7 +39,7 @@ fn a_completed_call_answers_with_the_structured_answer_only() {
 #[test]
 fn a_prose_answer_keeps_the_vendor_content() {
     let content = json!([{"type": "text", "text": "Done."}, {"type": "resource_link", "uri": "x"}]);
-    let body = negotiated(&dispatched(
+    let body = tool_result(&dispatched(
         "completed",
         json!({"content": content, "isError": false}),
         None,
@@ -49,7 +49,7 @@ fn a_prose_answer_keeps_the_vendor_content() {
         structured_answer(&dispatched("completed", json!({"content": content}), None)).is_none()
     );
     // Content the contract would refuse falls back to the answer's JSON text.
-    let body = negotiated(&dispatched("completed", json!({"content": []}), None));
+    let body = tool_result(&dispatched("completed", json!({"content": []}), None));
     assert_eq!(
         body,
         json!({"content": [{"type": "text", "text": "{\"content\":[]}"}], "isError": false})
@@ -58,7 +58,7 @@ fn a_prose_answer_keeps_the_vendor_content() {
 
 #[test]
 fn dispatched_failures_keep_their_code_and_retry_facts() {
-    let body = negotiated(&dispatched(
+    let body = tool_result(&dispatched(
         "failed",
         json!({"code": "mcp_tool_error"}),
         Some("vendor refused"),
@@ -74,7 +74,7 @@ fn dispatched_failures_keep_their_code_and_retry_facts() {
                 "transmission": "failed"},
         })
     );
-    let unknown = negotiated(&dispatched(
+    let unknown = tool_result(&dispatched(
         "outcome_unknown",
         Value::Null,
         Some("vendor outcome is unresolved"),
@@ -93,7 +93,7 @@ fn refusals_keep_the_facade_code_and_members() {
         code: "consent_denied",
         elicitation_id: "card-1".into(),
     });
-    let body = negotiated(&denied);
+    let body = tool_result(&denied);
     assert_eq!(body["isError"], true);
     assert_eq!(body["errorCode"], "consent_denied");
     assert_eq!(body["structuredContent"], denied["error"]);
@@ -102,18 +102,18 @@ fn refusals_keep_the_facade_code_and_members() {
     let home = denial_response(&plexus_core::Denial::ConnectorHomeNotHeld {
         state: json!({"held": false}),
     });
-    let body = negotiated(&home);
+    let body = tool_result(&home);
     assert_eq!(body["errorCode"], "connector_home_not_held");
     assert_eq!(body["structuredContent"]["transmission"], "not_sent");
 
     let pending =
         json!({"error": {"code": "access_pending", "message": "Waiting.", "elicitation_id": "e1"}});
-    let body = negotiated(&pending);
+    let body = tool_result(&pending);
     assert_eq!(body["content"][0]["text"], "Waiting.");
     assert_eq!(body["errorCode"], "access_pending");
 
     let odd = json!({"error": {"code": "Not.Snake", "message": "m"}});
-    let body = negotiated(&odd);
+    let body = tool_result(&odd);
     assert_eq!(body["errorCode"], "invalid_answer");
     assert_eq!(body["structuredContent"]["code"], "Not.Snake");
 }
@@ -121,7 +121,7 @@ fn refusals_keep_the_facade_code_and_members() {
 #[test]
 fn an_answer_over_the_reply_bound_is_refused_by_name() {
     let answer = json!({"text": "x".repeat(MAX_RESULT_BYTES)});
-    let body = negotiated(&dispatched("completed", answer, None));
+    let body = tool_result(&dispatched("completed", answer, None));
     assert_eq!(body["errorCode"], "response_too_large", "{body}");
     assert_eq!(
         body["structuredContent"]["error"]["transmission"],

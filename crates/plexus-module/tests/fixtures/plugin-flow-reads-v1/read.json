@@ -25,9 +25,7 @@
   },
   "route": {
     "call_mode": "flow",
-    "consumer_capabilities": [
-      "tool-result/v1"
-    ],
+    "consumer_capabilities": null,
     "principal": {
       "kind": "reserved",
       "module_id": "basal"

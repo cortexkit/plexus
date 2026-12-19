@@ -10,7 +10,6 @@
 use super::*;
 use crate::call_mode_tests::{bind_route, bind_route_declaring, call_request};
 use crate::request_execution::RequestBudget;
-use cortexkit_role_tool_provider::TOOL_RESULT_V1_CAPABILITY;
 use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
 use plexus_core::storage::catalog_plugins::{OWNER, PLUGIN_CARRIER};
 use plexus_core::storage::{ToolChoice, ToolChoiceLabel};
@@ -244,6 +243,16 @@ async fn flow_preset_offers_read_tools_by_fonso() {
     let install_check =
         call_request(&state, &unscoped_route(&state, "basal").await, &request).await;
     assert_eq!(plugin_names(&install_check), [READ_TOOL], "{install_check}");
+    let install_row = install_check["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == READ_TOOL)
+        .unwrap();
+    assert_eq!(
+        install_row["result_format"], "tool-result/v1",
+        "{install_row}"
+    );
     let other = call_request(
         &state,
         &unscoped_route(&state, "prefrontal").await,
@@ -341,18 +350,18 @@ async fn fonso_flow_reads_a_plugin_tool() {
     transport.set_response(MockResponse::Success(plexus_core::decode_mcp_tool_result(
         vendor_reply.clone(),
     )));
-    let negotiated = Some(vec![TOOL_RESULT_V1_CAPABILITY.to_owned()]);
-    let routes = flow_route(&state, Some(AGENT), negotiated.clone()).await;
+    let routes = flow_route(&state, Some(AGENT), None).await;
     let request =
         json!({"name": READ_TOOL, "arguments": {"team": "web"}, "call_key": "morning-digest/1"});
     let reply = call_request(&state, &routes, &request).await;
     assert_eq!(transport.requests().len(), 1, "{reply}");
-    assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(
-        reply.pointer("/structuredContent/issues/0/id"),
-        Some(&json!("ISS-1")),
+        reply["structuredContent"], vendor_reply["structuredContent"],
         "{reply}"
     );
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert!(reply.get("result").is_none(), "{reply}");
+    assert!(reply.get("error").is_none(), "{reply}");
 
     let audit = state.store().list_audit(OWNER).unwrap();
     let rows: Vec<_> = audit
@@ -368,7 +377,7 @@ async fn fonso_flow_reads_a_plugin_tool() {
         assert_eq!(scope.agent_id.as_deref(), Some(AGENT), "{row:?}");
     }
 
-    let mut recorded = sample(flow_route_record(Some(AGENT), negotiated), &request, &reply);
+    let mut recorded = sample(flow_route_record(Some(AGENT), None), &request, &reply);
     recorded["vendor_reply"] = vendor_reply;
     pinned_in(VERSION, "read.json", &recorded);
 }
@@ -386,35 +395,28 @@ async fn flow_plugin_calls_are_checked_at_call_time() {
         let state = state.clone();
         async move { call_request(&state, &flow_route(&state, agent, None).await, &request).await }
     };
-    let code = |reply: &Value| {
-        reply["error"]["code"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
-    };
-
     let fonsoless = call(None, read.clone()).await;
-    assert_eq!(code(&fonsoless), "plugin_needs_fonso", "{fonsoless}");
-    assert_eq!(fonsoless["error"]["transmission"], "not_sent");
+    let error = plugin_error(&fonsoless, "plugin_needs_fonso");
+    assert_eq!(error["transmission"], "not_sent");
 
     let held = call(Some(AGENT), json!({"name": HELD_TOOL, "arguments": {}})).await;
-    assert_eq!(code(&held), "plugin_tool_unavailable", "{held}");
-    assert_eq!(held["error"]["transmission"], "not_sent");
+    let error = plugin_error(&held, "plugin_tool_unavailable");
+    assert_eq!(error["transmission"], "not_sent");
 
     let write = call(Some(AGENT), json!({"name": WRITE_TOOL, "arguments": {}})).await;
-    assert_eq!(code(&write), "tool_not_read_only", "{write}");
-    assert_eq!(write["error"]["transmission"], "not_sent");
+    let error = plugin_error(&write, "tool_not_read_only");
+    assert_eq!(error["transmission"], "not_sent");
 
     let ask_first = call(
         Some(AGENT),
         json!({"name": ASK_FIRST_READ, "arguments": {}}),
     )
     .await;
-    assert_eq!(code(&ask_first), "consent_unavailable", "{ask_first}");
-    assert_eq!(ask_first["error"]["transmission"], "not_sent");
+    let error = plugin_error(&ask_first, "consent_unavailable");
+    assert_eq!(error["transmission"], "not_sent");
 
     let unpicked = call(Some("agent-not-picked"), read.clone()).await;
-    assert_eq!(code(&unpicked), "agent_grant_absent", "{unpicked}");
+    plugin_error(&unpicked, "agent_grant_absent");
 
     let invoke = call(
         Some(AGENT),
@@ -422,7 +424,10 @@ async fn flow_plugin_calls_are_checked_at_call_time() {
             "action": "list_issues", "args": {}}}),
     )
     .await;
-    assert_eq!(code(&invoke), "plugin_call_mode_unsupported", "{invoke}");
+    assert_eq!(
+        invoke["error"]["code"], "plugin_call_mode_unsupported",
+        "{invoke}"
+    );
     assert!(
         transport.requests().is_empty(),
         "{:?}",
@@ -446,7 +451,7 @@ async fn flow_plugin_calls_are_checked_at_call_time() {
         .unwrap()
         .unwrap();
     let relabeled = call(Some(AGENT), read.clone()).await;
-    assert_eq!(code(&relabeled), "tool_not_read_only", "{relabeled}");
+    plugin_error(&relabeled, "tool_not_read_only");
     assert!(transport.requests().is_empty());
 
     for (name, agent, reply) in [
@@ -466,6 +471,15 @@ async fn flow_plugin_calls_are_checked_at_call_time() {
     }
 }
 
+fn plugin_error<'a>(reply: &'a Value, code: &str) -> &'a Value {
+    assert_eq!(reply["errorCode"], code, "{reply}");
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert!(reply.get("error").is_none(), "{reply}");
+    let error = &reply["structuredContent"];
+    assert_eq!(error["code"], code, "{reply}");
+    error
+}
+
 /// Revoking the Fonso's permission stops the flow's next read at once.
 #[tokio::test]
 async fn revoked_permission_stops_the_next_read() {
@@ -475,13 +489,13 @@ async fn revoked_permission_stops_the_next_read() {
     let routes = flow_route(&state, Some(AGENT), None).await;
     let request = json!({"name": READ_TOOL, "arguments": {"team": "web"}});
     let first = call_request(&state, &routes, &request).await;
-    assert_eq!(first["result"]["transmission"], "completed", "{first}");
+    assert_eq!(first["isError"], false, "{first}");
     state
         .store()
         .revoke_catalog_plugin_access(AGENT, PACKAGE, "reserved:prefrontal")
         .unwrap();
     let revoked = call_request(&state, &routes, &request).await;
-    assert!(revoked.get("error").is_some(), "{revoked}");
+    plugin_error(&revoked, "agent_grant_absent");
     assert_eq!(transport.requests().len(), 1);
     pinned_in(
         VERSION,
@@ -490,14 +504,26 @@ async fn revoked_permission_stops_the_next_read() {
     );
 }
 
-/// A flow's plugin call made directly through the facade with `budget`, on
-/// a route bound under a flow scope stamped with Fonso `agent-a`.
+/// Send a read with a controlled budget through the normal reply renderer.
 fn call_with_budget(state: &Arc<ModuleState>, budget: Arc<RequestBudget>) -> Value {
-    let routes =
-        tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(flow_route(state, Some(AGENT), None));
-    let request = json!({"name": READ_TOOL, "arguments": {"team": "web"}});
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let routes = flow_route(state, Some(AGENT), None).await;
+            let request = json!({"name": READ_TOOL, "arguments": {"team": "web"}});
+            let response = response_with_budget(state, &routes, &request, budget).await;
+            serde_json::from_slice(&response.body).unwrap()
+        })
+}
+
+async fn response_with_budget(
+    state: &Arc<ModuleState>,
+    routes: &Arc<RouteBindings>,
+    request: &Value,
+    budget: Arc<RequestBudget>,
+) -> Frame {
     // The same channel and epoch `flow_route` binds.
     let frame = Frame::build(
         FrameType::Request,
@@ -505,12 +531,28 @@ fn call_with_budget(state: &Arc<ModuleState>, budget: Arc<RequestBudget>) -> Val
         17,
         3,
         5,
-        serde_json::to_vec(&request).unwrap(),
+        serde_json::to_vec(request).unwrap(),
     )
     .unwrap();
-    facade_tool_reply_with_budget(&frame, request.as_object().unwrap(), state, &routes, budget)
-        .unwrap()
-        .body
+    let (writer, mut responses) = tokio::sync::mpsc::channel(1);
+    crate::tool_dispatch::handle_tool_request_with_budget(frame, &writer, state, routes, budget)
+        .await
+        .unwrap();
+    responses.try_recv().unwrap()
+}
+
+#[tokio::test]
+async fn flow_github_read_keeps_its_legacy_reply_bytes() {
+    let (state, _) = mock_module();
+    install(&state, false);
+    let routes = flow_route(&state, Some(AGENT), None).await;
+    let request = json!({"name": "github_read", "arguments": {"action": "not_supported"}});
+    let response = response_with_budget(&state, &routes, &request, RequestBudget::new()).await;
+    assert_eq!(response.header.ty, FrameType::Response);
+    assert_eq!(
+        std::str::from_utf8(&response.body).unwrap(),
+        r#"{"error":{"action":"not_supported","code":"read_action_unsupported","message":"GitHub read action \"not_supported\" is not supported"}}"#,
+    );
 }
 
 /// A read is cut off below Automations' 30-second reply limit, or at the
@@ -546,22 +588,16 @@ fn a_timed_out_read_is_safe_to_repeat() {
     assert!(hold.wait_entered(Duration::ZERO), "{reply}");
     // Let the held read finish, and the next one answer without waiting.
     hold.release(2);
-    assert_eq!(
-        reply["error"]["code"], "request_deadline_exceeded",
-        "{reply}"
-    );
-    assert_eq!(reply["error"]["retryable"], true, "{reply}");
-    assert_eq!(reply["error"]["transmission"], "failed", "{reply}");
+    let error = plugin_error(&reply, "request_deadline_exceeded");
+    assert_eq!(error["retryable"], true, "{reply}");
+    assert_eq!(error["transmission"], "failed", "{reply}");
 
     // A vendor leg cut off at the deadline reports an unknown outcome; a
     // flow's read answers that it ran out of time instead.
     transport.set_response(MockResponse::OutcomeUnknown);
     let unknown = call_with_budget(&state, RequestBudget::new());
-    assert_eq!(
-        unknown["error"]["code"], "request_deadline_exceeded",
-        "{unknown}"
-    );
-    assert_eq!(unknown["error"]["transmission"], "failed", "{unknown}");
+    let error = plugin_error(&unknown, "request_deadline_exceeded");
+    assert_eq!(error["transmission"], "failed", "{unknown}");
     pinned_in(
         VERSION,
         "timed-out.json",
@@ -571,6 +607,16 @@ fn a_timed_out_read_is_safe_to_repeat() {
             &reply,
         ),
     );
+}
+
+#[test]
+fn a_read_that_expires_before_dispatch_uses_the_plugin_result_format() {
+    let (state, transport) = mock_module();
+    install(&state, false);
+    let reply = call_with_budget(&state, RequestBudget::until(Instant::now()));
+    let error = plugin_error(&reply, "request_deadline_exceeded");
+    assert_eq!(error["transmission"], "not_sent", "{reply}");
+    assert!(transport.requests().is_empty());
 }
 
 /// CANCEL answers at once, without waiting for the vendor.
@@ -595,9 +641,9 @@ fn cancel_answers_at_once() {
         answered.duration_since(cancelled_at) < Duration::from_secs(2),
         "{reply}"
     );
-    assert_eq!(reply["error"]["code"], "cancelled", "{reply}");
-    assert_eq!(reply["error"]["retryable"], true, "{reply}");
-    assert_eq!(reply["error"]["transmission"], "failed", "{reply}");
+    let error = plugin_error(&reply, "cancelled");
+    assert_eq!(error["retryable"], true, "{reply}");
+    assert_eq!(error["transmission"], "failed", "{reply}");
     pinned_in(
         VERSION,
         "cancelled.json",
@@ -659,13 +705,15 @@ async fn only_automations_carries_flow_plugin_reads() {
     install(&state, false);
     for carrier in ["prefrontal", "thalamus-harness"] {
         let routes = carrier_route(carrier, true);
-        let reply = call(&state, &routes, READ_TOOL, json!({"team": "web"}));
-        assert_eq!(
-            reply["error"]["code"], "plugin_call_mode_unsupported",
-            "{carrier}: {reply}"
-        );
+        let reply = call_request(
+            &state,
+            &routes,
+            &json!({"name": READ_TOOL, "arguments": {"team": "web"}}),
+        )
+        .await;
+        let error = plugin_error(&reply, "plugin_call_mode_unsupported");
         assert!(
-            reply["error"]
+            error
                 .get("transmission")
                 .is_none_or(|transmission| transmission == "not_sent"),
             "{carrier}: {reply}"
@@ -693,5 +741,5 @@ async fn only_automations_carries_flow_plugin_reads() {
         &json!({"name": READ_TOOL, "arguments": {"team": "web"}}),
     )
     .await;
-    assert!(served.get("error").is_none(), "{served}");
+    assert_eq!(served["isError"], false, "{served}");
 }

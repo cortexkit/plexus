@@ -91,7 +91,7 @@ fn structured_vendor_reply() -> Value {
 const LEARNED: &str = "Search workspaces by title. Reads data.\nReturns: { documents[] { id, owner { id, name }, title }, total }";
 
 #[tokio::test]
-async fn negotiated_plugin_replies_carry_only_the_vendor_answer() {
+async fn plugin_replies_carry_only_the_vendor_answer() {
     let _stable = crate::remaining_tool_guard_tests::StableDispatch::enable();
     let (state, transport) = mock_module();
     install_server_tools(&state);
@@ -208,23 +208,18 @@ async fn negotiated_plugin_replies_carry_only_the_vendor_answer() {
         }
     }
 
-    // The same success on a route that did not negotiate keeps today's body.
-    let legacy = run_route(&state, None).await;
+    // The plugin reply is the same when the route declares no capabilities.
+    let undeclared = run_route(&state, None).await;
     vendor_sends(&transport, &vendor);
-    let unchanged = recorded_on(
+    let not_negotiated = recorded_on(
         &state,
-        &legacy,
+        &undeclared,
         None,
         Some(&vendor),
         search("fixture/not-negotiated"),
     )
     .await;
-    let reply = &unchanged["reply"];
-    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
-    assert_eq!(reply["result"]["response"], *answer, "{reply}");
-    assert_eq!(reply["structuredContent"], reply["result"], "{reply}");
-    assert_eq!(reply["isError"], false, "{reply}");
-    assert!(reply.get("errorCode").is_none(), "{reply}");
+    assert_eq!(not_negotiated["reply"], structured["reply"]);
 
     for (name, sample) in [
         ("success-structured.json", &structured),
@@ -232,7 +227,7 @@ async fn negotiated_plugin_replies_carry_only_the_vendor_answer() {
         ("success-prose.json", &from_prose),
         ("vendor-error.json", &vendor_error),
         ("outcome-unknown.json", &outcome_unknown),
-        ("success-not-negotiated.json", &unchanged),
+        ("success-not-negotiated.json", &not_negotiated),
     ] {
         pinned_in(VERSION, name, sample);
     }

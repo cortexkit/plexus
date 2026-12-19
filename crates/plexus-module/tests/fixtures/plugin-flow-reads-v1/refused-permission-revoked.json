@@ -6,7 +6,9 @@
         "type": "text"
       }
     ],
-    "error": {
+    "errorCode": "agent_grant_absent",
+    "isError": true,
+    "structuredContent": {
       "code": "agent_grant_absent",
       "detail": {
         "action": "list_issues",
@@ -18,8 +20,7 @@
       },
       "message": "governance denied the connector operation. Ask for access on this Fonso's page.",
       "terminal": true
-    },
-    "isError": true
+    }
   },
   "request": {
     "arguments": {

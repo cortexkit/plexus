@@ -6,12 +6,13 @@
         "type": "text"
       }
     ],
-    "error": {
+    "errorCode": "tool_not_read_only",
+    "isError": true,
+    "structuredContent": {
       "code": "tool_not_read_only",
       "message": "flows can call only plugin tools marked read-only",
       "transmission": "not_sent"
-    },
-    "isError": true
+    }
   },
   "request": {
     "arguments": {},
