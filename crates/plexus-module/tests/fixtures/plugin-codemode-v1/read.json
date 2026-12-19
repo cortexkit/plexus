@@ -2,26 +2,13 @@
   "reply": {
     "content": [
       {
-        "text": "{\n  \"result\": {\n    \"reservation_id\": \"reservation-sample\",\n    \"response\": {\n      \"ok\": true\n    },\n    \"retryability\": \"terminal\",\n    \"transmission\": \"completed\"\n  }\n}",
+        "text": "{\"ok\":true}",
         "type": "text"
       }
     ],
     "isError": false,
-    "result": {
-      "reservation_id": "reservation-sample",
-      "response": {
-        "ok": true
-      },
-      "retryability": "terminal",
-      "transmission": "completed"
-    },
     "structuredContent": {
-      "reservation_id": "reservation-sample",
-      "response": {
-        "ok": true
-      },
-      "retryability": "terminal",
-      "transmission": "completed"
+      "ok": true
     }
   },
   "request": {

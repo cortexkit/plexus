@@ -6,11 +6,12 @@
         "type": "text"
       }
     ],
-    "error": {
+    "errorCode": "plugin_call_mode_unsupported",
+    "isError": true,
+    "structuredContent": {
       "code": "plugin_call_mode_unsupported",
       "message": "use the plugin's tools in a local code program run by a Fonso"
-    },
-    "isError": true
+    }
   },
   "request": {
     "arguments": {},

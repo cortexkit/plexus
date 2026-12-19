@@ -1,12 +1,12 @@
-//! Plugin tool replies on routes that negotiated `tool-result/v1`.
+//! Plugin tool replies always use `tool-result/v1`.
 //!
 //! Every plugin tool's catalog entry declares `result_format:
-//! "tool-result/v1"`. On a route whose bind declared that format, a plugin
-//! call's reply is built here from the facade reply. A success carries only
+//! "tool-result/v1"`. Route capabilities are not required for this format.
+//! A plugin call's reply is built here from the facade reply. A success carries only
 //! the vendor's answer, without Plexus's dispatch record. A failure is
 //! `isError` with Plexus's refusal code, and its `structuredContent` keeps the
-//! refusal's members, including the retry facts. Every other route keeps the
-//! facade's legacy body unchanged, as the contract requires.
+//! refusal's members, including the retry facts. Non-plugin tools use their own
+//! reply formats.
 //!
 //! The MCP transport has already decoded the vendor's CallToolResult: it
 //! keeps the vendor's `structuredContent`, else the JSON held in a single text
@@ -57,7 +57,7 @@ fn valid(body: &Value) -> bool {
 }
 
 /// The `tool-result/v1` body for one plugin call's facade reply.
-pub(super) fn negotiated(facade: &Value) -> Value {
+pub(super) fn tool_result(facade: &Value) -> Value {
     let (body, transmission) = match completed(facade) {
         Some(answer) => (success(answer), "completed".to_owned()),
         None => {

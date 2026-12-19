@@ -5,13 +5,11 @@ These are JSON frame bodies from Plexus's `handle_tool_request`, after
 test uses an in-memory store and a mock vendor transport. The reservation ID
 is fixed by the test-only reply helper. Each sample records
 the route's principal, scope stamp, call mode and the `consumer_capabilities`
-its bind declared, beside the request and Plexus's reply. Version 1 of these
-samples, in `plugin-codemode-v1`, stays as it was recorded.
+its bind declared, beside the request and Plexus's reply. The earlier call
+scenarios are recorded in [`plugin-codemode-v1`](../plugin-codemode-v1/).
 
-Every plugin tool's catalog row now declares `result_format: "tool-result/v1"`.
-On a route whose bind declared `tool-result/v1`, a plugin call's reply is a
-`tool-result/v1` body. On every other route the reply is byte for byte what it
-was before (`success-not-negotiated.json`, and `read.json` in version 1).
+Every plugin tool's catalog row declares `result_format: "tool-result/v1"`.
+A plugin call's reply uses that format even if the route did not declare it.
 
 ## What Plexus receives from a vendor
 
@@ -46,7 +44,7 @@ that decoder's output, so the reply is what a real MCP server's reply produces.
 - `vendor-error.json`: the vendor reported a tool error.
 - `outcome-unknown.json`: the connection dropped after the call was sent.
 - `success-not-negotiated.json`: the structured success on a route that did not
-  declare `tool-result/v1`, with today's legacy body.
+  declare `tool-result/v1`, with the same reply as `success-structured.json`.
 - `card-declined.json`: a destructive tool's card declined by the person.
 - `catalog.json`: the head catalog after one successful call. `zeta_search`
   declares `result_format` and its description ends with a `Returns:` line

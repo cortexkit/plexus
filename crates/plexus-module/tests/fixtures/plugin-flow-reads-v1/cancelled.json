@@ -1,6 +1,14 @@
 {
   "reply": {
-    "error": {
+    "content": [
+      {
+        "text": "cancelled: The read was cancelled. Reads change nothing, so it is safe to run again.",
+        "type": "text"
+      }
+    ],
+    "errorCode": "cancelled",
+    "isError": true,
+    "structuredContent": {
       "code": "cancelled",
       "message": "The read was cancelled. Reads change nothing, so it is safe to run again.",
       "retryable": true,

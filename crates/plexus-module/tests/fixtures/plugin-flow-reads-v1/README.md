@@ -34,9 +34,13 @@ Other callers' `flow` replies, and every other preset, list no plugin rows.
 
 ## Calls from a Fonso's flow
 
-- `read.json`: a successful read on a route that declared `tool-result/v1`.
-  The reply is the vendor's own answer, unwrapped, as in code programs.
-  `vendor_reply` is what the vendor sent.
+Plugin replies use `tool-result/v1` even though these flow routes do not
+declare it. A failure has `isError: true` and an `errorCode`;
+`structuredContent` holds the refusal details.
+
+- `read.json`: a successful read. `structuredContent` holds the vendor's
+  answer without a Plexus dispatch record. `vendor_reply` is what the vendor
+  sent.
 - `refused-needs-fonso.json`: the flow names no Fonso: `plugin_needs_fonso`,
   `transmission: "not_sent"`.
 - `refused-not-read-only.json`: the tool is not marked read (here a write; the
@@ -49,12 +53,12 @@ Other callers' `flow` replies, and every other preset, list no plugin rows.
   passed. A flow's read answers within 25 seconds, below Automations' 30-second
   limit: `request_deadline_exceeded`, `retryable: true`, and `transmission`
   `failed` once the request was handed to the vendor (`not_sent` before). A
-  read never answers `outcome_unknown`. This test shortens the request's
-  deadline so it runs quickly; the body is the facade's reply before the
-  route's reply format is applied.
+  read never answers `outcome_unknown`. The test shortens the request's
+  deadline and records the rendered reply.
 - `cancelled.json`: CANCEL arrived while the vendor was working. The reply is
   sent at once: `cancelled`, `retryable: true`, with `transmission` as above.
-  Same recording note as `timed-out.json`.
+  The test cancels the request's budget directly and records the rendered
+  reply.
 
 A read tool that asks first is refused `consent_unavailable` in a flow; no
 approval card is ever filed for a flow's call.

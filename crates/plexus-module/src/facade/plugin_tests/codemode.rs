@@ -197,8 +197,10 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
         request.clone(),
     )
     .await;
+    assert_eq!(read["reply"]["isError"], false, "{read}");
     assert_eq!(
-        read["reply"]["result"]["transmission"], "completed",
+        read["reply"]["structuredContent"],
+        json!({"ok": true}),
         "{read}"
     );
     assert_eq!(transport.requests().len(), 1);
@@ -222,7 +224,7 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     .await;
     // Shared connections are not visible to modules without a grant.
     assert_eq!(
-        prefrontal["reply"]["error"]["code"], "connection_not_found",
+        prefrontal["reply"]["errorCode"], "connection_not_found",
         "{prefrontal}"
     );
 
@@ -235,7 +237,7 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     )
     .await;
     assert_eq!(
-        unpicked["reply"]["error"]["code"], "agent_grant_absent",
+        unpicked["reply"]["errorCode"], "agent_grant_absent",
         "{unpicked}"
     );
     let classic = recorded_call(
@@ -247,7 +249,7 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     )
     .await;
     assert_eq!(
-        classic["reply"]["error"]["code"], "plugin_call_mode_unsupported",
+        classic["reply"]["errorCode"], "plugin_call_mode_unsupported",
         "{classic}"
     );
 
@@ -302,6 +304,21 @@ async fn recorded_plugin_read_uses_the_stamped_fonso() {
     for tool in catalog["reply"]["tools"].as_array().unwrap() {
         assert_eq!(tool["result_format"], "tool-result/v1", "{tool}");
     }
+}
+
+#[tokio::test]
+async fn a_retired_plugin_tool_keeps_its_reply_format() {
+    let (state, transport) = mock_module();
+    install_read(&state);
+    let route = bound(&state, "basal", stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
+    refresh(&state, commit(state.store(), "remove", Vec::new(), &[]));
+
+    let request = json!({"name": REST_TOOL, "arguments": {}});
+    let reply = call_request(&state, &route, &request).await;
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert_eq!(reply["errorCode"], "plugin_tool_unavailable", "{reply}");
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert!(transport.requests().is_empty());
 }
 
 /// tool-catalog-dynamic/v1: a code program's head-preset `tool.catalog`
@@ -582,7 +599,7 @@ async fn run_authority_is_limited_to_named_plugin_tools() {
         &json!({"name":REST_TOOL,"arguments":{"agent_id":AGENT}}),
     )
     .await;
-    assert!(spoof.get("error").is_some(), "{spoof}");
+    assert_eq!(spoof["isError"], true, "{spoof}");
 
     let other_carrier = Arc::new(RouteBindings::new());
     assert_eq!(
@@ -604,7 +621,7 @@ async fn run_authority_is_limited_to_named_plugin_tools() {
         &json!({"name":REST_TOOL,"arguments":{}}),
     )
     .await;
-    assert!(refused.get("error").is_some(), "{refused}");
+    assert_eq!(refused["isError"], true, "{refused}");
     assert!(transport.requests().is_empty());
 }
 
@@ -630,7 +647,7 @@ async fn basal_plugin_grants_do_not_admit_routes_without_a_run_or_flow_mode() {
         let route = bound(&state, "basal", stamp, mode).await;
         let reply = call_request(&state, &route, &request).await;
         assert_eq!(
-            reply["error"]["code"], "plugin_call_mode_unsupported",
+            reply["errorCode"], "plugin_call_mode_unsupported",
             "{reply}"
         );
     }
@@ -758,7 +775,6 @@ async fn answer_held_plugin_call_on(
     change: ChangeWhileHeld,
     consumer_capabilities: Option<Vec<String>>,
 ) -> (Value, usize) {
-    let negotiated = consumer_capabilities.is_some();
     let (mut state, transport) = mock_module();
     let stamp = stamp(AGENT, Some(RUN));
     let reader = Arc::new(RunReader(Mutex::new((
@@ -830,7 +846,7 @@ async fn answer_held_plugin_call_on(
     answer.send(choice).unwrap();
     let mut reply = held.await.unwrap();
     if choice == "detach" {
-        // Both formats name the pending card in structuredContent.
+        // The pending reply names the card in structuredContent.
         assert_eq!(
             reply["structuredContent"]["code"], "access_pending",
             "{reply}"
@@ -838,14 +854,9 @@ async fn answer_held_plugin_call_on(
         assert!(transport.requests().is_empty());
         reply = call_request(&state, &routes, &request).await;
     }
-    // A negotiated success carries no dispatch record; it is the only
-    // reply there without isError.
-    let completed = |reply: &Value| {
-        reply["result"]["transmission"] == "completed" || (negotiated && reply["isError"] == false)
-    };
-    if completed(&reply) {
+    if reply["isError"] == false {
         let retry = call_request(&state, &routes, &request).await;
-        assert!(!completed(&retry), "{retry}");
+        assert_eq!(retry["isError"], true, "{retry}");
     }
     (reply, transport.requests().len())
 }
@@ -854,7 +865,7 @@ async fn answer_held_plugin_call_on(
 async fn ask_first_plugin_write_dispatches_once_after_allow() {
     let (reply, sends) =
         answer_held_plugin_call("zeta_edit", "approve", ChangeWhileHeld::None).await;
-    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+    assert_eq!(reply["isError"], false, "{reply}");
     assert_eq!(sends, 1);
 }
 
@@ -862,7 +873,7 @@ async fn ask_first_plugin_write_dispatches_once_after_allow() {
 async fn detached_plugin_card_resumes_by_call_key() {
     let (reply, sends) =
         answer_held_plugin_call("zeta_edit", "detach", ChangeWhileHeld::None).await;
-    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+    assert_eq!(reply["isError"], false, "{reply}");
     assert_eq!(sends, 1);
 }
 
@@ -870,7 +881,7 @@ async fn detached_plugin_card_resumes_by_call_key() {
 async fn held_plugin_write_rechecks_the_grant_and_run_before_dispatch() {
     let (reply, sends) =
         answer_held_plugin_call("zeta_edit", "approve", ChangeWhileHeld::RevokeGrant).await;
-    assert_eq!(reply["error"]["code"], "agent_grant_absent", "{reply}");
+    assert_eq!(reply["errorCode"], "agent_grant_absent", "{reply}");
     assert_eq!(sends, 0);
     for (change, reason) in [
         (ChangeWhileHeld::EndRun, "scope_ended"),
@@ -878,8 +889,11 @@ async fn held_plugin_write_rechecks_the_grant_and_run_before_dispatch() {
         (ChangeWhileHeld::ReplaceRun, "delegation_withdrawn"),
     ] {
         let (reply, sends) = answer_held_plugin_call("zeta_edit", "approve", change).await;
-        assert_eq!(reply["result"]["transmission"], "not_sent", "{reply}");
-        assert_eq!(reply["result"]["response"]["code"], reason, "{reply}");
+        assert_eq!(
+            reply["structuredContent"]["transmission"], "not_sent",
+            "{reply}"
+        );
+        assert_eq!(reply["errorCode"], reason, "{reply}");
         assert_eq!(sends, 0);
     }
 }
@@ -889,7 +903,7 @@ async fn destructive_plugin_card_decline_and_expiry_send_nothing() {
     for (choice, code) in [("deny", "consent_denied"), ("expired", "consent_expired")] {
         let (reply, sends) =
             answer_held_plugin_call("zeta_remove", choice, ChangeWhileHeld::None).await;
-        assert_eq!(reply["error"]["code"], code, "{reply}");
+        assert_eq!(reply["errorCode"], code, "{reply}");
         assert_eq!(sends, 0);
     }
 }

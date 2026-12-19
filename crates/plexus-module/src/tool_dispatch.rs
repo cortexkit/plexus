@@ -412,27 +412,32 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     if budget.expired() {
         // No bot write handler has run, so nothing was sent and a retry with the
         // caller's same request nonce is safe. Event reads also keep their retry hint.
-        let expired = match serde_json::from_slice::<Value>(&frame.body)
-            .ok()
-            .and_then(|body| body.as_object().cloned())
-        {
-            Some(object) if is_bot_request_call(&object) => {
+        let request = serde_json::from_slice::<Value>(&frame.body).ok();
+        let expired = match request.as_ref().and_then(Value::as_object) {
+            Some(object) if is_bot_request_call(object) => {
                 with_bot_retry_flag(request_expired_reply())
             }
-            Some(object) if is_event_get_call(&object) => {
+            Some(object) if is_event_get_call(object) => {
                 with_event_get_retryable(request_expired_reply())
             }
             _ => request_expired_reply(),
         };
-        return send_tool_response(
-            writer,
-            frame.header.ver,
-            channel,
-            epoch,
-            correlation,
-            remaining_tool_guard::early(&frame, expired, remaining_guard_enabled),
-        )
-        .await;
+        let plugin_named = request
+            .as_ref()
+            .filter(|request| request.get("method").is_none())
+            .and_then(|request| request.get("name"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| {
+                blocking_section(|| state.runtime.plugin_tools.current_for_store(state.store()))
+                    .names_plugin_tool(name)
+            });
+        let reply = if plugin_named {
+            plugin_reply::tool_result(&expired)
+        } else {
+            remaining_tool_guard::early(&frame, expired, remaining_guard_enabled)
+        };
+        return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
+            .await;
     }
     // Record entry to the body handler before its validation and authority
     // gates. Saturated requests are refused earlier by handle_frame, so an
@@ -687,6 +692,12 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         .as_deref()
         .map(|query| crate::tool_display::with_reviewed_query(object, query));
     let reply = facade_reply.body;
+    // A caller can still have a catalog row cached after the plugin is removed.
+    let plugin_named = plugin_named
+        || (reply["error"]["code"] == "plugin_tool_unavailable"
+            && tool
+                .zip(plugins.as_deref())
+                .is_some_and(|(name, plugins)| plugins.retired(name)));
     let produced_search = search_started.as_ref().map(|_| reply.clone());
     if federated::is_admission_refusal(&reply) {
         if let (Some(started), Some(produced)) = (search_started, produced_search) {
@@ -767,8 +778,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         )
     } else if tool == Some(manifest::GITHUB_WATCH_TOOL) {
         reply
-    } else if plugin_named && reads_tool_result_v1 {
-        plugin_reply::negotiated(&reply)
+    } else if plugin_named {
+        plugin_reply::tool_result(&reply)
     } else if federated_search_pending {
         // Keep the full search error envelope. The legacy access_pending branch
         // in with_call_tool_result_for_route rebuilds structuredContent and

@@ -2,46 +2,23 @@
   "reply": {
     "content": [
       {
-        "text": "{\n  \"result\": {\n    \"reservation_id\": \"reservation-sample\",\n    \"response\": {\n      \"documents\": [\n        {\n          \"id\": \"d1\",\n          \"owner\": {\n            \"id\": \"u1\",\n            \"name\": \"Ada\"\n          },\n          \"title\": \"Launch plan\"\n        }\n      ],\n      \"total\": 1\n    },\n    \"retryability\": \"terminal\",\n    \"transmission\": \"completed\"\n  }\n}",
+        "text": "{\"documents\":[{\"id\":\"d1\",\"owner\":{\"id\":\"u1\",\"name\":\"Ada\"},\"title\":\"Launch plan\"}],\"total\":1}",
         "type": "text"
       }
     ],
     "isError": false,
-    "result": {
-      "reservation_id": "reservation-sample",
-      "response": {
-        "documents": [
-          {
-            "id": "d1",
-            "owner": {
-              "id": "u1",
-              "name": "Ada"
-            },
-            "title": "Launch plan"
-          }
-        ],
-        "total": 1
-      },
-      "retryability": "terminal",
-      "transmission": "completed"
-    },
     "structuredContent": {
-      "reservation_id": "reservation-sample",
-      "response": {
-        "documents": [
-          {
-            "id": "d1",
-            "owner": {
-              "id": "u1",
-              "name": "Ada"
-            },
-            "title": "Launch plan"
-          }
-        ],
-        "total": 1
-      },
-      "retryability": "terminal",
-      "transmission": "completed"
+      "documents": [
+        {
+          "id": "d1",
+          "owner": {
+            "id": "u1",
+            "name": "Ada"
+          },
+          "title": "Launch plan"
+        }
+      ],
+      "total": 1
     }
   },
   "request": {
