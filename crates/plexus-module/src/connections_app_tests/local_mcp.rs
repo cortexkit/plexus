@@ -717,7 +717,7 @@ async fn the_overview_row_names_the_program_and_never_its_environment() {
         json!({
             "connection_id": CONNECTION, "app_key": "added__acme_files", "name": "Files",
             "owner": "direct", "plugin": PACKAGE, "origin": "added", "credential": null,
-            "state": "active", "kind": "local", "server": SERVER, "command": "npx",
+            "state": "active", "enabled_for": 0, "kind": "local", "server": SERVER, "command": "npx",
             "args": ["-y", "@acme/mcp-files", "/home/example/notes"],
             "server_digest": digest(&first_entry()),
         })

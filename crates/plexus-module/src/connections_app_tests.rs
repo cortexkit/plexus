@@ -3,6 +3,7 @@ use crate::catalog_consumer::activation::vault::Reconcile;
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
 use plexus_core::storage::{github_store::GithubHandle, AuditRecord};
 use plexus_core::web_search::{ExaRestBackend, WebSearchService};
+use std::collections::BTreeMap;
 
 mod added_mcp;
 mod app_ops;
@@ -640,7 +641,7 @@ async fn capture_overview_and_watch() -> (Value, Value) {
     rig.bind(Some("alfonso-desktop")).await;
     assert_eq!(
         body(&rig.call(OVERVIEW, json!({})).await)["digest"],
-        "sha256:86ab7b7493af2bfd5a0687150d7a9b92bf3810c2a86e16dac502099b895726e6",
+        "sha256:7fd179c208c08a55ba8e2fe66c6f629f54458ec289fae2ccc2167b0d309e0f88",
         "the overview digest is unchanged when no connection lists tools from its server"
     );
     seed_server_listed(&store);
@@ -728,6 +729,184 @@ async fn capture_overview_and_watch() -> (Value, Value) {
         overview,
         json!({"request":{"digest":"stale"},"frames":[sample_frame(&first),sample_frame(&changed),sample_frame(&count),sample_frame(&end)]}),
     )
+}
+
+const NOTES_PACKAGE: &str = "@cortexkit/plugin-notes";
+const NOTES_MANIFEST: &str = "notes-manifest";
+
+/// The plugin installs whose rows carry `enabled_for`, beside [`seed`]'s
+/// Linear plugin that no Fonso may use: a catalog plugin enabled for three
+/// Fonsos, a program on this computer added with no Fonso picked, and a
+/// remote MCP server added for one Fonso.
+fn seed_enabled_for(store: &PlexusStore) {
+    use plexus_core::storage::catalog_plugins::{
+        AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
+        InstallPicks, McpAuth, PluginCapability, PluginPackageAccess, ReviewedPlugin,
+    };
+    let tag = |package: &str| cortexkit_role_tool_provider::plugin_capability_tag(package, 1);
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version":1, "key":"ck__notes", "name":"Notes", "description":"Plugin fixture", "tier":"S2",
+        "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+        "transport":{"kind":"mcp_remote", "url":"https://notes.example.test/mcp"}, "auth":{"mode":"none"},
+        "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+        "actions_baseline":[{"name":"search", "risk":"read", "input_schema":{"type":"object"}}],
+        "defaults":{"ask_first_risk":["write"]}, "availability":"ga",
+    })).unwrap();
+    let access = PluginPackageAccess {
+        capability: PluginCapability {
+            tag: tag(NOTES_PACKAGE).unwrap(),
+            title: "Notes".into(),
+            summary: "Finds notes.".into(),
+            guide: "Guide".into(),
+        },
+        tool_names: ["notes_search".into()].into(),
+        picks: Some(InstallPicks {
+            review_id: "notes-review".into(),
+            agent_ids: ["fonso-ada", "fonso-bo", "fonso-cy"]
+                .map(str::to_owned)
+                .into(),
+        }),
+    };
+    store
+        .apply_catalog_plugins_with_access(
+            "v3",
+            &[ReviewedPlugin {
+                package: NOTES_PACKAGE.into(),
+                version: "v1".into(),
+                manifest_sha256: NOTES_MANIFEST.into(),
+                archive_sha256: "notes-archive".into(),
+                key_provider: None,
+                scopes: Default::default(),
+                manifest,
+            }],
+            &["@cortexkit/plugin-linear"].into_iter().collect(),
+            &[(NOTES_PACKAGE.into(), access)].into(),
+        )
+        .unwrap();
+    let entry = plexus_core::LocalServerEntry {
+        server: "acme-files".into(),
+        command: "acme-files-mcp".into(),
+        args: vec!["--read-only".into()],
+        server_digest: "0".repeat(64),
+    };
+    let AddLocalMcpOutcome::Added(_) = store
+        .add_local_mcp(
+            AddedLocalMcpManifest::new("Acme Files", "acme-files").unwrap(),
+            &entry,
+            &entry.server_digest,
+            InstallPicks {
+                review_id: "local-review".into(),
+                agent_ids: Default::default(),
+            },
+            tag,
+        )
+        .unwrap()
+    else {
+        panic!("expected a new local server");
+    };
+    let AddMcpOutcome::Added(_) = store
+        .add_mcp(
+            AddedMcpManifest::new("Team Docs", "https://docs.example.test/mcp", McpAuth::None)
+                .unwrap(),
+            None,
+            InstallPicks {
+                review_id: "remote-review".into(),
+                agent_ids: ["fonso-ada".into()].into(),
+            },
+            tag,
+        )
+        .unwrap()
+    else {
+        panic!("expected a new remote server");
+    };
+}
+
+/// Each row's `enabled_for`, keyed by connection id; `None` when the row has
+/// no such member.
+fn enabled_for(overview: &Value) -> BTreeMap<String, Option<u64>> {
+    overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["connection_id"].as_str().unwrap().to_owned(),
+                row.get("enabled_for").map(|count| count.as_u64().unwrap()),
+            )
+        })
+        .collect()
+}
+
+async fn capture_enabled_for() -> Value {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    seed(&store);
+    seed_enabled_for(&store);
+    rig.bind(Some("alfonso-desktop")).await;
+    let frame = rig.call(OVERVIEW, json!({})).await;
+    let overview = body(&frame);
+    assert_eq!(frame.header.ty, FrameType::Response, "{overview}");
+    assert_eq!(
+        enabled_for(&overview),
+        BTreeMap::from([
+            ("brave".into(), None),
+            ("disabled-connection".into(), None),
+            ("needs-key".into(), None),
+            ("old-connection".into(), None),
+            ("pending-connection".into(), None),
+            ("exa".into(), None),
+            ("plugin-added__acme_files".into(), Some(0)),
+            ("plugin-added__teamdocs".into(), Some(1)),
+            ("plugin-ck__linear".into(), Some(0)),
+            ("plugin-ck__notes".into(), Some(3)),
+        ]),
+        "{overview}"
+    );
+    overview
+}
+
+#[tokio::test]
+async fn overview_rows_count_the_fonsos_each_plugin_install_is_enabled_for() {
+    capture_enabled_for().await;
+}
+
+/// A grant or revoke changes no connection row, only how many Fonsos a
+/// plugin is enabled for, and the watch still reports the new digest.
+#[tokio::test]
+async fn the_watch_reports_a_change_in_how_many_fonsos_a_plugin_is_enabled_for() {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    seed(&store);
+    seed_enabled_for(&store);
+    rig.bind(Some("alfonso-desktop")).await;
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    let watch = rig
+        .request(
+            17,
+            3,
+            json!({"method":WATCH,"params":{"digest":overview["digest"]}}),
+        )
+        .await;
+    let mut previous = overview["digest"].clone();
+    for (expected, change) in [(4, "grant"), (3, "revoke")] {
+        if change == "grant" {
+            store
+                .grant_catalog_plugin_access("fonso-dee", NOTES_PACKAGE, NOTES_MANIFEST, "dee")
+                .unwrap();
+        } else {
+            store
+                .revoke_catalog_plugin_access("fonso-bo", NOTES_PACKAGE, "operator")
+                .unwrap();
+        }
+        let frame = rig.frame(watch).await;
+        assert_eq!(frame.header.ty, FrameType::StreamData, "after {change}");
+        let current = body(&rig.call(OVERVIEW, json!({})).await);
+        assert_eq!(enabled_for(&current)["plugin-ck__notes"], Some(expected));
+        assert_ne!(current["digest"], previous, "after {change}");
+        assert_eq!(body(&frame), json!({"digest":current["digest"]}));
+        previous = current["digest"].clone();
+    }
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 }
 
 async fn capture_limits() -> Value {
@@ -895,6 +1074,7 @@ async fn connections_app_samples() {
             json!({"bind":bind,"request":{"method":OVERVIEW,"params":params},"reply":sample_frame(&reply)}),
         ),
         ("overview-two-addresses.json", capture_two_addresses().await),
+        ("overview-enabled-for.json", capture_enabled_for().await),
         ("watch.json", watch),
         ("monthly-limit.json", capture_limits().await),
         ("admission.json", capture_admission().await),

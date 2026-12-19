@@ -2,6 +2,7 @@
   "app_key": "added__teamdocs",
   "connection_id": "plugin-added__teamdocs",
   "credential": null,
+  "enabled_for": 0,
   "name": "Team docs",
   "origin": "added",
   "owner": "direct",

@@ -11,6 +11,7 @@
       "command": "npx",
       "connection_id": "plugin-added__acme_files",
       "credential": null,
+      "enabled_for": 0,
       "kind": "local",
       "name": "Files",
       "origin": "added",
@@ -33,6 +34,6 @@
       "state": "not_added"
     }
   ],
-  "digest": "sha256:3ec6cc9bfe66c2cc157870effdceea2e0a8066387faba243d0f9905042f12d77",
+  "digest": "sha256:c74a8ad63c891e126fb82ddc84c598687494e9b890c2a8e251e0624184041684",
   "search": []
 }
