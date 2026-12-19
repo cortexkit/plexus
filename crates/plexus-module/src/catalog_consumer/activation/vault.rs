@@ -115,8 +115,9 @@ impl Reconcile {
                 match (own, other) {
                     // That precedence only decides a new binding. A plugin
                     // already bound to another profile's active sign-in for
-                    // this address keeps it when a general one appears, just
-                    // as a binding never switches accounts on its own.
+                    // this address keeps it when a row of the manifest's own
+                    // provider for the address appears, just as a binding
+                    // never switches accounts on its own.
                     (Some(own), Some(other))
                         if install
                             .credential_id
