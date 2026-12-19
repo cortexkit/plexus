@@ -316,7 +316,9 @@ pub(super) async fn offer(
             if agents.is_empty() {
                 return Ok(None);
             }
-            format!("Give more Fonsos access to {title}? Fonsos that already use {title} keep their access.")
+            format!(
+                "Give more Fonsos access to {title}? Fonsos that already use it keep their access."
+            )
         } else {
             format!("Which Fonsos may use {title} after this update? Access ends for anyone not picked.")
         }

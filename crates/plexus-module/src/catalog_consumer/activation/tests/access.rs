@@ -300,7 +300,7 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
 }
 
 const PRESERVING_LABEL: &str = "Give more Fonsos access to Linear issues? \
-    Fonsos that already use Linear issues keep their access.";
+    Fonsos that already use it keep their access.";
 
 /// Installs version 1.0.0 with the given Fonsos picked, then checks the
 /// 1.1.0 update, which only renames the connector and so keeps every grant.

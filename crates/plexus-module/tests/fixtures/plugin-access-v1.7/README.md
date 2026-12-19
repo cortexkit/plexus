@@ -5,7 +5,7 @@
 update that keeps existing access (`upgrade_preserving`):
 
 - The Fonso section's label reads "Give more Fonsos access to {title}? Fonsos
-  that already use {title} keep their access."
+  that already use it keep their access."
 - Its options list only the Fonsos that do not already have access to the
   plugin. When every Fonso has access, the reply has no `card_picks` or
   `picks_digest`. In this sample no Fonso has access yet, so all three are

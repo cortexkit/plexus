@@ -99,7 +99,7 @@
           {
             "key": "alfonsos",
             "kind": "alfonso",
-            "label": "Give more Fonsos access to Linear issues? Fonsos that already use Linear issues keep their access.",
+            "label": "Give more Fonsos access to Linear issues? Fonsos that already use it keep their access.",
             "max": 3,
             "min": 0,
             "options": [
@@ -121,7 +121,7 @@
       },
       "card_section": "Linear issues\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
       "ok": true,
-      "picks_digest": "d61eba269c1a056f0576e65a57023a0acd2016cab0ce1b5ef4faffc2e645234b"
+      "picks_digest": "2d58dce0b3fa20086f6313e798d1fcf910d6d2c7570fc5cf36b583b93a2591ce"
     }
   },
   "upgrade_revoking": {
