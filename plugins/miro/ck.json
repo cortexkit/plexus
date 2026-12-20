@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-miro",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Miro",
+  "summary": "Read and update Miro boards.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "ab7518a1e4755aafbc5bbfc604d37f229078c0ee6d7c8ff1b1b450ef5a3b8ee6",
+      "bytes": 353
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bd991c54d915a6921a35988cff881f74cee3f6ee7051dce23c605c8ba7d6ef9e",
+      "bytes": 212
+    },
+    {
+      "path": "skills/miro-guide/SKILL.md",
+      "sha256": "8c59a87568ca9c664b142e408387b7c3d43a0d3254c39a5c1a7a00e5fed51489",
+      "bytes": 355
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.miro/v1",
+      "guide": "skills/miro-guide/SKILL.md"
+    }
+  }
+}

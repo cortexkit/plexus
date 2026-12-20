@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-monday",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "monday.com",
+  "summary": "Find and update boards and work items in monday.com.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6d17943887ee15efed5aaed5711c243cbe10e169cbb8158cbf8b0cc34f6dbb09",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "553d21328044e12d0966d432c01b2ef7f2a27d26a8081b73bb48c2b80c0f5a82",
+      "bytes": 244
+    },
+    {
+      "path": "skills/monday-guide/SKILL.md",
+      "sha256": "8f3e3e70c88309bbd1abbd46fd4b4717581d597908888f58ee39ead0d0e84234",
+      "bytes": 398
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.monday/v1",
+      "guide": "skills/monday-guide/SKILL.md"
+    }
+  }
+}

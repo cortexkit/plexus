@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-gitlab",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "GitLab",
+  "summary": "Work with GitLab projects, issues, and merge requests.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "eb23274d2743c60296d867506514fe77a123c3cef3d6bd75a997228a3b0fca1c",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bd76ff782963644606db100d655206903defe3ef2c6965238e84695f4bed8187",
+      "bytes": 242
+    },
+    {
+      "path": "skills/gitlab-guide/SKILL.md",
+      "sha256": "1b356929687664b840f5ae89ac1ccb26c34cc9a4386d18948ea534fdd0f64b83",
+      "bytes": 387
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.gitlab/v1",
+      "guide": "skills/gitlab-guide/SKILL.md"
+    }
+  }
+}

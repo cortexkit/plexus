@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-neon",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Neon",
+  "summary": "Manage Neon Postgres projects, branches, and databases.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0fcc5b6d07cc86950d203865a19f86f2a29325cb7fcac9bb7d664555e93f583a",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b799c9ba2301e904720942bfd4816dfd630608f04790a9f5c23486879fe78678",
+      "bytes": 239
+    },
+    {
+      "path": "skills/neon-guide/SKILL.md",
+      "sha256": "e7c95f4ca0a4ed4f68fa8f9a8491c183172e8c792b5cb40d51b0585e37d5c150",
+      "bytes": 397
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.neon/v1",
+      "guide": "skills/neon-guide/SKILL.md"
+    }
+  }
+}

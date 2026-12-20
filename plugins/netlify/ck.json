@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-netlify",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Netlify",
+  "summary": "Inspect and manage Netlify sites and deployments.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "67dc12ea292dc523eaa045071f8327e20552afcded6328db87d5bc4787514c12",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0dc0aa1ca9e6df2e59ea5c0c10cd62915382e65c1bde2b9cbb3828404ecf5c4f",
+      "bytes": 239
+    },
+    {
+      "path": "skills/netlify-guide/SKILL.md",
+      "sha256": "c0d9351e89fc7a6dab66d47b7a36e5692da86b455287b38c3e72e1782af6d102",
+      "bytes": 385
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.netlify/v1",
+      "guide": "skills/netlify-guide/SKILL.md"
+    }
+  }
+}

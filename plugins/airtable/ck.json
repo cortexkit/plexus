@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-airtable",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Airtable",
+  "summary": "Find and update records in Airtable.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0946d77ea44319b083c214f56e3803ff60fd815920946aafd43db22ab4445afb",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b214b236d52d735c7f34982a6384a114c2778260c7c5facb927e1eb542f36809",
+      "bytes": 228
+    },
+    {
+      "path": "skills/airtable-guide/SKILL.md",
+      "sha256": "38e773ea937c1082521979459c1b9158d6245969497a98f63e35d8f3fb5f917f",
+      "bytes": 376
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.airtable/v1",
+      "guide": "skills/airtable-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-datadog",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Datadog (US1)",
+  "summary": "Investigate logs, metrics, and incidents in Datadog US1.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0e0d775248aedd796dc029962ff3d4b6a08a15ff3f563bbcca6e3745366fd3b4",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b700c88fe109584d40c93fbd7a92df2acad926b6fb8011a3f1ec96956801cd0c",
+      "bytes": 252
+    },
+    {
+      "path": "skills/datadog-guide/SKILL.md",
+      "sha256": "d59b0c552f51e09c6e3f6f5feb1ca9dda6b8f3f0c917dd793ef624121f571601",
+      "bytes": 445
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.datadog/v1",
+      "guide": "skills/datadog-guide/SKILL.md"
+    }
+  }
+}

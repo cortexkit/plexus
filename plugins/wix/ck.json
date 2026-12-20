@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-wix",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Wix",
+  "summary": "Look up Wix documentation and manage site data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9be606518a3d2401f680a1d353430d83e4ef92449aad006ab4a8d906ad185825",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2d313d6ac1062ef57edcdaf33f13a01d7c72d792435c9c7244c6d285c5da7987",
+      "bytes": 229
+    },
+    {
+      "path": "skills/wix-guide/SKILL.md",
+      "sha256": "3af827b989f9cb9a7c545913473a11d0035afcd33566eaba60dc74f0b6049536",
+      "bytes": 372
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.wix/v1",
+      "guide": "skills/wix-guide/SKILL.md"
+    }
+  }
+}

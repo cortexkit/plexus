@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-webflow",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Webflow",
+  "summary": "Manage Webflow sites and content collections.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a4e8abe3d575a249e64d8b21f4a460bac75e46b439ccfaabc419cf79d325b81d",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f2b43c54f17b9587a5d361064c0f1880a31bdeba383b70b17e3cd505abfbfe86",
+      "bytes": 235
+    },
+    {
+      "path": "skills/webflow-guide/SKILL.md",
+      "sha256": "49882bec801f31b196f59ef06c572e54dafbf5e6b4316708ba1b27483a9d5669",
+      "bytes": 382
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.webflow/v1",
+      "guide": "skills/webflow-guide/SKILL.md"
+    }
+  }
+}

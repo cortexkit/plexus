@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-granola",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Granola",
+  "summary": "Find and read Granola meeting notes and transcripts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "ce0785fa48a5d5db638dfa6a7e4c0540f009919c7ad695c3b41ac646b47ffc9d",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ec264d883991333ed26fd62cf6cd178c9027973fdae346af33ce9b3e190d876b",
+      "bytes": 242
+    },
+    {
+      "path": "skills/granola-guide/SKILL.md",
+      "sha256": "1b122baeeb9bf4103eedcf6ba637c526ff4402ddba128043033dd1d1ce44f472",
+      "bytes": 367
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.granola/v1",
+      "guide": "skills/granola-guide/SKILL.md"
+    }
+  }
+}

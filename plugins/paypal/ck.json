@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-paypal",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PayPal",
+  "summary": "Manage PayPal invoices and look up payments.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6d5cb6ae010c5c8d1f6ec17fcc71514d19a96000dfd3fd836f9acdcf4a0e6d23",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "24bc1ab97f03d9eecc650f4e225701a6c1906d31ea7738e08f7c4585aef3ab01",
+      "bytes": 232
+    },
+    {
+      "path": "skills/paypal-guide/SKILL.md",
+      "sha256": "18529601705a6c62338d4b3418e6d3a373ef557fce5a91005250f466ea31caaf",
+      "bytes": 342
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.paypal/v1",
+      "guide": "skills/paypal-guide/SKILL.md"
+    }
+  }
+}

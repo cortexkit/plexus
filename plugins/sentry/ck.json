@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sentry",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Sentry",
+  "summary": "Read and manage Sentry issues and errors.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "df8fadb03b71b159f5f11341859c721b90d6c09d9be8dd237cafc6e541300680",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ce11aa5c3846bcbdc5e8d30bffe98bda21ace7abd125e2f8f5526fe4bf4cbca8",
+      "bytes": 229
+    },
+    {
+      "path": "skills/sentry-guide/SKILL.md",
+      "sha256": "d1121d5ded6aa6733c579727924789e5f0b14e73fffadf7b66d6a58e250a389a",
+      "bytes": 356
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sentry/v1",
+      "guide": "skills/sentry-guide/SKILL.md"
+    }
+  }
+}
