@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sanity",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Sanity",
+  "summary": "Find and update content in Sanity.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c817bc7e5f0c047ec0a40a095dc241f677b42969f745528bded15bb34c576934",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2bbc91720d4a54c986fb263b81940bfe1a13bef143c39e233711a6a4ab5357ff",
+      "bytes": 222
+    },
+    {
+      "path": "skills/sanity-guide/SKILL.md",
+      "sha256": "85483e773cbb88a56814a7ae65b73095568c4b80ac013853b44c108d855fa220",
+      "bytes": 362
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sanity/v1",
+      "guide": "skills/sanity-guide/SKILL.md"
+    }
+  }
+}

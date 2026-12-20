@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-todoist",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Todoist",
+  "summary": "Organize Todoist tasks and projects.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a13874aff779dc8a98d03b6ec1954e2856e8c5d89c22661a1ee4b3d6a27f2d0e",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "092a62571fdea8a5d72381f42f14ca531630d1e57518140d2ec1ab909d48a5ba",
+      "bytes": 226
+    },
+    {
+      "path": "skills/todoist-guide/SKILL.md",
+      "sha256": "a2eb04846ce8f39a3d1467cd77b919db228aef04f28a8674e785eb74ce63a29c",
+      "bytes": 346
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.todoist/v1",
+      "guide": "skills/todoist-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "monday",
+  "displayName": "monday.com",
+  "description": "Find and update boards and work items in monday.com.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

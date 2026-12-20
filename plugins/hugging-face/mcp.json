@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "hugging-face": {
+      "type": "streamable-http",
+      "url": "https://huggingface.co/mcp?login",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          }
+        }
+      }
+    }
+  }
+}

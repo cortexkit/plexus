@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hugging-face",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hugging Face",
+  "summary": "Find models, datasets, and demos on Hugging Face.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "33ea24c3175d1c0f2df88b96973a2a3ac64b734def8d040e093feb6f440bdebc",
+      "bytes": 372
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "8889a67565a0dc01d5ead9d7b7a6f4af7292610b90ad4bbaaaa0a27fea9084d2",
+      "bytes": 249
+    },
+    {
+      "path": "skills/hugging-face-guide/SKILL.md",
+      "sha256": "72216534777c6b8e33086b5bd85786f45fcdab7f818b12ebd94753384463962e",
+      "bytes": 424
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hugging_face/v1",
+      "guide": "skills/hugging-face-guide/SKILL.md"
+    }
+  }
+}

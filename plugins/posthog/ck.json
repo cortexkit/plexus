@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-posthog",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PostHog",
+  "summary": "Analyze product usage and manage feature flags in PostHog.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "016a3cfb954d55ff5ca37ebd283f97902d1c07c22c88c3dd776e2d48d9a1a2e7",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "58832de93bf173ebdd82c0649d00f5570fdda071256711aca2637447eb6bc901",
+      "bytes": 248
+    },
+    {
+      "path": "skills/posthog-guide/SKILL.md",
+      "sha256": "680f08c952a895e0220e5e5b7c48862fc9d9e6c207e6cba49df97c2e9b25b05a",
+      "bytes": 378
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.posthog/v1",
+      "guide": "skills/posthog-guide/SKILL.md"
+    }
+  }
+}

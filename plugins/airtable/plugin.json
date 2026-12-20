@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "airtable",
+  "displayName": "Airtable",
+  "description": "Find and update records in Airtable.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

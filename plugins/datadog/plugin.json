@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "datadog",
+  "displayName": "Datadog (US1)",
+  "description": "Investigate logs, metrics, and incidents in Datadog US1.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-amplitude",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Amplitude",
+  "summary": "Analyze product usage in Amplitude.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e128a03a14e11ae1e792cb89a753db8a204b6968130810f60ed9c83b336d9f40",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "993b698c1de94648ec7016cc8e434bb8da12f791a8260c25720cf5b0347834bb",
+      "bytes": 229
+    },
+    {
+      "path": "skills/amplitude-guide/SKILL.md",
+      "sha256": "89729eecd0a1e40791b7ce644c2a95b5fd3f73df28196efb7bc0d37375ef72e7",
+      "bytes": 376
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.amplitude/v1",
+      "guide": "skills/amplitude-guide/SKILL.md"
+    }
+  }
+}

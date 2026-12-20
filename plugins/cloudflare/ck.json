@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cloudflare",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Cloudflare",
+  "summary": "Inspect and manage Cloudflare resources.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7fdf4fba9110b1fbb450bdeae38bf03dd91e2f484fbb56d451b15f6d67c33abe",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "55f16525717796ebcb44773d01fca33fc89de7f3639ce5f030b8ca1a115493c2",
+      "bytes": 236
+    },
+    {
+      "path": "skills/cloudflare-guide/SKILL.md",
+      "sha256": "699c5021399a9ead03faad1fa2b2cef3a190dd9473608f032011350bae65e3ea",
+      "bytes": 396
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cloudflare/v1",
+      "guide": "skills/cloudflare-guide/SKILL.md"
+    }
+  }
+}

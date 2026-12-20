@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-attio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Attio",
+  "summary": "Find and update people, companies, and deals in Attio.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b9c686191aee7678630e62506bd2e3a155ddbf589ec6a54badee5153be603f8b",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "21dafbb0d11081bac49bb9b242cd293ca2c6828f1bef42257fe7b498fe817c9d",
+      "bytes": 240
+    },
+    {
+      "path": "skills/attio-guide/SKILL.md",
+      "sha256": "251064f1dc4bf620160ac43b8360f6c9ee7ab8b61a4ea478e65b8a26b9b3788b",
+      "bytes": 400
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.attio/v1",
+      "guide": "skills/attio-guide/SKILL.md"
+    }
+  }
+}

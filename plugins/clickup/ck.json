@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-clickup",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ClickUp",
+  "summary": "Find and update ClickUp tasks and documents.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "017e09e14c15b76cb60b437b5cf21ee9ca6d4b83c3e2cf7a3bc87e14ad6bdd34",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d90164c61b88e934a021fe6f6518be4684436b1636b1860460a5d5584160e729",
+      "bytes": 234
+    },
+    {
+      "path": "skills/clickup-guide/SKILL.md",
+      "sha256": "b453a268eabb976da6c91c3449dbec9e823f5e7018850914f2aae0f5e72b5c24",
+      "bytes": 365
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.clickup/v1",
+      "guide": "skills/clickup-guide/SKILL.md"
+    }
+  }
+}

@@ -67,6 +67,43 @@ async fn vercel_package_passes_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn next_vendor_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("airtable", "Airtable", "https://mcp.airtable.com/mcp"),
+        ("amplitude", "Amplitude", "https://mcp.amplitude.com/mcp"),
+        ("attio", "Attio", "https://mcp.attio.com/mcp"),
+        ("clickup", "ClickUp", "https://mcp.clickup.com/mcp"),
+        ("cloudflare", "Cloudflare", "https://mcp.cloudflare.com/mcp"),
+        (
+            "datadog",
+            "Datadog (US1)",
+            "https://mcp.datadoghq.com/v1/mcp",
+        ),
+        ("gitlab", "GitLab", "https://gitlab.com/api/v4/mcp"),
+        ("granola", "Granola", "https://mcp.granola.ai/mcp"),
+        (
+            "hugging-face",
+            "Hugging Face",
+            "https://huggingface.co/mcp?login",
+        ),
+        ("miro", "Miro", "https://mcp.miro.com/"),
+        ("monday", "monday.com", "https://mcp.monday.com/mcp"),
+        ("neon", "Neon", "https://mcp.neon.tech/mcp"),
+        ("netlify", "Netlify", "https://mcp.netlify.com/mcp"),
+        ("paypal", "PayPal", "https://mcp.paypal.com/mcp"),
+        ("posthog", "PostHog", "https://mcp.posthog.com/mcp"),
+        ("railway", "Railway", "https://mcp.railway.com"),
+        ("sanity", "Sanity", "https://mcp.sanity.io"),
+        ("sentry", "Sentry", "https://mcp.sentry.dev/mcp"),
+        ("todoist", "Todoist", "https://ai.todoist.net/mcp"),
+        ("webflow", "Webflow", "https://mcp.webflow.com/mcp"),
+        ("wix", "Wix", "https://mcp.wix.com/mcp"),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -160,7 +197,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 17);
+    assert_eq!(count, 38);
 }
 
 async fn check_package(plugin: &str, title: &str, url: &str) {

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-railway",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Railway",
+  "summary": "Manage Railway projects and deployments.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f9138cf18e7c613083f9d12205f140e7f4fea3f44dca6f46f6e4b5552450b09c",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f60b91032def390a88f8673a1ec6d577114fa54c0f63d3de8747eb2178384f6d",
+      "bytes": 230
+    },
+    {
+      "path": "skills/railway-guide/SKILL.md",
+      "sha256": "591aa6a11fedfa696c3f3e7b68e3b98f981e26b0effc4251e45500a7f95ed817",
+      "bytes": 392
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.railway/v1",
+      "guide": "skills/railway-guide/SKILL.md"
+    }
+  }
+}
