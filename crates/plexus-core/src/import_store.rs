@@ -55,6 +55,16 @@ const TABLES: &[&str] = &[
     // Where the webhook relay stream was committed, so delivery resumes
     // instead of replaying or skipping.
     "relay_cursor",
+    // Undelivered watch changes must still be sent after cutover.
+    "fleet_watch_edits",
+    // Pending checkpoints keep their payload and original compare-and-set revision.
+    "fleet_watch_cursors",
+    // The last replicated record is the baseline for edits and checkpoint comparisons.
+    "fleet_watch_seen",
+    // Local-only markers protect local watch definitions and progress from the mirror.
+    "fleet_watch_local_only",
+    // Retain the completed seed check so a cutover does not seed a second time.
+    "fleet_watch_sync",
     // GitHub App handles, their repository bindings and their bot-request
     // receipts. The handle carries authority; a receipt is what stops a
     // replayed request nonce from acting twice.
@@ -130,6 +140,10 @@ const TABLES: &[&str] = &[
 /// by that test: the import has nothing to do for these tables.
 #[cfg(test)]
 pub(crate) const EXCLUDED_TABLES: &[(&str, &str)] = &[
+    (
+        "fleet_relay_legs",
+        "a relay leg belongs to an open connection; the next hello opens a fresh leg",
+    ),
     (
         "web_search_card_wait",
         "spending cards belong to searches on the source; a copied store cannot resume them",
@@ -361,6 +375,10 @@ fn copy_store(
     rule_revocations: &[rule_journal::Revocation],
 ) -> Result<Vec<TableSummary>> {
     let tx = new.unchecked_transaction().map_err(|e| e.to_string())?;
+    // Copying subscriptions and attachments is not a new edit. The source
+    // already recorded the changes still awaiting publication.
+    tx.execute("UPDATE fleet_watch_sync SET applying=1 WHERE id=1", [])
+        .map_err(|e| e.to_string())?;
     let imported_at = crate::storage::now_ms();
     let mut summaries = Vec::new();
     for &table in TABLES {
@@ -443,9 +461,15 @@ fn copy_store(
             .collect::<Vec<_>>()
             .join(",");
         let placeholders = vec!["?"; insert_columns.len()].join(",");
+        let on_conflict = if table == "fleet_watch_sync" {
+            // The destination migration has already inserted its singleton.
+            " ON CONFLICT(id) DO UPDATE SET seed_checked=excluded.seed_checked"
+        } else {
+            ""
+        };
         let mut insert = tx
             .prepare(&format!(
-                "INSERT INTO {table} ({names}) VALUES ({placeholders})"
+                "INSERT INTO {table} ({names}) VALUES ({placeholders}){on_conflict}"
             ))
             .map_err(|e| format!("{table}: {e}"))?;
         let mut rows = statement.query([]).map_err(|e| format!("{table}: {e}"))?;
@@ -542,6 +566,8 @@ fn copy_store(
         crate::storage::target_rules::replay_rule_revocation(&tx, entry)
             .map_err(|e| e.to_string())?;
     }
+    tx.execute("UPDATE fleet_watch_sync SET applying=0 WHERE id=1", [])
+        .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(summaries)
 }

@@ -852,11 +852,11 @@ where
             if !self.may_run(PassTask::Polls) {
                 break;
             }
-            match self.store.due_subscriptions(principal, now_ms) {
+            match self.store.due_scheduler_subscriptions(principal, now_ms) {
                 Ok(subscriptions) => candidates.extend(
                     subscriptions
                         .into_iter()
-                        .map(|sub| (principal.clone(), sub)),
+                        .map(|(sub, github)| (principal.clone(), sub, github)),
                 ),
                 Err(error) => {
                     eprintln!(error scheduler: "scheduler selection failed for principal {principal}: {error}");
@@ -864,22 +864,23 @@ where
                 }
             }
         }
-        candidates
-            .sort_by(|(pa, a), (pb, b)| (pa, &a.subscription_id).cmp(&(pb, &b.subscription_id)));
+        candidates.sort_by(|(pa, a, _), (pb, b, _)| {
+            (pa, &a.subscription_id).cmp(&(pb, &b.subscription_id))
+        });
         let previous = self
             .resume_after
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
         if let Some(previous) = previous {
-            let start = candidates.partition_point(|(p, sub)| {
+            let start = candidates.partition_point(|(p, sub, _)| {
                 (p, &sub.subscription_id) <= (&previous.0, &previous.1)
             });
             if start < candidates.len() {
                 candidates.rotate_left(start);
             }
         }
-        for (principal, subscription) in candidates {
+        for (principal, subscription, github) in candidates {
             if !self.may_run(PassTask::Polls) || budget_now() >= deadline {
                 break;
             }
@@ -887,10 +888,6 @@ where
             if !self.may_run(PassTask::Polls) {
                 break;
             }
-            let github = subscription.cursor_kind != "probe"
-                && self
-                    .store
-                    .is_github_watch_connection(&principal, &subscription.connection_id);
             let admitted = || {
                 if github {
                     self.watches_github()
