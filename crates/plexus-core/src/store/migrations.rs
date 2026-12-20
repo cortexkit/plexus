@@ -1694,6 +1694,30 @@ WHERE EXISTS (
         version: 90,
         statements: "ALTER TABLE trigger_subscriptions ADD COLUMN relay_poll_retry_s INTEGER;",
     },
+    Migration {
+        version: 91,
+        statements: r#"
+-- 0: awaiting hub publish; 1: awaiting hub delivery; 2: local notices eligible.
+ALTER TABLE event_outbox ADD COLUMN hub_phase INTEGER NOT NULL DEFAULT 0
+    CHECK(hub_phase IN (0, 1, 2));
+ALTER TABLE event_outbox ADD COLUMN hub_omitted_bodies INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE event_outbox ADD COLUMN hub_item_number INTEGER;
+UPDATE event_outbox SET hub_phase=2
+    WHERE (published_at_ms IS NOT NULL OR EXISTS (
+        SELECT 1 FROM event_outbox_failures f WHERE f.event_key=event_outbox.event_key AND f.version=1))
+      AND (digest_v2 IS NULL OR published_v2_at_ms IS NOT NULL OR EXISTS (
+        SELECT 1 FROM event_outbox_failures f WHERE f.event_key=event_outbox.event_key AND f.version=2));
+CREATE INDEX idx_event_outbox_pending_hub ON event_outbox(created_at_ms, event_key)
+    WHERE hub_phase=0;
+DROP INDEX idx_event_outbox_pending_v2;
+CREATE INDEX idx_event_outbox_pending_v2 ON event_outbox(created_at_ms, event_key)
+    WHERE digest_v2 IS NOT NULL AND published_v2_at_ms IS NULL;
+CREATE INDEX idx_event_outbox_local_v1 ON event_outbox(created_at_ms, event_key)
+    WHERE hub_phase=2 AND published_at_ms IS NULL;
+CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
+    WHERE hub_phase=2 AND digest_v2 IS NOT NULL AND published_v2_at_ms IS NULL;
+"#,
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

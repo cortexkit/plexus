@@ -101,21 +101,29 @@ pub(super) fn guard(
     }
     let event_read = tool == Some(manifest::EVENTS_GET_TOOL)
         || (tool == Some(manifest::EVENTS_TOOL) && facade["result"]["body"].is_string());
-    let mut fallback = completed_fallback();
-    if tool == Some(manifest::EVENTS_GET_TOOL) && event_v1_has_v2 && !format.fits(&facade) {
-        fallback["error"]["message"] = json!(
-            "The event's version 1 body is too large to return; read it with version 2 for the normalized envelope."
-        );
-    }
-    if event_read {
-        fallback = super::with_event_get_retryable(fallback);
-    }
+    let fallback = if event_read {
+        event_body_too_large(
+            tool == Some(manifest::EVENTS_GET_TOOL) && event_v1_has_v2 && !format.fits(&facade),
+        )
+    } else {
+        completed_fallback()
+    };
     // Rendered like every other refusal of these tools (content, isError and
     // the legacy error), so a runner reads it as a tool error, not a malformed
     // reply.
     let fallback = render(tool, fallback);
     assert!(format.fits(&fallback));
     fallback
+}
+
+pub(super) fn event_body_too_large(has_v2: bool) -> Value {
+    let mut fallback = completed_fallback();
+    if has_v2 {
+        fallback["error"]["message"] = json!(
+            "The event's version 1 body is too large to return; read it with version 2 for the normalized envelope."
+        );
+    }
+    super::with_event_get_retryable(fallback)
 }
 
 fn render(tool: Option<&str>, facade: Value) -> Value {

@@ -717,6 +717,7 @@ impl PlexusStore {
                 && matches!(outcome, TriggerEventInsertOutcome::Inserted { .. })
         }) {
             self.outbox_ready.notify_one();
+            self.hub_events_ready.notify_one();
         }
         if let Some(relay_activity) = relay_activity {
             relay_activity.extend(activity);

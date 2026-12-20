@@ -1,0 +1,311 @@
+//! GitHub events enter the local notice outbox through the hub consumer.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+use async_nats::{jetstream, HeaderMap};
+use cortexkit_bus_client::{BusClientOptions, HubClient};
+use cortexkit_bus_naming::federation::{
+    hub_plexus_events_stream, module_deliver_prefix, BoxId, HUB_PLEXUS_EVENTS_STREAM,
+    HUB_PLEXUS_EVENTS_SUBJECT,
+};
+use futures_util::StreamExt;
+use plexus_core::{storage::hub_events::HubEvent, PlexusStore};
+use subc_client_rs::{ConsumerOptions, SubcConsumer};
+use tokio::sync::mpsc;
+
+use crate::{bus::reconnect_backoff, health::HealthState, ModuleState};
+
+const HEARTBEAT: Duration = Duration::from_secs(5);
+const IDLE: Duration = Duration::from_secs(30);
+const PUBLISH_BATCH: u32 = 16;
+const MODULE: &str = "plexus";
+
+fn github_subject(kind: &str) -> String {
+    let prefix = HUB_PLEXUS_EVENTS_SUBJECT.trim_end_matches('>');
+    format!("{prefix}github.{kind}")
+}
+
+fn encode(mut event: HubEvent) -> Result<(String, HeaderMap, Vec<u8>), &'static str> {
+    let id = format!("github:{}", event.event_key);
+    let subject = github_subject(&event.event_name);
+    // JetStream's limit includes the NATS header block, not just the payload.
+    let overhead = b"NATS/1.0\r\nNats-Msg-Id: \r\n\r\n".len() + id.len();
+    let limit = hub_plexus_events_stream()
+        .stream
+        .max_message_size
+        .expect("hub event message limit") as usize;
+    let serialize = |event: &HubEvent| serde_json::to_vec(event).map_err(|_| "encode_event");
+    let mut body = serialize(&event)?;
+    if body.len() + overhead > limit {
+        event.omit_v1();
+        body = serialize(&event)?;
+    }
+    if body.len() + overhead > limit {
+        event.omit_v2();
+        body = serialize(&event)?;
+    }
+    if body.len() + overhead > limit {
+        return Err("event_routing_metadata_too_large");
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert("Nats-Msg-Id", id);
+    Ok((subject, headers, body))
+}
+
+pub(super) async fn publish_event(
+    js: &jetstream::Context,
+    event: HubEvent,
+) -> Result<bool, &'static str> {
+    let (subject, headers, body) = encode(event)?;
+    let ack = js
+        .publish_with_headers(subject, headers, body.into())
+        .await
+        .map_err(|_| "publish_event")?
+        .await
+        .map_err(|_| "publish_event_ack")?;
+    if ack.stream != HUB_PLEXUS_EVENTS_STREAM {
+        return Err("publish_wrong_stream");
+    }
+    Ok(ack.duplicate)
+}
+
+pub(super) async fn publish_pending(
+    js: &jetstream::Context,
+    db: &Arc<PlexusStore>,
+) -> Result<usize, &'static str> {
+    let store = db.clone();
+    let events = tokio::task::spawn_blocking(move || store.pending_hub_events(PUBLISH_BATCH))
+        .await
+        .map_err(|_| "read_outbox_join")?
+        .map_err(|_| "read_outbox")?;
+    let mut sent = Vec::new();
+    let mut result = Ok(());
+    for event in events {
+        let key = event.event_key.clone();
+        if let Err(error) = publish_event(js, event).await {
+            result = Err(error);
+            break;
+        }
+        sent.push(key);
+    }
+    let count = sent.len();
+    if count > 0 {
+        let store = db.clone();
+        tokio::task::spawn_blocking(move || store.mark_hub_published(&sent))
+            .await
+            .map_err(|_| "stamp_outbox_join")?
+            .map_err(|_| "stamp_outbox")?;
+    }
+    result.map(|()| count)
+}
+
+fn consumer_config(box_id: &BoxId, ack_wait: Duration) -> jetstream::consumer::push::Config {
+    let name = format!("plexus-github-{box_id}");
+    let prefix = module_deliver_prefix(box_id, MODULE).expect("fixed module id is valid");
+    jetstream::consumer::push::Config {
+        durable_name: Some(name),
+        deliver_subject: format!("{prefix}.github-events"),
+        filter_subject: github_subject(">"),
+        deliver_policy: jetstream::consumer::DeliverPolicy::All,
+        ack_policy: jetstream::consumer::AckPolicy::Explicit,
+        ack_wait,
+        max_ack_pending: 32,
+        idle_heartbeat: HEARTBEAT,
+        ..Default::default()
+    }
+}
+
+pub(super) async fn subscribe(
+    js: &jetstream::Context,
+    box_id: &BoxId,
+    ack_wait: Duration,
+) -> Result<jetstream::consumer::push::Messages, &'static str> {
+    let stream = js
+        .get_stream(HUB_PLEXUS_EVENTS_STREAM)
+        .await
+        .map_err(|_| "open_event_stream")?;
+    let config = consumer_config(box_id, ack_wait);
+    let name = config.durable_name.clone().expect("consumer is durable");
+    let mut consumer = stream
+        .get_or_create_consumer(&name, config)
+        .await
+        .map_err(|_| "open_event_consumer")?;
+    let messages = consumer
+        .messages()
+        .await
+        .map_err(|_| "subscribe_event_consumer")?;
+    // A Core NATS subscribe queues a command, so its return does not prove
+    // that the server accepted the delivery subject and sees interest in it.
+    tokio::time::timeout(HEARTBEAT, async {
+        loop {
+            if consumer
+                .info()
+                .await
+                .map_err(|_| "event_consumer_info")?
+                .push_bound
+            {
+                return Ok(messages);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .map_err(|_| "event_consumer_not_bound")?
+}
+
+pub(super) async fn commit(
+    db: &Arc<PlexusStore>,
+    message: &jetstream::Message,
+) -> Result<(), &'static str> {
+    let event: HubEvent = serde_json::from_slice(&message.payload).map_err(|_| "decode_event")?;
+    if message.subject.as_str() != github_subject(&event.event_name) {
+        return Err("event_subject_mismatch");
+    }
+    let store = db.clone();
+    tokio::task::spawn_blocking(move || store.consume_hub_event(&event))
+        .await
+        .map_err(|_| "commit_event_join")?
+        .map_err(|_| "commit_event")
+}
+
+async fn consume(
+    mut messages: jetstream::consumer::push::Messages,
+    db: &Arc<PlexusStore>,
+    health: &HealthState,
+) -> &'static str {
+    while let Some(message) = messages.next().await {
+        let Ok(message) = message else {
+            return "receive_event";
+        };
+        if let Err(code) = commit(db, &message).await {
+            return code;
+        }
+        // The notice drain may already have woken up, but neither a notice
+        // nor this acknowledgement can precede the record's SQLite commit.
+        if message.ack().await.is_err() {
+            return "ack_event";
+        }
+        health.note_github_hub_delivery();
+    }
+    "event_subscription_closed"
+}
+
+async fn publish_loop(js: &jetstream::Context, db: &Arc<PlexusStore>, outage_logged: &AtomicBool) {
+    let mut failures = 0u32;
+    loop {
+        match publish_pending(js, db).await {
+            Ok(count) => {
+                if count > 0 {
+                    outage_logged.store(false, Ordering::Relaxed);
+                }
+                failures = 0;
+                if count < PUBLISH_BATCH as usize {
+                    tokio::select! {
+                        _ = db.hub_events_committed() => {},
+                        _ = tokio::time::sleep(IDLE) => {},
+                    }
+                }
+            }
+            Err(code) => {
+                warn_outage(outage_logged, code);
+                failures = failures.saturating_add(1);
+                tokio::time::sleep(reconnect_backoff(failures)).await;
+            }
+        }
+    }
+}
+
+fn warn_outage(outage_logged: &AtomicBool, code: &str) {
+    // Publishing can observe the same outage as the consumer (for example if
+    // the stream vanishes while a batch is in flight). Log that outage once.
+    if !outage_logged.swap(true, Ordering::Relaxed) {
+        plexus_core::diag!(warn bus: "GitHub hub events unavailable ({code}); the outbox will retry");
+    }
+}
+
+pub(super) fn spawn(
+    state: Arc<ModuleState>,
+    connection_file: PathBuf,
+    mut stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    struct Liveness(Arc<HealthState>);
+    impl Drop for Liveness {
+        fn drop(&mut self) {
+            self.0.note_github_hub_consumer(false);
+        }
+    }
+    let liveness = Liveness(state.health.clone());
+    liveness.0.note_github_hub_consumer(false);
+    tokio::spawn(async move {
+        let _liveness = liveness;
+        tokio::select! {
+            _ = stop.recv() => {},
+            _ = run(&connection_file, state.store(), &state.health) => {},
+        }
+    })
+}
+
+async fn run(path: &std::path::Path, store: &Arc<PlexusStore>, health: &HealthState) {
+    let mut failures = 0u32;
+    let outage_logged = AtomicBool::new(false);
+    loop {
+        let connection = async {
+            let subc = SubcConsumer::connect(path, ConsumerOptions::default())
+                .await
+                .map_err(|_| "open_credential_route")?;
+            let mut opts = BusClientOptions::new(MODULE).map_err(|_| "hub_options")?;
+            opts.startup_grace = Duration::ZERO;
+            HubClient::connect(Arc::new(subc), opts)
+                .await
+                .map_err(|_| "open_hub")
+        }
+        .await;
+        let code = match connection {
+            Ok(hub) => run_connection(&hub, store, health, &mut failures, &outage_logged).await,
+            Err(code) => code,
+        };
+        if code != "hub_connection_replaced" {
+            warn_outage(&outage_logged, code);
+        }
+        health.note_github_hub_consumer(false);
+        failures = failures.saturating_add(1);
+        tokio::time::sleep(reconnect_backoff(failures)).await;
+    }
+}
+
+async fn run_connection(
+    hub: &HubClient,
+    store: &Arc<PlexusStore>,
+    health: &HealthState,
+    failures: &mut u32,
+    outage_logged: &AtomicBool,
+) -> &'static str {
+    let mut changes = hub.connection_changes();
+    let Some(box_id) = hub.box_id() else {
+        return "missing_box_id";
+    };
+    let Ok(js) = hub.jetstream() else {
+        return "hub_connection_unavailable";
+    };
+    let messages = match subscribe(&js, &box_id, Duration::from_secs(30)).await {
+        Ok(messages) => messages,
+        Err(code) => return code,
+    };
+    let mut transport = hub.connection_state();
+    health.note_github_hub_consumer(true);
+    *failures = 0;
+    outage_logged.store(false, Ordering::Relaxed);
+    tokio::select! {
+        code = consume(messages, store, health) => code,
+        _ = publish_loop(&js, store, outage_logged) => "hub_publisher_stopped",
+        _ = changes.changed() => "hub_connection_replaced",
+        _ = transport.wait_for(|state| !matches!(state, cortexkit_bus_client::ConnectionState::Connected)) => "hub_connection_lost",
+    }
+}
