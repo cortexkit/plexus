@@ -145,11 +145,7 @@ impl McpRoutePeer for FakeAdapter {
         if let Some(expected) = request.get("expect_digest") {
             let current = self.entries.lock().unwrap().get(SERVER).map(digest);
             if current.as_deref() != expected.as_str() {
-                return Ok(McpRouteFrame::Error {
-                    code: "server_changed".into(),
-                    message: "the server's settings entry is not the expected one".into(),
-                    detail: None,
-                });
+                return Ok(stale_refusal());
             }
         }
         if request["op"] == "tools/list" {
@@ -169,11 +165,11 @@ impl McpRoutePeer for FakeAdapter {
                 served_from: McpRouteServedFrom::Live,
                 observed_at_ms: 1,
                 spawn_elapsed_ms: None,
-                payload: json!({"result":{"tools":[
+                payload: json!({"tools":[
                     {"name":"read_note","title":"Read note","inputSchema":{"type":"object"},
                         "annotations":{"readOnlyHint":true}},
                     {"name":"write_note","title":"Write note","inputSchema":{"type":"object"}}
-                ]}}),
+                ]}),
             });
         }
         if let Some(code) = self.call_refusal.lock().unwrap().take() {
@@ -190,9 +186,12 @@ impl McpRoutePeer for FakeAdapter {
                 .start_on_next_call
                 .swap(false, Ordering::SeqCst)
                 .then_some(800),
-            payload: self.call_result.lock().unwrap().clone().unwrap_or_else(
-                || json!({"result":{"content":[{"type":"text","text":"{\"ok\":true}"}]}}),
-            ),
+            payload: self
+                .call_result
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| json!({"content":[{"type":"text","text":"{\"ok\":true}"}]})),
         })
     }
 
@@ -239,6 +238,22 @@ impl McpRoutePeer for FakeAdapter {
             self.set_entry(server, next);
         }
         Ok(reply)
+    }
+}
+
+/// The adapter's `server_changed` refusal, decoded from SubC's vendored
+/// sample as the route peer decodes an adapter ERROR frame. Its detail names
+/// the sample's server, not this rig's; Plexus does not read it.
+fn stale_refusal() -> McpRouteFrame {
+    let body: subc_protocol::ErrorBody = serde_json::from_slice(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/mcp-server-entry-v1/expect-digest-stale.json"
+    )))
+    .expect("vendored refusal");
+    McpRouteFrame::Error {
+        code: body.code,
+        message: body.message,
+        detail: body.detail,
     }
 }
 
@@ -1132,6 +1147,60 @@ async fn the_reviewed_digest_rides_every_request_when_the_adapter_checks_it() {
     assert_eq!(tool(&tools(&mut rig).await, "write_note")["status"], "held");
 }
 
+/// The adapter answers a call with its vendored `server_changed` refusal.
+/// The caller gets `server_changed` for a call that was never sent, and the
+/// call is not retried. The server is held: later calls stay in Plexus, every
+/// tool reads held, and the person's overview row says `server_changed`.
+/// The next discovery is refused the same way, so no tool goes active.
+#[tokio::test]
+async fn the_vendored_stale_refusal_holds_the_server_and_sends_no_more_calls() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    adapter.expect_digest.store(true, Ordering::SeqCst);
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    let transport = Arc::clone(&rig.state.runtime.local_mcp);
+    adapter.set_entry(SERVER, changed_entry());
+    let calls = || {
+        adapter
+            .ops()
+            .iter()
+            .filter(|op| *op == "tools/call")
+            .count()
+    };
+    let refused = dispatch(&transport);
+    assert_eq!(refused.error_code.as_deref(), Some("server_changed"));
+    assert_eq!(
+        refused.transmission,
+        plexus_core::transport::TransmissionState::NotSent
+    );
+    assert_eq!(
+        refused.retryability,
+        plexus_core::transport::Retryability::Terminal
+    );
+    assert_eq!(calls(), 1, "the refused call is not retried");
+    let held = dispatch(&transport);
+    assert_eq!(
+        held.transmission,
+        plexus_core::transport::TransmissionState::NotSent
+    );
+    assert_eq!(calls(), 1, "a held server's calls never reach the adapter");
+    let row = local_row(&mut rig).await;
+    assert_eq!(row["state"], "degraded");
+    assert_eq!(row["start_error"], "server_changed");
+    let listed = tools(&mut rig).await;
+    for name in ["read_note", "write_note"] {
+        assert_eq!(tool(&listed, name)["status"], "held", "{name}");
+    }
+    assert_eq!(
+        probe(&rig).unwrap_err(),
+        "local MCP server refresh failed: server_changed"
+    );
+    let listed = tools(&mut rig).await;
+    for name in ["read_note", "write_note"] {
+        assert_eq!(tool(&listed, name)["status"], "held", "{name}");
+    }
+    assert_eq!(calls(), 1);
+}
+
 #[tokio::test]
 async fn without_the_capability_requests_carry_no_expected_digest() {
     let adapter = FakeAdapter::with_entry(SERVER, first_entry());
@@ -1190,7 +1259,7 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
     assert!(probe(&rig).is_err());
     adapter.refuse_list(None);
     *adapter.call_result.lock().unwrap() =
-        Some(json!({"result":{"isError":true,"content":[{"type":"text","text":leak}]}}));
+        Some(json!({"isError":true,"content":[{"type":"text","text":leak}]}));
     let _ = dispatch(&rig.state.runtime.local_mcp);
 }
 
