@@ -452,6 +452,17 @@ macro_rules! continue_cut {
 }
 
 impl PlexusStore {
+    pub(crate) fn github_bot_request_linked(
+        &self,
+        owner: &str,
+        request_id: &str,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        self.inner.with_read(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM action_requests a
+            JOIN github_bot_receipt r ON r.agent_id=a.agent_id AND r.action_request_id=a.request_id
+            JOIN github_app_handle h ON h.agent_id=a.agent_id AND h.connection_principal=a.principal AND h.connection_id=a.connection_id
+            WHERE a.principal=?1 AND a.request_id=?2)", (owner, request_id), |row| row.get(0)))
+    }
+
     pub(crate) fn github_dispatch_agent(
         &self,
         owner: &str,
@@ -699,7 +710,7 @@ impl PlexusStore {
             }
             let (baseline, checkpoint) = if let Some((document, _, _)) = item {
                 let local = LocalState::read(conn, document)?;
-                if let Some(reason) = local.conflict(document) {
+                if let Some(reason) = local.conflict(document).or(document.receipt_conflict(conn)?) {
                     return Ok(Err(ErrorBody::new(RefusalCode::LocalAdvanced, reason)));
                 }
                 if let Some(blocker) = blocker(conn, document.agent_id())? { return Ok(Err(blocker.refuse(document.agent_id()))); }
@@ -816,7 +827,10 @@ impl LocalState {
     fn read(conn: &Connection, document: &Document) -> rusqlite::Result<Self> {
         let agent = document.agent_id();
         let handle_id = document.handle_id();
-        let live_conflict = live_conflict(conn, agent, document.app_id())?;
+        let live_conflict = match checkpoint_conflict(conn, agent)? {
+            Some(reason) => Some(reason),
+            None => other_live_app(conn, agent, document.app_id())?,
+        };
         let (owner, connection) = document.connection_key();
         let bot_rows = bot_rows_fingerprint(conn, agent, owner, connection)?;
         let repos = serde_json::to_string(&document.repositories).map_err(json_error)?;
@@ -836,8 +850,8 @@ impl LocalState {
             )
             .optional()?;
         let incoming_connection_exists = conn.query_row("SELECT EXISTS(SELECT 1 FROM connections c
-            WHERE c.principal=?1 AND c.connection_id=?2 AND NOT EXISTS (SELECT 1 FROM github_app_handle h
-             WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id AND h.agent_id=?3))",
+            WHERE c.connection_id=?2 AND (c.principal<>?1 OR NOT EXISTS (SELECT 1 FROM github_app_handle h
+             WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id AND h.agent_id=?3)))",
             params![owner, connection, agent], |row| row.get(0))?;
         Ok(Self {
             live_conflict,
@@ -871,21 +885,15 @@ impl LocalState {
     }
 }
 
-fn live_conflict(conn: &Connection, agent: &str, app: i64) -> rusqlite::Result<Option<String>> {
+fn other_live_app(conn: &Connection, agent: &str, app: i64) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        "SELECT h.app_id, h.agent_id FROM github_app_handle h
-        WHERE (h.agent_id=?1 OR h.app_id=?2) AND NOT EXISTS (SELECT 1 FROM agent_moves m
-            WHERE m.app_handle_id=h.app_handle_id AND m.step='released')
-        ORDER BY h.agent_id=?1 DESC, h.app_handle_id LIMIT 1",
+        "SELECT h.app_id FROM github_app_handle h
+        WHERE h.agent_id<>?1 AND h.app_id=?2 AND NOT EXISTS (SELECT 1 FROM agent_moves m
+            WHERE m.app_handle_id=h.app_handle_id AND m.step='released') LIMIT 1",
         params![agent, app],
         |row| {
             let app: i64 = row.get(0)?;
-            let owner: String = row.get(1)?;
-            Ok(if owner == agent {
-                format!("This Fonso already has GitHub App {app}")
-            } else {
-                format!("GitHub App {app} already has another Fonso's bot")
-            })
+            Ok(format!("GitHub App {app} already has another Fonso's bot"))
         },
     )
     .optional()
@@ -936,7 +944,7 @@ fn checkpoint_conflict(conn: &Connection, agent: &str) -> rusqlite::Result<Optio
         .collect();
     Ok((!changes.is_empty()).then(|| {
         format!(
-            "Local GitHub bot rows changed since the last move: {}",
+            "Local GitHub bot rows for App {app} changed since the last move: {}",
             changes.join(", ")
         )
     }))
@@ -960,10 +968,13 @@ fn bot_rows_fingerprint(
         ("github_app_handle", "r.agent_id=?1 OR (r.connection_principal=?2 AND r.connection_id=?3)", "app_handle_id", true),
         ("connections", connected, "principal, connection_id", true),
         ("grants", connected, "principal, grant_id", true),
+        ("catalog_actions", connected, "principal, connection_id, name", true),
         ("policies", "(r.principal IN (?1,?2) AND r.connection_id=?3) OR EXISTS(
             SELECT 1 FROM github_app_handle h WHERE h.agent_id=?1 AND h.connection_id=r.connection_id
                 AND r.principal IN (h.agent_id,h.connection_principal))", "principal, policy_id", true),
         ("github_bot_receipt", "r.agent_id=?1", "request_nonce", false),
+        ("policy_applied", "r.service='github' AND r.agent=?1", "agent", false),
+        ("github_bot_package_decision", "r.agent_id=?1", "agent_id", false),
         ("github_repo_binding", "r.app_handle_id IN (SELECT h.app_handle_id FROM github_app_handle h WHERE h.agent_id=?1)", "repository", false),
     ] {
         let mut hash = Sha256::new();

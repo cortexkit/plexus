@@ -1389,9 +1389,11 @@ pub(super) fn upsert_manifest_on_conn(
             .filter(|action| action.targets.is_some())
         {
             conn.execute(
-                "UPDATE catalog_actions SET ask_first = 1, generation = generation + 1
-                         WHERE name = ?2 AND ask_first = 0 AND (principal, connection_id) IN
-                            (SELECT principal, connection_id FROM connections WHERE app_key = ?1)",
+                 "UPDATE catalog_actions SET ask_first = 1, generation = generation + 1
+                          WHERE name = ?2 AND ask_first = 0 AND (principal, connection_id) IN
+                            (SELECT principal, connection_id FROM connections WHERE app_key = ?1)
+                          AND (principal, connection_id) NOT IN
+                            (SELECT connection_principal, connection_id FROM agent_move_frozen_connection)",
                 (key, &action.name),
             )?;
         }
@@ -1459,8 +1461,10 @@ pub(super) fn upsert_manifest_on_conn(
     {
         let mut statement = conn.prepare(
             "SELECT principal, connection_id FROM connections
-                     WHERE app_key = ?1 AND status != 'revoked'
-                     ORDER BY principal, connection_id",
+                      WHERE app_key = ?1 AND status != 'revoked'
+                      AND (principal, connection_id) NOT IN
+                         (SELECT connection_principal, connection_id FROM agent_move_frozen_connection)
+                      ORDER BY principal, connection_id",
         )?;
         let connections: Vec<(String, String)> = statement
             .query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?

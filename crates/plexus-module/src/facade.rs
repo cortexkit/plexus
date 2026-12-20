@@ -1193,7 +1193,7 @@ fn facade_tool_reply_inner(
                 .engine
                 .clone()
                 .with_connector_home_guard(Arc::new(move |connection_id: &str| {
-                    home.refusal_for(guard_store.connector_home_lease(connection_id))
+                    home.refusal_for(guard_store.vendor_connector_home_lease(connection_id))
                         .or_else(|| guard_budget.expired().then(request_expired_reply))
                 }));
             blocking_section(|| {
@@ -1211,11 +1211,13 @@ fn facade_tool_reply_inner(
                     return flow_plugin::dispatch(engine, request, &budget);
                 }
                 let result = if name == manifest::INVOKE_TOOL {
-                    engine.invoke_held_with_usage(
-                        request,
-                        held_deadline,
-                        budget_attribution.clone(),
-                    )
+                    connector_home::with_local_bot(|| {
+                        engine.invoke_held_with_usage(
+                            request,
+                            held_deadline,
+                            budget_attribution.clone(),
+                        )
+                    })
                 } else {
                     engine.invoke_held(request, held_deadline)
                 };

@@ -45,7 +45,7 @@ impl PlexusStore {
     }
 
     /// Bot dispatch checks the Fonso's residence rather than the fleet watch
-    /// lease. Generic invokes and operator setup still use the ordinary check.
+    /// lease. Operator setup still uses the ordinary check.
     pub fn vendor_connector_home_lease(&self, connection_id: &str) -> ConnectorHomeLease {
         self.connection_lease(connection_id, true)
     }
@@ -113,7 +113,10 @@ impl PlexusStore {
         let connection = self
             .action_request(principal, request_id)
             .map(|request| request.map(|request| request.connection_id));
-        self.lease_of(connection)
+        match connection {
+            Ok(Some(connection_id)) => self.vendor_connector_home_lease(&connection_id),
+            Ok(None) | Err(_) => ConnectorHomeLease::Required,
+        }
     }
 
     /// Classify an act on the call `carrier` holds under `call_key`.

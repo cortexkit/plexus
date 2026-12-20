@@ -1885,11 +1885,20 @@ where
         {
             return Ok(());
         }
-        match self
+        let verdict = self
             .github_agent_registry
             .as_ref()
-            .map(|registry| registry.bot_residence(&agent))
+            .map(|registry| registry.bot_residence(&agent));
+        // The residence registry can block. The bot may freeze during the
+        // lookup while the agent who owns it still lives on this computer.
+        if let Some(gate) = self
+            .store
+            .github_bot_move_gate(&agent)
+            .map_err(|_| Denial::StoreFailure)?
         {
+            return Err(Denial::AgentMove(gate));
+        }
+        match verdict {
             None | Some(BotResidence::Local) => Ok(()),
             Some(BotResidence::Remote(remote)) => Err(Denial::AgentMove(BotMoveGate::Moved {
                 holder_box: remote.map(|holder| holder.holder_box),
@@ -2806,6 +2815,11 @@ where
         if !self.request_admin(&request, decider)? {
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
+        self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
+        let bot_linked = self
+            .store
+            .github_bot_request_linked(principal, request_id)
+            .map_err(|_| Denial::StoreFailure)?;
         // The generic Requests page cannot show the complete Send preview.
         // Keep the request pending so the person can answer its own card.
         if request
@@ -2842,6 +2856,25 @@ where
         // answered the request's card on their phone: withdraw the card so
         // the phone no longer offers a decision.
         self.withdraw_consent_card(&request);
+        if bot_linked {
+            // Only bot_request can claim this nonce and send with its receipt.
+            self.audit_approval_resolution(&request, decider, crate::scope::APPROVED_WAITING);
+            return Ok(DispatchOutcome {
+                reservation_id: request_id.into(),
+                reconciliation: None,
+                transmission: TransmissionState::NotSent,
+                retryability: Retryability::AutoRetryable,
+                read_retry_override: None,
+                retry_after_ms: None,
+                error_signal: None,
+                outcome: TransportOutcome::NotSent {
+                    code: crate::scope::APPROVED_WAITING.into(),
+                    message:
+                        "The approval is recorded; retry the GitHub bot request with the same nonce"
+                            .into(),
+                },
+            });
+        }
         self.dispatch_approved(request, decider)
     }
 
@@ -2979,6 +3012,7 @@ where
         if !self.request_admin(&request, decider)? {
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
+        self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
         let denied = self
             .store
             .decide_action_request(principal, request_id, false, decider)

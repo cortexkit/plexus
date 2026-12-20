@@ -209,7 +209,8 @@ pub(super) async fn download(
                 "cut_item_missing" if offset == 0 => return Ok(None),
                 "cut_import_pending" | "cut_not_published" => return Err(ErrorBody::new(
                     RefusalCode::CutNotReady, "The sealed GitHub bot cut is not ready to read")),
-                "cut_takeover_closed" | "cut_digest_mismatch" | "verify_failed" | "below_floor"
+                "cut_takeover_closed" | "cut_digest_mismatch" | "cut_range_not_local"
+                | "offset_out_of_range" | "verify_failed" | "below_floor"
                 | "cut_item_missing" => return Err(read_error()),
                 _ => return Err(unavailable()),
             },

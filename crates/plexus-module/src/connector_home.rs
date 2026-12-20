@@ -669,7 +669,7 @@ pub(crate) fn tool_call_refusal(
         ToolLease::NotNeeded => ConnectorHomeLease::NotNeeded,
         ToolLease::ByConnection(ActConnection::InvokeArgument) => text("connection")
             .map_or(ConnectorHomeLease::Required, |connection| {
-                store.connector_home_lease(connection)
+                store.vendor_connector_home_lease(connection)
             }),
         ToolLease::ByConnection(ActConnection::Request) => text("request_id")
             .map_or(ConnectorHomeLease::Required, |request_id| {

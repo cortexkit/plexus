@@ -76,7 +76,10 @@ async fn dispatch_live(
 ) -> Result<Value, ErrorBody> {
     let result = dispatch(state.store(), peers, body).await?;
     let envelope: Envelope = serde_json::from_slice(body).expect("dispatch decoded the envelope");
-    let activating = envelope.method == Op::Activate.method();
+    // Either reply can settle a lost activation reply in the driver. Repair
+    // an installed cut's router entry before reporting that it is ready.
+    let activating =
+        envelope.method == Op::Activate.method() || envelope.method == Op::Status.method();
     if activating || envelope.method == Op::Release.method() {
         let cut = envelope.params["cutId"]
             .as_str()
@@ -92,6 +95,9 @@ async fn dispatch_live(
                             plexus_core::diag!(error catalog: "Moved bot transport registration failed for {connection}: {error}");
                             unavailable()
                         })?;
+                    if !runtime.rest_transport.has_connection(&connection) {
+                        return Err(unavailable());
+                    }
                 } else {
                     runtime.rest_transport.unregister_connection(&connection);
                     runtime.mcp_transport.unregister_connection(&connection);
@@ -154,7 +160,9 @@ async fn dispatch(
         }
         return Err(invalid_request("Service Connections only holds agent refs"));
     }
-    if !matches!(request.op(), Op::Busy | Op::Diverged) && refs.is_some_and(|refs| refs.len() > 1) {
+    if !matches!(request.op(), Op::Busy | Op::Diverged | Op::Status)
+        && refs.is_some_and(|refs| refs.len() > 1)
+    {
         return Err(invalid_request("A GitHub bot cut can name only one Fonso"));
     }
     if envelope.params.get("carried").is_some() {

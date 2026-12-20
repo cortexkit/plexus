@@ -2,7 +2,7 @@
 //! never selects a connection's generic credential binding or transport config.
 
 use super::super::PlexusStore;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub(super) const MAGIC: &[u8] = b"ck-plexus-agent/1\n";
@@ -111,6 +111,14 @@ move_row!(Receipt, "github_bot_receipt", {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ApprovalDecision {
+    nonce: String,
+    request_id: String,
+    expires_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Document {
     pub key_live: bool,
     handle: Handle,
@@ -123,6 +131,8 @@ pub struct Document {
     policy_applied: Option<PolicyApplied>,
     package_decision: Option<PackageDecision>,
     receipts: Vec<Receipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    approval_decisions: Vec<ApprovalDecision>,
 }
 
 #[derive(Debug)]
@@ -146,6 +156,30 @@ impl Document {
             &self.handle.connection_principal,
             &self.handle.connection_id,
         )
+    }
+
+    pub(super) fn receipt_conflict(&self, conn: &Connection) -> rusqlite::Result<Option<String>> {
+        let mut query = conn.prepare(
+            "SELECT request_fingerprint,state,outcome FROM github_bot_receipt
+            WHERE agent_id=?1 AND request_nonce=?2",
+        )?;
+        for incoming in &self.receipts {
+            let local: Option<(String, String, Option<String>)> = query
+                .query_row(params![incoming.agent_id, incoming.request_nonce], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .optional()?;
+            if local.is_some_and(|(fingerprint, state, outcome)| {
+                fingerprint != incoming.request_fingerprint
+                    || state != incoming.state
+                    || outcome != incoming.outcome
+            }) {
+                return Ok(Some(
+                    "The local GitHub bot has a different receipt for an incoming nonce".into(),
+                ));
+            }
+        }
+        Ok(None)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, DocumentError> {
@@ -237,6 +271,25 @@ impl Document {
                     && serde_json::from_str::<serde_json::Value>(&row.schema_json).is_ok()
             })
             && ascending(self.grants.iter().map(|row| row.grant_id.as_str()))
+            && ascending(
+                self.approval_decisions
+                    .iter()
+                    .map(|decision| decision.nonce.as_str()),
+            )
+            && self.approval_decisions.iter().all(|decision| {
+                !decision.request_id.is_empty()
+                    && decision.expires_at > 0
+                    && self
+                        .receipts
+                        .binary_search_by(|row| row.request_nonce.cmp(&decision.nonce))
+                        .is_ok_and(|i| {
+                            self.receipts[i].state == "refused"
+                                && matches!(
+                                    self.receipts[i].refusal_code.as_deref(),
+                                    Some("approval_denied" | "approval_expired")
+                                )
+                        })
+            })
             && self.default_grant_revoked_at_ms.is_none_or(|revoked| {
                 revoked > 0 && owner == "direct" && stable_default_id(connection).is_some()
             })
@@ -330,8 +383,41 @@ impl Document {
         let policy_applied =
             PolicyApplied::select(conn, "WHERE service='github' AND agent=?1", [agent])?.pop();
         let package_decision = PackageDecision::select(conn, "WHERE agent_id=?1", [agent])?.pop();
-        let receipts = Receipt::select(conn,
-            "WHERE agent_id=?1 AND state IN ('completed','refused','outcome_unknown') ORDER BY request_nonce", [agent])?;
+        let now = crate::storage::now_ms();
+        let mut receipts = Receipt::select(conn,
+            "WHERE agent_id=?1 AND (state IN ('completed','refused','outcome_unknown') OR
+              (state='pending_approval' AND EXISTS (SELECT 1 FROM action_requests a WHERE a.principal=?2 AND a.connection_id=?3
+               AND a.agent_id=?1 AND a.request_id=github_bot_receipt.action_request_id
+               AND (a.status IN ('denied','expired') OR a.expires_at<=?4)))) ORDER BY request_nonce",
+            params![agent, principal, id, now])?;
+        let mut approval_decisions = Vec::new();
+        for receipt in receipts
+            .iter_mut()
+            .filter(|row| row.state == "pending_approval")
+        {
+            let (request_id, status, expires_at): (String, String, i64) = conn.query_row(
+                "SELECT a.request_id,a.status,a.expires_at FROM action_requests a JOIN github_bot_receipt r
+                    ON a.request_id=r.action_request_id WHERE a.principal=?1 AND a.connection_id=?2 AND a.agent_id=?3
+                    AND r.agent_id=?3 AND r.request_nonce=?4", params![principal,id,agent,receipt.request_nonce],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+            let code = if expires_at <= now || status == "expired" {
+                "approval_expired"
+            } else {
+                "approval_denied"
+            };
+            receipt.state = "refused".into();
+            // This nonce can only replay the terminal result. Do not retain
+            // the pending call's authority or its planned vendor effects.
+            receipt.authority_baseline = None;
+            receipt.effects = "[]".into();
+            receipt.refusal_code = Some(code.into());
+            receipt.outcome = Some(serde_json::json!({"status":"refused","refusal_code":code,"retry_same_nonce":false}).to_string());
+            approval_decisions.push(ApprovalDecision {
+                nonce: receipt.request_nonce.clone(),
+                request_id,
+                expires_at,
+            });
+        }
         let mut query = conn.prepare(
             "SELECT repository FROM github_repo_binding WHERE app_handle_id=?1 ORDER BY repository",
         )?;
@@ -350,6 +436,7 @@ impl Document {
             policy_applied,
             package_decision,
             receipts,
+            approval_decisions,
         };
         if !snapshot.valid_for(agent) {
             return Err(rusqlite::Error::InvalidQuery);

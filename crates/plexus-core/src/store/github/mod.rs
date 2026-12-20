@@ -424,7 +424,9 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
     for GithubGovernanceSeams<S>
 {
     fn prepare_invoke(&self, request: &mut AuthorizationRequest) -> Result<(), ResolverDenial> {
-        if request.action != "github.issue.search" || request.resolved_github_search() {
+        if request.resolved_github_search()
+            || (request.action != "github.issue.search" && request.args.get("repository").is_none())
+        {
             return Ok(());
         }
         let Some(connection) = self
@@ -442,6 +444,22 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
             return Ok(());
         }
         self.resolve_invoke(request)?;
+        if request.action != "github.issue.search" {
+            // The repository selector belongs to Plexus's binding check, not
+            // the vendor schema or the vendor's request body.
+            if let Some(repository) = request
+                .args
+                .as_object_mut()
+                .and_then(|args| args.remove("repository"))
+            {
+                *request = request.clone().with_resolved_repository(
+                    repository
+                        .as_str()
+                        .ok_or(ResolverDenial::RepositoryUnbound)?,
+                );
+            }
+            return Ok(());
+        }
         let repositories = request.args["repositories"]
             .as_array()
             .ok_or(ResolverDenial::RepositoryUnbound)?;

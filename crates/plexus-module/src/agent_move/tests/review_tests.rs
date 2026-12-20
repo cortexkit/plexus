@@ -1,5 +1,7 @@
 use super::*;
 
+mod followup;
+
 const CONNECTION: &str = "github-handle-app-x";
 const DEFAULT_GRANT: &str = "github-default:basal:github-handle-app-x";
 
@@ -67,16 +69,26 @@ async fn activation_routes_the_first_resident_read_and_release_unregisters_the_s
         agent_registry::StubAgentRegistry, github::credential::test_support::FixedHandleReadToken,
     };
     let (endpoint, vendor) = crate::test_http::FixedRequestServer::start(
-        1,
+        2,
         "moved bot first read",
-        |_, raw| {
-            assert!(raw.starts_with("GET /repos/o/x HTTP/"), "{raw}");
-            let body = r#"{"full_name":"o/x"}"#;
+        |index, raw| {
+            let body = if index == 0 {
+                assert!(raw.starts_with("GET /repos/o/x HTTP/"), "{raw}");
+                r#"{"full_name":"o/x"}"#
+            } else {
+                assert!(
+                    raw.starts_with("GET /repos/o/x/issues/1/comments HTTP/"),
+                    "{raw}"
+                );
+                r#"[{"id":99}]"#
+            };
             format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
         },
     );
-    let (_, source, _, _source_scratch) =
-        crate::test_fixtures::imported_runtime_with_actions(&["github.repo.get"]);
+    let (_, source, _, _source_scratch) = crate::test_fixtures::imported_runtime_with_actions(&[
+        "github.repo.get",
+        "github.issue_comments.list",
+    ]);
     let (destination, _destination_scratch) = empty_store();
     destination
         .upsert_manifest(
@@ -115,6 +127,12 @@ async fn activation_routes_the_first_resident_read_and_release_unregisters_the_s
         serde_json::from_slice(&send_bound(&state, "aft", Some(head(Some(AGENT))), &body).await)
             .unwrap();
     assert_eq!(reply["result"]["body"]["full_name"], "o/x", "{reply}");
+    let invoke = json!({"name":"invoke","arguments":{"op":"call","connection":CONNECTION,"action":"github.issue_comments.list",
+        "args":{"repository":"o/x","owner":"o","repo":"x","issue_number":1}}});
+    let reply: Value =
+        serde_json::from_slice(&send_bound(&state, "aft", Some(head(Some(AGENT))), &invoke).await)
+            .unwrap();
+    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
     vendor.join().unwrap();
 
     let source_runtime = crate::runtime_for_test(source.clone());
@@ -312,6 +330,8 @@ async fn sealed_read_refusals_distinguish_terminal_failures_from_not_ready() {
     for (wire, code) in [
         ("cut_digest_mismatch", RefusalCode::DigestMismatch),
         ("cut_takeover_closed", RefusalCode::DigestMismatch),
+        ("cut_range_not_local", RefusalCode::DigestMismatch),
+        ("offset_out_of_range", RefusalCode::DigestMismatch),
         ("cut_import_pending", RefusalCode::CutNotReady),
         ("cut_not_published", RefusalCode::CutNotReady),
     ] {
@@ -457,14 +477,8 @@ async fn governance_fences_generic_handle_reads_before_vault_and_after_mint() {
             }
         }
     }
-    let (runtime, store, transport, scratch) =
+    let (runtime, store, transport, _scratch) =
         crate::test_fixtures::imported_runtime_with_actions(&["github.issue_comments.list"]);
-    // Give the generic invoke a declared routing field so the fixture would
-    // otherwise reach the token provider, independently of schema rejection.
-    let sql = rusqlite::Connection::open(&scratch).unwrap();
-    sql.execute("UPDATE catalog_actions SET schema_json=json_set(schema_json,'$.properties.repository',json('{\"type\":\"string\"}')),
-        reviewed_schema_json=json_set(reviewed_schema_json,'$.properties.repository',json('{\"type\":\"string\"}'))
-        WHERE connection_id=?1 AND name='github.issue_comments.list'", [CONNECTION]).unwrap();
     let registry = Arc::new(Registry(AtomicBool::new(false)));
     let called = Arc::new(AtomicUsize::new(0));
     let (began, minted) = mpsc::sync_channel(1);
