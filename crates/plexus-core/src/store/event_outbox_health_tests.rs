@@ -121,7 +121,9 @@ fn measure_event_outbox_health_at_production_scale() {
                  SELECT event_key,event_id,'github_issue_changed',101,'acme/repo',created_at_ms,
                      CASE WHEN created_at_ms NOT IN (1,3,4,6,7,9,10,12) THEN 1 END,
                      payload, CASE WHEN created_at_ms%10!=9 OR created_at_ms<=12 THEN payload END,
-                     'digest', CASE WHEN created_at_ms NOT IN (2,3,5,6,7,8,11,12)
+                     -- A stored v2 body always has its digest, and a row without v2
+                     -- has neither (only a hub row whose v2 didn't fit keeps the digest alone).
+                     CASE WHEN created_at_ms%10!=9 OR created_at_ms<=12 THEN 'digest' END, CASE WHEN created_at_ms NOT IN (2,3,5,6,7,8,11,12)
                          AND (created_at_ms%10!=9 OR created_at_ms<=12) THEN 1 END
                  FROM trigger_events;
                  INSERT INTO trigger_events
