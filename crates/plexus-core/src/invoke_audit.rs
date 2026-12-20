@@ -16,6 +16,12 @@ const TARGET_LIMIT: usize = 20;
 
 // Match decision gates, not the action name or arguments. Authorization is
 // also used by background and diagnostic tools, which journal a separate gate.
+/// How far after its decision row a call's dispatch row may be written: the
+/// 60-second reservation plus the longest transport timeout, with room to spare.
+const DISPATCH_WINDOW_MS: i64 = 10 * 60 * 1000;
+/// Allows for a small backward step of the wall clock between the two writes.
+const DISPATCH_SKEW_MS: i64 = 1000;
+
 const INVOKE_GATES: &[&str] = &[
     "resolver",
     "connection",
@@ -115,6 +121,56 @@ pub struct InvokeAuditRows {
     more: bool,
 }
 
+/// One page of invoke decisions, newest first. Parameters: ?1 owner, ?2
+/// connection filter, ?3 Fonso filter, ?4 page cursor, ?5 catalog principal,
+/// ?6 row count, then one per entry of `INVOKE_GATES`.
+fn invoke_audit_sql() -> String {
+    let gates = (7..7 + INVOKE_GATES.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "SELECT d.journal_id, d.ts, d.agent_id, d.peer_fingerprint, d.pairing_id,
+                d.connection_id, c.app_key,
+                CASE WHEN json_valid(m.manifest_json) THEN json_extract(m.manifest_json,'$.name') END,
+                d.action, a.title, d.decision, d.reason_code, d.args_redaction_summary,
+                COALESCE(rule.rule_id,d.rule_id), COALESCE(d.card_ref,card.card_ref),
+                d.held_request_id,
+                -- request_id has no index, so each lookup seeks the dispatch row by
+                -- owner and time. A direct call dispatches within its reservation
+                -- and transport timeout. A held request's outcome is copied to
+                -- settled_outcome when its dispatch row is written; only requests
+                -- settled before that copy existed search forward from the decision.
+                COALESCE(held.settled_outcome, CASE
+                    WHEN d.held_request_id IS NOT NULL AND held.claimed_request_id IS NOT NULL THEN (
+                    SELECT sent.outcome FROM audit_journal sent INDEXED BY idx_audit_principal_ts
+                    WHERE sent.principal=d.principal AND sent.ts >= d.ts - {DISPATCH_SKEW_MS}
+                      AND sent.gate='dispatch' AND sent.outcome IS NOT NULL
+                      AND sent.request_id=held.claimed_request_id
+                    ORDER BY sent.journal_id LIMIT 1)
+                    WHEN d.held_request_id IS NULL AND d.decision='allow'
+                     AND d.card_ref IS NULL AND d.request_id IS NOT NULL THEN (
+                    SELECT sent.outcome FROM audit_journal sent INDEXED BY idx_audit_principal_ts
+                    WHERE sent.principal=d.principal
+                      AND sent.ts BETWEEN d.ts - {DISPATCH_SKEW_MS} AND d.ts + {DISPATCH_WINDOW_MS}
+                      AND sent.gate='dispatch' AND sent.outcome IS NOT NULL
+                      AND sent.request_id=d.request_id
+                    ORDER BY sent.journal_id LIMIT 1) END), m.manifest_json
+         FROM audit_journal d
+         LEFT JOIN action_requests held ON held.principal=d.principal AND held.request_id=d.held_request_id
+         LEFT JOIN federated_card_records card ON card.owner_principal=d.principal AND card.id=d.held_request_id
+         LEFT JOIN target_rules rule ON rule.owner=d.principal AND rule.rule_id=d.rule_id
+         LEFT JOIN connections c ON c.principal=d.principal AND c.connection_id=d.connection_id
+         LEFT JOIN app_manifests m ON m.principal=?5 AND m.key=c.app_key
+         LEFT JOIN catalog_actions a ON a.principal=d.principal AND a.connection_id=d.connection_id AND a.name=d.action
+         WHERE d.principal=?1 AND (?2 IS NULL OR d.connection_id=?2)
+           AND (?3 IS NULL OR (d.agent_id=?3 AND d.peer_fingerprint IS NULL AND d.pairing_id IS NULL))
+           AND (?4 IS NULL OR d.journal_id < ?4) AND d.outcome IS NULL
+           AND d.gate IN ({gates})
+         ORDER BY d.journal_id DESC LIMIT ?6"
+    )
+}
+
 impl PlexusStore {
     pub fn invoke_audit_rows(
         &self,
@@ -123,41 +179,22 @@ impl PlexusStore {
     ) -> Result<InvokeAuditRows, StoreError> {
         let limit = filter.limit.unwrap_or(50).clamp(1, 100);
         let mut candidates: Vec<_> = self.inner.with_read(|conn| {
-            let gates = (7..7 + INVOKE_GATES.len()).map(|index| format!("?{index}")).collect::<Vec<_>>().join(",");
-            let mut query = conn.prepare(&format!(
-                "SELECT d.journal_id, d.ts, d.agent_id, d.peer_fingerprint, d.pairing_id,
-                        d.connection_id, c.app_key,
-                        CASE WHEN json_valid(m.manifest_json) THEN json_extract(m.manifest_json,'$.name') END,
-                        d.action, a.title, d.decision, d.reason_code, d.args_redaction_summary,
-                        COALESCE(rule.rule_id,d.rule_id), COALESCE(d.card_ref,card.card_ref),
-                        d.held_request_id,
-                        COALESCE(held.settled_outcome, (
-                            SELECT sent.outcome FROM audit_journal sent
-                            WHERE sent.principal=d.principal AND sent.gate='dispatch'
-                              AND sent.outcome IS NOT NULL AND sent.request_id=CASE
-                                WHEN d.held_request_id IS NOT NULL THEN held.claimed_request_id
-                                WHEN d.decision='allow' AND d.card_ref IS NULL THEN d.request_id END
-                            ORDER BY sent.journal_id LIMIT 1
-                         )), m.manifest_json
-                 FROM audit_journal d
-                 LEFT JOIN action_requests held ON held.principal=d.principal AND held.request_id=d.held_request_id
-                 LEFT JOIN federated_card_records card ON card.owner_principal=d.principal AND card.id=d.held_request_id
-                 LEFT JOIN target_rules rule ON rule.owner=d.principal AND rule.rule_id=d.rule_id
-                 LEFT JOIN connections c ON c.principal=d.principal AND c.connection_id=d.connection_id
-                 LEFT JOIN app_manifests m ON m.principal=?5 AND m.key=c.app_key
-                 LEFT JOIN catalog_actions a ON a.principal=d.principal AND a.connection_id=d.connection_id AND a.name=d.action
-                 WHERE d.principal=?1 AND (?2 IS NULL OR d.connection_id=?2)
-                   AND (?3 IS NULL OR (d.agent_id=?3 AND d.peer_fingerprint IS NULL AND d.pairing_id IS NULL))
-                   AND (?4 IS NULL OR d.journal_id < ?4) AND d.outcome IS NULL
-                   AND d.gate IN ({gates})
-                 ORDER BY d.journal_id DESC LIMIT ?6"
-            ))?;
+            let mut query = conn.prepare(&invoke_audit_sql())?;
             let count = (limit + 1) as i64;
             let params: [&dyn rusqlite::ToSql; 6] = [
-                &principal, &filter.connection_id, &filter.agent_id, &filter.cursor, &CATALOG_PRINCIPAL, &count,
+                &principal,
+                &filter.connection_id,
+                &filter.agent_id,
+                &filter.cursor,
+                &CATALOG_PRINCIPAL,
+                &count,
             ];
             let rows = query.query_map(
-                rusqlite::params_from_iter(params.into_iter().chain(INVOKE_GATES.iter().map(|gate| gate as &dyn rusqlite::ToSql))),
+                rusqlite::params_from_iter(
+                    params
+                        .into_iter()
+                        .chain(INVOKE_GATES.iter().map(|gate| gate as &dyn rusqlite::ToSql)),
+                ),
                 candidate_from_row,
             )?;
             rows.collect()

@@ -320,3 +320,86 @@ fn limits_count_and_serialized_bytes_without_skipping_rows() {
     assert_eq!(clamped.entries.len(), 100);
     assert_eq!(clamped.next_cursor, Some(2));
 }
+
+/// The dispatch outcome lookup runs once per listed row. `request_id` has no
+/// index, so it must seek by owner and time; a scan of the whole journal per
+/// row made one history page take tens of seconds on a 1.2 million row store.
+#[test]
+fn dispatch_outcome_lookup_seeks_by_owner_and_time() {
+    let (_scratch, _store, db) = fixture();
+    let plan = db
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", invoke_audit_sql()))
+        .unwrap()
+        .query_map(
+            rusqlite::params_from_iter(
+                [
+                    Value::from("owner"),
+                    Value::from("mail"),
+                    Value::Null,
+                    Value::Null,
+                    Value::from("system"),
+                    Value::from(51),
+                ]
+                .into_iter()
+                .chain(INVOKE_GATES.iter().map(|gate| Value::from(*gate)))
+                .map(|value| match value {
+                    Value::String(text) => rusqlite::types::Value::Text(text),
+                    Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap()),
+                    _ => rusqlite::types::Value::Null,
+                }),
+            ),
+            |row| row.get::<_, String>(3),
+        )
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(
+        plan.iter().any(|line| line.contains(
+            "SEARCH sent USING INDEX idx_audit_principal_ts (principal=? AND ts>? AND ts<?)"
+        )),
+        "{plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|line| line.starts_with("SCAN sent")),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn dispatch_outcome_is_found_within_its_window_only() {
+    let (_scratch, store, db) = fixture();
+    let window = DISPATCH_WINDOW_MS;
+    db.execute_batch(&format!(
+        "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+            VALUES ('owner','mail','mail-app','active',1,1);
+         INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id)
+            VALUES (1000,'owner','owner','owner','mail','send','allow','credential_resolved','credential','near'),
+                   (2000,'owner','owner','owner','mail','send','allow','credential_resolved','credential','late'),
+                   (3000,'owner','owner','owner','mail','send','deny','policy_blocked','policy','refused');
+         INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id,outcome)
+            VALUES (6000,'owner','owner','owner','mail','send','allow','sent','dispatch','near','succeeded'),
+                   ({late},'owner','owner','owner','mail','send','allow','sent','dispatch','late','succeeded'),
+                   (3500,'owner','owner','owner','mail','send','allow','sent','dispatch','refused','succeeded');",
+        late = 2000 + window + 1,
+    ))
+    .unwrap();
+    let page = serde_json::to_value(page(&store, InvokeAuditFilter::default())).unwrap();
+    // A direct call's entry carries no request id; find it by its time.
+    let outcome = |request: &str| {
+        let ts = match request {
+            "near" => 1000,
+            "late" => 2000,
+            _ => 3000,
+        };
+        page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["ts"] == ts)
+            .unwrap_or_else(|| panic!("no entry for {request}: {page}"))["outcome_code"]
+            .clone()
+    };
+    assert_eq!(outcome("near"), json!("succeeded"), "{page}");
+    assert_eq!(outcome("late"), Value::Null, "{page}");
+    assert_eq!(outcome("refused"), Value::Null, "{page}");
+}
