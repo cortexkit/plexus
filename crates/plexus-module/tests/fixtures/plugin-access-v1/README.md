@@ -41,6 +41,22 @@ row before and after capability metadata backfill, and its revoke reply.
 `notice-publish.json` captures the declared v1 event on the event stream, not
 a live subject: `ck.<acct>.event.plexus.plugin_access_changed.v1`.
 
+`grant-instances.json` captures replies and broker publications for a grant,
+a reread, a revoke, and a regrant, then a shared module grant revoke and
+restoration. A granted `plugin_access.get` reply names the current pair of
+live grant rows with `grant_instance`; an off reply omits it. Notices with
+`cause: "granted"` name the new instance and notices with `cause: "revoked"`
+name the withdrawn one. `offer-change-publish.json` captures an upgrade's
+offer notice with `cause: "tools_changed"` and the live instance. Older
+notices lack both members. An authority-preserving upgrade changes the
+instance without its own grant notice, so compare a notice with
+`plugin_access.get` and treat a different instance as stale. Instances are
+for equality comparison only, not request inputs or authority. The switch
+samples use placeholders for instances minted from random request IDs.
+
+To recapture the publications, run `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access_grant_instances_match_captured_publications`
+and `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib upgrade_offered_tools_publish_tools_changed_with_the_new_instance`.
+
 `revoke-confirmation-refusals.json` pins the same refusal bytes as grant
 confirmation for direct plugin, Permissions, and admin grant revokes.
 

@@ -81,12 +81,18 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let phone_bytes = format!("{},", serde_json::to_string(&json!({"surface":"management", "name":crate::connections_app::EMAIL_SENDERS, "audience":["phone"]})).unwrap());
     assert_eq!(comparable.matches(&operation_bytes).count(), 1);
     assert_eq!(comparable.matches(&phone_bytes).count(), 1);
-    // plugin_access_changed bodies gained optional title and summary members.
-    // Take their schemas out before the earlier pins, which predate them.
+    // Take the optional plugin_access_changed additions out of pins that predate them.
     let plugin_schema =
         plexus_core::event_body_schema::for_event(plexus_core::event_key::PLUGIN_ACCESS_CHANGED, 1)
             .unwrap();
-    let mut before_labels = comparable.clone();
+    let mut before_instances = comparable.clone();
+    for member in ["cause", "grant_instance"] {
+        let schema = serde_json::to_string(&plugin_schema["properties"][member]).unwrap();
+        let bytes = format!("\"{member}\":{schema},");
+        assert_eq!(before_instances.matches(&bytes).count(), 1, "{member}");
+        before_instances = before_instances.replacen(&bytes, "", 1);
+    }
+    let mut before_labels = before_instances.clone();
     for member in ["title", "summary"] {
         let schema = serde_json::to_string(&plugin_schema["properties"][member]).unwrap();
         let bytes = format!(",\"{member}\":{schema}");
@@ -185,8 +191,13 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         "registration HELLO bytes outside build provenance and the final doctor capability changed"
     );
     assert_eq!(
-        plexus_core::jcs::sha256_hex(comparable.as_bytes()),
+        plexus_core::jcs::sha256_hex(before_instances.as_bytes()),
         "331923b0721600d4836e60aaf4c2deab927feffb100ce342e32eefe9469f36ad",
+        "registration HELLO bytes before the plugin-access instance additions changed"
+    );
+    assert_eq!(
+        plexus_core::jcs::sha256_hex(comparable.as_bytes()),
+        "560d8254fc1a22de2f395eb527186369e353204f6997f595f1a904e3c4a4de4b",
         "registration HELLO bytes outside build provenance changed"
     );
 }

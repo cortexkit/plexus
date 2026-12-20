@@ -1,6 +1,7 @@
 use super::*;
 use crate::grant_journal::{self, Revocation};
 use crate::manifest::Risk;
+use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,11 +10,21 @@ pub enum PluginAccessState {
     Granted,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginPairChangeCause {
+    Granted,
+    Revoked,
+    ToolsChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginPairChange {
     pub package: String,
     pub agent_id: String,
     pub state: PluginAccessState,
+    pub cause: PluginPairChangeCause,
+    /// Opaque equality marker for the two live grant rows, never an input or authorization credential.
+    pub grant_instance: String,
     /// The install's display name and one-line summary, read in the same
     /// write that changed access, so a notice for a removed plugin still
     /// names it. `None` when the install has no stored value.
@@ -85,7 +96,7 @@ pub enum PluginGrantOutcome {
     },
 }
 
-type Pairs = BTreeSet<(String, String)>;
+pub(super) type PairInstances = BTreeMap<(String, String), String>;
 
 #[derive(Default)]
 pub(in crate::storage) struct RecoveryFence {
@@ -96,11 +107,11 @@ pub(in crate::storage) struct RecoveryFence {
 struct PendingRecovery {
     // Connection id -> package. Readers check this without waiting for SQLite.
     packages: BTreeMap<String, String>,
-    granted_before: Pairs,
+    granted_before: PairInstances,
 }
 
 impl RecoveryFence {
-    pub(super) fn begin(&self, packages: BTreeMap<String, String>, granted_before: Pairs) {
+    pub(super) fn begin(&self, packages: BTreeMap<String, String>, granted_before: PairInstances) {
         *self.pending.lock().expect("plugin recovery lock") = Some(PendingRecovery {
             packages,
             granted_before,
@@ -254,15 +265,29 @@ impl Grants {
         (modules.next().is_none() && candidate.complete(served)).then_some(candidate)
     }
 
-    pub(super) fn pairs(&self, package: &str, served: Option<&Served>, now: i64) -> Pairs {
-        let Some(served) = served.filter(|served| self.module(served, now).is_some()) else {
-            return Pairs::new();
-        };
+    // Use the lowest grant id among the calling agent's complete invoke grants;
+    // the store reads each agent's rows in that order.
+    fn agent_grants<'a>(&'a self, served: &'a Served) -> impl Iterator<Item = (&'a str, &'a str)> {
         self.0
             .iter()
             .filter(|grant| grant.plugin_invoke && grant.complete(served))
-            .filter_map(|grant| Some((package.to_owned(), grant.agent_id.clone()?)))
-            .collect()
+            .filter_map(|grant| Some((grant.agent_id.as_deref()?, grant.id.as_str())))
+    }
+
+    pub(super) fn pairs(&self, package: &str, served: Option<&Served>, now: i64) -> PairInstances {
+        let Some(served) = served else {
+            return PairInstances::new();
+        };
+        let Some(module) = self.module(served, now) else {
+            return PairInstances::new();
+        };
+        let mut pairs = PairInstances::new();
+        for (agent, id) in self.agent_grants(served) {
+            pairs
+                .entry((package.to_owned(), agent.to_owned()))
+                .or_insert_with(|| grant_instance(id, &module.id));
+        }
+        pairs
     }
 }
 
@@ -286,7 +311,10 @@ fn map_grant(row: &rusqlite::Row<'_>) -> rusqlite::Result<Grant> {
 /// than several per plugin. A plugin whose installed manifest is missing or
 /// unreadable has no granted pair here; the per-pair reads fail instead.
 /// Recovery-pending plugins are not excluded; callers apply that rule.
-fn installed_pairs_on_conn(conn: &Connection, now: i64) -> rusqlite::Result<Pairs> {
+fn installed_pairs_on_conn(
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<BTreeSet<(String, String)>> {
     let mut grants = Grants::read_installed(conn)?;
     let mut query = conn.prepare(
         "SELECT i.package, i.connection_id, m.manifest_json FROM catalog_plugin_installs i
@@ -299,7 +327,7 @@ fn installed_pairs_on_conn(conn: &Connection, now: i64) -> rusqlite::Result<Pair
             row.get::<_, Option<String>>(2)?,
         ))
     })?;
-    let mut pairs = Pairs::new();
+    let mut pairs = BTreeSet::new();
     for install in installs {
         let (package, connection, manifest) = install?;
         let Some(grants) = grants.remove(&connection) else {
@@ -308,7 +336,13 @@ fn installed_pairs_on_conn(conn: &Connection, now: i64) -> rusqlite::Result<Pair
         let served = manifest
             .and_then(|json| parse_json_column::<AppManifest>(&json).ok())
             .and_then(|manifest| Served::new(&manifest));
-        pairs.extend(grants.pairs(&package, served.as_ref(), now));
+        if let Some(served) = served.filter(|served| grants.module(served, now).is_some()) {
+            pairs.extend(
+                grants
+                    .agent_grants(&served)
+                    .map(|(agent, _)| (package.clone(), agent.to_owned())),
+            );
+        }
     }
     Ok(pairs)
 }
@@ -342,6 +376,15 @@ impl JournalIds {
 
 fn journal_error(error: String) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(error.into())
+}
+
+fn grant_instance(agent_grant: &str, module_grant: &str) -> String {
+    let mut digest = Sha256::new();
+    for id in [agent_grant, module_grant] {
+        digest.update((id.len() as u64).to_be_bytes());
+        digest.update(id.as_bytes());
+    }
+    hex::encode(&digest.finalize()[..12])
 }
 
 fn grant_id(
@@ -667,34 +710,40 @@ fn one_package(install: &Install) -> BTreeMap<String, String> {
 }
 
 pub(super) fn pair_changes(
-    before: &Pairs,
-    after: &Pairs,
+    before: &PairInstances,
+    after: &PairInstances,
     labels: &Labels,
 ) -> Vec<PluginPairChange> {
-    before
-        .symmetric_difference(after)
-        .map(|key| {
-            let state = if before.contains(key) {
-                PluginAccessState::None
-            } else {
-                PluginAccessState::Granted
-            };
-            labelled(&key.0, &key.1, state, labels)
-        })
-        .collect()
+    let transitions = |from: &PairInstances, other: &PairInstances, state| {
+        from.iter()
+            .filter(|(key, _)| !other.contains_key(*key))
+            .map(|(key, instance)| labelled(key, state, instance, labels))
+            .collect::<Vec<_>>()
+    };
+    let mut changes = transitions(before, after, PluginAccessState::None)
+        .into_iter()
+        .chain(transitions(after, before, PluginAccessState::Granted))
+        .collect::<Vec<_>>();
+    changes.sort_unstable_by(|a, b| (&a.package, &a.agent_id).cmp(&(&b.package, &b.agent_id)));
+    changes
 }
 
-pub(super) fn labelled(
-    package: &str,
-    agent_id: &str,
+fn labelled(
+    (package, agent_id): &(String, String),
     state: PluginAccessState,
+    grant_instance: &str,
     labels: &Labels,
 ) -> PluginPairChange {
     let (title, summary) = labels.get(package).cloned().unwrap_or_default();
     PluginPairChange {
-        package: package.into(),
-        agent_id: agent_id.into(),
+        package: package.clone(),
+        agent_id: agent_id.clone(),
         state,
+        cause: match state {
+            PluginAccessState::Granted => PluginPairChangeCause::Granted,
+            PluginAccessState::None => PluginPairChangeCause::Revoked,
+        },
+        grant_instance: grant_instance.into(),
         title,
         summary,
     }
@@ -704,8 +753,8 @@ pub(super) fn current_pairs<'a>(
     conn: &Connection,
     packages: impl IntoIterator<Item = &'a String>,
     now: i64,
-) -> rusqlite::Result<Pairs> {
-    let mut pairs = Pairs::new();
+) -> rusqlite::Result<PairInstances> {
+    let mut pairs = PairInstances::new();
     for package in packages {
         if let Some(install) = install_for_package(conn, package)? {
             let served = Served::new(&installed_manifest(conn, &install)?);
@@ -716,28 +765,23 @@ pub(super) fn current_pairs<'a>(
     Ok(pairs)
 }
 
-/// The agent's access state for one installed plugin: granted only when a
+/// The agent's grant instance for one installed plugin, present only when a
 /// live module grant covers the served actions and a complete agent grant
 /// names the agent. Shared by `get` and `list` so the two cannot disagree.
 fn access_on_conn(
     conn: &Connection,
     install: &Install,
     agent_id: &str,
-) -> rusqlite::Result<PluginAccessState> {
+) -> rusqlite::Result<Option<String>> {
     let served = Served::new(&installed_manifest(conn, install)?);
     let grants = Grants::read(conn, &install.connection_id, false)?;
-    let granted = served.as_ref().is_some_and(|served| {
-        grants.module(served, now_ms()).is_some()
-            && grants
-                .0
-                .iter()
-                .any(|grant| grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served))
-    });
-    Ok(if granted {
-        PluginAccessState::Granted
-    } else {
-        PluginAccessState::None
-    })
+    Ok(served.as_ref().and_then(|served| {
+        let module = grants.module(served, now_ms())?;
+        let (_, agent) = grants
+            .agent_grants(served)
+            .find(|(holder, _)| *holder == agent_id)?;
+        Some(grant_instance(agent, &module.id))
+    }))
 }
 
 impl PlexusStore {
@@ -835,24 +879,37 @@ impl PlexusStore {
         agent_id: &str,
         package: &str,
     ) -> Result<PluginAccessState, StoreError> {
+        Ok(
+            if self
+                .catalog_plugin_grant_instance(agent_id, package)?
+                .is_some()
+            {
+                PluginAccessState::Granted
+            } else {
+                PluginAccessState::None
+            },
+        )
+    }
+
+    pub fn catalog_plugin_grant_instance(
+        &self,
+        agent_id: &str,
+        package: &str,
+    ) -> Result<Option<String>, StoreError> {
         let pending = || {
             self.plugin_recovery
                 .is_pending(|packages| packages.values().any(|name| name == package))
         };
         if pending() {
-            return Ok(PluginAccessState::None);
+            return Ok(None);
         }
-        let state = self.inner.with_read(|conn| {
+        let instance = self.inner.with_read(|conn| {
             let Some(install) = install_for_package(conn, package)? else {
-                return Ok(PluginAccessState::None);
+                return Ok(None);
             };
             access_on_conn(conn, &install, agent_id)
         })?;
-        Ok(if state == PluginAccessState::Granted && !pending() {
-            PluginAccessState::Granted
-        } else {
-            PluginAccessState::None
-        })
+        Ok(instance.filter(|_| !pending()))
     }
 
     /// One entry per installed plugin, sorted by package, with the state
@@ -879,14 +936,14 @@ impl PlexusStore {
                             packages.values().any(|name| name == &install.package)
                         })
                     };
-                    let mut state = if pending() {
-                        PluginAccessState::None
+                    let state = if !pending()
+                        && access_on_conn(conn, &install, agent_id)?.is_some()
+                        && !pending()
+                    {
+                        PluginAccessState::Granted
                     } else {
-                        access_on_conn(conn, &install, agent_id)?
+                        PluginAccessState::None
                     };
-                    if state == PluginAccessState::Granted && pending() {
-                        state = PluginAccessState::None;
-                    }
                     let permission_id = permission_ids
                         .remove(&install.connection_id)
                         .filter(|_| !self.catalog_plugin_awaiting_recovery(&install.connection_id));
@@ -907,6 +964,16 @@ impl PlexusStore {
     /// Granted pairs in (package, agent) order, excluding plugins with grant
     /// recovery pending, just as the individual access reads do.
     pub fn granted_catalog_plugin_pairs(&self) -> Result<BTreeSet<(String, String)>, StoreError> {
+        Ok(self
+            .granted_catalog_plugin_pair_instances()?
+            .into_keys()
+            .collect())
+    }
+
+    /// Granted pairs and their instances, together in one read for offer notices.
+    pub fn granted_catalog_plugin_pair_instances(
+        &self,
+    ) -> Result<BTreeMap<(String, String), String>, StoreError> {
         let pending = |package: &String| {
             self.plugin_recovery
                 .is_pending(|packages| packages.values().any(|name| name == package))
@@ -918,7 +985,7 @@ impl PlexusStore {
                 .filter(|package| !pending(package))
                 .collect::<Vec<_>>();
             let mut pairs = current_pairs(conn, &packages, now_ms())?;
-            pairs.retain(|(package, _)| !pending(package));
+            pairs.retain(|(package, _), _| !pending(package));
             Ok(pairs)
         })
     }
@@ -999,10 +1066,9 @@ impl PlexusStore {
         self.inner.mark_overview_structure();
         Ok(Some(
             before
-                .difference(&after)
-                .map(|(package, agent_id)| {
-                    labelled(package, agent_id, PluginAccessState::None, &names)
-                })
+                .iter()
+                .filter(|(key, _)| !after.contains_key(*key))
+                .map(|(key, instance)| labelled(key, PluginAccessState::None, instance, &names))
                 .collect(),
         ))
     }
@@ -1078,7 +1144,7 @@ impl PlexusStore {
             plan.journal_and_revoke(self, conn, "operator", now)?;
             plan.mint(conn, &install.key)?;
             let after = current_pairs(conn, [&install.package], now)?;
-            let state = if after.contains(&(package.into(), agent_id.into())) {
+            let state = if after.contains_key(&(package.into(), agent_id.into())) {
                 PluginAccessState::Granted
             } else {
                 PluginAccessState::None
