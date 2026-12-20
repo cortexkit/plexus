@@ -1036,6 +1036,85 @@ async fn plain_issue_comment_still_publishes_issue_changed_with_sender() {
     );
 }
 
+#[tokio::test]
+async fn github_comment_times_samples_match_relay_bodies() {
+    let (_scratch, store, _) = fixture("relay-comment-times");
+    let created = "2030-10-08T08:51:00Z";
+    let edited = "2030-10-08T08:55:00Z";
+    let cases = [
+        (
+            "fresh-comment.json",
+            "issue_comment",
+            "created",
+            Some(created),
+            Some("https://github.com/org/repo/issues/3#issuecomment-8"),
+        ),
+        (
+            "edited-comment.json",
+            "pull_request_review_comment",
+            "edited",
+            Some(edited),
+            Some("https://github.com/org/repo/pull/4#discussion_r8"),
+        ),
+        ("no-comment.json", "pull_request", "synchronize", None, None),
+    ];
+    let mut frames = vec![hello()];
+    for (i, (_, event, action, updated, url)) in cases.iter().enumerate() {
+        let mut frame: Value = serde_json::from_str(&issue_pr_frame(
+            event,
+            i as u64 + 1,
+            Some(json!({"login":"sample-sender"})),
+        ))
+        .unwrap();
+        let item = if *event == "issue_comment" {
+            "issue"
+        } else {
+            "pull_request"
+        };
+        frame["body"][item]["number"] = json!(i + 3);
+        frame["body"][item]["updated_at"] = json!("2030-10-08T08:58:00Z");
+        frame["action"] = json!(action);
+        if let Some(url) = url {
+            frame["body"]["comment"] = json!({"id":8,"html_url":url,
+                "user":{"login":"sample-commenter"},"body":"A synthetic reply.",
+                "created_at":created,"updated_at":updated});
+        }
+        frames.push(frame.to_string());
+    }
+    replay(store.clone(), frames, true).await;
+    let bodies: Vec<Value> = store
+        .drain_event_outbox_version(64, 2)
+        .unwrap()
+        .iter()
+        .map(|row| serde_json::from_str(row.envelope_v2.as_deref().unwrap()).unwrap())
+        .collect();
+    assert_eq!(bodies.len(), cases.len());
+    let samples = cases
+        .into_iter()
+        .enumerate()
+        .map(|(i, (file, _, _, updated, url))| {
+            let body = bodies.iter().find(|body| body["number"] == i + 3).unwrap();
+            assert_eq!(body.get("comment_url"), Some(&json!(url)), "{file}");
+            assert_eq!(
+                body.get("comment_created_at"),
+                Some(&json!(url.map(|_| created))),
+                "{file}"
+            );
+            assert_eq!(
+                body.get("comment_updated_at"),
+                Some(&json!(updated)),
+                "{file}"
+            );
+            (file, body.clone())
+        })
+        .collect();
+    crate::test_fixtures::check_captured_samples(
+        "github-comment-times-v1",
+        "PLEXUS_REGENERATE_GITHUB_COMMENT_TIMES_SAMPLES",
+        samples,
+    );
+}
+
 fn due(scratch: impl AsRef<std::path::Path>) -> i64 {
     Connection::open(scratch.as_ref())
         .unwrap()
