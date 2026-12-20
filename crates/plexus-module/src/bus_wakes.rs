@@ -448,9 +448,9 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
                 ownership.pending = false;
                 ownership.last = Some(tokio::time::Instant::now());
                 // Repository-ownership reconciliation serves the fleet's GitHub
-                // watching, so only the connector home runs it; the hourly
+                // watching, so only the watch.github holder runs it; the hourly
                 // scheduler task covers a wake missed while standing by.
-                if !state.runtime.connector_home.held() {
+                if !state.runtime.watch_github.held() || state.runtime.fleet_watch_ready.as_ref().is_some_and(|ready| !*ready.borrow()) {
                     continue;
                 }
                 if let Some(registry) = state.runtime.repository_registry.clone() {

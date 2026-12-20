@@ -1,9 +1,8 @@
 //! Which outside acts need this computer to hold the connector-home role.
 //!
-//! The role exists so that exactly one computer in the fleet watches GitHub:
-//! it polls trigger subscriptions, holds the webhook relays, acts as the
-//! GitHub bots and calls the operator's GitHub connections, so no event is
-//! delivered twice and no GitHub rate budget is spent twice. Catalog plugins,
+//! The role fences GitHub bot work and general calls using the operator's
+//! GitHub connections. Polls and relays use the separate `watch.github` role.
+//! Catalog plugins,
 //! servers the person added, and search providers owe nothing to the fleet:
 //! each computer calls them with its own sign-ins, so they run on every
 //! computer. This file is the one place that tells the two apart. Anything it
@@ -14,7 +13,7 @@ use super::*;
 /// Whether an act needs the connector-home lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectorHomeLease {
-    /// The act serves the fleet's GitHub watching, or could not be classified.
+    /// The act serves fleet work or could not be classified.
     Required,
     /// The act uses only this computer's own sign-ins and runs without the role.
     NotNeeded,
@@ -36,6 +35,19 @@ pub fn search_app_key(app_key: &str) -> bool {
 }
 
 impl PlexusStore {
+    pub(crate) fn is_github_watch_connection(&self, principal: &str, connection_id: &str) -> bool {
+        self.inner
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM connections WHERE principal = ?1
+                 AND connection_id = ?2 AND app_key IN ('github','github_actions','github_rest'))",
+                    rusqlite::params![principal, connection_id],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .unwrap_or(false)
+    }
+
     /// Classify the acts on one connection. Transports know a connection only
     /// by its bare id, so every stored row with that id must be a catalog
     /// plugin install (owned by the plugin owner, under the installed key) or

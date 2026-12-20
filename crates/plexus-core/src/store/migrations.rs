@@ -1718,6 +1718,10 @@ CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
     WHERE hub_phase=2 AND digest_v2 IS NOT NULL AND published_v2_at_ms IS NULL;
 "#,
     },
+    Migration {
+        version: 92,
+        statements: include_str!("migrations/github_fleet_watches.sql"),
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

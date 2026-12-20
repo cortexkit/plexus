@@ -8,15 +8,15 @@ const ISSUES: &str = "conn-github";
 const OWNER: &str = "direct";
 const BASAL: &str = "reserved:basal";
 
-struct Fixture {
-    runtime: Arc<ModuleState>,
-    store: Arc<PlexusStore>,
-    mock: Arc<MockTransport>,
-    scratch: Scratch,
+pub(crate) struct Fixture {
+    pub(crate) runtime: Arc<ModuleState>,
+    pub(crate) store: Arc<PlexusStore>,
+    pub(crate) mock: Arc<MockTransport>,
+    pub(crate) scratch: Scratch,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (runtime, store, mock, scratch) = job_log_tests::actions_runtime();
         let source =
             subc_jsonc::jsonc_to_json(include_str!("../../../catalog/github.jsonc")).unwrap();
@@ -73,7 +73,7 @@ impl Fixture {
         send_facade_frame(self.runtime.clone(), name, args, "basal", Some(stamp)).await
     }
 
-    async fn watch(&self, args: Value, flow: &str, agent: Option<&str>) -> Value {
+    pub(crate) async fn watch(&self, args: Value, flow: &str, agent: Option<&str>) -> Value {
         self.call(TOOL, args, flow, agent).await
     }
 
@@ -145,11 +145,11 @@ fn fixture_grant(store: &PlexusStore, connection: &str, grantee: &str, actions: 
         .unwrap();
 }
 
-fn ensure(repository: &str, number: i64, expires_at_ms: i64) -> Value {
+pub(crate) fn ensure(repository: &str, number: i64, expires_at_ms: i64) -> Value {
     json!({"action":"ensure","repository":repository,"kind":"issue","number":number,"expires_at_ms":expires_at_ms})
 }
 
-fn iso_time(millis: i64) -> String {
+pub(crate) fn iso_time(millis: i64) -> String {
     chrono::DateTime::from_timestamp_millis(millis)
         .unwrap()
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -922,6 +922,49 @@ async fn a_public_recheck_on_the_wire_is_named_and_a_stop_starts_no_further_one(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_local_poll_grant_does_not_remove_the_fleet_attachment() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    let reply = f
+        .watch(
+            ensure("outside/repo", 7, now + DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let sub = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    f.store
+        .revoke_grant(OWNER, &format!("{ISSUES}-{BASAL}"))
+        .unwrap();
+    plexus_core::github_watch::housekeeping_at_for_test(&f.runtime.runtime.engine, now + 100)
+        .unwrap();
+    assert!(f
+        .store
+        .pending_fleet_watch_edits(10)
+        .unwrap()
+        .iter()
+        .any(|edit| {
+            edit.key.starts_with("a.")
+                && serde_json::from_str::<Value>(&edit.body).unwrap()["kind"] == "attachment"
+        }));
+    let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+    assert!(
+        matches!(poller.poll_once(OWNER, &sub.subscription_id), plexus_core::PollCycle::NotEligible { ref reason } if reason == "outside_watch_grant_missing")
+    );
+    assert!(!f
+        .mock
+        .requests()
+        .iter()
+        .any(|request| request.action == "list_issues"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_basal_selector_refuses_before_any_vendor_read() {
     let f = Fixture::new();
     f.store
@@ -945,7 +988,8 @@ async fn wire_vectors_match_the_flow_handler() {
 
     let f = Fixture::new();
     let expiry = plexus_core::now_ms() + DAY;
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github-watch-v1");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let directory = fixtures.join("github-watch-v1.1");
     let regenerate = std::env::var("PLEXUS_REGENERATE_GITHUB_WATCH_FIXTURES").as_deref() == Ok("1");
     let pinned: Option<Vec<Value>> = (!regenerate).then(|| {
         serde_json::from_slice(&std::fs::read(directory.join("vectors.json")).unwrap()).unwrap()
@@ -1095,11 +1139,10 @@ async fn wire_vectors_match_the_flow_handler() {
         MockResponse::Success(json!({"number":7})),
     );
     for n in 0..5 {
-        assert_eq!(
-            f.watch(outside.clone(), &format!("cap-{n}"), Some("agent-x"))
-                .await["result"]["watch"],
-            "outside"
-        );
+        let reply = f
+            .watch(outside.clone(), &format!("cap-{n}"), Some("agent-x"))
+            .await;
+        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
     }
     capture(
         &mut vectors,
@@ -1120,17 +1163,19 @@ async fn wire_vectors_match_the_flow_handler() {
         Some("agent-x"),
     )
     .await;
-    let mut f = f;
-    Arc::get_mut(&mut f.runtime).unwrap().runtime.connector_home =
-        crate::connector_home::ConnectorHome::unavailable().into();
+    let f = non_holder();
     capture(
         &mut vectors,
         &f,
-        "connector_home_not_held",
+        "ensure_on_standby",
         outside,
         Some("agent-x"),
     )
     .await;
+    assert_eq!(
+        vectors.last().unwrap()["reply"]["result"]["watch"],
+        "outside"
+    );
     for vector in &vectors {
         if vector["reply"].get("error").is_some() {
             assert_eq!(vector["reply"]["error"]["code"], vector["case"], "{vector}");
@@ -1152,9 +1197,12 @@ async fn wire_vectors_match_the_flow_handler() {
                 sample["request"]["arguments"]["expires_at_ms"] =
                     pin["request"]["arguments"]["expires_at_ms"].clone();
             }
+            if sample["reply"]["result"]["expires_at_ms"].is_number() {
+                assert_eq!(sample["reply"]["result"]["expires_at_ms"], expiry);
+                sample["reply"]["result"]["expires_at_ms"] =
+                    pin["request"]["arguments"]["expires_at_ms"].clone();
+            }
         }
-        vectors[0]["reply"]["result"]["expires_at_ms"] =
-            pinned[0]["reply"]["result"]["expires_at_ms"].clone();
         let pinned_body: Value =
             serde_json::from_slice(&std::fs::read(directory.join("event-v2.json")).unwrap())
                 .unwrap();
@@ -1187,4 +1235,17 @@ async fn wire_vectors_match_the_flow_handler() {
             sums
         );
     }
+}
+
+fn non_holder() -> Fixture {
+    let mut fixture = Fixture::new();
+    let runtime = &mut Arc::get_mut(&mut fixture.runtime).unwrap().runtime;
+    let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    runtime.engine = runtime
+        .engine
+        .clone()
+        .with_connector_home_guard(home.governance_guard(fixture.store.clone()));
+    runtime.connector_home = home.clone();
+    runtime.watch_github = home;
+    fixture
 }

@@ -263,6 +263,8 @@ pub mod relay;
 
 #[path = "store/event_outbox.rs"]
 pub mod event_outbox;
+#[path = "store/fleet_watches.rs"]
+pub mod fleet_watches;
 #[path = "store/hub_events.rs"]
 pub mod hub_events;
 #[path = "store/route_fact_outbox.rs"]

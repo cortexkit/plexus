@@ -477,6 +477,23 @@ impl PlexusStore {
         source: &str,
         hello: &Hello,
     ) -> Result<Option<CoverageReset>, StoreError> {
+        self.relay_hello_inner(source, hello, false)
+    }
+
+    pub fn fleet_relay_hello(
+        &self,
+        source: &str,
+        hello: &Hello,
+    ) -> Result<Option<CoverageReset>, StoreError> {
+        self.relay_hello_inner(source, hello, true)
+    }
+
+    fn relay_hello_inner(
+        &self,
+        source: &str,
+        hello: &Hello,
+        fleet: bool,
+    ) -> Result<Option<CoverageReset>, StoreError> {
         if hello.source != source
             || hello.v != 1
             || hello.stream_id.is_empty()
@@ -491,6 +508,7 @@ impl PlexusStore {
         }
         let mut watches = 0;
         let reset = self.inner.with_conn_fenced(|conn| {
+            fleet_watches::begin_relay_leg(conn, source, fleet)?;
             let mut reset = None;
             let old = cursor(conn, source)?;
             let changed = old.as_ref().is_some_and(|old| old.stream_id != hello.stream_id);
@@ -601,7 +619,10 @@ impl PlexusStore {
             if event.seq != current.committed_seq + 1 { return Err(protocol_error()); }
             let seq = i64::try_from(event.seq)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-            let advance = || conn.execute("UPDATE relay_cursor SET committed_seq=?1 WHERE source=?2 AND stream_id=?3", (seq, source, stream)).map(|_| ());
+            let advance = || {
+                conn.execute("UPDATE relay_cursor SET committed_seq=?1 WHERE source=?2 AND stream_id=?3", (seq, source, stream))?;
+                fleet_watches::stage_relay_cursor(conn, source)
+            };
             let admitted = match app {
                 Some((app_id, metadata)) => app_admission(conn, event, app_id, metadata)?,
                 None => Ok(Vec::new()),

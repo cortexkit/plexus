@@ -55,6 +55,7 @@ fn fixture(home: Arc<ConnectorHome>) -> (Scratch, Arc<ModuleState>) {
     };
     let mut runtime = runtime_for_test(Arc::new(PlexusStore::open(&descriptor).unwrap()));
     runtime.connector_home = home.clone();
+    runtime.watch_github = home.clone();
     runtime.engine = runtime
         .engine
         .with_connector_home_guard(home.governance_guard(Arc::clone(&runtime.store)));
@@ -606,6 +607,23 @@ fn peer_held_answer() -> Value {
     assert_eq!(record["op"], "role.read");
     assert_eq!(record["request"], json!({"role": connector_home::ROLE}));
     connector_home::role_reply(record["reply"].clone()).unwrap()
+}
+
+#[test]
+fn health_names_the_watcher_even_when_connector_home_is_held_here() {
+    let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::test_admitted()));
+    let mut role = peer_held_answer();
+    role["holder_name"] = json!("Studio Watcher");
+    let watcher = Arc::new(ConnectorHome::new(Double::new(vec![Ok(role)])));
+    watcher.refresh().unwrap();
+    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
+    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    assert_eq!(
+        value["summary"],
+        "Standing by: Studio Watcher watches GitHub."
+    );
+    assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
+    assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], true);
 }
 
 #[test]

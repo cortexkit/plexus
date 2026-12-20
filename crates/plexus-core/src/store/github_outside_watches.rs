@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 pub(crate) struct OutsidePoll {
     pub(crate) repo_id: Option<i64>,
+    pub(crate) missing_grant: bool,
     first_created_at_by_number: BTreeMap<i64, i64>,
 }
 
@@ -48,12 +49,23 @@ pub(super) fn outside_watch_poll_on_conn(
     while let Some(row) = rows.next()? {
         let poll = data.get_or_insert_with(|| OutsidePoll {
             repo_id: None,
+            missing_grant: false,
             first_created_at_by_number: BTreeMap::new(),
         });
         let expiry: i64 = row.get(1)?;
         let checked: i64 = row.get(2)?;
         if expiry > now && checked > now.saturating_sub(HOUR_MS) {
-            poll.repo_id = Some(row.get(3)?);
+            let repo_id = row.get(3)?;
+            if poll.repo_id.is_some_and(|prior| prior != repo_id) {
+                // Two computers can check opposite sides of a name transfer.
+                // Wait for housekeeping to reconcile the proofs before using either.
+                return Ok(Some(OutsidePoll {
+                    repo_id: None,
+                    missing_grant: false,
+                    first_created_at_by_number: BTreeMap::new(),
+                }));
+            }
+            poll.repo_id = Some(repo_id);
             let created_at: i64 = row.get(4)?;
             // The shared poll can publish if any watch is owed the event.
             // Each flow's lookup checks the creation time of its own watch.
@@ -63,12 +75,43 @@ pub(super) fn outside_watch_poll_on_conn(
                 .or_insert(created_at);
         }
     }
+    if data.is_none()
+        && conn
+            .query_row(
+                "SELECT outside_github_watch FROM trigger_subscriptions WHERE subscription_id=?1",
+                [subscription],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false)
+    {
+        data = Some(OutsidePoll {
+            repo_id: None,
+            missing_grant: false,
+            first_created_at_by_number: BTreeMap::new(),
+        });
+    }
+    if let Some(poll) = &mut data {
+        let row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT connection_id,action FROM trigger_subscriptions WHERE subscription_id=?1",
+                [subscription],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((connection, action)) = row {
+            if !poll_grant(conn, BASAL, &connection, &action, now)? {
+                poll.repo_id = None;
+                poll.missing_grant = true;
+            }
+        }
+    }
     Ok(data)
 }
 
 // Positive matches must name the Basal module, never a wildcard grantee or an
 // agent grant. The operator may grant several selectors on the one connection.
-fn poll_grant(
+pub(super) fn poll_grant(
     conn: &Connection,
     grantee: &str,
     connection: &str,
@@ -126,7 +169,8 @@ impl PlexusStore {
         self.inner.with_read(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM trigger_subscriptions s
             JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
             WHERE s.principal=?1 AND s.connection_id=?2 AND s.action=?3 AND s.status='active'
-              AND c.status='active' AND c.app_key='github'
+               AND c.status='active' AND c.app_key='github'
+               AND s.outside_github_watch=0
               AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=?4
               AND NOT EXISTS (SELECT 1 FROM github_outside_watches w WHERE w.subscription_id=s.subscription_id))",
             params![OWNER, connection, action, key.repository], |r| r.get(0)))
@@ -203,12 +247,18 @@ impl PlexusStore {
                 } else {
                     prepared.cursor_state.to_string()
                 };
+                let id = format!("watch_{}", crate::jcs::sha256_hex(
+                    serde_json::to_string(&(OWNER, connection, &key.repository, key.kind.as_str())).expect("string tuple").as_bytes(),
+                ));
                 conn.execute("INSERT INTO trigger_subscriptions
-                    (subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,generation,created_at_ms)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',0,?10)",
-                    params![prepared.subscription_id, OWNER, connection, action, CADENCE_S, prepared.cursor_kind,
+                    (subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,generation,created_at_ms,outside_github_watch)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',0,?10,1)
+                    ON CONFLICT(subscription_id) DO UPDATE SET status='active',suspended_reason=NULL,
+                        cursor_state=excluded.cursor_state,last_polled_at_ms=NULL,last_success_at_ms=NULL,
+                        consecutive_vendor_failures=0,generation=trigger_subscriptions.generation+1",
+                    params![id, OWNER, connection, action, CADENCE_S, prepared.cursor_kind,
                          cursor_state, prepared.fixed_args.to_string(), prepared.schema_hash, now])?;
-                prepared.subscription_id.clone()
+                id
             };
             conn.execute("UPDATE github_outside_watches SET last_public_check_at_ms=?2,
                 last_public_attempt_at_ms=MAX(last_public_attempt_at_ms,?2) WHERE repository=?1 AND last_public_check_at_ms<?2",
@@ -257,12 +307,6 @@ impl PlexusStore {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for repository in &stale_repos {
                 retire_after_removing(conn, "repository=?1", [repository])?;
-            }
-            for kind in crate::github_watch::WatchKind::ALL {
-                let (connection, action) = kind.poll();
-                if !poll_grant(conn, BASAL, connection, action, now)? {
-                    retire_after_removing(conn, "kind=?1", [kind.as_str()])?;
-                }
             }
             Ok(stale_repos)
         })

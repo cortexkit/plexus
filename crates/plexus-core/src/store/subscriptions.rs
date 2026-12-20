@@ -22,7 +22,7 @@ pub(super) const DUE_SUBSCRIPTIONS_SELECT: &str = concat!(
     ORDER BY created_at_ms, subscription_id"
 );
 
-fn poll_grants_on_conn(
+pub(super) fn poll_grants_on_conn(
     conn: &rusqlite::Connection,
     principal: &str,
     connection: Option<&str>,
@@ -64,7 +64,7 @@ fn subscription_authority_from_grants(
     poll_authority_from_grants(grants, &subscription.connection_id, grantee, actions, now)
 }
 
-fn poll_authority_from_grants(
+pub(super) fn poll_authority_from_grants(
     grants: &PollGrants,
     connection_id: &str,
     grantee: &str,

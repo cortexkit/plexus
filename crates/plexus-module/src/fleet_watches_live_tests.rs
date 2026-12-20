@@ -1,0 +1,412 @@
+use super::{BusFixture, Scratch, LIMIT, LIVE};
+use crate::{
+    connector_home::ConnectorHome,
+    fleet_watches::{drain, mirror, put, BUCKET},
+    github_read_frame_tests::github_watch_tests::{ensure, iso_time, Fixture},
+    hub_events::{commit, publish_pending, subscribe},
+};
+use async_nats::jetstream::{self, kv, stream};
+use cortexkit_bus_naming::federation::{hub_plexus_events_stream, BoxId};
+use futures_util::StreamExt;
+use plexus_core::{MockResponse, PollCycle, Scheduler};
+use serde_json::json;
+use std::time::Duration;
+
+const DAY: i64 = 86_400_000;
+const OWNER: &str = "direct";
+
+async fn bucket(js: &jetstream::Context) -> kv::Store {
+    js.create_key_value(kv::Config {
+        bucket: BUCKET.to_string(),
+        history: 1,
+        max_value_size: 64 * 1024,
+        max_bytes: 64 * 1024 * 1024,
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+}
+
+fn box_id(n: u32) -> BoxId {
+    BoxId::parse(&format!("{n:032x}")).unwrap()
+}
+
+fn run_polls(computer: &Fixture, watcher: bool, at: i64) -> Vec<plexus_core::PassOutcome> {
+    let scheduler = Scheduler::new(computer.runtime.runtime.engine.clone(), DAY)
+        .with_connector_home_check(|| false)
+        .with_github_watch_check(move || watcher)
+        .with_fleet_watches();
+    crate::blocking_section(|| scheduler.run_pass(&[OWNER.into()], at))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn standby_creation_cursor_handover_and_stale_cas_with_real_nats() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-watches-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let js = rig.admin.clone();
+    let bucket = bucket(&js).await;
+    let spec = hub_plexus_events_stream().stream;
+    let hub = js
+        .create_stream(stream::Config {
+            name: spec.name,
+            subjects: spec.subjects,
+            max_message_size: spec.max_message_size.unwrap(),
+            max_age: spec.max_age,
+            duplicate_window: spec.duplicate_window.unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let holder = ConnectorHome::test_admitted();
+    let standby = ConnectorHome::unavailable();
+    let a = Fixture::new();
+    let b = Fixture::new();
+    let expiry = plexus_core::now_ms() + DAY;
+    let reply = b
+        .watch(ensure("outside/repo", 7, expiry), "flow-b", Some("agent-b"))
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let watch = b
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let key = format!("s.{}", watch.subscription_id);
+    drain(&bucket, &b.store, &standby).await.unwrap();
+    let old = bucket.entry(&key).await.unwrap().unwrap();
+    let _a_mirror = tokio::time::timeout(LIMIT, mirror(&js, &box_id(11), &a.store))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(a
+        .store
+        .subscription(OWNER, &watch.subscription_id)
+        .unwrap()
+        .is_some());
+    assert!(run_polls(&b, false, plexus_core::now_ms()).is_empty());
+    assert!(!b.mock.requests().iter().any(|r| r.action == "list_issues"));
+
+    let issue = json!({"number":7,"created_at":iso_time(watch.created_at_ms - DAY),
+        "updated_at":iso_time(watch.created_at_ms + 1000)});
+    for computer in [&a, &b] {
+        computer.mock.set_response_for_method(
+            "list_issues",
+            "",
+            MockResponse::Success(json!({"issues":[issue.clone()]})),
+        );
+    }
+    let out = run_polls(&a, true, plexus_core::now_ms());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        matches!(out[0].cycle, PollCycle::Completed { inserted: 1, .. }),
+        "{out:?}"
+    );
+    drain(&bucket, &a.store, &holder).await.unwrap();
+    assert_eq!(
+        bucket.entry(&key).await.unwrap().unwrap().revision,
+        old.revision,
+        "the cursor must wait for the hub event"
+    );
+    assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 1);
+    drain(&bucket, &a.store, &holder).await.unwrap();
+    let advanced = bucket.entry(&key).await.unwrap().unwrap();
+    assert!(advanced.revision > old.revision);
+    assert!(put(
+        &bucket,
+        &key,
+        std::str::from_utf8(&old.value).unwrap(),
+        old.revision
+    )
+    .await
+    .unwrap()
+    .is_none());
+
+    let _b_mirror = tokio::time::timeout(LIMIT, mirror(&js, &box_id(12), &b.store))
+        .await
+        .unwrap()
+        .unwrap();
+    let checkpoint = a
+        .store
+        .subscription(OWNER, &watch.subscription_id)
+        .unwrap()
+        .unwrap()
+        .cursor_state;
+    assert_ne!(checkpoint, watch.cursor_state);
+    assert_eq!(
+        b.store
+            .subscription(OWNER, &watch.subscription_id)
+            .unwrap()
+            .unwrap()
+            .cursor_state,
+        checkpoint
+    );
+    let mut messages = subscribe(&js, &box_id(12), Duration::from_secs(2))
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(LIMIT, messages.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    commit(&b.store, &event).await.unwrap();
+    event.ack().await.unwrap();
+    let out = run_polls(&b, true, plexus_core::now_ms() + 901_000);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        matches!(out[0].cycle, PollCycle::Completed { inserted: 0, .. }),
+        "{out:?}"
+    );
+    assert!(b.mock.requests().iter().any(|r| r.action == "list_issues"));
+    publish_pending(&js, &b.store).await.unwrap();
+    assert_eq!(hub.get_info().await.unwrap().state.messages, 1);
+    assert_eq!(b.store.drain_event_outbox_version(10, 1).unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_outside_attachments_converge_without_overwriting_either() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-attachments-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let bucket = bucket(&rig.admin).await;
+    let holder = ConnectorHome::test_admitted();
+    let standby = ConnectorHome::unavailable();
+    let a = Fixture::new();
+    let b = Fixture::new();
+    let expiry = plexus_core::now_ms() + DAY;
+    for (computer, flow) in [(&a, "flow-a"), (&b, "flow-b")] {
+        let reply = computer
+            .watch(ensure("outside/repo", 7, expiry), flow, Some("same-agent"))
+            .await;
+        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    }
+    let (a_result, b_result) = tokio::join!(
+        drain(&bucket, &a.store, &holder),
+        drain(&bucket, &b.store, &standby)
+    );
+    a_result.unwrap();
+    b_result.unwrap();
+    let _a_mirror = tokio::time::timeout(LIMIT, mirror(&rig.admin, &box_id(21), &a.store))
+        .await
+        .unwrap()
+        .unwrap();
+    let _b_mirror = tokio::time::timeout(LIMIT, mirror(&rig.admin, &box_id(22), &b.store))
+        .await
+        .unwrap()
+        .unwrap();
+    for computer in [&a, &b] {
+        let db = rusqlite::Connection::open(computer.scratch.as_ref() as &std::path::Path).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM github_outside_watches", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(DISTINCT subscription_id) FROM github_outside_watches",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_first_holder_seeds_legacy_watches() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-seed-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let bucket = bucket(&rig.admin).await;
+    let holder = ConnectorHome::test_admitted();
+    let standby = ConnectorHome::unavailable();
+    let a = Fixture::new();
+    let b = Fixture::new();
+    let expiry = plexus_core::now_ms() + DAY;
+    let mut keys = Vec::new();
+    for (computer, repo) in [(&a, "outside/one"), (&b, "outside/two")] {
+        let reply = computer
+            .watch(ensure(repo, 7, expiry), "flow", Some("agent"))
+            .await;
+        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+        let row = computer
+            .store
+            .list_subscriptions(OWNER, None, None)
+            .unwrap()
+            .pop()
+            .unwrap();
+        keys.push(format!("s.{}", row.subscription_id));
+        // The watches were already on disk before the fleet outbox existed.
+        let db = rusqlite::Connection::open(computer.scratch.as_ref() as &std::path::Path).unwrap();
+        db.execute("DELETE FROM fleet_watch_edits", []).unwrap();
+    }
+    drain(&bucket, &b.store, &standby).await.unwrap();
+    assert!(bucket.entry(&keys[1]).await.unwrap().is_none());
+    a.store.seed_fleet_watches(true).unwrap();
+    drain(&bucket, &a.store, &holder).await.unwrap();
+    let seeded = bucket.entry(&keys[0]).await.unwrap().unwrap();
+    let _b_mirror = tokio::time::timeout(LIMIT, mirror(&rig.admin, &box_id(32), &b.store))
+        .await
+        .unwrap()
+        .unwrap();
+    b.store.seed_fleet_watches(true).unwrap();
+    drain(&bucket, &b.store, &holder).await.unwrap();
+    assert_eq!(
+        bucket.entry(&keys[0]).await.unwrap().unwrap().revision,
+        seeded.revision
+    );
+    assert!(bucket.entry(&keys[1]).await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_checkpoint_must_reach_nats_before_ack() {
+    use plexus_core::storage::relay::{Event, Hello, Stub};
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-relay-ack-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let bucket = bucket(&rig.admin).await;
+    let holder = ConnectorHome::test_admitted();
+    let standby = ConnectorHome::unavailable();
+    let computer = Fixture::new();
+    computer
+        .store
+        .fleet_relay_hello(
+            "github",
+            &Hello {
+                v: 1,
+                source: "github".into(),
+                stream_id: "relay-stream".into(),
+                next_seq: 1,
+                oldest_seq: 1,
+                last_acked_seq: 0,
+            },
+        )
+        .unwrap();
+    computer
+        .store
+        .commit_relay_event(
+            "github",
+            "relay-stream",
+            &Event {
+                seq: 1,
+                delivery_id: "delivery-1".into(),
+                event: "issues".into(),
+                action: None,
+                installation_id: 1,
+                received_at: "2026-01-02T03:04:05.000Z".into(),
+                stub: Some(Stub::Overflow),
+                body: json!({}),
+            },
+        )
+        .unwrap();
+    assert!(!computer
+        .store
+        .fleet_relay_checkpoint("github", "relay-stream", 1)
+        .unwrap());
+    assert!(
+        !crate::relay::await_github_checkpoint_for_test(
+            &computer.store,
+            "relay-stream",
+            1,
+            &standby
+        )
+        .await
+    );
+    let started = std::time::Instant::now();
+    let (ack, drained) = tokio::join!(
+        crate::relay::await_github_checkpoint_for_test(&computer.store, "relay-stream", 1, &holder),
+        drain(&bucket, &computer.store, &holder),
+    );
+    drained.unwrap();
+    assert!(ack);
+    println!(
+        "GitHub relay local commit to confirmed NATS checkpoint: {:?} (active drain)",
+        started.elapsed()
+    );
+    let row = bucket.entry("r.github").await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&row.value).unwrap()["committed_seq"],
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-ci-outbox-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let too_small = rig
+        .admin
+        .create_key_value(kv::Config {
+            bucket: BUCKET.to_string(),
+            max_value_size: 16,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let computer = Fixture::new();
+    let standby = ConnectorHome::unavailable();
+    let connection = "conn-github-actions";
+    computer
+        .store
+        .insert_grant(&plexus_core::GrantInput {
+            grant_id: "ci-poll".into(),
+            principal: OWNER.into(),
+            connection_id: connection.into(),
+            grantee_principal: OWNER.into(),
+            authority_kind: "poll".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["list_workflow_runs".into()],
+            expires_at: None,
+        })
+        .unwrap();
+    let watch = computer
+        .store
+        .subscribe_with_cursor_state(
+            OWNER,
+            connection,
+            "list_workflow_runs",
+            60,
+            &json!({}),
+            &json!({"owner":"fleet","repo":"repo"}),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(watch.cursor_kind, "ci_runs");
+    assert!(drain(&too_small, &computer.store, &standby).await.is_err());
+    let reader = rusqlite::Connection::open(computer.scratch.as_ref() as &std::path::Path).unwrap();
+    let persisted = |key: &str| {
+        reader
+            .query_row(
+                "SELECT count(*) FROM fleet_watch_edits WHERE key=?1",
+                [key],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let key = format!("s.{}", watch.subscription_id);
+    assert_eq!(persisted(&key), 1);
+    rig.admin.delete_key_value(BUCKET).await.unwrap();
+    let bucket = bucket(&rig.admin).await;
+    drain(&bucket, &computer.store, &standby).await.unwrap();
+    assert_eq!(persisted(&key), 0);
+    computer.mock.set_response_for_method(
+        "list_workflow_runs",
+        "",
+        MockResponse::Success(json!({"workflow_runs":[]})),
+    );
+    assert!(run_polls(&computer, false, plexus_core::now_ms()).is_empty());
+    let out = run_polls(&computer, true, plexus_core::now_ms());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        computer
+            .mock
+            .requests()
+            .iter()
+            .any(|r| r.action == "list_workflow_runs"),
+        "{out:?}"
+    );
+}

@@ -19,6 +19,104 @@ use tokio::time::timeout;
 
 const CHANNEL: u16 = 33;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
+    use plexus_core::credentials::{
+        CredentialError, PermanentCredentialError, StubCredentialSource,
+    };
+    let rig = Rig::new(1_000).await;
+    let path = rig._scratch.join("connection.json");
+    let creds = Arc::new(StubCredentialSource::with_default_success(
+        b"fixture".to_vec(),
+    ));
+    creds.set_error(
+        b"relay:github-apps",
+        CredentialError::Permanent(PermanentCredentialError::NotFound),
+    );
+    let store = rig.store.clone();
+    let (stop, rx) = mpsc::channel(1);
+    let (ready, watch_ready) = tokio::sync::watch::channel(false);
+    let role = Arc::new(ConnectorHome::github_watch(&path));
+    let task = tokio::spawn({
+        let creds = creds.clone();
+        let path = path.clone();
+        let store = store.clone();
+        let role = role.clone();
+        async move { run_github_watch(role, store, &path, rx, creds, watch_ready).await }
+    });
+    let refuses = |reason: &'static str| {
+        let role = &role;
+        let listener = &rig.listener;
+        async move {
+            timeout(LIMIT, async {
+                loop {
+                    if role.health_status()["candidateReason"] == reason {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(role.health_status()["candidate"], false);
+            assert!(timeout(Duration::from_millis(75), listener.accept())
+                .await
+                .is_err());
+        }
+    };
+    refuses("watch_state_unavailable").await;
+    ready.send_replace(true);
+    refuses("github_keys_unavailable").await;
+
+    creds.set_success(b"relay:github-apps", b"fixture".to_vec(), None, 1);
+    ready.send_replace(true);
+    refuses("github_connection_unavailable").await;
+    let connections = [
+        ("conn-github", &["list_issues"][..]),
+        ("conn-github-prs", &["list_pull_requests"][..]),
+        ("conn-github-releases", &["get_latest_release"][..]),
+        (
+            "conn-github-actions",
+            &["list_workflow_runs", "get_repository"][..],
+        ),
+    ];
+    for (connection, _) in connections {
+        rig.store
+            .insert_connection("direct", connection, "github", "active", &json!({}))
+            .unwrap();
+    }
+    ready.send_replace(true);
+    refuses("github_poll_grant_missing").await;
+    for (connection, actions) in connections {
+        rig.store
+            .insert_grant(&plexus_core::GrantInput {
+                grant_id: format!("poll-{connection}"),
+                principal: "direct".into(),
+                connection_id: connection.into(),
+                grantee_principal: "direct".into(),
+                authority_kind: "poll".into(),
+                risk_ceiling: "read".into(),
+                action_selectors: actions.iter().map(|action| (*action).into()).collect(),
+                expires_at: None,
+            })
+            .unwrap();
+    }
+    ready.send_replace(true);
+    let mut socket = accept_route(&rig.listener, &rig.connection, CHANNEL).await;
+    let watch = recv(&mut socket).await;
+    assert_eq!(
+        watch.body,
+        br#"{"method":"role.lease","params":{"role":"watch.github"}}"#
+    );
+    assert_eq!(role.health_status()["candidate"], true);
+    drop(stop);
+    drop(socket);
+    task.await.unwrap();
+    drop(rig.stop);
+    drop(rig.socket);
+    rig.task.await.unwrap();
+}
+
 fn samples(name: &str) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/role-lease-v1")
@@ -601,7 +699,7 @@ async fn insufficient_lease_refuses_at_real_rest_and_mcp_send_boundaries() {
     let endpoint = format!("http://{}", vendor.local_addr().unwrap());
     let rest = rest_reader(&rig.home, &rig.store, &endpoint);
     let mcp = McpRemoteTransport::new(plexus_core::McpRemoteConfig::new(&endpoint))
-        .with_vendor_leg_gate(rig.home.vendor_gate(rig.store.clone()));
+        .with_vendor_leg_gate(rig.home.vendor_gate(rig.store.clone(), rig.home.clone()));
 
     let endpoint_task = tokio::spawn(async move {
         let (mut socket, request) = vendor_request(&vendor).await;
@@ -713,7 +811,7 @@ fn rest_reader(
         }))
         .unwrap(),
     );
-    RestTransport::new(config).with_vendor_leg_gate(home.vendor_gate(store.clone()))
+    RestTransport::new(config).with_vendor_leg_gate(home.vendor_gate(store.clone(), home.clone()))
 }
 
 fn dispatch_read(transport: &dyn Transport) -> plexus_core::TransportResponse {

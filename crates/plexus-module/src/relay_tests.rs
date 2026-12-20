@@ -13,6 +13,35 @@ include!("review_event_tests.rs");
 
 use crate::test_logging as diagnostic_logging;
 
+#[tokio::test]
+async fn both_relay_sources_stand_by_when_only_connector_home_is_held() {
+    let (_scratch, store) = test_store("relay-independent-watch-gate");
+    let mut runtime = crate::runtime_for_test(store);
+    assert!(runtime.connector_home.held());
+    runtime.watch_github = Arc::new(ConnectorHome::unavailable());
+    let state = Arc::new(ModuleState {
+        runtime,
+        health: Arc::new(crate::health::HealthState::new()),
+    });
+    let (stop, rx) = mpsc::channel(1);
+    let task = spawn(state.clone(), rx);
+    bounded(async {
+        loop {
+            let changed = state.health.relay.1.notified();
+            if [Source::Github, Source::Apps]
+                .into_iter()
+                .all(|source| state.health.relay.state(source) == State::NotHome)
+            {
+                break;
+            }
+            changed.await;
+        }
+    })
+    .await;
+    drop(stop);
+    task.await.unwrap();
+}
+
 struct ExpectedAuthorization(&'static [u8]);
 impl tungstenite::handshake::server::Callback for ExpectedAuthorization {
     fn on_request(
@@ -1584,6 +1613,7 @@ async fn standby_relay_skips_credentials_and_warns_neither_source() {
             credentials.clone(),
             home.clone(),
             &status,
+            false,
         );
         tokio::pin!(relay);
         // Let the first pass finish with a real clock, so a regression has time

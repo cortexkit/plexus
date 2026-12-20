@@ -86,6 +86,7 @@ pub mod daemon_runtime;
 pub mod doctor;
 mod engram_catalog;
 mod federated;
+mod fleet_watches;
 mod github_bindings_list;
 mod github_bot_admin;
 mod github_read_tool;

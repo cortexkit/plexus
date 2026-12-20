@@ -83,6 +83,23 @@ pub(super) fn spawn_background_tasks(
         )
         .await;
     });
+    let (watch_lease_shutdown, watch_lease_stop) = mpsc::channel::<()>(1);
+    let watch_state = Arc::clone(&state);
+    let watch_connection_file = connection_file.to_owned();
+    let watch_lease_task = tokio::spawn(async move {
+        let Some(ready) = &watch_state.runtime.fleet_watch_ready else {
+            return;
+        };
+        crate::connector_home::client::run_github_watch(
+            watch_state.runtime.watch_github.clone(),
+            watch_state.runtime.store.clone(),
+            &watch_connection_file,
+            watch_lease_stop,
+            watch_state.runtime.credential_source().clone(),
+            ready.subscribe(),
+        )
+        .await;
+    });
     let (claim_shutdown, mut claim_stop) = mpsc::channel::<()>(1);
     let claim_state = Arc::clone(&state);
     let policy_wakes = Arc::clone(&state.health.agent_policy_wakes);
@@ -102,6 +119,7 @@ pub(super) fn spawn_background_tasks(
                     // a claim route that never answers is visible without
                     // flooding the log.
                     let outcome = blocking_section(|| claim_state.runtime.connector_home.refresh());
+                    let _ = blocking_section(|| claim_state.runtime.watch_github.refresh());
                     let code = outcome.as_ref().err().map(|error| error.code.clone());
                     if code != last_refresh_error {
                         match &outcome {
@@ -188,6 +206,7 @@ pub(super) fn spawn_background_tasks(
     BackgroundTasks {
         shutdown: vec![
             lease_shutdown,
+            watch_lease_shutdown,
             claim_shutdown,
             scheduler_shutdown,
             outbox_shutdown,
@@ -203,6 +222,7 @@ pub(super) fn spawn_background_tasks(
         ],
         tasks: vec![
             ("connector-home lease", lease_task, TASK_SHUTDOWN_GRACE),
+            ("watch.github lease", watch_lease_task, TASK_SHUTDOWN_GRACE),
             ("connector-home refresh", claim_task, TASK_SHUTDOWN_GRACE),
             (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
@@ -327,10 +347,20 @@ pub(super) fn spawn_watched_trigger_scheduler(
                 let home = state.runtime.connector_home.clone();
                 move || home.held()
             })
+            .with_github_watch_check({
+                let watcher = state.runtime.watch_github.clone();
+                let ready = state.runtime.fleet_watch_ready.clone();
+                move || watcher.held() && ready.as_ref().is_none_or(|ready| *ready.borrow())
+            })
             .with_relay_health(state.health.relay.clone())
             .with_ownership_resume(Arc::clone(&state.runtime.ownership_resume))
             .with_agent_registry(Arc::clone(&state.runtime.agent_registry))
             .with_agent_sweep_resume(Arc::clone(&state.runtime.agent_sweep_resume));
+    let scheduler = if state.runtime.fleet_watch_ready.is_some() {
+        scheduler.with_fleet_watches()
+    } else {
+        scheduler
+    };
     let mut scheduler = match &state.runtime.repository_registry {
         Some(registry) => scheduler.with_repository_registry(Arc::clone(registry)),
         None => scheduler,
@@ -381,16 +411,16 @@ pub(super) fn spawn_watched_trigger_scheduler(
                     // nobody can act on. Cheap enough for a one-second tick --
                     // two clock reads and an atomic load, writing only on the
                     // rare tick that follows a wake.
-                    let gate = state.runtime.connector_home.status();
+                     let gate = state.runtime.watch_github.health_status();
                     let transition = connector_gate_transition(&gate);
                     if last_gate_state.as_ref() != Some(&transition) {
-                        eprintln!(info scheduler: "connector home scheduler gate: {gate}");
+                         plexus_core::diag!(info scheduler: "watch.github scheduler gate: {gate}");
                         last_gate_state = Some(transition);
                     }
                     // Every computer runs the pass. The scheduler itself skips
                     // the GitHub-watching tasks while this machine lacks the
-                    // connector-home lease, and the probes below skip
-                    // connections that need it.
+                     // watch.github lease. Health probes keep their own
+                     // per-connection connector-home gate.
                     state.health.note_host_suspension();
                     state.health.stamp_scheduler_pass();
                     // Poll for the same principals the health probes refresh:
@@ -567,15 +597,16 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
     } = &mut report
     {
         let home = &state.runtime.connector_home;
-        let connector_home = home.health_status();
-        if !home.held() {
+        let watcher = &state.runtime.watch_github;
+        let watch_github = watcher.health_status();
+        if !watcher.held() {
             // Plugins, added servers and search run either way, so the summary
             // names only GitHub watching. Standby means Entorhinal has confirmed
             // that a peer still holds a live lease (a released role can still
             // name its former holder). Otherwise nobody may be watching
             // GitHub, which stays visible as degraded.
-            if connector_home["held_elsewhere"] == true {
-                let holder = connector_home["holder_name"]
+            if watch_github["held_elsewhere"] == true {
+                let holder = watch_github["holder_name"]
                     .as_str()
                     .unwrap_or("another computer");
                 *summary = Some(format!("Standing by: {holder} watches GitHub."));
@@ -595,7 +626,8 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
-            metrics["connectorHome"] = connector_home;
+            metrics["connectorHome"] = home.health_status();
+            metrics["watchGithub"] = watch_github;
             metrics["githubBotPackage"] = state.runtime.github_bot_package.health();
             let cached = state
                 .health

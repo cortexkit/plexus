@@ -325,7 +325,11 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             SubscriptionRefusal::PollGrantRequired => WatchError::GrantMissing,
             _ => WatchError::ReadUnavailable,
         })?;
-    let repo_id = match check_public(engine, &key.repository, Some(scope)) {
+    let repo_id = match crate::transport::with_github_watch_leg(
+        crate::transport::GithubWatchLeg::Bootstrap,
+        PUBLIC_CONNECTION,
+        || check_public(engine, &key.repository, Some(scope)),
+    ) {
         Err(WatchError::RepositoryNotPublic) => {
             store
                 .outside_watch_end_repository(&key.repository)
@@ -347,13 +351,19 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         }
         WatchKind::Release => {}
     }
-    let item = read(
-        engine,
+    let item = crate::transport::with_github_watch_leg(
+        crate::transport::GithubWatchLeg::Bootstrap,
         connection,
-        key.kind.item_read(),
-        item_args,
-        Some(scope),
-        true,
+        || {
+            read(
+                engine,
+                connection,
+                key.kind.item_read(),
+                item_args,
+                Some(scope),
+                true,
+            )
+        },
     )?;
     if key.kind == WatchKind::Release {
         let tag = item["tag_name"]
@@ -500,7 +510,11 @@ pub(crate) fn housekeeping<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         else {
             continue;
         };
-        match check_public(engine, &repo, None) {
+        match crate::transport::with_github_watch_leg(
+            crate::transport::GithubWatchLeg::Watching,
+            PUBLIC_CONNECTION,
+            || check_public(engine, &repo, None),
+        ) {
             Ok(id) => store
                 .confirm_outside_watch_recheck(&repo, id, now)
                 .map_err(store_failure)?,

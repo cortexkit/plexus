@@ -20,6 +20,40 @@ use crate::fingerprint;
 type LeaseAdmission = Option<(Box<dyn Send>, Duration)>;
 type AdmitLeg = dyn Fn(&str) -> Result<LeaseAdmission, String> + Send + Sync;
 
+/// Lease policy for an explicitly marked, synchronous GitHub watch call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GithubWatchLeg {
+    Bootstrap,
+    Watching,
+}
+
+thread_local! {
+    static GITHUB_WATCH_LEG: std::cell::RefCell<Option<(GithubWatchLeg, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn github_watch_leg(connection_id: &str) -> Option<GithubWatchLeg> {
+    GITHUB_WATCH_LEG.with_borrow(|scope| {
+        scope.as_ref().and_then(|(leg, connection)| {
+            (*leg == GithubWatchLeg::Watching || connection == connection_id).then_some(*leg)
+        })
+    })
+}
+
+pub(crate) fn with_github_watch_leg<T>(
+    leg: GithubWatchLeg,
+    connection_id: &str,
+    call: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<(GithubWatchLeg, String)>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            GITHUB_WATCH_LEG.set(self.0.take());
+        }
+    }
+    let _reset = Reset(GITHUB_WATCH_LEG.replace(Some((leg, connection_id.into()))));
+    call()
+}
+
 /// Fence each outbound leg after its local preparation and connection locks.
 /// The gate is asked with the leg's connection id, so it can admit acts that
 /// need no connector-home lease without a permit or a timeout clamp.
