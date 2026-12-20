@@ -2,6 +2,20 @@
 
 use super::*;
 
+// Seek the repo's watches, then only their completed CI runs in the time range.
+// Keep the literal predicate aligned with the partial index: jobs can make up
+// nearly all of a watch's events, and are not needed to reconcile its cursor.
+const RECORDED_CI_ATTEMPTS_SQL: &str = "SELECT o.repo_id, json_extract(e.payload,'$.id'),
+        json_extract(e.payload,'$.run_attempt')
+ FROM trigger_subscriptions s
+ CROSS JOIN trigger_events e ON e.principal = s.principal
+      AND e.subscription_id = s.subscription_id AND e.created_at_ms >= ?2
+ CROSS JOIN event_outbox o ON o.event_key = e.event_key
+ WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
+             json_extract(s.fixed_args,'$.repo')) = ?1
+   AND s.action = 'list_workflow_runs' AND e.item_kind = 'ci_run'
+   AND o.event_name = ?3";
+
 struct EventsConsumeGrant {
     owner: String,
     connection_id: String,
@@ -405,6 +419,34 @@ impl PlexusStore {
                     None => Ok(false),
                 })
                 .collect()
+        })
+    }
+
+    /// Attempt identities already recorded by poll or relay. A replacement
+    /// watch may rediscover an attempt that finished under a retired watch for
+    /// the same repo. The run's canonical key needs its conclusion, which is
+    /// not known when an unfinished attempt is added to the cursor.
+    pub(crate) fn recorded_ci_attempts(
+        &self,
+        repo: &str,
+        since_ms: i64,
+    ) -> Result<std::collections::BTreeSet<(i64, i64, i64)>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(RECORDED_CI_ATTEMPTS_SQL)?;
+            let rows = query.query_map(
+                (repo, since_ms, crate::event_key::GITHUB_CI_RUN_COMPLETED),
+                |row| {
+                    // The poll cursor tracks positive i64 IDs. An event with
+                    // an ID outside that range cannot match an open attempt.
+                    let repo_id = row.get(0)?;
+                    let run = row.get_ref(1)?.as_i64().ok();
+                    let attempt = row.get_ref(2)?.as_i64().ok();
+                    Ok(run
+                        .zip(attempt)
+                        .map(|(run, attempt)| (repo_id, run, attempt)))
+                },
+            )?;
+            rows.filter_map(Result::transpose).collect()
         })
     }
 
@@ -1191,5 +1233,121 @@ impl PlexusStore {
             )
             .map(|_| ())
         })
+    }
+}
+
+#[cfg(test)]
+mod ci_attempt_lookup_tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Opcode {
+        name: String,
+        p1: i64,
+        p2: i64,
+        p4: Option<String>,
+    }
+
+    fn event_table_reads(program: &[Opcode], root: i64) -> Vec<&Opcode> {
+        program
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op.name.as_str(),
+                    "Column"
+                        | "RowData"
+                        | "Rowid"
+                        | "FinishSeek"
+                        | "NotExists"
+                        | "SeekRowid"
+                        | "SeekGE"
+                        | "SeekGT"
+                        | "SeekLE"
+                        | "SeekLT"
+                        | "Rewind"
+                        | "Last"
+                        | "Next"
+                        | "Prev"
+                ) && program
+                    .iter()
+                    .any(|open| open.name == "OpenRead" && open.p1 == op.p1 && open.p2 == root)
+            })
+            .collect()
+    }
+
+    fn runs_json_function(program: &[Opcode]) -> bool {
+        program.iter().any(|op| {
+            matches!(op.name.as_str(), "Function" | "Function0" | "PureFunc")
+                && op.p4.as_deref().is_some_and(|p4| p4.starts_with("json"))
+        })
+    }
+
+    #[test]
+    fn recorded_ci_attempt_lookup_reads_from_the_index_without_fetching_payloads() {
+        let index = "idx_trigger_events_ci_run_subscription";
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let args = ("owner/repo", 1, crate::event_key::GITHUB_CI_RUN_COMPLETED);
+        let plan = || {
+            let mut query = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {RECORDED_CI_ATTEMPTS_SQL}"))
+                .unwrap();
+            let rows = query
+                .query_map(args, |row| row.get::<_, String>(3))
+                .unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap().join("; ")
+        };
+        let bytecode = || {
+            let mut query = conn
+                .prepare(&format!("EXPLAIN {RECORDED_CI_ATTEMPTS_SQL}"))
+                .unwrap();
+            let rows = query
+                .query_map(args, |row| {
+                    Ok(Opcode {
+                        name: row.get(1)?,
+                        p1: row.get(2)?,
+                        p2: row.get(3)?,
+                        p4: row.get(5)?,
+                    })
+                })
+                .unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        for migration in MIGRATIONS {
+            if migration.statements.contains(index) {
+                let root = conn
+                    .query_row(
+                        "SELECT rootpage FROM sqlite_master WHERE name='trigger_events'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let before = plan();
+                let before_program = bytecode();
+                conn.execute_batch(migration.statements).unwrap();
+                let after = plan();
+                let after_program = bytecode();
+                println!("CI attempt lookup before: {before}\nCI attempt lookup after: {after}");
+                assert!(
+                    before.contains("idx_trigger_events_subscription"),
+                    "{before}"
+                );
+                assert!(
+                    after.contains("SEARCH e USING") && after.contains(index),
+                    "{after}"
+                );
+                assert!(!event_table_reads(&before_program, root).is_empty());
+                assert!(runs_json_function(&before_program));
+
+                // SQLite can emit a DeferredSeek for an expression index even
+                // when the bytecode never reads from the table cursor. Only
+                // realized table reads or searches would fetch the payload.
+                let table_reads = event_table_reads(&after_program, root);
+                assert!(table_reads.is_empty(), "table reads: {table_reads:?}");
+                assert!(!runs_json_function(&after_program), "{after_program:?}");
+                return;
+            }
+            conn.execute_batch(migration.statements).unwrap();
+        }
+        panic!("missing CI run lookup index migration: {index}");
     }
 }

@@ -1718,6 +1718,13 @@ CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
     WHERE hub_phase=2 AND digest_v2 IS NOT NULL AND published_v2_at_ms IS NULL;
 "#,
     },
+    Migration {
+        version: 92,
+        statements: "CREATE INDEX idx_trigger_events_ci_run_subscription
+            ON trigger_events(principal, subscription_id, created_at_ms,
+                json_extract(payload,'$.id'), json_extract(payload,'$.run_attempt'), event_key)
+            WHERE item_kind='ci_run';",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

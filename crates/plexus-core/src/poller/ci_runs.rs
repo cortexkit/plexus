@@ -4,7 +4,7 @@
 use super::*;
 use crate::storage::event_outbox::{QuotaAdmission, QuotaRequest};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RUN_READ: &str = "get_workflow_run";
@@ -43,12 +43,73 @@ struct CiCursor {
     rescan_page: u64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, try_from = "StoredOpenAttempt")]
 struct OpenAttempt {
-    created_at: String,
-    last_checked_ms: i64,
-    run: RunMetadata,
+    created: i64,
+    repo: i64,
+    #[serde(skip_serializing_if = "never_checked")]
+    checked: i64,
+}
+
+fn never_checked(checked: &i64) -> bool {
+    *checked == 0
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum StoredOpenAttempt {
+    Compact {
+        created: i64,
+        repo: i64,
+        #[serde(default)]
+        checked: i64,
+    },
+    Legacy {
+        created_at: String,
+        last_checked_ms: i64,
+        run: LegacyRun,
+    },
+}
+
+#[derive(Deserialize)]
+struct LegacyRun {
+    // Older cursors also saved the branch, event and pull requests. The
+    // attempt endpoint supplies those again before any event is built.
+    repository_id: i64,
+}
+
+impl TryFrom<StoredOpenAttempt> for OpenAttempt {
+    type Error = &'static str;
+
+    fn try_from(stored: StoredOpenAttempt) -> Result<Self, Self::Error> {
+        Ok(match stored {
+            StoredOpenAttempt::Compact {
+                created,
+                repo,
+                checked,
+            } => Self {
+                created,
+                repo,
+                checked,
+            },
+            StoredOpenAttempt::Legacy {
+                created_at,
+                last_checked_ms,
+                run,
+            } => Self {
+                created: iso8601::parse_to_millis(&created_at).ok_or("invalid creation time")?,
+                repo: run.repository_id,
+                checked: last_checked_ms,
+            },
+        })
+    }
+}
+
+fn attempt_ids(key: &str) -> Option<(i64, i64)> {
+    let (run, attempt) = key.split_once(':')?;
+    let (run, attempt) = (run.parse().ok()?, attempt.parse().ok()?);
+    (run > 0 && attempt > 0).then_some((run, attempt))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -90,8 +151,7 @@ struct CiEvent {
     headers: EventHeaders,
     /// For jobs, the run values their v2 envelope carries. The values come
     /// from the run read in the same cycle and are deliberately not stored in
-    /// `RunMetadata`: that struct is persisted in the cursor and in each job's
-    /// v1 body, and older binaries reject unknown fields in it.
+    /// `RunMetadata`, which is part of each job's v1 body.
     ci_run: Option<crate::event_envelope::CiRunAttribution>,
 }
 
@@ -148,26 +208,25 @@ fn page(mut body: Value, field: &str) -> Option<(u64, Vec<Value>)> {
     }
 }
 
-fn bound_open_attempts(cursor: &mut CiCursor) -> Result<Vec<i64>, ()> {
+fn bound_open_attempts(cursor: &mut CiCursor) -> Vec<i64> {
+    let excess = cursor.open.len().saturating_sub(OPEN_ATTEMPT_LIMIT);
+    if excess == 0 {
+        return Vec::new();
+    }
     let mut oldest = cursor
         .open
         .iter()
-        .map(|(key, attempt)| {
-            iso8601::parse_to_millis(&attempt.created_at)
-                .map(|created| (created, key.clone()))
-                .ok_or(())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|(key, attempt)| (attempt.created, key.clone()))
+        .collect::<Vec<_>>();
     oldest.sort();
-    let excess = cursor.open.len().saturating_sub(OPEN_ATTEMPT_LIMIT);
-    Ok(oldest
+    oldest
         .into_iter()
         .take(excess)
         .map(|(created, key)| {
             cursor.open.remove(&key);
             created
         })
-        .collect())
+        .collect()
 }
 
 fn completed_conclusion(body: &Value) -> Option<&str> {
@@ -365,6 +424,7 @@ where
         sub: &TriggerSubscription,
         cursor: &mut CiCursor,
         discovered: Vec<Value>,
+        recorded: &BTreeSet<(i64, i64, i64)>,
     ) -> Result<(), PollCycle> {
         let store = self.engine.store();
         let invalid = || self.ci_vendor_failure(principal, sub, RESPONSE_SHAPE_INVALID.into());
@@ -386,7 +446,9 @@ where
                 }
             }
             let key = format!("{}:{}", meta.run_id, meta.run_attempt);
-            if cursor.open.contains_key(&key) {
+            if cursor.open.contains_key(&key)
+                || recorded.contains(&(meta.repository_id, meta.run_id, meta.run_attempt))
+            {
                 continue;
             }
             match run_key(&run, &meta) {
@@ -398,19 +460,15 @@ where
                 Ok(None) => {}
                 Err(_) => return Err(invalid()),
             }
-            let Some(created) = run
-                .get("created_at")
-                .and_then(Value::as_str)
-                .filter(|s| iso8601::parse_to_millis(s).is_some())
-            else {
+            let Some(created) = timestamp(&run, "created_at") else {
                 return Err(invalid());
             };
             cursor.open.insert(
                 key,
                 OpenAttempt {
-                    created_at: created.into(),
-                    last_checked_ms: 0,
-                    run: meta,
+                    created,
+                    repo: meta.repository_id,
+                    checked: 0,
                 },
             );
         }
@@ -437,10 +495,7 @@ where
         let invalid = || self.ci_vendor_failure(principal, sub, RESPONSE_SHAPE_INVALID.into());
         let mut order = Vec::with_capacity(cursor.open.len());
         for (key, attempt) in &cursor.open {
-            let Some(created) = iso8601::parse_to_millis(&attempt.created_at) else {
-                return Err(invalid());
-            };
-            order.push((key.clone(), attempt.last_checked_ms, created));
+            order.push((key.clone(), attempt.checked, attempt.created));
         }
         order.sort_by(|(ak, checked_a, created_a), (bk, checked_b, created_b)| {
             (checked_a, created_a, ak).cmp(&(checked_b, created_b, bk))
@@ -471,10 +526,12 @@ where
             if REQUEST_CAP - used < 2 {
                 continue;
             }
-            let attempt = cursor.open[&key].clone();
+            let Some((run_id, run_attempt)) = attempt_ids(&key) else {
+                return Err(invalid());
+            };
             let mut args = base.clone();
-            args["run_id"] = json!(attempt.run.run_id);
-            args["attempt_number"] = json!(attempt.run.run_attempt);
+            args["run_id"] = json!(run_id);
+            args["attempt_number"] = json!(run_attempt);
             let run = match self.ci_read(
                 principal,
                 sub,
@@ -493,13 +550,13 @@ where
                 Err(ReadFailure::Cycle(cycle)) => return Err(cycle),
             };
             // The per-attempt endpoint must not silently serve a newer rerun.
-            if metadata(&run).is_none_or(|meta| {
-                meta.run_id != attempt.run.run_id
-                    || meta.run_attempt != attempt.run.run_attempt
-                    || meta.repository_id != attempt.run.repository_id
-            }) {
+            let Some(meta) = metadata(&run).filter(|meta| {
+                meta.run_id == run_id
+                    && meta.run_attempt == run_attempt
+                    && meta.repository_id == cursor.open[&key].repo
+            }) else {
                 return Err(invalid());
-            }
+            };
             // Jobs carry the run's actor, event, fork status and creation time
             // in their v2 envelope. Take them from this run read; no extra request.
             let run_attribution = crate::event_envelope::CiRunAttribution::from_run(&run);
@@ -514,7 +571,7 @@ where
                 if completed < sub.created_at_ms {
                     examined += 1;
                     dropped.push((
-                        format!("run:{}:{}", attempt.run.run_id, attempt.run.run_attempt),
+                        format!("run:{run_id}:{run_attempt}"),
                         DropReason::OlderThanWatermark,
                     ));
                     cursor.open.remove(&key);
@@ -545,11 +602,7 @@ where
             let pages = count.div_ceil(CI_PAGE_SIZE).max(1);
             let oversized = count > 500;
             if !oversized && pages - 1 > (REQUEST_CAP - used) as u64 {
-                cursor
-                    .open
-                    .get_mut(&key)
-                    .expect("open attempt")
-                    .last_checked_ms = now;
+                cursor.open.get_mut(&key).expect("open attempt").checked = now;
                 continue;
             }
             if !oversized {
@@ -595,7 +648,7 @@ where
                     examined += 1;
                     // GitHub copies successful jobs into reruns without running
                     // them again, so it sends no workflow_job webhook for them.
-                    if attempt.run.run_attempt > 1
+                    if run_attempt > 1
                         && timestamp(&job, "started_at")
                             .or_else(|| timestamp(&job, "completed_at"))
                             .zip(attempt_started_at)
@@ -604,14 +657,14 @@ where
                             })
                     {
                         dropped.push((
-                            format!("job:{}:{}", job["id"], attempt.run.run_attempt),
+                            format!("job:{}:{run_attempt}", job["id"]),
                             DropReason::CarriedOverJob,
                         ));
                         continue;
                     }
                     match ci_event(
                         job,
-                        &attempt.run,
+                        &meta,
                         Some(&run_attribution),
                         false,
                         floor,
@@ -640,7 +693,7 @@ where
                 examined += 1;
                 match ci_event(
                     run,
-                    &attempt.run,
+                    &meta,
                     None,
                     true,
                     floor,
@@ -655,11 +708,8 @@ where
                 }
                 cursor.open.remove(&key);
             } else {
-                cursor
-                    .open
-                    .get_mut(&key)
-                    .expect("open attempt")
-                    .last_checked_ms = now.saturating_add(position as i64 + 1);
+                cursor.open.get_mut(&key).expect("open attempt").checked =
+                    now.saturating_add(position as i64 + 1);
             }
         }
         *used_counter = used;
@@ -779,13 +829,15 @@ where
         // share a request limit over the preceding hour, and reservations never
         // receive refunds. A subscription that cannot poll must not consume
         // the allowance other subscriptions need.
-        let invalid = || self.ci_vendor_failure(principal, sub, RESPONSE_SHAPE_INVALID.into());
         let mut cursor: CiCursor = match CiCursor::deserialize(&sub.cursor_state) {
             Ok(cursor) => cursor,
             Err(_) => {
                 return self.suspend(principal, &sub.subscription_id, "cursor_state_unusable")
             }
         };
+        if cursor.open.keys().any(|key| attempt_ids(key).is_none()) {
+            return self.suspend(principal, &sub.subscription_id, "cursor_state_unusable");
+        }
         let Some(fixed) = sub.fixed_args.as_object() else {
             return self.suspend(principal, &sub.subscription_id, "fixed_args_unusable");
         };
@@ -856,6 +908,22 @@ where
             Err(error) => return store_failed(error),
         }
         let repo_name = format!("{owner}/{repo}").to_lowercase();
+        // A webhook records completion independently of this cursor. Reconcile
+        // before spending vendor reads or reporting an expiry gap for a run we
+        // actually recorded. Keep the matches through discovery in case GitHub
+        // still lists one of those attempts as in progress.
+        let recorded = if let Some(oldest) = cursor.open.values().map(|entry| entry.created).min() {
+            match store.recorded_ci_attempts(&repo_name, oldest) {
+                Ok(recorded) => recorded,
+                Err(error) => return store_failed(error),
+            }
+        } else {
+            BTreeSet::new()
+        };
+        cursor.open.retain(|key, entry| {
+            let (run, attempt) = attempt_ids(key).expect("validated cursor attempt key");
+            !recorded.contains(&(entry.repo, run, attempt))
+        });
         let base = json!({"owner":owner, "repo":repo});
         let scanned = cursor.scanned_through_ms.unwrap_or(now);
         let from = scanned.saturating_sub(sub.cadence_s.saturating_mul(2_000));
@@ -885,14 +953,12 @@ where
             Ok(discovered) => discovered,
             Err(cycle) => return cycle,
         };
-        if let Err(cycle) = self.queue_ci_attempts(principal, sub, &mut cursor, discovered) {
+        if let Err(cycle) =
+            self.queue_ci_attempts(principal, sub, &mut cursor, discovered, &recorded)
+        {
             return cycle;
         }
-        let evicted = match bound_open_attempts(&mut cursor) {
-            Ok(evicted) => evicted,
-            Err(_) => return invalid(),
-        };
-        for created in evicted {
+        for created in bound_open_attempts(&mut cursor) {
             gaps.push(PollGapInput {
                 from_ms: created,
                 to_ms: now,
@@ -1052,6 +1118,90 @@ mod tests {
     const PRINCIPAL: &str = "ci-owner";
     const CONNECTION: &str = "conn-github-actions";
     const HANDLE: &[u8] = b"test:ci-handle";
+
+    #[test]
+    fn webhook_completion_clears_an_open_attempt_without_a_vendor_recheck() {
+        use crate::storage::relay::{CommitOutcome, Event, Hello};
+
+        let f = Fixture::new();
+        let pending = run(1, 1, f.now, "in_progress", None);
+        f.add(pending.clone(), vec![], true);
+        assert_eq!(f.poll_checked(0), 0);
+        assert!(f.cursor()["open"].get("1:1").is_some());
+
+        f.store
+            .relay_hello(
+                "github",
+                &Hello {
+                    v: 1,
+                    source: "github".into(),
+                    stream_id: "ci-stream".into(),
+                    next_seq: 1,
+                    oldest_seq: 1,
+                    last_acked_seq: 0,
+                },
+            )
+            .unwrap();
+        let result = f.store.commit_relay_event_with_outcome("github", "ci-stream", &Event {
+            seq: 1, delivery_id: "ci-completed".into(), event: "workflow_run".into(),
+            action: Some("completed".into()), installation_id: 42,
+            received_at: iso8601::format_millis(f.now + 60_000), stub: None,
+            body: json!({
+                "repository": {"id": 101, "full_name": "owner/repo"},
+                "workflow_run": run(1, 1, f.now, "completed", Some("future_vendor_conclusion")),
+            }),
+        }).unwrap();
+        assert_eq!(result, CommitOutcome::Stored);
+
+        // Discovery still sees the in-progress attempt. Only the durable
+        // webhook proves it finished; the new attempt for the same run stays open.
+        f.add(run(1, 2, f.now, "in_progress", None), vec![], true);
+        let before = f.requests().len();
+        assert_eq!(f.poll_checked(1), 0);
+        let cursor = f.cursor();
+        assert!(
+            cursor["open"].get("1:1").is_none(),
+            "recorded completion must leave open"
+        );
+        assert!(cursor["open"].get("1:2").is_some());
+        assert_eq!(
+            f.requests().len() - before,
+            4,
+            "only the new attempt gets vendor reads"
+        );
+        assert_eq!(f.events().len(), 1);
+        assert!(f.gaps().is_empty());
+    }
+
+    #[test]
+    fn unchecked_legacy_attempts_get_a_read_or_a_durable_expiry_gap() {
+        let f = Fixture::new();
+        let expired_at = f.now - AGE_FLOOR_MS - 1;
+        let expired = run(1, 1, expired_at, "in_progress", None);
+        let waiting = run(2, 1, f.now, "in_progress", None);
+        f.open(&[expired, waiting.clone()]);
+        let mut cursor = f.cursor();
+        for entry in cursor["open"].as_object_mut().unwrap().values_mut() {
+            entry["last_checked_ms"] = json!(0);
+        }
+        f.set_cursor(cursor);
+        f.add(waiting, vec![], false);
+
+        assert_eq!(f.poll_checked(0), 0);
+        assert_eq!(f.requests().len(), 4);
+        assert_eq!(f.requests()[2].args["run_id"], 2);
+        assert_eq!(
+            f.cursor()["open"],
+            json!({
+                "2:1": {"created": f.now, "repo": 101, "checked": f.now + 2},
+            })
+        );
+        assert_eq!(
+            f.gaps(),
+            vec![json!({"reason": "ci_runs_attempt_expired",
+            "from_ms": expired_at, "to_ms": expired_at + 1})]
+        );
+    }
 
     #[test]
     fn ci_polling_and_flow_read_bursts_share_the_hourly_ledger() {
@@ -1343,33 +1493,18 @@ mod tests {
                 (
                     id,
                     OpenAttempt {
-                        created_at: iso8601::format_millis(f.now - id * 1000),
-                        last_checked_ms: id % 7,
-                        run: metadata(&run(id + 1, 1, f.now, "waiting", None)).unwrap(),
+                        created: f.now - id * 1000,
+                        repo: 101,
+                        checked: id % 7,
                     },
                 )
             })
             .collect::<Vec<_>>();
-        let parses = std::cell::Cell::new(0);
         let started = std::time::Instant::now();
-        attempts.sort_by(|(ak, a), (bk, b)| {
-            parses.set(parses.get() + 2);
-            (
-                a.last_checked_ms,
-                iso8601::parse_to_millis(&a.created_at),
-                ak,
-            )
-                .cmp(&(
-                    b.last_checked_ms,
-                    iso8601::parse_to_millis(&b.created_at),
-                    bk,
-                ))
-        });
-        assert!(parses.get() > 0, "the comparator sort compared nothing");
+        attempts.sort_by_key(|(key, entry)| (entry.checked, entry.created, *key));
         println!(
-            "1000 open-attempt comparator sort: {}us, {} timestamp parses",
+            "1000 open-attempt comparator sort: {}us",
             started.elapsed().as_micros(),
-            parses.get()
         );
     }
 
@@ -2228,12 +2363,11 @@ mod tests {
         );
     }
 
-    /// An older plexus binary deserializes the CI cursor and its run metadata
-    /// with `deny_unknown_fields`. After a newer binary polls, both the cursor's
-    /// open attempt and the `run` object stored in each job's v1 body must
-    /// still read under that older shape, frozen here.
+    /// The new binary rewrites old cursors in place. Rolling back to a binary
+    /// that only reads the old shape requires the pre-deploy store copy. The
+    /// published job's v1 `run` object still has the old shape, frozen here.
     #[test]
-    fn an_older_binary_reads_the_cursor_and_job_run_written_by_this_one() {
+    fn a_legacy_cursor_rewrites_to_compact_and_still_publishes_full_completion() {
         #[allow(dead_code)]
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -2245,27 +2379,30 @@ mod tests {
             event: String,
             repository_id: i64,
         }
-        #[allow(dead_code)]
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct OlderOpenAttempt {
-            created_at: String,
-            last_checked_ms: i64,
-            run: OlderRunMetadata,
-        }
         let f = Fixture::new();
-        // In progress, so the attempt stays open in the persisted cursor.
-        f.add(
-            fork_rerun(1, 2, f.now, "in_progress", None),
-            vec![job(5, f.now, Some("failure"))],
-            true,
+        let pending = fork_rerun(1, 2, f.now, "in_progress", None);
+        f.open(std::slice::from_ref(&pending));
+        f.add(pending, vec![], false);
+        assert_eq!(f.poll_checked(0), 0);
+        assert_eq!(
+            f.cursor()["open"]["1:2"],
+            json!({
+                "created": f.now, "repo": 101, "checked": f.now + 1,
+            })
         );
-        assert_eq!(f.poll_checked(0), 1);
-        let cursor = f.cursor();
-        serde_json::from_value::<OlderOpenAttempt>(cursor["open"]["1:2"].clone())
-            .expect("an older binary must read the open attempt this binary wrote");
-        serde_json::from_value::<CiCursor>(cursor)
-            .expect("the cursor must keep its deny_unknown_fields shape");
+
+        let completed = fork_rerun(1, 2, f.now, "completed", Some("failure"));
+        f.add(
+            completed.clone(),
+            vec![job(5, f.now, Some("failure"))],
+            false,
+        );
+        assert_eq!(f.poll_checked(1), 2);
+        assert_eq!(f.cursor()["open"], json!({}));
+        let events = f.events();
+        assert!(events
+            .iter()
+            .any(|(kind, body, _)| kind == "ci_run" && *body == completed));
         let (_, job_body, _) = f
             .events()
             .into_iter()
@@ -2273,8 +2410,14 @@ mod tests {
             .unwrap();
         serde_json::from_value::<OlderRunMetadata>(job_body["run"].clone())
             .expect("an older binary must read the stored job's run object");
+        assert_eq!(job_body["run"]["pull_requests"], completed["pull_requests"]);
+        let job_marker = f
+            .markers()
+            .into_iter()
+            .find(|m| m.event_name == crate::event_key::GITHUB_CI_JOB_FAILED)
+            .unwrap();
         let envelope: Value =
-            serde_json::from_str(f.markers()[0].envelope_v2.as_deref().unwrap()).unwrap();
+            serde_json::from_str(job_marker.envelope_v2.as_deref().unwrap()).unwrap();
         assert_eq!(envelope["actor"], "octo-quartz");
         assert_eq!(envelope["triggering_actor"], "ualtinok");
     }
@@ -2735,12 +2878,12 @@ mod tests {
                     f.add(b, jobs(500, f.now), false);
                     assert_eq!(f.poll_checked(0), 0);
                     assert_eq!(
-                        f.cursor()["open"]["2:1"]["last_checked_ms"],
+                        f.cursor()["open"]["2:1"]["checked"],
                         f.now,
                         "skip stamps start time only"
                     );
                     assert_eq!(
-                        f.cursor()["open"]["1:1"]["last_checked_ms"],
+                        f.cursor()["open"]["1:1"]["checked"],
                         f.now + 1,
                         "fully checked waiting attempt ranks behind skip"
                     );
@@ -2788,7 +2931,9 @@ mod tests {
             let cursor = f.cursor();
             assert_eq!(cursor.as_object().unwrap().len(), 6);
             for entry in cursor["open"].as_object().unwrap().values() {
-                assert_eq!(entry.as_object().unwrap().len(), 3);
+                assert!(entry.get("created").is_some());
+                assert!(entry.get("repo").is_some());
+                assert!(entry.get("run").is_none());
             }
         }
     }
