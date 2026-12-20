@@ -180,6 +180,91 @@ async fn github_notice_matches_captured_030_publisher_bytes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_access_grant_notice_matches_captured_publication() {
+    use futures_util::StreamExt;
+    use plexus_core::storage::catalog_plugins::{PluginAccessState, PluginGrantOutcome};
+
+    let _serial = LIVE.lock().await;
+    let rig = LiveRig::start(false).await;
+    let session = rig.session().await;
+    // Capture either stream so a misplaced live publication is compared too.
+    rig.admin
+        .create_stream(async_nats::jetstream::stream::Config {
+            name: "plugin_access_live_capture".into(),
+            subjects: vec!["ck.box_example.live.>".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let client = session.client.as_ref().unwrap().connection().client();
+    let mut messages = client
+        .subscribe("ck.box_example.>".to_owned())
+        .await
+        .unwrap();
+    client.flush().await.unwrap();
+
+    let (_scratch, store) = tests::test_store("live-plugin-access-notice");
+    crate::plugin_access::tests::install(&store, "v1", true);
+    let agent = "agent_0000000000000001";
+    let package = "@cortexkit/plugin-notion";
+    let outcome = store
+        .grant_catalog_plugin_access(agent, package, "v1", "fixture-grant")
+        .unwrap();
+    let PluginGrantOutcome::Applied {
+        state,
+        pair_changes,
+    } = outcome
+    else {
+        panic!("grant was not applied");
+    };
+    assert_eq!(state, PluginAccessState::Granted);
+    assert_eq!(pair_changes.len(), 1);
+    let bus = RouteFactBus::default();
+    bus.bind(session.client.as_ref().unwrap());
+    bus.publish_plugin_access(
+        agent,
+        package,
+        crate::plugin_access::event_body(&pair_changes[0])
+            .to_string()
+            .into_bytes(),
+    )
+    .await
+    .unwrap();
+
+    let message = tokio::time::timeout(LIMIT, messages.next())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut headers = BTreeMap::new();
+    for (key, values) in message.headers.unwrap().iter() {
+        headers.insert(
+            key.to_string(),
+            values
+                .iter()
+                .map(|value| value.as_str().to_owned())
+                .collect::<Vec<_>>(),
+        );
+    }
+    let id = headers.get_mut("Nats-Msg-Id").unwrap();
+    assert_eq!(id.len(), 1);
+    assert!(!id[0].is_empty());
+    id[0] = "<message-id>".into();
+    let captured = json!({"subject":message.subject.as_str(), "headers":headers, "payload":message.payload.to_vec()});
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plugin-access-v1/notice-publish.json");
+    if std::env::var_os("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").is_some() {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&captured).unwrap()),
+        )
+        .unwrap();
+    } else {
+        let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(captured, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn route_fact_exact_body_id_ack_and_duplicate_drain() {
     let _serial = LIVE.lock().await;
     let rig = LiveRig::start(false).await;

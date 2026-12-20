@@ -627,7 +627,7 @@ pub(crate) mod tests {
     const PACKAGE_TWO: &str = "@cortexkit/plugin-drive";
     const TITLE_TWO: &str = "Drive files";
 
-    fn install(store: &PlexusStore, version: &str, with_metadata: bool) {
+    pub(crate) fn install(store: &PlexusStore, version: &str, with_metadata: bool) {
         install_one(
             store,
             PACKAGE,

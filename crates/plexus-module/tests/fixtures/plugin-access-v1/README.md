@@ -38,6 +38,9 @@ out when the install has none stored. `switch-*.json` pins
 refusals and the admin revoke reply. `migration.json` pins the legacy permissions
 row before and after capability metadata backfill, and its revoke reply.
 
+`notice-publish.json` captures the declared v1 event on the event stream, not
+a live subject: `ck.<acct>.event.plexus.plugin_access_changed.v1`.
+
 `revoke-confirmation-refusals.json` pins the same refusal bytes as grant
 confirmation for direct plugin, Permissions, and admin grant revokes.
 
