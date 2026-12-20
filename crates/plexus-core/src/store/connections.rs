@@ -187,6 +187,15 @@ pub(super) fn revoke_connection_on_conn(
     Ok(changed != 0)
 }
 
+fn frozen_connection(conn: &Connection, owner: &str, connection: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_move_frozen_connection
+        WHERE connection_principal=?1 AND connection_id=?2)",
+        (owner, connection),
+        |row| row.get(0),
+    )
+}
+
 fn map_connection_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionRecord> {
     let filters: String = row.get(4)?;
     let health: String = row.get(5)?;
@@ -494,6 +503,9 @@ impl PlexusStore {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
                 return Ok(ConfigureOutcome::AdminRequired);
             }
+            if frozen_connection(conn, owner, connection_id)? {
+                return Ok(ConfigureOutcome::AgentMoving);
+            }
             if set_connection_filters_on_conn(conn, owner, connection_id, &stored, now)? {
                 Ok(ConfigureOutcome::Configured(filters))
             } else {
@@ -729,6 +741,9 @@ impl PlexusStore {
         self.inner.with_overview_write(|conn| {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
                 return Ok(ConnectionAdminRevokeOutcome::AdminRequired);
+            }
+            if frozen_connection(conn, owner, connection_id)? {
+                return Ok(ConnectionAdminRevokeOutcome::AgentMoving);
             }
             Ok(
                 if revoke_connection_on_conn(conn, owner, connection_id, now)? {

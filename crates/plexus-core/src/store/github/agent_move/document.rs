@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const MAGIC: &[u8] = b"ck-plexus-agent/1\n";
 pub const FORMAT: &str = "plexus-agent/1";
-pub const MAX_BYTES: usize = 1 << 20;
 
 macro_rules! move_row {
     ($name:ident, $table:literal, { $($column:ident: $ty:ty),+ $(,)? }) => {
@@ -119,6 +118,7 @@ pub struct Document {
     catalog: Vec<CatalogAction>,
     pub repositories: Vec<String>,
     grants: Vec<Grant>,
+    default_grant_revoked_at_ms: Option<i64>,
     policies: Vec<Policy>,
     policy_applied: Option<PolicyApplied>,
     package_decision: Option<PackageDecision>,
@@ -152,16 +152,10 @@ impl Document {
         let value = serde_json::to_value(self).map_err(|_| DocumentError::Invalid)?;
         let mut bytes = MAGIC.to_vec();
         bytes.extend(crate::jcs::canonicalize(&value).map_err(|_| DocumentError::Invalid)?);
-        if bytes.len() > MAX_BYTES {
-            return Err(DocumentError::Invalid);
-        }
         Ok(bytes)
     }
 
     pub fn decode(bytes: &[u8], agent: &str) -> Result<Self, DocumentError> {
-        if bytes.len() > MAX_BYTES {
-            return Err(DocumentError::Invalid);
-        }
         let body = bytes.strip_prefix(MAGIC).ok_or_else(|| {
             if let Some(version) = bytes
                 .get(..bytes.len().min(128))
@@ -243,6 +237,9 @@ impl Document {
                     && serde_json::from_str::<serde_json::Value>(&row.schema_json).is_ok()
             })
             && ascending(self.grants.iter().map(|row| row.grant_id.as_str()))
+            && self.default_grant_revoked_at_ms.is_none_or(|revoked| {
+                revoked > 0 && owner == "direct" && stable_default_id(connection).is_some()
+            })
             && self.grants.iter().all(|row| {
                 scoped(&row.principal, &row.connection_id)
                     && row.agent_id.as_deref().is_none_or(|id| id == agent)
@@ -317,6 +314,14 @@ impl Document {
             "WHERE principal=?1 AND connection_id=?2 ORDER BY grant_id",
             params![principal, id],
         )?;
+        let default_grant_revoked_at_ms = if principal == "direct" {
+            stable_default_id(id)
+                .map(|id| default_revoked_at(conn, principal, &id))
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
         let policies = Policy::select(
             conn,
             "WHERE connection_id=?1 AND principal IN (?2,?3) ORDER BY principal,policy_id",
@@ -340,6 +345,7 @@ impl Document {
             catalog,
             repositories,
             grants,
+            default_grant_revoked_at_ms,
             policies,
             policy_applied,
             package_decision,
@@ -401,6 +407,22 @@ impl Document {
             self.connection.insert(conn)?;
         }
         self.handle.insert(conn)?;
+        if let (Some(revoked_at_ms), Some(grant_id)) = (
+            self.default_grant_revoked_at_ms,
+            stable_default_id(connection),
+        ) {
+            if default_revoked_at(conn, owner, &grant_id)?.is_none() {
+                let entry = crate::grant_journal::Revocation {
+                    principal: owner.into(),
+                    grant_id,
+                    revoked_at_ms,
+                };
+                if let Some(path) = &store.grant_journal {
+                    crate::grant_journal::append(path, &entry)?;
+                }
+                super::super::super::default_github::remember_handle_revocation(conn, &entry)?;
+            }
+        }
         conn.execute(
             "DELETE FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
             params![owner, connection],
@@ -416,9 +438,6 @@ impl Document {
                 )?;
             }
         }
-        // Recompute repository filters from the bindings that actually went
-        // live, keeping any non-repository filters carried by the connection.
-        super::super::rewrite_filters_with_generation(conn, handle_id, false)?;
         if without_key || self.repositories.is_empty() {
             bump_binding_generation(conn)?;
         }
@@ -456,9 +475,11 @@ impl Document {
         if let Some(decision) = self.package_decision {
             decision.insert(conn)?;
         }
-        conn.execute("DELETE FROM github_bot_receipt WHERE agent_id=?1", [agent])?;
         for receipt in &self.receipts {
-            receipt.insert(conn)?;
+            let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM github_bot_receipt WHERE agent_id=?1 AND request_nonce=?2)", params![agent, receipt.request_nonce], |row| row.get(0))?;
+            if !exists {
+                receipt.insert(conn)?;
+            }
         }
         conn.execute("INSERT INTO audit_journal
             (ts,principal,actor,acting_principal,connection_id,app_key,app_handle_id,agent_id,action,decision,reason_code,gate,request_id)
@@ -484,6 +505,20 @@ impl Document {
         )?;
         Ok(())
     }
+}
+
+fn stable_default_id(connection: &str) -> Option<String> {
+    super::super::super::default_github::handle_grant_id(connection)
+}
+
+fn default_revoked_at(
+    conn: &Connection,
+    principal: &str,
+    id: &str,
+) -> rusqlite::Result<Option<i64>> {
+    conn.query_row("SELECT MAX(revoked_at_ms) FROM (
+        SELECT revoked_at_ms FROM grant_revocations WHERE principal=?1 AND grant_id=?2
+        UNION ALL SELECT revoked_at_ms FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)", params![principal, id], |row| row.get(0))
 }
 
 fn sql_json(err: serde_json::Error) -> rusqlite::Error {

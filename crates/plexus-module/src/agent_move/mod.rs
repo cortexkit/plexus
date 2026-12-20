@@ -53,12 +53,12 @@ pub(super) fn admitted(principal: Option<&Principal>) -> bool {
 }
 
 pub(super) async fn serve(
-    state: &ModuleState,
+    state: &Arc<ModuleState>,
     writer: &mpsc::Sender<Frame>,
     frame: &Frame,
 ) -> Result<(), ModuleError> {
     let peers = door::Local::new(state.runtime.catalog_consumer_connection_file.as_deref());
-    let result = dispatch(state.store(), &peers, &frame.body)
+    let result = dispatch_live(state, &peers, &frame.body)
         .await
         .map(|body| json!({"result":body}))
         .map_err(|error| subc_protocol::ErrorBody {
@@ -67,6 +67,40 @@ pub(super) async fn serve(
             detail: error.detail,
         });
     connections_app::reply(writer, frame, result).await
+}
+
+async fn dispatch_live(
+    state: &Arc<ModuleState>,
+    peers: &impl Peers,
+    body: &[u8],
+) -> Result<Value, ErrorBody> {
+    let result = dispatch(state.store(), peers, body).await?;
+    let envelope: Envelope = serde_json::from_slice(body).expect("dispatch decoded the envelope");
+    let activating = envelope.method == Op::Activate.method();
+    if activating || envelope.method == Op::Release.method() {
+        let cut = envelope.params["cutId"]
+            .as_str()
+            .expect("dispatch validated the cut")
+            .to_owned();
+        let live = state.clone();
+        with_store(state.store(), move |store| {
+            let runtime = &live.runtime;
+            if let Some((owner, connection)) = store.github_move_transport(&cut, activating)? {
+                if activating {
+                    runtime.reconciler.register_connection_transport(&owner, &connection, runtime.endpoint_override.as_deref())
+                        .map_err(|error| {
+                            plexus_core::diag!(error catalog: "Moved bot transport registration failed for {connection}: {error}");
+                            unavailable()
+                        })?;
+                } else {
+                    runtime.rest_transport.unregister_connection(&connection);
+                    runtime.mcp_transport.unregister_connection(&connection);
+                }
+            }
+            Ok(())
+        }).await?;
+    }
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -120,7 +154,7 @@ async fn dispatch(
         }
         return Err(invalid_request("Service Connections only holds agent refs"));
     }
-    if refs.is_some_and(|refs| refs.len() > 1) {
+    if !matches!(request.op(), Op::Busy | Op::Diverged) && refs.is_some_and(|refs| refs.len() > 1) {
         return Err(invalid_request("A GitHub bot cut can name only one Fonso"));
     }
     if envelope.params.get("carried").is_some() {
@@ -146,12 +180,16 @@ async fn dispatch(
             )),
         ),
         Request::Busy(_) => {
+            let agents: Vec<_> = refs
+                .into_iter()
+                .flatten()
+                .map(|reference| reference.r#ref.clone())
+                .collect();
             with_store(store, move |store| {
-                let entries = agent
-                    .map(|agent| store.github_move_busy(&agent))
-                    .transpose()?
-                    .into_iter()
-                    .collect();
+                let entries = agents
+                    .iter()
+                    .map(|agent| store.github_move_busy(agent))
+                    .collect::<Result<_, _>>()?;
                 reply(BusyReply::new(entries))
             })
             .await
@@ -170,7 +208,21 @@ async fn dispatch(
         Request::Export(_) => {
             export(store, peers, request, agent.as_deref(), &cut.expect("cut")).await
         }
-        Request::Diverged(_) => diverged(store, peers, agent, &cut.expect("cut")).await,
+        Request::Diverged(_) => {
+            let agents: Vec<_> = refs
+                .into_iter()
+                .flatten()
+                .map(|reference| reference.r#ref.clone())
+                .collect();
+            with_store(store, move |store| {
+                let entries = agents
+                    .iter()
+                    .map(|agent| diverged(store, agent))
+                    .collect::<Result<_, _>>()?;
+                reply(DivergedReply::new(entries))
+            })
+            .await
+        }
         Request::Import(ref importing) => {
             let cut = cut.expect("cut");
             let stream_cut = importing
@@ -334,23 +386,10 @@ async fn export(
     .await
 }
 
-async fn diverged(
-    store: &Arc<PlexusStore>,
-    peers: &impl Peers,
-    agent: Option<String>,
-    cut: &str,
-) -> Result<Value, ErrorBody> {
-    let Some(agent) = agent else {
-        return reply(DivergedReply::new(vec![]));
-    };
-    let item = door::download(peers, Op::Diverged, session_ref(&agent, cut), cut).await?;
-    let conflict = if let Some(item) = item {
-        let document = Document::decode(&item.body, &agent)
-            .map_err(|error| document_error(error, Op::Diverged))?;
-        with_store(store, move |store| store.github_move_conflict(&document)).await?
-    } else {
-        None
-    };
+fn diverged(store: &PlexusStore, agent: &str) -> Result<DivergedEntry, ErrorBody> {
+    // Neither a live move nor an archive restore identifies the incoming
+    // stream here. Import is the first op that can compare both copies.
+    let conflict = store.github_move_checkpoint_conflict(agent)?;
     let entry = if let Some(conflict) = conflict {
         let reason: String = conflict
             .chars()
@@ -364,7 +403,7 @@ async fn diverged(
     } else {
         DivergedEntry::new(DivergedState::AtCut)
     };
-    reply(DivergedReply::new(vec![entry]))
+    Ok(entry)
 }
 
 async fn import(
@@ -386,6 +425,18 @@ async fn import(
     let item = if let Some(agent) = agent {
         match door::download(peers, Op::Import, session_ref(&agent, stream_cut), cut).await? {
             Some(item) => {
+                let source_cut = match &request {
+                    Request::Import(request) => {
+                        request.source_cut_id.as_ref().map(|source| source.as_str())
+                    }
+                    _ => unreachable!(),
+                };
+                if item.source_cut.as_deref() != source_cut {
+                    return Err(ErrorBody::new(
+                        RefusalCode::DigestMismatch,
+                        "The door reported a different source cut",
+                    ));
+                }
                 let document = Document::decode(&item.body, &agent)
                     .map_err(|error| document_error(error, Op::Import))?;
                 Some((document, item))

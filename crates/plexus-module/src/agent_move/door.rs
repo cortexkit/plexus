@@ -3,7 +3,7 @@ use cortexkit_role_agent_data::{
     Op,
 };
 use plexus_core::jcs::sha256_hex;
-use plexus_core::storage::github_store::agent_move::{unavailable, MAX_BYTES};
+use plexus_core::storage::github_store::agent_move::unavailable;
 use serde_json::{json, Value};
 use std::{future::Future, path::Path, time::Duration};
 use subc_client_rs::{CallError, CallOptions, SubcConsumer};
@@ -11,6 +11,7 @@ use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::sync::OnceCell;
 
 const PEER_BOUND: Duration = Duration::from_secs(30);
+const MAX_RECORD_BYTES: usize = 1_048_576;
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
@@ -107,37 +108,53 @@ pub(super) async fn upload(
     session: &str,
     body: &[u8],
 ) -> Result<(), ErrorBody> {
-    let bytes = hex::encode(body);
-    let end = Some(body.len() as u64);
-    let params = json!({"sessionRef":session,"fromOffset":0,"bytes":bytes});
-    match peers.call(Target::Door, "session.admit", params).await {
-        Ok(reply) if reply["durableOffset"].as_u64() == end => (),
-        Err(error)
-            if error.code.as_str() == "offset_mismatch"
-                && error
+    let mut offset = 0;
+    for record in body.chunks(MAX_RECORD_BYTES) {
+        let bytes = hex::encode(record);
+        let end = offset + record.len();
+        let params = json!({"sessionRef":session,"fromOffset":offset,"bytes":bytes});
+        match peers.call(Target::Door, "session.admit", params).await {
+            Ok(reply) if reply["durableOffset"].as_u64() == Some(end as u64) => (),
+            Err(error) if error.code.as_str() == "offset_mismatch" => {
+                let expected = error
                     .detail
                     .as_ref()
-                    .and_then(|detail| detail["expectedOffset"].as_u64())
-                    == end =>
-        {
-            let reply = peers
-                .call(
-                    Target::Door,
-                    "session.read",
-                    json!({"sessionRef":session,"fromOffset":0,"limit":body.len()}),
-                )
-                .await
-                .map_err(|_| unavailable())?;
-            if reply["streamEnd"].as_u64() != end || reply["bytes"].as_str() != Some(&bytes) {
-                return Err(ErrorBody::new(
-                    RefusalCode::ParticipantFailed,
-                    "The previously admitted GitHub bot cut differs",
-                ));
+                    .and_then(|detail| detail["expectedOffset"].as_u64());
+                let Some(durable) =
+                    expected.filter(|prior| *prior >= end as u64 && *prior <= body.len() as u64)
+                else {
+                    return Err(different_prefix());
+                };
+                let reply = peers
+                    .call(
+                        Target::Door,
+                        "session.read",
+                        json!({"sessionRef":session,"fromOffset":offset,"limit":record.len()}),
+                    )
+                    .await
+                    .map_err(|_| unavailable())?;
+                if reply["fromOffset"].as_u64() != Some(offset as u64)
+                    || reply["endOffset"].as_u64() != Some(end as u64)
+                    || !reply["streamEnd"]
+                        .as_u64()
+                        .is_some_and(|len| len >= durable && len <= body.len() as u64)
+                    || reply["bytes"].as_str() != Some(bytes.as_str())
+                {
+                    return Err(different_prefix());
+                }
             }
+            _ => return Err(unavailable()),
         }
-        _ => return Err(unavailable()),
+        offset = end;
     }
     cover(peers, session, body.len()).await
+}
+
+fn different_prefix() -> ErrorBody {
+    ErrorBody::new(
+        RefusalCode::ParticipantFailed,
+        "The previously admitted GitHub bot cut differs",
+    )
 }
 
 pub(super) async fn cover(peers: &impl Peers, session: &str, len: usize) -> Result<(), ErrorBody> {
@@ -162,6 +179,7 @@ pub(super) struct Item {
     pub session: String,
     pub body: Vec<u8>,
     pub digest: String,
+    pub source_cut: Option<String>,
 }
 
 pub(super) async fn download(
@@ -170,60 +188,87 @@ pub(super) async fn download(
     session: String,
     cut: &str,
 ) -> Result<Option<Item>, ErrorBody> {
-    let read_error = |mismatch| {
+    let read_error = || {
         ErrorBody::new(
-            if mismatch && op == Op::Import {
+            if op == Op::Import {
                 RefusalCode::DigestMismatch
             } else {
-                RefusalCode::CutNotReady
+                RefusalCode::InvalidRequest
             },
             "The sealed GitHub bot cut could not be verified",
         )
     };
-    let wire = match peers
-        .call(
-            Target::Door,
-            "session.read",
-            json!({"sessionRef":session,"fromOffset":0,"limit":MAX_BYTES,"cutId":cut}),
-        )
-        .await
-    {
-        Ok(reply) => reply,
-        Err(error) if error.code.as_str() == "cut_item_missing" => return Ok(None),
-        Err(error) => {
-            return Err(read_error(matches!(
-                error.code.as_str(),
-                "verify_failed" | "below_floor"
-            )))
+    let mut body = Vec::new();
+    let mut header = None;
+    loop {
+        let offset = body.len() as u64;
+        let wire = match peers.call(Target::Door, "session.read",
+            json!({"sessionRef":session,"fromOffset":offset,"limit":MAX_RECORD_BYTES,"cutId":cut})).await {
+            Ok(reply) => reply,
+            Err(error) => match error.code.as_str() {
+                "cut_item_missing" if offset == 0 => return Ok(None),
+                "cut_import_pending" | "cut_not_published" => return Err(ErrorBody::new(
+                    RefusalCode::CutNotReady, "The sealed GitHub bot cut is not ready to read")),
+                "cut_takeover_closed" | "cut_digest_mismatch" | "verify_failed" | "below_floor"
+                | "cut_item_missing" => return Err(read_error()),
+                _ => return Err(unavailable()),
+            },
+        };
+        let stream_end = wire["streamEnd"].as_u64().ok_or_else(read_error)?;
+        let page_end = wire["endOffset"]
+            .as_u64()
+            .filter(|end| {
+                *end > offset && *end <= stream_end && *end - offset <= MAX_RECORD_BYTES as u64
+            })
+            .ok_or_else(read_error)?;
+        if wire["floor"].as_u64() != Some(0) || wire["fromOffset"].as_u64() != Some(offset) {
+            return Err(read_error());
         }
-    };
-    let end = wire["streamEnd"]
-        .as_u64()
-        .filter(|len| *len > 0 && *len <= MAX_BYTES as u64)
-        .ok_or_else(|| read_error(true))?;
-    if wire["floor"].as_u64() != Some(0)
-        || wire["fromOffset"].as_u64() != Some(0)
-        || wire["endOffset"].as_u64() != Some(end)
-    {
-        return Err(read_error(true));
+        let midstate = wire["midstate"].as_object().ok_or_else(read_error)?;
+        let digest = wire["digest"]
+            .as_str()
+            .filter(|d| d.len() == 64 && lowercase_hex(d))
+            .ok_or_else(read_error)?;
+        let source = match wire.get("sourceCutId") {
+            None => None,
+            Some(source) => Some(
+                source
+                    .as_str()
+                    .filter(|id| id.len() == 32 && lowercase_hex(id))
+                    .ok_or_else(read_error)?,
+            ),
+        };
+        let current = (
+            stream_end,
+            digest.to_owned(),
+            source.map(str::to_owned),
+            midstate.clone(),
+        );
+        if header.get_or_insert_with(|| current.clone()) != &current {
+            return Err(read_error());
+        }
+        let bytes = wire["bytes"]
+            .as_str()
+            .filter(|text| text.len() as u64 == 2 * (page_end - offset) && lowercase_hex(text))
+            .and_then(|text| hex::decode(text).ok())
+            .ok_or_else(read_error)?;
+        body.try_reserve(bytes.len()).map_err(|_| unavailable())?;
+        body.extend(bytes);
+        if page_end == stream_end {
+            if sha256_hex(&body) != digest {
+                return Err(read_error());
+            }
+            return Ok(Some(Item {
+                session,
+                body,
+                digest: digest.into(),
+                source_cut: source.map(str::to_owned),
+            }));
+        }
     }
-    let body = wire["bytes"]
-        .as_str()
-        .filter(|text| {
-            text.len() as u64 == 2 * end
-                && text
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-        })
-        .and_then(|text| hex::decode(text).ok())
-        .ok_or_else(|| read_error(true))?;
-    let digest = sha256_hex(&body);
-    if wire["digest"].as_str() != Some(&digest) {
-        return Err(read_error(true));
-    }
-    Ok(Some(Item {
-        session,
-        body,
-        digest,
-    }))
+}
+
+fn lowercase_hex(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }

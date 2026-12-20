@@ -262,6 +262,7 @@ pub const NO_CREDENTIAL_REF_ROLE: &str = "none";
 /// Outcome of configuring a connection's resource filters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigureOutcome {
+    AgentMoving,
     /// Filters were replaced; carries the stored document.
     Configured(Value),
     /// The request carried a top-level key this operation does not read.
@@ -295,6 +296,7 @@ pub enum ConfigureOutcome {
 /// Outcome of [`PlexusStore::revoke_connection_if_admin`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionAdminRevokeOutcome {
+    AgentMoving,
     /// The connection is revoked and the transaction has committed.
     Revoked,
     /// The caller holds no live connection-admin grant; nothing was written.

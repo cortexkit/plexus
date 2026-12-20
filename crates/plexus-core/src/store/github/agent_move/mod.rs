@@ -18,13 +18,17 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-pub use document::{Document, DocumentError, FORMAT, MAX_BYTES};
+pub use document::{Document, DocumentError, FORMAT};
 
 type Decision<T> = Result<T, ErrorBody>;
 type SqlDecision<T> = rusqlite::Result<Decision<T>>;
 
 pub fn session_ref(agent: &str, cut: &str) -> String {
-    crate::jcs::sha256_hex(format!("plexus-agent:{agent}:{cut}").as_bytes())[..32].to_owned()
+    cortexkit_role_llm_runner::session_ref(&cortexkit_role_llm_runner::SessionIdentity {
+        runner: "plexus",
+        harness: "agent",
+        session: &format!("{agent}:{cut}"),
+    })
 }
 
 pub fn unavailable() -> ErrorBody {
@@ -206,11 +210,14 @@ impl Blocker {
 fn blocker(conn: &Connection, agent: &str) -> rusqlite::Result<Option<Blocker>> {
     // A claimant can still settle a transmitted write after its lease expires.
     // Never cut based on a lease's clock; wait for its owner or the sweeper.
-    let claimed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM github_bot_receipt
-         WHERE agent_id=?1 AND state IN ('pending','pending_approval') AND
+    let claimed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM github_bot_receipt r
+         WHERE r.agent_id=?1 AND (r.state='pending' OR (r.state='pending_approval' AND
+            EXISTS(SELECT 1 FROM action_requests a WHERE a.agent_id=r.agent_id
+               AND a.request_id=r.action_request_id AND a.status IN ('pending','approved')
+               AND a.expires_at>?2))) AND
             (claim_owner IS NOT NULL OR EXISTS (SELECT 1 FROM json_each(effects)
                WHERE json_extract(value,'$.dispatch_attempted_at') IS NOT NULL OR json_extract(value,'$.outcome') IS NOT NULL)))",
-        [agent], |row| row.get(0))?;
+        params![agent, crate::storage::now_ms()], |row| row.get(0))?;
     if claimed {
         return Ok(Some(Blocker::new(
             "write_in_flight",
@@ -445,6 +452,22 @@ macro_rules! continue_cut {
 }
 
 impl PlexusStore {
+    pub(crate) fn github_dispatch_agent(
+        &self,
+        owner: &str,
+        connection: &str,
+    ) -> Result<Option<String>, cortexkit_store::StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT agent_id FROM github_app_handle
+            WHERE connection_principal=?1 AND connection_id=?2",
+                (owner, connection),
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
     pub fn github_bot_move_gate(
         &self,
         agent: &str,
@@ -477,6 +500,21 @@ impl PlexusStore {
             .map_err(store_failure)
     }
 
+    /// Find the live transport for this completed operation, including on a
+    /// retry after the database committed but before the router was updated.
+    pub fn github_move_transport(
+        &self,
+        cut: &str,
+        activating: bool,
+    ) -> Decision<Option<(String, String)>> {
+        self.inner.with_read(|conn| conn.query_row("SELECT h.connection_principal,h.connection_id
+            FROM agent_moves m JOIN github_app_handle h USING(app_handle_id)
+            WHERE m.cut_id=?1 AND m.step=?2 AND (?2='released' OR NOT EXISTS (
+                SELECT 1 FROM agent_moves tombstone WHERE tombstone.app_handle_id=h.app_handle_id AND tombstone.step='released'))",
+            params![cut, if activating { "activated" } else { "released" }], |row| Ok((row.get(0)?, row.get(1)?))).optional())
+            .map_err(store_failure)
+    }
+
     pub fn github_move_work(&self, request: &Request) -> Decision<Work> {
         self.inner
             .with_read(|conn| take_work(conn, request))
@@ -486,34 +524,62 @@ impl PlexusStore {
     /// Begin the durable source freeze in the same writer fence used to claim
     /// GitHub receipts. The snapshot is retained before any vault or door I/O.
     pub fn github_move_freeze(&self, request: &Request) -> Decision<Work> {
-        self.inner.with_conn_fenced(|conn| {
-            let work = match take_work(conn, request)? {
-                Ok(work) => work,
-                Err(error) => return Ok(Err(error)),
-            };
-            if matches!(work, Work::Replay(_)) || Record::read(conn, cut(request))?.is_some() {
-                return Ok(Ok(work));
-            }
-            let body = if let Some(agent) = agent(request) {
-                if other_cut(conn, agent, cut(request))? {
-                    return Ok(Err(Blocker::new("move_in_progress", "Another cut already holds the GitHub bot").refuse(agent)));
-                }
-                if let Some(blocker) = blocker(conn, agent)? { return Ok(Err(blocker.refuse(agent))); }
-                let snapshot = match Document::snapshot(conn, agent) {
-                    Ok(snapshot) => snapshot,
-                    Err(rusqlite::Error::InvalidQuery | rusqlite::Error::QueryReturnedNoRows) => return Ok(Err(ErrorBody::new(
-                        RefusalCode::ParticipantFailed, "The GitHub bot's stored connection cannot be moved"))),
-                    Err(error) => return Err(error),
+        self.inner
+            .with_conn_fenced(|conn| {
+                let work = match take_work(conn, request)? {
+                    Ok(work) => work,
+                    Err(error) => return Ok(Err(error)),
                 };
-                match snapshot.map(|document| document.encode()).transpose() {
-                    Ok(body) => body,
-                    Err(_) => return Ok(Err(ErrorBody::new(RefusalCode::NotExportable, "The GitHub bot cut exceeds the door record size or is not representable"))),
+                if matches!(work, Work::Replay(_)) || Record::read(conn, cut(request))?.is_some() {
+                    return Ok(Ok(work));
                 }
-            } else { None };
-            insert_cut(conn, request, Some("source"), "freezing")?;
-            conn.execute("UPDATE agent_moves SET staged=?2 WHERE cut_id=?1", params![cut(request), body])?;
-            Ok(Ok(Work::Continue { body, digest: None, vault_loss: None }))
-        }).map_err(store_failure)?
+                let body = if let Some(agent) = agent(request) {
+                    if other_cut(conn, agent, cut(request))? {
+                        return Ok(Err(Blocker::new(
+                            "move_in_progress",
+                            "Another cut already holds the GitHub bot",
+                        )
+                        .refuse(agent)));
+                    }
+                    if let Some(blocker) = blocker(conn, agent)? {
+                        return Ok(Err(blocker.refuse(agent)));
+                    }
+                    let snapshot = match Document::snapshot(conn, agent) {
+                        Ok(snapshot) => snapshot,
+                        Err(
+                            rusqlite::Error::InvalidQuery | rusqlite::Error::QueryReturnedNoRows,
+                        ) => {
+                            return Ok(Err(ErrorBody::new(
+                                RefusalCode::ParticipantFailed,
+                                "The GitHub bot's stored connection cannot be moved",
+                            )))
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    match snapshot.map(|document| document.encode()).transpose() {
+                        Ok(body) => body,
+                        Err(_) => {
+                            return Ok(Err(ErrorBody::new(
+                                RefusalCode::NotExportable,
+                                "The GitHub bot cut is not representable",
+                            )))
+                        }
+                    }
+                } else {
+                    None
+                };
+                insert_cut(conn, request, Some("source"), "freezing")?;
+                conn.execute(
+                    "UPDATE agent_moves SET staged=?2 WHERE cut_id=?1",
+                    params![cut(request), body],
+                )?;
+                Ok(Ok(Work::Continue {
+                    body,
+                    digest: None,
+                    vault_loss: None,
+                }))
+            })
+            .map_err(store_failure)?
     }
 
     /// Record the first presence read before admitting bytes. A retry of an
@@ -599,6 +665,8 @@ impl PlexusStore {
                     archive_id=?6,released_at_ms=?7 WHERE cut_id=?1",
                     params![cut(request), document.handle_id(), document.app_id(), holder, holder_box, archive, crate::storage::now_ms()])?;
                 document.release(self, conn)?;
+                let (owner, connection) = document.connection_key();
+                save_checkpoint(conn, cut(request), document.agent_id(), owner, connection)?;
             }
             reap_staging(conn, cut(request))?;
             let reply = serde_json::to_value(cortexkit_role_agent_data::release::ReleaseReply::new(true)).map_err(json_error)?;
@@ -610,11 +678,9 @@ impl PlexusStore {
         result
     }
 
-    pub fn github_move_conflict(&self, document: &Document) -> Decision<Option<String>> {
+    pub fn github_move_checkpoint_conflict(&self, agent: &str) -> Decision<Option<String>> {
         self.inner
-            .with_read(|conn| {
-                LocalState::read(conn, document).map(|local| local.conflict(document))
-            })
+            .with_read(|conn| checkpoint_conflict(conn, agent))
             .map_err(store_failure)
     }
 
@@ -631,10 +697,10 @@ impl PlexusStore {
                     return Ok(Err(Blocker::new("move_in_progress", "Another cut already holds the GitHub bot").refuse(agent)));
                 }
             }
-            let baseline = if let Some((document, _, _)) = item {
+            let (baseline, checkpoint) = if let Some((document, _, _)) = item {
                 let local = LocalState::read(conn, document)?;
                 if let Some(reason) = local.conflict(document) {
-                    return Ok(Err(ErrorBody::new(RefusalCode::ParticipantFailed, reason)));
+                    return Ok(Err(ErrorBody::new(RefusalCode::LocalAdvanced, reason)));
                 }
                 if let Some(blocker) = blocker(conn, document.agent_id())? { return Ok(Err(blocker.refuse(document.agent_id()))); }
                 for repository in &document.repositories {
@@ -642,15 +708,15 @@ impl PlexusStore {
                         return Ok(Err(Blocker::new("repository_reserved_by_move", format!("Repository {repository} is reserved by another cut")).refuse(document.agent_id())));
                     }
                 }
-                Some(serde_json::to_string(&local).map_err(json_error)?)
-            } else { None };
+                (Some(serde_json::to_string(&local).map_err(json_error)?), Some(serde_json::to_string(&local.bot_rows).map_err(json_error)?))
+            } else { (None, None) };
             insert_cut(conn, request, Some("receiver"), "imported")?;
             if let Some((document, bytes, digest)) = item {
                 for repository in &document.repositories {
                     conn.execute("INSERT INTO agent_move_repositories(repository,cut_id) VALUES (?1,?2)", params![repository, cut(request)])?;
                 }
-                conn.execute("UPDATE agent_moves SET staged=?2,staged_digest=?3,baseline=?4 WHERE cut_id=?1",
-                    params![cut(request), bytes, digest, baseline])?;
+                conn.execute("UPDATE agent_moves SET staged=?2,staged_digest=?3,baseline=?4,checkpoint_fingerprint=?5 WHERE cut_id=?1",
+                    params![cut(request), bytes, digest, baseline, checkpoint])?;
             }
             Ok(Ok(save_reply(conn, request, reply)?))
         }).map_err(store_failure)?
@@ -717,7 +783,15 @@ impl PlexusStore {
                     // Release the reservations inside the same transaction that
                     // installs the bindings. No local writer sees the gap.
                     reap_staging(conn, cut(request))?;
+                    conn.execute(
+                        "UPDATE agent_moves SET app_handle_id=?2 WHERE cut_id=?1",
+                        params![cut(request), document.handle_id()],
+                    )?;
+                    let agent = document.agent_id().to_owned();
+                    let (owner, connection) = document.connection_key();
+                    let (owner, connection) = (owner.to_owned(), connection.to_owned());
                     document.install(self, conn, cut(request), without_key)?;
+                    save_checkpoint(conn, cut(request), &agent, &owner, &connection)?;
                 }
                 Ok(Ok(finish(conn, request, Step::Activated, json!({}))?))
             })
@@ -731,7 +805,8 @@ impl PlexusStore {
 
 #[derive(Serialize)]
 struct LocalState {
-    handle: Option<(String, i64, i64, bool)>,
+    live_conflict: Option<String>,
+    bot_rows: BotRowsFingerprint,
     repositories: Vec<(String, String, String)>,
     incoming_handle_owner: Option<String>,
     incoming_connection_exists: bool,
@@ -741,10 +816,9 @@ impl LocalState {
     fn read(conn: &Connection, document: &Document) -> rusqlite::Result<Self> {
         let agent = document.agent_id();
         let handle_id = document.handle_id();
-        let handle = conn.query_row("SELECT h.app_handle_id,h.app_id,h.app_handle_generation,
-            EXISTS(SELECT 1 FROM agent_moves m WHERE m.app_handle_id=h.app_handle_id AND m.step='released')
-            FROM github_app_handle h WHERE h.agent_id=?1", [agent],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).optional()?;
+        let live_conflict = live_conflict(conn, agent, document.app_id())?;
+        let (owner, connection) = document.connection_key();
+        let bot_rows = bot_rows_fingerprint(conn, agent, owner, connection)?;
         let repos = serde_json::to_string(&document.repositories).map_err(json_error)?;
         let mut query = conn.prepare("SELECT b.repository,h.agent_id,h.app_handle_id FROM github_repo_binding b
             JOIN github_app_handle h ON h.app_handle_id=b.app_handle_id
@@ -761,13 +835,13 @@ impl LocalState {
                 |row| row.get(0),
             )
             .optional()?;
-        let (owner, connection) = document.connection_key();
         let incoming_connection_exists = conn.query_row("SELECT EXISTS(SELECT 1 FROM connections c
             WHERE c.principal=?1 AND c.connection_id=?2 AND NOT EXISTS (SELECT 1 FROM github_app_handle h
              WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id AND h.agent_id=?3))",
             params![owner, connection, agent], |row| row.get(0))?;
         Ok(Self {
-            handle,
+            live_conflict,
+            bot_rows,
             repositories,
             incoming_handle_owner,
             incoming_connection_exists,
@@ -775,10 +849,8 @@ impl LocalState {
     }
 
     fn conflict(&self, document: &Document) -> Option<String> {
-        if let Some((_, app, _, tombstone)) = &self.handle {
-            if !tombstone && *app != document.app_id() {
-                return Some(format!("This Fonso already has GitHub App {app}"));
-            }
+        if let Some(conflict) = &self.live_conflict {
+            return Some(conflict.clone());
         }
         if let Some((repo, _, _)) = self
             .repositories
@@ -796,5 +868,144 @@ impl LocalState {
             return Some("Another connection already holds this GitHub bot's identity".into());
         }
         None
+    }
+}
+
+fn live_conflict(conn: &Connection, agent: &str, app: i64) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT h.app_id, h.agent_id FROM github_app_handle h
+        WHERE (h.agent_id=?1 OR h.app_id=?2) AND NOT EXISTS (SELECT 1 FROM agent_moves m
+            WHERE m.app_handle_id=h.app_handle_id AND m.step='released')
+        ORDER BY h.agent_id=?1 DESC, h.app_handle_id LIMIT 1",
+        params![agent, app],
+        |row| {
+            let app: i64 = row.get(0)?;
+            let owner: String = row.get(1)?;
+            Ok(if owner == agent {
+                format!("This Fonso already has GitHub App {app}")
+            } else {
+                format!("GitHub App {app} already has another Fonso's bot")
+            })
+        },
+    )
+    .optional()
+}
+
+type BotRowsFingerprint = std::collections::BTreeMap<String, String>;
+
+fn save_checkpoint(
+    conn: &Connection,
+    cut: &str,
+    agent: &str,
+    owner: &str,
+    connection: &str,
+) -> rusqlite::Result<()> {
+    let fingerprint = bot_rows_fingerprint(conn, agent, owner, connection)?;
+    conn.execute(
+        "UPDATE agent_moves SET checkpoint_fingerprint=?2 WHERE cut_id=?1",
+        params![
+            cut,
+            serde_json::to_string(&fingerprint).map_err(json_error)?
+        ],
+    )?;
+    Ok(())
+}
+
+fn checkpoint_conflict(conn: &Connection, agent: &str) -> rusqlite::Result<Option<String>> {
+    let live: Option<(i64, String, String)> = conn.query_row("SELECT h.app_id, h.connection_principal, h.connection_id
+        FROM github_app_handle h WHERE h.agent_id=?1 AND NOT EXISTS (
+            SELECT 1 FROM agent_moves m WHERE m.app_handle_id=h.app_handle_id AND m.step='released')",
+       [agent], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+    let Some((app, owner, connection)) = live else {
+        return Ok(None);
+    };
+    let stored: Option<String> = conn.query_row("SELECT checkpoint_fingerprint FROM agent_moves
+        WHERE agent_id=?1 AND step IN ('released','imported','activated') AND checkpoint_fingerprint IS NOT NULL
+        ORDER BY rowid DESC LIMIT 1", [agent], |row| row.get(0)).optional()?;
+    let Some(stored) = stored else {
+        return Ok(Some(format!(
+            "This Fonso already has GitHub App {app} without a move checkpoint"
+        )));
+    };
+    let previous: BotRowsFingerprint = serde_json::from_str(&stored).map_err(json_error)?;
+    let actual = bot_rows_fingerprint(conn, agent, &owner, &connection)?;
+    let changes: Vec<_> = actual
+        .iter()
+        .filter(|(table, digest)| previous.get(*table) != Some(*digest))
+        .map(|(table, _)| table.as_str())
+        .collect();
+    Ok((!changes.is_empty()).then(|| {
+        format!(
+            "Local GitHub bot rows changed since the last move: {}",
+            changes.join(", ")
+        )
+    }))
+}
+
+fn bot_rows_fingerprint(
+    conn: &Connection,
+    agent: &str,
+    owner: &str,
+    connection: &str,
+) -> rusqlite::Result<BotRowsFingerprint> {
+    use rusqlite::types::ValueRef;
+    use sha2::{Digest, Sha256};
+    let mut fingerprint = BotRowsFingerprint::new();
+    // Include all row fields, including receipt claims not exported in a cut.
+    // Only the digest is stored; local connection fields never enter the item.
+    let connected = "((r.principal=?2 AND r.connection_id=?3) OR EXISTS(
+        SELECT 1 FROM github_app_handle h WHERE h.agent_id=?1 AND h.connection_id=r.connection_id
+            AND h.connection_principal=r.principal))";
+    for (table, predicate, order, args) in [
+        ("github_app_handle", "r.agent_id=?1 OR (r.connection_principal=?2 AND r.connection_id=?3)", "app_handle_id", true),
+        ("connections", connected, "principal, connection_id", true),
+        ("grants", connected, "principal, grant_id", true),
+        ("policies", "(r.principal IN (?1,?2) AND r.connection_id=?3) OR EXISTS(
+            SELECT 1 FROM github_app_handle h WHERE h.agent_id=?1 AND h.connection_id=r.connection_id
+                AND r.principal IN (h.agent_id,h.connection_principal))", "principal, policy_id", true),
+        ("github_bot_receipt", "r.agent_id=?1", "request_nonce", false),
+        ("github_repo_binding", "r.app_handle_id IN (SELECT h.app_handle_id FROM github_app_handle h WHERE h.agent_id=?1)", "repository", false),
+    ] {
+        let mut hash = Sha256::new();
+        let mut statement = conn.prepare(&format!("SELECT r.* FROM {table} r WHERE {predicate} ORDER BY {order}"))?;
+        let columns = statement.column_count();
+        let mut rows = if args { statement.query(params![agent, owner, connection])? } else { statement.query([agent])? };
+        while let Some(row) = rows.next()? {
+            hash.update([0xff]);
+            for col in 0..columns {
+                match row.get_ref(col)? {
+                    ValueRef::Null => hash.update([0]),
+                    ValueRef::Integer(value) => { hash.update([1]); hash.update(value.to_le_bytes()); }
+                    ValueRef::Real(value) => { hash.update([2]); hash.update(value.to_le_bytes()); }
+                    value @ (ValueRef::Text(_) | ValueRef::Blob(_)) => {
+                        let (tag, bytes) = match value { ValueRef::Text(bytes) => (3, bytes), ValueRef::Blob(bytes) => (4, bytes), _ => unreachable!() };
+                        hash.update([tag]);
+                        hash.update((bytes.len() as u64).to_le_bytes());
+                        hash.update(bytes);
+                    }
+                }
+            }
+        }
+        fingerprint.insert(table.into(), hex::encode(hash.finalize()));
+    }
+    Ok(fingerprint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_move_stream_uses_the_shared_runner_identity() {
+        use cortexkit_role_llm_runner::{session_ref as shared, SessionIdentity};
+        let expected = shared(&SessionIdentity {
+            runner: "plexus",
+            harness: "agent",
+            session: "agent-fixture:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        });
+        assert_eq!(
+            session_ref("agent-fixture", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            expected
+        );
     }
 }

@@ -13,6 +13,8 @@ use std::{
     },
 };
 
+mod review_tests;
+
 const AGENT: &str = "agent-x";
 const CUT: &str = "0123456789abcdef0123456789abcdef";
 const RESTORE: &str = "1234567890abcdef1234567890abcdef";
@@ -54,10 +56,10 @@ impl Peers for PeersFixture {
                 let mut streams = self.streams.lock().unwrap();
                 match method {
                     "session.admit" => {
-                        assert_eq!(params["fromOffset"], 0);
                         let body = hex::decode(params["bytes"].as_str().unwrap()).unwrap();
-                        let len = body.len();
-                        if let Some(already) = streams.get(session) {
+                        assert!(body.len() <= 1_048_576);
+                        let already = streams.entry(session.into()).or_default();
+                        if params["fromOffset"].as_u64() != Some(already.len() as u64) {
                             let mut error = ErrorBody::new(
                                 RefusalCode::from_code("offset_mismatch"),
                                 "already admitted",
@@ -65,14 +67,15 @@ impl Peers for PeersFixture {
                             error.detail = Some(json!({"expectedOffset":already.len()}));
                             return Err(error);
                         }
-                        streams.insert(session.into(), body);
-                        Ok(json!({"durableOffset":len}))
+                        already.extend(body);
+                        Ok(json!({"durableOffset":already.len()}))
                     }
                     "session.cover" => Ok(
                         json!({"durableOffset":streams[session].len(),"cloudBackup":true,"cloudOffset":streams[session].len()}),
                     ),
                     "session.read" => {
-                        if let Some(cut) = params["cutId"].as_str() {
+                        let cut = params["cutId"].as_str();
+                        if let Some(cut) = cut {
                             assert!(matches!(cut, CUT | RESTORE));
                         }
                         let Some(body) = streams.get(session) else {
@@ -81,10 +84,17 @@ impl Peers for PeersFixture {
                                 "no item",
                             ));
                         };
-                        Ok(
-                            json!({"floor":0,"fromOffset":0,"endOffset":body.len(),"streamEnd":body.len(),
-                            "bytes":hex::encode(body),"digest":plexus_core::jcs::sha256_hex(body)}),
-                        )
+                        let from = params["fromOffset"].as_u64().unwrap() as usize;
+                        let limit = params["limit"].as_u64().unwrap() as usize;
+                        assert!(limit <= 1_048_576);
+                        let end = (from + limit).min(body.len());
+                        let mut reply = json!({"floor":0,"fromOffset":from,"endOffset":end,"streamEnd":body.len(),
+                            "midstate":{"chaining":"6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19","tail":""},
+                            "bytes":hex::encode(&body[from..end]),"digest":plexus_core::jcs::sha256_hex(body)});
+                        if cut == Some(RESTORE) {
+                            reply["sourceCutId"] = json!(CUT);
+                        }
+                        Ok(reply)
                     }
                     _ => panic!("unexpected door call {method}"),
                 }
@@ -572,22 +582,28 @@ async fn divergence_names_conflicts_and_activate_holds_only_for_a_new_conflict()
     let cut = params(CUT, AGENT);
     let _: PrepareReply = accepted(&source, &peers, Op::Prepare, &cut).await;
     let _: ExportReply = accepted(&source, &peers, Op::Export, &cut).await;
+    let div: DivergedReply = accepted(&destination, &peers, Op::Diverged, &cut).await;
+    assert_eq!(div.refs[0].state, DivergedState::AtCut);
     destination
-        .put_github_handle(&local_handle(AGENT, "other-app", 999))
+        .put_github_handle(&local_handle(AGENT, "other-app", 1))
         .unwrap();
     let div: DivergedReply = accepted(&destination, &peers, Op::Diverged, &cut).await;
     assert_eq!(div.refs[0].state, DivergedState::Advanced);
-    assert!(div.refs[0].reason.as_ref().unwrap().contains("999"));
+    assert!(div.refs[0]
+        .reason
+        .as_ref()
+        .unwrap()
+        .contains("GitHub App 1"));
     assert_eq!(
         run(&destination, &peers, Op::Import, &cut)
             .await
             .unwrap_err()
             .code,
-        RefusalCode::ParticipantFailed
+        RefusalCode::LocalAdvanced
     );
     let db = rusqlite::Connection::open(&destination_scratch).unwrap();
     db.execute(
-        "UPDATE github_app_handle SET agent_id='other-agent' WHERE app_handle_id='other-app'",
+        "UPDATE github_app_handle SET agent_id='other-agent',app_id=999 WHERE app_handle_id='other-app'",
         [],
     )
     .unwrap();
@@ -597,8 +613,12 @@ async fn divergence_names_conflicts_and_activate_holds_only_for_a_new_conflict()
     )
     .unwrap();
     let div: DivergedReply = accepted(&destination, &peers, Op::Diverged, &cut).await;
-    assert_eq!(div.refs[0].state, DivergedState::Advanced);
-    assert!(div.refs[0].reason.as_ref().unwrap().contains("o/x"));
+    assert_eq!(div.refs[0].state, DivergedState::AtCut);
+    let conflict = run(&destination, &peers, Op::Import, &cut)
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code, RefusalCode::LocalAdvanced);
+    assert!(conflict.message.contains("o/x"));
     db.execute("DELETE FROM github_repo_binding WHERE repository='o/x'", [])
         .unwrap();
     let _: ImportReply = accepted(&destination, &peers, Op::Import, &cut).await;

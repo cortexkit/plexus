@@ -312,7 +312,8 @@ impl ModuleRuntime {
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: Arc::clone(&store),
             credential_provider: github_handle_credentials.clone(),
-        }));
+        }))
+        .with_github_agent_registry(agent_registry.clone());
         let engine =
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let engine = match consent_cards {

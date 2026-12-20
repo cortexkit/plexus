@@ -8,6 +8,7 @@ CREATE TABLE agent_moves (
     staged BLOB,
     staged_digest TEXT,
     baseline TEXT,
+    checkpoint_fingerprint TEXT,
     vault_loss INTEGER CHECK(vault_loss IN (0, 1)),
     app_handle_id TEXT,
     app_id INTEGER,
@@ -45,6 +46,18 @@ CREATE VIEW agent_move_frozen AS
 CREATE VIEW agent_move_frozen_connection AS
     SELECT h.connection_principal, h.connection_id, h.agent_id
     FROM github_app_handle h JOIN agent_move_frozen f USING(agent_id);
+
+CREATE TRIGGER agent_move_connection_update BEFORE UPDATE ON connections
+WHEN EXISTS (SELECT 1 FROM agent_move_frozen_connection f WHERE
+    (f.connection_principal=OLD.principal AND f.connection_id=OLD.connection_id)
+    OR (f.connection_principal=NEW.principal AND f.connection_id=NEW.connection_id)) BEGIN
+    SELECT RAISE(ABORT, 'agent_moving');
+END;
+CREATE TRIGGER agent_move_connection_delete BEFORE DELETE ON connections
+WHEN EXISTS (SELECT 1 FROM agent_move_frozen_connection f
+    WHERE f.connection_principal=OLD.principal AND f.connection_id=OLD.connection_id) BEGIN
+    SELECT RAISE(ABORT, 'agent_moving');
+END;
 
 -- Policy application and inventory onboarding also write bindings. The store
 -- fence applies even to those paths, which don't use the operator bind API.

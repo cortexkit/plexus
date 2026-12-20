@@ -888,23 +888,25 @@ fn facade_tool_reply_inner(
                         == Some(BotReadForm::JobLogRange);
                     github_read_tool::bounded_args(action, args, range).0
                 };
-                return Ok(blocking_section(
-                    || match plexus_core::github::reads::bot::read_moved(
-                        &state.runtime.engine,
-                        moved,
-                        action,
-                        &repository,
-                        &args,
-                        route_scope.as_ref(),
-                        bulk_read,
-                        read_digest,
-                    ) {
-                        Err(
-                            plexus_core::github::reads::bot::BotReadError::RepositoryNotVisible,
-                        ) => federated::caller_not_allowed(),
-                        result => bot_read_reply(result),
-                    },
-                ));
+                return Ok(blocking_section(|| {
+                    moved.with_legacy_dispatch(
+                        || match plexus_core::github::reads::bot::read_moved(
+                            &state.runtime.engine,
+                            moved,
+                            action,
+                            &repository,
+                            &args,
+                            route_scope.as_ref(),
+                            bulk_read,
+                            read_digest,
+                        ) {
+                            Err(
+                                plexus_core::github::reads::bot::BotReadError::RepositoryNotVisible,
+                            ) => federated::caller_not_allowed(),
+                            result => bot_read_reply(result),
+                        },
+                    )
+                }));
             }
             if bulk_read {
                 return Ok(blocking_section(|| {
@@ -1054,21 +1056,23 @@ fn facade_tool_reply_inner(
                     let Some(scope) = route_scope.as_ref() else {
                         return federated::caller_not_allowed();
                     };
-                    return plexus_core::github::facade::bot_request_moved(
-                        state.store(),
-                        &state.runtime.engine,
-                        moved,
-                        scope,
-                        &request,
-                        nonce,
-                        expect,
-                        run_scope,
-                        action_digest,
-                        &request_id,
-                        &owner,
-                        now,
-                    )
-                    .unwrap_or_else(federated::caller_not_allowed);
+                    return moved.with_legacy_dispatch(|| {
+                        plexus_core::github::facade::bot_request_moved(
+                            state.store(),
+                            &state.runtime.engine,
+                            moved,
+                            scope,
+                            &request,
+                            nonce,
+                            expect,
+                            run_scope,
+                            action_digest,
+                            &request_id,
+                            &owner,
+                            now,
+                        )
+                        .unwrap_or_else(federated::caller_not_allowed)
+                    });
                 }
                 connector_home::with_local_bot(|| {
                     plexus_core::github::facade::bot_request_scoped_with_preconditions(

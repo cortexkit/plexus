@@ -405,7 +405,10 @@ where
                 return Err(denial);
             }
         };
-        let mut refusal = connection_denial(&connection);
+        let mut refusal = self
+            .check_bot_dispatch(&connection.principal, &connection.connection_id, false)
+            .err()
+            .or_else(|| connection_denial(&connection).map(Denial::Connection));
         if refusal.is_none()
             && self
                 .store
@@ -413,10 +416,9 @@ where
                 .map_err(|_| Denial::StoreFailure)?
                 .is_some()
         {
-            refusal = Some(ConnectionDenial::Unhealthy);
+            refusal = Some(Denial::Connection(ConnectionDenial::Unhealthy));
         }
-        if let Some(reason) = refusal {
-            let denial = Denial::Connection(reason);
+        if let Some(denial) = refusal {
             self.audit_denial(
                 &request,
                 &hash_args(&request.args)?,

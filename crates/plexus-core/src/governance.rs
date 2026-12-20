@@ -764,6 +764,8 @@ pub enum Denial {
     },
     Connection(ConnectionDenial),
     PluginToolUnavailable,
+    AgentMove(crate::storage::github_store::agent_move::BotMoveGate),
+    AgentResidenceUnavailable,
     AgentScopeRequired,
     Catalog(CatalogDenial),
     Resolver(ResolverDenial),
@@ -894,6 +896,8 @@ impl Denial {
         match self {
             Self::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
             Self::PluginToolUnavailable => "plugin_tool_unavailable",
+            Self::AgentMove(gate) => gate.code(),
+            Self::AgentResidenceUnavailable => "stale_authority",
             Self::AgentScopeRequired => "agent_scope_required",
             Self::BotActionRequiresFacade => "bot_action_requires_facade",
             Self::OwnershipProofMissing => "ownership_proof_missing",
@@ -1002,6 +1006,8 @@ impl Denial {
             | Self::Resolver(ResolverDenial::StoreFailure)
             | Self::ConnectorHomeNotHeld { .. }
             | Self::PluginToolUnavailable
+            | Self::AgentMove(crate::storage::github_store::agent_move::BotMoveGate::Moving)
+            | Self::AgentResidenceUnavailable
             | Self::Credential(CredentialDenial::Transient(_))
             | Self::Credential(CredentialDenial::StoreUnavailable)
             | Self::Connection(ConnectionDenial::Unhealthy) => true,
@@ -1427,6 +1433,8 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         }
         Denial::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
+        Denial::AgentMove(gate) => return gate.code().into(),
+        Denial::AgentResidenceUnavailable => return "stale_authority".into(),
         Denial::AgentScopeRequired => "agent_scope_required",
         Denial::ConsentUnavailable { .. } | Denial::EmailSendCardRequired => "consent_unavailable",
         Denial::AccessPending { .. } => "access_pending",
@@ -1671,6 +1679,7 @@ where
     /// Asked with the connection an act would use; answers the refusal state
     /// when that act needs the connector-home lease this machine lacks.
     connector_home_guard: Option<ConnectorHomeGuard>,
+    github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
     /// Confirms an authorized write's target is still current before it is
@@ -1729,6 +1738,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             connector_home_guard: self.connector_home_guard.clone(),
+            github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
             freshness_check: self.freshness_check.clone(),
@@ -1757,6 +1767,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             connector_home_guard: None,
+            github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
             freshness_check: None,
@@ -1831,6 +1842,66 @@ where
     pub fn with_connector_home_guard(mut self, guard: ConnectorHomeGuard) -> Self {
         self.connector_home_guard = Some(guard);
         self
+    }
+
+    pub fn with_github_agent_registry(
+        mut self,
+        registry: Arc<dyn crate::agent_registry::AgentRegistry>,
+    ) -> Self {
+        self.github_agent_registry = Some(registry);
+        self
+    }
+
+    fn check_bot_dispatch(
+        &self,
+        owner: &str,
+        connection: &str,
+        residence: bool,
+    ) -> Result<(), Denial> {
+        use crate::{agent_registry::BotResidence, storage::github_store::agent_move::BotMoveGate};
+        // Development fixtures also exercise linked handle rows under legacy
+        // ids. Production handles are registered under github-handle-*.
+        let Some(agent) = self
+            .store
+            .github_dispatch_agent(owner, connection)
+            .map_err(|_| Denial::StoreFailure)?
+        else {
+            if self.github_agent_registry.is_some() && connection.starts_with("github-handle-") {
+                return Err(Denial::Connection(ConnectionDenial::NotFound));
+            }
+            return Ok(());
+        };
+        if let Some(gate) = self
+            .store
+            .github_bot_move_gate(&agent)
+            .map_err(|_| Denial::StoreFailure)?
+        {
+            return Err(Denial::AgentMove(gate));
+        }
+        if !residence
+            || crate::github::moved_bot::is_legacy_dispatch_for(&agent)
+            || crate::transport::github_watch_leg(connection)
+                == Some(crate::transport::GithubWatchLeg::Watching)
+        {
+            return Ok(());
+        }
+        match self
+            .github_agent_registry
+            .as_ref()
+            .map(|registry| registry.bot_residence(&agent))
+        {
+            None | Some(BotResidence::Local) => Ok(()),
+            Some(BotResidence::Remote(remote)) => Err(Denial::AgentMove(BotMoveGate::Moved {
+                holder_box: remote.map(|holder| holder.holder_box),
+                archive: None,
+            })),
+            Some(BotResidence::Archived(archive)) => Err(Denial::AgentMove(BotMoveGate::Moved {
+                holder_box: None,
+                archive,
+            })),
+            Some(BotResidence::Moving) => Err(Denial::AgentMove(BotMoveGate::Moving)),
+            Some(BotResidence::Unavailable) => Err(Denial::AgentResidenceUnavailable),
+        }
     }
 
     pub(crate) fn connector_home_denial(&self, connection_id: &str) -> Option<Denial> {
@@ -3511,6 +3582,7 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::ResourceFilter(_) => "resource_filter",
         Denial::Credential(_) => "credential",
         Denial::ConnectorHomeNotHeld { .. } => "connector_home",
+        Denial::AgentMove(_) | Denial::AgentResidenceUnavailable => "agent_residence",
         Denial::StoreFailure => "store",
     }
 }

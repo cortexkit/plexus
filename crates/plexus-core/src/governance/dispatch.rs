@@ -289,6 +289,19 @@ where
         reservation: &Reservation,
         marked_transmit: bool,
     ) -> Option<DispatchOutcome> {
+        if let Err(denial) = self.check_bot_dispatch(
+            &reservation.principal,
+            &reservation.connection_id,
+            !marked_transmit,
+        ) {
+            if marked_transmit {
+                self.abandon_marked_transmit(reservation);
+            }
+            return Some(
+                self.deny_before_transmit(reservation, denial.reason_code().into())
+                    .with_read_retryable(denial.clears_by_waiting()),
+            );
+        }
         let Some(Denial::ConnectorHomeNotHeld { state }) =
             self.connector_home_denial(&reservation.connection_id)
         else {

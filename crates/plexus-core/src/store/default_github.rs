@@ -32,7 +32,7 @@ const LABEL_GRANTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-fn handle_grant_id(connection: &str) -> Option<String> {
+pub(super) fn handle_grant_id(connection: &str) -> Option<String> {
     let suffix = connection.strip_prefix(connections_store::GITHUB_HANDLE_CONNECTION_PREFIX)?;
     Some(format!("{HANDLE_GRANT_PREFIX}{suffix}"))
 }
@@ -58,13 +58,22 @@ pub(super) fn seed_imported_bot(
     conn: &Connection,
     handle: &github_store::GithubHandle,
 ) -> rusqlite::Result<()> {
-    if handle.connection_principal == OWNER {
+    if handle.connection_principal == OWNER && !moved_default_decided(conn, &handle.app_handle_id)?
+    {
         if let Some(id) = handle_grant_id(&handle.connection_id) {
             bot_default(&id, &handle.connection_id, "write")
                 .seed(conn, &serde_json::json!(BOT_ACTIONS).to_string())?;
         }
     }
     Ok(())
+}
+
+fn moved_default_decided(conn: &Connection, handle: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_moves WHERE step='activated' AND app_handle_id=?1)",
+        [handle],
+        |row| row.get(0),
+    )
 }
 
 fn bot_default<'a>(id: &'a str, connection: &'a str, risk: &'a str) -> DefaultGrant<'a> {
@@ -159,6 +168,7 @@ impl PlexusStore {
             "SELECT h.connection_id FROM github_app_handle h JOIN connections c
                ON h.connection_principal=c.principal AND h.connection_id=c.connection_id
              WHERE h.connection_principal=?1 AND h.status='enabled' AND c.status<>'revoked'
+               AND NOT EXISTS (SELECT 1 FROM agent_moves m WHERE m.app_handle_id=h.app_handle_id AND m.step='activated')
              ORDER BY h.connection_id",
         )?;
         let mut legacy = conn.prepare(
