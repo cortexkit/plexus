@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, tools_call_params, ToolPage, ToolPagesError,
 };
-use crate::mcp_remote::DiscoveredAction;
+use crate::mcp_remote::{classify_json_rpc_error, json_rpc_error_response, DiscoveredAction};
 use crate::transport::{
     Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
     OPERATOR_DIAGNOSTIC_MESSAGE,
@@ -25,6 +25,7 @@ pub enum McpRouteError {
     NotSent,
     OutcomeUnknown,
     Transport,
+    Protocol,
 }
 
 /// Source used by the adapter to serve a successful route response.
@@ -53,9 +54,9 @@ impl McpRouteServedFrom {
 
 /// A route-plane frame returned by the local-MCP adapter.
 ///
-/// Successful frames carry the adapter's provenance envelope. Refusals are
-/// route-plane ERROR frames, represented by [`Self::Error`] rather than a
-/// field embedded in a successful payload.
+/// Route-plane RESPONSE frames carry provenance and the server's bare result
+/// or JSON-RPC error. Adapter refusals arrive as route-plane ERROR frames,
+/// represented separately by [`Self::Error`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum McpRouteFrame {
     Success {
@@ -64,9 +65,14 @@ pub enum McpRouteFrame {
         /// Present when this call started the server's program: the adapter
         /// spawned and initialized a fresh child before serving it.
         spawn_elapsed_ms: Option<u64>,
-        /// The server's bare MCP `result`, or its bare JSON-RPC `error`
-        /// object; `served_outcome` tells them apart.
+        /// The server's bare MCP `result`.
         payload: Value,
+    },
+    RpcError {
+        served_from: McpRouteServedFrom,
+        observed_at_ms: u64,
+        spawn_elapsed_ms: Option<u64>,
+        error: Value,
     },
     Error {
         code: String,
@@ -337,12 +343,13 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 .call(request)
                 .map_err(RouteDiscoveryError::Route)?
             {
-                McpRouteFrame::Success { payload, .. } => match served_outcome(payload) {
-                    Ok(result) => Ok(ToolPage::from_result(result)),
-                    // An error object holds no tools: the page is refused like
-                    // any other malformed page.
-                    Err(_) => Err(RouteDiscoveryError::Route(McpRouteError::Transport)),
-                },
+                McpRouteFrame::Success { payload, .. } => Ok(ToolPage::from_result(payload)),
+                McpRouteFrame::RpcError { error, .. } => {
+                    // Report the child error to the operator without treating it
+                    // as an adapter refusal or exposing its details to callers.
+                    let _ = classify_json_rpc_error(&error);
+                    Err(RouteDiscoveryError::Route(McpRouteError::Transport))
+                }
                 McpRouteFrame::Error {
                     code,
                     message,
@@ -449,6 +456,9 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 let spawned = match &response {
                     McpRouteFrame::Success {
                         spawn_elapsed_ms, ..
+                    }
+                    | McpRouteFrame::RpcError {
+                        spawn_elapsed_ms, ..
                     } => spawn_elapsed_ms.is_some(),
                     McpRouteFrame::Error { code, .. } => matches!(
                         code.as_str(),
@@ -478,6 +488,9 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
             }
             Err(McpRouteError::NotSent) => TransportResponse::transient_not_sent(),
             Err(McpRouteError::OutcomeUnknown) => TransportResponse::unknown(),
+            Err(McpRouteError::Protocol) => {
+                TransportResponse::unknown_with_error("mcp_protocol_error")
+            }
             Err(McpRouteError::Transport) => {
                 eprintln!(warn transport: "local MCP adapter request failed");
                 TransportResponse::unknown_with_error("mcp_route_transport_error")
@@ -522,16 +535,6 @@ fn adapter_unavailable() -> TransportResponse {
         retry_after_ms: None,
         error_signal: None,
     }
-}
-
-/// Read a served payload as the server's MCP `result` (`Ok`) or its
-/// JSON-RPC `error` object (`Err`). The adapter's success `payload` is one of
-/// the two, bare, whether served live or from its cache; it is never the
-/// whole JSON-RPC response. The adapter does not mark which one it sent yet.
-/// A marker saying so is coming, and this is the one place that will read it;
-/// until then every payload is read as a result.
-fn served_outcome(payload: Value) -> Result<Value, Value> {
-    Ok(payload)
 }
 
 fn adapter_request(server: String, op: &str, params: Value) -> Value {
@@ -659,20 +662,26 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             message,
             detail,
         } => adapter_refusal_response(code, message, detail),
+        McpRouteFrame::RpcError {
+            served_from,
+            observed_at_ms,
+            error,
+            ..
+        } => with_provenance(json_rpc_error_response(&error), served_from, observed_at_ms),
         McpRouteFrame::Success {
             served_from,
             observed_at_ms,
-            payload,
+            payload: result,
             ..
         } => {
-            let Some(result) = served_outcome(payload).ok().filter(Value::is_object) else {
+            if !result.is_object() {
                 eprintln!(warn transport: "local MCP adapter returned an invalid tool response");
                 return with_provenance(
                     TransportResponse::unknown_with_error("mcp_protocol_error"),
                     served_from,
                     observed_at_ms,
                 );
-            };
+            }
             if result
                 .get("isError")
                 .is_some_and(|value| !value.is_boolean())
@@ -1003,12 +1012,22 @@ fn decode_success_frame(bytes: &[u8]) -> Result<McpRouteFrame, McpRouteError> {
     // Optional, and only a hint: a value that is not a number is ignored
     // rather than refusing a served result.
     let spawn_elapsed_ms = response.get("spawn_elapsed_ms").and_then(Value::as_u64);
-    Ok(McpRouteFrame::Success {
-        served_from,
-        observed_at_ms,
-        spawn_elapsed_ms,
-        payload,
-    })
+    // Older adapters omit the discriminator and are read as bare results.
+    match response.get("payload_kind").map(Value::as_str) {
+        None | Some(Some("result")) => Ok(McpRouteFrame::Success {
+            served_from,
+            observed_at_ms,
+            spawn_elapsed_ms,
+            payload,
+        }),
+        Some(Some("error")) => Ok(McpRouteFrame::RpcError {
+            served_from,
+            observed_at_ms,
+            spawn_elapsed_ms,
+            error: payload,
+        }),
+        _ => Err(McpRouteError::Protocol),
+    }
 }
 
 fn run_on<F, T>(runtime: &Arc<tokio::runtime::Runtime>, future: F) -> Result<T, McpRouteError>

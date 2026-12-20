@@ -1,5 +1,5 @@
-//! Reading the adapter's settings entry, keeping start refusals, and the
-//! one-shot re-read after a tool call starts the server's program.
+//! Reading the adapter's settings and tool replies, keeping start refusals,
+//! and the one-shot re-read after a tool call starts the server's program.
 
 use std::collections::VecDeque;
 
@@ -771,7 +771,7 @@ fn the_vendored_accepted_payload_is_read_as_the_bare_result() {
     let McpRouteFrame::Success { payload, .. } = frame.clone() else {
         panic!("success frame");
     };
-    let page = ToolPage::from_result(served_outcome(payload).unwrap());
+    let page = ToolPage::from_result(payload);
     assert_eq!(
         crate::mcp_payload::tools_from_response(&page.response).unwrap(),
         [json!({"name":"example"})]
@@ -787,6 +787,159 @@ fn the_vendored_accepted_payload_is_read_as_the_bare_result() {
     );
     assert_eq!(response.served_from.as_deref(), Some("cache"));
     assert_eq!(response.observed_at_ms, Some(1_700_000_000_000));
+}
+
+#[test]
+fn the_vendored_live_and_cached_pages_are_read_as_results() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    transport.register_connection(McpRouteConnection::new("local", "weather"));
+    for next in [
+        "tools-list-next-page-live.json",
+        "tools-list-next-page-cache.json",
+    ] {
+        peer.calls.lock().unwrap().extend(
+            ["tools-list-live.json", next].map(|file| decode_success_frame(&sample_bytes(file))),
+        );
+        let actions = transport.discover("local").expect(next);
+        let [forecast, alerts] = actions.as_slice() else {
+            panic!("expected one tool per page, got {actions:?}");
+        };
+        assert_eq!(forecast.name, "get_forecast");
+        assert_eq!(forecast.title.as_deref(), Some("Weather forecast"));
+        assert_eq!(forecast.input_schema["properties"]["days"]["maximum"], 7);
+        assert_eq!(alerts.name, "list_alerts");
+        assert_eq!(alerts.input_schema["required"], json!(["region"]));
+
+        let mut first_request = sample("tools-list-request.json");
+        first_request["payload"]["params"] = json!({});
+        assert_eq!(
+            std::mem::take(&mut *peer.sent.lock().unwrap()),
+            [first_request, sample("tools-list-next-page-request.json")],
+            "{next}"
+        );
+    }
+}
+
+#[test]
+fn the_vendored_call_result_keeps_its_content_and_provenance() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    transport.register_connection(McpRouteConnection::new("local", "weather"));
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(decode_success_frame(&sample_bytes(
+            "tools-call-result.json",
+        )));
+    let request = TransportRequest {
+        action: "get_forecast".into(),
+        args: json!({"city": "Lisbon"}),
+        ..call()
+    };
+    let response = transport.dispatch(request, &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code, None);
+    assert_eq!(
+        response.response,
+        Some(json!({
+            "content": [{"text": "Lisbon: sunny, high 24 C", "type": "text"}],
+            "isError": false
+        }))
+    );
+    assert_eq!(response.served_from.as_deref(), Some("live"));
+    assert_eq!(response.observed_at_ms, Some(1_700_000_003_000));
+    assert_eq!(
+        *peer.sent.lock().unwrap(),
+        [sample("tools-call-request.json")]
+    );
+}
+
+#[test]
+fn the_vendored_rpc_error_is_a_sanitized_tool_failure() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let bytes = sample_bytes("tools-list-error.json");
+    // Both routes use the same reply envelope. Dispatch must not return the
+    // error object as a successful tool result.
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(decode_success_frame(&bytes));
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("mcp_request_failed"));
+    assert_eq!(
+        response.error_message.as_deref(),
+        Some(OPERATOR_DIAGNOSTIC_MESSAGE)
+    );
+    assert_eq!(response.response, None);
+    assert_eq!(response.transmission, TransmissionState::Sent);
+    assert_eq!(response.retryability, Retryability::Terminal);
+    assert_eq!(response.served_from.as_deref(), Some("live"));
+    assert_eq!(response.observed_at_ms, Some(1_700_000_002_000));
+    assert_eq!(peer.sent.lock().unwrap().len(), 1);
+
+    peer.calls
+        .lock()
+        .unwrap()
+        .push_back(decode_success_frame(&bytes));
+    assert_eq!(
+        transport.discover_with_refusal("local").unwrap_err(),
+        RouteDiscoveryError::Route(McpRouteError::Transport)
+    );
+    assert_eq!(peer.sent.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn an_rpc_timeout_after_start_preserves_the_unknown_outcome_and_recheck() {
+    let peer = checking_peer();
+    let (transport, observer) = plain_value(&peer);
+    let frame = decode_success_frame(
+        br#"{
+        "served_from":"live", "observed_at_ms":1, "spawn_elapsed_ms":12,
+        "payload_kind":"error", "payload":{"code":-32001,"message":"vendor text"}
+    }"#,
+    );
+    peer.calls.lock().unwrap().push_back(frame);
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code.as_deref(), Some("timeout"));
+    assert_eq!(response.transmission, TransmissionState::OutcomeUnknown);
+    assert_eq!(response.retryability, Retryability::Terminal);
+    assert_eq!(*observer.started.lock().unwrap(), ["local"]);
+}
+
+#[test]
+fn an_unrecognized_payload_kind_is_a_protocol_error() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    for kind in [json!("future"), Value::Null] {
+        let mut body = sample("tools-call-result.json");
+        body["payload_kind"] = kind;
+        let frame = decode_success_frame(&serde_json::to_vec(&body).unwrap());
+        peer.calls.lock().unwrap().push_back(frame);
+        let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+        assert_eq!(response.error_code.as_deref(), Some("mcp_protocol_error"));
+        assert_eq!(response.response, None);
+        assert_eq!(response.transmission, TransmissionState::OutcomeUnknown);
+    }
+}
+
+#[test]
+fn a_reply_without_payload_kind_is_still_a_bare_result() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    let frame = decode_success_frame(
+        br#"{
+        "served_from":"live", "observed_at_ms":1,
+        "payload":{"code":-32602,"message":"unmarked result"}
+    }"#,
+    );
+    peer.calls.lock().unwrap().push_back(frame);
+    let response = transport.dispatch(call(), &ResolvedCredential::anonymous());
+    assert_eq!(response.error_code, None);
+    assert_eq!(
+        response.response,
+        Some(json!({"code":-32602,"message":"unmarked result"}))
+    );
 }
 
 /// A server's tools over two `tools/list` pages, each served as a bare
