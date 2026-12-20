@@ -18,6 +18,7 @@ macro_rules! eprintln {
     };
 }
 
+mod agent_move;
 mod answer_shape;
 mod app_ops;
 mod background;

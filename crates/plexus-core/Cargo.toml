@@ -19,6 +19,7 @@ required-features = ["test-support"]
 test = true
 
 [dependencies]
+cortexkit-role-agent-data = "0.5.1"
 cortexkit-log = { workspace = true }
 cortexkit-role-budget = { workspace = true }
 cortexkit-project-identity = "=0.1.6"

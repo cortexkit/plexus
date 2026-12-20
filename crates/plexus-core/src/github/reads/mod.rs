@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 //   a worker session's `on_behalf_of_agent`.
 macro_rules! read_actions {
     ($($bot:literal),* ; $($ci:literal),* ; $($agent_bot:literal),*) => {
-        pub(crate) const BOT_ACTIONS: &[&str] = &[$($bot),*];
+        pub const BOT_ACTIONS: &[&str] = &[$($bot),*];
         pub const ACTIONS: &[&str] = &[$($bot),*, $($ci),*, $($agent_bot),*, "github.bindings.list"];
     };
 }
@@ -53,6 +53,7 @@ pub enum ReadError {
     PageBound,
     LeaseExpired,
     Refused(&'static str),
+    Residence(Value),
     QuotaExhausted { retry_after_ms: i64 },
     BudgetExhausted { retry_after_ms: i64 },
 }
@@ -259,7 +260,16 @@ pub fn read_scoped<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     scope: Option<&crate::scope::CallScope>,
 ) -> Result<Value, ReadError> {
-    read_with_attribution(engine, principal, action, repository, args, scope, None)
+    read_with_attribution(
+        engine,
+        principal,
+        action,
+        repository,
+        args,
+        scope,
+        None,
+        &|_| None,
+    )
 }
 
 /// Read on a codemode route. The run's stamped agent is audit attribution,
@@ -280,9 +290,38 @@ pub fn read_codemode<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         args,
         scope,
         scope.and_then(|scope| scope.agent_id.as_deref()),
+        &|_| None,
     )
 }
 
+/// A facade read through a repository-bound bot checks the residence of the
+/// actual handle owner, not the caller's audit attribution.
+#[allow(clippy::too_many_arguments)]
+pub fn read_with_bot_residence<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+    engine: &GovernanceEngine<C, T>,
+    principal: &str,
+    action: &str,
+    repository: &Value,
+    args: &Value,
+    scope: Option<&crate::scope::CallScope>,
+    codemode: bool,
+    check: &dyn Fn(&str) -> Option<Value>,
+) -> Result<Value, ReadError> {
+    read_with_attribution(
+        engine,
+        principal,
+        action,
+        repository,
+        args,
+        scope,
+        codemode
+            .then(|| scope.and_then(|scope| scope.agent_id.as_deref()))
+            .flatten(),
+        check,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     principal: &str,
@@ -291,6 +330,7 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     scope: Option<&crate::scope::CallScope>,
     attributed_agent: Option<&str>,
+    check: &dyn Fn(&str) -> Option<Value>,
 ) -> Result<Value, ReadError> {
     // Agent bot reads choose their bot from the stamp and are served only by
     // `bot::read`; this module-grant path never serves them.
@@ -339,6 +379,9 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let invoke =
         |mapped: Map<String, Value>, search_repo: Option<&str>| -> Result<Value, ReadError> {
             visible()?;
+            if let Some(refusal) = check(&handle.agent_id) {
+                return Err(ReadError::Residence(refusal));
+            }
             // Only the arguments this read's action declares reach the vendor; a
             // `since` asked of a read that does not take one is dropped here.
             let args = resolver::declared_args(

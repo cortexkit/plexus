@@ -197,10 +197,11 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             if moved.is_some() && reply.gate == "G2" {
                 return None;
             }
-            let outcome = if matches!(
-                reply.claim,
-                Some(Claim::Replay(_) | Claim::Unknown(_) | Claim::InFlight)
-            ) {
+            let outcome = if reply.move_gate.is_some()
+                || matches!(
+                    reply.claim,
+                    Some(Claim::Replay(_) | Claim::Unknown(_) | Claim::InFlight)
+                ) {
                 replay_or_refusal(&reply)
             } else {
                 reply.refusal_code = Some("store_failure".into());
@@ -255,6 +256,18 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
 }
 
 fn replay_or_refusal(reply: &gates::GateReply) -> Value {
+    if let Some(gate) = &reply.move_gate {
+        let moving = matches!(
+            gate,
+            crate::storage::github_store::agent_move::BotMoveGate::Moving
+        );
+        let mut value = json!({"status":"refused","refusal_code":gate.code(),"code":gate.code(),
+            "transmission":"not_sent","retryable":moving,"retry_same_nonce":true});
+        if let Some(detail) = gate.detail() {
+            value["detail"] = detail;
+        }
+        return value;
+    }
     if let Some(Claim::Replay(row) | Claim::Unknown(row)) = &reply.claim {
         let mut outcome = row
             .outcome

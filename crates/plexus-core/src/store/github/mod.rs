@@ -18,6 +18,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use std::sync::Arc;
 
+pub mod agent_move;
 mod attested_probe;
 mod invoke_grant;
 pub(super) mod policy_apply;
@@ -930,6 +931,9 @@ impl PlexusStore {
         lease_seconds: i64,
     ) -> Result<Claim, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            if let Some(gate) = agent_move::bot_move_gate(conn, agent)? {
+                return Ok(Claim::MoveBlocked(gate));
+            }
             let existing = conn.query_row(
                 &format!("SELECT {RECEIPT_COLUMNS} FROM github_bot_receipt WHERE agent_id=?1 AND request_nonce=?2"),
                 params![agent, nonce], receipt_row,
@@ -1266,6 +1270,10 @@ impl PlexusStore {
 }
 
 impl crate::github::facade::gates::GateStore for PlexusStore {
+    fn move_gate(&self, agent: &str) -> Result<Option<agent_move::BotMoveGate>, String> {
+        self.github_bot_move_gate(agent)
+            .map_err(|_| "store_failure".into())
+    }
     fn bot_bindings_fenced(&self) -> bool {
         self.github_bot_routing_mode() == super::github_bot_grants::RoutingMode::Fenced
     }
@@ -1550,6 +1558,9 @@ impl PlexusStore {
         lease_seconds: i64,
     ) -> Result<Claim, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            if let Some(gate) = agent_move::bot_move_gate(conn, agent)? {
+                return Ok(Claim::MoveBlocked(gate));
+            }
             let load = |conn: &rusqlite::Connection| conn.query_row(
                 &format!("SELECT {RECEIPT_COLUMNS} FROM github_bot_receipt WHERE agent_id=?1 AND request_nonce=?2"),
                 params![agent, nonce], receipt_row).optional();
@@ -2579,6 +2590,9 @@ impl PlexusStore {
             let Some((status, connection_id)) = handle else {
                 return refuse("agent_handle_unknown".into());
             };
+            if let Some(code) = agent_move::bind_gate(tx, &bind.app_handle_id, &repositories)? {
+                return refuse(code.into());
+            }
             if status != "enabled" {
                 return refuse(format!(
                     "agent_handle_disabled{{app_handle_id: {}}}",
@@ -2703,6 +2717,9 @@ impl PlexusStore {
             )?;
             if !exists {
                 return refuse("agent_handle_unknown".into());
+            }
+            if let Some(gate) = agent_move::handle_move_gate(tx, app_handle_id)? {
+                return refuse(gate.code().into());
             }
             let current: Option<String> = tx.query_row(
                 "SELECT app_handle_id FROM github_repo_binding WHERE repository=?1",

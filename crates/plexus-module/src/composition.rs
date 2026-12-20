@@ -397,7 +397,8 @@ impl ModuleRuntime {
         let rest_transport = Arc::new(RestTransport::default());
         #[cfg_attr(not(test), allow(unused_variables))]
         let (local_adapter, local_mcp) = compose_local_mcp(&store);
-        let agent_registry: Arc<dyn AgentRegistry> = Arc::new(StubAgentRegistry::default());
+        let agent_registry: Arc<dyn AgentRegistry> =
+            Arc::new(StubAgentRegistry::default().with_local_bots());
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
             credentials as Arc<dyn CredentialSource>,
@@ -471,7 +472,8 @@ impl ModuleRuntime {
         let rest_transport = Arc::new(RestTransport::default());
         #[cfg_attr(not(test), allow(unused_variables))]
         let (local_adapter, local_mcp) = compose_local_mcp(&store);
-        let agent_registry: Arc<dyn AgentRegistry> = Arc::new(StubAgentRegistry::default());
+        let agent_registry: Arc<dyn AgentRegistry> =
+            Arc::new(StubAgentRegistry::default().with_local_bots());
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
             credentials as Arc<dyn CredentialSource>,

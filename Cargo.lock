@@ -666,6 +666,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-role-agent-data"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a856462102fc3267c9289c2e1acdff3889c008bfd4d4cc1faa55435300b702d"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cortexkit-role-budget"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2311,6 +2321,7 @@ dependencies = [
  "cortexkit-lease",
  "cortexkit-log",
  "cortexkit-project-identity",
+ "cortexkit-role-agent-data",
  "cortexkit-role-budget",
  "cortexkit-store",
  "cortexkit-store-types",
@@ -2360,6 +2371,7 @@ dependencies = [
  "cortexkit-doctor",
  "cortexkit-doctor-conformance",
  "cortexkit-log",
+ "cortexkit-role-agent-data",
  "cortexkit-role-tool-display",
  "cortexkit-role-tool-provider",
  "cortexkit-store",
@@ -2367,6 +2379,7 @@ dependencies = [
  "cortexkit-test-support",
  "futures-util",
  "getrandom 0.3.4",
+ "hex",
  "nkeys",
  "plexus-conformance",
  "plexus-core",

@@ -33,6 +33,7 @@ test = false
 [dependencies]
 cortexkit-doctor = "=0.4.2"
 cortexkit-log = { workspace = true }
+cortexkit-role-agent-data = "0.5.1"
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
@@ -67,6 +68,7 @@ async-nats = { version = "0.50", default-features = false, features = ["jetstrea
 async-trait = "0.1"
 base64 = "0.22"
 getrandom = "0.3"
+hex = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }

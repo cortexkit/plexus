@@ -613,6 +613,7 @@ async fn a_moved_agent_cannot_continue_a_local_approval_under_allow_policy() {
     assert!(store
         .remove_policy("operator", "allow-add_reaction")
         .unwrap());
+    fixture.entorhinal.residence.lock().unwrap()["status"] = json!("held_here");
     let nonce = "local-approval";
     let bytes = crate::github_react_tests::send(
         &fixture.state,
@@ -625,6 +626,7 @@ async fn a_moved_agent_cannot_continue_a_local_approval_under_allow_policy() {
     let local: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(local["result"]["status"], "pending_approval", "{local}");
     let approval_id = local["result"]["action_request_id"].as_str().unwrap();
+    fixture.entorhinal.residence.lock().unwrap()["status"] = json!("held_elsewhere");
     store
         .insert_policy(&plexus_core::PolicyInput {
             policy_id: "allow-add_reaction".into(),

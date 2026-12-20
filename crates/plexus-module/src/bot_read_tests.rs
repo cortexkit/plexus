@@ -31,7 +31,7 @@ pub(super) fn bot_runtime() -> (
     imported_runtime_with_actions(BOT_ACTIONS)
 }
 
-pub(super) fn head(agent: Option<&str>) -> ScopeStamp {
+pub(crate) fn head(agent: Option<&str>) -> ScopeStamp {
     ScopeStamp::new(
         Principal::Reserved {
             module_id: "aft".into(),
@@ -62,7 +62,7 @@ pub(super) fn worker(on_behalf_of: Option<&str>) -> ScopeStamp {
 /// Send one tool call on a route bound the way a daemon bind binds it: the
 /// stamp's scope, plus its `on_behalf_of_agent` kept beside the scope. Returns
 /// the reply frame's exact body bytes.
-pub(super) async fn send_bound(
+pub(crate) async fn send_bound(
     runtime: &Arc<ModuleState>,
     carrier: &str,
     scope: Option<ScopeStamp>,

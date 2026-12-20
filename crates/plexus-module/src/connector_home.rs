@@ -385,7 +385,7 @@ impl ConnectorHome {
 
     /// The leg gate every vendor transport asks before it sends. A leg on a
     /// connection that needs no connector-home lease (see
-    /// [`PlexusStore::connector_home_lease`]) goes out without a permit or a
+    /// [`PlexusStore::vendor_connector_home_lease`]) goes out without a permit or a
     /// timeout clamp; every other leg needs a live lease.
     pub(crate) fn vendor_gate(
         self: &Arc<Self>,
@@ -398,7 +398,7 @@ impl ConnectorHome {
             let gate = match github_watch_leg(connection_id) {
                 Some(GithubWatchLeg::Bootstrap) => return Ok(None),
                 Some(GithubWatchLeg::Watching) => &watcher,
-                None if !store.connector_home_lease(connection_id).required() => return Ok(None),
+                None if !dispatch_lease(&store, connection_id).required() => return Ok(None),
                 None => &home,
             };
             gate.begin_act()
@@ -434,7 +434,8 @@ impl ConnectorHome {
     ) -> plexus_core::governance::ConnectorHomeGuard {
         let home = self.clone();
         Arc::new(move |connection_id: &str| {
-            (!home.admits(&store, connection_id)).then(|| home.refusal_status())
+            (dispatch_lease(&store, connection_id).required() && !home.held())
+                .then(|| home.refusal_status())
         })
     }
 
@@ -522,7 +523,7 @@ pub enum ActConnection {
 /// Whether a tool's outside effects need the connector-home lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolLease {
-    /// Bot work, which one computer does for the fleet.
+    /// Operator connections and legacy paired bot work.
     Required,
     /// Search through this computer's own provider connections.
     NotNeeded,
@@ -589,6 +590,31 @@ pub const TOOL_EFFECTS: &[(&str, ToolEffect, ToolLease)] = &[
     ("events", ToolEffect::Never, ToolLease::NotNeeded),
     ("events_get", ToolEffect::Never, ToolLease::NotNeeded),
 ];
+
+thread_local! {
+    static LOCAL_BOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Exempt the confirmed resident-bot dispatch on this blocking thread only.
+/// Setup, legacy paired calls and scheduler polls keep their existing fences.
+pub(crate) fn with_local_bot<T>(call: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            LOCAL_BOT.set(self.0);
+        }
+    }
+    let _reset = Reset(LOCAL_BOT.replace(true));
+    call()
+}
+
+fn dispatch_lease(store: &PlexusStore, connection_id: &str) -> ConnectorHomeLease {
+    if LOCAL_BOT.get() {
+        store.vendor_connector_home_lease(connection_id)
+    } else {
+        store.connector_home_lease(connection_id)
+    }
+}
 
 /// Whether this tool call has an effect outside this store; see [`TOOL_EFFECTS`].
 /// `op` is the operation, or the action for `github_read`.

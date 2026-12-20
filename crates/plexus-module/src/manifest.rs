@@ -277,7 +277,7 @@ pub fn build_with_launch_nonce_source(
         // Automations decides which programs may call them; this module still
         // checks every grant on each call.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string()],
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))
@@ -570,7 +570,7 @@ pub fn build_with_launch_nonce_source(
             transport: subc_protocol::manifest::InternalTransport::Bulk,
             agent_facing: false,
             operations: vec![crate::catalog_consumer::CHECK.to_string(), crate::catalog_consumer::PREFETCH.to_string()],
-        }])
+         }, crate::agent_move::provider_role()])
     // Routing chooses each web search's provider among the routes declared
     // here. HELLO declares every route in the provider table because the
     // store, and so which providers are connected, cannot be read yet: its

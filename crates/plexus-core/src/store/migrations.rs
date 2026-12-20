@@ -1736,6 +1736,10 @@ CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
             definition_missing INTEGER NOT NULL CHECK(definition_missing IN (0,1))
         );",
     },
+    Migration {
+        version: 95,
+        statements: include_str!("migrations/github_agent_moves.sql"),
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

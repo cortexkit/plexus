@@ -909,6 +909,15 @@ impl PlexusStore {
         let Some(revoked) = grant_summary_on_conn(conn, principal, grant_id, now_ms())? else {
             return Ok(false);
         };
+        let moving: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_move_frozen_connection
+            WHERE connection_principal=?1 AND connection_id=?2)",
+            rusqlite::params![principal, revoked.connection_id],
+            |row| row.get(0),
+        )?;
+        if moving {
+            return Err(rusqlite::Error::InvalidParameterName("agent_moving".into()));
+        }
         let entry = crate::grant_journal::Revocation {
             principal: principal.into(),
             grant_id: grant_id.into(),

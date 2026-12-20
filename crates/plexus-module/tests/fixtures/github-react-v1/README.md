@@ -13,8 +13,8 @@ returns the same bytes without contacting GitHub again. `agent_repository_confli
 uses another agent's repository. `delegating_scope_required.json` uses a
 classic (non-flow) route from the code-tools module, AFT, whose scope names
 no acting agent.
-`connector_home_not_held.json` uses the Basal flow route when this machine is
-not authorized to contact outside services (it does not hold connector home).
+The Fonso's own bot no longer needs connector home. The residence and move
+refusals are covered separately in the participant tests.
 
 The write path uses `bot_request`'s gates, so callers see
 `agent_repository_conflict{…}` and `delegating_scope_required`, not the read-side
@@ -27,4 +27,4 @@ PLEXUS_REGENERATE_GITHUB_REACT_SAMPLES=1 cargo test --locked -p plexus-module --
 ```
 
 The same test without the environment variable compares all checked-in captures
-and `SHA256SUMS`, which covers this README and all six samples.
+and `SHA256SUMS`, which covers this README and all five samples.

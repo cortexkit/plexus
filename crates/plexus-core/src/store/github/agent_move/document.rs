@@ -1,0 +1,540 @@
+//! The versioned projection names every column explicitly. In particular it
+//! never selects a connection's generic credential binding or transport config.
+
+use super::super::PlexusStore;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+
+pub(super) const MAGIC: &[u8] = b"ck-plexus-agent/1\n";
+pub const FORMAT: &str = "plexus-agent/1";
+pub const MAX_BYTES: usize = 1 << 20;
+
+macro_rules! move_row {
+    ($name:ident, $table:literal, { $($column:ident: $ty:ty),+ $(,)? }) => {
+        #[derive(Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct $name { $($column: $ty),+ }
+
+        impl $name {
+            fn select(conn: &Connection, suffix: &str, values: impl rusqlite::Params)
+                -> rusqlite::Result<Vec<Self>> {
+                let columns = [$(stringify!($column)),+].join(",");
+                let mut query = conn.prepare(&format!("SELECT {columns} FROM {} {suffix}", $table))?;
+                let rows = query.query_map(values, |row| Ok(Self {
+                    $($column: row.get(stringify!($column))?),+
+                }))?;
+                rows.collect()
+            }
+
+            fn insert(&self, conn: &Connection) -> rusqlite::Result<()> {
+                self.write(conn, &[])
+            }
+
+            fn write(&self, conn: &Connection, keys: &[&str]) -> rusqlite::Result<()> {
+                let names = [$(stringify!($column)),+];
+                let columns = names.join(",");
+                let placeholders = vec!["?"; names.len()].join(",");
+                let update = if keys.is_empty() {
+                    String::new()
+                } else {
+                    let changes = names.into_iter().filter(|name| !keys.contains(name))
+                        .map(|column| format!("{column}=excluded.{column}"))
+                        .collect::<Vec<_>>().join(",");
+                    format!(" ON CONFLICT ({}) DO UPDATE SET {changes}", keys.join(","))
+                };
+                conn.execute(&format!("INSERT INTO {} ({columns}) VALUES ({placeholders}){update}", $table),
+                    params![$(&self.$column),+])?;
+                Ok(())
+            }
+        }
+    };
+}
+
+move_row!(Handle, "github_app_handle", {
+    app_handle_id: String,
+    agent_id: String,
+    app_id: i64,
+    installation_id: Option<i64>,
+    credential_reference: String,
+    credential_generation: i64,
+    status: String,
+    proven_at: Option<i64>,
+    app_handle_generation: i64,
+    connection_principal: String,
+    connection_id: String,
+});
+
+move_row!(BotConnection, "connections", {
+    principal: String, connection_id: String, app_key: String, status: String,
+    generation: i64, created_at_ms: i64, updated_at_ms: i64,
+    ceiling_risk: Option<String>, ceiling_selectors: Option<String>, tool_listing: String, resource_filters: String,
+});
+
+move_row!(CatalogAction, "catalog_actions", {
+    connection_id: String, principal: String, name: String, title: Option<String>,
+    schema_json: String, schema_hash: String, risk: String, severity: String, status: String,
+    quarantine_reason: Option<String>, reconciliation_json: Option<String>,
+    first_seen_at_ms: i64, last_seen_at_ms: i64, generation: i64, ask_first: i64,
+    reviewed_schema_json: Option<String>, tool_label: Option<String>, tool_tags_json: Option<String>,
+    tool_annotations_json: Option<String>, tool_label_source: Option<String>,
+    tool_description: Option<String>, tool_annotations_hash: Option<String>,
+    tool_pinned_schema_hash: Option<String>, tool_pinned_annotations_hash: Option<String>,
+    tool_read_ask_first: Option<i64>, tool_output_schema_json: Option<String>,
+    tool_answer_shape_json: Option<String>, tool_answer_shape_pins: Option<String>,
+});
+
+move_row!(Grant, "grants", {
+    grant_id: String, principal: String, connection_id: String, grantee_principal: String,
+    risk_ceiling: String, action_selectors: String, authority_kind: String, expires_at: Option<i64>,
+    generation: i64, created_at_ms: i64, agent_id: Option<String>,
+});
+
+move_row!(Policy, "policies", {
+    policy_id: String, principal: String, connection_id: String, action_selector: String,
+    effect: String, expires_at: Option<i64>, generation: i64, updated_at_ms: i64,
+});
+
+move_row!(PolicyApplied, "policy_applied", {
+    service: String, agent: String, policy_version: i64, policy_sha256: String, manifest_version: i64,
+    grant_ids: String, applied_at_ms: i64,
+});
+
+move_row!(PackageDecision, "github_bot_package_decision", {
+    agent_id: String, decision: String, version: i64, generation: i64, acked: i64,
+    last_code: Option<String>, updated_at_ms: i64,
+});
+
+move_row!(Receipt, "github_bot_receipt", {
+    agent_id: String, request_nonce: String, request_fingerprint: String, state: String,
+    authority_baseline: Option<String>, effects: String, outcome: Option<String>,
+    refusal_code: Option<String>, created_at: i64, updated_at: i64,
+});
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    pub key_live: bool,
+    handle: Handle,
+    connection: BotConnection,
+    catalog: Vec<CatalogAction>,
+    pub repositories: Vec<String>,
+    grants: Vec<Grant>,
+    policies: Vec<Policy>,
+    policy_applied: Option<PolicyApplied>,
+    package_decision: Option<PackageDecision>,
+    receipts: Vec<Receipt>,
+}
+
+#[derive(Debug)]
+pub enum DocumentError {
+    Version(String),
+    Invalid,
+}
+
+impl Document {
+    pub fn app_id(&self) -> i64 {
+        self.handle.app_id
+    }
+    pub fn handle_id(&self) -> &str {
+        &self.handle.app_handle_id
+    }
+    pub fn agent_id(&self) -> &str {
+        &self.handle.agent_id
+    }
+    pub(super) fn connection_key(&self) -> (&str, &str) {
+        (
+            &self.handle.connection_principal,
+            &self.handle.connection_id,
+        )
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, DocumentError> {
+        let value = serde_json::to_value(self).map_err(|_| DocumentError::Invalid)?;
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(crate::jcs::canonicalize(&value).map_err(|_| DocumentError::Invalid)?);
+        if bytes.len() > MAX_BYTES {
+            return Err(DocumentError::Invalid);
+        }
+        Ok(bytes)
+    }
+
+    pub fn decode(bytes: &[u8], agent: &str) -> Result<Self, DocumentError> {
+        if bytes.len() > MAX_BYTES {
+            return Err(DocumentError::Invalid);
+        }
+        let body = bytes.strip_prefix(MAGIC).ok_or_else(|| {
+            if let Some(version) = bytes
+                .get(..bytes.len().min(128))
+                .and_then(|prefix| prefix.split(|b| *b == b'\n').next())
+                .and_then(|line| std::str::from_utf8(line).ok())
+                .and_then(|line| line.strip_prefix("ck-plexus-agent/"))
+                .filter(|version| {
+                    !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                DocumentError::Version(format!("plexus-agent/{version}"))
+            } else {
+                DocumentError::Invalid
+            }
+        })?;
+        let document: Self = serde_json::from_slice(body).map_err(|_| DocumentError::Invalid)?;
+        if !document.valid_for(agent) || document.encode()?.as_slice() != bytes {
+            return Err(DocumentError::Invalid);
+        }
+        Ok(document)
+    }
+
+    fn valid_for(&self, agent: &str) -> bool {
+        let handle = &self.handle;
+        let (owner, connection) = (&handle.connection_principal, &handle.connection_id);
+        let scoped = |principal: &str, id: &str| principal == owner && id == connection;
+        let mut repository_owner = None;
+        let valid_repositories = self.repositories.iter().all(|repository| {
+            let Some((owner, name)) = repository.split_once('/') else {
+                return false;
+            };
+            let valid_part = |part: &str| {
+                !part.is_empty()
+                    && part.bytes().all(|b| {
+                        b.is_ascii_lowercase()
+                            || b.is_ascii_digit()
+                            || matches!(b, b'-' | b'_' | b'.')
+                    })
+            };
+            valid_part(owner) && valid_part(name) && *repository_owner.get_or_insert(owner) == owner
+        });
+        !agent.is_empty()
+            && agent == handle.agent_id
+            && !handle.app_handle_id.is_empty()
+            && handle.app_id > 0
+            && handle.app_handle_generation > 0
+            && handle.credential_generation >= 0
+            && handle.credential_reference
+                == crate::github::credential::app_reference(&handle.app_handle_id)
+            && matches!(handle.status.as_str(), "enabled" | "disabled")
+            && !owner.is_empty()
+            && connection == &format!("github-handle-{}", handle.app_handle_id)
+            && scoped(&self.connection.principal, &self.connection.connection_id)
+            && self.connection.app_key == "github_rest"
+            && matches!(
+                self.connection.status.as_str(),
+                "pending" | "active" | "degraded" | "auth_required" | "disabled" | "revoked"
+            )
+            && matches!(
+                self.connection.tool_listing.as_str(),
+                "pending" | "listed" | "failed"
+            )
+            && self
+                .connection
+                .ceiling_selectors
+                .as_deref()
+                .is_none_or(is_selector_list)
+            && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
+                &self.connection.resource_filters,
+            )
+            .is_ok()
+            && valid_repositories
+            && ascending(self.repositories.iter().map(String::as_str))
+            && ascending(self.catalog.iter().map(|row| row.name.as_str()))
+            && self.catalog.iter().all(|row| {
+                scoped(&row.principal, &row.connection_id)
+                    && matches!(row.risk.as_str(), "read" | "write" | "destructive")
+                    && matches!(row.status.as_str(), "active" | "quarantined" | "disabled")
+                    && serde_json::from_str::<serde_json::Value>(&row.schema_json).is_ok()
+            })
+            && ascending(self.grants.iter().map(|row| row.grant_id.as_str()))
+            && self.grants.iter().all(|row| {
+                scoped(&row.principal, &row.connection_id)
+                    && row.agent_id.as_deref().is_none_or(|id| id == agent)
+                    && !row.grantee_principal.is_empty()
+                    && matches!(row.risk_ceiling.as_str(), "read" | "write" | "destructive")
+                    && matches!(
+                        row.authority_kind.as_str(),
+                        "invoke" | "connection_admin" | "poll" | "events_consume"
+                    )
+                    && is_selector_list(&row.action_selectors)
+            })
+            && self.policies.windows(2).all(|rows| {
+                (&rows[0].principal, &rows[0].policy_id) < (&rows[1].principal, &rows[1].policy_id)
+            })
+            && self.policies.iter().all(|row| {
+                row.connection_id == *connection
+                    && (row.principal == *owner || row.principal == agent)
+                    && matches!(row.effect.as_str(), "allow" | "ask_first" | "block")
+            })
+            && self.policy_applied.as_ref().is_none_or(|row| {
+                row.agent == agent
+                    && row.service == "github"
+                    && row.policy_version > 0
+                    && row.manifest_version > 0
+                    && is_selector_list(&row.grant_ids)
+            })
+            && self.package_decision.as_ref().is_none_or(|row| {
+                row.agent_id == agent
+                    && matches!(row.decision.as_str(), "ensure" | "remove")
+                    && row.version > 0
+                    && row.generation > 0
+                    && matches!(row.acked, 0 | 1)
+            })
+            && ascending(self.receipts.iter().map(|row| row.request_nonce.as_str()))
+            && self.receipts.iter().all(|row| {
+                row.agent_id == agent
+                    && matches!(
+                        row.state.as_str(),
+                        "completed" | "refused" | "outcome_unknown"
+                    )
+                    && serde_json::from_str::<Vec<crate::github::receipt::Effect>>(&row.effects)
+                        .is_ok()
+            })
+    }
+
+    pub(super) fn snapshot(conn: &Connection, agent: &str) -> rusqlite::Result<Option<Self>> {
+        let Some(handle) = Handle::select(
+            conn,
+            "WHERE agent_id=?1 AND NOT EXISTS (SELECT 1 FROM agent_moves m
+             WHERE m.step='released' AND m.app_handle_id=github_app_handle.app_handle_id)",
+            [agent],
+        )?
+        .pop() else {
+            return Ok(None);
+        };
+        let (principal, id) = (&handle.connection_principal, &handle.connection_id);
+        let connection = BotConnection::select(
+            conn,
+            "WHERE principal=?1 AND connection_id=?2 AND credential_binding IS NULL
+             AND transport_config='{}' AND instance_url IS NULL",
+            params![principal, id],
+        )?
+        .pop()
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let catalog = CatalogAction::select(
+            conn,
+            "WHERE principal=?1 AND connection_id=?2 ORDER BY name",
+            params![principal, id],
+        )?;
+        let grants = Grant::select(
+            conn,
+            "WHERE principal=?1 AND connection_id=?2 ORDER BY grant_id",
+            params![principal, id],
+        )?;
+        let policies = Policy::select(
+            conn,
+            "WHERE connection_id=?1 AND principal IN (?2,?3) ORDER BY principal,policy_id",
+            params![id, principal, agent],
+        )?;
+        let policy_applied =
+            PolicyApplied::select(conn, "WHERE service='github' AND agent=?1", [agent])?.pop();
+        let package_decision = PackageDecision::select(conn, "WHERE agent_id=?1", [agent])?.pop();
+        let receipts = Receipt::select(conn,
+            "WHERE agent_id=?1 AND state IN ('completed','refused','outcome_unknown') ORDER BY request_nonce", [agent])?;
+        let mut query = conn.prepare(
+            "SELECT repository FROM github_repo_binding WHERE app_handle_id=?1 ORDER BY repository",
+        )?;
+        let repositories = query
+            .query_map([&handle.app_handle_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let snapshot = Self {
+            key_live: false,
+            handle,
+            connection,
+            catalog,
+            repositories,
+            grants,
+            policies,
+            policy_applied,
+            package_decision,
+            receipts,
+        };
+        if !snapshot.valid_for(agent) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(Some(snapshot))
+    }
+
+    pub(super) fn install(
+        mut self,
+        store: &PlexusStore,
+        conn: &Connection,
+        cut: &str,
+        without_key: bool,
+    ) -> rusqlite::Result<()> {
+        let agent = self.handle.agent_id.as_str();
+        let owner = self.handle.connection_principal.as_str();
+        let connection = self.handle.connection_id.as_str();
+        let handle_id = self.handle.app_handle_id.as_str();
+        if let Some(old) = Handle::select(conn, "WHERE agent_id=?1", [agent])?.pop() {
+            remove_bindings(conn, &old.app_handle_id)?;
+            revoke_connection_grants(store, conn, &old.connection_principal, &old.connection_id)?;
+            conn.execute(
+                "DELETE FROM policies WHERE connection_id=?1 AND principal IN (?2,?3)",
+                params![old.connection_id, old.connection_principal, agent],
+            )?;
+            conn.execute(
+                "UPDATE agent_moves SET app_handle_id=NULL,app_id=NULL,holder=NULL,holder_box=NULL,
+                archive_id=NULL,released_at_ms=NULL WHERE step='released' AND app_handle_id=?1",
+                [&old.app_handle_id],
+            )?;
+            // The handle identity and generation come from the cut. Inserting
+            // rather than updating avoids the local generation update trigger.
+            conn.execute(
+                "DELETE FROM github_app_handle WHERE app_handle_id=?1",
+                [&old.app_handle_id],
+            )?;
+            if old.connection_id != connection || old.connection_principal != owner {
+                conn.execute("UPDATE connections SET status='disabled',generation=generation+1 WHERE principal=?1 AND connection_id=?2",
+                    params![old.connection_principal, old.connection_id])?;
+            }
+        }
+        if without_key {
+            self.handle.status = "disabled".into();
+            self.connection.status = "disabled".into();
+        }
+        let connection_exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2)",
+            params![owner, connection],
+            |row| row.get(0),
+        )?;
+        if connection_exists {
+            self.connection
+                .write(conn, &["principal", "connection_id"])?;
+        } else {
+            self.connection.insert(conn)?;
+        }
+        self.handle.insert(conn)?;
+        conn.execute(
+            "DELETE FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
+            params![owner, connection],
+        )?;
+        for action in &self.catalog {
+            action.insert(conn)?;
+        }
+        if !without_key {
+            for repo in &self.repositories {
+                conn.execute(
+                    "INSERT INTO github_repo_binding(repository,app_handle_id) VALUES (?1,?2)",
+                    params![repo, handle_id],
+                )?;
+            }
+        }
+        // Recompute repository filters from the bindings that actually went
+        // live, keeping any non-repository filters carried by the connection.
+        super::super::rewrite_filters_with_generation(conn, handle_id, false)?;
+        if without_key || self.repositories.is_empty() {
+            bump_binding_generation(conn)?;
+        }
+
+        let mut grant_ids = std::collections::BTreeMap::new();
+        if !without_key {
+            for (index, grant) in self.grants.iter_mut().enumerate() {
+                let new_id = format!("agent-move:{cut}:grant:{index}");
+                grant_ids.insert(
+                    std::mem::replace(&mut grant.grant_id, new_id.clone()),
+                    new_id,
+                );
+                grant.insert(conn)?;
+            }
+        }
+        for (index, policy) in self.policies.iter_mut().enumerate() {
+            policy.policy_id = format!("agent-move:{cut}:policy:{index}");
+            policy.insert(conn)?;
+        }
+        conn.execute(
+            "DELETE FROM policy_applied WHERE service='github' AND agent=?1",
+            [agent],
+        )?;
+        if let Some(mut applied) = self.policy_applied {
+            let old_ids: Vec<String> =
+                serde_json::from_str(&applied.grant_ids).map_err(sql_json)?;
+            let mapped: Vec<_> = old_ids.iter().filter_map(|id| grant_ids.get(id)).collect();
+            applied.grant_ids = serde_json::to_string(&mapped).map_err(sql_json)?;
+            applied.insert(conn)?;
+        }
+        conn.execute(
+            "DELETE FROM github_bot_package_decision WHERE agent_id=?1",
+            [agent],
+        )?;
+        if let Some(decision) = self.package_decision {
+            decision.insert(conn)?;
+        }
+        conn.execute("DELETE FROM github_bot_receipt WHERE agent_id=?1", [agent])?;
+        for receipt in &self.receipts {
+            receipt.insert(conn)?;
+        }
+        conn.execute("INSERT INTO audit_journal
+            (ts,principal,actor,acting_principal,connection_id,app_key,app_handle_id,agent_id,action,decision,reason_code,gate,request_id)
+            VALUES (?1,?2,'reserved:entorhinal','reserved:entorhinal',?3,'github_rest',?4,?5,'agent_move_in','allow','allowed','ceremony',?6)",
+            params![crate::storage::now_ms(), owner, connection, handle_id, agent, cut])?;
+        Ok(())
+    }
+
+    pub(super) fn release(&self, store: &PlexusStore, conn: &Connection) -> rusqlite::Result<()> {
+        let handle = self.handle_id();
+        let owner = &self.handle.connection_principal;
+        let connection = &self.handle.connection_id;
+        remove_bindings(conn, handle)?;
+        super::super::rewrite_filters(conn, handle)?;
+        revoke_connection_grants(store, conn, owner, connection)?;
+        conn.execute(
+            "UPDATE github_app_handle SET status='disabled' WHERE app_handle_id=?1",
+            [handle],
+        )?;
+        conn.execute(
+            "UPDATE connections SET status='disabled' WHERE principal=?1 AND connection_id=?2",
+            params![owner, connection],
+        )?;
+        Ok(())
+    }
+}
+
+fn sql_json(err: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(err))
+}
+
+fn bump_binding_generation(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE github_repo_binding_generation SET generation=generation+1 WHERE singleton=1",
+        [],
+    )?;
+    Ok(())
+}
+
+fn remove_bindings(conn: &Connection, handle: &str) -> rusqlite::Result<()> {
+    if conn.execute(
+        "DELETE FROM github_repo_binding WHERE app_handle_id=?1",
+        [handle],
+    )? == 0
+    {
+        bump_binding_generation(conn)?;
+    }
+    Ok(())
+}
+
+fn revoke_connection_grants(
+    store: &PlexusStore,
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+) -> rusqlite::Result<()> {
+    let grants = Grant::select(
+        conn,
+        "WHERE principal=?1 AND connection_id=?2 ORDER BY grant_id",
+        params![owner, connection],
+    )?;
+    for grant in grants {
+        store.revoke_grant_on_conn(conn, owner, &grant.grant_id, "reserved:entorhinal", None)?;
+    }
+    Ok(())
+}
+
+fn is_selector_list(text: &str) -> bool {
+    serde_json::from_str::<Vec<String>>(text).is_ok()
+}
+
+fn ascending<'a>(mut values: impl Iterator<Item = &'a str>) -> bool {
+    let mut previous = values.next();
+    values.all(|value| {
+        let ordered = previous.is_none_or(|prior| prior < value);
+        previous = Some(value);
+        ordered
+    })
+}

@@ -69,7 +69,7 @@ fn fixture(home: Arc<ConnectorHome>) -> (Scratch, Arc<ModuleState>) {
 }
 fn call_tool(state: &Arc<ModuleState>, name: &str, op: &str) -> Value {
     let arguments = if name == "github_read" {
-        json!({"action":"github.issue.get","repository":"o/x","args":{"issue_number":42}})
+        json!({"action":"github.actions.run.superseded","repository":"o/x","args":{"run_id":42}})
     } else if name == "github_react" {
         json!({"repository":"o/x","kind":"issue","target":{"number":42},"reaction":"eyes","request_nonce":"home"})
     } else {
@@ -100,9 +100,7 @@ fn unknown_refuses_every_leased_facade_effect_before_dispatch() {
     // so they need the lease.
     for (name, op) in [
         ("invoke", "call"),
-        ("github", "bot_request"),
         ("github_read", ""),
-        ("github_react", ""),
         ("requests", "approve"),
         ("requests", "deny"),
         ("connections", "connect"),
@@ -181,14 +179,16 @@ fn invoke_is_decided_by_the_connection_it_names() {
 }
 
 #[test]
-fn bot_request_connector_home_refusal_carries_retry_true() {
+fn bot_request_without_home_still_requires_a_delegating_scope() {
     let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    // The `github` bot write never claimed a receipt, so the same nonce stays
-    // safe to retry once the hold is restored.
+    // Letting a bot serve on its own Fonso's computer does not authorize an
+    // unscoped caller or turn off the lease for a generic invoke.
     let reply = call_tool(&state, "github", "bot_request");
-    assert_eq!(reply["error"]["code"], "connector_home_not_held");
-    assert_eq!(reply["error"]["retry_same_nonce"], json!(true));
-    // The flag is only for bot writes; other tools keep their bare refusal.
+    assert_eq!(
+        reply["result"]["refusal_code"], "delegating_scope_required",
+        "{reply}"
+    );
+    assert_eq!(reply["result"]["retry_same_nonce"], json!(true));
     let other = call_tool(&state, "invoke", "call");
     assert_eq!(other["error"]["code"], "connector_home_not_held");
     assert!(other["error"].get("retry_same_nonce").is_none());
