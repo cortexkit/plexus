@@ -18,19 +18,17 @@ connector server contacted by the recording test.
 | `google-slides-first-install.json` | Google Slides 1.0.0 alone |
 | `google-tasks-first-install.json` | Google Tasks 1.0.0 alone |
 | `slack-first-install.json` | Slack 1.0.0 alone |
-| `all-first-install.json` | All nine 1.0.0 plugins together in one request |
 | `google-gmail-scope-update.json` | Gmail 1.0.0 → 1.0.1 adds `https://www.googleapis.com/auth/gmail.compose` |
 | `slack-scope-update.json` | Slack 1.0.0 → 1.0.1 adds `bookmarks:read` as a test-only scope change |
 
-The requests match the shape of the pinned Agents and Projects exports in
-`../catalog-consumer-replaces-v1/first-install.json` and `update.json`: full
-package pins, the old pin under `replaces` on updates, `accepts: ["picks.note"]`,
-and `review: "compact/v2"`. The harness supplies fixture plan IDs and a fixed
-connection reference, and uses the exports' fixture publisher metadata. These
-are inputs to the check handler, not outputs of a live Agents and Projects
-resolver. The test fleet has one agent, Ada (a Fonso). The handler only asks
-which agents may use a plugin when there is a single candidate, so the combined
-install has no pick section.
+Each review checks one package. The requests come from the real Agents and
+Projects `catalog.review_prepare` handler and are vendored in
+[`../entorhinal-consumer-requests-google-slack-v1/`](../entorhinal-consumer-requests-google-slack-v1/).
+They include the actual selection digest in `plan_id`, full package pins, the
+old pin under `replaces` on updates, `accepts: ["picks.note"]`, and
+`review: "compact/v2"`. The test verifies the export's pinned `SHA256SUMS` and
+file list, then parses each request for dispatch and saves the original bytes
+verbatim in `request_bytes`. The test fleet has one agent, Ada (a Fonso).
 
 The Slack install reply lists the sign-in need as `{"provider":"slack"}`.
 The check handler does not distinguish an app the person configures from any
