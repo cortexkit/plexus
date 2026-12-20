@@ -598,14 +598,12 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
     {
         let home = &state.runtime.connector_home;
         let watcher = &state.runtime.watch_github;
-        let mut watch_github = watcher.health_status();
+        let (mut watch_github, candidate) = watcher.health_status_with_candidate();
         watch_github["localOnly"] = json!(state.store().fleet_watch_local_only_count());
-        if !watcher.held() {
-            // Plugins, added servers and search run either way, so the summary
-            // names only GitHub watching. Standby means Entorhinal has confirmed
-            // that a peer still holds a live lease (a released role can still
-            // name its former holder). Otherwise nobody may be watching
-            // GitHub, which stays visible as degraded.
+        if candidate && !watcher.held() {
+            // Only a computer eligible to watch reports missing GitHub coverage.
+            // Standby requires confirmation of a live peer lease: a released
+            // role can still name its former holder.
             if watch_github["held_elsewhere"] == true {
                 let holder = watch_github["holder_name"]
                     .as_str()

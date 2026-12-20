@@ -248,6 +248,18 @@ impl ConnectorHome {
             ..Self::production(path)
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn github_watch_for_test(
+        peer: Arc<dyn RolePeer>,
+        candidate_reason: Option<&'static str>,
+    ) -> Self {
+        Self {
+            role: GITHUB_WATCH_ROLE,
+            candidate_reason: Mutex::new(candidate_reason),
+            ..Self::new(peer)
+        }
+    }
     /// Refresh the operator's role snapshot. This only changes admission on
     /// Entorhinal versions that explicitly decline to serve leases.
     pub fn refresh(&self) -> Result<Value, ErrorBody> {
@@ -339,16 +351,21 @@ impl ConnectorHome {
         self.snapshot.lock().unwrap().status()
     }
     pub(crate) fn health_status(&self) -> Value {
+        self.health_status_with_candidate().0
+    }
+
+    pub(crate) fn health_status_with_candidate(&self) -> (Value, bool) {
         let snapshot = self.snapshot.lock().unwrap();
+        let reason = *self.candidate_reason.lock().unwrap();
+        let candidate = reason.is_none();
         let mut status = snapshot.status();
         status["held_elsewhere"] = json!(snapshot.held_elsewhere);
         status["lease"] = self.gate.status();
         if self.role == GITHUB_WATCH_ROLE {
-            let reason = *self.candidate_reason.lock().unwrap();
-            status["candidate"] = json!(reason.is_none());
+            status["candidate"] = json!(candidate);
             status["candidateReason"] = json!(reason);
         }
-        status
+        (status, candidate)
     }
 
     pub(crate) fn refusal_status(&self) -> Value {
