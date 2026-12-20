@@ -167,9 +167,22 @@ fn change(agent: &str, state: PluginAccessState) -> PluginPairChange {
         package: PACKAGE.into(),
         agent_id: agent.into(),
         state,
+        cause: match state {
+            PluginAccessState::Granted => PluginPairChangeCause::Granted,
+            PluginAccessState::None => PluginPairChangeCause::Revoked,
+        },
+        grant_instance: String::new(),
         title: Some("Alpha".into()),
         summary: Some("Finds pages in a workspace.".into()),
     }
+}
+
+fn without_instances(mut changes: Vec<PluginPairChange>) -> Vec<PluginPairChange> {
+    for change in &mut changes {
+        assert_eq!(change.grant_instance.len(), 24, "{change:?}");
+        change.grant_instance.clear();
+    }
+    changes
 }
 
 fn server_listed(digest: &str, overrides: serde_json::Value) -> ReviewedPlugin {
@@ -273,7 +286,10 @@ fn widening_oauth_scopes_revokes_existing_grants_but_narrowing_keeps_them() {
         plugin("wide", &["read", "write"]),
         server_access("wide", &[]),
     );
-    assert_eq!(wide.pair_changes, [change("A", PluginAccessState::None)]);
+    assert_eq!(
+        without_instances(wide.pair_changes),
+        [change("A", PluginAccessState::None)]
+    );
     assert!(f.invokes().is_empty());
 }
 
@@ -286,7 +302,7 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
         server_access("install", &["A", "B"]),
     );
     assert_eq!(
-        applied.pair_changes,
+        without_instances(applied.pair_changes),
         [
             change("A", PluginAccessState::Granted),
             change("B", PluginAccessState::Granted),
@@ -319,9 +335,11 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
     );
     assert_eq!(rows("unpicked"), entry(PluginAccessState::None, None));
     assert_eq!(
-        f.store
-            .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
-            .unwrap(),
+        without_instances(
+            f.store
+                .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
+                .unwrap()
+        ),
         [change("A", PluginAccessState::None)]
     );
     assert_eq!(rows("A"), entry(PluginAccessState::None, None));
@@ -331,9 +349,11 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
     );
     assert_eq!(f.journal(), [grants[1].id.as_str()]);
     assert_eq!(
-        f.store
-            .revoke_catalog_plugin_access("B", PACKAGE, "reserved:prefrontal")
-            .unwrap(),
+        without_instances(
+            f.store
+                .revoke_catalog_plugin_access("B", PACKAGE, "reserved:prefrontal")
+                .unwrap()
+        ),
         [change("B", PluginAccessState::None)]
     );
     assert!(f.invokes().is_empty());
@@ -398,7 +418,7 @@ fn server_listed_mode_and_override_changes_revoke_existing_grants() {
         let access = info(&next, "update", &[]);
         let applied = f.apply_reviewed("update", next, access);
         assert_eq!(
-            applied.pair_changes,
+            without_instances(applied.pair_changes),
             [change("A", PluginAccessState::None)],
             "{case}"
         );
@@ -416,7 +436,7 @@ fn authority_preserving_v1_v2_v1_uses_distinct_ids_and_carries_original_sources(
     let f = Fixture::new();
     let installed = f.apply("review", "v1", false, &["A"]);
     assert_eq!(
-        installed.pair_changes,
+        without_instances(installed.pair_changes),
         [change("A", PluginAccessState::Granted)]
     );
     let v1 = f.invokes();
@@ -506,7 +526,7 @@ fn upgrade_removing_an_action_narrows_the_replacement_and_mints_only_new_pick() 
     f.apply("original", "v1", false, &["A"]);
     let upgrade = f.apply("upgrade", "v2", true, &["B", "A"]);
     assert_eq!(
-        upgrade.pair_changes,
+        without_instances(upgrade.pair_changes),
         [change("B", PluginAccessState::Granted)]
     );
     let grants = f.invokes();
@@ -537,14 +557,20 @@ fn poll_grant_does_not_count_and_scoped_multi_grant_revoke_leaves_b_usable() {
     );
     assert_eq!(f.state("A"), PluginAccessState::None);
     for agent in ["A", "B"] {
+        let PluginGrantOutcome::Applied {
+            state,
+            pair_changes,
+        } = f
+            .store
+            .grant_catalog_plugin_access(agent, PACKAGE, "v1", agent)
+            .unwrap()
+        else {
+            panic!("grant not applied")
+        };
+        assert_eq!(state, PluginAccessState::Granted);
         assert_eq!(
-            f.store
-                .grant_catalog_plugin_access(agent, PACKAGE, "v1", agent)
-                .unwrap(),
-            PluginGrantOutcome::Applied {
-                state: PluginAccessState::Granted,
-                pair_changes: vec![change(agent, PluginAccessState::Granted)]
-            }
+            without_instances(pair_changes),
+            [change(agent, PluginAccessState::Granted)]
         );
     }
     f.insert_legacy(
@@ -559,18 +585,22 @@ fn poll_grant_does_not_count_and_scoped_multi_grant_revoke_leaves_b_usable() {
     assert_eq!(ids.len(), 4);
     assert_eq!(ids[0].agent, None);
     assert_eq!(
-        f.store
-            .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
-            .unwrap(),
+        without_instances(
+            f.store
+                .revoke_catalog_plugin_access("A", PACKAGE, "reserved:prefrontal")
+                .unwrap()
+        ),
         [change("A", PluginAccessState::None)]
     );
     assert_eq!(f.journal(), [ids[1].id.as_str(), ids[2].id.as_str()]);
     assert_eq!(f.state("A"), PluginAccessState::None);
     assert_eq!(f.state("B"), PluginAccessState::Granted);
     assert_eq!(
-        f.store
-            .revoke_catalog_plugin_access("B", PACKAGE, "reserved:prefrontal")
-            .unwrap(),
+        without_instances(
+            f.store
+                .revoke_catalog_plugin_access("B", PACKAGE, "reserved:prefrontal")
+                .unwrap()
+        ),
         [change("B", PluginAccessState::None)]
     );
     assert_eq!(
@@ -622,18 +652,73 @@ fn a_partial_or_expiring_pair_does_not_count_and_mint_repairs_the_module_without
 }
 
 #[test]
+fn grant_instance_changes_when_either_grant_row_changes() {
+    let f = Fixture::new();
+    f.apply("install", "v1", false, &[]);
+    let insert = |id, agent| {
+        f.insert_legacy(id, agent, "invoke", "write", r#"["search","update"]"#, None);
+    };
+    let instance = || f.store.catalog_plugin_grant_instance("A", PACKAGE).unwrap();
+    let revoke = |id| {
+        f.store
+            .revoke_catalog_plugin_grant_audited(OWNER, id, "operator", &|_| {
+                AuditRecord::ceremony(OWNER, None, Some(CONNECTION), "revoke_grant", "write", None)
+            })
+            .unwrap()
+            .unwrap()
+    };
+    insert("original-module", None);
+    insert("alpha-agent", Some("A"));
+    let first = instance().unwrap();
+    insert("zulu-agent", Some("A"));
+    assert_eq!(instance().as_deref(), Some(first.as_str()));
+
+    let off = revoke("original-module");
+    assert_eq!(off.len(), 1);
+    assert_eq!(off[0].grant_instance, first);
+    assert_eq!(off[0].cause, PluginPairChangeCause::Revoked);
+    assert_eq!(instance(), None);
+    assert_eq!(f.invokes().len(), 2, "both agent grants are still live");
+
+    insert("replacement-module", None);
+    let second = instance().unwrap();
+    assert_ne!(
+        second, first,
+        "changing only the module row changes the instance"
+    );
+    assert!(
+        revoke("alpha-agent").is_empty(),
+        "the other agent row keeps access on"
+    );
+    assert_ne!(
+        instance().unwrap(),
+        second,
+        "changing only the selected agent row changes the instance"
+    );
+}
+
+#[test]
 fn journaled_module_blocks_a_replayed_pick_but_not_a_request_with_the_same_source_string() {
     let f = Fixture::new();
     f.apply("same-id", "v1", false, &["A"]);
     let original = f.invokes();
     let module_id = &original[0].id;
     assert_eq!(
-        f.store
-            .revoke_catalog_plugin_grant_audited(OWNER, module_id, "operator", &|_| {
-                AuditRecord::ceremony(OWNER, None, Some(CONNECTION), "revoke_grant", "write", None)
-            })
-            .unwrap()
-            .unwrap(),
+        without_instances(
+            f.store
+                .revoke_catalog_plugin_grant_audited(OWNER, module_id, "operator", &|_| {
+                    AuditRecord::ceremony(
+                        OWNER,
+                        None,
+                        Some(CONNECTION),
+                        "revoke_grant",
+                        "write",
+                        None,
+                    )
+                })
+                .unwrap()
+                .unwrap()
+        ),
         [change("A", PluginAccessState::None)]
     );
 
@@ -736,7 +821,7 @@ fn failed_removal_commit_refuses_access_until_fenced_replay_reports_each_loss_on
     f.store
         .sql_for_test(|conn| conn.execute_batch("DROP TRIGGER fail_recovery"));
     assert_eq!(
-        f.store.recover_catalog_plugin_grants().unwrap(),
+        without_instances(f.store.recover_catalog_plugin_grants().unwrap()),
         [
             change("A", PluginAccessState::None),
             change("B", PluginAccessState::None),
@@ -824,7 +909,10 @@ fn migration_71_keeps_a_v69_legacy_pair_and_backfill_leaves_its_grants_alone() {
             &BTreeMap::from([(PACKAGE.into(), access("upgrade", true, &[]))]),
         )
         .unwrap();
-    assert_eq!(applied.pair_changes, [change("A", PluginAccessState::None)]);
+    assert_eq!(
+        without_instances(applied.pair_changes),
+        [change("A", PluginAccessState::None)]
+    );
     assert_eq!(
         store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
         PluginAccessState::None
@@ -1054,7 +1142,10 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
             .revoke_catalog_plugin_access("A", PACKAGE, "operator")
             .unwrap()
     });
-    assert_eq!(changes, [change("A", PluginAccessState::None)]);
+    assert_eq!(
+        without_instances(changes),
+        [change("A", PluginAccessState::None)]
+    );
     assert!(
         woke,
         "a plugin_access revoke did not wake overview watchers"
@@ -1113,7 +1204,10 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
             .unwrap()
             .unwrap()
     });
-    assert_eq!(changes, [change("C", PluginAccessState::None)]);
+    assert_eq!(
+        without_instances(changes),
+        [change("C", PluginAccessState::None)]
+    );
     assert!(
         woke,
         "an audited grant revoke did not wake overview watchers"
@@ -1206,14 +1300,19 @@ fn pair_changes_carry_the_install_title_and_summary_and_omit_a_missing_one() {
     else {
         panic!("grant not applied");
     };
-    assert_eq!(pair_changes, [named("B", PluginAccessState::Granted, None)]);
+    assert_eq!(
+        without_instances(pair_changes),
+        [named("B", PluginAccessState::Granted, None)]
+    );
 
     // A blank stored summary is no summary.
     set_summary(Some("  "));
     assert_eq!(
-        f.store
-            .revoke_catalog_plugin_access("B", PACKAGE, "operator")
-            .unwrap(),
+        without_instances(
+            f.store
+                .revoke_catalog_plugin_access("B", PACKAGE, "operator")
+                .unwrap()
+        ),
         [named("B", PluginAccessState::None, None)]
     );
 
@@ -1224,7 +1323,7 @@ fn pair_changes_carry_the_install_title_and_summary_and_omit_a_missing_one() {
         .apply_catalog_plugins_with_access("remove", &[], &BTreeSet::new(), &BTreeMap::new())
         .unwrap();
     assert_eq!(
-        removed.pair_changes,
+        without_instances(removed.pair_changes),
         [named(
             "A",
             PluginAccessState::None,
