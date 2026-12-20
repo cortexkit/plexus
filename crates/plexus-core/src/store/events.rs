@@ -408,6 +408,47 @@ impl PlexusStore {
         })
     }
 
+    /// Attempt identities already recorded by poll or relay. A replacement
+    /// watch may rediscover an attempt that finished under a retired watch for
+    /// the same repo. The run's canonical key needs its conclusion, which is
+    /// not known when an unfinished attempt is added to the cursor.
+    pub(crate) fn recorded_ci_attempts(
+        &self,
+        repo: &str,
+        since_ms: i64,
+    ) -> Result<std::collections::BTreeSet<(i64, i64, i64)>, StoreError> {
+        self.inner.with_read(|conn| {
+            // Seek the repo's watches, then the time range of each watch. Read
+            // run identities, not the payloads of their much more numerous jobs.
+            let mut query = conn.prepare(
+                "SELECT o.repo_id, json_extract(e.payload,'$.id'),
+                        json_extract(e.payload,'$.run_attempt')
+                 FROM trigger_subscriptions s
+                 CROSS JOIN trigger_events e ON e.principal = s.principal
+                      AND e.subscription_id = s.subscription_id AND e.created_at_ms >= ?2
+                 CROSS JOIN event_outbox o ON o.event_key = e.event_key
+                 WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
+                             json_extract(s.fixed_args,'$.repo')) = ?1
+                   AND s.action = 'list_workflow_runs' AND e.item_kind = 'ci_run'
+                   AND o.event_name = ?3",
+            )?;
+            let rows = query.query_map(
+                (repo, since_ms, crate::event_key::GITHUB_CI_RUN_COMPLETED),
+                |row| {
+                    // The poll cursor tracks positive i64 IDs. An event with
+                    // an ID outside that range cannot match an open attempt.
+                    let repo_id = row.get(0)?;
+                    let run = row.get_ref(1)?.as_i64().ok();
+                    let attempt = row.get_ref(2)?.as_i64().ok();
+                    Ok(run
+                        .zip(attempt)
+                        .map(|(run, attempt)| (repo_id, run, attempt)))
+                },
+            )?;
+            rows.filter_map(Result::transpose).collect()
+        })
+    }
+
     /// Report which (vendor id, activity time) pairs this subscription has
     /// already stored as events. The returned flags align positionally with
     /// `candidates`.
