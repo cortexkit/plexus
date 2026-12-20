@@ -1,6 +1,8 @@
 use super::*;
 
 mod followup;
+mod governance_races;
+mod lifecycle;
 
 const CONNECTION: &str = "github-handle-app-x";
 const DEFAULT_GRANT: &str = "github-default:basal:github-handle-app-x";
@@ -479,7 +481,7 @@ async fn governance_fences_generic_handle_reads_before_vault_and_after_mint() {
     }
     let (runtime, store, transport, _scratch) =
         crate::test_fixtures::imported_runtime_with_actions(&["github.issue_comments.list"]);
-    let registry = Arc::new(Registry(AtomicBool::new(false)));
+    let registry = Arc::new(Registry(AtomicBool::new(true)));
     let called = Arc::new(AtomicUsize::new(0));
     let (began, minted) = mpsc::sync_channel(1);
     let (unblock, resume) = mpsc::sync_channel(1);
@@ -501,6 +503,7 @@ async fn governance_fences_generic_handle_reads_before_vault_and_after_mint() {
             Ok(plexus_core::ResolvedCredential::anonymous())
         }));
     let remote = engine.authorize(generic_handle_read()).unwrap();
+    registry.0.store(false, Ordering::SeqCst);
     let result = engine.revalidate_and_dispatch(&remote);
     assert!(
         matches!(result.outcome, TransportOutcome::NotSent { code, .. } if code == "agent_moved")

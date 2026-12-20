@@ -406,7 +406,7 @@ where
             }
         };
         let mut refusal = self
-            .check_bot_dispatch(&connection.principal, &connection.connection_id, false)
+            .check_bot_dispatch(&connection.principal, &connection.connection_id, true)
             .err()
             .or_else(|| connection_denial(&connection).map(Denial::Connection));
         if refusal.is_none()

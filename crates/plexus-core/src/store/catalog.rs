@@ -1681,155 +1681,170 @@ impl PlexusStore {
     /// Records what catalog refresh records for a schema change on an active
     /// row: the schema, its hash, the observation time, and a generation bump.
     pub fn pin_handle_placeholder_schemas(&self) -> Result<HandleSchemaPinReport, StoreError> {
+        self.inner
+            .with_conn_fenced(|conn| Self::pin_handle_placeholder_schemas_on_conn(conn, None))
+    }
+
+    pub(super) fn pin_handle_placeholder_schemas_on_conn(
+        conn: &rusqlite::Connection,
+        connection: Option<(&str, &str)>,
+    ) -> rusqlite::Result<HandleSchemaPinReport> {
         let placeholder = placeholder_catalog_schema();
         let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
-            let mut statement = conn.prepare(
+        let (owner, connection_id) = connection.unzip();
+        let mut statement = conn.prepare(
                 "SELECT ca.principal, ca.connection_id, ca.name, ca.schema_json, c.app_key
                  FROM catalog_actions ca
                  JOIN connections c
                    ON c.principal = ca.principal AND c.connection_id = ca.connection_id
                  JOIN github_app_handle h
                    ON h.connection_principal = c.principal AND h.connection_id = c.connection_id
-                 WHERE c.status != 'revoked' AND ca.status = 'active'
+                  WHERE c.status != 'revoked' AND ca.status = 'active'
+                    AND (?1 IS NULL OR (ca.principal=?1 AND ca.connection_id=?2))
+                    AND (ca.principal, ca.connection_id) NOT IN
+                        (SELECT connection_principal, connection_id FROM agent_move_frozen_connection)
                  ORDER BY ca.principal, ca.connection_id, ca.name",
             )?;
-            type Row = (String, String, String, String, String);
-            let rows: Vec<Row> = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(statement);
+        type Row = (String, String, String, String, String);
+        let rows: Vec<Row> = statement
+            .query_map((owner, connection_id), |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(statement);
 
-            // One manifest read per app key, not per row.
-            let mut manifests: std::collections::HashMap<String, Option<Value>> =
-                std::collections::HashMap::new();
-            let mut report = HandleSchemaPinReport::default();
-            let mut corrupt_logged=BTreeSet::new();
-            for (principal, connection_id, action, stored, app_key) in rows {
-                let schema=match serde_json::from_str::<Value>(&stored) {
-                    Ok(schema)=>schema,
-                    Err(error)=> {
-                        report.gaps.push(HandleSchemaGap{principal:principal.clone(),connection_id:connection_id.clone(),action:action.clone(),reason:"stored schema does not parse"});
-                        if corrupt_logged.insert((app_key.clone(),action.clone())) {
-                            crate::diag!(warn storage: "catalog schema does not parse: app={app_key:?} action={action:?}: class={:?} line={} column={}",error.classify(),error.line(),error.column());
-                        }
-                        continue;
-                    }
-                };
-                // Parse JSON because stored object key order is not significant.
-                if schema != placeholder {
-                    continue;
-                }
-                if !manifests.contains_key(&app_key) {
-                    let source: Option<String> = conn
-                        .query_row(
-                            "SELECT manifest_json FROM app_manifests
-                             WHERE principal = ?1 AND key = ?2 AND status = 'active'",
-                            (CATALOG_PRINCIPAL, &app_key),
-                            |row| row.get(0),
-                        )
-                        .optional()?;
-                    let manifest = source
-                        .map(|source| parse_json_column::<Value>(&source))
-                        .transpose()?;
-                    manifests.insert(app_key.clone(), manifest);
-                }
-                let gap = |reason| HandleSchemaGap {
-                    principal: principal.clone(),
-                    connection_id: connection_id.clone(),
-                    action: action.clone(),
-                    reason,
-                };
-                let Some(manifest) = manifests.get(&app_key).and_then(Option::as_ref) else {
-                    report.gaps.push(gap("no active reviewed manifest"));
-                    continue;
-                };
-                let declared = manifest
-                    .get("actions_baseline")
-                    .and_then(Value::as_array)
-                    .and_then(|actions| {
-                        actions.iter().find(|declared| {
-                            declared.get("name").and_then(Value::as_str) == Some(action.as_str())
-                        })
+        // One manifest read per app key, not per row.
+        let mut manifests: std::collections::HashMap<String, Option<Value>> =
+            std::collections::HashMap::new();
+        let mut report = HandleSchemaPinReport::default();
+        let mut corrupt_logged = BTreeSet::new();
+        for (principal, connection_id, action, stored, app_key) in rows {
+            let schema = match serde_json::from_str::<Value>(&stored) {
+                Ok(schema) => schema,
+                Err(error) => {
+                    report.gaps.push(HandleSchemaGap {
+                        principal: principal.clone(),
+                        connection_id: connection_id.clone(),
+                        action: action.clone(),
+                        reason: "stored schema does not parse",
                     });
-                let Some(declared) = declared else {
-                    report.gaps.push(gap("action not in the reviewed manifest"));
-                    continue;
-                };
-                let Some(schema) = declared.pointer("/http/args_schema") else {
-                    report
-                        .gaps
-                        .push(gap("reviewed manifest declares no http.args_schema"));
-                    continue;
-                };
-                // A manifest whose reviewed schema is itself the placeholder
-                // has nothing to pin, and writing it would bump the generation
-                // on every boot.
-                if *schema == placeholder {
-                    report
-                        .gaps
-                        .push(gap("reviewed http.args_schema is the open placeholder"));
+                    if corrupt_logged.insert((app_key.clone(), action.clone())) {
+                        crate::diag!(warn storage: "catalog schema does not parse: app={app_key:?} action={action:?}: class={:?} line={} column={}",error.classify(),error.line(),error.column());
+                    }
                     continue;
                 }
-                let Ok(schema_hash) = crate::jcs::jcs_sha256(schema) else {
-                    report
-                        .gaps
-                        .push(gap("reviewed http.args_schema cannot be hashed"));
-                    continue;
-                };
-                let schema_json = serde_json::to_string(schema)
-                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
-                // The row's current text and status are repeated in the
-                // WHERE clause so the write cannot land on anything other
-                // than the placeholder row just read.
-                let changed = conn.execute(
-                    "UPDATE catalog_actions
+            };
+            // Parse JSON because stored object key order is not significant.
+            if schema != placeholder {
+                continue;
+            }
+            if !manifests.contains_key(&app_key) {
+                let source: Option<String> = conn
+                    .query_row(
+                        "SELECT manifest_json FROM app_manifests
+                             WHERE principal = ?1 AND key = ?2 AND status = 'active'",
+                        (CATALOG_PRINCIPAL, &app_key),
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let manifest = source
+                    .map(|source| parse_json_column::<Value>(&source))
+                    .transpose()?;
+                manifests.insert(app_key.clone(), manifest);
+            }
+            let gap = |reason| HandleSchemaGap {
+                principal: principal.clone(),
+                connection_id: connection_id.clone(),
+                action: action.clone(),
+                reason,
+            };
+            let Some(manifest) = manifests.get(&app_key).and_then(Option::as_ref) else {
+                report.gaps.push(gap("no active reviewed manifest"));
+                continue;
+            };
+            let declared = manifest
+                .get("actions_baseline")
+                .and_then(Value::as_array)
+                .and_then(|actions| {
+                    actions.iter().find(|declared| {
+                        declared.get("name").and_then(Value::as_str) == Some(action.as_str())
+                    })
+                });
+            let Some(declared) = declared else {
+                report.gaps.push(gap("action not in the reviewed manifest"));
+                continue;
+            };
+            let Some(schema) = declared.pointer("/http/args_schema") else {
+                report
+                    .gaps
+                    .push(gap("reviewed manifest declares no http.args_schema"));
+                continue;
+            };
+            // A manifest whose reviewed schema is itself the placeholder
+            // has nothing to pin, and writing it would bump the generation
+            // on every boot.
+            if *schema == placeholder {
+                report
+                    .gaps
+                    .push(gap("reviewed http.args_schema is the open placeholder"));
+                continue;
+            }
+            let Ok(schema_hash) = crate::jcs::jcs_sha256(schema) else {
+                report
+                    .gaps
+                    .push(gap("reviewed http.args_schema cannot be hashed"));
+                continue;
+            };
+            let schema_json = serde_json::to_string(schema)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+            // The row's current text and status are repeated in the
+            // WHERE clause so the write cannot land on anything other
+            // than the placeholder row just read.
+            let changed = conn.execute(
+                "UPDATE catalog_actions
                      SET schema_json = ?1, schema_hash = ?2, last_seen_at_ms = ?3,
                          generation = generation + 1
                      WHERE principal = ?4 AND connection_id = ?5 AND name = ?6
                        AND status = 'active' AND schema_json = ?7",
-                    rusqlite::params![
-                        schema_json,
-                        schema_hash,
-                        now,
-                        principal,
-                        connection_id,
-                        action,
-                        stored
-                    ],
+                rusqlite::params![
+                    schema_json,
+                    schema_hash,
+                    now,
+                    principal,
+                    connection_id,
+                    action,
+                    stored
+                ],
+            )?;
+            if changed != 0 {
+                // A subscription stores the schema hash of the action it
+                // polls. Before review, the action can have a placeholder
+                // schema that imposes no argument constraints. Replacing it
+                // changes the hash. Suspend affected subscriptions so they
+                // require review against the actual schema before polling
+                // again, just as any catalog schema change requires.
+                suspend_subscriptions_for_action(
+                    conn,
+                    &principal,
+                    &connection_id,
+                    &action,
+                    None,
+                    now,
                 )?;
-                if changed != 0 {
-                    // A subscription stores the schema hash of the action it
-                    // polls. Before review, the action can have a placeholder
-                    // schema that imposes no argument constraints. Replacing it
-                    // changes the hash. Suspend affected subscriptions so they
-                    // require review against the actual schema before polling
-                    // again, just as any catalog schema change requires.
-                    suspend_subscriptions_for_action(
-                        conn,
-                        &principal,
-                        &connection_id,
-                        &action,
-                        None,
-                        now,
-                    )?;
-                    report.pinned.push(PinnedHandleSchema {
-                        principal,
-                        connection_id,
-                        action,
-                        schema_hash,
-                    });
-                }
+                report.pinned.push(PinnedHandleSchema {
+                    principal,
+                    connection_id,
+                    action,
+                    schema_hash,
+                });
             }
-            Ok(report)
-        })
+        }
+        Ok(report)
     }
 }

@@ -2608,10 +2608,6 @@ where
                 None => return self.deny_before_transmit(reservation, "credential_missing".into()),
             },
         };
-        if let Some(outcome) = self.revalidate_receipt_authority(reservation, &connection) {
-            self.abandon_marked_transmit(reservation);
-            return outcome;
-        }
         if github_leg.is_some()
             && self.store.github_bot_routing_mode()
                 == crate::storage::github_bot_grants::RoutingMode::Fenced
@@ -2641,11 +2637,6 @@ where
             self.abandon_marked_transmit(reservation);
             return self.deny_before_transmit(reservation, crate::scope::SCOPE_ENDED.into());
         }
-        if github_leg.is_some() {
-            if let Some(tokens) = &self.github_policy_tokens {
-                tokens.record_leg();
-            }
-        }
         let occurred_at_ms = self.now_ms();
         let credential_used = handle.is_some() || app_credential;
         let response = {
@@ -2654,6 +2645,38 @@ where
             // reconciliation, public rechecks). Elsewhere this records nothing.
             let _watched =
                 crate::poller::enter_watched_call(&reservation.connection_id, &reservation.action);
+            let admission = match self
+                .store
+                .admit_github_dispatch(&reservation.principal, &reservation.connection_id)
+            {
+                Ok(admission) => admission,
+                Err(_) => {
+                    self.abandon_marked_transmit(reservation);
+                    return self
+                        .deny_before_transmit(reservation, "store_failure".into())
+                        .with_read_retryable(true);
+                }
+            };
+            // The final residence lookup can block while grants and policies
+            // change. Recheck local authority after it, with the dispatch
+            // admitted so a concurrent prepare cannot pass the cut check.
+            if let Some(admission) = &admission {
+                let denial = match self.store.github_bot_move_gate(admission.agent()) {
+                    Ok(Some(gate)) => Some(Denial::AgentMove(gate)),
+                    Ok(None) => None,
+                    Err(_) => Some(Denial::StoreFailure),
+                };
+                if let Some(denial) = denial {
+                    self.abandon_marked_transmit(reservation);
+                    return self
+                        .deny_before_transmit(reservation, denial.reason_code().into())
+                        .with_read_retryable(denial.clears_by_waiting());
+                }
+            }
+            if let Some(outcome) = self.revalidate_receipt_authority(reservation, &connection) {
+                self.abandon_marked_transmit(reservation);
+                return outcome;
+            }
             crate::transport::mark_call_leaving();
             if reservation.origin == RequestOrigin::Facade {
                 self.transport.dispatch_github_facade(request, &credential)
@@ -2661,6 +2684,11 @@ where
                 self.transport.dispatch(request, &credential)
             }
         };
+        if github_leg.is_some() {
+            if let Some(tokens) = &self.github_policy_tokens {
+                tokens.record_leg();
+            }
+        }
         let lost_connector_home = response.transmission == TransmissionState::NotSent
             && response.error_code.as_deref() == Some("connector_home_not_held");
         if lost_connector_home {
@@ -2829,11 +2857,13 @@ where
         {
             return Err(Denial::EmailSendCardRequired);
         }
-        if !self
-            .store
-            .decide_action_request(principal, request_id, true, decider)
-            .map_err(|_| Denial::StoreFailure)?
-        {
+        if !self.store.decide_action_request_as_admin(
+            principal,
+            request_id,
+            true,
+            decider,
+            &*self.now_ms,
+        )? {
             // Only a live pending request can be decided. Re-read the row so
             // the refusal names the state it is actually in rather than calling
             // every non-pending request expired.
@@ -3013,10 +3043,13 @@ where
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
         self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
-        let denied = self
-            .store
-            .decide_action_request(principal, request_id, false, decider)
-            .map_err(|_| Denial::StoreFailure)?;
+        let denied = self.store.decide_action_request_as_admin(
+            principal,
+            request_id,
+            false,
+            decider,
+            &*self.now_ms,
+        )?;
         if denied {
             self.audit_approval_resolution(&request, decider, "approval_denied");
             self.withdraw_consent_card(&request);
@@ -3101,11 +3134,22 @@ where
         // A retry that omitted a reviewed fixed argument must find the same
         // held call as one that supplied the pinned value explicitly.
         if self.consent_cards.is_some() && request.scope.is_some() {
+            if request.authority_kind == AUTHORITY_INVOKE
+                && !crate::secret_input::contains_secret_input(&request.args)
+            {
+                if let Some(seams) = &self.seams {
+                    seams.prepare_invoke(&mut request).map_err(|reason| {
+                        self.audited_refusal(&request, Denial::Resolver(reason))
+                    })?;
+                }
+            }
             if let Some(connection) = self
                 .store
                 .connection_for_invoke(&request.principal, &request.connection_id)
                 .map_err(|_| Denial::StoreFailure)?
             {
+                self.check_bot_dispatch(&connection.principal, &connection.connection_id, true)
+                    .map_err(|denial| self.audited_refusal(&request, denial))?;
                 if let Ok(declaration) = self
                     .store
                     .reviewed_target_declaration(&connection.app_key, &request.action)

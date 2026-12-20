@@ -1,0 +1,332 @@
+use super::{
+    followup::{bot_request, bot_stamp, bot_write_fixture},
+    *,
+};
+use cortexkit_role_agent_data::busy::BusyState;
+use plexus_core::{
+    agent_registry::{AgentLookup, AgentRegistry, BotResidence},
+    github::credential::test_support::ScriptedPolicyToken,
+    ResolvedCredential, Transport, TransportRequest, TransportResponse,
+};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Pause {
+    entered: mpsc::SyncSender<()>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Pause {
+    fn new() -> (Self, mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+        let (entered, entered_rx) = mpsc::sync_channel(1);
+        let (resume, resume_rx) = mpsc::sync_channel(1);
+        (
+            Self {
+                entered,
+                resume: Mutex::new(resume_rx),
+            },
+            entered_rx,
+            resume,
+        )
+    }
+
+    fn block(&self) {
+        self.entered.send(()).unwrap();
+        self.resume.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+    }
+}
+
+struct PausedResidence {
+    armed: Arc<AtomicBool>,
+    pause: Pause,
+}
+
+impl AgentRegistry for PausedResidence {
+    fn lookup(&self, _: &str) -> AgentLookup {
+        AgentLookup::Known
+    }
+
+    fn bot_residence(&self, _: &str) -> BotResidence {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.pause.block();
+        }
+        BotResidence::Local
+    }
+}
+
+async fn at_barrier(entered: mpsc::Receiver<()>) {
+    tokio::task::spawn_blocking(move || entered.recv_timeout(TIMEOUT).unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_policy_change_during_final_residence_lookup_stops_a_minted_write() {
+    let (mut state, store, transport, _scratch) = bot_write_fixture("allow");
+    let armed = Arc::new(AtomicBool::new(false));
+    let (pause, entered, resume) = Pause::new();
+    let registry = Arc::new(PausedResidence {
+        armed: armed.clone(),
+        pause,
+    });
+    let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
+    runtime.agent_registry = registry.clone();
+    runtime.engine = runtime
+        .engine
+        .clone()
+        .with_github_agent_registry(registry)
+        .with_test_github_policy_tokens(ScriptedPolicyToken(move || {
+            armed.store(true, Ordering::SeqCst);
+            Ok(ResolvedCredential::anonymous())
+        }));
+    let inflight = tokio::spawn(async move {
+        send_bound(
+            &state,
+            "aft",
+            Some(bot_stamp()),
+            &bot_request("policy-after-mint"),
+        )
+        .await
+    });
+    at_barrier(entered).await;
+    store
+        .set_policy("direct", CONNECTION, "add_reaction", "block", None)
+        .unwrap();
+    resume.send(()).unwrap();
+    let reply: Value = serde_json::from_slice(&inflight.await.unwrap()).unwrap();
+    assert_eq!(reply["result"]["status"], "refused", "{reply}");
+    assert!(transport.requests().is_empty());
+}
+
+struct PausedTransport {
+    pause: Pause,
+    mock: Arc<plexus_core::MockTransport>,
+}
+
+impl Transport for PausedTransport {
+    fn dispatch(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+    ) -> TransportResponse {
+        self.pause.block();
+        self.mock.dispatch(request, credential)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_at_the_transport_edge_blocks_the_cut_until_it_settles() {
+    use plexus_core::storage::github_store::GithubGovernanceSeams;
+    use plexus_core::{GovernanceEngine, StubCredentialSource, TransportOutcome};
+    let (_, store, mock, _scratch) =
+        crate::test_fixtures::imported_runtime_with_actions(&["github.issue_comments.list"]);
+    let (pause, entered, resume) = Pause::new();
+    let engine = GovernanceEngine::new(
+        store.clone(),
+        Arc::new(StubCredentialSource::default()),
+        Arc::new(PausedTransport { pause, mock }),
+    )
+    .with_governance_seams(Arc::new(GithubGovernanceSeams {
+        store: store.clone(),
+        credential_provider: Some(crate::test_fixtures::anonymous_handle_credentials()),
+    }))
+    .with_test_github_policy_tokens(ScriptedPolicyToken(|| Ok(ResolvedCredential::anonymous())));
+    let reservation = engine.authorize(generic_handle_read()).unwrap();
+    let inflight =
+        tokio::task::spawn_blocking(move || engine.revalidate_and_dispatch(&reservation));
+    at_barrier(entered).await;
+    let peers = PeersFixture::default();
+    let busy: BusyReply = accepted(
+        &store,
+        &peers,
+        Op::Busy,
+        &json!({"refs":[{"ref_kind":"agent","ref":AGENT}]}),
+    )
+    .await;
+    assert_eq!(busy.refs[0].state, BusyState::Busy);
+    let refusal = run(&store, &peers, Op::Prepare, &scope_cut())
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::Busy);
+    assert_eq!(refusal.detail.unwrap()["refs"][0]["ref"], AGENT);
+    assert!(store.github_bot_move_gate(AGENT).unwrap().is_none());
+    resume.send(()).unwrap();
+    assert!(matches!(
+        inflight.await.unwrap().outcome,
+        TransportOutcome::Completed { .. }
+    ));
+    let _: PrepareReply = accepted(&store, &peers, Op::Prepare, &scope_cut()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approve_and_deny_recheck_admin_after_the_residence_lookup() {
+    for approve in [true, false] {
+        let (state, store, transport, scratch) = bot_write_fixture("ask_first");
+        let reply: Value = serde_json::from_slice(
+            &send_bound(
+                &state,
+                "aft",
+                Some(bot_stamp()),
+                &bot_request("revoke-admin-while-deciding"),
+            )
+            .await,
+        )
+        .unwrap();
+        assert_eq!(reply["result"]["status"], "pending_approval", "{reply}");
+        let id = reply["result"]["action_request_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let (pause, entered, resume) = Pause::new();
+        let engine = state
+            .runtime
+            .engine
+            .clone()
+            .with_github_agent_registry(Arc::new(PausedResidence {
+                armed: Arc::new(AtomicBool::new(true)),
+                pause,
+            }));
+        let inflight = tokio::task::spawn_blocking({
+            let id = id.clone();
+            move || {
+                crate::connector_home::with_local_bot(|| {
+                    if approve {
+                        engine.approve_request("direct", &id, "direct").map(|_| ())
+                    } else {
+                        engine.deny_request("direct", &id, "direct").map(|_| ())
+                    }
+                })
+            }
+        });
+        at_barrier(entered).await;
+        assert!(store.revoke_grant("direct", "test-admin").unwrap());
+        resume.send(()).unwrap();
+        assert_eq!(
+            inflight.await.unwrap().unwrap_err().reason_code(),
+            "connection_admin_required",
+            "approve={approve}"
+        );
+        let status: String = rusqlite::Connection::open(&scratch)
+            .unwrap()
+            .query_row(
+                "SELECT status FROM action_requests WHERE request_id=?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "pending");
+        assert!(transport.requests().is_empty());
+    }
+}
+
+struct Residence(Arc<AtomicBool>);
+
+impl AgentRegistry for Residence {
+    fn lookup(&self, _: &str) -> AgentLookup {
+        AgentLookup::Known
+    }
+
+    fn bot_residence(&self, _: &str) -> BotResidence {
+        if self.0.load(Ordering::SeqCst) {
+            BotResidence::Local
+        } else {
+            BotResidence::Remote(None)
+        }
+    }
+}
+
+#[test]
+fn authorizing_a_nonresident_handle_cannot_file_a_consent_card() {
+    let (state, store, _transport, scratch) =
+        crate::test_fixtures::imported_runtime_with_actions(&["github.issue_comments.list"]);
+    store
+        .set_policy(
+            "direct",
+            CONNECTION,
+            "github.issue_comments.list",
+            "ask_first",
+            None,
+        )
+        .unwrap();
+    let local = Arc::new(AtomicBool::new(false));
+    let scope = crate::CallScope::from_stamp(&bot_stamp());
+    let engine = state
+        .runtime
+        .engine
+        .clone()
+        .with_github_agent_registry(Arc::new(Residence(local.clone())))
+        .with_scope_reader(crate::consent_test_support::live_reader(scope.clone()))
+        .with_consent_cards(crate::consent_test_support::pending_cards());
+    let request = generic_handle_read().with_scope_attribution_only(scope);
+    assert_eq!(
+        engine.authorize(request.clone()).unwrap_err().reason_code(),
+        "agent_moved"
+    );
+    let db = rusqlite::Connection::open(&scratch).unwrap();
+    let count = || {
+        db.query_row(
+            "SELECT count(*) FROM action_requests WHERE elicitation_id IS NOT NULL",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count(), 0);
+    local.store(true, Ordering::SeqCst);
+    let local = engine.authorize(request);
+    assert!(
+        matches!(local, Err(plexus_core::Denial::ActionRequestCreated { .. })),
+        "{local:?}"
+    );
+    assert_eq!(count(), 1);
+}
+
+#[test]
+fn retrying_a_keyed_handle_invoke_matches_its_normalized_consent_arguments() {
+    let (state, store, _transport, scratch) =
+        crate::test_fixtures::imported_runtime_with_actions(&["github.issue_comments.list"]);
+    store
+        .set_policy(
+            "direct",
+            CONNECTION,
+            "github.issue_comments.list",
+            "ask_first",
+            None,
+        )
+        .unwrap();
+    let scope = crate::CallScope::from_stamp(&bot_stamp());
+    let engine = state
+        .runtime
+        .engine
+        .clone()
+        .with_scope_reader(crate::consent_test_support::live_reader(scope.clone()))
+        .with_consent_cards(crate::consent_test_support::pending_cards());
+    let request = generic_handle_read()
+        .with_scope_attribution_only(scope)
+        .with_call_key("same-consent-call");
+    // The test route records the card but cannot wait for an answer. Retrying
+    // must reach the same card and the same wait result, not call_key_reused.
+    let first = engine
+        .invoke_held(request.clone(), Instant::now() + TIMEOUT)
+        .unwrap_err();
+    let retry = engine
+        .invoke_held(request, Instant::now() + TIMEOUT)
+        .unwrap_err();
+    assert!(
+        matches!((&first,&retry), (
+        plexus_core::Denial::AccessPending { elicitation_id: first, .. },
+        plexus_core::Denial::AccessPending { elicitation_id: second, .. }
+    ) if first == second),
+        "first: {first:?}; retry: {retry:?}"
+    );
+    let db = rusqlite::Connection::open(&scratch).unwrap();
+    let args: String = db.query_row("SELECT args_snapshot FROM action_requests WHERE call_key='same-consent-call' AND elicitation_id IS NOT NULL", [], |row| row.get(0)).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&args).unwrap(),
+        json!({"owner":"o","repo":"x","issue_number":1})
+    );
+}

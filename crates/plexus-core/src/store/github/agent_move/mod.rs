@@ -207,7 +207,43 @@ impl Blocker {
     }
 }
 
-fn blocker(conn: &Connection, agent: &str) -> rusqlite::Result<Option<Blocker>> {
+pub(crate) type Dispatches = std::sync::Mutex<std::collections::BTreeMap<String, usize>>;
+
+pub(crate) struct DispatchAdmission<'a> {
+    dispatches: &'a Dispatches,
+    agent: String,
+}
+
+impl DispatchAdmission<'_> {
+    pub(crate) fn agent(&self) -> &str {
+        &self.agent
+    }
+}
+
+impl Drop for DispatchAdmission<'_> {
+    fn drop(&mut self) {
+        let mut dispatches = self
+            .dispatches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entry = match dispatches.entry(std::mem::take(&mut self.agent)) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry,
+            std::collections::btree_map::Entry::Vacant(_) => unreachable!("admission is held"),
+        };
+        *entry.get_mut() -= 1;
+        if *entry.get() == 0 {
+            entry.remove();
+        }
+    }
+}
+
+fn blocker(conn: &Connection, agent: &str, in_flight: bool) -> rusqlite::Result<Option<Blocker>> {
+    if in_flight {
+        return Ok(Some(Blocker::new(
+            "write_in_flight",
+            "A GitHub bot dispatch is still in flight",
+        )));
+    }
     // A claimant can still settle a transmitted write after its lease expires.
     // Never cut based on a lease's clock; wait for its owner or the sweeper.
     let claimed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM github_bot_receipt r
@@ -452,6 +488,26 @@ macro_rules! continue_cut {
 }
 
 impl PlexusStore {
+    // Take the same lock as prepare, before the final cut check. Either
+    // prepare sees the marker or this leg sees its committed freeze.
+    pub(crate) fn admit_github_dispatch(
+        &self,
+        owner: &str,
+        connection: &str,
+    ) -> Result<Option<DispatchAdmission<'_>>, cortexkit_store::StoreError> {
+        let mut dispatches = self
+            .github_move_dispatches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(self.github_dispatch_agent(owner, connection)?.map(|agent| {
+            *dispatches.entry(agent.clone()).or_default() += 1;
+            DispatchAdmission {
+                dispatches: &self.github_move_dispatches,
+                agent,
+            }
+        }))
+    }
+
     pub(crate) fn github_bot_request_linked(
         &self,
         owner: &str,
@@ -496,8 +552,12 @@ impl PlexusStore {
     }
 
     pub fn github_move_busy(&self, agent: &str) -> Decision<BusyEntry> {
+        let dispatches = self
+            .github_move_dispatches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.inner
-            .with_read(|conn| blocker(conn, agent))
+            .with_read(|conn| blocker(conn, agent, dispatches.contains_key(agent)))
             .map_err(store_failure)
             .map(|blocker| blocker.map_or_else(|| BusyEntry::new(BusyState::Idle), Blocker::entry))
     }
@@ -517,12 +577,14 @@ impl PlexusStore {
         &self,
         cut: &str,
         activating: bool,
-    ) -> Decision<Option<(String, String)>> {
-        self.inner.with_read(|conn| conn.query_row("SELECT h.connection_principal,h.connection_id
+    ) -> Decision<Option<(String, String, bool)>> {
+        self.inner.with_read(|conn| conn.query_row("SELECT h.connection_principal,h.connection_id,
+                m.step='activated' AND h.status='enabled' AND c.status IN ('active','degraded')
             FROM agent_moves m JOIN github_app_handle h USING(app_handle_id)
+            JOIN connections c ON c.principal=h.connection_principal AND c.connection_id=h.connection_id
             WHERE m.cut_id=?1 AND m.step=?2 AND (?2='released' OR NOT EXISTS (
                 SELECT 1 FROM agent_moves tombstone WHERE tombstone.app_handle_id=h.app_handle_id AND tombstone.step='released'))",
-            params![cut, if activating { "activated" } else { "released" }], |row| Ok((row.get(0)?, row.get(1)?))).optional())
+            params![cut, if activating { "activated" } else { "released" }], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional())
             .map_err(store_failure)
     }
 
@@ -535,6 +597,10 @@ impl PlexusStore {
     /// Begin the durable source freeze in the same writer fence used to claim
     /// GitHub receipts. The snapshot is retained before any vault or door I/O.
     pub fn github_move_freeze(&self, request: &Request) -> Decision<Work> {
+        let dispatches = self
+            .github_move_dispatches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.inner
             .with_conn_fenced(|conn| {
                 let work = match take_work(conn, request)? {
@@ -552,7 +618,7 @@ impl PlexusStore {
                         )
                         .refuse(agent)));
                     }
-                    if let Some(blocker) = blocker(conn, agent)? {
+                    if let Some(blocker) = blocker(conn, agent, dispatches.contains_key(agent))? {
                         return Ok(Err(blocker.refuse(agent)));
                     }
                     let snapshot = match Document::snapshot(conn, agent) {
@@ -652,8 +718,20 @@ impl PlexusStore {
                 if Record::read(conn, cut(request))?.is_none() {
                     insert_cut(conn, request, None, "aborted")?;
                 }
+                let source_connection: Option<(String, String, String)> = conn.query_row(
+                    "SELECT c.principal,c.connection_id,c.app_key FROM agent_moves m
+                     JOIN agent_move_frozen_connection f USING(agent_id)
+                     JOIN connections c ON c.principal=f.connection_principal AND c.connection_id=f.connection_id
+                     WHERE m.cut_id=?1 AND m.side='source' AND m.step IN ('freezing','prepared','exported')",
+                    [cut(request)], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+                ).optional()?;
                 reap_staging(conn, cut(request))?;
-                Ok(Ok(finish(conn, request, Step::Aborted, json!({}))?))
+                let reply = finish(conn, request, Step::Aborted, json!({}))?;
+                if let Some((owner, connection, app)) = source_connection {
+                    crate::storage::seed_catalog_from_manifest_on_conn(conn, &owner, &connection, &app, crate::storage::SeedMode::AddMissing)?;
+                    Self::pin_handle_placeholder_schemas_on_conn(conn, Some((&owner, &connection)))?;
+                }
+                Ok(Ok(reply))
             })
             .map_err(store_failure)?
     }
@@ -675,8 +753,9 @@ impl PlexusStore {
                 conn.execute("UPDATE agent_moves SET step='released',app_handle_id=?2,app_id=?3,holder=?4,holder_box=?5,
                     archive_id=?6,released_at_ms=?7 WHERE cut_id=?1",
                     params![cut(request), document.handle_id(), document.app_id(), holder, holder_box, archive, crate::storage::now_ms()])?;
-                document.release(self, conn)?;
-                let (owner, connection) = document.connection_key();
+                 document.release(self, conn)?;
+                 let (owner, connection) = document.connection_key();
+                 Self::pin_handle_placeholder_schemas_on_conn(conn, Some((owner, connection)))?;
                 save_checkpoint(conn, cut(request), document.agent_id(), owner, connection)?;
             }
             reap_staging(conn, cut(request))?;
@@ -701,6 +780,10 @@ impl PlexusStore {
         item: Option<(&Document, &[u8], &str)>,
         reply: Value,
     ) -> Decision<Value> {
+        let dispatches = self
+            .github_move_dispatches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.inner.with_conn_fenced(|conn| {
             continue_cut!(conn, request);
             if let Some(agent) = agent(request) {
@@ -713,7 +796,7 @@ impl PlexusStore {
                 if let Some(reason) = local.conflict(document).or(document.receipt_conflict(conn)?) {
                     return Ok(Err(ErrorBody::new(RefusalCode::LocalAdvanced, reason)));
                 }
-                if let Some(blocker) = blocker(conn, document.agent_id())? { return Ok(Err(blocker.refuse(document.agent_id()))); }
+                if let Some(blocker) = blocker(conn, document.agent_id(), dispatches.contains_key(document.agent_id()))? { return Ok(Err(blocker.refuse(document.agent_id()))); }
                 for repository in &document.repositories {
                     if repository_reserved(conn, repository)? {
                         return Ok(Err(Blocker::new("repository_reserved_by_move", format!("Repository {repository} is reserved by another cut")).refuse(document.agent_id())));
@@ -767,6 +850,10 @@ impl PlexusStore {
     }
 
     pub fn github_move_activate(&self, request: &Request, without_key: bool) -> Decision<Value> {
+        let dispatches = self
+            .github_move_dispatches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = self
             .inner
             .with_overview_write(|conn| {
@@ -788,7 +875,11 @@ impl PlexusStore {
                             }),
                         )));
                     }
-                    if let Some(blocker) = blocker(conn, document.agent_id())? {
+                    if let Some(blocker) = blocker(
+                        conn,
+                        document.agent_id(),
+                        dispatches.contains_key(document.agent_id()),
+                    )? {
                         return Ok(Err(blocker.refuse(document.agent_id())));
                     }
                     // Release the reservations inside the same transaction that
@@ -829,7 +920,7 @@ impl LocalState {
         let handle_id = document.handle_id();
         let live_conflict = match checkpoint_conflict(conn, agent)? {
             Some(reason) => Some(reason),
-            None => other_live_app(conn, agent, document.app_id())?,
+            None => live_app_conflict(conn, agent, document.app_id())?,
         };
         let (owner, connection) = document.connection_key();
         let bot_rows = bot_rows_fingerprint(conn, agent, owner, connection)?;
@@ -885,15 +976,21 @@ impl LocalState {
     }
 }
 
-fn other_live_app(conn: &Connection, agent: &str, app: i64) -> rusqlite::Result<Option<String>> {
+fn live_app_conflict(conn: &Connection, agent: &str, app: i64) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        "SELECT h.app_id FROM github_app_handle h
-        WHERE h.agent_id<>?1 AND h.app_id=?2 AND NOT EXISTS (SELECT 1 FROM agent_moves m
+        "SELECT h.app_id,h.agent_id FROM github_app_handle h
+        WHERE ((h.agent_id<>?1 AND h.app_id=?2) OR (h.agent_id=?1 AND h.app_id<>?2))
+          AND NOT EXISTS (SELECT 1 FROM agent_moves m
             WHERE m.app_handle_id=h.app_handle_id AND m.step='released') LIMIT 1",
         params![agent, app],
         |row| {
             let app: i64 = row.get(0)?;
-            Ok(format!("GitHub App {app} already has another Fonso's bot"))
+            let owner: String = row.get(1)?;
+            Ok(if owner == agent {
+                format!("This Fonso already has a bot for a different GitHub App ({app})")
+            } else {
+                format!("GitHub App {app} already has another Fonso's bot")
+            })
         },
     )
     .optional()

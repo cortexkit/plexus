@@ -2,7 +2,14 @@ use super::*;
 
 #[tokio::test]
 async fn status_and_repeated_activate_require_live_registration() {
-    let (_, source, _, _source_scratch) = crate::test_fixtures::imported_runtime();
+    let (_, source, _, source_scratch) = crate::test_fixtures::imported_runtime();
+    rusqlite::Connection::open(&source_scratch)
+        .unwrap()
+        .execute(
+            "UPDATE connections SET status='degraded' WHERE connection_id=?1",
+            [CONNECTION],
+        )
+        .unwrap();
     let (destination, _scratch) = empty_store();
     let state = Arc::new(crate::ModuleState {
         health: Arc::new(crate::health::HealthState::new()),
@@ -359,7 +366,7 @@ async fn prepare_during_the_final_residence_lookup_still_fences_the_minted_read(
     assert!(transport.requests().is_empty());
 }
 
-fn bot_stamp() -> subc_protocol::scope::ScopeStamp {
+pub(super) fn bot_stamp() -> subc_protocol::scope::ScopeStamp {
     head(Some(AGENT)).with_attributes(
         subc_protocol::scope::ScopeAttributes::new()
             .with_agent_id(Some(AGENT.into()))
@@ -367,12 +374,12 @@ fn bot_stamp() -> subc_protocol::scope::ScopeStamp {
     )
 }
 
-fn bot_request(nonce: &str) -> Value {
+pub(super) fn bot_request(nonce: &str) -> Value {
     json!({"name":"github","arguments":{"op":"bot_request","request_nonce":nonce,
         "request":{"action":"issue reaction","repository":"o/x","target":{"number":2},"body":{"reaction":"eyes"}}}})
 }
 
-fn bot_write_fixture(
+pub(super) fn bot_write_fixture(
     effect: &str,
 ) -> (
     Arc<crate::ModuleState>,

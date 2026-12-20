@@ -2,6 +2,32 @@
 
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn matching_grant_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection_id: &str,
+    grantee: &str,
+    action: &str,
+    authority_kind: &str,
+    now: i64,
+    requested_risk: Option<&str>,
+) -> rusqlite::Result<Option<GrantRecord>> {
+    let mut statement = conn.prepare(
+        "SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
+                action_selectors, authority_kind, expires_at, generation
+         FROM call_grants
+         WHERE principal = ?1 AND connection_id = ?2 AND authority_kind = ?4
+           AND grantee_principal = ?3 AND grantee_principal <> '*' AND agent_id IS NULL
+         ORDER BY label_priority, grant_id",
+    )?;
+    let rows = statement.query_map((owner, connection_id, grantee, authority_kind), |row| {
+        map_grant_row(row, now)
+    })?;
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(grant_candidate(&rows, action, now, requested_risk).cloned())
+}
+
 /// Select the single policy governing an action at `now`.
 ///
 /// Authorization and reservation claiming must use this same query so expiry
@@ -361,22 +387,16 @@ impl PlexusStore {
         requested_risk: Option<&str>,
     ) -> Result<Option<GrantRecord>, StoreError> {
         self.inner.with_read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
-                        action_selectors, authority_kind, expires_at, generation
-                 FROM call_grants
-                 WHERE principal = ?1 AND connection_id = ?2
-                   AND authority_kind = ?4
-                   AND grantee_principal = ?3 AND grantee_principal <> '*'
-                   AND agent_id IS NULL
-                 ORDER BY label_priority, grant_id",
-            )?;
-            let rows = statement
-                .query_map((owner, connection_id, grantee, authority_kind), |row| {
-                    map_grant_row(row, now)
-                })?;
-            let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(grant_candidate(&rows, action, now, requested_risk).cloned())
+            matching_grant_on_conn(
+                conn,
+                owner,
+                connection_id,
+                grantee,
+                action,
+                authority_kind,
+                now,
+                requested_risk,
+            )
         })
     }
 

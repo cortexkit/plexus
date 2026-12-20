@@ -6,7 +6,7 @@ use super::target_rules::{
 };
 use super::*;
 use crate::consent_card::OPTION_DENY;
-use crate::governance::{Denial, PolicyDenial};
+use crate::governance::{scoped_grant_refusal, CatalogDenial, Denial, GrantDenial, PolicyDenial};
 
 /// Find a reusable logical-write row for the same principal/connection/action/args/schema.
 /// Pending rows are preferred; approved rows are accepted for re-attempts after a transient
@@ -854,6 +854,36 @@ impl PlexusStore {
         self.inner.with_conn_fenced(|conn| {
             decide_action_request_on_conn(conn, principal, request_id, approved, decider, now_ms())
         })
+    }
+
+    pub(crate) fn decide_action_request_as_admin(
+        &self,
+        principal: &str,
+        request_id: &str,
+        approved: bool,
+        decider: &str,
+        clock: &dyn Fn() -> i64,
+    ) -> Result<bool, Denial> {
+        self.inner.with_conn_fenced(|conn| {
+            let Some((connection, action, risk)) = conn.query_row(
+                "SELECT r.connection_id,r.action,a.risk FROM action_requests r LEFT JOIN catalog_actions a
+                    ON a.principal=r.principal AND a.connection_id=r.connection_id AND a.name=r.action
+                 WHERE r.principal=?1 AND r.request_id=?2", (principal,request_id),
+                |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?,row.get::<_, Option<String>>(2)?)),
+            ).optional()? else {
+                return Ok(Err(Denial::Policy(PolicyDenial::ApprovalMissing)));
+            };
+            let Some(risk) = risk else {
+                return Ok(Err(Denial::Catalog(CatalogDenial::NotFound)));
+            };
+            let now = clock();
+            let grant = super::grants_store::matching_grant_on_conn(conn, principal, &connection, decider, &action,
+                "connection_admin", now, Some(&risk))?;
+            if scoped_grant_refusal(grant.as_ref(), &action, &risk, now).is_some() {
+                return Ok(Err(Denial::Grant(GrantDenial::ConnectionAdminRequired)));
+            }
+            Ok(Ok(decide_action_request_on_conn(conn, principal, request_id, approved, decider, now_ms())?))
+        }).map_err(|_| Denial::StoreFailure)?
     }
 
     /// Validate and replay the pending card's immutable offer under the same

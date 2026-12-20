@@ -85,28 +85,53 @@ async fn dispatch_live(
             .as_str()
             .expect("dispatch validated the cut")
             .to_owned();
-        let live = state.clone();
-        with_store(state.store(), move |store| {
-            let runtime = &live.runtime;
-            if let Some((owner, connection)) = store.github_move_transport(&cut, activating)? {
-                if activating {
-                    runtime.reconciler.register_connection_transport(&owner, &connection, runtime.endpoint_override.as_deref())
-                        .map_err(|error| {
-                            plexus_core::diag!(error catalog: "Moved bot transport registration failed for {connection}: {error}");
-                            unavailable()
-                        })?;
-                    if !runtime.rest_transport.has_connection(&connection) {
-                        return Err(unavailable());
-                    }
-                } else {
-                    runtime.rest_transport.unregister_connection(&connection);
-                    runtime.mcp_transport.unregister_connection(&connection);
-                }
-            }
-            Ok(())
-        }).await?;
+        let candidate = with_store(state.store(), {
+            let cut = cut.clone();
+            move |store| store.github_move_transport(&cut, activating)
+        })
+        .await?;
+        if let Some((_, connection, _)) = candidate {
+            reconcile_transport(state, cut, connection, activating).await?;
+        }
     }
     Ok(result)
+}
+
+async fn reconcile_transport(
+    state: &Arc<ModuleState>,
+    cut: String,
+    connection: String,
+    activating: bool,
+) -> Result<(), ErrorBody> {
+    let lock = move_lock(MoveLock::Transport, &connection);
+    let live = state.clone();
+    let guard = lock.lock_owned().await;
+    with_store(state.store(), move |store| {
+        // The cut may have been superseded while waiting for an earlier
+        // router update. Decide from the current store state under the lock.
+        let _guard = guard;
+        let Some((owner, current, enabled)) = store.github_move_transport(&cut, activating)? else {
+            return Ok(());
+        };
+        if current != connection {
+            return Err(unavailable());
+        }
+        let runtime = &live.runtime;
+        if enabled {
+            runtime.reconciler.register_connection_transport(&owner, &connection, runtime.endpoint_override.as_deref())
+                .map_err(|error| {
+                    plexus_core::diag!(error catalog: "Moved bot transport registration failed for {connection}: {error}");
+                    unavailable()
+                })?;
+            if !runtime.rest_transport.has_connection(&connection) {
+                return Err(unavailable());
+            }
+        } else {
+            runtime.rest_transport.unregister_connection(&connection);
+            runtime.mcp_transport.unregister_connection(&connection);
+        }
+        Ok(())
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -480,7 +505,7 @@ async fn activate(
 ) -> Result<Value, ErrorBody> {
     // Duplicate activation calls share the status read. The store also keeps
     // its answer so a retry after a daemon restart does not read losses again.
-    let _admission = activation_lock(cut).lock_owned().await;
+    let _admission = move_lock(MoveLock::Activation, cut).lock_owned().await;
     let work = with_store(store, {
         let request = request.clone();
         move |store| store.github_move_work(&request)
@@ -560,22 +585,29 @@ async fn activate(
     Ok(response)
 }
 
-fn activation_lock(cut: &str) -> Arc<tokio::sync::Mutex<()>> {
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum MoveLock {
+    Activation,
+    Transport,
+}
+
+fn move_lock(kind: MoveLock, id: &str) -> Arc<tokio::sync::Mutex<()>> {
     use std::{
         collections::HashMap,
         sync::{Mutex, OnceLock, Weak},
     };
-    type Locks = Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>;
+    type Locks = Mutex<HashMap<(MoveLock, String), Weak<tokio::sync::Mutex<()>>>>;
     static LOCKS: OnceLock<Locks> = OnceLock::new();
     let mut locks = LOCKS
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     locks.retain(|_, lock| lock.strong_count() > 0);
-    if let Some(lock) = locks.get(cut).and_then(Weak::upgrade) {
+    let key = (kind, id.to_owned());
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
         return lock;
     }
     let lock = Arc::new(tokio::sync::Mutex::new(()));
-    locks.insert(cut.to_owned(), Arc::downgrade(&lock));
+    locks.insert(key, Arc::downgrade(&lock));
     lock
 }

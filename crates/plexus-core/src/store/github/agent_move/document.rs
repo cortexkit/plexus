@@ -4,6 +4,7 @@
 use super::super::PlexusStore;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub(super) const MAGIC: &[u8] = b"ck-plexus-agent/1\n";
 pub const FORMAT: &str = "plexus-agent/1";
@@ -117,6 +118,45 @@ struct ApprovalDecision {
     expires_at: i64,
 }
 
+impl Receipt {
+    fn project_approval(
+        &mut self,
+        conn: &Connection,
+        owner: &str,
+        connection: &str,
+        now: i64,
+    ) -> rusqlite::Result<Option<ApprovalDecision>> {
+        let terminal: Option<(String, String, i64)> = conn.query_row(
+            "SELECT a.request_id,a.status,a.expires_at FROM action_requests a JOIN github_bot_receipt r
+             ON r.agent_id=a.agent_id AND r.action_request_id=a.request_id
+             WHERE a.principal=?1 AND a.connection_id=?2 AND r.agent_id=?3 AND r.request_nonce=?4
+               AND (a.status IN ('denied','expired') OR a.expires_at<=?5)",
+            params![owner, connection, self.agent_id, self.request_nonce, now],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional()?;
+        Ok(terminal.map(|(request_id, status, expires_at)| {
+            let code = if expires_at <= now || status == "expired" { "approval_expired" } else { "approval_denied" };
+            self.state = "refused".into();
+            // Terminal replay needs neither authority nor planned effects.
+            self.authority_baseline = None;
+            self.effects = "[]".into();
+            self.refusal_code = Some(code.into());
+            self.outcome = Some(serde_json::json!({"status":"refused","refusal_code":code,"retry_same_nonce":false}).to_string());
+            ApprovalDecision { nonce: self.request_nonce.clone(), request_id, expires_at }
+        }))
+    }
+}
+
+fn same_json(a: Option<&str>, b: Option<&str>) -> bool {
+    a == b
+        || a.zip(b).is_some_and(|(a, b)| {
+            serde_json::from_str::<Value>(a)
+                .ok()
+                .zip(serde_json::from_str::<Value>(b).ok())
+                .is_some_and(|(a, b)| a == b)
+        })
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Document {
@@ -159,21 +199,32 @@ impl Document {
     }
 
     pub(super) fn receipt_conflict(&self, conn: &Connection) -> rusqlite::Result<Option<String>> {
-        let mut query = conn.prepare(
-            "SELECT request_fingerprint,state,outcome FROM github_bot_receipt
-            WHERE agent_id=?1 AND request_nonce=?2",
-        )?;
-        for incoming in &self.receipts {
-            let local: Option<(String, String, Option<String>)> = query
-                .query_row(params![incoming.agent_id, incoming.request_nonce], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .optional()?;
-            if local.is_some_and(|(fingerprint, state, outcome)| {
-                fingerprint != incoming.request_fingerprint
-                    || state != incoming.state
-                    || outcome != incoming.outcome
-            }) {
+        if self.receipts.is_empty() {
+            return Ok(None);
+        }
+        let (owner, connection) = self.connection_key();
+        let now = crate::storage::now_ms();
+        for mut local in Receipt::select(
+            conn,
+            "WHERE agent_id=?1 ORDER BY request_nonce",
+            [self.agent_id()],
+        )? {
+            let Ok(i) = self
+                .receipts
+                .binary_search_by(|row| row.request_nonce.cmp(&local.request_nonce))
+            else {
+                continue;
+            };
+            let incoming = &self.receipts[i];
+            if local.state == "pending_approval" {
+                local.project_approval(conn, owner, connection, now)?;
+            }
+            if local.request_fingerprint != incoming.request_fingerprint
+                || local.state != incoming.state
+                || !same_json(local.outcome.as_deref(), incoming.outcome.as_deref())
+                || local.refusal_code != incoming.refusal_code
+                || !same_json(Some(&local.effects), Some(&incoming.effects))
+            {
                 return Ok(Some(
                     "The local GitHub bot has a different receipt for an incoming nonce".into(),
                 ));
@@ -335,6 +386,15 @@ impl Document {
                     )
                     && serde_json::from_str::<Vec<crate::github::receipt::Effect>>(&row.effects)
                         .is_ok()
+                    && (row.state != "refused"
+                        || row
+                            .refusal_code
+                            .as_deref()
+                            .is_some_and(|code| !code.is_empty())
+                        || row.outcome.as_deref().is_some_and(|outcome| {
+                            serde_json::from_str::<Value>(outcome)
+                                .is_ok_and(|value| !value.is_null())
+                        }))
             })
     }
 
@@ -395,28 +455,11 @@ impl Document {
             .iter_mut()
             .filter(|row| row.state == "pending_approval")
         {
-            let (request_id, status, expires_at): (String, String, i64) = conn.query_row(
-                "SELECT a.request_id,a.status,a.expires_at FROM action_requests a JOIN github_bot_receipt r
-                    ON a.request_id=r.action_request_id WHERE a.principal=?1 AND a.connection_id=?2 AND a.agent_id=?3
-                    AND r.agent_id=?3 AND r.request_nonce=?4", params![principal,id,agent,receipt.request_nonce],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
-            let code = if expires_at <= now || status == "expired" {
-                "approval_expired"
-            } else {
-                "approval_denied"
-            };
-            receipt.state = "refused".into();
-            // This nonce can only replay the terminal result. Do not retain
-            // the pending call's authority or its planned vendor effects.
-            receipt.authority_baseline = None;
-            receipt.effects = "[]".into();
-            receipt.refusal_code = Some(code.into());
-            receipt.outcome = Some(serde_json::json!({"status":"refused","refusal_code":code,"retry_same_nonce":false}).to_string());
-            approval_decisions.push(ApprovalDecision {
-                nonce: receipt.request_nonce.clone(),
-                request_id,
-                expires_at,
-            });
+            approval_decisions.push(
+                receipt
+                    .project_approval(conn, principal, id, now)?
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
+            );
         }
         let mut query = conn.prepare(
             "SELECT repository FROM github_repo_binding WHERE app_handle_id=?1 ORDER BY repository",
@@ -563,6 +606,10 @@ impl Document {
             decision.insert(conn)?;
         }
         for receipt in &self.receipts {
+            // Import checked equality against the local effective decision.
+            // Materialize it now so a later deadline cannot change the replay.
+            conn.execute("DELETE FROM github_bot_receipt WHERE agent_id=?1 AND request_nonce=?2 AND state='pending_approval'",
+                params![agent, receipt.request_nonce])?;
             let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM github_bot_receipt WHERE agent_id=?1 AND request_nonce=?2)", params![agent, receipt.request_nonce], |row| row.get(0))?;
             if !exists {
                 receipt.insert(conn)?;

@@ -76,7 +76,7 @@ impl Peers for PeersFixture {
                     "session.read" => {
                         let cut = params["cutId"].as_str();
                         if let Some(cut) = cut {
-                            assert!(matches!(cut, CUT | RESTORE));
+                            assert!(matches!(cut, CUT | RESTORE | ARCHIVE));
                         }
                         let Some(body) = streams.get(session) else {
                             return Err(ErrorBody::new(
