@@ -1,0 +1,27 @@
+{
+  "action": "synchronize",
+  "actor_logins": [
+    "sample-sender"
+  ],
+  "actor_unknown": null,
+  "author": "item-author",
+  "author_is_agent_bot": null,
+  "base_ref": null,
+  "comment_author": null,
+  "comment_created_at": null,
+  "comment_excerpt": null,
+  "comment_updated_at": null,
+  "comment_url": null,
+  "draft": null,
+  "event_key": "8c9b49bcef91fc1008726c9568084b53660b79400ddf3b899993bb9a90929c08",
+  "head_ref": null,
+  "kind": "pull_request",
+  "merged": null,
+  "number": 5,
+  "observed_at": "2030-10-08T09:00:00.000Z",
+  "repo": "org/repo",
+  "state": null,
+  "title": "opened",
+  "updated_at": "2030-10-08T08:58:00Z",
+  "url": "https://github.com/org/repo/pull/5"
+}

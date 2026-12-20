@@ -1519,7 +1519,7 @@ mod tests {
             row.envelope_v2.as_deref().unwrap(),
             concat!(
                 r#"{"action":"closed","actor_logins":["first-actor"],"actor_unknown":null,"author":null,"author_is_agent_bot":null,"#,
-                r#""comment_author":null,"comment_excerpt":null,"comment_url":null,"#,
+                r#""comment_author":null,"comment_created_at":null,"comment_excerpt":null,"comment_updated_at":null,"comment_url":null,"#,
                 r#""event_key":"4c14287c54b69f3bd3ccc9fd3752fff8bb330047b52df3aa243f4ab5db820ad4","#,
                 r#""kind":"issue","number":7,"observed_at":"2026-12-03T15:50:01.100Z","repo":"org/repo","#,
                 r#""state":"closed","title":"Example","updated_at":"2026-12-03T15:50:01Z","url":"https://github.com/org/repo/issues/7"}"#,

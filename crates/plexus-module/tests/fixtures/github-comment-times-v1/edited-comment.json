@@ -1,0 +1,27 @@
+{
+  "action": "edited",
+  "actor_logins": [
+    "sample-sender"
+  ],
+  "actor_unknown": null,
+  "author": "item-author",
+  "author_is_agent_bot": null,
+  "base_ref": null,
+  "comment_author": "sample-commenter",
+  "comment_created_at": "2030-10-08T08:51:00Z",
+  "comment_excerpt": "A synthetic reply.",
+  "comment_updated_at": "2030-10-08T08:55:00Z",
+  "comment_url": "https://github.com/org/repo/pull/4#discussion_r8",
+  "draft": null,
+  "event_key": "a2030aab4a6a41b921a2e383de33bc802a7524b64c995c04c9f58191e8719dde",
+  "head_ref": null,
+  "kind": "pull_request",
+  "merged": null,
+  "number": 4,
+  "observed_at": "2030-10-08T09:00:00.000Z",
+  "repo": "org/repo",
+  "state": null,
+  "title": "opened",
+  "updated_at": "2030-10-08T08:58:00Z",
+  "url": "https://github.com/org/repo/pull/4"
+}

@@ -120,6 +120,8 @@ and it does not change any event key.
 | `comment_url` | string | URL of an identified conversation comment |
 | `comment_author` | string | Comment author login only |
 | `comment_excerpt` | string | First nonblank line of the same comment, limited to 280 UTF-8 bytes |
+| `comment_created_at` | string | GitHub's creation timestamp for the identified comment, copied as sent |
+| `comment_updated_at` | string | GitHub's last update timestamp for the identified comment, copied as sent |
 
 For issue and PR envelopes, exactly one of `actor_logins` and `actor_unknown` is
 non-null, including an empty actor list when enrichment knows there were no
@@ -143,14 +145,17 @@ and `head_ref` and `base_ref` (string or null), taken from the source when known
 PR conversation-comment webhooks do not directly publish a change; they make the
 PR watch due, preserving exactly one polled `github_pr_changed` notice per
 version. When existing actor enrichment reads conversation comments in its
-window, the newest comment supplies `comment_url`, `comment_author`, and the
-body used for `comment_excerpt`. A direct issue-comment webhook uses the
+window, the newest comment supplies the URL, author, excerpt and comment
+timestamps. A direct issue-comment webhook uses the
 comment it already carries. No additional requests are made.
 The excerpt is the first nonblank line after trimming whitespace, without a
 CR or LF. If the line exceeds 280 UTF-8 bytes, it is cut at a character
 boundary with `…` included in the limit. The excerpt is null when `comment_url`
-is null or the body is missing or has no nonblank line. Older stored bodies
-are unchanged; readers must also accept an absent `comment_excerpt`.
+is null or the body is missing or has no nonblank line. Each comment timestamp
+is null if `comment_url` is null or that timestamp is unavailable; neither is
+inferred from the issue or PR's `updated_at` or Plexus's `observed_at`. Older
+stored bodies are unchanged; readers must also accept an absent excerpt or
+comment timestamp.
 
 ### CI job and CI run
 

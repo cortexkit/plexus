@@ -192,6 +192,8 @@ fn conversation(body: Object, item: &str) -> Object {
     ])
     .allow([
         ("comment_excerpt", nullable("string", "First nonblank line of the identified comment, limited to 280 UTF-8 bytes. Always written since the 2026-11-25 change; absent on some older stored events.")),
+        ("comment_created_at", nullable("string", "GitHub's original UTC timestamp for when the identified comment was created. Null when there is no comment URL or the timestamp is unavailable; absent on events stored before this field was added.")),
+        ("comment_updated_at", nullable("string", "GitHub's original UTC timestamp for when the identified comment was last updated. Null when there is no comment URL or the timestamp is unavailable; absent on events stored before this field was added.")),
         ("author_is_agent_bot", nullable("boolean", "Whether the issue or pull request was authored by the GitHub bot of the Fonso named in the notice. Null when no enabled binding existed at insertion; absent on older stored events.")),
     ])
 }
@@ -652,6 +654,8 @@ pub(crate) mod tests {
         let members = body.as_object_mut().unwrap();
         assert!(members.remove("observed_at").is_some());
         assert!(members.remove("comment_excerpt").is_some());
+        assert!(members.remove("comment_created_at").is_some());
+        assert!(members.remove("comment_updated_at").is_some());
         validator.validate(&body).unwrap();
 
         assert!(body.as_object_mut().unwrap().remove("event_key").is_some());
@@ -675,12 +679,21 @@ pub(crate) mod tests {
                 ),
             ),
         ] {
-            assert_valid(
-                event,
-                2,
-                "stored comment body",
-                &serde_json::from_str(source).unwrap(),
-            );
+            let mut body: Value = serde_json::from_str(source).unwrap();
+            let validator = validator(event, 2);
+            for field in ["comment_created_at", "comment_updated_at"] {
+                for value in [Value::Null, json!("2026-08-20T12:00:00Z")] {
+                    body[field] = value;
+                    validator.validate(&body).unwrap();
+                }
+                body[field] = json!(17);
+                assert!(
+                    validator.validate(&body).is_err(),
+                    "{event} accepts a numeric {field}"
+                );
+                body.as_object_mut().unwrap().remove(field);
+            }
+            validator.validate(&body).unwrap();
         }
     }
 

@@ -3903,7 +3903,7 @@ mod tests {
                             "created".into(),
                         )),
                         comment: Some(
-                            json!({"html_url":"https://github.com/cortexkit/basal/pull/13#issuecomment-1","user":{"login":"basal-alfonso[bot]"},"body":"The lantern is fixed.\nThe second line stays private."}),
+                            json!({"html_url":"https://github.com/cortexkit/basal/pull/13#issuecomment-1","user":{"login":"basal-alfonso[bot]"},"body":"The lantern is fixed.\nThe second line stays private.","created_at":"2026-10-11T00:31:00Z","updated_at":"2026-10-11T00:32:00Z"}),
                         ),
                         ci_run: None,
                     };
@@ -3930,18 +3930,19 @@ mod tests {
             Some(&json!("The lantern is fixed."))
         );
         assert_eq!(two.get("comment_excerpt"), Some(&Value::Null));
-        assert_eq!(
-            one.keys().collect::<Vec<_>>(),
-            two.keys().collect::<Vec<_>>()
-        );
+        assert_eq!(one["comment_created_at"], "2026-10-11T00:31:00Z");
+        assert_eq!(one["comment_updated_at"], "2026-10-11T00:32:00Z");
+        assert_eq!(two["comment_created_at"], Value::Null);
+        assert_eq!(two["comment_updated_at"], Value::Null);
+        assert!(one.keys().eq(two.keys()));
         let differences = one
             .keys()
             .filter(|key| one[*key] != two[*key])
             .map(String::as_str)
             .collect::<Vec<_>>();
         assert_eq!(
-            differences,
-            vec!["action", "comment_author", "comment_excerpt", "comment_url"]
+            differences.join(" "),
+            "action comment_author comment_created_at comment_excerpt comment_updated_at comment_url"
         );
     }
 
@@ -3982,6 +3983,8 @@ mod tests {
         let body: Value = serde_json::from_str(served[0].envelope_v2.as_ref().unwrap()).unwrap();
         assert_eq!(body["comment_author"], "alice");
         assert!(body.get("comment_excerpt").is_none());
+        assert!(body.get("comment_created_at").is_none());
+        assert!(body.get("comment_updated_at").is_none());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 #[derive(Debug, Clone, Default)]
 pub struct EnvelopeContext {
     pub source: EnvelopeSource,
+    /// The identified comment object from the webhook or the poller's existing read.
     pub comment: Option<Value>,
     /// Who started the workflow run a CI job belongs to, and from where. A
     /// stored job object does not carry these values, so the inserter passes
@@ -302,6 +303,18 @@ pub(crate) fn envelope(
                 .map(Value::String)
                 .unwrap_or(Value::Null)
         };
+        let linked_comment = context
+            .comment
+            .as_ref()
+            .filter(|_| !body["comment_url"].is_null());
+        for (field, snake_case, camel_case) in [
+            ("comment_created_at", "created_at", "createdAt"),
+            ("comment_updated_at", "updated_at", "updatedAt"),
+        ] {
+            body[field] = linked_comment
+                .and_then(|comment| comment.get(snake_case).or_else(|| comment.get(camel_case)))
+                .map_or(Value::Null, timestamp_text);
+        }
         if matches!(event_kind, GithubEventKind::PullRequest) {
             body["draft"] = item["draft"].clone();
             body["merged"] = item["merged"].clone();
@@ -921,7 +934,8 @@ mod tests {
             json!({
                 "number":655,"title":"fix(kite): select paper colours and ribbons from the toy workshop","state":"open",
                 "url":"https://github.com/cortexkit/magic-context/pull/655","author":"octo-quartz","author_is_agent_bot":null,
-                "updated_at":"2026-10-10T21:48:03Z","comment_url":null,"comment_author":null,"comment_excerpt":null
+                "updated_at":"2026-10-10T21:48:03Z","comment_url":null,"comment_author":null,"comment_excerpt":null,
+                "comment_created_at":null,"comment_updated_at":null
             }),
         );
     }
@@ -936,7 +950,8 @@ mod tests {
             json!({
                 "number":658,"title":"Toy lantern warnings race the imaginary workshop bell","state":"open",
                 "url":"https://github.com/cortexkit/magic-context/issues/658","author":"octo-quartz","author_is_agent_bot":null,
-                "updated_at":"2026-10-10T20:37:55Z","comment_url":null,"comment_author":null,"comment_excerpt":null
+                "updated_at":"2026-10-10T20:37:55Z","comment_url":null,"comment_author":null,"comment_excerpt":null,
+                "comment_created_at":null,"comment_updated_at":null
             }),
         );
     }
@@ -952,6 +967,7 @@ mod tests {
                 "number":13,"title":"Workshop only: paper kite checks, ribbon lists and lantern guides","state":"open",
                 "url":"https://github.com/cortexkit/basal/pull/13","author":"basal-alfonso[bot]","author_is_agent_bot":null,
                 "updated_at":"2026-10-11T00:33:09Z","comment_url":null,"comment_author":null,"comment_excerpt":null,
+                "comment_created_at":null,"comment_updated_at":null,
                 "draft":true,"merged":false,"head_ref":"ci/windows-s10","base_ref":"integration/windows"
             }),
         );
@@ -968,6 +984,7 @@ mod tests {
                 "number":13,"title":"Workshop only: paper kite checks, ribbon lists and lantern guides","state":"open",
                 "url":"https://github.com/cortexkit/basal/pull/13","author":"basal-alfonso[bot]","author_is_agent_bot":null,
                 "updated_at":"2026-10-11T00:33:17Z","comment_url":null,"comment_author":null,"comment_excerpt":null,
+                "comment_created_at":null,"comment_updated_at":null,
                 "draft":true,"merged":false,"head_ref":"ci/windows-s10","base_ref":"integration/windows"
             }),
         );
@@ -1315,6 +1332,46 @@ mod tests {
     }
 
     #[test]
+    fn comment_times_are_copied_independently_for_a_linked_comment() {
+        let created = "2026-08-20T12:00:00.010Z";
+        let updated = "2026-08-20T12:01:00Z";
+        let link = "https://github.com/owner/repo/issues/3#issuecomment-1";
+        for (comment, expected_created, expected_updated) in [
+            (
+                json!({"url":link,"created_at":created,"updated_at":updated}),
+                Some(created),
+                Some(updated),
+            ),
+            (
+                json!({"html_url":link,"created_at":created}),
+                Some(created),
+                None,
+            ),
+            (
+                json!({"html_url":link,"created_at":17,"updated_at":updated}),
+                None,
+                Some(updated),
+            ),
+            (json!({"html_url":link}), None, None),
+            (
+                json!({"html_url":null,"created_at":created,"updated_at":updated}),
+                None,
+                None,
+            ),
+        ] {
+            let body = issue_envelope_with_comment(Some(comment));
+            assert_eq!(
+                body.get("comment_created_at"),
+                Some(&json!(expected_created))
+            );
+            assert_eq!(
+                body.get("comment_updated_at"),
+                Some(&json!(expected_updated))
+            );
+        }
+    }
+
+    #[test]
     fn comment_excerpt_samples_match_the_stored_envelope_bytes() {
         use std::fmt::Write;
 
@@ -1418,6 +1475,8 @@ mod tests {
             "comment_url",
             "comment_author",
             "comment_excerpt",
+            "comment_created_at",
+            "comment_updated_at",
             "draft",
             "merged",
             "head_ref",
