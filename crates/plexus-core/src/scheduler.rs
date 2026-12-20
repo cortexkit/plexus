@@ -969,7 +969,7 @@ where
         };
         let cadence = cadences.effective_cadence_s(subscription);
         if now_ms < last_polled
-            || now_ms.saturating_sub(last_polled) >= jittered_interval_ms(subscription, cadence)
+            || now_ms.saturating_sub(last_polled) >= poll_interval_ms(subscription, cadence)
         {
             return DueDecision::Poll;
         }
@@ -1052,15 +1052,28 @@ fn classify(subscription: &TriggerSubscription, now_ms: i64) -> DueDecision {
 }
 
 /// Whether enough time has passed since the last attempt to poll again, given
-/// the subscription's current failure streak. A never-polled subscription is
-/// always ready; a healthy one waits exactly its cadence (the store query has
-/// already established that much); a failing one waits the exponential backoff.
+/// the subscription's base cadence, relay retry or vendor failure backoff.
 fn backoff_elapsed(subscription: &TriggerSubscription, now_ms: i64) -> bool {
     let Some(last_polled_at_ms) = subscription.last_polled_at_ms else {
         return true;
     };
-    let interval = jittered_interval_ms(subscription, subscription.cadence_s);
+    let interval = poll_interval_ms(subscription, subscription.cadence_s);
     now_ms < last_polled_at_ms || now_ms.saturating_sub(last_polled_at_ms) >= interval
+}
+
+fn poll_interval_ms(subscription: &TriggerSubscription, cadence_s: i64) -> i64 {
+    if subscription.consecutive_vendor_failures <= 0 {
+        if let Some(retry_s) = subscription.relay_poll_retry_s.filter(|delay| *delay > 0) {
+            return relay_retry_interval_ms(&subscription.subscription_id, retry_s, cadence_s);
+        }
+    }
+    jittered_interval_ms(subscription, cadence_s)
+}
+
+pub(crate) fn relay_retry_interval_ms(id: &str, retry_s: i64, cadence_s: i64) -> i64 {
+    let cadence_ms = cadence_s.saturating_mul(1000);
+    // At the cap the watch polls at its ordinary cadence, not a jittered retry.
+    with_retry_jitter(id, retry_s.min(cadence_s).saturating_mul(1000)).min(cadence_ms)
 }
 
 /// The wait before the next attempt for a subscription with the given cadence
@@ -1076,13 +1089,14 @@ fn jittered_interval_ms(subscription: &TriggerSubscription, cadence_s: i64) -> i
     if subscription.consecutive_vendor_failures <= 0 {
         return interval;
     }
-    // A stable per-watch offset spreads retries without changing a healthy cadence.
-    let hash = subscription
-        .subscription_id
-        .bytes()
-        .fold(0xcbf29ce484222325u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        });
+    with_retry_jitter(&subscription.subscription_id, interval)
+}
+
+// A stable per-watch offset spreads retries without changing a healthy cadence.
+fn with_retry_jitter(id: &str, interval: i64) -> i64 {
+    let hash = id.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
     interval.saturating_add((interval / 1000).saturating_mul((hash % 101) as i64))
 }
 

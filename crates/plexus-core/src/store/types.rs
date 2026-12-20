@@ -419,6 +419,11 @@ pub struct TriggerSubscription {
     pub status: String,
     pub suspended_reason: Option<String>,
     pub last_polled_at_ms: Option<i64>,
+    /// `None` for ordinary polling, zero for a fresh relay marker, minus one
+    /// once its first poll starts, and positive for a retry delay before the
+    /// scheduler applies the cadence cap and jitter.
+    #[serde(skip)]
+    pub(crate) relay_poll_retry_s: Option<i64>,
     pub last_success_at_ms: Option<i64>,
     pub cursor_age_ms: Option<i64>,
     pub consecutive_vendor_failures: i64,

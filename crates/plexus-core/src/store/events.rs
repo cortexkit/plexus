@@ -623,10 +623,13 @@ impl PlexusStore {
                         return Ok(None);
                     }
                 }
+                // A zero retry delay is a marker received after the attempt
+                // was stamped. Its re-read may cover news the old poll missed.
                 let advanced = conn.execute(
                     "UPDATE trigger_subscriptions
-                 SET cursor_state = ?1, last_success_at_ms = ?2,
-                     consecutive_vendor_failures = 0, generation = generation + 1
+                  SET cursor_state = ?1, last_success_at_ms = ?2,
+                      relay_poll_retry_s = CASE WHEN relay_poll_retry_s = 0 THEN 0 END,
+                      consecutive_vendor_failures = 0, generation = generation + 1
                  WHERE subscription_id = ?3 AND principal = ?4
                    AND connection_id = ?5 AND status = 'active'",
                     rusqlite::params![

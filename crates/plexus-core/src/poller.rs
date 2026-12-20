@@ -1984,7 +1984,29 @@ where
             ) {
                 Ok(response) => response,
                 Err(failure) => {
-                    return self.read_failure_cycle(principal, subscription_id, failure)
+                    let cycle = self.read_failure_cycle(principal, subscription_id, failure);
+                    if matches!(cycle, PollCycle::Inconclusive { .. })
+                        && !needs_credential_repair(&cycle)
+                        && matches!(
+                            subscription.action.as_str(),
+                            "list_issues" | "list_pull_requests"
+                        )
+                    {
+                        match store.record_relay_poll_inconclusive(
+                            principal,
+                            subscription_id,
+                            observed_at_ms,
+                        ) {
+                            Ok(Some(retry_s)) => self.log_first_relay_retry(subscription, retry_s),
+                            Ok(None) => {}
+                            Err(error) => {
+                                return PollCycle::StoreFailed {
+                                    reason: error.to_string(),
+                                }
+                            }
+                        }
+                    }
+                    return cycle;
                 }
             };
             let mut coverage_gap = None;
@@ -2077,6 +2099,21 @@ where
                 coverage_gap,
                 repository.as_ref(),
             );
+        }
+    }
+
+    fn log_first_relay_retry(&self, subscription: &TriggerSubscription, retry_s: i64) {
+        let relay_slow = self
+            .relay_health
+            .as_ref()
+            .is_some_and(|relay| relay.slow_polling());
+        let cadence_s = crate::scheduler::PollingCadences::new(self.engine.store(), relay_slow)
+            .effective_cadence_s(subscription);
+        let id = &subscription.subscription_id;
+        let interval_ms = crate::scheduler::relay_retry_interval_ms(id, retry_s, cadence_s);
+        if interval_ms < cadence_s.saturating_mul(1000) {
+            let seconds = (interval_ms + 999) / 1000;
+            diag!(info poller: "{id}: inconclusive after a relay marker; retrying in {seconds}s");
         }
     }
 

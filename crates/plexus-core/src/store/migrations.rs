@@ -1690,6 +1690,10 @@ WHERE EXISTS (
 );
 "#,
     },
+    Migration {
+        version: 90,
+        statements: "ALTER TABLE trigger_subscriptions ADD COLUMN relay_poll_retry_s INTEGER;",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
