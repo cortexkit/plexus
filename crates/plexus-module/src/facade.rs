@@ -2179,19 +2179,6 @@ fn github_watch_reply(
         return github_watch::audit_refusal(state.store(), args, principal, scope, error.code())
             .map_or_else(refusal, |()| refusal(error));
     }
-    if let Some(mut reply) = state.runtime.connector_home.refusal() {
-        if let Err(error) = github_watch::audit_refusal(
-            state.store(),
-            args,
-            principal,
-            scope,
-            "connector_home_not_held",
-        ) {
-            return refusal(error);
-        }
-        reply["error"]["retryable"] = json!(true);
-        return reply;
-    }
     match github_watch::call(&state.runtime.engine, args, principal, scope) {
         Ok(result) => json!({"result":result}),
         Err(error) => refusal(error),

@@ -306,6 +306,8 @@ where
     /// The vendor leg a poll of this scheduler is waiting on, if any.
     vendor_legs: crate::poller::VendorLegWatch,
     connector_home: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    watch_github: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    fleet_watches: bool,
     resume_after: Mutex<Option<(String, String)>>,
     last_housekeeping: Mutex<Option<std::time::Instant>>,
     /// Last pass that ran event retention. Separate from `last_housekeeping`
@@ -335,7 +337,7 @@ pub struct PassReport {
 
 /// The tasks one scheduler pass runs. Every task is classified by what it
 /// serves, so a computer without the connector-home lease still does its own
-/// work: only the fleet's GitHub watching waits for the lease.
+/// work. GitHub watching has its own separate lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PassTask {
     RepositoryOwnership,
@@ -356,8 +358,12 @@ pub enum PassTask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassTaskLease {
     /// Serves the fleet's GitHub watching, so it runs only while this machine
-    /// holds the connector-home lease.
+    /// holds the `watch.github` lease.
     GithubWatching,
+    /// Reaps receipts left by bot work on the connector home.
+    ConnectorHome,
+    /// GitHub and other polls each wait for their own lease.
+    BySubscription,
     /// Acts on stored connections. The governance engine's connector-home
     /// guard decides each connection, so leased connections wait while the
     /// rest proceed.
@@ -384,10 +390,11 @@ impl PassTask {
 
     pub fn lease(self) -> PassTaskLease {
         match self {
-            PassTask::RepositoryOwnership
-            | PassTask::OutsideWatchHousekeeping
-            | PassTask::ReceiptSweep
-            | PassTask::Polls => PassTaskLease::GithubWatching,
+            PassTask::RepositoryOwnership | PassTask::OutsideWatchHousekeeping => {
+                PassTaskLease::GithubWatching
+            }
+            PassTask::ReceiptSweep => PassTaskLease::ConnectorHome,
+            PassTask::Polls => PassTaskLease::BySubscription,
             PassTask::WriteReconciliation | PassTask::ApprovalRetry => PassTaskLease::PerConnection,
             PassTask::EventRetention
             | PassTask::SearchCardRetention
@@ -396,10 +403,6 @@ impl PassTask {
             | PassTask::ReservationRetention
             | PassTask::RetiredAgentSweep => PassTaskLease::Local,
         }
-    }
-
-    pub fn needs_connector_home(self) -> bool {
-        self.lease() == PassTaskLease::GithubWatching
     }
 }
 
@@ -450,6 +453,8 @@ where
             stop: Arc::new(AtomicBool::new(false)),
             vendor_legs: Default::default(),
             connector_home: None,
+            watch_github: None,
+            fleet_watches: false,
             resume_after: Mutex::new(None),
             last_housekeeping: Mutex::new(None),
             last_event_retention: Mutex::new(None),
@@ -486,14 +491,25 @@ where
         self.vendor_legs.clone()
     }
 
-    /// Tell the pass whether this machine holds the connector-home lease. Only
-    /// the GitHub-watching tasks (see [`PassTask::needs_connector_home`]) wait
-    /// for it; every other task runs on every computer.
+    /// Tell the pass whether this machine holds the connector-home lease.
     pub fn with_connector_home_check(
         mut self,
         held: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         self.connector_home = Some(Arc::new(held));
+        self
+    }
+
+    pub fn with_github_watch_check(
+        mut self,
+        held: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.watch_github = Some(Arc::new(held));
+        self
+    }
+
+    pub fn with_fleet_watches(mut self) -> Self {
+        self.fleet_watches = true;
         self
     }
 
@@ -505,16 +521,27 @@ where
         self.connector_home.as_ref().is_none_or(|held| held())
     }
 
+    fn watches_github(&self) -> bool {
+        self.watch_github.as_ref().is_none_or(|held| held())
+    }
+
     /// Whether `task` may start (or continue) now: never once the owner asked
-    /// the scheduler to stop, and a GitHub-watching task only while this
-    /// machine holds the connector home.
+    /// the scheduler to stop, and otherwise only under any required lease.
     fn may_run(&self, task: PassTask) -> bool {
         #[cfg(test)]
         self.tasks_asked
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(task);
-        !self.stop_requested() && (!task.needs_connector_home() || self.holds_connector_home())
+        !self.stop_requested()
+            && match task.lease() {
+                PassTaskLease::GithubWatching => self.watches_github(),
+                PassTaskLease::ConnectorHome => self.holds_connector_home(),
+                PassTaskLease::BySubscription => {
+                    self.watches_github() || self.holds_connector_home()
+                }
+                PassTaskLease::PerConnection | PassTaskLease::Local => true,
+            }
     }
 
     /// Enable the hourly sweep that revokes grants of agents the registry
@@ -860,6 +887,20 @@ where
             if !self.may_run(PassTask::Polls) {
                 break;
             }
+            let github = subscription.cursor_kind != "probe"
+                && self
+                    .store
+                    .is_github_watch_connection(&principal, &subscription.connection_id);
+            let admitted = || {
+                if github {
+                    self.watches_github()
+                } else {
+                    self.holds_connector_home()
+                }
+            };
+            if !admitted() {
+                continue;
+            }
             *self.resume_after.lock().unwrap_or_else(|p| p.into_inner()) =
                 Some((principal.clone(), subscription.subscription_id.clone()));
             match decision {
@@ -893,16 +934,37 @@ where
                 DueDecision::InBackoff => {}
 
                 DueDecision::Poll => {
+                    let revision = if github && self.fleet_watches {
+                        let Ok(Some(revision)) =
+                            self.store.fleet_watch_poll_revision(&subscription)
+                        else {
+                            continue;
+                        };
+                        Some(revision)
+                    } else {
+                        None
+                    };
                     // A simulated deadline cannot bound real transport I/O.
                     // The scheduler still uses it to decide when to start a poll.
                     let poll_deadline = test_clock.is_none().then_some(deadline);
-                    let cycle = self.poller.poll_scheduled(
-                        &principal,
-                        &subscription,
-                        poll_deadline,
-                        &self.stop,
-                        &self.vendor_legs,
-                    );
+                    let poll = || {
+                        self.poller.poll_scheduled(
+                            &principal,
+                            &subscription,
+                            poll_deadline,
+                            &self.stop,
+                            &self.vendor_legs,
+                        )
+                    };
+                    let cycle = if github {
+                        crate::transport::with_github_watch_leg(
+                            crate::transport::GithubWatchLeg::Watching,
+                            &subscription.connection_id,
+                            || crate::storage::fleet_watches::at_poll_revision(revision, poll),
+                        )
+                    } else {
+                        poll()
+                    };
                     let lost_home = matches!(&cycle, PollCycle::Deferred { reason }
                         if reason == crate::poller::CONNECTOR_HOME_NOT_HELD);
                     // A miss discovered by this poll releases the remaining
@@ -917,8 +979,7 @@ where
                         cycle,
                     });
                     if lost_home {
-                        // Only the polls wait for the connector home; the
-                        // local tasks after them still run.
+                        // The remaining polls can wait for the next pass.
                         break;
                     }
                 }
@@ -1792,10 +1853,10 @@ mod tests {
             [
                 PassTask::RepositoryOwnership,
                 PassTask::OutsideWatchHousekeeping,
-                PassTask::ReceiptSweep,
-                PassTask::Polls,
             ]
         );
+        assert_eq!(of(PassTaskLease::ConnectorHome), [PassTask::ReceiptSweep]);
+        assert_eq!(of(PassTaskLease::BySubscription), [PassTask::Polls]);
         assert_eq!(
             of(PassTaskLease::PerConnection),
             [PassTask::WriteReconciliation, PassTask::ApprovalRetry]
@@ -1811,6 +1872,26 @@ mod tests {
                 PassTask::RetiredAgentSweep,
             ]
         );
+    }
+
+    #[test]
+    fn ownership_and_outside_housekeeping_follow_watch_lease_not_connector_home() {
+        let (_, _, engine) = scheduler_engine(json!({"items": []}));
+        let scheduler = Scheduler::new(
+            engine.clone(),
+            DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY,
+        )
+        .with_connector_home_check(|| true)
+        .with_github_watch_check(|| false);
+        assert!(!scheduler.may_run(PassTask::RepositoryOwnership));
+        assert!(!scheduler.may_run(PassTask::OutsideWatchHousekeeping));
+        assert!(scheduler.may_run(PassTask::ReceiptSweep));
+        let scheduler = Scheduler::new(engine, DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY)
+            .with_connector_home_check(|| false)
+            .with_github_watch_check(|| true);
+        assert!(scheduler.may_run(PassTask::RepositoryOwnership));
+        assert!(scheduler.may_run(PassTask::OutsideWatchHousekeeping));
+        assert!(!scheduler.may_run(PassTask::ReceiptSweep));
     }
 
     #[test]

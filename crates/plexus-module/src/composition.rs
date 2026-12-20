@@ -203,6 +203,8 @@ pub struct ModuleRuntime {
     pub(crate) plugin_tools: Arc<crate::tool_provider::PluginTools>,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
     pub connector_home: Arc<crate::connector_home::ConnectorHome>,
+    pub(crate) watch_github: Arc<crate::connector_home::ConnectorHome>,
+    pub(crate) fleet_watch_ready: Option<tokio::sync::watch::Sender<bool>>,
     pub store: Arc<PlexusStore>,
     pub engine: FacadeEngine,
     pub reconciler: CatalogReconciler,
@@ -263,7 +265,10 @@ impl ModuleRuntime {
         let connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
             connection_file,
         ));
-        let leg_gate = connector_home.vendor_gate(Arc::clone(&store));
+        let watch_github = Arc::new(crate::connector_home::ConnectorHome::github_watch(
+            connection_file,
+        ));
+        let leg_gate = connector_home.vendor_gate(Arc::clone(&store), Arc::clone(&watch_github));
         let connect_diagnostics = plexus_core::VendorConnectDiagnostics::default();
         let mcp_transport = Arc::new(
             McpRemoteTransport::default()
@@ -300,7 +305,9 @@ impl ModuleRuntime {
                 local: Arc::clone(&local_mcp),
             }) as Arc<dyn Transport>,
         )
-        .with_connector_home_guard(connector_home.governance_guard(Arc::clone(&store)))
+        .with_connector_home_guard(
+            connector_home.watching_governance_guard(Arc::clone(&store), Arc::clone(&watch_github)),
+        )
         .with_grant_revoke_gate(Arc::default())
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: Arc::clone(&store),
@@ -339,6 +346,8 @@ impl ModuleRuntime {
             vault_peer,
             machine_id: None,
             connector_home,
+            watch_github,
+            fleet_watch_ready: Some(tokio::sync::watch::channel(false).0),
             store: Arc::clone(&store),
             engine,
             reconciler,
@@ -416,6 +425,8 @@ impl ModuleRuntime {
             vault_peer: None,
             machine_id: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
+            watch_github: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
+            fleet_watch_ready: None,
             store: Arc::clone(&store),
             engine,
             reconciler,
@@ -492,6 +503,8 @@ impl ModuleRuntime {
             vault_peer: None,
             machine_id: None,
             connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
+            watch_github: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
+            fleet_watch_ready: None,
             store: Arc::clone(&store),
             engine,
             reconciler,

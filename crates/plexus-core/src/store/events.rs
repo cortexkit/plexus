@@ -645,6 +645,9 @@ impl PlexusStore {
         let (outcomes, activity) = self
             .inner
             .with_conn_fenced(|conn| {
+                if !fleet_watches::same_poll_revision(conn, subscription_id)? {
+                    return Ok(None);
+                }
                 if let Some(outside) = outside_watch_poll_on_conn(conn, subscription_id, now_ms())?
                 {
                     // The flow may have ended or the repository's public check
@@ -751,6 +754,7 @@ impl PlexusStore {
                         at_ms,
                     )?;
                 }
+                fleet_watches::stage_poll_cursor(conn, subscription_id, cursor_state, at_ms)?;
                 Ok(Some((outcomes, activity)))
             })?
             .ok_or(PollCommitError::Inactive)?;

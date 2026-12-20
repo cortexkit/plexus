@@ -890,7 +890,7 @@ async fn consume<S: AsyncRead + AsyncWrite + Unpin>(
     status: &Status,
     home: &ConnectorHome,
 ) -> Failure {
-    consume_source(Source::Github, socket, store, status, home).await
+    consume_source(Source::Github, socket, store, status, home, false).await
 }
 
 async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
@@ -899,6 +899,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
     store: Arc<PlexusStore>,
     status: &Status,
     home: &ConnectorHome,
+    fleet: bool,
 ) -> Failure {
     let mut stream = None;
     let mut next = 0;
@@ -929,7 +930,11 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                         let db = Arc::clone(&store);
                         let stream_id = hello.stream_id.clone();
                         let hello_result = tokio::task::spawn_blocking(move || {
-                            db.relay_hello(source.name(), &hello)
+                            if fleet {
+                                db.fleet_relay_hello(source.name(), &hello)
+                            } else {
+                                db.relay_hello(source.name(), &hello)
+                            }
                         })
                         .await;
                         let reset = match hello_result {
@@ -979,17 +984,33 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                         {
                             after_commit();
                         }
-                        if !home.held() {
-                            return Failure::NotHome;
-                        }
-                        // No ack can leave the socket until the fenced store transaction has committed.
-                        if socket
-                            .send(Message::Text(
-                                format!("{{\"type\":\"ack\",\"through_seq\":{seq}}}").into(),
-                            ))
+                        if fleet {
+                            if let Err(failure) = await_checkpoint(
+                                &store,
+                                source,
+                                stream.as_ref().unwrap(),
+                                seq,
+                                home,
+                            )
                             .await
-                            .is_err()
-                        {
+                            {
+                                return failure;
+                            }
+                        }
+                        // In fleet mode even a committed local frame needs a hub checkpoint before acknowledgement.
+                        let Ok(leg) = home.begin_act() else {
+                            return Failure::NotHome;
+                        };
+                        let send = socket.send(Message::Text(
+                            format!("{{\"type\":\"ack\",\"through_seq\":{seq}}}").into(),
+                        ));
+                        let acknowledged = match leg {
+                            Some((_permit, time)) => {
+                                matches!(tokio::time::timeout(time, send).await, Ok(Ok(())))
+                            }
+                            None => send.await.is_ok(),
+                        };
+                        if !acknowledged {
                             return Failure::Reconnecting;
                         }
                         status.event(source, received);
@@ -1017,21 +1038,81 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+async fn await_checkpoint(
+    store: &Arc<PlexusStore>,
+    source: Source,
+    stream: &str,
+    seq: u64,
+    home: &ConnectorHome,
+) -> Result<(), Failure> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if !home.held() {
+                return Err(Failure::NotHome);
+            }
+            let db = store.clone();
+            let stream = stream.to_owned();
+            match tokio::task::spawn_blocking(move || {
+                db.fleet_relay_checkpoint(source.name(), &stream, seq)
+            })
+            .await
+            {
+                Ok(Ok(true)) => return Ok(()),
+                Ok(Ok(false)) => tokio::time::sleep(Duration::from_millis(25)).await,
+                _ => return Err(Failure::Reconnecting),
+            }
+        }
+    })
+    .await
+    .unwrap_or(Err(Failure::Reconnecting))
+}
+
+#[cfg(test)]
+pub(super) async fn await_github_checkpoint_for_test(
+    store: &Arc<PlexusStore>,
+    stream: &str,
+    seq: u64,
+    home: &ConnectorHome,
+) -> bool {
+    await_checkpoint(store, Source::Github, stream, seq, home)
+        .await
+        .is_ok()
+}
+
 pub(crate) fn spawn(
     state: Arc<ModuleState>,
     stop: mpsc::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        run_sources(
-            URL,
-            Some(APPS_URL),
-            state.store().clone(),
-            state.runtime.credential_source().clone(),
-            state.runtime.connector_home.clone(),
-            &state.health.relay,
-            stop,
-        )
-        .await;
+        let Some(ready) = &state.runtime.fleet_watch_ready else {
+            return run_sources(
+                URL,
+                Some(APPS_URL),
+                state.store().clone(),
+                state.runtime.credential_source().clone(),
+                state.runtime.watch_github.clone(),
+                &state.health.relay,
+                stop,
+            )
+            .await;
+        };
+        let mut ready = ready.subscribe();
+        let mut stop = stop;
+        loop {
+            tokio::select! {
+                _ = stop.recv() => return,
+                online = ready.wait_for(|ready| *ready) => { if online.is_err() { return; } },
+            }
+            let (_stop, on_disconnect) = mpsc::channel(1);
+            tokio::select! {
+                _ = stop.recv() => return,
+                _ = ready.wait_for(|ready| !*ready) => {},
+                _ = run_sources_inner(
+                    URL, Some(APPS_URL), state.store().clone(), state.runtime.credential_source().clone(),
+                    state.runtime.watch_github.clone(), &state.health.relay, on_disconnect, true,
+                ) => return,
+            }
+        }
     })
 }
 
@@ -1054,7 +1135,31 @@ async fn run_sources(
     credentials: Arc<dyn CredentialSource>,
     home: Arc<ConnectorHome>,
     status: &Status,
+    stop: mpsc::Receiver<()>,
+) {
+    run_sources_inner(
+        github_url,
+        apps_url,
+        store,
+        credentials,
+        home,
+        status,
+        stop,
+        false,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_sources_inner(
+    github_url: &str,
+    apps_url: Option<&str>,
+    store: Arc<PlexusStore>,
+    credentials: Arc<dyn CredentialSource>,
+    home: Arc<ConnectorHome>,
+    status: &Status,
     mut stop: mpsc::Receiver<()>,
+    fleet: bool,
 ) {
     let github = run_connections(
         Source::Github,
@@ -1063,11 +1168,21 @@ async fn run_sources(
         credentials.clone(),
         home.clone(),
         status,
+        fleet,
     );
     let apps = async {
         match apps_url {
             Some(url) => {
-                run_connections(Source::Apps, url, store.clone(), credentials, home, status).await
+                run_connections(
+                    Source::Apps,
+                    url,
+                    store.clone(),
+                    credentials,
+                    home,
+                    status,
+                    fleet,
+                )
+                .await
             }
             None => std::future::pending().await,
         }
@@ -1110,6 +1225,7 @@ async fn run_connections(
     credentials: Arc<dyn CredentialSource>,
     home: Arc<ConnectorHome>,
     status: &Status,
+    fleet: bool,
 ) {
     let mut rejected: Option<(Zeroizing<Vec<u8>>, RejectionCause)> = None;
     let mut failures = 0u32;
@@ -1176,7 +1292,9 @@ async fn run_connections(
                 tokio::time::timeout(CONNECT_BOUND, dial(url, credential.payload(), &home))
                     .await
                     .map_err(|_| Failure::Reconnecting)??;
-            Ok::<_, Failure>(consume_source(source, socket, store.clone(), status, &home).await)
+            Ok::<_, Failure>(
+                consume_source(source, socket, store.clone(), status, &home, fleet).await,
+            )
         }
         .await
         .unwrap_or_else(|failure| failure);

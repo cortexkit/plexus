@@ -882,10 +882,9 @@ impl From<String> for OutboxPassError {
 }
 
 /// Run the publisher until shutdown. The session runs on every computer: the
-/// outbox holds GitHub events only on the computer that polls and relays them
-/// (which needs the connector-home lease), and its plugin-access notices,
-/// search route facts, card settlements and revocations are this computer's
-/// own.
+/// hub consumer queues GitHub event notices in each computer's outbox. Plugin
+/// access notices, search route facts, card settlements and revocations are
+/// generated on the computer that publishes them.
 pub(crate) fn spawn_outbox_drain(
     state: Arc<ModuleState>,
     mut stop: mpsc::Receiver<()>,

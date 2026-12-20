@@ -1,0 +1,5 @@
+[
+  {"op":"role.lease","request":{"role":"watch.github"},"principal":{"kind":"reserved","moduleId":"acme-sync"},"frames":[{"type":"Error","body":{"code":"caller_forbidden","message":"only the module assigned to this role may open or control its lease"}}]},
+  {"op":"role.lease","request":{"role":"watch.gmail"},"principal":{"kind":"reserved","moduleId":"mail-bridge"},"frames":[{"type":"Error","body":{"code":"caller_forbidden","message":"more than one module claims this role, so a declaration can't lease it","detail":{"modules":["mail-bridge","service-connections"],"reason":"role_declaration_conflict","role":"watch.gmail"}}}]},
+  {"op":"role.lease","request":{"role":"watch.gmail"},"principal":{"kind":"reserved","moduleId":"service-connections"},"frames":[{"type":"Error","body":{"code":"caller_forbidden","message":"more than one module claims this role, so a declaration can't lease it","detail":{"modules":["mail-bridge","service-connections"],"reason":"role_declaration_conflict","role":"watch.gmail"}}}]}
+]

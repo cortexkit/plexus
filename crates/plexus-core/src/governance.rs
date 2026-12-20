@@ -1834,6 +1834,11 @@ where
     }
 
     pub(crate) fn connector_home_denial(&self, connection_id: &str) -> Option<Denial> {
+        if crate::transport::github_watch_leg(connection_id)
+            == Some(crate::transport::GithubWatchLeg::Bootstrap)
+        {
+            return None;
+        }
         self.connector_home_guard
             .as_ref()
             .and_then(|guard| guard(connection_id))

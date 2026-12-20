@@ -1,0 +1,609 @@
+//! Durable watch edits and the local projection of the hub's last-per-key records.
+
+use super::*;
+use rusqlite::params;
+use serde_json::json;
+use std::sync::atomic::Ordering;
+
+pub struct WatchEdit {
+    pub serial: i64,
+    pub key: String,
+    pub body: String,
+    pub previous: Option<String>,
+    pub revision: u64,
+    pub seed: bool,
+    pub local_only: bool,
+}
+
+pub struct WatchCursorEdit {
+    pub key: String,
+    pub body: String,
+    pub revision: u64,
+}
+
+#[derive(Default)]
+pub struct GithubWatchAuthority {
+    pub missing_connection: bool,
+    pub missing_grants: std::collections::BTreeSet<String>,
+}
+
+fn revision(text: Option<&str>) -> u64 {
+    text.and_then(|text| text.parse().ok()).unwrap_or_default()
+}
+
+fn without_edit(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM fleet_watch_edits WHERE key=?1)",
+        [key],
+        |r| r.get(0),
+    )
+}
+
+fn local_only(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fleet_watch_local_only WHERE key=?1)",
+        [key],
+        |r| r.get(0),
+    )
+}
+
+fn mark_local_only(
+    conn: &Connection,
+    key: &str,
+    definition_missing: bool,
+) -> rusqlite::Result<bool> {
+    let first = conn.execute(
+        "INSERT OR IGNORE INTO fleet_watch_local_only VALUES (?1,?2)",
+        (key, definition_missing),
+    )? > 0;
+    if definition_missing && !first {
+        conn.execute(
+            "UPDATE fleet_watch_local_only SET definition_missing=1 WHERE key=?1",
+            [key],
+        )?;
+    }
+    Ok(first)
+}
+
+fn clear_local_only(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM fleet_watch_local_only WHERE key=?1", [key])? > 0)
+}
+
+impl PlexusStore {
+    fn with_local_only_change<T>(
+        &self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<(T, isize)>,
+    ) -> Result<T, StoreError> {
+        self.inner.with_conn_fenced_after(work, |(value, delta)| {
+            if delta > 0 {
+                self.inner
+                    .local_only_watches
+                    .fetch_add(delta.unsigned_abs(), Ordering::Relaxed);
+            } else if delta < 0 {
+                self.inner
+                    .local_only_watches
+                    .fetch_sub(delta.unsigned_abs(), Ordering::Relaxed);
+            }
+            value
+        })
+    }
+
+    pub async fn fleet_watch_work_queued(&self) {
+        self.inner.fleet_work.notified().await;
+    }
+
+    pub fn fleet_watch_local_only_count(&self) -> usize {
+        self.inner.local_only_watches.load(Ordering::Relaxed)
+    }
+
+    /// Validate local authority against the mirror. Vault readiness alone does
+    /// not mean the computer has the connections and grants needed to poll.
+    pub fn github_watch_authority(&self, now: i64) -> Result<GithubWatchAuthority, StoreError> {
+        use crate::github_watch::{WatchKind, BASAL, OWNER, PUBLIC_CHECK, PUBLIC_CONNECTION};
+        self.inner.with_read(|conn| {
+            let mut rows = conn.prepare(
+                "SELECT s.key,s.body FROM fleet_watch_seen s
+                 WHERE s.body->>'kind'='subscription' AND s.body->>'status'='active'
+                   AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=s.key)
+                   AND (s.body->>'outside'=0 OR EXISTS (SELECT 1 FROM fleet_watch_seen a
+                       WHERE a.body->>'kind'='attachment' AND a.body->>'expires_at_ms'>?1
+                         AND a.body->>'subscription_id'=s.body->>'subscription_id'))",
+            )?.query_map([now], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let canonical = rows.is_empty();
+            if canonical {
+                rows = conn.prepare("SELECT key,body FROM fleet_watch_subscription_records r WHERE body->>'status'='active'
+                      AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=r.key)")?
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                for (connection, action) in WatchKind::ALL.map(WatchKind::poll).into_iter()
+                    .chain([(PUBLIC_CONNECTION, "list_workflow_runs"), (PUBLIC_CONNECTION, PUBLIC_CHECK)]) {
+                    rows.push((format!("{connection}/{action}"), json!({
+                        "principal":OWNER,"connection_id":connection,"action":action,
+                    }).to_string()));
+                }
+            }
+            let mut result = GithubWatchAuthority::default();
+            for (key, body) in rows {
+                let body: Value = serde_json::from_str(&body).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+                let owner = body["principal"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
+                let connection = body["connection_id"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
+                let action = body["action"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
+                let outside = body["outside"] == true;
+                let actor: Option<Value> = body["actor_source_json"].as_str().map(serde_json::from_str).transpose()
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+                let mut requirements = vec![(connection, action)];
+                if !canonical && (outside || (body["fixed_args"]["owner"].is_string() && body["fixed_args"]["repo"].is_string())) {
+                    requirements.push((PUBLIC_CONNECTION, PUBLIC_CHECK));
+                }
+                if let Some(actor) = &actor {
+                    if let (Some(connection), Some(action)) = (actor["connection_id"].as_str(), actor["action"].as_str()) {
+                        requirements.push((connection, action));
+                    }
+                }
+                for (connection, action) in requirements {
+                    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2 AND status='active')",
+                        (owner, connection), |r| r.get::<_, bool>(0))? {
+                        result.missing_connection = true;
+                        continue;
+                    }
+                    let grants = subscriptions_store::poll_grants_on_conn(conn, owner, Some(connection), now)?;
+                    if subscriptions_store::poll_authority_from_grants(&grants, connection, owner, &[action.into()], now).1 != "live" {
+                        result.missing_grants.insert(key.clone());
+                    }
+                }
+                if outside && !github_outside_watches_store::poll_grant(conn, BASAL, connection, action, now)? {
+                    result.missing_grants.insert(key);
+                }
+            }
+            Ok(result)
+        })
+    }
+
+    /// Only the first watch holder can import an existing installation, and
+    /// only into a new bucket. These writes still use expected revision zero.
+    pub fn seed_fleet_watches(&self, empty: bool) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            if conn.execute("UPDATE fleet_watch_sync SET seed_checked=1 WHERE seed_checked=0", [])? > 0 && empty {
+                conn.execute(
+                    "INSERT OR IGNORE INTO fleet_watch_edits(key,seed,seed_body)
+                     SELECT r.key,1,r.body FROM fleet_watch_records r WHERE json_extract(r.body,'$.status') IS NOT 'retired'
+                       AND NOT EXISTS (SELECT 1 FROM fleet_watch_cursors c WHERE c.key=r.key)
+                     ORDER BY CASE substr(key,1,1) WHEN 's' THEN 0 ELSE 1 END,key", [],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn pending_fleet_watch_edits(&self, limit: u32) -> Result<Vec<WatchEdit>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(
+                "SELECT e.serial,e.key,COALESCE(e.seed_body,r.body,'{\"kind\":\"removed\"}'),s.body,s.revision,e.seed,
+                        EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=e.key)
+                 FROM fleet_watch_edits e LEFT JOIN fleet_watch_records r ON r.key=e.key
+                 LEFT JOIN fleet_watch_seen s ON s.key=e.key ORDER BY e.serial LIMIT ?1",
+            )?.query_map([limit], |r| Ok(WatchEdit {
+                serial: r.get(0)?, key: r.get(1)?, body: r.get(2)?, previous: r.get(3)?,
+                revision: revision(r.get::<_, Option<String>>(4)?.as_deref()), seed: r.get(5)?, local_only:r.get(6)?,
+            }))?.collect()
+        })
+    }
+
+    pub fn pending_fleet_watch_cursors(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<WatchCursorEdit>, StoreError> {
+        self.inner.with_read(|conn| {
+            // A cursor may lag the events it describes, but advancing it
+            // before JetStream acknowledges those events could lose them.
+            conn.prepare(
+                "SELECT key,body,revision FROM fleet_watch_cursors
+                 WHERE NOT EXISTS (SELECT 1 FROM event_outbox WHERE hub_phase=0)
+                 ORDER BY key LIMIT ?1",
+            )?
+            .query_map([limit], |r| {
+                Ok(WatchCursorEdit {
+                    key: r.get(0)?,
+                    body: r.get(1)?,
+                    revision: revision(Some(&r.get::<_, String>(2)?)),
+                })
+            })?
+            .collect()
+        })
+    }
+
+    pub fn observe_fleet_watch(&self, key: &str, rev: u64, body: &str) -> Result<(), StoreError> {
+        let unblocked = self.with_local_only_change(|conn| {
+            if !record(conn, key, rev, body)? {
+                return Ok((false, 0));
+            }
+            if without_edit(conn, key)? {
+                // A new authoritative checkpoint may come from a different
+                // holder. Don't use its revision with our old local cursor.
+                let superseded = conn.execute(
+                    "DELETE FROM fleet_watch_local_only WHERE key=?1 AND definition_missing=0",
+                    [key],
+                )? > 0;
+                project_seen(conn, key)?;
+                Ok((false, -isize::from(superseded)))
+            } else {
+                Ok((true, 0))
+            }
+        })?;
+        if unblocked {
+            self.inner.fleet_work.notify_one();
+        }
+        Ok(())
+    }
+
+    pub fn finish_fleet_watch_edit(
+        &self,
+        edit: &WatchEdit,
+        acknowledged: Option<(u64, &str)>,
+    ) -> Result<(), StoreError> {
+        self.with_local_only_change(|conn| {
+            conn.execute(
+                "DELETE FROM fleet_watch_edits WHERE serial=?1",
+                [edit.serial],
+            )?;
+            if let Some((rev, body)) = acknowledged {
+                record(conn, &edit.key, rev, body)?;
+            }
+            let cleared = acknowledged.is_some() && clear_local_only(conn, &edit.key)?;
+            project_seen(conn, &edit.key)?;
+            Ok(((), -isize::from(cleared)))
+        })
+    }
+
+    /// Keep the local definition/cursor untouched. An optional acknowledgement
+    /// records a publishable definition without projecting its older cursor.
+    pub fn quarantine_fleet_watch_edit(
+        &self,
+        edit: &WatchEdit,
+        fallback: Option<(u64, &str)>,
+    ) -> Result<bool, StoreError> {
+        self.with_local_only_change(|conn| {
+            conn.execute(
+                "DELETE FROM fleet_watch_edits WHERE serial=?1",
+                [edit.serial],
+            )?;
+            let first = mark_local_only(conn, &edit.key, fallback.is_none())?;
+            if let Some((rev, body)) = fallback {
+                record(conn, &edit.key, rev, body)?;
+                conn.execute(
+                    "UPDATE fleet_watch_local_only SET definition_missing=0 WHERE key=?1",
+                    [&edit.key],
+                )?;
+            }
+            Ok((first, isize::from(first)))
+        })
+    }
+
+    pub fn quarantine_fleet_watch_cursor(
+        &self,
+        edit: &WatchCursorEdit,
+    ) -> Result<bool, StoreError> {
+        self.with_local_only_change(|conn| {
+            conn.execute(
+                "DELETE FROM fleet_watch_cursors WHERE key=?1 AND revision=?2 AND body=?3",
+                params![edit.key, edit.revision.to_string(), edit.body],
+            )?;
+            let current: Option<String> = conn
+                .query_row(
+                    "SELECT revision FROM fleet_watch_seen WHERE key=?1",
+                    [&edit.key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let first = revision(current.as_deref()) == edit.revision
+                && mark_local_only(conn, &edit.key, false)?;
+            Ok((first, isize::from(first)))
+        })
+    }
+
+    pub fn finish_fleet_watch_cursor(
+        &self,
+        edit: &WatchCursorEdit,
+        acknowledged: Option<u64>,
+    ) -> Result<(), StoreError> {
+        self.with_local_only_change(|conn| {
+            if let Some(rev) = acknowledged {
+                conn.execute("UPDATE fleet_relay_legs SET revision=?2 WHERE 'r.' || source=?1 AND revision=?3",
+                    params![edit.key, rev.to_string(), edit.revision.to_string()])?;
+                // More relay frames may have committed while this write was
+                // in flight. They extend our acknowledged cursor on this leg.
+                conn.execute("UPDATE fleet_watch_cursors SET revision=?2 WHERE key=?1 AND revision=?3 AND body<>?4",
+                    params![edit.key, rev.to_string(), edit.revision.to_string(), edit.body])?;
+            }
+            conn.execute("DELETE FROM fleet_watch_cursors WHERE key=?1 AND revision=?2 AND body=?3",
+                params![edit.key, edit.revision.to_string(), edit.body])?;
+            let cleared = if let Some(rev) = acknowledged {
+                record(conn, &edit.key, rev, &edit.body)?;
+                clear_local_only(conn, &edit.key)?
+            } else { false };
+            project_seen(conn, &edit.key)?;
+            Ok(((), -isize::from(cleared)))
+        })
+    }
+
+    pub(crate) fn fleet_watch_poll_revision(
+        &self,
+        subscription: &TriggerSubscription,
+    ) -> Result<Option<u64>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT coalesce(s.revision,'0') FROM trigger_subscriptions t
+                 LEFT JOIN fleet_watch_seen s ON s.key='s.' || t.subscription_id
+                 WHERE t.subscription_id=?1 AND t.generation=?2
+                 AND (s.body->>'kind'='subscription' OR EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key='s.' || ?1))
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_cursors WHERE key='s.' || ?1)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key='s.' || ?1)",
+                (&subscription.subscription_id, subscription.generation),
+                |r| r.get::<_, String>(0).map(|rev| revision(Some(&rev))),
+            ).optional()
+        })
+    }
+
+    pub fn discard_unshared_legacy_watches(&self) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute("UPDATE fleet_watch_sync SET applying=1, seed_checked=1", [])?;
+            conn.execute(
+                "DELETE FROM github_outside_watches WHERE NOT EXISTS (
+                    SELECT 1 FROM fleet_watch_seen WHERE key='s.' || subscription_id)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key='s.' || subscription_id
+                    OR key='a.' || subscription_id || '.' || hex(flow_id) || '.' || number)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key='s.' || subscription_id
+                    OR key='a.' || subscription_id || '.' || hex(flow_id) || '.' || number)", [],
+            )?;
+            conn.execute(
+                "UPDATE trigger_subscriptions SET status='retired',generation=generation+1
+                 WHERE status<>'retired' AND EXISTS (SELECT 1 FROM fleet_watch_subscription_records r
+                    WHERE r.key='s.' || subscription_id)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_seen s WHERE s.key='s.' || subscription_id)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits e WHERE e.key='s.' || subscription_id)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key='s.' || subscription_id)", [],
+            )?;
+            conn.execute("UPDATE fleet_watch_sync SET applying=0", [])?;
+            Ok(())
+        })
+    }
+
+    pub fn fleet_relay_checkpoint(
+        &self,
+        source: &str,
+        stream: &str,
+        seq: u64,
+    ) -> Result<bool, StoreError> {
+        let Ok(seq) = i64::try_from(seq) else {
+            return Ok(false);
+        };
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM fleet_watch_seen WHERE key='r.' || ?1
+             AND body->>'stream_id'=?2 AND body->>'committed_seq'>=?3)",
+                (source, stream, seq),
+                |r| r.get(0),
+            )
+        })
+    }
+}
+
+fn record(conn: &Connection, key: &str, rev: u64, body: &str) -> rusqlite::Result<bool> {
+    let previous: Option<String> = conn
+        .query_row(
+            "SELECT revision FROM fleet_watch_seen WHERE key=?1",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if rev > revision(previous.as_deref()) {
+        conn.execute(
+            "INSERT INTO fleet_watch_seen(key,revision,body) VALUES(?1,?2,?3)
+                      ON CONFLICT(key) DO UPDATE SET revision=excluded.revision,body=excluded.body",
+            (key, rev.to_string(), body),
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn project_seen(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    if !without_edit(conn, key)? || (!key.starts_with("r.") && local_only(conn, key)?) {
+        return Ok(());
+    }
+    let Some(body): Option<String> = conn
+        .query_row(
+            "SELECT body FROM fleet_watch_seen WHERE key=?1",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    conn.execute("UPDATE fleet_watch_sync SET applying=1", [])?;
+    let result = project(conn, key, &body);
+    conn.execute("UPDATE fleet_watch_sync SET applying=0", [])?;
+    result
+}
+
+fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
+    let Some((kind, id)) = key.split_once('.') else {
+        return Err(rusqlite::Error::InvalidQuery);
+    };
+    let removed: bool =
+        conn.query_row("SELECT json_extract(?1,'$.kind')='removed'", [body], |r| {
+            r.get(0)
+        })?;
+    match (kind, removed) {
+        ("s", true) => {
+            conn.execute("UPDATE trigger_subscriptions SET status='retired',generation=generation+1 WHERE subscription_id=?1 AND status<>'retired'", [id])?;
+        }
+        ("s", false) => {
+            conn.execute(
+                "WITH r AS (SELECT ?2 AS b) INSERT INTO trigger_subscriptions(
+                    subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
+                    cursor_state, fixed_args, schema_hash, status, suspended_reason, created_at_ms,
+                    project_id, project_source, actor_source_json, deliver_to, outside_github_watch,
+                    last_success_at_ms, last_polled_at_ms)
+                 SELECT ?1,b->>'principal',b->>'connection_id',b->>'action',b->>'cadence_s',b->>'cursor_kind',
+                    b->'cursor_state',b->'fixed_args',b->>'schema_hash',b->>'status',b->>'suspended_reason',b->>'created_at_ms',
+                    b->>'project_id',b->>'project_source',b->>'actor_source_json',b->>'deliver_to',b->>'outside',
+                    b->>'last_success_at_ms',b->>'last_success_at_ms'
+                 FROM r WHERE b->>'kind'='subscription' AND b->>'subscription_id'=?1
+                 ON CONFLICT(subscription_id) DO UPDATE SET
+                    connection_id=excluded.connection_id,action=excluded.action,cadence_s=excluded.cadence_s,
+                    cursor_kind=excluded.cursor_kind,cursor_state=excluded.cursor_state,fixed_args=excluded.fixed_args,
+                    schema_hash=excluded.schema_hash,status=excluded.status,suspended_reason=excluded.suspended_reason,
+                    project_id=excluded.project_id,project_source=excluded.project_source,actor_source_json=excluded.actor_source_json,
+                    deliver_to=excluded.deliver_to,outside_github_watch=excluded.outside_github_watch,
+                    last_success_at_ms=excluded.last_success_at_ms,last_polled_at_ms=excluded.last_polled_at_ms,
+                    generation=trigger_subscriptions.generation+1
+                 WHERE trigger_subscriptions.principal=excluded.principal", (id, body),
+            )?;
+            let prefix = format!("a.{id}.");
+            let mut query = conn.prepare(
+                "SELECT key,body FROM fleet_watch_seen WHERE substr(key,1,?2)=?1
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key=fleet_watch_seen.key)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key=fleet_watch_seen.key)",
+            )?;
+            let rows = query.query_map((&prefix, prefix.len() as i64), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (key, body) = row?;
+                project(conn, &key, &body)?;
+            }
+            retire_if_detached(conn, id)?;
+        }
+        ("a", true) => {
+            conn.execute("DELETE FROM github_outside_watches WHERE 'a.' || subscription_id || '.' || hex(flow_id) || '.' || number=?1", [key])?;
+            if let Some((subscription, _)) = id.split_once('.') {
+                retire_if_detached(conn, subscription)?;
+            }
+        }
+        ("a", false) => {
+            conn.execute(
+                "WITH r AS (SELECT ?2 AS b) INSERT INTO github_outside_watches(
+                    flow_id,agent_id,repository,kind,number,expires_at_ms,subscription_id,created_at_ms,
+                    last_public_check_at_ms,last_public_attempt_at_ms,repo_id)
+                 SELECT b->>'flow_id',b->>'agent_id',b->>'repository',b->>'item_kind',b->>'number',
+                    b->>'expires_at_ms',b->>'subscription_id',b->>'created_at_ms',
+                    b->>'last_public_check_at_ms',b->>'last_public_attempt_at_ms',b->>'repo_id'
+                 FROM r WHERE b->>'kind'='attachment'
+                   AND 'a.' || (b->>'subscription_id') || '.' || hex(b->>'flow_id') || '.' || (b->>'number')=?1
+                   AND EXISTS (SELECT 1 FROM trigger_subscriptions s
+                       WHERE s.subscription_id=b->>'subscription_id' AND s.outside_github_watch=1)
+                 ON CONFLICT(flow_id,repository,kind,number) DO UPDATE SET
+                    agent_id=excluded.agent_id,expires_at_ms=excluded.expires_at_ms,subscription_id=excluded.subscription_id,
+                    created_at_ms=excluded.created_at_ms,last_public_check_at_ms=excluded.last_public_check_at_ms,
+                    last_public_attempt_at_ms=excluded.last_public_attempt_at_ms,repo_id=excluded.repo_id", (key, body),
+            )?;
+            if let Some((subscription, _)) = id.split_once('.') {
+                conn.execute("UPDATE trigger_subscriptions SET status='active',generation=generation+1
+                    WHERE subscription_id=?1 AND status='retired' AND outside_github_watch=1
+                    AND EXISTS (SELECT 1 FROM github_outside_watches WHERE subscription_id=?1)
+                    AND EXISTS (SELECT 1 FROM fleet_watch_seen WHERE key='s.' || ?1 AND body->>'status'='active')",
+                    [subscription])?;
+            }
+        }
+        ("r", false) => {
+            conn.execute(
+                "INSERT INTO relay_cursor(source,stream_id,committed_seq)
+                 SELECT ?1,?2->>'stream_id',?2->>'committed_seq' WHERE ?2->>'kind'='relay' AND ?2->>'source'=?1
+                 ON CONFLICT(source) DO UPDATE SET stream_id=excluded.stream_id,committed_seq=excluded.committed_seq
+                 WHERE NOT EXISTS (SELECT 1 FROM fleet_watch_cursors WHERE key=?3 AND revision=(
+                   SELECT revision FROM fleet_watch_seen WHERE key=?3))", (id, body, key),
+            )?;
+        }
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    }
+    Ok(())
+}
+
+fn retire_if_detached(conn: &Connection, subscription: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE trigger_subscriptions SET status='retired',generation=generation+1
+                  WHERE subscription_id=?1 AND outside_github_watch=1 AND status='active'
+                  AND NOT EXISTS (SELECT 1 FROM github_outside_watches WHERE subscription_id=?1)",
+        [subscription],
+    )?;
+    Ok(())
+}
+
+thread_local! {
+    static POLL_REVISION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn at_poll_revision<T>(expected: Option<u64>, poll: impl FnOnce() -> T) -> T {
+    struct Reset(Option<u64>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            POLL_REVISION.set(self.0);
+        }
+    }
+    let _reset = Reset(POLL_REVISION.replace(expected));
+    poll()
+}
+
+pub(super) fn stage_poll_cursor(
+    conn: &Connection,
+    id: &str,
+    cursor: &Value,
+    at: i64,
+) -> rusqlite::Result<()> {
+    if let Some(rev) = POLL_REVISION.get() {
+        conn.execute(
+            "INSERT OR REPLACE INTO fleet_watch_cursors(key,revision,body)
+             SELECT ?1,?2,json_set(CASE WHEN l.definition_missing=1 THEN r.body ELSE coalesce(s.body,r.body) END,
+                        '$.cursor_state',json(?3),'$.last_success_at_ms',?4)
+             FROM fleet_watch_subscription_records r
+             LEFT JOIN fleet_watch_seen s ON s.key=r.key
+             LEFT JOIN fleet_watch_local_only l ON l.key=r.key
+             WHERE r.key=?1 AND coalesce(s.revision,'0')=?2",
+            params![format!("s.{id}"), rev.to_string(), cursor.to_string(), at],
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn same_poll_revision(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    let Some(expected) = POLL_REVISION.get() else {
+        return Ok(true);
+    };
+    conn.query_row(
+        "SELECT coalesce((SELECT revision FROM fleet_watch_seen WHERE key=?1),'0')=?2",
+        (format!("s.{id}"), expected.to_string()),
+        |r| r.get(0),
+    )
+}
+
+pub(super) fn begin_relay_leg(
+    conn: &Connection,
+    source: &str,
+    fleet: bool,
+) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM fleet_relay_legs WHERE source=?1", [source])?;
+    if fleet {
+        let key = format!("r.{source}");
+        conn.execute("DELETE FROM fleet_watch_cursors WHERE key=?1", [&key])?;
+        if local_only(conn, &key)? {
+            // After a refused checkpoint, let the relay replay unacknowledged
+            // frames from the replicated position, not from local-only progress.
+            conn.execute("DELETE FROM relay_cursor WHERE source=?1", [source])?;
+        }
+        project_seen(conn, &key)?;
+        conn.execute("INSERT INTO fleet_relay_legs(source,revision) VALUES(?1,COALESCE((SELECT revision FROM fleet_watch_seen WHERE key=?2),'0'))",
+            (source, key))?;
+    }
+    Ok(())
+}
+
+pub(super) fn stage_relay_cursor(conn: &Connection, source: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO fleet_watch_cursors(key,revision,body)
+         SELECT r.key,f.revision,r.body FROM fleet_watch_relay_records r
+         JOIN fleet_relay_legs f ON r.key='r.' || f.source WHERE f.source=?1",
+        [source],
+    )?;
+    Ok(())
+}

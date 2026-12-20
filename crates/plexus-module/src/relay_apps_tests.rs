@@ -63,7 +63,7 @@ async fn exchange(store: Arc<PlexusStore>, status: &Status, frames: Vec<String>)
     };
     let (failure, ()) = bounded(async {
         tokio::join!(
-            consume_source(Source::Apps, socket, store, status, &home),
+            consume_source(Source::Apps, socket, store, status, &home, false),
             send
         )
     })

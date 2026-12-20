@@ -519,6 +519,8 @@ async fn registry_snapshot_and_bursts_schedule_at_most_one_pass_per_ten_seconds(
     let (_scratch, state) = fixture();
     let peer = Peer::new(Err(PrefrontalRouteError::Transport));
     let mut runtime = crate::runtime_for_test(state.store().clone());
+    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    assert!(runtime.watch_github.held());
     runtime.repository_registry = Some(Arc::new(
         plexus_core::repository_ownership::EntorhinalRepositoryRegistry::new(peer.clone()),
     ));

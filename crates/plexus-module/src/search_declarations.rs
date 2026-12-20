@@ -145,7 +145,7 @@ impl SearchDeclarations {
     }
 
     fn send(&self, routes: &[RouteRef]) -> Result<(), String> {
-        let declarations = serde_json::to_value(routing::role_declarations(routes))
+        let declarations = serde_json::to_value(crate::manifest::role_declarations(routes))
             .map_err(|error| format!("encode declarations: {error}"))?;
         let body = serde_json::to_vec(
             &ModuleControlRequestFromModule::CatalogUpdateRoleDeclarations {

@@ -15,6 +15,8 @@ const LIMIT: Duration = Duration::from_secs(20);
 
 #[path = "../tests/support/bus.rs"]
 mod bus_fixture;
+#[path = "fleet_watches_live_tests.rs"]
+mod fleet_watches_live_tests;
 #[path = "hub_events_tests.rs"]
 mod hub_events_tests;
 #[path = "bus_live_revoke_tests.rs"]

@@ -1,7 +1,4 @@
-//! Fence the fleet's GitHub watching to the machine holding Entorhinal's
-//! connector-home lease. Plugin, added-server and search acts use this
-//! computer's own sign-ins and run without it; the store's
-//! `connector_home_lease` decides which is which.
+//! Fence fleet work to the machine holding the corresponding Entorhinal lease.
 pub(crate) mod client;
 mod clock;
 mod gate;
@@ -12,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use subc_protocol::ErrorBody;
 
 pub const ROLE: &str = "connector_home";
+pub(crate) const GITHUB_WATCH_ROLE: &str = "watch.github";
 pub const STATUS_OP: &str = "plexus.admin.connector_home.status";
 
 pub trait RolePeer: Send + Sync {
@@ -117,7 +115,7 @@ struct RoleAnswer {
 }
 
 impl RoleAnswer {
-    fn parse(value: &Value) -> Result<Self, ErrorBody> {
+    fn parse(value: &Value, role: &str) -> Result<Self, ErrorBody> {
         let malformed = || ErrorBody {
             code: "peer_protocol_error".into(),
             message: "entorhinal returned a malformed role.read reply".into(),
@@ -130,7 +128,7 @@ impl RoleAnswer {
                 _ => Err(malformed()),
             }
         };
-        if value.get("role").and_then(Value::as_str) != Some(ROLE) {
+        if value.get("role").and_then(Value::as_str) != Some(role) {
             return Err(malformed());
         }
         // Even nullable fields must be present: a partial answer cannot establish ownership.
@@ -200,6 +198,8 @@ impl Snapshot {
     }
 }
 pub struct ConnectorHome {
+    role: &'static str,
+    candidate_reason: Mutex<Option<&'static str>>,
     snapshot: Mutex<Snapshot>,
     read_lane: Mutex<()>,
     peer: Arc<dyn RolePeer>,
@@ -218,6 +218,8 @@ impl ConnectorHome {
         now: impl Fn() -> Option<u64> + Send + Sync + 'static,
     ) -> Self {
         Self {
+            role: ROLE,
+            candidate_reason: Mutex::new(None),
             snapshot: Mutex::new(Snapshot::default()),
             read_lane: Mutex::new(()),
             peer,
@@ -238,6 +240,14 @@ impl ConnectorHome {
             clock::milliseconds,
         )
     }
+
+    pub(crate) fn github_watch(path: &std::path::Path) -> Self {
+        Self {
+            role: GITHUB_WATCH_ROLE,
+            candidate_reason: Mutex::new(Some("watch_state_unavailable")),
+            ..Self::production(path)
+        }
+    }
     /// Refresh the operator's role snapshot. This only changes admission on
     /// Entorhinal versions that explicitly decline to serve leases.
     pub fn refresh(&self) -> Result<Value, ErrorBody> {
@@ -245,16 +255,16 @@ impl ConnectorHome {
         let _read = self.read_lane.lock().unwrap();
         let reply = self
             .peer
-            .call("role.read", json!({"role":ROLE}))
+            .call("role.read", json!({"role":self.role}))
             .and_then(|value| {
-                RoleAnswer::parse(&value)?;
+                RoleAnswer::parse(&value, self.role)?;
                 Ok(value)
             });
         let mut next = self.snapshot.lock().unwrap();
         let before = next.clone();
         match &reply {
             Ok(value) => {
-                let answer = RoleAnswer::parse(value).expect("validated role answer");
+                let answer = RoleAnswer::parse(value, self.role).expect("validated role answer");
                 if answer.confirmed_in_process() {
                     next.state = if !answer.known {
                         "unknown"
@@ -296,7 +306,7 @@ impl ConnectorHome {
             &next.source,
             &next.code,
         ) {
-            eprintln!(info wire: "connector home: {} -> {} epoch={:?} holder_name={:?}", before.state, next.state, next.epoch, next.holder_name);
+            plexus_core::diag!(info wire: "{}: {} -> {} epoch={:?} holder_name={:?}", self.role, before.state, next.state, next.epoch, next.holder_name);
         }
         self.gate.legacy_decision(next.state == "held");
         reply
@@ -333,6 +343,11 @@ impl ConnectorHome {
         let mut status = snapshot.status();
         status["held_elsewhere"] = json!(snapshot.held_elsewhere);
         status["lease"] = self.gate.status();
+        if self.role == GITHUB_WATCH_ROLE {
+            let reason = *self.candidate_reason.lock().unwrap();
+            status["candidate"] = json!(reason.is_none());
+            status["candidateReason"] = json!(reason);
+        }
         status
     }
 
@@ -358,18 +373,23 @@ impl ConnectorHome {
     pub(crate) fn vendor_gate(
         self: &Arc<Self>,
         store: Arc<PlexusStore>,
+        watcher: Arc<Self>,
     ) -> plexus_core::transport::VendorLegGate {
         let home = self.clone();
         plexus_core::transport::VendorLegGate::new(move |connection_id| {
-            if !store.connector_home_lease(connection_id).required() {
-                return Ok(None);
-            }
-            home.begin_act()
+            use plexus_core::transport::{github_watch_leg, GithubWatchLeg};
+            let gate = match github_watch_leg(connection_id) {
+                Some(GithubWatchLeg::Bootstrap) => return Ok(None),
+                Some(GithubWatchLeg::Watching) => &watcher,
+                None if !store.connector_home_lease(connection_id).required() => return Ok(None),
+                None => &home,
+            };
+            gate.begin_act()
                 .map(|admission| {
                     admission
                         .map(|(permit, remaining)| (Box::new(permit) as Box<dyn Send>, remaining))
                 })
-                .map_err(|()| format!("connector home not held: {}", home.refusal_status()))
+                .map_err(|()| format!("connector home not held: {}", gate.refusal_status()))
         })
     }
 
@@ -398,6 +418,22 @@ impl ConnectorHome {
         let home = self.clone();
         Arc::new(move |connection_id: &str| {
             (!home.admits(&store, connection_id)).then(|| home.refusal_status())
+        })
+    }
+
+    pub(crate) fn watching_governance_guard(
+        self: &Arc<Self>,
+        store: Arc<PlexusStore>,
+        watcher: Arc<Self>,
+    ) -> plexus_core::governance::ConnectorHomeGuard {
+        let usual = self.governance_guard(store);
+        Arc::new(move |connection_id| {
+            use plexus_core::transport::{github_watch_leg, GithubWatchLeg};
+            if github_watch_leg(connection_id) == Some(GithubWatchLeg::Watching) {
+                (!watcher.held()).then(|| watcher.refusal_status())
+            } else {
+                usual(connection_id)
+            }
         })
     }
 
@@ -469,7 +505,7 @@ pub enum ActConnection {
 /// Whether a tool's outside effects need the connector-home lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolLease {
-    /// GitHub watching and bot work, which one computer does for the fleet.
+    /// Bot work, which one computer does for the fleet.
     Required,
     /// Search through this computer's own provider connections.
     NotNeeded,
@@ -514,9 +550,9 @@ pub const TOOL_EFFECTS: &[(&str, ToolEffect, ToolLease)] = &[
     ),
     // Every call posts a reaction on GitHub as the agent's bot.
     ("github_react", ToolEffect::Always, ToolLease::Required),
-    // Ensuring a watch can dispatch reads and start background polls. Ending
-    // one also updates the shared subscription on the home store.
-    ("github_watch", ToolEffect::Always, ToolLease::Required),
+    // A flow can request a fleet watch from any computer. Only the two
+    // authorized bootstrap reads run on the submitting computer.
+    ("github_watch", ToolEffect::Always, ToolLease::NotNeeded),
     (
         "connections",
         ToolEffect::Ops(&["connect"]),

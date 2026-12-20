@@ -140,6 +140,17 @@ pub const GITHUB_GRANT_OP: &str = "github.handle.grant";
 pub const GITHUB_BIND_OP: &str = "github.handle.bind";
 pub const GITHUB_UNBIND_OP: &str = "github.handle.unbind";
 
+pub(crate) fn role_declarations(
+    routes: &[plexus_core::web_search::routing::RouteRef],
+) -> std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>> {
+    let mut declarations = plexus_core::web_search::routing::role_declarations(routes);
+    declarations.insert(
+        "role-lease/v1".into(),
+        serde_json::Map::from_iter([("roles".into(), json!(["connector_home", "watch.*"]))]),
+    );
+    declarations
+}
+
 fn published_event_declarations() -> Vec<EventDeclaration> {
     plexus_core::event_key::PUBLISHED_EVENTS
         .iter()
@@ -567,9 +578,7 @@ pub fn build_with_launch_nonce_source(
     // declaration to providers with a live connection. An extra route is
     // harmless meanwhile, since every select offers only routes plexus can
     // serve and routing never chooses outside that offer.
-    .role_declarations(plexus_core::web_search::routing::role_declarations(
-        &plexus_core::web_search::routing::table_routes(),
-    ))
+    .role_declarations(role_declarations(&plexus_core::web_search::routing::table_routes()))
     // Connected Devices uses the audience to forward calls and reads display
     // text only from phone entries. Phones can list plugins and read the
     // overview, policies and audit. When the daemon verifies a production

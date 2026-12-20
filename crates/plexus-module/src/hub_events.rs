@@ -321,12 +321,13 @@ pub(super) fn spawn(
         let _liveness = liveness;
         tokio::select! {
             _ = stop.recv() => {},
-            _ = run(&connection_file, state.store(), &state.health) => {},
+            _ = run(&connection_file, &state) => {},
         }
     })
 }
 
-async fn run(path: &std::path::Path, store: &Arc<PlexusStore>, health: &HealthState) {
+async fn run(path: &std::path::Path, state: &ModuleState) {
+    let health = &state.health;
     let mut failures = 0u32;
     let outage_logged = AtomicBool::new(false);
     loop {
@@ -342,7 +343,7 @@ async fn run(path: &std::path::Path, store: &Arc<PlexusStore>, health: &HealthSt
         }
         .await;
         let code = match connection {
-            Ok(hub) => run_connection(&hub, store, health, &mut failures, &outage_logged).await,
+            Ok(hub) => run_connection(&hub, state, &mut failures, &outage_logged).await,
             Err(code) => code,
         };
         if code != "hub_connection_replaced" {
@@ -356,11 +357,12 @@ async fn run(path: &std::path::Path, store: &Arc<PlexusStore>, health: &HealthSt
 
 async fn run_connection(
     hub: &HubClient,
-    store: &Arc<PlexusStore>,
-    health: &HealthState,
+    state: &ModuleState,
     failures: &mut u32,
     outage_logged: &AtomicBool,
 ) -> &'static str {
+    let store = state.store();
+    let health = &state.health;
     let mut changes = hub.connection_changes();
     let Some(box_id) = hub.box_id() else {
         return "missing_box_id";
@@ -379,6 +381,7 @@ async fn run_connection(
     tokio::select! {
         code = consume(messages, store, health) => code,
         _ = publish_loop(&js, store, outage_logged) => "hub_publisher_stopped",
+        _ = crate::fleet_watches::run(&js, &box_id, state) => "hub_watch_sync_stopped",
         _ = changes.changed() => "hub_connection_replaced",
         _ = transport.wait_for(|state| !matches!(state, cortexkit_bus_client::ConnectionState::Connected)) => "hub_connection_lost",
     }

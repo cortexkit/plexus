@@ -2228,7 +2228,12 @@ where
                     })
                 })
                 .ok_or_else(|| PollCycle::NotEligible {
-                    reason: "outside_public_check_stale".into(),
+                    reason: if outside.missing_grant {
+                        "outside_watch_grant_missing"
+                    } else {
+                        "outside_public_check_stale"
+                    }
+                    .into(),
                 });
         }
         let cache_entry = store.repo_id_cache(&name).map_err(store_failure)?;
