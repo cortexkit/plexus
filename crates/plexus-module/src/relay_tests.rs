@@ -765,6 +765,11 @@ async fn webhook_ci_on_circuit_breaker_watch_is_stored_and_published() {
             "unpublished CI events must survive pruning"
         );
 
+        // Local notices follow the hub consumer's commit, so deliver the
+        // record to this computer through the hub path first.
+        for pending in store.pending_hub_events(64).unwrap() {
+            store.consume_hub_event(&pending).unwrap();
+        }
         let publisher = MockPublisher::default();
         assert_eq!(
             crate::bus::drain_pass(

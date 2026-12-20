@@ -125,6 +125,11 @@ async fn admitted_event_bytes_match_github_in_storage_and_on_publish() {
             event.envelope_v2.as_ref().unwrap().as_bytes().to_vec(),
         ));
 
+        // Local notices follow the hub consumer's commit, so deliver the
+        // record to this computer through the hub path first.
+        for pending in store.pending_hub_events(64).unwrap() {
+            store.consume_hub_event(&pending).unwrap();
+        }
         let publisher = MockPublisher::default();
         assert_eq!(
             crate::bus::drain_pass(&store, &accounts, &publisher, 64)
