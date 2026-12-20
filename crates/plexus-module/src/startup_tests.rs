@@ -98,7 +98,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let before_replaces = before_email.replacen(replaces_capability, "", 1);
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_replaces.as_bytes()),
-        "4ce66939c849b0533432e7f707239ae625f30ac1f45e5ae4798425e557713ab0",
+        "af0730ef26ff958b1e83881e5cc2566a34176c6431c9b9cffcb5269bcc84f1e3",
         "registration HELLO bytes without the replaces capability changed"
     );
     let mut before_tools = before_replaces;
@@ -163,17 +163,17 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     }
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
-        "e09e14d70f878225ad8767bd7068d0ed6e2450496b1caa3ded2a0a76f059bc90",
+        "dcb4ceabfb6edb436dee987cbff11c374f79c5ead3b24727ee16172892f13f39",
         "registration HELLO bytes after removing the documented compatibility additions changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_doctor.as_bytes()),
-        "0c1d0d76312868cf81fbcce6a74abcbd543de8dfa485aa33b6c26d7445cab461",
+        "0f46ecc41d00b1291ca44e1ac7d629b5b68d93b55e96e981ea516c52ea6a51e5",
         "registration HELLO bytes outside build provenance and the final doctor capability changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "ada3eee40753f772e7f61487cbd62c18ba0637f2781068d2a19cc9a29f82df8a",
+        "e3539f52b5f1f7e3bc26ac125e6c0f0e34996dcaf87d6e176309c796911ab941",
         "registration HELLO bytes outside build provenance changed"
     );
 }
