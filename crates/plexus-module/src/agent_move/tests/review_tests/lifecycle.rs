@@ -53,17 +53,21 @@ async fn an_unchanged_live_checkpoint_cannot_be_replaced_by_a_different_app() {
 }
 
 #[tokio::test]
-async fn a_denied_nonce_can_move_back_to_the_machine_that_recorded_the_decision() {
+async fn a_denied_nonce_survives_move_back_after_its_approval_deadline() {
     let (_, source, _, scratch) = crate::test_fixtures::imported_runtime();
+    let (destination, _scratch) = empty_store();
     let db = rusqlite::Connection::open(&scratch).unwrap();
-    let now = plexus_core::now_ms();
+    let deadline = plexus_core::now_ms() + 4_000;
     db.execute("INSERT INTO action_requests(principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,agent_id)
-        VALUES ('direct','denial',?1,'add_reaction','{}','schema','aft','denied',?2,1,?3)", (CONNECTION, now + 60_000, AGENT)).unwrap();
+        VALUES ('direct','denial',?1,'add_reaction','{}','schema','aft','denied',?2,1,?3)", (CONNECTION, deadline, AGENT)).unwrap();
     db.execute("INSERT INTO github_bot_receipt(agent_id,request_nonce,request_fingerprint,state,action_request_id,created_at,updated_at)
         VALUES (?1,'same-nonce','fingerprint','pending_approval','denial',1,1)", [AGENT]).unwrap();
-    let (destination, _scratch) = empty_store();
     let peers = PeersFixture::default();
     stage(&source, &destination, &peers).await;
+    assert!(
+        plexus_core::now_ms() < deadline,
+        "the cut must record the denial before its deadline"
+    );
     let _: ReleaseReply = accepted(
         &source,
         &peers,
@@ -77,6 +81,12 @@ async fn a_denied_nonce_can_move_back_to_the_machine_that_recorded_the_decision(
     let back = params(ARCHIVE, AGENT);
     let _: PrepareReply = accepted(&destination, &peers, Op::Prepare, &back).await;
     let _: ExportReply = accepted(&destination, &peers, Op::Export, &back).await;
+    let until_deadline = (deadline - plexus_core::now_ms() + 10).max(0) as u64;
+    tokio::time::sleep(std::time::Duration::from_millis(until_deadline)).await;
+    assert!(
+        plexus_core::now_ms() >= deadline,
+        "return import must occur after the original deadline"
+    );
     let _: ImportReply = accepted(&source, &peers, Op::Import, &back).await;
     let _: ReleaseReply = accepted(
         &destination,
@@ -95,13 +105,47 @@ async fn a_denied_nonce_can_move_back_to_the_machine_that_recorded_the_decision(
             &json!({}),
             &[],
             None,
-            now + 60_001,
+            plexus_core::now_ms(),
             120,
         )
         .unwrap();
     assert!(
         matches!(claim, Claim::Replay(ref row) if row.refusal_code.as_deref() == Some("approval_denied")),
         "{claim:?}"
+    );
+}
+
+#[tokio::test]
+async fn import_rejects_malformed_refusal_outcome_even_with_a_fallback_code() {
+    let (_, source, _, scratch) = crate::test_fixtures::imported_runtime();
+    let db = rusqlite::Connection::open(&scratch).unwrap();
+    receipt(&db, "refusal", "{}");
+    db.execute(
+        "UPDATE github_bot_receipt SET state='refused',outcome=NULL,refusal_code='approval_denied'",
+        [],
+    )
+    .unwrap();
+    let (destination, _scratch) = empty_store();
+    let peers = PeersFixture::default();
+    let _: PrepareReply = accepted(&source, &peers, Op::Prepare, &scope_cut()).await;
+    {
+        let mut streams = peers.streams.lock().unwrap();
+        let bytes = streams.get_mut(&session_ref(AGENT, CUT)).unwrap();
+        let split = bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+        let mut document: Value = serde_json::from_slice(&bytes[split..]).unwrap();
+        document["receipts"][0]["outcome"] = json!("broken JSON");
+        // The stream digest covers these bytes, so only document
+        // validation can spot the malformed replay body inside the cut.
+        bytes.truncate(split);
+        bytes.extend(plexus_core::jcs::canonicalize(&document).unwrap());
+    }
+    let refusal = run(&destination, &peers, Op::Import, &scope_cut())
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::DigestMismatch);
+    assert_eq!(
+        destination.github_move_step(CUT).unwrap(),
+        cortexkit_role_agent_data::step::Step::None
     );
 }
 
@@ -160,6 +204,77 @@ async fn a_refused_receipt_needs_a_replay_result() {
 
 const PIN: &str = "github.issue_comments.list";
 const MISSING: &str = "github.repo.get";
+
+#[tokio::test]
+async fn activation_applies_newer_receiver_policy_without_repinning_or_enabling_rows() {
+    let (_, source, _, scratch) = crate::test_fixtures::imported_runtime();
+    let db = rusqlite::Connection::open(&scratch).unwrap();
+    let changed = [
+        (PIN, "active"),
+        ("github.issue.get", "quarantined"),
+        ("github.issue.search", "disabled"),
+    ];
+    let mut reviewed = crate::test_fixtures::github_manifest().json;
+    let before = source
+        .catalog_action("direct", CONNECTION, PIN)
+        .unwrap()
+        .unwrap();
+    let severity = if before.severity == "S2" { "S1" } else { "S2" };
+    reviewed["tier"] = json!(severity);
+    let mut original = Vec::new();
+    for (name, status) in changed {
+        db.execute("UPDATE catalog_actions SET status=?1,quarantine_reason=CASE WHEN ?1='quarantined' THEN 'needs review' ELSE NULL END
+                     WHERE connection_id=?2 AND name=?3", (status,CONNECTION,name)).unwrap();
+        original.push(
+            source
+                .catalog_action("direct", CONNECTION, name)
+                .unwrap()
+                .unwrap(),
+        );
+        let declaration = reviewed["actions_baseline"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|action| action["name"] == name)
+            .unwrap();
+        declaration["ask_first"] = json!(true);
+    }
+    assert!(!before.ask_first);
+    db.execute(
+        "DELETE FROM catalog_actions WHERE connection_id=?1 AND name=?2",
+        (CONNECTION, MISSING),
+    )
+    .unwrap();
+
+    let (destination, _scratch) = empty_store();
+    destination
+        .upsert_manifest(
+            plexus_core::storage::CATALOG_PRINCIPAL,
+            &plexus_core::ingest_value(reviewed).unwrap(),
+        )
+        .unwrap();
+    let peers = PeersFixture::default();
+    stage(&source, &destination, &peers).await;
+    run(&destination, &peers, Op::Activate, &scope_cut())
+        .await
+        .unwrap();
+    for old in original {
+        let installed = destination
+            .catalog_action("direct", CONNECTION, &old.name)
+            .unwrap()
+            .unwrap();
+        assert!(installed.ask_first, "{}", old.name);
+        assert_eq!(installed.severity, severity);
+        assert_eq!(installed.schema_hash, old.schema_hash);
+        assert_eq!(installed.schema, old.schema);
+        assert_eq!(installed.status, old.status);
+        assert_eq!(installed.quarantine_reason, old.quarantine_reason);
+    }
+    assert!(destination
+        .catalog_action("direct", CONNECTION, MISSING)
+        .unwrap()
+        .is_none());
+}
 
 async fn frozen_catalog() -> (Arc<PlexusStore>, Scratch, PeersFixture, String) {
     let (_, source, _, scratch) = crate::test_fixtures::imported_runtime();
@@ -380,4 +495,64 @@ async fn a_delayed_release_cannot_unregister_the_current_activation() {
         .await
         .unwrap();
     assert!(!state.runtime.rest_transport.has_connection(CONNECTION));
+}
+
+#[tokio::test]
+async fn a_health_probe_selected_before_release_cannot_register_the_released_bot() {
+    let (_, source, _, scratch) = crate::test_fixtures::imported_runtime();
+    let state = Arc::new(crate::ModuleState {
+        health: Arc::new(crate::health::HealthState::new()),
+        runtime: crate::runtime_for_test(source.clone()),
+    });
+    state
+        .runtime
+        .reconciler
+        .register_connection_transport("direct", CONNECTION, None)
+        .unwrap();
+    assert!(state.runtime.rest_transport.has_connection(CONNECTION));
+    let selected = source
+        .list_connections("direct")
+        .unwrap()
+        .into_iter()
+        .find(|row| row.connection_id == CONNECTION && row.status == "active")
+        .unwrap();
+    let peers = PeersFixture::default();
+    let _: PrepareReply = accepted(&source, &peers, Op::Prepare, &scope_cut()).await;
+    let _: ExportReply = accepted(&source, &peers, Op::Export, &scope_cut()).await;
+    dispatch_live(
+        &state,
+        &peers,
+        &envelope(Op::Release, release_to_holder(scope_cut())),
+    )
+    .await
+    .unwrap();
+    assert!(!state.runtime.rest_transport.has_connection(CONNECTION));
+
+    for status in ["disabled", "revoked"] {
+        if status == "revoked" {
+            rusqlite::Connection::open(&scratch)
+                .unwrap()
+                .execute(
+                    "UPDATE connections SET status='revoked' WHERE connection_id=?1",
+                    [CONNECTION],
+                )
+                .unwrap();
+        }
+        assert!(
+            state
+                .runtime
+                .reconciler
+                .health_probe_connection(
+                    "direct",
+                    &selected.connection_id,
+                    &plexus_core::StubCredentialSource::default()
+                )
+                .is_err(),
+            "{status}"
+        );
+        assert!(
+            !state.runtime.rest_transport.has_connection(CONNECTION),
+            "a stale probe registered a {status} bot"
+        );
+    }
 }

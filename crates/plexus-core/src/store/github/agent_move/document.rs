@@ -135,7 +135,9 @@ impl Receipt {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
         Ok(terminal.map(|(request_id, status, expires_at)| {
-            let code = if expires_at <= now || status == "expired" { "approval_expired" } else { "approval_denied" };
+            // A recorded denial does not change just because its deadline
+            // passed while the receipt was on another computer.
+            let code = if status == "denied" { "approval_denied" } else { "approval_expired" };
             self.state = "refused".into();
             // Terminal replay needs neither authority nor planned effects.
             self.authority_baseline = None;
@@ -386,15 +388,7 @@ impl Document {
                     )
                     && serde_json::from_str::<Vec<crate::github::receipt::Effect>>(&row.effects)
                         .is_ok()
-                    && (row.state != "refused"
-                        || row
-                            .refusal_code
-                            .as_deref()
-                            .is_some_and(|code| !code.is_empty())
-                        || row.outcome.as_deref().is_some_and(|outcome| {
-                            serde_json::from_str::<Value>(outcome)
-                                .is_ok_and(|value| !value.is_null())
-                        }))
+                    && (row.state != "refused" || valid_refusal(row))
             })
     }
 
@@ -560,6 +554,21 @@ impl Document {
         for action in &self.catalog {
             action.insert(conn)?;
         }
+        // The receiver's review governs the installed actions. Refresh only
+        // those rows, leaving their schema pins and operator status intact.
+        let installed: Vec<_> = self
+            .catalog
+            .iter()
+            .map(|action| action.name.clone())
+            .collect();
+        crate::storage::seed_catalog_actions_from_manifest_on_conn(
+            conn,
+            owner,
+            connection,
+            &self.connection.app_key,
+            crate::storage::SeedMode::AddMissing,
+            Some(&installed),
+        )?;
         if !without_key {
             for repo in &self.repositories {
                 conn.execute(
@@ -639,6 +648,16 @@ impl Document {
         )?;
         Ok(())
     }
+}
+
+fn valid_refusal(receipt: &Receipt) -> bool {
+    let has_code = receipt
+        .refusal_code
+        .as_deref()
+        .is_some_and(|code| !code.is_empty());
+    receipt.outcome.as_deref().map_or(has_code, |outcome| {
+        serde_json::from_str::<Value>(outcome).is_ok_and(|value| has_code || !value.is_null())
+    })
 }
 
 fn stable_default_id(connection: &str) -> Option<String> {

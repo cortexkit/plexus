@@ -506,6 +506,17 @@ impl CatalogReconciler {
             .map(|_| ())
     }
 
+    /// Remove an endpoint while holding the same fence as registration. A
+    /// worker that loaded the old row must check its status again before it
+    /// can change the router.
+    pub fn unregister_connection_transport(&self, connection_id: &str) -> Result<(), CatalogError> {
+        let _registration = TRANSPORT_REGISTRATION.lock().map_err(|_| {
+            CatalogError::Store("transport registration lock is unavailable".into())
+        })?;
+        self.unregister_transports(connection_id);
+        Ok(())
+    }
+
     /// Health-probe refresh for one stored connection.
     pub fn health_probe_connection(
         &self,
@@ -773,21 +784,34 @@ impl CatalogReconciler {
         let _registration = TRANSPORT_REGISTRATION.lock().map_err(|_| {
             CatalogError::Store("transport registration lock is unavailable".into())
         })?;
+        if self
+            .store
+            .connection(principal, connection_id)?
+            .is_some_and(|connection| matches!(connection.status.as_str(), "disabled" | "revoked"))
+        {
+            return Err(CatalogError::Store(
+                "connection transport is disabled or revoked".into(),
+            ));
+        }
         let Some(other) = self.store.other_transport_owner(principal, connection_id)? else {
             register();
             return Ok(());
         };
-        self.transport.unregister_connection(connection_id);
-        self.rest_transport.unregister_connection(connection_id);
-        if let Some(route) = &self.route_transport {
-            route.unregister_connection(connection_id);
-        }
+        self.unregister_transports(connection_id);
         crate::diag!(error transport:
             "connection id {connection_id:?} cannot be registered for owners {principal:?} and {other:?}"
         );
         Err(CatalogError::Store(
             "connection transport is ambiguous".into(),
         ))
+    }
+
+    fn unregister_transports(&self, connection_id: &str) {
+        self.transport.unregister_connection(connection_id);
+        self.rest_transport.unregister_connection(connection_id);
+        if let Some(route) = &self.route_transport {
+            route.unregister_connection(connection_id);
+        }
     }
 
     fn refresh_prepared(

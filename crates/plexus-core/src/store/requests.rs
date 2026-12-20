@@ -6,7 +6,9 @@ use super::target_rules::{
 };
 use super::*;
 use crate::consent_card::OPTION_DENY;
-use crate::governance::{scoped_grant_refusal, CatalogDenial, Denial, GrantDenial, PolicyDenial};
+use crate::governance::{
+    scoped_grant_refusal, CatalogDenial, Denial, GrantDenial, PolicyDenial, Reservation,
+};
 
 /// Find a reusable logical-write row for the same principal/connection/action/args/schema.
 /// Pending rows are preferred; approved rows are accepted for re-attempts after a transient
@@ -361,6 +363,53 @@ fn decide_action_request_on_conn(
 }
 
 impl PlexusStore {
+    /// Recheck the exact authority a marked send already claimed, not a
+    /// replacement grant that happens to match the same action.
+    pub(crate) fn marked_write_staleness(
+        &self,
+        reservation: &Reservation,
+        now: i64,
+    ) -> Result<Option<&'static str>, StoreError> {
+        self.inner.with_read(|conn| {
+            let current: Option<(i64, String)> = conn.query_row(
+                "SELECT c.generation,a.risk FROM connections c JOIN catalog_actions a
+                   ON a.principal=c.principal AND a.connection_id=c.connection_id
+                 WHERE c.principal=?1 AND c.connection_id=?2 AND a.name=?3",
+                (&reservation.principal, &reservation.connection_id, &reservation.action),
+                |row| Ok((row.get(0)?,row.get(1)?)),
+            ).optional()?;
+            let Some((generation, risk)) = current else {
+                return Ok(Some("authorization_snapshot_stale"));
+            };
+            if generation != reservation.snapshot.connection {
+                return Ok(Some("authorization_snapshot_stale"));
+            }
+            let mut query = conn.prepare_cached("SELECT grant_id,principal,connection_id,grantee_principal,risk_ceiling,
+                    action_selectors,authority_kind,expires_at,generation FROM call_grants
+                WHERE principal=?1 AND connection_id=?2 AND grant_id=?3 AND authority_kind='invoke'
+                  AND ((?4 IS NULL AND agent_id IS NULL AND grantee_principal=?5 AND grantee_principal<>'*')
+                       OR agent_id=?4) ORDER BY label_priority LIMIT 1")?;
+            let mut matches = |id: &str, generation: i64, agent: Option<&str>| -> rusqlite::Result<bool> {
+                let grant = query.query_row(rusqlite::params![reservation.principal,reservation.connection_id,id,agent,reservation.acting_principal],
+                    |row| super::grants_store::map_grant_row(row, now)).optional()?;
+                Ok(grant.as_ref().is_some_and(|grant| grant.generation == generation)
+                    && scoped_grant_refusal(grant.as_ref(), &reservation.action, &risk, now).is_none())
+            };
+            if !matches(&reservation.grant_id, reservation.snapshot.grant, None)? {
+                return Ok(Some("module_grant_revoked"));
+            }
+            if let Some(pin) = &reservation.agent_grant {
+                let Some(agent) = reservation.attributed_agent_id.as_deref() else {
+                    return Ok(Some("agent_grant_revoked"));
+                };
+                if !matches(&pin.grant_id, pin.generation, Some(agent))? {
+                    return Ok(Some("agent_grant_revoked"));
+                }
+            }
+            Ok(None)
+        })
+    }
+
     /// `scope` is the daemon scope the raising call's route was bound under.
     /// It is stored with the request, with the scope's agent in `agent_id`, so
     /// the approval can be re-checked against that scope when it executes.
@@ -864,15 +913,23 @@ impl PlexusStore {
         decider: &str,
         clock: &dyn Fn() -> i64,
     ) -> Result<bool, Denial> {
+        race_point("action_request_admin_decide");
         self.inner.with_conn_fenced(|conn| {
-            let Some((connection, action, risk)) = conn.query_row(
-                "SELECT r.connection_id,r.action,a.risk FROM action_requests r LEFT JOIN catalog_actions a
+            let Some((connection, action, risk, agent)) = conn.query_row(
+                "SELECT r.connection_id,r.action,a.risk,
+                        (SELECT h.agent_id FROM github_app_handle h WHERE h.connection_principal=r.principal AND h.connection_id=r.connection_id)
+                 FROM action_requests r LEFT JOIN catalog_actions a
                     ON a.principal=r.principal AND a.connection_id=r.connection_id AND a.name=r.action
                  WHERE r.principal=?1 AND r.request_id=?2", (principal,request_id),
-                |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?,row.get::<_, Option<String>>(2)?)),
+                |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?,row.get::<_, Option<String>>(2)?,row.get::<_, Option<String>>(3)?)),
             ).optional()? else {
                 return Ok(Err(Denial::Policy(PolicyDenial::ApprovalMissing)));
             };
+            if let Some(agent) = agent {
+                if let Some(gate) = super::github_store::agent_move::bot_move_gate(conn, &agent)? {
+                    return Ok(Err(Denial::AgentMove(gate)));
+                }
+            }
             let Some(risk) = risk else {
                 return Ok(Err(Denial::Catalog(CatalogDenial::NotFound)));
             };

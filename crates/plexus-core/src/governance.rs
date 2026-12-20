@@ -2677,6 +2677,19 @@ where
                 self.abandon_marked_transmit(reservation);
                 return outcome;
             }
+            if reservation.receipt.is_some() {
+                let stale = self
+                    .store
+                    .marked_write_staleness(reservation, self.now_ms())
+                    .unwrap_or(Some("authorization_snapshot_stale"));
+                if let Some(dimension) = stale {
+                    self.abandon_marked_transmit(reservation);
+                    return self.deny_before_transmit(
+                        reservation,
+                        format!("stale_authority{{{dimension}}}"),
+                    );
+                }
+            }
             crate::transport::mark_call_leaving();
             if reservation.origin == RequestOrigin::Facade {
                 self.transport.dispatch_github_facade(request, &credential)

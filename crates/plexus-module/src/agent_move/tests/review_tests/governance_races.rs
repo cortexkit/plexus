@@ -66,7 +66,21 @@ async fn at_barrier(entered: mpsc::Receiver<()>) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_policy_change_during_final_residence_lookup_stops_a_minted_write() {
-    let (mut state, store, transport, _scratch) = bot_write_fixture("allow");
+    let (state, store, transport, _scratch) = bot_write_fixture("allow");
+    let reply = edit_during_minted_write(state, || {
+        store
+            .set_policy("direct", CONNECTION, "add_reaction", "block", None)
+            .unwrap();
+    })
+    .await;
+    assert_eq!(reply["result"]["status"], "refused", "{reply}");
+    assert!(transport.requests().is_empty());
+}
+
+async fn edit_during_minted_write(
+    mut state: Arc<crate::ModuleState>,
+    edit: impl FnOnce(),
+) -> Value {
     let armed = Arc::new(AtomicBool::new(false));
     let (pause, entered, resume) = Pause::new();
     let registry = Arc::new(PausedResidence {
@@ -88,16 +102,90 @@ async fn a_policy_change_during_final_residence_lookup_stops_a_minted_write() {
             &state,
             "aft",
             Some(bot_stamp()),
-            &bot_request("policy-after-mint"),
+            &bot_request("change-after-mint"),
         )
         .await
     });
     at_barrier(entered).await;
-    store
-        .set_policy("direct", CONNECTION, "add_reaction", "block", None)
-        .unwrap();
+    edit();
     resume.send(()).unwrap();
-    let reply: Value = serde_json::from_slice(&inflight.await.unwrap()).unwrap();
+    serde_json::from_slice(&inflight.await.unwrap()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn narrower_connection_filters_during_residence_lookup_stop_a_minted_write() {
+    let (state, store, transport, _scratch) = bot_write_fixture("allow");
+    store.bind_github_repo("o/y", "app-x").unwrap();
+    let before = store
+        .connection("direct", CONNECTION)
+        .unwrap()
+        .unwrap()
+        .generation;
+    let reply = edit_during_minted_write(state, || {
+        let filters = json!({"values":{"owner":["o"],"repo":["y"]},"write_enabling":["repo"]});
+        assert!(matches!(
+            store
+                .configure_connection_filters_if_admin("direct", CONNECTION, "direct", &filters)
+                .unwrap(),
+            plexus_core::ConfigureOutcome::Configured(_)
+        ));
+        assert!(
+            store
+                .connection("direct", CONNECTION)
+                .unwrap()
+                .unwrap()
+                .generation
+                > before
+        );
+        assert!(store.github_handle_for_repo("o/x").unwrap().is_some());
+    })
+    .await;
+    assert_eq!(reply["result"]["status"], "refused", "{reply}");
+    assert!(transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_matching_grant_cannot_cover_revocation_of_the_pinned_grant() {
+    let (state, store, transport, _scratch) = bot_write_fixture("allow");
+    store
+        .insert_grant(&plexus_core::GrantInput {
+            grant_id: "read-only-reaction-selector".into(),
+            principal: "direct".into(),
+            connection_id: CONNECTION.into(),
+            grantee_principal: "reserved:aft".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["add_reaction".into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let reply = edit_during_minted_write(state, || {
+        assert!(store
+            .revoke_grant("direct", "github-import:app-x:aft")
+            .unwrap());
+        assert!(store
+            .grant_by_id("direct", "read-only-reaction-selector")
+            .unwrap()
+            .is_some());
+    })
+    .await;
+    assert_eq!(reply["result"]["status"], "refused", "{reply}");
+    assert!(transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_pinned_grant_must_cover_the_current_catalog_risk() {
+    let (state, store, transport, scratch) = bot_write_fixture("allow");
+    let before = store
+        .connection("direct", CONNECTION)
+        .unwrap()
+        .unwrap()
+        .generation;
+    let reply = edit_during_minted_write(state, || {
+        // A reviewed risk change updates the catalog independently of the connection.
+        assert_eq!(rusqlite::Connection::open(&scratch).unwrap().execute("UPDATE catalog_actions SET risk='destructive',generation=generation+1 WHERE connection_id=?1 AND name='add_reaction'", [CONNECTION]).unwrap(), 1);
+        assert_eq!(store.connection("direct", CONNECTION).unwrap().unwrap().generation, before);
+    }).await;
     assert_eq!(reply["result"]["status"], "refused", "{reply}");
     assert!(transport.requests().is_empty());
 }

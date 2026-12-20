@@ -127,8 +127,10 @@ async fn reconcile_transport(
                 return Err(unavailable());
             }
         } else {
-            runtime.rest_transport.unregister_connection(&connection);
-            runtime.mcp_transport.unregister_connection(&connection);
+            runtime.reconciler.unregister_connection_transport(&connection).map_err(|error| {
+                plexus_core::diag!(error catalog: "Moved bot transport unregistration failed for {connection}: {error}");
+                unavailable()
+            })?;
         }
         Ok(())
     }).await

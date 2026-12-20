@@ -103,7 +103,7 @@ impl BotMoveGate {
     }
 }
 
-pub(super) fn bot_move_gate(
+pub(in crate::storage) fn bot_move_gate(
     conn: &Connection,
     agent: &str,
 ) -> rusqlite::Result<Option<BotMoveGate>> {
@@ -1102,6 +1102,97 @@ fn bot_rows_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approve_and_deny_cannot_record_a_decision_after_prepare_wins_the_writer() {
+        use crate::storage::{
+            now_ms, plexus_store_descriptor, CatalogActionInput, GrantInput, RACE_HOOK,
+        };
+        use std::sync::Arc;
+
+        const CONNECTION: &str = "github-handle-cut-admin";
+        for approved in [true, false] {
+            let scratch = crate::test_scratch::Scratch::database("move-admin-decision");
+            let store = Arc::new(
+                PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap(),
+            );
+            store
+                .insert_connection("direct", CONNECTION, "github_rest", "active", &json!({}))
+                .unwrap();
+            store
+                .upsert_catalog_action(&CatalogActionInput {
+                    connection_id: CONNECTION.into(),
+                    principal: "direct".into(),
+                    name: "reviewed-read".into(),
+                    title: None,
+                    schema: json!({"type":"object"}),
+                    schema_hash: "schema".into(),
+                    risk: "read".into(),
+                    severity: "S1".into(),
+                    ask_first: true,
+                    status: "active".into(),
+                    quarantine_reason: None,
+                    reconciliation: None,
+                })
+                .unwrap();
+            store
+                .insert_grant(&GrantInput {
+                    grant_id: "cut-admin".into(),
+                    principal: "direct".into(),
+                    connection_id: CONNECTION.into(),
+                    grantee_principal: "operator".into(),
+                    risk_ceiling: "read".into(),
+                    action_selectors: vec!["reviewed-read".into()],
+                    authority_kind: "connection_admin".into(),
+                    expires_at: None,
+                })
+                .unwrap();
+            store.sql_for_test(|conn| {
+                conn.execute("INSERT INTO github_app_handle(app_handle_id,agent_id,app_id,credential_reference,status,connection_principal,connection_id)
+                    VALUES ('cut-admin','agent-cut-admin',7,'github_app:cut-admin','enabled','direct',?1)", [CONNECTION])?;
+                conn.execute("INSERT INTO action_requests(principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,agent_id)
+                    VALUES ('direct','unlinked-read',?1,'reviewed-read','{}','schema','caller','pending',?2,?3,'agent-cut-admin')", (CONNECTION,now_ms()+60_000, now_ms()))?;
+                Ok(())
+            });
+            let request = Request::decode(
+                Op::Prepare.method(),
+                &json!({"cutId":"00000000000000000000000000000001",
+                "refs":[{"ref_kind":"agent","ref":"agent-cut-admin"}]}),
+            )
+            .unwrap();
+            RACE_HOOK.with(|hook| {
+                let store = store.clone();
+                *hook.borrow_mut() = Some((
+                    "action_request_admin_decide",
+                    Box::new(move || {
+                        store.github_move_freeze(&request).unwrap();
+                    }),
+                ));
+            });
+            let error = store
+                .decide_action_request_as_admin(
+                    "direct",
+                    "unlinked-read",
+                    approved,
+                    "operator",
+                    &now_ms,
+                )
+                .unwrap_err();
+            assert_eq!(error.reason_code(), "agent_moving", "approved={approved}");
+            assert!(matches!(
+                store.github_bot_move_gate("agent-cut-admin").unwrap(),
+                Some(BotMoveGate::Moving)
+            ));
+            assert_eq!(
+                store
+                    .action_request("direct", "unlinked-read")
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                "pending"
+            );
+        }
+    }
 
     #[test]
     fn synthetic_move_stream_uses_the_shared_runner_identity() {
