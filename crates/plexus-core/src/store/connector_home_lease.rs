@@ -35,19 +35,6 @@ pub fn search_app_key(app_key: &str) -> bool {
 }
 
 impl PlexusStore {
-    pub(crate) fn is_github_watch_connection(&self, principal: &str, connection_id: &str) -> bool {
-        self.inner
-            .with_read(|conn| {
-                conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM connections WHERE principal = ?1
-                 AND connection_id = ?2 AND app_key IN ('github','github_actions','github_rest'))",
-                    rusqlite::params![principal, connection_id],
-                    |row| row.get::<_, bool>(0),
-                )
-            })
-            .unwrap_or(false)
-    }
-
     /// Classify the acts on one connection. Transports know a connection only
     /// by its bare id, so every stored row with that id must be a catalog
     /// plugin install (owned by the plugin owner, under the installed key) or

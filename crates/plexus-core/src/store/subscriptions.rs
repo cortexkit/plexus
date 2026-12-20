@@ -11,15 +11,28 @@ macro_rules! trigger_subscription_columns {
     };
 }
 const TRIGGER_SUBSCRIPTION_COLUMNS: &str = trigger_subscription_columns!();
-pub(super) const DUE_SUBSCRIPTIONS_SELECT: &str = concat!(
-    "SELECT ",
-    trigger_subscription_columns!(),
-    " FROM trigger_subscriptions
-    WHERE principal = ?1 AND status = 'active'
-    AND (last_polled_at_ms IS NULL OR last_polled_at_ms > ?2 OR (?2 - last_polled_at_ms) >= 1000 *
-        CASE WHEN relay_poll_retry_s > 0 AND consecutive_vendor_failures <= 0
-             THEN min(cadence_s, relay_poll_retry_s) ELSE cadence_s END)
-    ORDER BY created_at_ms, subscription_id"
+macro_rules! due_subscriptions_select {
+    ($extra:literal) => {
+        concat!(
+            "SELECT ",
+            trigger_subscription_columns!(),
+            $extra,
+            " FROM trigger_subscriptions
+              WHERE principal = ?1 AND status = 'active'
+                AND (last_polled_at_ms IS NULL OR last_polled_at_ms > ?2 OR (?2 - last_polled_at_ms) >= 1000 *
+                    CASE WHEN relay_poll_retry_s > 0 AND consecutive_vendor_failures <= 0
+                         THEN min(cadence_s, relay_poll_retry_s) ELSE cadence_s END)
+              ORDER BY created_at_ms, subscription_id"
+        )
+    };
+}
+pub(super) const DUE_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_select!("");
+pub(super) const DUE_SCHEDULER_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_select!(
+    ", cursor_kind <> 'probe' AND EXISTS (
+         SELECT 1 FROM connections c WHERE c.principal = trigger_subscriptions.principal
+           AND c.connection_id = trigger_subscriptions.connection_id
+           AND c.app_key IN ('github','github_actions','github_rest')
+       ) AS github_watch"
 );
 
 pub(super) fn poll_grants_on_conn(
@@ -1288,11 +1301,41 @@ impl PlexusStore {
         principal: &str,
         now_ms: i64,
     ) -> Result<Vec<TriggerSubscription>, StoreError> {
+        self.select_due_subscriptions(DUE_SUBSCRIPTIONS_SELECT, principal, now_ms, |row| {
+            map_trigger_subscription_row(row, now_ms)
+        })
+    }
+
+    /// Fetch each due row with the GitHub flag used to choose its polling lease.
+    /// The relay cadence can defer all of these candidates without polling.
+    pub(crate) fn due_scheduler_subscriptions(
+        &self,
+        principal: &str,
+        now_ms: i64,
+    ) -> Result<Vec<(TriggerSubscription, bool)>, StoreError> {
+        self.select_due_subscriptions(
+            DUE_SCHEDULER_SUBSCRIPTIONS_SELECT,
+            principal,
+            now_ms,
+            |row| {
+                Ok((
+                    map_trigger_subscription_row(row, now_ms)?,
+                    row.get("github_watch")?,
+                ))
+            },
+        )
+    }
+
+    fn select_due_subscriptions<T>(
+        &self,
+        sql: &str,
+        principal: &str,
+        now_ms: i64,
+        map_row: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>, StoreError> {
         self.inner.with_read(|conn| {
-            let mut statement = conn.prepare(DUE_SUBSCRIPTIONS_SELECT)?;
-            let rows = statement.query_map((principal, now_ms), |row| {
-                map_trigger_subscription_row(row, now_ms)
-            })?;
+            let mut statement = conn.prepare(sql)?;
+            let rows = statement.query_map((principal, now_ms), map_row)?;
             rows.collect()
         })
     }

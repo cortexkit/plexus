@@ -65,7 +65,9 @@ impl SqliteStore {
     /// by persistent SQLite triggers. Signal only after the writer commits.
     pub(super) fn watch_fleet_work(&self) -> Result<(), StoreError> {
         let queued = self.fleet_work_queued.clone();
-        let count = self.with_conn_fenced(|conn| {
+        // The function and TEMP triggers belong only to the writer connection.
+        // Registering them doesn't need a fence on the persistent database.
+        self.sqlite.with_conn(|conn| {
             conn.create_scalar_function(
                 "plexus_note_fleet_work", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8,
                 move |_| { queued.store(true, Ordering::Relaxed); Ok(0) },
@@ -81,7 +83,12 @@ impl SqliteStore {
                       AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE hub_phase=0)
                     BEGIN SELECT plexus_note_fleet_work(); END;",
             )?;
-            conn.query_row("SELECT count(*) FROM fleet_watch_local_only", [], |row| row.get::<_, u32>(0))
+            Ok(())
+        })?;
+        let count = self.with_read(|conn| {
+            conn.query_row("SELECT count(*) FROM fleet_watch_local_only", [], |row| {
+                row.get::<_, u32>(0)
+            })
         })?;
         self.local_only_watches
             .store(count as usize, Ordering::Relaxed);

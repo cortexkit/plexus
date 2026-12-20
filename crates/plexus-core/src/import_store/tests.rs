@@ -235,6 +235,85 @@ struct Fixture {
 }
 
 #[test]
+fn fleet_watch_sync_state_survives_cutover_without_new_edits_or_relay_legs() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    drop(source);
+    f.mutate_source(
+        r#"UPDATE app_manifests SET key='github' WHERE principal='system' AND key='app';
+           UPDATE connections SET app_key='github' WHERE principal='direct' AND connection_id='c';
+           UPDATE fleet_watch_sync SET seed_checked=1 WHERE id=1;
+           INSERT INTO fleet_watch_seen(key,revision,body)
+               SELECT key,'42',body FROM fleet_watch_subscription_records WHERE key='s.sub';
+           INSERT INTO fleet_watch_edits(serial,key,seed) VALUES (19,'a.removed',0);
+           INSERT INTO fleet_watch_cursors(key,revision,body) VALUES ('s.sub','42','{"cursor_state":{"watermark":456}}');
+           INSERT INTO fleet_watch_local_only(key,definition_missing) VALUES ('s.sub',0);
+           INSERT INTO fleet_relay_legs(source,revision) VALUES ('github','16');"#,
+    );
+
+    f.import();
+    let imported = f.destination();
+    assert_eq!(
+        scalar::<i64>(&imported, "SELECT count(*) FROM fleet_watch_edits"),
+        1
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &imported,
+            "SELECT serial FROM fleet_watch_edits WHERE key='a.removed'"
+        ),
+        19
+    );
+    assert_eq!(
+        scalar::<String>(
+            &imported,
+            "SELECT revision FROM fleet_watch_seen WHERE key='s.sub'"
+        ),
+        "42"
+    );
+    assert_eq!(
+        scalar::<String>(
+            &imported,
+            "SELECT revision FROM fleet_watch_cursors WHERE key='s.sub'"
+        ),
+        "42"
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &imported,
+            "SELECT body->>'$.cursor_state.watermark' FROM fleet_watch_cursors WHERE key='s.sub'"
+        ),
+        456
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &imported,
+            "SELECT definition_missing FROM fleet_watch_local_only WHERE key='s.sub'"
+        ),
+        0
+    );
+    assert_eq!(
+        scalar::<i64>(&imported, "SELECT count(*) FROM fleet_relay_legs"),
+        0
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &imported,
+            "SELECT seed_checked FROM fleet_watch_sync WHERE id=1"
+        ),
+        1
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &imported,
+            "SELECT applying FROM fleet_watch_sync WHERE id=1"
+        ),
+        0
+    );
+}
+
+#[test]
 fn outside_watch_moves_with_subscription_and_public_check() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
@@ -1121,6 +1200,11 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "event_outbox_failures"
             | "consent_call_keys"
             | "relay_cursor"
+            | "fleet_watch_edits"
+            | "fleet_watch_cursors"
+            | "fleet_watch_seen"
+            | "fleet_watch_local_only"
+            | "fleet_watch_sync"
             | "github_app_handle"
             | "github_attested_probe"
             | "github_repo_binding"
@@ -1163,9 +1247,20 @@ fn production_v23_round_trip_dispositions_and_routing() {
             row.table
         );
         assert_eq!(row.read, row.carried + row.scrubbed);
+        // The destination migration initializes the sync row. A source from
+        // before fleet watching has not had a chance to seed a bucket yet.
+        let destination_count = if row.table == "fleet_watch_sync" {
+            assert_eq!(
+                scalar::<i64>(&new, "SELECT seed_checked FROM fleet_watch_sync"),
+                0
+            );
+            1
+        } else {
+            i64::try_from(carried).unwrap()
+        };
         assert_eq!(
             scalar::<i64>(&new, &format!("SELECT count(*) FROM {}", row.table)),
-            i64::try_from(carried).unwrap()
+            destination_count
         );
     }
     let old = Connection::open(&f.from).unwrap();

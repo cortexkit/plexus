@@ -2265,7 +2265,8 @@ mod tests {
                 std::sync::Arc::new(crate::MockTransport::default()),
             );
             let scheduler = crate::Scheduler::new(engine, 86_400_000)
-                .with_relay_health(std::sync::Arc::new(Relay));
+                .with_relay_health(std::sync::Arc::new(Relay))
+                .with_fleet_watches();
             let principals = ["direct".to_string()];
             // Warm the minute and hourly maintenance gates. All watches are
             // base-cadence due but held by the relay floor, as on an idle daemon.
@@ -2276,7 +2277,7 @@ mod tests {
             println!("idle relay scheduler watches={watches} store_calls={calls}");
             assert_eq!(
                 calls, 4,
-                "fixed reconciliation/approval work, due selection and one pairing snapshot must not grow per watch"
+                "reconciliation, approvals, due selection (including lease classification), and one pairing snapshot must not grow per watch"
             );
         }
     }
@@ -3144,6 +3145,12 @@ mod tests {
                     ),
                     (
                         DUE_SUBSCRIPTIONS_SELECT.to_string(),
+                        vec![1, 2],
+                        "idx_trigger_subscriptions_active_due",
+                        "trigger_subscriptions",
+                    ),
+                    (
+                        subscriptions_store::DUE_SCHEDULER_SUBSCRIPTIONS_SELECT.to_string(),
                         vec![1, 2],
                         "idx_trigger_subscriptions_active_due",
                         "trigger_subscriptions",
