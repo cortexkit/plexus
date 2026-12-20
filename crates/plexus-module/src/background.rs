@@ -598,7 +598,11 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
     {
         let home = &state.runtime.connector_home;
         let watcher = &state.runtime.watch_github;
-        let (mut watch_github, candidate) = watcher.health_status_with_candidate();
+        let crate::connector_home::RoleHealth {
+            status: mut watch_github,
+            candidate,
+            refused,
+        } = watcher.health_snapshot();
         watch_github["localOnly"] = json!(state.store().fleet_watch_local_only_count());
         if candidate && !watcher.held() {
             // Only a computer eligible to watch reports missing GitHub coverage.
@@ -609,6 +613,11 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
                     .as_str()
                     .unwrap_or("another computer");
                 *summary = Some(format!("Standing by: {holder} watches GitHub."));
+            } else if refused {
+                // An explicit reply confirms that the module is ready to watch.
+                // Degrading here would prevent the daemon from marking the
+                // caller so that Entorhinal could allow the next lease request.
+                *summary = Some("Waiting for Agents and Projects to allow GitHub watching.".into());
             } else {
                 if *status == subc_protocol::session::HealthStatus::Ok {
                     *status = subc_protocol::session::HealthStatus::Degraded;

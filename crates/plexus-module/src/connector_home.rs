@@ -176,6 +176,7 @@ struct Snapshot {
     epoch: Option<u64>,
     holder_name: Option<String>,
     code: Option<String>,
+    lease_refusal: Option<String>,
     source: Option<String>,
     checked_at: Option<i64>,
 }
@@ -187,6 +188,7 @@ impl Default for Snapshot {
             epoch: None,
             holder_name: None,
             code: None,
+            lease_refusal: None,
             source: None,
             checked_at: None,
         }
@@ -204,6 +206,12 @@ pub struct ConnectorHome {
     read_lane: Mutex<()>,
     peer: Arc<dyn RolePeer>,
     gate: Arc<gate::Gate>,
+}
+
+pub(crate) struct RoleHealth {
+    pub status: Value,
+    pub candidate: bool,
+    pub refused: bool,
 }
 
 impl ConnectorHome {
@@ -351,10 +359,10 @@ impl ConnectorHome {
         self.snapshot.lock().unwrap().status()
     }
     pub(crate) fn health_status(&self) -> Value {
-        self.health_status_with_candidate().0
+        self.health_snapshot().status
     }
 
-    pub(crate) fn health_status_with_candidate(&self) -> (Value, bool) {
+    pub(crate) fn health_snapshot(&self) -> RoleHealth {
         let snapshot = self.snapshot.lock().unwrap();
         let reason = *self.candidate_reason.lock().unwrap();
         let candidate = reason.is_none();
@@ -364,8 +372,18 @@ impl ConnectorHome {
         if self.role == GITHUB_WATCH_ROLE {
             status["candidate"] = json!(candidate);
             status["candidateReason"] = json!(reason);
+            if let Some(code) = &snapshot.lease_refusal {
+                status["state"] = json!("not_held");
+                status["code"] = json!(code);
+            } else if status["lease"]["holding"] == true {
+                status["state"] = json!("held");
+            }
         }
-        (status, candidate)
+        RoleHealth {
+            status,
+            candidate,
+            refused: snapshot.lease_refusal.is_some(),
+        }
     }
 
     pub(crate) fn refusal_status(&self) -> Value {

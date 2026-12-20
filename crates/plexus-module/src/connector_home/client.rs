@@ -7,7 +7,7 @@ use std::{future, path::Path, sync::Arc, time::Duration};
 use subc_client_rs::{
     CallError, CallOptions, SubcConsumer, SubscribeOptions, Subscription, SubscriptionEnd,
 };
-use subc_protocol::{BindIdentity, ErrorBody, RouteTarget};
+use subc_protocol::{error_codes, BindIdentity, ErrorBody, RouteTarget};
 use tokio::sync::mpsc;
 
 #[cfg(test)]
@@ -47,6 +47,7 @@ fn unavailable() -> ErrorBody {
 enum Exit {
     Stopped,
     Ended(ErrorBody),
+    Refused(ErrorBody),
     Unsupported(ErrorBody),
 }
 
@@ -189,6 +190,12 @@ async fn run_role(
         } else {
             open(&home, &store, connection_file, &mut stop).await
         };
+        // Keep the last refusal while retrying. Only a new outcome replaces it;
+        // opening a new route alone says nothing about whether it will be allowed.
+        home.snapshot.lock().unwrap().lease_refusal = match &exit {
+            Exit::Refused(error) | Exit::Unsupported(error) => Some(error.code.clone()),
+            Exit::Stopped | Exit::Ended(_) => None,
+        };
         home.gate.disconnect();
         match exit {
             Exit::Stopped => return,
@@ -198,13 +205,13 @@ async fn run_role(
                 let _ = blocking_section(|| home.refresh());
                 return;
             }
-            Exit::Unsupported(error) | Exit::Ended(error)
+            Exit::Unsupported(error) | Exit::Refused(error) | Exit::Ended(error)
                 if last_error.as_deref() != Some(error.code.as_str()) =>
             {
                 plexus_core::diag!(warn wire: "{} lease unavailable ({})", home.role, error.code);
                 last_error = Some(error.code);
             }
-            Exit::Unsupported(_) | Exit::Ended(_) => {}
+            Exit::Unsupported(_) | Exit::Refused(_) | Exit::Ended(_) => {}
         }
         tokio::select! {
             _ = stop.recv() => return,
@@ -342,7 +349,11 @@ async fn watch<'a>(
                         Err(_) => return Exit::Ended(failure("store_failure", "cannot journal role lease generation")),
                     }
                 }
+                // Acknowledgement and the generation journal, not just receipt
+                // of a frame, establish the new lease decision.
+                let mut snapshot = home.snapshot.lock().unwrap();
                 home.gate.confirm(notice);
+                snapshot.lease_refusal = None;
             }
             yielded = yield_reply(&mut yielding) => {
                 yielding = None;
@@ -366,25 +377,33 @@ async fn yield_reply(pending: &mut Option<Reply<'_>>) -> Option<bool> {
 
 fn ended(end: SubscriptionEnd, got_notice: bool) -> Exit {
     match end {
-        SubscriptionEnd::Error(error)
-            if !got_notice && matches!(error.code.as_str(), "unknown_method" | "unsupported") =>
-        {
-            Exit::Unsupported(error)
-        }
-        SubscriptionEnd::Error(error) => Exit::Ended(error),
+        SubscriptionEnd::Error(error) => lease_reply_error(error, got_notice),
         // Some management handlers encode the refusal in a unary reply instead
         // of sending an Error frame. Never accept a unary success as a watch.
         SubscriptionEnd::Response(bytes) if !got_notice => {
             match serde_json::from_slice(&bytes).map(role_reply) {
-                Ok(Err(error))
-                    if matches!(error.code.as_str(), "unknown_method" | "unsupported") =>
-                {
-                    Exit::Unsupported(error)
-                }
-                Ok(Err(error)) => Exit::Ended(error),
+                Ok(Err(error)) => lease_reply_error(error, false),
                 _ => Exit::Ended(malformed()),
             }
         }
         _ => Exit::Ended(unavailable()),
+    }
+}
+
+fn lease_reply_error(error: ErrorBody, got_notice: bool) -> Exit {
+    match error.code.as_str() {
+        "unknown_method" | "unsupported" if !got_notice => Exit::Unsupported(error),
+        // A route failure can arrive as an error frame without a target reply.
+        "unavailable"
+        | "timeout"
+        | "transport_error"
+        | "outcome_unknown"
+        | "peer_protocol_error"
+        | error_codes::MODULE_TIMEOUT
+        | error_codes::TARGET_UNAVAILABLE
+        | error_codes::MODULE_WARMING
+        | error_codes::MODULE_RELOADING
+        | error_codes::ROUTE_BUSY => Exit::Ended(error),
+        _ => Exit::Refused(error),
     }
 }

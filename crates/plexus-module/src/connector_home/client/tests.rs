@@ -1,6 +1,9 @@
 use super::*;
-use crate::connector_home::RolePeer;
 use crate::test_fixtures::entorhinal_wire::{accept_route, recv, send, EPOCH, LIMIT};
+use crate::{
+    connector_home::{RolePeer, GITHUB_WATCH_ROLE},
+    github_read_frame_tests::github_watch_tests::{ensure, Fixture},
+};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::rest_api::RestConfig;
 use plexus_core::test_scratch::Scratch;
@@ -18,6 +21,172 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 const CHANNEL: u16 = 33;
+const WAITING: &str = "Waiting for Agents and Projects to allow GitHub watching.";
+
+fn health(state: &crate::ModuleState) -> Value {
+    serde_json::to_value(crate::background::connector_home_health(state)).unwrap()
+}
+
+async fn wait_until(message: &str, mut condition: impl FnMut() -> bool) {
+    timeout(LIMIT, async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(message);
+}
+
+async fn refuse_watch(rig: &mut Rig) {
+    rig.terminal(
+        FrameType::Error,
+        serde_json::to_vec(&json!({
+            "code":"caller_forbidden","message":"this caller may not open the lease"
+        }))
+        .unwrap(),
+    )
+    .await;
+    rig.expect_route_close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_refusal_is_healthy_and_retry_starts_polling_and_both_relays() {
+    let mut watching = Fixture::new();
+    let expires = plexus_core::now_ms() + 86_400_000;
+    let response = watching
+        .watch(
+            ensure("outside/repo", 7, expires),
+            "flow-lease",
+            Some("agent-lease"),
+        )
+        .await;
+    assert_eq!(response["result"]["watch"], "outside", "{response}");
+    let mut rig = Rig::for_role(100_000, GITHUB_WATCH_ROLE, Some(watching.store.clone())).await;
+    // The local mirror is caught up before either background worker starts.
+    for (offset, edit) in rig
+        .store
+        .pending_fleet_watch_edits(10)
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        rig.store
+            .finish_fleet_watch_edit(edit, Some((1 + offset as u64, &edit.body)))
+            .unwrap();
+    }
+    watching.mock.set_response_for_method(
+        "list_issues",
+        "",
+        plexus_core::MockResponse::Success(json!({"issues":[]})),
+    );
+    let runtime = &mut Arc::get_mut(&mut watching.runtime).unwrap().runtime;
+    runtime.connector_home = Arc::new(ConnectorHome::unavailable());
+    runtime.watch_github = rig.home.clone();
+    runtime.fleet_watch_ready = Some(tokio::sync::watch::channel(true).0);
+    let state = watching.runtime.clone();
+    let github = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let apps = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (schedule_stop, schedule_rx) = mpsc::channel(1);
+    let scheduler = crate::test_support::spawn_test_scheduler(state.clone(), schedule_rx);
+    let (relay_stop, relay_rx) = mpsc::channel(1);
+    let relays = crate::relay::spawn_with_urls(
+        state.clone(),
+        relay_rx,
+        format!("ws://{}", github.local_addr().unwrap()),
+        format!("ws://{}", apps.local_addr().unwrap()),
+    );
+
+    refuse_watch(&mut rig).await;
+    wait_until("health records the refusal", || {
+        health(&state)["metrics"]["watchGithub"]["code"] == "caller_forbidden"
+    })
+    .await;
+    wait_until("scheduler and relays start in standby", || {
+        let relays = state.health.relay.status();
+        let sources = relays["sources"].as_array().unwrap();
+        sources.len() == 2
+            && sources.iter().all(|source| source["state"] == "not_home")
+            && health(&state)["metrics"]["schedulerPassAgeMs"].is_number()
+    })
+    .await;
+    let report = health(&state);
+    assert_eq!(report["status"], "ok", "{report}");
+    assert!(report["detail"].is_null());
+    assert_eq!(report["summary"], WAITING);
+    assert_eq!(report["metrics"]["watchGithub"]["candidate"], true);
+    assert_eq!(report["metrics"]["watchGithub"]["state"], "not_held");
+    assert!(rig.home.begin_act().is_err());
+    assert!(!watching
+        .mock
+        .requests()
+        .iter()
+        .any(|request| request.action == "list_issues"));
+
+    // The lease client opens the second watch on its normal retry path; only
+    // the Entorhinal double changes its answer.
+    (rig.socket, rig.stream_corr) =
+        accept_role_watch(&rig.listener, &rig.connection, GITHUB_WATCH_ROLE).await;
+    assert_eq!(health(&state)["summary"], WAITING);
+    rig.notice(body(&samples("holding")[0], 0)).await;
+    rig.decision(true).await;
+    let report = health(&state);
+    assert_eq!(report["status"], "ok", "{report}");
+    assert!(report["summary"].is_null());
+    assert_eq!(report["metrics"]["watchGithub"]["state"], "held");
+    assert!(report["metrics"]["watchGithub"]["code"].is_null());
+    wait_until("scheduler polls after the lease grant", || {
+        watching
+            .mock
+            .requests()
+            .iter()
+            .any(|request| request.action == "list_issues")
+    })
+    .await;
+    let (_github_live, _apps_live) = timeout(LIMIT, async {
+        async fn accept_websocket(
+            listener: TcpListener,
+        ) -> tokio_tungstenite::WebSocketStream<TcpStream> {
+            let (socket, _) = listener.accept().await.unwrap();
+            tokio_tungstenite::accept_async(socket).await.unwrap()
+        }
+        tokio::join!(accept_websocket(github), accept_websocket(apps))
+    })
+    .await
+    .expect("both relay sources should dial automatically after the grant");
+
+    drop(schedule_stop);
+    drop(relay_stop);
+    timeout(LIMIT, scheduler).await.unwrap().unwrap();
+    timeout(LIMIT, relays).await.unwrap().unwrap();
+    rig.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_watch_without_a_reply_is_degraded_even_after_a_refusal() {
+    let mut rig = Rig::for_role(100_000, GITHUB_WATCH_ROLE, None).await;
+    let mut runtime = crate::runtime_for_test(rig.store.clone());
+    runtime.watch_github = rig.home.clone();
+    let state = crate::ModuleState {
+        runtime,
+        health: Arc::new(crate::health::HealthState::new()),
+    };
+    refuse_watch(&mut rig).await;
+    wait_until("target refusal is visible", || {
+        health(&state)["summary"] == WAITING
+    })
+    .await;
+    (rig.socket, rig.stream_corr) =
+        accept_role_watch(&rig.listener, &rig.connection, GITHUB_WATCH_ROLE).await;
+    rig.socket.shutdown().await.unwrap();
+    wait_until("lost route degrades health", || {
+        health(&state)["status"] == "degraded"
+    })
+    .await;
+    let report = health(&state);
+    assert_eq!(report["detail"], "connector_home_not_held");
+    assert!(report["metrics"]["watchGithub"]["code"].is_null());
+    rig.finish().await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
@@ -153,19 +322,31 @@ struct Rig {
 }
 
 async fn accept_watch(listener: &TcpListener, connection: &ConnectionInfo) -> (TcpStream, u64) {
+    accept_role_watch(listener, connection, ROLE).await
+}
+
+async fn accept_role_watch(
+    listener: &TcpListener,
+    connection: &ConnectionInfo,
+    role: &str,
+) -> (TcpStream, u64) {
     let mut socket = accept_route(listener, connection, CHANNEL).await;
     let watch = recv(&mut socket).await;
     assert_eq!(watch.header.ty, FrameType::Request);
     assert_eq!((watch.header.channel, watch.header.epoch), (CHANNEL, EPOCH));
     assert_eq!(
         watch.body,
-        br#"{"method":"role.lease","params":{"role":"connector_home"}}"#
+        request_bytes("role.lease", json!({"role":role}))
     );
     (socket, watch.header.corr)
 }
 
 impl Rig {
     async fn new(now: u64) -> Self {
+        Self::for_role(now, ROLE, None).await
+    }
+
+    async fn for_role(now: u64, role: &'static str, store: Option<Arc<PlexusStore>>) -> Self {
         let scratch = Scratch::directory("connector-home-lease");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let connection = ConnectionInfo {
@@ -182,28 +363,33 @@ impl Rig {
         };
         let path = scratch.join("connection.json");
         connection_file::write_atomic(&path, &connection).unwrap();
-        let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
-                module_id: "plexus".into(),
-                storage_namespace: "lease-test".into(),
-                isolation: Isolation::Module,
-                backend: StorageBackend::Sqlite {
-                    path: scratch.join("store.db").to_string_lossy().into(),
-                },
-            })
-            .unwrap(),
-        );
+        let store = store.unwrap_or_else(|| {
+            Arc::new(
+                PlexusStore::open(&StorageDescriptor {
+                    module_id: "plexus".into(),
+                    storage_namespace: "lease-test".into(),
+                    isolation: Isolation::Module,
+                    backend: StorageBackend::Sqlite {
+                        path: scratch.join("store.db").to_string_lossy().into(),
+                    },
+                })
+                .unwrap(),
+            )
+        });
         let now = Arc::new(AtomicU64::new(now));
         let clock = now.clone();
         let reader = Arc::new(OldReader::default());
-        let home = Arc::new(ConnectorHome::with_gate(reader.clone(), false, move || {
-            Some(clock.load(Ordering::SeqCst))
-        }));
+        let home = Arc::new(ConnectorHome {
+            role,
+            ..ConnectorHome::with_gate(reader.clone(), false, move || {
+                Some(clock.load(Ordering::SeqCst))
+            })
+        });
         let (stop, rx) = mpsc::channel(1);
         let task_home = home.clone();
         let task_store = store.clone();
         let task = tokio::spawn(async move { run(task_home, task_store, &path, rx).await });
-        let (socket, stream_corr) = accept_watch(&listener, &connection).await;
+        let (socket, stream_corr) = accept_role_watch(&listener, &connection, role).await;
         Self {
             _scratch: scratch,
             now,
@@ -236,12 +422,10 @@ impl Rig {
         )
         .await;
         let seq = body["seq"].as_u64().unwrap();
-        self.unary(
-            format!(
-                r#"{{"method":"role.lease.ack","params":{{"role":"connector_home","seq":{seq}}}}}"#
-            )
-            .as_bytes(),
-        )
+        self.unary(&request_bytes(
+            "role.lease.ack",
+            json!({"role":self.home.role,"seq":seq}),
+        ))
         .await
     }
 
