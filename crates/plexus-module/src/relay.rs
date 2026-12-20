@@ -1083,11 +1083,22 @@ pub(crate) fn spawn(
     state: Arc<ModuleState>,
     stop: mpsc::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
+    spawn_with_urls(state, stop, URL, APPS_URL)
+}
+
+pub(super) fn spawn_with_urls(
+    state: Arc<ModuleState>,
+    stop: mpsc::Receiver<()>,
+    github_url: impl AsRef<str> + Send + 'static,
+    apps_url: impl AsRef<str> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let github_url = github_url.as_ref();
+        let apps_url = apps_url.as_ref();
         let Some(ready) = &state.runtime.fleet_watch_ready else {
             return run_sources(
-                URL,
-                Some(APPS_URL),
+                github_url,
+                Some(apps_url),
                 state.store().clone(),
                 state.runtime.credential_source().clone(),
                 state.runtime.watch_github.clone(),
@@ -1108,7 +1119,7 @@ pub(crate) fn spawn(
                 _ = stop.recv() => return,
                 _ = ready.wait_for(|ready| !*ready) => {},
                 _ = run_sources_inner(
-                    URL, Some(APPS_URL), state.store().clone(), state.runtime.credential_source().clone(),
+                    github_url, Some(apps_url), state.store().clone(), state.runtime.credential_source().clone(),
                     state.runtime.watch_github.clone(), &state.health.relay, on_disconnect, true,
                 ) => return,
             }
