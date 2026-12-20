@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-sheets",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Google Sheets",
+  "summary": "Read and edit spreadsheets in Google Sheets.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "d50674f7e9c0856e993053ea7c62e05ef743f95fa8ae3f58d91cd3a719272e67",
+      "bytes": 497
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "685d97bb42035b10877b5725733f61a5b4f3d250292fb3a7911b14c2fb7d2944",
+      "bytes": 246
+    },
+    {
+      "path": "skills/google-sheets-guide/SKILL.md",
+      "sha256": "11dabe1ddbc20f3cb422308292777734db8edf420a5235be092debaa74e1c4c2",
+      "bytes": 896
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.google_sheets/v1",
+      "guide": "skills/google-sheets-guide/SKILL.md"
+    }
+  }
+}

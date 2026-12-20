@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "google-drive": {
+      "type": "streamable-http",
+      "url": "https://drivemcp.googleapis.com/mcp/v1self",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/drive.file",
+              "https://www.googleapis.com/auth/drive.readonly"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

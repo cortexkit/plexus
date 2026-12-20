@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "google-calendar",
+  "displayName": "Google Calendar",
+  "description": "Find and manage events in Google Calendar.",
+  "version": "1.0.0",
+  "license": "MIT"
+}
