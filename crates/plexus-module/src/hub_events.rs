@@ -364,6 +364,9 @@ async fn run_connection(
     let store = state.store();
     let health = &state.health;
     let mut changes = hub.connection_changes();
+    // The receiver is a clone of the client's own and may hold a replacement
+    // made before this round. Only one made after it ends the round.
+    changes.borrow_and_update();
     let Some(box_id) = hub.box_id() else {
         return "missing_box_id";
     };

@@ -204,6 +204,9 @@ pub(crate) fn spawn_session_watches(
 ) -> Result<WakeTask, String> {
     let account = account.clone();
     let mut changes = client.connection_changes();
+    // A clone of the client's receiver may hold a replacement made before this
+    // watch opened; only later ones should reopen it.
+    changes.borrow_and_update();
     let mut watch = spawn_change_watch(state.clone(), client.connection(), &account)?;
     Ok(WakeTask(tokio::spawn(async move {
         loop {
