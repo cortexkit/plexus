@@ -832,7 +832,7 @@ async fn live_daemon_proves_hello_empty_connections_health_and_deny() {
     else {
         panic!("expected supervisor health probe response");
     };
-    assert_eq!(status, HealthStatus::Ok);
+    assert_eq!(status, HealthStatus::Ok, "{}", String::from_utf8_lossy(&health.body));
 
     let (writer, mut responses) = tokio::sync::mpsc::channel(4);
     let untrusted_bind = Frame::build(
@@ -3325,8 +3325,12 @@ async fn vault_route_fixture() {
             match bound.get(&(frame.header.channel, frame.header.epoch)) {
                 Some(Some(principal)) if *principal == plexus => {
                     if roles {
-                        assert_eq!(request["params"], json!({"role":"connector_home"}));
-                        json!({"result":{"role":"connector_home","epoch":1,"known":true,"stale":false,"holder":"test-member","holder_name":"Test machine","held_here":true,"source":"cloud"}})
+                        // Service Connections reads its connector role and,
+                        // for GitHub watching, its `watch.github` role.
+                        let role = request["params"]["role"].as_str().unwrap_or_default();
+                        assert!(matches!(role, "connector_home" | "watch.github"), "{request}");
+                        assert_eq!(request["params"].as_object().map(|p| p.len()), Some(1), "{request}");
+                        json!({"result":{"role":role,"epoch":1,"known":true,"stale":false,"holder":"test-member","holder_name":"Test machine","held_here":true,"source":"cloud"}})
                     } else {
                         if let Some(log) = &read_log {
                             use std::io::Write;
