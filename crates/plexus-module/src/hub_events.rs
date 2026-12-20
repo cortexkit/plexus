@@ -31,6 +31,15 @@ const IDLE: Duration = Duration::from_secs(30);
 const PUBLISH_BATCH: u32 = 16;
 const MODULE: &str = "plexus";
 
+/// Name the failed step and log the bus client's own reason. The reason
+/// strings carry subjects and server replies, never credentials.
+fn because<E: std::fmt::Display>(code: &'static str) -> impl FnOnce(E) -> &'static str {
+    move |error| {
+        plexus_core::diag!(info bus: "GitHub hub events: {code}: {error}");
+        code
+    }
+}
+
 fn github_subject(kind: &str) -> String {
     let prefix = HUB_PLEXUS_EVENTS_SUBJECT.trim_end_matches('>');
     format!("{prefix}github.{kind}")
@@ -71,9 +80,9 @@ pub(super) async fn publish_event(
     let ack = js
         .publish_with_headers(subject, headers, body.into())
         .await
-        .map_err(|_| "publish_event")?
+        .map_err(because("publish_event"))?
         .await
-        .map_err(|_| "publish_event_ack")?;
+        .map_err(because("publish_event_ack"))?;
     if ack.stream != HUB_PLEXUS_EVENTS_STREAM {
         return Err("publish_wrong_stream");
     }
@@ -134,17 +143,17 @@ pub(super) async fn subscribe(
     let stream = js
         .get_stream(HUB_PLEXUS_EVENTS_STREAM)
         .await
-        .map_err(|_| "open_event_stream")?;
+        .map_err(because("open_event_stream"))?;
     let config = consumer_config(box_id, ack_wait);
     let name = config.durable_name.clone().expect("consumer is durable");
     let mut consumer = stream
         .get_or_create_consumer(&name, config)
         .await
-        .map_err(|_| "open_event_consumer")?;
+        .map_err(because("open_event_consumer"))?;
     let messages = consumer
         .messages()
         .await
-        .map_err(|_| "subscribe_event_consumer")?;
+        .map_err(because("subscribe_event_consumer"))?;
     // A Core NATS subscribe queues a command, so its return does not prove
     // that the server accepted the delivery subject and sees interest in it.
     tokio::time::timeout(HEARTBEAT, async {
@@ -152,7 +161,7 @@ pub(super) async fn subscribe(
             if consumer
                 .info()
                 .await
-                .map_err(|_| "event_consumer_info")?
+                .map_err(because("event_consumer_info"))?
                 .push_bound
             {
                 return Ok(messages);
@@ -324,12 +333,12 @@ async fn run(path: &std::path::Path, store: &Arc<PlexusStore>, health: &HealthSt
         let connection = async {
             let subc = SubcConsumer::connect(path, ConsumerOptions::default())
                 .await
-                .map_err(|_| "open_credential_route")?;
+                .map_err(because("open_credential_route"))?;
             let mut opts = BusClientOptions::new(MODULE).map_err(|_| "hub_options")?;
             opts.startup_grace = Duration::ZERO;
             HubClient::connect(Arc::new(subc), opts)
                 .await
-                .map_err(|_| "open_hub")
+                .map_err(because("open_hub"))
         }
         .await;
         let code = match connection {
