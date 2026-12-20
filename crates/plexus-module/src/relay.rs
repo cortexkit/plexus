@@ -40,10 +40,8 @@ const CREDENTIAL: &str = "relay:github";
 const APPS_URL: &str = "wss://hooks.cortexkit.io/v1/relay/github-apps/ws";
 const APPS_CREDENTIAL: &str = "relay:github-apps";
 const CREDENTIAL_RECHECK: Duration = Duration::from_secs(300);
-/// How soon to try again after the connector home was not held. The home is
-/// re-read every 30 seconds by the module's claim task (and again by `dial`),
-/// so waiting the full credential recheck would leave the relay down for up
-/// to five minutes after this machine regains the claim.
+/// Backstop for rechecking admission while on standby. A published admission
+/// change wakes the relay without waiting for this timer.
 const NOT_HOME_RECHECK: Duration = Duration::from_secs(30);
 const INITIAL_CREDENTIAL_RECHECK: Duration = Duration::from_secs(5);
 const HEALTHY_RELAY_WINDOW: Duration = Duration::from_secs(3600);
@@ -652,8 +650,8 @@ fn log_transition(source: Source, state: State, cause: Option<RejectionCause>) {
     if source == Source::Apps {
         match (state, cause) {
             (State::NoCredential, _) => {}
-            (State::Connected, _) => {
-                plexus_core::diag!(info relay: "relay github-apps state changed: connected")
+            (State::Connected | State::NotHome, _) => {
+                plexus_core::diag!(info relay: "relay github-apps state changed: {}", state.name())
             }
             (_, Some(cause)) => {
                 plexus_core::diag!(warn relay: "relay github-apps state changed: {} cause={}", state.name(), cause.name())
@@ -665,8 +663,8 @@ fn log_transition(source: Source, state: State, cause: Option<RejectionCause>) {
         return;
     }
     match (state, cause) {
-        (State::Connected, _) => {
-            eprintln!(info relay: "relay state changed: {}", state.name());
+        (State::Connected | State::NotHome, _) => {
+            plexus_core::diag!(info relay: "relay state changed: {}", state.name());
         }
         (State::CredentialRejected, Some(cause)) => {
             eprintln!(warn relay: "relay state changed: {} cause={}", state.name(), cause.name());
@@ -1120,6 +1118,13 @@ async fn run_connections(
     let mut claim = home.decisions();
     loop {
         tokio::select! { _ = claim.changed() => {}, _ = tokio::time::sleep(delay) => {} }
+        if !home.held() {
+            if status.state(source) != State::NotHome {
+                status.transition(source, State::NotHome, None);
+            }
+            delay = NOT_HOME_RECHECK;
+            continue;
+        }
         let provider = credentials.clone();
         let credential =
             tokio::task::spawn_blocking(move || provider.get_by_id(source.credential())).await;

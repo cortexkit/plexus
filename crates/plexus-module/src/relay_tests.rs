@@ -1443,6 +1443,95 @@ impl crate::connector_home::RolePeer for Claim {
         )
     }
 }
+
+#[tokio::test]
+async fn standby_relay_skips_credentials_and_warns_neither_source() {
+    const TEST: &str = "relay::tests::standby_relay_skips_credentials_and_warns_neither_source";
+    if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
+        let prepared = prepare_relay_log_fixture("relay-standby-log");
+        let output = crate::bounded::child_output(
+            std::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args(["--exact", TEST, "--nocapture"])
+                .env("PLEXUS_LOG_STDERR_CHILD", "1")
+                .env(PREPARED_RELAY_LOG_STORE, prepared.path()),
+            "standby relay diagnostic test child",
+        )
+        .expect("run relay diagnostic fixture");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let relay_lines: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| cortexkit_log::parse_line(line).ok())
+            .filter(|line| line.logger == "plexus.relay")
+            .collect();
+        assert!(
+            relay_lines
+                .iter()
+                .all(|line| line.level != cortexkit_log::ParsedLevel::Warn),
+            "standby relay must not warn: {stderr}"
+        );
+        assert_eq!(relay_lines.len(), 2, "one transition per source: {stderr}");
+        return;
+    }
+
+    struct MissingCredentials(std::sync::atomic::AtomicUsize);
+    impl CredentialSource for MissingCredentials {
+        fn get_by_id(
+            &self,
+            _: &str,
+        ) -> Result<plexus_core::ResolvedCredential, plexus_core::CredentialError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(plexus_core::CredentialError::Permanent(
+                plexus_core::PermanentCredentialError::NotFound,
+            ))
+        }
+    }
+
+    diagnostic_logging::init_child();
+    let (_scratch, store, _) = relay_log_fixture("relay-standby-log");
+    let home = Arc::new(ConnectorHome::new(Arc::new(Claim {
+        held: false.into(),
+        reads: 0.into(),
+    })));
+    home.refresh().unwrap();
+
+    for (index, source) in [Source::Github, Source::Apps].into_iter().enumerate() {
+        let status = Status::default();
+        let credentials = Arc::new(MissingCredentials(0.into()));
+        let relay = run_connections(
+            source,
+            "unused on standby",
+            store.clone(),
+            credentials.clone(),
+            home.clone(),
+            &status,
+        );
+        tokio::pin!(relay);
+        // Let the first pass finish with a real clock, so a regression has time
+        // to complete the credential lookup on the blocking pool.
+        tokio::select! {
+            _ = &mut relay => panic!("standby relay loop stopped"),
+            _ = bounded(status.1.notified()) => {},
+        }
+        tokio::time::pause();
+        for _ in 0..3 {
+            tokio::select! {
+                biased;
+                _ = &mut relay => panic!("standby relay loop stopped"),
+                _ = tokio::time::sleep(NOT_HOME_RECHECK + Duration::from_millis(1)) => {},
+            }
+        }
+        tokio::time::resume();
+        assert_eq!(
+            credentials.0.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "{} must not look up credentials on standby",
+            source.name(),
+        );
+        assert_eq!(status.status()["sources"][index]["state"], "not_home");
+    }
+}
+
 #[tokio::test]
 async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -1497,9 +1586,8 @@ async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
     let mut home_changes = home.decisions();
     let retry_started = Arc::new(tokio::sync::Notify::new());
     let (release_retry, wait_retry) = std::sync::mpsc::channel();
-    // The refresh triggered by a 4009 close also publishes a claim-change wake.
-    // Gate the next credential lookup before its pre-dial refresh, so that later
-    // refresh cannot satisfy the assertion about handling the close.
+    // If handling 4009 skips its immediate refresh, a retry while the cached
+    // claim is still held would reach this lookup before it can refresh in dial.
     let credentials = Arc::new(RetryCredentials {
         source: StubCredentialSource::with_default_success(b"secret".to_vec()),
         reads: 0.into(),
@@ -1532,21 +1620,17 @@ async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
         }
     })
     .await;
-    // Pause only the test's observer after the home-change notification. The
-    // exact count must remain stable while the next attempt waits at the
-    // credential fence, even when the test does not assert promptly.
-    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(
         refreshed_before_retry && !*home_changes.borrow(),
         "4009 must immediately recheck connector home"
     );
+    wait_state(&status, State::NotHome).await;
     assert_eq!(
         claim.reads.load(SeqCst),
         4,
         "4009 must immediately recheck connector home"
     );
-    wait_state(&status, State::Reconnecting).await;
-    assert_eq!(status.degraded_message(), Some(SUPERSEDED_MESSAGE));
+    assert_eq!(status.degraded_message(), None);
     drop(stop);
     drop(release_retry);
     bounded(task).await.unwrap();
@@ -2258,10 +2342,8 @@ async fn an_unserved_source_is_retried_after_the_recheck_interval() {
     bounded(task).await.unwrap();
 }
 
-/// After the connector home was not held, the relay tries again soon after
-/// this machine regains it, not after a fixed five minutes.
 #[tokio::test]
-async fn a_regained_connector_home_redials_within_the_claim_refresh_interval() {
+async fn a_legacy_role_read_wakes_the_standby_relay() {
     use std::sync::atomic::Ordering::SeqCst;
     let (_scratch, store, _) = fixture("relay-home-regained");
     let claim = Arc::new(Claim {
@@ -2269,10 +2351,12 @@ async fn a_regained_connector_home_redials_within_the_claim_refresh_interval() {
         reads: 0.into(),
     });
     let home = Arc::new(ConnectorHome::new(claim.clone()));
+    home.refresh().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
     let status = Arc::new(Status::default());
     let task_status = status.clone();
+    let task_home = home.clone();
     let (stop, rx) = mpsc::channel(1);
     let task = tokio::spawn(async move {
         run(
@@ -2281,39 +2365,22 @@ async fn a_regained_connector_home_redials_within_the_claim_refresh_interval() {
             Arc::new(StubCredentialSource::with_default_success(
                 b"secret".to_vec(),
             )),
-            home,
+            task_home,
             &task_status,
             rx,
         )
         .await;
     });
-    // The first dial reads the claim, finds it not held, and backs off.
-    bounded(async {
-        while claim.reads.load(SeqCst) < 1 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while status.status()["sources"][0]["state"] != "not_home" {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("not-home relay must report a deliberate stop");
+    wait_state(&status, State::NotHome).await;
     claim.held.store(true, SeqCst);
-    tokio::time::pause();
-    // Advance only the retry timer. Credential lookup runs on a real blocking
-    // worker and TCP uses real I/O; auto-advancing through those awaits can jump
-    // the clock to the dial timeout even when the retry started on time.
-    tokio::time::advance(NOT_HOME_RECHECK).await;
-    tokio::time::resume();
-    let redialed = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
+    // The module's claim task publishes this legacy role.read result in production.
+    home.refresh().unwrap();
+    let redialed = tokio::time::timeout(NOT_HOME_RECHECK / 2, listener.accept()).await;
     drop(stop);
     bounded(task).await.unwrap();
     assert!(
         redialed.is_ok(),
-        "the redial waited longer than the claim refresh interval"
+        "the role.read decision must wake the relay before the retry timer"
     );
 }
 
