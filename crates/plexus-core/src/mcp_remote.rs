@@ -1295,6 +1295,10 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
     }
 }
 
+pub(crate) fn json_rpc_error_response(error: &Value) -> TransportResponse {
+    call_error_response(McpCallError::Remote(classify_json_rpc_error(error)))
+}
+
 #[derive(Clone)]
 pub struct DiscoveredAction {
     pub name: String,
@@ -1818,28 +1822,30 @@ fn classify_reply(
     }
     let object = reply.body.as_object().ok_or(McpRemoteError::Protocol)?;
     if let Some(error) = object.get("error") {
-        if error.get("code").and_then(Value::as_i64) == Some(-32001) {
-            // MCP Request Timeout can arrive after the tool has acted. Treat it
-            // like a network timeout so writes can be reconciled, never resent.
-            return Err(McpRemoteError::Timeout);
-        }
-        // The JSON-RPC error object carries the vendor's code and message, and
-        // the enum variant that replaces it carries neither. Logged for the same
-        // reason as the tool-error path above: without it the only surviving
-        // evidence is a fixed sentence that fits every possible cause.
-        eprintln!(warn transport:
-            "vendor rpc error: code={} message={}",
-            error
-                .get("code")
-                .map_or_else(|| "<none>".to_string(), |value| crate::http_support::bounded_json_for_log(value, 128)),
-            crate::http_support::bounded_text_for_log(error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("<none>"), 4096)
-        );
-        return Err(McpRemoteError::Vendor);
+        return Err(classify_json_rpc_error(error));
     }
     Ok(reply.body)
+}
+
+pub(crate) fn classify_json_rpc_error(error: &Value) -> McpRemoteError {
+    if error.get("code").and_then(Value::as_i64) == Some(-32001) {
+        // MCP Request Timeout can arrive after the tool has acted. Treat it
+        // like a network timeout so writes can be reconciled, never resent.
+        return McpRemoteError::Timeout;
+    }
+    // Only the operator log gets the server's code and message. The caller
+    // gets a fixed diagnostic because server text may contain secrets.
+    diag!(warn transport:
+        "vendor rpc error: code={} message={}",
+        error
+            .get("code")
+            .map_or_else(|| "<none>".to_string(), |value| crate::http_support::bounded_json_for_log(value, 128)),
+        crate::http_support::bounded_text_for_log(error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("<none>"), 4096)
+    );
+    McpRemoteError::Vendor
 }
 
 /// The vendor's own explanation for a failed tool call.
