@@ -536,8 +536,10 @@ fn run_with(path: &str, seed: bool) {
             "WHERE published_at_ms IS NULL",
         ),
         (
+            // Migration 91 keys this on the digest: a hub record whose v2 body
+            // didn't fit still owes a local v2 notice.
             "idx_event_outbox_pending_v2",
-            "WHERE envelope_v2 IS NOT NULL AND published_v2_at_ms IS NULL",
+            "WHERE digest_v2 IS NOT NULL AND published_v2_at_ms IS NULL",
         ),
         (
             "idx_github_receipts_pending_lease",
