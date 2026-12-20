@@ -1,0 +1,125 @@
+{
+  "address_change": {
+    "tools": {
+      "reply": {
+        "body": {
+          "listing": "pending",
+          "tools": []
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "connections.tools",
+        "params": {
+          "connection_id": "plugin-ck__demo_mcp"
+        }
+      }
+    },
+    "url": "https://mcp.example.test/replacement"
+  },
+  "empty_success": {
+    "before": {
+      "reply": {
+        "body": {
+          "listing": "pending",
+          "tools": []
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "connections.tools",
+        "params": {
+          "connection_id": "plugin-ck__demo_mcp"
+        }
+      }
+    },
+    "frame": {
+      "body": {
+        "digest": "sha256:f4da2f51a35664e1d09e9d9f780edbe8dc3e127b2a5947e0e0c6858fcad7d34c"
+      },
+      "type": "StreamData"
+    },
+    "overview": {
+      "body": {
+        "bots": [],
+        "connections": [
+          {
+            "account": "demo",
+            "app_key": "ck__demo_mcp",
+            "connection_id": "plugin-ck__demo_mcp",
+            "credential": "oauth:mcp:demo",
+            "enabled_for": 0,
+            "name": "Demo MCP",
+            "owner": "direct",
+            "plugin": "@cortexkit/plugin-demo-mcp",
+            "state": "active",
+            "url": "https://mcp.example.test/mcp"
+          }
+        ],
+        "digest": "sha256:f4da2f51a35664e1d09e9d9f780edbe8dc3e127b2a5947e0e0c6858fcad7d34c",
+        "search": []
+      },
+      "type": "Response"
+    },
+    "tools": {
+      "reply": {
+        "body": {
+          "listing": "listed",
+          "tools": []
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "connections.tools",
+        "params": {
+          "connection_id": "plugin-ck__demo_mcp"
+        }
+      }
+    },
+    "watch": {
+      "method": "connections.watch",
+      "params": {
+        "digest": "sha256:4774ef8b367ac8a893a154a1ccdcb16176e16429dcc0e7a26a238ba6a9220e9c"
+      }
+    }
+  },
+  "first_failure": {
+    "overview": {
+      "body": {
+        "bots": [],
+        "connections": [
+          {
+            "account": "demo",
+            "app_key": "ck__demo_mcp",
+            "connection_id": "plugin-ck__demo_mcp",
+            "credential": "oauth:mcp:demo",
+            "enabled_for": 0,
+            "name": "Demo MCP",
+            "owner": "direct",
+            "plugin": "@cortexkit/plugin-demo-mcp",
+            "state": "degraded",
+            "url": "https://mcp.example.test/mcp"
+          }
+        ],
+        "digest": "sha256:636f46ad8514e1f15b5271583263b55bca3173ac0bd9d23735493a6e5b07548b",
+        "search": []
+      },
+      "type": "Response"
+    },
+    "tools": {
+      "reply": {
+        "body": {
+          "listing": "failed",
+          "tools": []
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "connections.tools",
+        "params": {
+          "connection_id": "plugin-ck__demo_mcp"
+        }
+      }
+    }
+  }
+}

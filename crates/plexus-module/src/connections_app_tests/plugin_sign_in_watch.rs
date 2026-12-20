@@ -27,11 +27,11 @@ impl CkcredRoutePeer for ListedVault {
     }
 }
 
-fn manifest() -> plexus_core::IngestedManifest {
+fn manifest(url: &str) -> plexus_core::IngestedManifest {
     plexus_core::ingest_value(json!({
         "schema_version":1, "key":KEY, "name":"Demo MCP", "description":"Plugin sign-in watch fixture",
         "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
-        "transport":{"kind":"mcp_remote", "url":URL},
+        "transport":{"kind":"mcp_remote", "url":url},
         "auth":{"mode":"oauth","oauth":{"profile_id":"mcp"}},
         "credential_bindings":[{"ref_role":"access_token","placement":"header","key":"Authorization","prefix":"Bearer ","required":true}],
         "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
@@ -39,6 +39,24 @@ fn manifest() -> plexus_core::IngestedManifest {
         "availability":"ga",
     }))
     .unwrap()
+}
+
+fn install(store: &PlexusStore, version: &str, url: &str) {
+    store
+        .apply_catalog_plugins(
+            version,
+            &[ReviewedPlugin {
+                package: PACKAGE.into(),
+                version: version.into(),
+                manifest_sha256: format!("demo-mcp-manifest-{version}"),
+                archive_sha256: format!("demo-mcp-archive-{version}"),
+                key_provider: None,
+                scopes: Default::default(),
+                manifest: manifest(url),
+            }],
+            &Default::default(),
+        )
+        .unwrap();
 }
 
 /// A `credential.list_scoped` reply granting the connector category, with
@@ -147,22 +165,7 @@ async fn step(rig: &mut Rig, watch: u64, previous: &Value) -> (Value, Value, Val
 /// return the recording.
 async fn record(before: Value, signed_in: Value, tools_list: Value) -> Value {
     let mut rig = Rig::new();
-    let store = rig.state.store().clone();
-    store
-        .apply_catalog_plugins(
-            "v1",
-            &[ReviewedPlugin {
-                package: PACKAGE.into(),
-                version: "1.0.0".into(),
-                manifest_sha256: "demo-mcp-manifest".into(),
-                archive_sha256: "demo-mcp-archive".into(),
-                key_provider: None,
-                scopes: Default::default(),
-                manifest: manifest(),
-            }],
-            &Default::default(),
-        )
-        .unwrap();
+    install(rig.state.store(), "1.0.0", URL);
     // One reconcile instance across both listings, as the daemon keeps one.
     let mut vault = Reconcile::default();
     vault
@@ -197,7 +200,10 @@ async fn record(before: Value, signed_in: Value, tools_list: Value) -> Value {
     let bound = row(&bound_overview["body"]);
     assert_eq!(bound["state"], "active");
     assert_eq!(bound["credential"], CREDENTIAL);
-    assert_eq!(bound_tools["reply"]["body"], json!({"tools":[]}));
+    assert_eq!(
+        bound_tools["reply"]["body"],
+        json!({"listing":"pending","tools":[]})
+    );
 
     rig.state
         .runtime
@@ -205,13 +211,14 @@ async fn record(before: Value, signed_in: Value, tools_list: Value) -> Value {
         .reconcile(
             OWNER,
             &McpConnection::new(CONNECTION, URL),
-            &manifest().manifest,
+            &manifest(URL).manifest,
             &discovered(&tools_list),
         )
         .unwrap();
     let (listed_frame, listed_overview, listed_tools) =
         step(&mut rig, watch, &bound_overview["body"]["digest"]).await;
     assert_eq!(row(&listed_overview["body"])["state"], "active");
+    assert_eq!(listed_tools["reply"]["body"]["listing"], "listed");
     let listed = listed_tools["reply"]["body"]["tools"].as_array().unwrap();
     let mut names: Vec<_> = listed.iter().map(|tool| &tool["name"]).collect();
     names.sort_by_key(|name| name.as_str());
@@ -247,9 +254,172 @@ async fn record(before: Value, signed_in: Value, tools_list: Value) -> Value {
     })
 }
 
-pub(super) async fn capture() -> [(&'static str, Value); 1] {
+async fn signed_in_rig(mut rig: Rig) -> Rig {
+    install(rig.state.store(), "1.0.0", URL);
+    Reconcile::default()
+        .reconcile(&rig.state, Some(&ListedVault(inputs().1)))
+        .unwrap();
+    rig.bind(Some("alfonso-desktop")).await;
+    rig
+}
+
+fn accept_listing(rig: &Rig, tools: &[DiscoveredAction]) {
+    rig.state
+        .runtime
+        .reconciler
+        .reconcile(
+            OWNER,
+            &McpConnection::new(CONNECTION, URL),
+            &manifest(URL).manifest,
+            tools,
+        )
+        .unwrap();
+}
+
+async fn fail_listing(rig: &Rig) {
+    crate::test_support::assert_loopback_is_not_proxied();
+    let state = rig.state.clone();
+    tokio::task::spawn_blocking(move || {
+        // A closed local port fails discovery without contacting the fixture URL.
+        let error = state
+            .runtime
+            .reconciler
+            .refresh(
+                OWNER,
+                &McpConnection::new(CONNECTION, "http://127.0.0.1:1/mcp"),
+                &manifest(URL).manifest,
+                &plexus_core::ResolvedCredential::new(b"fixture".to_vec(), None, 1),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error, plexus_core::catalog::CatalogError::Transport(_)),
+            "{error}"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+async fn read_tools(rig: &mut Rig) -> Value {
+    let params = json!({"connection_id":CONNECTION});
+    let reply = rig.call(TOOLS, params.clone()).await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    json!({"request":{"method":TOOLS,"params":params},"reply":sample_frame(&reply)})
+}
+
+async fn capture_listing() -> Value {
+    let mut rig = signed_in_rig(Rig::new()).await;
+    let before = body(&rig.call(OVERVIEW, json!({})).await);
+    let pending = read_tools(&mut rig).await;
+    assert_eq!(
+        pending["reply"]["body"],
+        json!({"listing":"pending","tools":[]})
+    );
+    let watch_request = json!({"method":WATCH,"params":{"digest":before["digest"]}});
+    let watch = rig.request(17, 3, watch_request.clone()).await;
+    accept_listing(&rig, &[]);
+    let (frame, overview, listed) = step(&mut rig, watch, &before["digest"]).await;
+    assert_eq!(
+        listed["reply"]["body"],
+        json!({"listing":"listed","tools":[]})
+    );
+    let mut without_digest = overview["body"].clone();
+    without_digest["digest"] = before["digest"].clone();
+    assert_eq!(
+        without_digest, before,
+        "only the listing should move the watch digest"
+    );
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
+
+    const NEW_URL: &str = "https://mcp.example.test/replacement";
+    install(rig.state.store(), "2.0.0", NEW_URL);
+    let reset = read_tools(&mut rig).await;
+    assert_eq!(
+        reset["reply"]["body"],
+        json!({"listing":"pending","tools":[]})
+    );
+    // A response from a request made before the address changed cannot finish the new list.
+    assert!(rig
+        .state
+        .runtime
+        .reconciler
+        .reconcile(
+            OWNER,
+            &McpConnection::new(CONNECTION, URL),
+            &manifest(URL).manifest,
+            &[]
+        )
+        .is_err());
+    assert_eq!(read_tools(&mut rig).await, reset);
+
+    let mut failed_rig = signed_in_rig(Rig::new()).await;
+    fail_listing(&failed_rig).await;
+    let failed = read_tools(&mut failed_rig).await;
+    assert_eq!(
+        failed["reply"]["body"],
+        json!({"listing":"failed","tools":[]})
+    );
+    let failed_overview = failed_rig.call(OVERVIEW, json!({})).await;
+    assert_eq!(row(&body(&failed_overview))["state"], "degraded");
+
+    json!({
+        "empty_success": {"before":pending,"watch":watch_request,"frame":frame,"overview":overview,"tools":listed},
+        "first_failure": {"overview":sample_frame(&failed_overview),"tools":failed},
+        "address_change": {"url":NEW_URL,"tools":reset},
+    })
+}
+
+#[tokio::test]
+async fn failed_refresh_and_credential_replacement_keep_the_last_listing() {
+    let mut rig = signed_in_rig(Rig::new()).await;
+    accept_listing(&rig, &discovered(&inputs().2));
+    let listed = read_tools(&mut rig).await;
+    assert_eq!(listed["reply"]["body"]["listing"], "listed");
+    fail_listing(&rig).await;
+    assert_eq!(read_tools(&mut rig).await, listed);
+    let mut vault = Reconcile::default();
+    vault
+        .reconcile(&rig.state, Some(&ListedVault(inputs().0)))
+        .unwrap();
+    assert_eq!(
+        row(&body(&rig.call(OVERVIEW, json!({})).await))["state"],
+        "auth_required"
+    );
+    assert_eq!(read_tools(&mut rig).await, listed);
+    let mut replacement = inputs().1;
+    replacement["result"]["credentials"][0]["incarnation"] =
+        json!("00000000000000000000000000000002");
+    vault
+        .reconcile(&rig.state, Some(&ListedVault(replacement)))
+        .unwrap();
+    assert_eq!(
+        row(&body(&rig.call(OVERVIEW, json!({})).await))["state"],
+        "active"
+    );
+    assert_eq!(read_tools(&mut rig).await, listed);
+}
+
+#[tokio::test]
+async fn listing_survives_reopening_the_store_without_tool_rows() {
+    let scratch = plexus_core::test_scratch::Scratch::database("empty-tool-listing");
+    let descriptor = plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy());
+    let rig = signed_in_rig(Rig::with_store(PlexusStore::open(&descriptor).unwrap())).await;
+    accept_listing(&rig, &[]);
+    drop(rig);
+    let mut reopened = Rig::with_store(PlexusStore::open(&descriptor).unwrap());
+    reopened.bind(Some("alfonso-desktop")).await;
+    assert_eq!(
+        read_tools(&mut reopened).await["reply"]["body"],
+        json!({"listing":"listed","tools":[]})
+    );
+}
+
+pub(super) async fn capture() -> [(&'static str, Value); 2] {
     let (before, signed_in, tools_list) = inputs();
-    [(SAMPLE, record(before, signed_in, tools_list).await)]
+    [
+        (SAMPLE, record(before, signed_in, tools_list).await),
+        ("plugin-tools-listing.json", capture_listing().await),
+    ]
 }
 
 /// Replays the pinned recording's own inputs through the handlers, so the

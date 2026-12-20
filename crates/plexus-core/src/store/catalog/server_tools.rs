@@ -66,6 +66,12 @@ pub struct ServerToolRow {
     pub revision: String,
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct ServerToolsListing {
+    pub listing: String,
+    pub tools: Vec<ServerToolRow>,
+}
+
 /// One tool's answer descriptions, from `PlexusStore::server_tool_answer_shapes`.
 #[derive(Debug, Default, PartialEq)]
 pub struct ServerToolAnswerShape {
@@ -99,7 +105,7 @@ fn revision(schema: &str, annotations: &str, url: &str) -> rusqlite::Result<Stri
     jcs_sqlite_hash(&serde_json::json!([schema, annotations, url]))
 }
 
-fn server_url(
+pub(in crate::storage) fn server_url(
     conn: &rusqlite::Connection,
     principal: &str,
     connection: &str,
@@ -323,13 +329,41 @@ fn invalidate(
 }
 
 impl PlexusStore {
+    pub(crate) fn mark_tool_listing_failed(
+        &self,
+        principal: &str,
+        connection: &str,
+        address: &str,
+        health: &Value,
+    ) -> Result<(), StoreError> {
+        self.inner.with_overview_write(|conn| {
+            if server_url(conn, principal, connection)?.as_deref() != Ok(address) {
+                return Ok(());
+            }
+            conn.execute(
+                "UPDATE connections SET status='degraded', health_state=?3,
+                    generation=generation+1, updated_at_ms=?4,
+                    tool_listing=CASE WHEN tool_listing='listed' THEN 'listed' ELSE 'failed' END
+                 WHERE principal=?1 AND connection_id=?2",
+                (principal, connection, health.to_string(), now_ms()),
+            )?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn reconcile_server_tools(
         &self,
         principal: &str,
         connection: &str,
+        address: &str,
         observations: &[ServerObservation],
+        local_changed: bool,
     ) -> Result<(), StoreError> {
         let accepted = self.inner.with_overview_write(|conn| {
+            // A response from the previous address cannot finish the new listing.
+            if server_url(conn, principal, connection)?.as_deref() != Ok(address) {
+                return Ok(false);
+            }
             let mut query = conn.prepare(
                 "SELECT name, status FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
             )?;
@@ -355,11 +389,33 @@ impl PlexusStore {
                     disable_catalog_action_on_conn(conn, principal, connection, &name, now)?;
                 }
             }
+            conn.execute(
+                "UPDATE connections SET tool_listing='listed'
+                 WHERE principal=?1 AND connection_id=?2 AND tool_listing<>'listed'",
+                (principal, connection),
+            )?;
+            if local_changed {
+                conn.execute(
+                    "UPDATE connections SET status='degraded', health_state=?3,
+                        generation=generation+1, updated_at_ms=?4
+                     WHERE principal=?1 AND connection_id=?2",
+                    (
+                        principal,
+                        connection,
+                        r#"{"reason":"catalog_refresh_failed","start_error":"server_changed"}"#,
+                        now,
+                    ),
+                )?;
+            } else {
+                crate::storage::connections_store::clear_connection_degraded_on_conn(
+                    conn, principal, connection, now,
+                )?;
+            }
             Ok(true)
         })?;
         if !accepted {
             return Err(StoreError::Backend(
-                "catalog observation refused: empty observation".into(),
+                "server tool observation refused: address changed or observation was empty".into(),
             ));
         }
         Ok(())
@@ -370,11 +426,26 @@ impl PlexusStore {
         principal: &str,
         connection: &str,
     ) -> Result<Result<Vec<ServerToolRow>, ToolRefusal>, StoreError> {
+        Ok(self
+            .server_tools_listing(principal, connection)?
+            .map(|listing| listing.tools))
+    }
+
+    pub fn server_tools_listing(
+        &self,
+        principal: &str,
+        connection: &str,
+    ) -> Result<Result<ServerToolsListing, ToolRefusal>, StoreError> {
         self.inner.with_read(|conn| {
             let url = match server_url(conn, principal, connection)? {
                 Ok(url) => url,
                 Err(refusal) => return Ok(Err(refusal)),
             };
+            let listing = conn.query_row(
+                "SELECT tool_listing FROM connections WHERE principal=?1 AND connection_id=?2",
+                (principal, connection),
+                |row| row.get(0),
+            )?;
             let off = tool_off_predicate!();
             let mut query = conn.prepare(&format!(
                 "SELECT name, title, tool_description, tool_label, tool_tags_json, status,
@@ -412,7 +483,7 @@ impl PlexusStore {
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
-            Ok(Ok(tools))
+            Ok(Ok(ServerToolsListing { listing, tools }))
         })
     }
 

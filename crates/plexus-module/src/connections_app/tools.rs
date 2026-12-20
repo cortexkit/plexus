@@ -101,12 +101,15 @@ impl Request {
         state: &ModuleState,
         params: ListTools,
     ) -> Result<Value, ErrorBody> {
-        let tools = self
+        let listing = self
             .store_work(state.store(), move |store| {
-                rows(store, &params.connection_id)
+                store
+                    .server_tools_listing(OPERATOR_OWNER, &params.connection_id)
+                    .map_err(|error| store_failure(&error))?
+                    .map_err(refuse)
             })
             .await?;
-        Ok(json!({"tools": tools}))
+        Ok(json!(listing))
     }
 
     pub(super) async fn approve_tools(

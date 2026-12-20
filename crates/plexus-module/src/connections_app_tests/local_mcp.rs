@@ -960,9 +960,14 @@ async fn a_change_before_the_first_list_holds_every_first_seen_tool() {
         .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
         .await;
     assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    assert_eq!(
+        tools(&mut rig).await,
+        json!({"listing":"pending","tools":[]})
+    );
     adapter.set_entry(SERVER, changed_entry());
     assert!(probe(&rig).is_err());
     let listed = tools(&mut rig).await;
+    assert_eq!(listed["listing"], "listed");
     for name in ["read_note", "write_note"] {
         assert_eq!(tool(&listed, name)["status"], "held", "{listed}");
         assert_eq!(

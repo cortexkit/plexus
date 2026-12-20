@@ -240,6 +240,26 @@ pub(crate) fn is_reference_binding(value: &[u8]) -> bool {
     decode_connection_binding(value).is_ok()
 }
 
+pub(super) fn clear_connection_degraded_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE connections SET status='active', health_state=?3,
+            generation=generation+1, updated_at_ms=?4
+         WHERE principal=?1 AND connection_id=?2 AND status='degraded'",
+        (
+            principal,
+            connection_id,
+            r#"{"reason":"catalog_refresh_recovered"}"#,
+            now,
+        ),
+    )?;
+    Ok(changed != 0)
+}
+
 impl PlexusStore {
     pub fn list_connections(&self, principal: &str) -> Result<Vec<ConnectionSummary>, StoreError> {
         self.inner.with_read(|conn| {
@@ -639,20 +659,8 @@ impl PlexusStore {
         principal: &str,
         connection_id: &str,
     ) -> Result<bool, StoreError> {
-        let now = now_ms();
         self.inner.with_overview_write(|conn| {
-            let changed = conn.execute(
-                "UPDATE connections SET status = 'active', health_state = ?1,
-                        generation = generation + 1, updated_at_ms = ?2
-                 WHERE principal = ?3 AND connection_id = ?4 AND status = 'degraded'",
-                rusqlite::params![
-                    "{\"reason\":\"catalog_refresh_recovered\"}",
-                    now,
-                    principal,
-                    connection_id
-                ],
-            )?;
-            Ok(changed != 0)
+            clear_connection_degraded_on_conn(conn, principal, connection_id, now_ms())
         })
     }
 

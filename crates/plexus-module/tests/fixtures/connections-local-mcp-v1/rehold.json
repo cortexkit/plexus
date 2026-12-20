@@ -94,6 +94,7 @@
     }
   },
   "tools_after": {
+    "listing": "listed",
     "tools": [
       {
         "description": null,
@@ -120,6 +121,7 @@
     ]
   },
   "tools_after_approval": {
+    "listing": "listed",
     "tools": [
       {
         "description": null,
@@ -145,6 +147,7 @@
     ]
   },
   "tools_before": {
+    "listing": "listed",
     "tools": [
       {
         "description": null,

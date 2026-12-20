@@ -16,7 +16,7 @@
             "url": "https://mcp.example.test/mcp"
           }
         ],
-        "digest": "sha256:db3e5959f64f4a6d79d5e77e8073efe9f61c8294d81f8ebaabd70032f8d9392e",
+        "digest": "sha256:a70fc597a5b99fecdbb09cdcc411cc48033753885b8b8a36b840c96c39181c4c",
         "search": []
       },
       "type": "Response"
@@ -96,7 +96,7 @@
       },
       "frame": {
         "body": {
-          "digest": "sha256:037f496143196ba753c33ff7420d9157ba93b96b17fe7a1bc37ca6e6a927a51b"
+          "digest": "sha256:4774ef8b367ac8a893a154a1ccdcb16176e16429dcc0e7a26a238ba6a9220e9c"
         },
         "type": "StreamData"
       },
@@ -117,7 +117,7 @@
               "url": "https://mcp.example.test/mcp"
             }
           ],
-          "digest": "sha256:037f496143196ba753c33ff7420d9157ba93b96b17fe7a1bc37ca6e6a927a51b",
+          "digest": "sha256:4774ef8b367ac8a893a154a1ccdcb16176e16429dcc0e7a26a238ba6a9220e9c",
           "search": []
         },
         "type": "Response"
@@ -125,6 +125,7 @@
       "tools": {
         "reply": {
           "body": {
+            "listing": "pending",
             "tools": []
           },
           "type": "Response"
@@ -141,7 +142,7 @@
       "change": "discovery",
       "frame": {
         "body": {
-          "digest": "sha256:c3901bdb2f73699d0a28f507bbb72e2b28490185da2dde86c547a55754897bb6"
+          "digest": "sha256:e0e950103b52460fd9e061e60cf86d721fb07d1b07f78404cda53cb6e53cb7dd"
         },
         "type": "StreamData"
       },
@@ -162,7 +163,7 @@
               "url": "https://mcp.example.test/mcp"
             }
           ],
-          "digest": "sha256:c3901bdb2f73699d0a28f507bbb72e2b28490185da2dde86c547a55754897bb6",
+          "digest": "sha256:e0e950103b52460fd9e061e60cf86d721fb07d1b07f78404cda53cb6e53cb7dd",
           "search": []
         },
         "type": "Response"
@@ -170,6 +171,7 @@
       "tools": {
         "reply": {
           "body": {
+            "listing": "listed",
             "tools": [
               {
                 "description": "Create a note in the demo service",
@@ -235,7 +237,7 @@
   "watch": {
     "method": "connections.watch",
     "params": {
-      "digest": "sha256:db3e5959f64f4a6d79d5e77e8073efe9f61c8294d81f8ebaabd70032f8d9392e"
+      "digest": "sha256:a70fc597a5b99fecdbb09cdcc411cc48033753885b8b8a36b840c96c39181c4c"
     }
   }
 }

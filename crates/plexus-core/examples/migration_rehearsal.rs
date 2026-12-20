@@ -1301,6 +1301,67 @@ mod seeded_rehearsal_tests {
     }
 
     #[test]
+    fn seeded_schema_88_backup_rehearses_tool_listing_backfill() {
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_88_backup_rehearses_tool_listing_backfill";
+        const ENV: &str = "PLEXUS_SEEDED_88_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            let copy = private_source_copy(&path);
+            let path = copy.path().to_str().unwrap();
+            run(path);
+            let conn = open_existing(path).unwrap();
+            let listing = |id: &str| {
+                conn.query_row(
+                    "SELECT tool_listing FROM connections WHERE principal='direct' AND connection_id=?1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+            };
+            assert_eq!(listing("discovered"), "listed");
+            assert_eq!(listing("never-listed"), "pending");
+            assert_eq!(listing("manifest-only"), "pending");
+            return;
+        }
+        let source = plexus_core::test_scratch::Scratch::database("seeded-schema-88");
+        let path = source.path().to_str().unwrap();
+        let inner = cortexkit_store::open_sqlite(&plexus_store_descriptor(path)).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().position(|m| m.version == 89).unwrap();
+        inner.migrate("plexus", &migrations[..boundary]).unwrap();
+        inner.with_conn_fenced(|conn| conn.execute_batch(
+            "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+             VALUES ('direct','discovered','plugin','active',1,2),
+                    ('direct','never-listed','plugin','active',1,2),
+                    ('direct','manifest-only','reviewed','active',1,2);
+             INSERT INTO catalog_actions (principal,connection_id,name,schema_json,schema_hash,
+                 risk,severity,status,first_seen_at_ms,last_seen_at_ms,generation,tool_annotations_hash)
+             VALUES ('direct','discovered','a','{}','hash','read','S1','active',1,2,1,'annotation-hash'),
+                    ('direct','manifest-only','a','{}','hash','read','S1','active',1,2,1,NULL);"
+        )).unwrap();
+        drop(inner);
+        let before = std::fs::read(path).unwrap();
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("schema version: 88 ->"), "{stdout}");
+        assert!(stdout.contains("tables with row drift: 0"), "{stdout}");
+        assert!(
+            stdout.contains("second migration run: unchanged"),
+            "{stdout}"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    #[test]
     fn seeded_schema_73_backup_rehearses_usage_outbox_migration() {
         const NAME: &str =
             "seeded_rehearsal_tests::seeded_schema_73_backup_rehearses_usage_outbox_migration";

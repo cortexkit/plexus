@@ -7,8 +7,8 @@ recorded frames, not additional fields on the wire.
 
 - `overview.json`: the body of `connections.overview {}`. The digest covers
   canonical JSON without `digest` or `used_this_month`, plus a private fingerprint
-  when the server lists tools. A count is per connection
-  owner, not per caller. Connection rows have a reviewed manifest `name` (or
+  of the listing state and tools when the server lists tools. A count is per
+  connection owner, not per caller. Connection rows have a reviewed manifest `name` (or
   `app_key` when no name is available) and an `account` only for references
   with an account label. The `account` contains only that label. Credential IDs
   in `credential` are vault references, never secrets. Server-listed plugin and
@@ -41,11 +41,16 @@ recorded frames, not additional fields on the wire.
   just after it. In the first step the vault listing
   (`credential.list_scoped`) gains an `mcp` row whose `resource` is the
   plugin's exact address; reconcile binds it, so the row reads `active` with
-  that `credential`, and the tool list is still empty. In the second step
-  discovery stores the server's `tools/list` result: one read-only tool and
-  one that is not. `setup` holds the vault listing before sign-in. The
-  labels `setup`, `steps`, `change`, `credential.list_scoped` and
+  that `credential`, and the tool list is still `pending` and empty. In the
+  second step discovery stores the server's `tools/list` result: one read-only
+  tool and one that is not; the list is now `listed`. `setup` holds the vault
+  listing before sign-in. The labels `setup`, `steps`, `change`, `credential.list_scoped` and
   `tools/list` name the recorded inputs; they are not wire fields.
+- `plugin-tools-listing.json`: an empty first `tools/list` returns `listed`
+  and `tools: []`. The watch sends a new digest even though neither the overview
+  rows nor the tools changed. A failed first attempt returns `failed`; read
+  the overview row's `state` for the reason. Changing the server address puts
+  the list back in `pending` until discovery completes for that address.
 - `monthly-limit.json`: set, replace and clear results, and all refusals. The
   store failure comes from a SQLite trigger rejecting the audit row; the limit
   and audit roll back together. `detail.retryable` describes that refusal.
@@ -56,6 +61,11 @@ recorded frames, not additional fields on the wire.
   peer or a paired-app harness claiming the computer class is refused at bind
   with `principal_denied`; other refused routes bind but cannot start the watch.
 - `tools.json`: a server-listed inventory with an active read and a held tool.
+  `listing` is `pending` before the first completed listing, `failed` if the most
+  recent attempt failed and none has completed, and `listed` after any successful
+  listing. A failed refresh or credential replacement does not undo a completed
+  listing. A refresh that returns no tools when the catalog still has known
+  tools is rejected; it does not clear the last completed list.
   The opaque revision covers the current schema and annotations hashes and the
   exact server URL, not the tool's title or description. Removed tools are not listed.
 - `tools-approve.json`: approval of a held tool at its displayed revision, after

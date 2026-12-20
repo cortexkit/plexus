@@ -225,7 +225,7 @@ fn server_tools_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String
            AND m.status='active' AND json_extract(m.manifest_json,'$.tools')='from_server'
          ORDER BY a.principal, a.connection_id, a.name",
     )?;
-    let rows = query
+    let mut rows = query
         .query_map([CATALOG_PRINCIPAL], |row| {
             let fields = (0..11)
                 .map(|index| {
@@ -240,6 +240,24 @@ fn server_tools_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String
             Ok(serde_json::Value::Array(fields))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Include connections with no tool rows: an accepted empty listing changes
+    // what the app should show even when the overview and inventory don't move.
+    let mut listings = conn.prepare(
+        "SELECT c.principal, c.connection_id, c.tool_listing
+         FROM connections c JOIN app_manifests m ON m.principal=?1 AND m.key=c.app_key
+         WHERE c.status<>'revoked' AND m.status='active'
+           AND json_extract(m.manifest_json,'$.tools')='from_server'
+         ORDER BY c.principal, c.connection_id",
+    )?;
+    for listing in listings.query_map([CATALOG_PRINCIPAL], |row| {
+        Ok(serde_json::json!([
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ]))
+    })? {
+        rows.push(listing?);
+    }
     (!rows.is_empty())
         .then(|| super::jcs_sqlite_hash(&serde_json::Value::Array(rows)))
         .transpose()

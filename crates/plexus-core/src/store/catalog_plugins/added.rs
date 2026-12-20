@@ -165,6 +165,10 @@ impl LocalServerRecord {
     pub fn reviewed(&self) -> bool {
         self.server_digest == self.reviewed_digest
     }
+
+    pub(crate) fn tool_listing_address(&self) -> String {
+        format!("mcp_stdio:{}#{}", self.server, self.server_digest)
+    }
 }
 
 /// Whether a connection is a local server, and if so what it records.
@@ -396,6 +400,26 @@ impl PlexusStore {
         connection_id: &str,
         start_error: &str,
     ) -> Result<bool, StoreError> {
+        self.hold_local_server_inner(principal, connection_id, start_error, None)
+    }
+
+    pub(crate) fn hold_local_server_after_failed_listing(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        address: &str,
+        start_error: &str,
+    ) -> Result<bool, StoreError> {
+        self.hold_local_server_inner(principal, connection_id, start_error, Some(address))
+    }
+
+    fn hold_local_server_inner(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        start_error: &str,
+        failed_listing_address: Option<&str>,
+    ) -> Result<bool, StoreError> {
         let health =
             json!({"reason": "catalog_refresh_failed", "start_error": start_error}).to_string();
         self.inner.with_overview_write(|conn| {
@@ -405,14 +429,21 @@ impl PlexusStore {
             ) {
                 return Ok(false);
             }
+            if failed_listing_address.is_some()
+                && crate::storage::catalog_store::server_url(conn, principal, connection_id)?
+                    .as_deref().ok() != failed_listing_address
+            {
+                return Ok(false);
+            }
             let now = now_ms();
             hold_tools_for_url_change(conn, principal, connection_id, now)?;
             super::invalidate_plugin_reservations(conn, connection_id)?;
             conn.execute(
                 "UPDATE connections SET status='degraded', health_state=?1,
-                    generation=generation+1, updated_at_ms=?2
+                    generation=generation+1, updated_at_ms=?2,
+                    tool_listing=CASE WHEN ?5 AND tool_listing='pending' THEN 'failed' ELSE tool_listing END
                  WHERE principal=?3 AND connection_id=?4 AND status<>'revoked'",
-                (&health, now, principal, connection_id),
+                (&health, now, principal, connection_id, failed_listing_address.is_some()),
             )?;
             Ok(true)
         })
@@ -450,6 +481,10 @@ impl PlexusStore {
             if recorded.server_digest == entry.server_digest {
                 return Ok(LocalEntryObservation::Unchanged);
             }
+            conn.execute(
+                "UPDATE connections SET tool_listing='pending' WHERE principal=?1 AND connection_id=?2",
+                (principal, connection_id),
+            )?;
             hold_tools_for_url_change(conn, principal, connection_id, now)?;
             super::invalidate_plugin_reservations(conn, connection_id)?;
             Ok(LocalEntryObservation::Changed)
