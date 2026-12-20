@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-slack",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Slack",
+  "summary": "Search and read your Slack, and send messages as you.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "bb03fa96c5fc5dc562fe0178661cbc515eed5701e4e6de22ba2c3ca67592ceaa",
+      "bytes": 1431
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a20d615451266bb4fa98665195813be1636737f6edf14669e0f2f2517b64357b",
+      "bytes": 239
+    },
+    {
+      "path": "skills/slack-guide/SKILL.md",
+      "sha256": "fd08e28cfb1f96a2dbb5cde5c403acae5d6ac8ab938bd3fd16261f30548472a1",
+      "bytes": 396
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.slack/v1",
+      "guide": "skills/slack-guide/SKILL.md"
+    }
+  }
+}

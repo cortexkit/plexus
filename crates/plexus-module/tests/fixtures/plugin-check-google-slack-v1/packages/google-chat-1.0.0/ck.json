@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-chat",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Google Chat",
+  "summary": "Find messages and manage reading and notifications in Google Chat.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a383d0194ed6a57e3e21a8834828b04d4faec8e0a37b22336fdba55a171f3b92",
+      "bytes": 792
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dc54bc509391191e5e71d42c79dfa29fd5fb65ed15f02107f48724e3af0ea276",
+      "bytes": 264
+    },
+    {
+      "path": "skills/google-chat-guide/SKILL.md",
+      "sha256": "b8191902398880e2f1a429ecd11a6df3df4281e60fc4f27acc8ba27e13f44660",
+      "bytes": 1590
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.google_chat/v1",
+      "guide": "skills/google-chat-guide/SKILL.md"
+    }
+  }
+}

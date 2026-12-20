@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "google-chat": {
+      "type": "streamable-http",
+      "url": "https://chatmcp.googleapis.com/mcp/v1self",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/chat.memberships.readonly",
+              "https://www.googleapis.com/auth/chat.messages.readonly",
+              "https://www.googleapis.com/auth/chat.spaces.readonly",
+              "https://www.googleapis.com/auth/chat.users.readstate",
+              "https://www.googleapis.com/auth/chat.users.spacesettings"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

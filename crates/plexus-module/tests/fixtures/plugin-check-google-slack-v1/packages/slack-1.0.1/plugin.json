@@ -1,0 +1,1 @@
+{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","description":"Search and read your Slack, and send messages as you.","displayName":"Slack","license":"MIT","name":"slack","version":"1.0.1"}
