@@ -5,11 +5,11 @@ pub(crate) mod offer_watch;
 use cortexkit_role_tool_provider::{
     catalog::{
         check_direct_param, check_flat_schema, check_modes, schema_digest, select_direct,
-        select_tools, serves_call_mode, session_capabilities, CapabilityGuide, CatalogAnswer,
-        CatalogRequest, CatalogTool, GuideSection, MAX_GUIDE_BYTES,
+        select_tools_omitting, serves_call_mode, session_capabilities, CapabilityGuide,
+        CatalogAnswer, CatalogRequest, CatalogTool, GuideSection, MAX_GUIDE_BYTES,
     },
     describe::{Major, RoleDescribe},
-    ops, CATALOG_DIRECT, CATALOG_TOOLS, PROVIDES,
+    ops, CATALOG_DIRECT, CATALOG_TOOLS, CATALOG_TOOLS_OMIT, PROVIDES,
 };
 use plexus_core::{
     manifest::{Risk, TransportKind},
@@ -864,21 +864,28 @@ pub(crate) fn serves_preset(preset: &str) -> bool {
     PRESETS.contains(&preset)
 }
 
+struct SelectedTools {
+    tools: Vec<CatalogTool>,
+    omitted: Option<Vec<String>>,
+}
+
 fn tools_for(
     preset: Option<&str>,
     params: &Map<String, Value>,
     mut tools: Vec<CatalogTool>,
     plugins: &PluginSnapshot,
-) -> Result<Vec<CatalogTool>, ErrorBody> {
+) -> Result<SelectedTools, ErrorBody> {
     if preset.is_some_and(|preset| !serves_preset(preset)) {
         return Err(invalid_request("preset", "unknown plexus catalog preset"));
     }
     // Older callers may still send capabilities. Ignore the member regardless
     // of its value, but keep refusing other unsupported parameters.
-    if let Some(field) = params
-        .keys()
-        .find(|field| !matches!(field.as_str(), "capabilities" | "tools" | "direct"))
-    {
+    if let Some(field) = params.keys().find(|field| {
+        !matches!(
+            field.as_str(),
+            "capabilities" | "tools" | "tools_missing" | "direct"
+        )
+    }) {
         return Err(invalid_request(
             &format!("params.{field}"),
             "unknown plexus catalog parameter",
@@ -895,12 +902,16 @@ fn tools_for(
         // A request without a preset is for discovery, not tool selection.
         _ => false,
     });
-    if !params.contains_key("tools") {
+    if !params.contains_key("tools") && !params.contains_key("tools_missing") {
         check_direct_param(params)?;
-        return Ok(tools);
+        return Ok(SelectedTools {
+            tools,
+            omitted: None,
+        });
     }
-    let plugin_tags: BTreeSet<_> = params["tools"]
-        .as_array()
+    let plugin_tags: BTreeSet<_> = params
+        .get("tools")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -914,11 +925,14 @@ fn tools_for(
             (preset == Some("head")).then_some(plugins),
         );
     }
-    let selected = select_tools(params, &tools)?;
-    Ok(select_direct(params, &selected)?
-        .into_iter()
-        .cloned()
-        .collect())
+    let selected = select_tools_omitting(params, &tools)?;
+    Ok(SelectedTools {
+        tools: select_direct(params, &selected.tools)?
+            .into_iter()
+            .cloned()
+            .collect(),
+        omitted: selected.omitted,
+    })
 }
 
 fn is_plugin_tag(name: &str) -> bool {
@@ -951,21 +965,22 @@ fn select_with_plugin_tags(
     mut tools: Vec<CatalogTool>,
     plugin_tags: BTreeSet<&str>,
     plugins: Option<&PluginSnapshot>,
-) -> Result<Vec<CatalogTool>, ErrorBody> {
+) -> Result<SelectedTools, ErrorBody> {
     let facade_count = tools.len();
-    // `select_tools` validates selector names in request order. Give it
-    // placeholders for plugin tags, then expand the selected tags into
-    // real tools in provider order. An uninstalled plugin tag expands to nothing.
+    // Validate selector names in request order, with placeholders for plugin
+    // tags. Expand selected tags in provider order after direct selection.
+    // An uninstalled plugin tag remains a valid selector that expands to nothing.
     tools.extend(
         plugin_tags
             .into_iter()
             .map(|name| CatalogTool::new(name, "", 1, Value::Null)),
     );
-    let selected = select_tools(params, &tools)?;
-    let selected: BTreeSet<_> = select_direct(params, &selected)?
+    let selection = select_tools_omitting(params, &tools)?;
+    let selected: BTreeSet<_> = select_direct(params, &selection.tools)?
         .into_iter()
         .map(|tool| tool.name.clone())
         .collect();
+    let omitted = selection.omitted;
 
     tools.truncate(facade_count);
     tools.retain(|tool| selected.contains(&tool.name));
@@ -980,7 +995,7 @@ fn select_with_plugin_tags(
                 .cloned(),
         );
     }
-    Ok(tools)
+    Ok(SelectedTools { tools, omitted })
 }
 
 /// Who reads a `tool.catalog`, where that changes what a request without a
@@ -1015,8 +1030,8 @@ fn code_program_tools(
     tools: Vec<CatalogTool>,
     plugins: &PluginSnapshot,
     granted: &dyn Fn(&str) -> bool,
-) -> Result<Vec<CatalogTool>, ErrorBody> {
-    let mut tools = tools_for(Some("head"), params, tools, plugins)?;
+) -> Result<SelectedTools, ErrorBody> {
+    let mut selection = tools_for(Some("head"), params, tools, plugins)?;
     let advertised = || plugins.tools.values().filter(|tool| tool.advertised);
     // Check each plugin once, not once per tool: each check reads the store.
     let usable: BTreeSet<&str> = advertised()
@@ -1025,12 +1040,12 @@ fn code_program_tools(
         .into_iter()
         .filter(|connection| granted(connection))
         .collect();
-    tools.extend(
+    selection.tools.extend(
         advertised()
             .filter(|tool| usable.contains(tool.connection.as_str()))
             .map(|tool| tool.definition.clone()),
     );
-    Ok(tools)
+    Ok(selection)
 }
 
 /// The plugin rows the `flow` preset adds for `reader`: the read tools of
@@ -1080,6 +1095,7 @@ fn catalog(request: &CatalogRequest, definitions: &[Tool]) -> Result<CatalogAnsw
         &PluginSnapshot::default(),
         CatalogReader::Default,
     )
+    .map(|wire| serde_json::from_value(wire).expect("catalog answer decodes"))
 }
 
 fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
@@ -1111,7 +1127,7 @@ fn catalog_answer(
     generation: String,
     plugins: &PluginSnapshot,
     reader: CatalogReader<'_>,
-) -> Result<CatalogAnswer, ErrorBody> {
+) -> Result<Value, ErrorBody> {
     // Generation identifies the full advertised definitions, independent of
     // tool selection; catalog_digest covers the actual answer.
     let display_discovery = matches!(reader, CatalogReader::Display)
@@ -1130,23 +1146,26 @@ fn catalog_answer(
         }
         _ => None,
     };
-    let tools = if display_discovery {
+    let selection = if display_discovery {
         // Chat Views uses the default catalog to find the tools whose views it
         // can join. Other callers use that catalog to discover presets only.
-        tools
-            .into_iter()
-            .filter(|tool| crate::tool_display::has_search_view(&tool.name))
-            .collect()
+        SelectedTools {
+            tools: tools
+                .into_iter()
+                .filter(|tool| crate::tool_display::has_search_view(&tool.name))
+                .collect(),
+            omitted: None,
+        }
     } else if let Some(granted) = code_program_grants {
         code_program_tools(&request.params, tools, plugins, granted)?
     } else {
-        let mut tools = tools_for(request.preset.as_deref(), &request.params, tools, plugins)?;
+        let mut selection = tools_for(request.preset.as_deref(), &request.params, tools, plugins)?;
         if request.preset.as_deref() == Some("flow") && !request.params.contains_key("tools") {
-            tools.extend(flow_plugin_rows(plugins, reader));
+            selection.tools.extend(flow_plugin_rows(plugins, reader));
         }
-        tools
+        selection
     };
-    let mut answer = CatalogAnswer::new(generation, "").with_tools(tools);
+    let mut answer = CatalogAnswer::new(generation, "").with_tools(selection.tools);
     if display_discovery
         || code_program_grants.is_some()
         || request.preset.is_some()
@@ -1208,12 +1227,16 @@ fn catalog_answer(
     }
     // A digest cannot include itself. Hash the full answer before shortening a
     // digest-only reply, so both fetch modes report exactly the same digest.
-    let mut content = serde_json::to_value(&answer).expect("catalog answer serializes");
-    content["tools"] = wire_tools(&answer.tools);
-    content.as_object_mut().unwrap().remove("catalog_digest");
-    answer.catalog_digest =
-        plexus_core::jcs_sha256(&content).expect("catalog content is JCS-compatible");
-    Ok(answer)
+    let tools = wire_tools(&answer.tools);
+    let mut wire = serde_json::to_value(answer).expect("catalog answer serializes");
+    wire["tools"] = tools;
+    if let Some(omitted) = selection.omitted {
+        wire["omitted"] = json!(omitted);
+    }
+    wire.as_object_mut().unwrap().remove("catalog_digest");
+    let digest = plexus_core::jcs_sha256(&wire).expect("catalog content is JCS-compatible");
+    wire["catalog_digest"] = json!(digest);
+    Ok(wire)
 }
 
 #[cfg(test)]
@@ -1233,6 +1256,7 @@ pub(super) fn reply_for_snapshot(
         let mut capabilities = [
             "plexus:github.read.bulk/v1",
             CATALOG_TOOLS,
+            CATALOG_TOOLS_OMIT,
             CATALOG_DIRECT,
             cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY,
         ]
@@ -1332,10 +1356,7 @@ fn catalog_reply(
         .as_ref()
         .unwrap_or(facade_generation)
         .clone();
-    let answer = catalog_answer(&request, tools.clone(), generation, plugins, reader)?;
-    let tools = wire_tools(&answer.tools);
-    let mut wire = serde_json::to_value(answer).expect("catalog answer serializes");
-    wire["tools"] = tools;
+    let mut wire = catalog_answer(&request, tools.clone(), generation, plugins, reader)?;
     if request.digest_only == Some(true) {
         // CatalogAnswer decodes omitted tools but serializes an empty list;
         // the role's digest-only wire shape contains only these two members.
