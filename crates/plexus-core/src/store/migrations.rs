@@ -1722,6 +1722,13 @@ CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
         version: 92,
         statements: include_str!("migrations/github_fleet_watches.sql"),
     },
+    Migration {
+        version: 93,
+        statements: "CREATE TABLE fleet_watch_local_only (
+            key TEXT PRIMARY KEY,
+            definition_missing INTEGER NOT NULL CHECK(definition_missing IN (0,1))
+        );",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

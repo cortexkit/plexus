@@ -3,6 +3,7 @@
 use super::*;
 use rusqlite::params;
 use serde_json::json;
+use std::sync::atomic::Ordering;
 
 pub struct WatchEdit {
     pub serial: i64,
@@ -11,6 +12,7 @@ pub struct WatchEdit {
     pub previous: Option<String>,
     pub revision: u64,
     pub seed: bool,
+    pub local_only: bool,
 }
 
 pub struct WatchCursorEdit {
@@ -37,7 +39,63 @@ fn without_edit(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
     )
 }
 
+fn local_only(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fleet_watch_local_only WHERE key=?1)",
+        [key],
+        |r| r.get(0),
+    )
+}
+
+fn mark_local_only(
+    conn: &Connection,
+    key: &str,
+    definition_missing: bool,
+) -> rusqlite::Result<bool> {
+    let first = conn.execute(
+        "INSERT OR IGNORE INTO fleet_watch_local_only VALUES (?1,?2)",
+        (key, definition_missing),
+    )? > 0;
+    if definition_missing && !first {
+        conn.execute(
+            "UPDATE fleet_watch_local_only SET definition_missing=1 WHERE key=?1",
+            [key],
+        )?;
+    }
+    Ok(first)
+}
+
+fn clear_local_only(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM fleet_watch_local_only WHERE key=?1", [key])? > 0)
+}
+
 impl PlexusStore {
+    fn with_local_only_change<T>(
+        &self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<(T, isize)>,
+    ) -> Result<T, StoreError> {
+        self.inner.with_conn_fenced_after(work, |(value, delta)| {
+            if delta > 0 {
+                self.inner
+                    .local_only_watches
+                    .fetch_add(delta.unsigned_abs(), Ordering::Relaxed);
+            } else if delta < 0 {
+                self.inner
+                    .local_only_watches
+                    .fetch_sub(delta.unsigned_abs(), Ordering::Relaxed);
+            }
+            value
+        })
+    }
+
+    pub async fn fleet_watch_work_queued(&self) {
+        self.inner.fleet_work.notified().await;
+    }
+
+    pub fn fleet_watch_local_only_count(&self) -> usize {
+        self.inner.local_only_watches.load(Ordering::Relaxed)
+    }
+
     /// Validate local authority against the mirror. Vault readiness alone does
     /// not mean the computer has the connections and grants needed to poll.
     pub fn github_watch_authority(&self, now: i64) -> Result<GithubWatchAuthority, StoreError> {
@@ -46,13 +104,15 @@ impl PlexusStore {
             let mut rows = conn.prepare(
                 "SELECT s.key,s.body FROM fleet_watch_seen s
                  WHERE s.body->>'kind'='subscription' AND s.body->>'status'='active'
+                   AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=s.key)
                    AND (s.body->>'outside'=0 OR EXISTS (SELECT 1 FROM fleet_watch_seen a
                        WHERE a.body->>'kind'='attachment' AND a.body->>'expires_at_ms'>?1
                          AND a.body->>'subscription_id'=s.body->>'subscription_id'))",
             )?.query_map([now], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             let canonical = rows.is_empty();
             if canonical {
-                rows = conn.prepare("SELECT key,body FROM fleet_watch_subscription_records WHERE body->>'status'='active'")?
+                rows = conn.prepare("SELECT key,body FROM fleet_watch_subscription_records r WHERE body->>'status'='active'
+                      AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=r.key)")?
                     .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 for (connection, action) in WatchKind::ALL.map(WatchKind::poll).into_iter()
                     .chain([(PUBLIC_CONNECTION, "list_workflow_runs"), (PUBLIC_CONNECTION, PUBLIC_CHECK)]) {
@@ -117,12 +177,13 @@ impl PlexusStore {
     pub fn pending_fleet_watch_edits(&self, limit: u32) -> Result<Vec<WatchEdit>, StoreError> {
         self.inner.with_read(|conn| {
             conn.prepare(
-                "SELECT e.serial,e.key,COALESCE(e.seed_body,r.body,'{\"kind\":\"removed\"}'),s.body,s.revision,e.seed
+                "SELECT e.serial,e.key,COALESCE(e.seed_body,r.body,'{\"kind\":\"removed\"}'),s.body,s.revision,e.seed,
+                        EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=e.key)
                  FROM fleet_watch_edits e LEFT JOIN fleet_watch_records r ON r.key=e.key
                  LEFT JOIN fleet_watch_seen s ON s.key=e.key ORDER BY e.serial LIMIT ?1",
             )?.query_map([limit], |r| Ok(WatchEdit {
                 serial: r.get(0)?, key: r.get(1)?, body: r.get(2)?, previous: r.get(3)?,
-                revision: revision(r.get::<_, Option<String>>(4)?.as_deref()), seed: r.get(5)?,
+                revision: revision(r.get::<_, Option<String>>(4)?.as_deref()), seed: r.get(5)?, local_only:r.get(6)?,
             }))?.collect()
         })
     }
@@ -151,8 +212,27 @@ impl PlexusStore {
     }
 
     pub fn observe_fleet_watch(&self, key: &str, rev: u64, body: &str) -> Result<(), StoreError> {
-        self.inner
-            .with_conn_fenced(|conn| observe(conn, key, rev, body))
+        let unblocked = self.with_local_only_change(|conn| {
+            if !record(conn, key, rev, body)? {
+                return Ok((false, 0));
+            }
+            if without_edit(conn, key)? {
+                // A new authoritative checkpoint may come from a different
+                // holder. Don't use its revision with our old local cursor.
+                let superseded = conn.execute(
+                    "DELETE FROM fleet_watch_local_only WHERE key=?1 AND definition_missing=0",
+                    [key],
+                )? > 0;
+                project_seen(conn, key)?;
+                Ok((false, -isize::from(superseded)))
+            } else {
+                Ok((true, 0))
+            }
+        })?;
+        if unblocked {
+            self.inner.fleet_work.notify_one();
+        }
+        Ok(())
     }
 
     pub fn finish_fleet_watch_edit(
@@ -160,7 +240,7 @@ impl PlexusStore {
         edit: &WatchEdit,
         acknowledged: Option<(u64, &str)>,
     ) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.with_local_only_change(|conn| {
             conn.execute(
                 "DELETE FROM fleet_watch_edits WHERE serial=?1",
                 [edit.serial],
@@ -168,7 +248,55 @@ impl PlexusStore {
             if let Some((rev, body)) = acknowledged {
                 record(conn, &edit.key, rev, body)?;
             }
-            project_seen(conn, &edit.key)
+            let cleared = acknowledged.is_some() && clear_local_only(conn, &edit.key)?;
+            project_seen(conn, &edit.key)?;
+            Ok(((), -isize::from(cleared)))
+        })
+    }
+
+    /// Keep the local definition/cursor untouched. An optional acknowledgement
+    /// records a publishable definition without projecting its older cursor.
+    pub fn quarantine_fleet_watch_edit(
+        &self,
+        edit: &WatchEdit,
+        fallback: Option<(u64, &str)>,
+    ) -> Result<bool, StoreError> {
+        self.with_local_only_change(|conn| {
+            conn.execute(
+                "DELETE FROM fleet_watch_edits WHERE serial=?1",
+                [edit.serial],
+            )?;
+            let first = mark_local_only(conn, &edit.key, fallback.is_none())?;
+            if let Some((rev, body)) = fallback {
+                record(conn, &edit.key, rev, body)?;
+                conn.execute(
+                    "UPDATE fleet_watch_local_only SET definition_missing=0 WHERE key=?1",
+                    [&edit.key],
+                )?;
+            }
+            Ok((first, isize::from(first)))
+        })
+    }
+
+    pub fn quarantine_fleet_watch_cursor(
+        &self,
+        edit: &WatchCursorEdit,
+    ) -> Result<bool, StoreError> {
+        self.with_local_only_change(|conn| {
+            conn.execute(
+                "DELETE FROM fleet_watch_cursors WHERE key=?1 AND revision=?2 AND body=?3",
+                params![edit.key, edit.revision.to_string(), edit.body],
+            )?;
+            let current: Option<String> = conn
+                .query_row(
+                    "SELECT revision FROM fleet_watch_seen WHERE key=?1",
+                    [&edit.key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let first = revision(current.as_deref()) == edit.revision
+                && mark_local_only(conn, &edit.key, false)?;
+            Ok((first, isize::from(first)))
         })
     }
 
@@ -177,7 +305,7 @@ impl PlexusStore {
         edit: &WatchCursorEdit,
         acknowledged: Option<u64>,
     ) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.with_local_only_change(|conn| {
             if let Some(rev) = acknowledged {
                 conn.execute("UPDATE fleet_relay_legs SET revision=?2 WHERE 'r.' || source=?1 AND revision=?3",
                     params![edit.key, rev.to_string(), edit.revision.to_string()])?;
@@ -186,12 +314,14 @@ impl PlexusStore {
                 conn.execute("UPDATE fleet_watch_cursors SET revision=?2 WHERE key=?1 AND revision=?3 AND body<>?4",
                     params![edit.key, rev.to_string(), edit.revision.to_string(), edit.body])?;
             }
-            conn.execute("DELETE FROM fleet_watch_cursors WHERE key=?1 AND revision=?2",
-                params![edit.key, edit.revision.to_string()])?;
-            if let Some(rev) = acknowledged {
+            conn.execute("DELETE FROM fleet_watch_cursors WHERE key=?1 AND revision=?2 AND body=?3",
+                params![edit.key, edit.revision.to_string(), edit.body])?;
+            let cleared = if let Some(rev) = acknowledged {
                 record(conn, &edit.key, rev, &edit.body)?;
-            }
-            project_seen(conn, &edit.key)
+                clear_local_only(conn, &edit.key)?
+            } else { false };
+            project_seen(conn, &edit.key)?;
+            Ok(((), -isize::from(cleared)))
         })
     }
 
@@ -201,9 +331,10 @@ impl PlexusStore {
     ) -> Result<Option<u64>, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
-                "SELECT revision FROM fleet_watch_seen WHERE key='s.' || ?1
-                 AND json_extract(body,'$.kind')='subscription'
-                 AND EXISTS (SELECT 1 FROM trigger_subscriptions WHERE subscription_id=?1 AND generation=?2)
+                "SELECT coalesce(s.revision,'0') FROM trigger_subscriptions t
+                 LEFT JOIN fleet_watch_seen s ON s.key='s.' || t.subscription_id
+                 WHERE t.subscription_id=?1 AND t.generation=?2
+                 AND (s.body->>'kind'='subscription' OR EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key='s.' || ?1))
                  AND NOT EXISTS (SELECT 1 FROM fleet_watch_cursors WHERE key='s.' || ?1)
                  AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key='s.' || ?1)",
                 (&subscription.subscription_id, subscription.generation),
@@ -219,6 +350,8 @@ impl PlexusStore {
                 "DELETE FROM github_outside_watches WHERE NOT EXISTS (
                     SELECT 1 FROM fleet_watch_seen WHERE key='s.' || subscription_id)
                  AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key='s.' || subscription_id
+                    OR key='a.' || subscription_id || '.' || hex(flow_id) || '.' || number)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key='s.' || subscription_id
                     OR key='a.' || subscription_id || '.' || hex(flow_id) || '.' || number)", [],
             )?;
             conn.execute(
@@ -226,7 +359,8 @@ impl PlexusStore {
                  WHERE status<>'retired' AND EXISTS (SELECT 1 FROM fleet_watch_subscription_records r
                     WHERE r.key='s.' || subscription_id)
                  AND NOT EXISTS (SELECT 1 FROM fleet_watch_seen s WHERE s.key='s.' || subscription_id)
-                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits e WHERE e.key='s.' || subscription_id)", [],
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits e WHERE e.key='s.' || subscription_id)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key='s.' || subscription_id)", [],
             )?;
             conn.execute("UPDATE fleet_watch_sync SET applying=0", [])?;
             Ok(())
@@ -253,13 +387,6 @@ impl PlexusStore {
     }
 }
 
-fn observe(conn: &Connection, key: &str, rev: u64, body: &str) -> rusqlite::Result<()> {
-    if record(conn, key, rev, body)? {
-        project_seen(conn, key)?;
-    }
-    Ok(())
-}
-
 fn record(conn: &Connection, key: &str, rev: u64, body: &str) -> rusqlite::Result<bool> {
     let previous: Option<String> = conn
         .query_row(
@@ -280,7 +407,7 @@ fn record(conn: &Connection, key: &str, rev: u64, body: &str) -> rusqlite::Resul
 }
 
 fn project_seen(conn: &Connection, key: &str) -> rusqlite::Result<()> {
-    if !without_edit(conn, key)? {
+    if !without_edit(conn, key)? || (!key.starts_with("r.") && local_only(conn, key)?) {
         return Ok(());
     }
     let Some(body): Option<String> = conn
@@ -336,7 +463,8 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
             let prefix = format!("a.{id}.");
             let mut query = conn.prepare(
                 "SELECT key,body FROM fleet_watch_seen WHERE substr(key,1,?2)=?1
-                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key=fleet_watch_seen.key)",
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_edits WHERE key=fleet_watch_seen.key)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key=fleet_watch_seen.key)",
             )?;
             let rows = query.query_map((&prefix, prefix.len() as i64), |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -426,8 +554,12 @@ pub(super) fn stage_poll_cursor(
     if let Some(rev) = POLL_REVISION.get() {
         conn.execute(
             "INSERT OR REPLACE INTO fleet_watch_cursors(key,revision,body)
-            SELECT ?1,?2,json_set(body,'$.cursor_state',json(?3),'$.last_success_at_ms',?4)
-            FROM fleet_watch_seen WHERE key=?1 AND revision=?2",
+             SELECT ?1,?2,json_set(CASE WHEN l.definition_missing=1 THEN r.body ELSE coalesce(s.body,r.body) END,
+                        '$.cursor_state',json(?3),'$.last_success_at_ms',?4)
+             FROM fleet_watch_subscription_records r
+             LEFT JOIN fleet_watch_seen s ON s.key=r.key
+             LEFT JOIN fleet_watch_local_only l ON l.key=r.key
+             WHERE r.key=?1 AND coalesce(s.revision,'0')=?2",
             params![format!("s.{id}"), rev.to_string(), cursor.to_string(), at],
         )?;
     }
@@ -439,7 +571,7 @@ pub(super) fn same_poll_revision(conn: &Connection, id: &str) -> rusqlite::Resul
         return Ok(true);
     };
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM fleet_watch_seen WHERE key=?1 AND revision=?2)",
+        "SELECT coalesce((SELECT revision FROM fleet_watch_seen WHERE key=?1),'0')=?2",
         (format!("s.{id}"), expected.to_string()),
         |r| r.get(0),
     )
@@ -454,6 +586,11 @@ pub(super) fn begin_relay_leg(
     if fleet {
         let key = format!("r.{source}");
         conn.execute("DELETE FROM fleet_watch_cursors WHERE key=?1", [&key])?;
+        if local_only(conn, &key)? {
+            // After a refused checkpoint, let the relay replay unacknowledged
+            // frames from the replicated position, not from local-only progress.
+            conn.execute("DELETE FROM relay_cursor WHERE source=?1", [source])?;
+        }
         project_seen(conn, &key)?;
         conn.execute("INSERT INTO fleet_relay_legs(source,revision) VALUES(?1,COALESCE((SELECT revision FROM fleet_watch_seen WHERE key=?2),'0'))",
             (source, key))?;

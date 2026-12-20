@@ -1,7 +1,7 @@
 use super::{BusFixture, Scratch, LIMIT, LIVE};
 use crate::{
     connector_home::ConnectorHome,
-    fleet_watches::{drain, mirror, put, BUCKET},
+    fleet_watches::{drain, mirror, put, sync_once, BUCKET},
     github_read_frame_tests::github_watch_tests::{ensure, iso_time, Fixture},
     hub_events::{commit, publish_pending, subscribe},
 };
@@ -331,6 +331,62 @@ async fn relay_checkpoint_must_reach_nats_before_ack() {
         serde_json::from_slice::<serde_json::Value>(&row.value).unwrap()["committed_seq"],
         1
     );
+
+    let stream = rig.admin.get_stream(format!("KV_{BUCKET}")).await.unwrap();
+    let config = stream.cached_info().config.clone();
+    rig.admin
+        .update_stream(stream::Config {
+            max_message_size: 16,
+            ..config.clone()
+        })
+        .await
+        .unwrap();
+    let second = Event {
+        seq: 2,
+        delivery_id: "delivery-2".into(),
+        event: "issues".into(),
+        action: None,
+        installation_id: 1,
+        received_at: "2026-01-02T03:04:06.000Z".into(),
+        stub: Some(Stub::Overflow),
+        body: json!({}),
+    };
+    computer
+        .store
+        .commit_relay_event("github", "relay-stream", &second)
+        .unwrap();
+    drain(&bucket, &computer.store, &holder).await.unwrap();
+    assert_eq!(computer.store.fleet_watch_local_only_count(), 1);
+    assert!(!computer
+        .store
+        .fleet_relay_checkpoint("github", "relay-stream", 2)
+        .unwrap());
+
+    rig.admin.update_stream(config).await.unwrap();
+    computer
+        .store
+        .fleet_relay_hello(
+            "github",
+            &Hello {
+                v: 1,
+                source: "github".into(),
+                stream_id: "relay-stream".into(),
+                next_seq: 3,
+                oldest_seq: 1,
+                last_acked_seq: 1,
+            },
+        )
+        .unwrap();
+    computer
+        .store
+        .commit_relay_event("github", "relay-stream", &second)
+        .unwrap();
+    drain(&bucket, &computer.store, &holder).await.unwrap();
+    assert_eq!(computer.store.fleet_watch_local_only_count(), 0);
+    assert!(computer
+        .store
+        .fleet_relay_checkpoint("github", "relay-stream", 2)
+        .unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -338,15 +394,8 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
     let _serial = LIVE.lock().await;
     let scratch = Scratch::directory("fleet-ci-outbox-nats");
     let rig = BusFixture::start(scratch.join("nats")).await;
-    let too_small = rig
-        .admin
-        .create_key_value(kv::Config {
-            bucket: BUCKET.to_string(),
-            max_value_size: 16,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+    let disconnected = bucket(&rig.admin).await;
+    rig.admin.delete_key_value(BUCKET).await.unwrap();
     let computer = Fixture::new();
     let standby = ConnectorHome::unavailable();
     let connection = "conn-github-actions";
@@ -376,7 +425,9 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
         .unwrap()
         .unwrap();
     assert_eq!(watch.cursor_kind, "ci_runs");
-    assert!(drain(&too_small, &computer.store, &standby).await.is_err());
+    assert!(drain(&disconnected, &computer.store, &standby)
+        .await
+        .is_err());
     let reader = rusqlite::Connection::open(computer.scratch.as_ref() as &std::path::Path).unwrap();
     let persisted = |key: &str| {
         reader
@@ -389,18 +440,41 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
     };
     let key = format!("s.{}", watch.subscription_id);
     assert_eq!(persisted(&key), 1);
+    let too_small = rig
+        .admin
+        .create_key_value(kv::Config {
+            bucket: BUCKET.to_string(),
+            max_value_size: 16,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    drain(&too_small, &computer.store, &standby).await.unwrap();
+    assert_eq!(persisted(&key), 0);
+    assert_eq!(computer.store.fleet_watch_local_only_count(), 1);
+    assert!(too_small.entry(&key).await.unwrap().is_none());
     rig.admin.delete_key_value(BUCKET).await.unwrap();
     let bucket = bucket(&rig.admin).await;
+    computer
+        .store
+        .set_subscription_deliver_to(OWNER, &watch.subscription_id, Some("fleet-agent"))
+        .unwrap();
     drain(&bucket, &computer.store, &standby).await.unwrap();
     assert_eq!(persisted(&key), 0);
+    assert_eq!(computer.store.fleet_watch_local_only_count(), 0);
+    assert!(bucket.entry(&key).await.unwrap().is_some());
     computer.mock.set_response_for_method(
         "list_workflow_runs",
         "",
-        MockResponse::Success(json!({"workflow_runs":[]})),
+        MockResponse::Success(json!({"total_count":0,"workflow_runs":[]})),
     );
     assert!(run_polls(&computer, false, plexus_core::now_ms()).is_empty());
     let out = run_polls(&computer, true, plexus_core::now_ms());
     assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        matches!(out[0].cycle, PollCycle::Completed { .. }),
+        "{out:?}"
+    );
     assert!(
         computer
             .mock
@@ -409,4 +483,116 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
             .any(|r| r.action == "list_workflow_runs"),
         "{out:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_ci_cursor_does_not_block_replication_and_recovers_on_a_fitting_poll() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-oversized-cursor-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let bucket = bucket(&rig.admin).await;
+    let a = Fixture::new();
+    let b = Fixture::new();
+    let holder = ConnectorHome::test_admitted();
+    let now = plexus_core::now_ms();
+    a.store
+        .insert_grant(&plexus_core::GrantInput {
+            grant_id: "ci-poll".into(),
+            principal: OWNER.into(),
+            connection_id: "conn-github-actions".into(),
+            grantee_principal: OWNER.into(),
+            authority_kind: "poll".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["list_workflow_runs".into()],
+            expires_at: None,
+        })
+        .unwrap();
+    let large_cursor = json!({"open":{"42:1":{"created_at":iso_time(now - 90 * DAY),
+        "last_checked_ms":now - 90 * DAY,"run":{"run_id":42,"run_attempt":1,
+        "head_branch":"x".repeat(1_064_000),"pull_requests":[],"event":"push","repository_id":10}}}});
+    let create = |repo, cursor: &serde_json::Value| {
+        a.store
+            .subscribe_with_cursor_state(
+                OWNER,
+                "conn-github-actions",
+                "list_workflow_runs",
+                60,
+                cursor,
+                &json!({"owner":"fleet","repo":repo}),
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let before = create("before", &json!({}));
+    let large = create("large", &large_cursor);
+    let after = create("after", &json!({}));
+    let key = format!("s.{}", large.subscription_id);
+    let (ready, mut readiness) = tokio::sync::watch::channel(false);
+    let id = box_id(21);
+    let replicate = async {
+        sync_once(&rig.admin, &id, &a.store, &holder, &ready, &mut false)
+            .await
+            .unwrap();
+    };
+    let check = async {
+        readiness.wait_for(|ready| *ready).await.unwrap();
+        for watch in [&before, &after] {
+            assert!(bucket
+                .entry(format!("s.{}", watch.subscription_id))
+                .await
+                .unwrap()
+                .is_some());
+        }
+        assert_eq!(a.store.fleet_watch_local_only_count(), 1);
+        assert_eq!(
+            a.store
+                .subscription(OWNER, &large.subscription_id)
+                .unwrap()
+                .unwrap()
+                .cursor_state,
+            large_cursor
+        );
+        let _mirror = mirror(&rig.admin, &box_id(22), &b.store).await.unwrap();
+        assert_eq!(
+            b.store
+                .subscription(OWNER, &large.subscription_id)
+                .unwrap()
+                .unwrap()
+                .cursor_state,
+            json!({})
+        );
+
+        // The next poll prunes the expired attempt. Enqueuing the smaller
+        // cursor wakes replication without waiting for the retry timer.
+        a.mock.set_response_for_method(
+            "list_workflow_runs",
+            "",
+            MockResponse::Success(json!({"total_count":0,"workflow_runs":[]})),
+        );
+        let outcomes = run_polls(&a, true, now);
+        assert_eq!(outcomes.len(), 3, "{outcomes:?}");
+        assert!(
+            outcomes
+                .iter()
+                .all(|out| matches!(out.cycle, PollCycle::Completed { .. })),
+            "{outcomes:?}"
+        );
+        while a.store.fleet_watch_local_only_count() != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let replicated = bucket.entry(&key).await.unwrap().unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&replicated.value).unwrap();
+        assert_eq!(body["cursor_state"]["open"], json!({}));
+        assert!(body["last_success_at_ms"].is_number());
+
+        let late = create("late", &json!({}));
+        let late_key = format!("s.{}", late.subscription_id);
+        while bucket.entry(&late_key).await.unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        result = tokio::time::timeout(LIMIT, check) => result.expect("notified replication ready and recovered"),
+        () = replicate => panic!("fleet replication stopped"),
+    }
 }

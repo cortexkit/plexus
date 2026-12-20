@@ -598,7 +598,8 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
     {
         let home = &state.runtime.connector_home;
         let watcher = &state.runtime.watch_github;
-        let watch_github = watcher.health_status();
+        let mut watch_github = watcher.health_status();
+        watch_github["localOnly"] = json!(state.store().fleet_watch_local_only_count());
         if !watcher.held() {
             // Plugins, added servers and search run either way, so the summary
             // names only GitHub watching. Standby means Entorhinal has confirmed

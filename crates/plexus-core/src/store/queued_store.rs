@@ -2,12 +2,18 @@
 
 use cortexkit_store::{Migration, MigrationOutcome, StorageDescriptor, StoreError};
 use rusqlite::{Connection, Transaction};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Condvar, Mutex, PoisonError,
+};
 
 pub(super) struct SqliteStore {
     sqlite: cortexkit_store::SqliteStore,
     writers: WriterQueue,
     pub(super) overview_changes: tokio::sync::watch::Sender<super::OverviewChanges>,
+    fleet_work_queued: Arc<AtomicBool>,
+    pub(super) fleet_work: tokio::sync::Notify,
+    pub(super) local_only_watches: AtomicUsize,
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
@@ -15,6 +21,9 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         sqlite: cortexkit_store::open_sqlite(descriptor)?,
         writers: WriterQueue::default(),
         overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
+        fleet_work_queued: Default::default(),
+        fleet_work: Default::default(),
+        local_only_watches: Default::default(),
     })
 }
 
@@ -32,12 +41,51 @@ impl SqliteStore {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
+        self.with_conn_fenced_after(work, std::convert::identity)
+    }
+
+    pub(super) fn with_conn_fenced_after<T, R>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
+        after: impl FnOnce(T) -> R,
+    ) -> Result<R, StoreError> {
         #[cfg(test)]
         super::counted_store::record(true);
         // A sweep can otherwise reacquire SQLite's writer mutex ahead of a
         // queued request on every iteration, even with short transactions.
         let _turn = self.writers.enter();
-        self.sqlite.with_conn_fenced(work)
+        let result = self.sqlite.with_conn_fenced(work);
+        if self.fleet_work_queued.swap(false, Ordering::Relaxed) && result.is_ok() {
+            self.fleet_work.notify_one();
+        }
+        result.map(after)
+    }
+
+    /// Connection-local triggers observe every enqueue, including writes made
+    /// by persistent SQLite triggers. Signal only after the writer commits.
+    pub(super) fn watch_fleet_work(&self) -> Result<(), StoreError> {
+        let queued = self.fleet_work_queued.clone();
+        let count = self.with_conn_fenced(|conn| {
+            conn.create_scalar_function(
+                "plexus_note_fleet_work", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+                move |_| { queued.store(true, Ordering::Relaxed); Ok(0) },
+            )?;
+            conn.execute_batch(
+                "CREATE TEMP TRIGGER plexus_watch_edit_queued AFTER INSERT ON main.fleet_watch_edits
+                    BEGIN SELECT plexus_note_fleet_work(); END;
+                 CREATE TEMP TRIGGER plexus_watch_cursor_queued AFTER INSERT ON main.fleet_watch_cursors
+                    BEGIN SELECT plexus_note_fleet_work(); END;
+                 CREATE TEMP TRIGGER plexus_watch_events_published AFTER UPDATE OF hub_phase ON main.event_outbox
+                    WHEN OLD.hub_phase=0 AND NEW.hub_phase<>0
+                      AND EXISTS (SELECT 1 FROM fleet_watch_cursors)
+                      AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE hub_phase=0)
+                    BEGIN SELECT plexus_note_fleet_work(); END;",
+            )?;
+            conn.query_row("SELECT count(*) FROM fleet_watch_local_only", [], |row| row.get::<_, u32>(0))
+        })?;
+        self.local_only_watches
+            .store(count as usize, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Tag only transactions that can change the overview projection. The

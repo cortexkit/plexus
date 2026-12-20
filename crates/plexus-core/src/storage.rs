@@ -594,6 +594,7 @@ impl PlexusStore {
                 github_bot_grants::RoutingMode::Policy
             })
         })?;
+        store.watch_fleet_work()?;
         Ok(Self {
             inner: store,
             grant_journal,

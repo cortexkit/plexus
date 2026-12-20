@@ -1,8 +1,8 @@
 //! Replicate GitHub watch definitions and compare-and-set their checkpoints.
 
-use std::{sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
-use async_nats::jetstream::{self, consumer, kv};
+use async_nats::jetstream::{self, consumer, context::PublishError, context::PublishErrorKind, kv};
 use cortexkit_bus_naming::federation::{module_deliver_prefix, BoxId};
 use futures_util::StreamExt;
 use plexus_core::{storage::fleet_watches::WatchEdit, PlexusStore};
@@ -13,10 +13,13 @@ use crate::{connector_home::ConnectorHome, ModuleState};
 pub(super) const BUCKET: &str = "plexus-watches";
 const STREAM: &str = "KV_plexus-watches";
 const BATCH: u32 = 16;
-const RETRY: Duration = Duration::from_secs(1);
+const MAX_VALUE: usize = 64 * 1024;
+const RETRY: Duration = Duration::from_secs(30);
 
-fn definition(edit: &WatchEdit) -> Result<String, &'static str> {
+fn definition(edit: &WatchEdit) -> Result<(String, Option<usize>), &'static str> {
     let mut next: Value = serde_json::from_str(&edit.body).map_err(|_| "encode_watch")?;
+    let local_cursor = next["cursor_state"].clone();
+    let mut has_previous_cursor = false;
     if next["kind"] == "subscription" && next["outside"] == true && next["status"] == "retired" {
         // Adding and ending attachments are independent writes. An empty
         // attachment set already stops this poll; ending one watch cannot
@@ -30,10 +33,48 @@ fn definition(edit: &WatchEdit) -> Result<String, &'static str> {
             {
                 next["cursor_state"] = previous["cursor_state"].clone();
                 next["last_success_at_ms"] = previous["last_success_at_ms"].clone();
+                has_previous_cursor = true;
             }
         }
     }
-    Ok(next.to_string())
+    let payload = next.to_string();
+    if next["kind"] == "subscription" && payload.len() > MAX_VALUE && !has_previous_cursor {
+        next["cursor_state"] = serde_json::json!({});
+        next["last_success_at_ms"] = Value::Null;
+        return Ok((next.to_string(), Some(payload.len())));
+    }
+    let keeps_local = next["kind"] == "subscription"
+        && next["cursor_state"] != local_cursor
+        && (edit.local_only || edit.body.len() > MAX_VALUE);
+    Ok((payload, keeps_local.then_some(edit.body.len())))
+}
+
+#[derive(Debug)]
+pub(super) enum WriteError {
+    Permanent(&'static str),
+    Transient(&'static str),
+}
+
+fn classify(error: &kv::UpdateError) -> WriteError {
+    match error.kind() {
+        kv::UpdateErrorKind::InvalidKey => return WriteError::Permanent("invalid_key"),
+        kv::UpdateErrorKind::TimedOut => return WriteError::Transient("watch_write_timeout"),
+        _ => {}
+    }
+    let publish = error
+        .source()
+        .and_then(|source| source.downcast_ref::<PublishError>());
+    match publish.map(PublishError::kind) {
+        Some(PublishErrorKind::MaxPayloadExceeded) => WriteError::Permanent("payload_limit"),
+        Some(PublishErrorKind::Other)
+            if publish
+                .and_then(Error::source)
+                .is_some_and(|source| source.is::<jetstream::Error>()) =>
+        {
+            WriteError::Permanent("broker_refused")
+        }
+        _ => WriteError::Transient("write_watch"),
+    }
 }
 
 pub(super) async fn put(
@@ -41,11 +82,14 @@ pub(super) async fn put(
     key: &str,
     body: &str,
     revision: u64,
-) -> Result<Option<u64>, &'static str> {
+) -> Result<Option<u64>, WriteError> {
+    if body.len() > MAX_VALUE {
+        return Err(WriteError::Permanent("value_limit"));
+    }
     match bucket.update(key, body.to_owned().into(), revision).await {
         Ok(revision) => Ok(Some(revision)),
         Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(None),
-        Err(_) => Err("write_watch"),
+        Err(error) => Err(classify(&error)),
     }
 }
 
@@ -53,37 +97,63 @@ pub(super) async fn drain(
     bucket: &kv::Store,
     store: &Arc<PlexusStore>,
     watcher: &ConnectorHome,
-) -> Result<(), &'static str> {
+) -> Result<bool, &'static str> {
     let db = store.clone();
     let edits = tokio::task::spawn_blocking(move || db.pending_fleet_watch_edits(BATCH))
         .await
         .map_err(|_| "read_edits_join")?
         .map_err(|_| "read_edits")?;
+    let full = edits.len() == BATCH as usize;
+    let mut progress = false;
     for edit in edits {
-        let body = definition(&edit)?;
-        let revision = if edit.seed && edit.revision != 0 {
-            None
+        let (body, local_cursor_size) = definition(&edit)?;
+        let (revision, quarantine) = if edit.seed && edit.revision != 0 {
+            (None, None)
         } else {
-            match put(bucket, &edit.key, &body, edit.revision).await? {
-                Some(rev) => Some(rev),
-                // The push mirror will supply the winning revision. Only a
-                // definition edit may retry against that newer revision.
-                None => continue,
+            match put(bucket, &edit.key, &body, edit.revision).await {
+                Ok(Some(rev)) => (
+                    Some(rev),
+                    local_cursor_size.map(|size| (size, "cursor_only")),
+                ),
+                // The mirror wakes the drain when it observes the winning revision.
+                Ok(None) => continue,
+                Err(WriteError::Transient(code)) => return Err(code),
+                Err(WriteError::Permanent(code)) => {
+                    (None, Some((local_cursor_size.unwrap_or(body.len()), code)))
+                }
             }
         };
         let db = store.clone();
         tokio::task::spawn_blocking(move || {
-            db.finish_fleet_watch_edit(&edit, revision.map(|rev| (rev, body.as_str())))
+            let ack = revision.map(|rev| (rev, body.as_str()));
+            if let Some((size, code)) = quarantine {
+                if db
+                    .quarantine_fleet_watch_edit(&edit, ack)
+                    .map_err(|_| "quarantine_edit")?
+                {
+                    warn_local_only(&edit.key, size, code);
+                }
+                Ok(())
+            } else {
+                db.finish_fleet_watch_edit(&edit, ack)
+                    .map_err(|_| "finish_edit")
+            }
         })
         .await
-        .map_err(|_| "finish_edit_join")?
-        .map_err(|_| "finish_edit")?;
+        .map_err(|_| "finish_edit_join")??;
+        progress = true;
+    }
+    let more_edits = full && progress;
+    if !watcher.held() {
+        return Ok(more_edits);
     }
     let db = store.clone();
     let cursors = tokio::task::spawn_blocking(move || db.pending_fleet_watch_cursors(BATCH))
         .await
         .map_err(|_| "read_cursors_join")?
         .map_err(|_| "read_cursors")?;
+    let full = cursors.len() == BATCH as usize;
+    let mut progress = false;
     for edit in cursors {
         let Ok(admitted) = watcher.begin_act() else {
             break;
@@ -92,17 +162,35 @@ pub(super) async fn drain(
             Some((_permit, time)) => {
                 tokio::time::timeout(time, put(bucket, &edit.key, &edit.body, edit.revision))
                     .await
-                    .map_err(|_| "watch_cursor_timeout")??
+                    .map_err(|_| "watch_cursor_timeout")?
             }
-            None => put(bucket, &edit.key, &edit.body, edit.revision).await?,
+            None => put(bucket, &edit.key, &edit.body, edit.revision).await,
         };
         let db = store.clone();
-        tokio::task::spawn_blocking(move || db.finish_fleet_watch_cursor(&edit, result))
-            .await
-            .map_err(|_| "finish_cursor_join")?
-            .map_err(|_| "finish_cursor")?;
+        tokio::task::spawn_blocking(move || match result {
+            Ok(revision) => db
+                .finish_fleet_watch_cursor(&edit, revision)
+                .map_err(|_| "finish_cursor"),
+            Err(WriteError::Transient(code)) => Err(code),
+            Err(WriteError::Permanent(code)) => {
+                if db
+                    .quarantine_fleet_watch_cursor(&edit)
+                    .map_err(|_| "quarantine_cursor")?
+                {
+                    warn_local_only(&edit.key, edit.body.len(), code);
+                }
+                Ok(())
+            }
+        })
+        .await
+        .map_err(|_| "finish_cursor_join")??;
+        progress = true;
     }
-    Ok(())
+    Ok(more_edits || full && progress)
+}
+
+fn warn_local_only(key: &str, size: usize, code: &str) {
+    plexus_core::diag!(warn bus: "GitHub fleet watch {key} stays local-only ({size} bytes, {code}); a later change can retry replication");
 }
 
 pub(super) async fn mirror(
@@ -221,7 +309,7 @@ impl Drop for Readiness<'_> {
     }
 }
 
-async fn sync_once(
+pub(super) async fn sync_once(
     js: &jetstream::Context,
     box_id: &BoxId,
     store: &Arc<PlexusStore>,
@@ -247,6 +335,7 @@ async fn sync_once(
     };
     let publish = async {
         let mut seeded = false;
+        let mut decisions = watcher.decisions();
         loop {
             if !seeded && watcher.held() {
                 let db = store.clone();
@@ -258,13 +347,16 @@ async fn sync_once(
                 seeded = true;
             }
             match drain(&bucket, store, watcher).await {
-                Ok(()) => {
+                Ok(more) => {
                     *warned = false;
                     ready.send_if_modified(|value| {
                         let changed = !*value;
                         *value = true;
                         changed
                     });
+                    if more {
+                        continue;
+                    }
                 }
                 Err(code) if !*warned => {
                     *warned = true;
@@ -272,7 +364,11 @@ async fn sync_once(
                 }
                 Err(_) => {}
             }
-            tokio::time::sleep(RETRY).await;
+            tokio::select! {
+                _ = store.fleet_watch_work_queued() => {},
+                _ = decisions.changed() => {},
+                _ = tokio::time::sleep(RETRY) => {},
+            }
         }
     };
     tokio::select! {
