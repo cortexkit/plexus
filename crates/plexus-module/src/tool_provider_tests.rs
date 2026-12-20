@@ -318,6 +318,7 @@ async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
         json!([
             "plexus:github.read.bulk/v1",
             "tool-catalog-tools/v1",
+            "tool-catalog-tools-omit/v1",
             "tool-catalog-direct/v1",
             cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY,
             "plexus:github.action-digest/v1"
@@ -952,6 +953,204 @@ async fn catalog_selection_wire_vectors_match_reply() {
     check_file("SHA256SUMS", sums.as_bytes());
 }
 
+#[tokio::test]
+async fn catalog_omit_wire_vectors_match_reply() {
+    use std::{fmt::Write as _, fs, path::Path};
+    use subc_protocol::{FrameType, Principal};
+
+    fn plexus_name(name: &str) -> &str {
+        match name {
+            "example_read" => WEB_SEARCH_TOOL,
+            "example_find" => CODE_SEARCH_TOOL,
+            _ => name,
+        }
+    }
+
+    let upstream =
+        include_bytes!("../tests/fixtures/tool-catalog-omit-v1/upstream-catalog-tools.json");
+    let vectors: Value = serde_json::from_slice(upstream).unwrap();
+    let cases = [
+        &vectors["accept"],
+        &vectors["omit"]["accept"],
+        &vectors["omit"]["refuse"],
+        &vectors["refuse"],
+    ]
+    .into_iter()
+    .flat_map(|group| group.as_array().unwrap())
+    .chain(std::iter::once(&vectors["unserved"]));
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tool-catalog-omit-v1");
+    let regenerate = std::env::var("PLEXUS_REGENERATE_CATALOG_OMIT_FIXTURES").as_deref() == Ok("1");
+    let check_file = |filename: &str, bytes: &[u8]| {
+        let path = directory.join(filename);
+        if regenerate {
+            fs::write(&path, bytes).unwrap();
+        } else {
+            let pinned =
+                fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(
+                bytes == pinned,
+                "{} does not match the live vector",
+                path.display()
+            );
+        }
+    };
+
+    let mut hashes = BTreeMap::from([(
+        "upstream-catalog-tools.json".to_owned(),
+        plexus_core::jcs::sha256_hex(upstream),
+    )]);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let mut params = case["params"].clone();
+        for key in ["tools", "direct"] {
+            if let Some(list) = params.get_mut(key).and_then(Value::as_array_mut) {
+                for entry in list {
+                    if let Some(name) = entry.as_str() {
+                        *entry = json!(plexus_name(name));
+                    }
+                }
+            }
+        }
+        let arguments = json!({"preset":"head", "params":params});
+        let request = serde_json::to_vec(&arguments).unwrap();
+        let frame = send_metadata(
+            Principal::Reserved {
+                module_id: "prefrontal".to_owned(),
+            },
+            ops::TOOL_CATALOG,
+            arguments,
+        )
+        .await;
+        let response: Value = serde_json::from_slice(&frame.body).unwrap();
+        if let Some(error) = case.get("error") {
+            assert_eq!(frame.header.ty, FrameType::Error, "{name}: {response}");
+            assert_eq!(response["code"], error["code"], "{name}");
+            assert_eq!(
+                response["detail"]["field"], error["detail"]["field"],
+                "{name}"
+            );
+        } else {
+            assert_eq!(frame.header.ty, FrameType::Response, "{name}: {response}");
+            // The head preset's search tools have no counterpart for example_write.
+            let expected: Vec<_> = case["selected"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|name| name.as_str().unwrap())
+                .filter(|name| *name != "example_write")
+                .map(plexus_name)
+                .collect();
+            let tools: Vec<_> = response["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(tools, expected, "{name}");
+            assert_eq!(response.get("omitted"), case.get("omitted"), "{name}");
+        }
+
+        let sample = match name {
+            "one stale name is omitted and served names keep provider order" => "omit-unknown",
+            "every unserved name is omitted in request order" => "omit-all",
+            "an omitted direct name is absent from the direct selection" => "omit-direct",
+            "tools_missing value is not omit" => "refuse-bad-value",
+            _ => continue,
+        };
+        for (kind, bytes) in [
+            ("request", request.as_slice()),
+            ("reply", frame.body.as_ref()),
+        ] {
+            let filename = format!("{sample}.{kind}.json");
+            check_file(&filename, bytes);
+            hashes.insert(filename, plexus_core::jcs::sha256_hex(bytes));
+        }
+    }
+    assert_eq!(
+        hashes.len(),
+        9,
+        "four recorded pairs and the upstream vectors"
+    );
+    let mut sums = String::new();
+    for (name, hash) in hashes {
+        writeln!(sums, "{hash}  {name}").unwrap();
+    }
+    check_file("SHA256SUMS", sums.as_bytes());
+}
+
+#[test]
+fn catalog_omit_digest_only_matches_full_answer() {
+    let mut arguments = json!({"preset":"head", "params":{"tools":[WEB_SEARCH_TOOL, "retired"], "tools_missing":"omit"}});
+    let fetch =
+        |arguments: &Value| reply(ops::TOOL_CATALOG, arguments.as_object().unwrap()).unwrap();
+    let full = fetch(&arguments);
+    arguments["digest_only"] = json!(true);
+    assert_eq!(
+        fetch(&arguments),
+        json!({
+            "generation":full["generation"],
+            "catalog_digest":full["catalog_digest"],
+        })
+    );
+    arguments["params"]["tools"][1] = json!("renamed");
+    let changed = fetch(&arguments);
+    assert_ne!(changed["catalog_digest"], full["catalog_digest"]);
+    assert_eq!(changed["generation"], full["generation"]);
+}
+
+#[test]
+fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
+    let name = "zeta_read";
+    let tag = "plugin:zeta/v1";
+    let definition = CatalogTool::new(name, "Read", 1, json!({"type":"object"}))
+        .with_capabilities(vec![tag.to_owned()])
+        .with_modes(vec![CallMode::Codemode]);
+    let plugins = PluginSnapshot {
+        tools: BTreeMap::from([(
+            name.to_owned(),
+            PluginTool {
+                flow: Some(flow_row(&definition, "Read Zeta")),
+                definition,
+                connection: "zeta".to_owned(),
+                action: "read".to_owned(),
+                advertised: true,
+                learning: AnswerLearning::Off,
+            },
+        )]),
+        ..PluginSnapshot::default()
+    };
+
+    for preset in ["head", "flow"] {
+        let fetch = |params| {
+            let arguments = json!({"preset":preset, "params":params});
+            let args = arguments.as_object().unwrap();
+            if preset == "head" {
+                code_program_catalog_reply(args, &plugins, &|_| true)
+            } else {
+                flow_catalog_reply(args, &plugins, Some(&|_| true))
+            }
+        };
+        let legacy = fetch(json!({"tools":[name]})).unwrap_err();
+        assert_eq!(legacy.detail.unwrap()["field"], "params.tools[0]");
+        let omitted = fetch(json!({"tools":[name], "tools_missing":"omit"})).unwrap();
+        assert_eq!(omitted["tools"], json!([]));
+        assert_eq!(omitted["omitted"], json!([name]));
+
+        let legacy = fetch(json!({"tools":[tag, "plugin:missing/v1"]})).unwrap();
+        let selected =
+            fetch(json!({"tools":[tag, "plugin:missing/v1", "retired"], "tools_missing":"omit"}))
+                .unwrap();
+        if preset == "head" {
+            assert_eq!(legacy["tools"][0]["name"], name);
+        } else {
+            assert_eq!(legacy["tools"], json!([]));
+        }
+        assert_eq!(selected["tools"], legacy["tools"]);
+        assert_eq!(selected["omitted"], json!(["retired"]));
+    }
+}
+
 #[test]
 fn catalog_preflight_matches_plan_selection() {
     for params in [
@@ -1416,7 +1615,7 @@ async fn role_describe_route_lists_required_ops_and_is_cacheable() {
     assert_eq!(first.body, second.body);
     assert_eq!(
         format!("{:x}", Sha256::digest(&first.body)),
-        "ef52e8bfda58e8bed7609559780d5f3e2e249a8c091157f12ef95928a47809b8",
+        "379d50922534c39ea0f5b244a9e759d05f61e4bff97260a7dfc322c364009d9f",
         "role.describe bytes changed"
     );
     let body = serde_json::from_slice(&first.body).unwrap();

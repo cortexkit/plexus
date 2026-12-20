@@ -1,0 +1,1 @@
+{"code":"invalid_request","detail":{"field":"params.tools_missing"},"message":"tools_missing must be the string \"omit\""}
