@@ -609,21 +609,80 @@ fn peer_held_answer() -> Value {
     connector_home::role_reply(record["reply"].clone()).unwrap()
 }
 
+fn github_watch_answer(mut answer: Value) -> Value {
+    answer["role"] = json!(connector_home::GITHUB_WATCH_ROLE);
+    answer
+}
+
 #[test]
-fn health_names_the_watcher_even_when_connector_home_is_held_here() {
+fn watch_github_health_standby_is_ok_even_when_connector_home_is_held_here() {
     let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::test_admitted()));
-    let mut role = peer_held_answer();
+    let mut role = github_watch_answer(peer_held_answer());
     role["holder_name"] = json!("Studio Watcher");
-    let watcher = Arc::new(ConnectorHome::new(Double::new(vec![Ok(role)])));
+    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
+        Double::new(vec![Ok(role)]),
+        None,
+    ));
     watcher.refresh().unwrap();
     Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
     let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    assert_eq!(value["status"], "ok");
+    assert!(value["detail"].is_null());
     assert_eq!(
         value["summary"],
         "Standing by: Studio Watcher watches GitHub."
     );
     assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
+    assert_eq!(value["metrics"]["watchGithub"]["candidate"], true);
     assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], true);
+}
+
+#[test]
+fn watch_github_health_non_candidate_is_ok() {
+    let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::unavailable()));
+    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
+        Double::new(vec![Ok(github_watch_answer(peer_held_answer()))]),
+        Some("github_keys_unavailable"),
+    ));
+    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher.clone();
+    for peer_held in [false, true] {
+        if peer_held {
+            watcher.refresh().unwrap();
+        }
+        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        assert_eq!(value["status"], "ok");
+        assert!(value["summary"].is_null());
+        assert!(value["detail"].is_null());
+        assert_eq!(value["metrics"]["connectorHome"]["state"], "unknown");
+        assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], peer_held);
+        assert_eq!(value["metrics"]["watchGithub"]["candidate"], false);
+        assert_eq!(
+            value["metrics"]["watchGithub"]["candidateReason"],
+            "github_keys_unavailable"
+        );
+    }
+}
+
+#[test]
+fn watch_github_health_candidate_without_holder_is_degraded() {
+    let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::test_admitted()));
+    let mut role = github_watch_answer(role_answer(true, false, false));
+    role["holder"] = Value::Null;
+    role["holder_name"] = Value::Null;
+    role["held_elsewhere"] = json!(false);
+    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
+        Double::new(vec![Ok(role)]),
+        None,
+    ));
+    watcher.refresh().unwrap();
+    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
+    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    assert_eq!(value["status"], "degraded");
+    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
+    assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
+    assert_eq!(value["metrics"]["watchGithub"]["candidate"], true);
+    assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], false);
 }
 
 #[test]
