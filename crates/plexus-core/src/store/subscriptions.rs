@@ -7,15 +7,20 @@ macro_rules! trigger_subscription_columns {
         "subscription_id, principal, connection_id, action, cadence_s,
          cursor_kind, cursor_state, fixed_args, schema_hash, status, suspended_reason,
          last_polled_at_ms, last_success_at_ms, consecutive_vendor_failures, generation,
-         created_at_ms, project_id, deliver_to, actor_source_json"
+         created_at_ms, project_id, deliver_to, actor_source_json, relay_poll_retry_s"
     };
 }
 const TRIGGER_SUBSCRIPTION_COLUMNS: &str = trigger_subscription_columns!();
 pub(super) const DUE_SUBSCRIPTIONS_SELECT: &str = concat!(
-    "SELECT ", trigger_subscription_columns!(), " FROM trigger_subscriptions
+    "SELECT ",
+    trigger_subscription_columns!(),
+    " FROM trigger_subscriptions
     WHERE principal = ?1 AND status = 'active'
-    AND (last_polled_at_ms IS NULL OR last_polled_at_ms > ?2 OR (?2 - last_polled_at_ms) >= cadence_s * 1000)
-    ORDER BY created_at_ms, subscription_id");
+    AND (last_polled_at_ms IS NULL OR last_polled_at_ms > ?2 OR (?2 - last_polled_at_ms) >= 1000 *
+        CASE WHEN relay_poll_retry_s > 0 AND consecutive_vendor_failures <= 0
+             THEN min(cadence_s, relay_poll_retry_s) ELSE cadence_s END)
+    ORDER BY created_at_ms, subscription_id"
+);
 
 fn poll_grants_on_conn(
     conn: &rusqlite::Connection,
@@ -202,6 +207,7 @@ fn map_trigger_subscription_row(
         status: row.get(9)?,
         suspended_reason: row.get(10)?,
         last_polled_at_ms: row.get(11)?,
+        relay_poll_retry_s: row.get(19)?,
         last_success_at_ms,
         cursor_age_ms: last_success_at_ms.map(|value| now.saturating_sub(value)),
         consecutive_vendor_failures: row.get(13)?,
@@ -605,6 +611,7 @@ impl PlexusStore {
             status: "active".to_string(),
             suspended_reason: None,
             last_polled_at_ms: None,
+            relay_poll_retry_s: None,
             last_success_at_ms: None,
             cursor_age_ms: None,
             consecutive_vendor_failures: 0,
@@ -829,6 +836,7 @@ impl PlexusStore {
             status: "active".to_string(),
             suspended_reason: None,
             last_polled_at_ms: None,
+            relay_poll_retry_s: None,
             last_success_at_ms: None,
             cursor_age_ms: None,
             consecutive_vendor_failures: 0,
@@ -1264,18 +1272,13 @@ impl PlexusStore {
         Ok(subscriptions)
     }
 
-    /// Subscriptions eligible to poll at `now_ms`: `active`, and either never
-    /// polled (`last_polled_at_ms IS NULL`) or last polled at least `cadence_s`
-    /// ago.
+    /// Active watches whose attempt timestamp is unset or old enough to have
+    /// reached their base cadence or shorter relay retry interval.
     ///
-    /// This is the BASE cadence bound only. It deliberately knows nothing about
-    /// failure backoff or the circuit breaker: those are scheduler-layer
-    /// decisions that read `consecutive_vendor_failures` off the returned rows.
-    /// Keeping the SQL to the cadence rule means a healthy subscription is
-    /// selected at exactly its declared cadence and nothing else, while a
-    /// failing one is still returned here and then held back (or suspended) by
-    /// the scheduler rather than by a second, divergent notion of "due" baked
-    /// into the query.
+    /// A relay retry only lowers this selection bound when there is no vendor
+    /// failure streak. The scheduler still owns effective cadence, jitter,
+    /// backoff and the circuit breaker; this query only filters out rows that
+    /// cannot yet be due.
     ///
     /// Principal-scoped like every other query in this table. The scheduler
     /// calls this once per principal it acts for; it never reaches across
@@ -1489,10 +1492,45 @@ impl PlexusStore {
         self.inner.with_conn_fenced(|conn| {
             Ok(conn.execute(
                 "UPDATE trigger_subscriptions
-                 SET last_polled_at_ms = ?1, generation = generation + 1
+                 SET last_polled_at_ms = ?1, generation = generation + 1,
+                     relay_poll_retry_s = CASE WHEN relay_poll_retry_s = 0 THEN -1 ELSE relay_poll_retry_s END
                  WHERE subscription_id = ?2 AND principal = ?3 AND status = 'active'",
                 (at_ms, subscription_id, principal),
             )? != 0)
+        })
+    }
+
+    /// Advance the relay retry only for the attempt that is still current. A
+    /// marker received during the vendor read has cleared the attempt timestamp
+    /// and must keep its fresh schedule. Returns the delay only for the first retry.
+    pub(crate) fn record_relay_poll_inconclusive(
+        &self,
+        principal: &str,
+        subscription_id: &str,
+        attempt_at_ms: i64,
+    ) -> Result<Option<i64>, StoreError> {
+        const FIRST_RETRY_S: i64 = 60;
+        self.inner.with_conn_fenced(|conn| {
+            let delay: Option<i64> = conn
+                .query_row(
+                    "UPDATE trigger_subscriptions
+                 SET relay_poll_retry_s = CASE WHEN relay_poll_retry_s = -1 THEN ?4
+                         ELSE 2 * min(relay_poll_retry_s, ?5) END
+                 WHERE subscription_id = ?1 AND principal = ?2 AND status = 'active'
+                   AND last_polled_at_ms = ?3 AND relay_poll_retry_s <> 0
+                   AND consecutive_vendor_failures <= 0
+                 RETURNING relay_poll_retry_s",
+                    (
+                        subscription_id,
+                        principal,
+                        attempt_at_ms,
+                        FIRST_RETRY_S,
+                        i64::MAX / 2000,
+                    ),
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(delay.filter(|delay| *delay == FIRST_RETRY_S))
         })
     }
 
@@ -1519,6 +1557,7 @@ impl PlexusStore {
             Ok(conn.execute(
                 "UPDATE trigger_subscriptions
                  SET cursor_state = ?1, last_success_at_ms = ?2,
+                     relay_poll_retry_s = CASE WHEN relay_poll_retry_s = 0 THEN 0 END,
                      consecutive_vendor_failures = 0, generation = generation + 1
                  WHERE subscription_id = ?3 AND principal = ?4 AND status = 'active'",
                 (cursor_state, at_ms, subscription_id, principal),
@@ -1538,6 +1577,7 @@ impl PlexusStore {
             Ok(conn.execute(
                 "UPDATE trigger_subscriptions
                  SET consecutive_vendor_failures = consecutive_vendor_failures + 1,
+                     relay_poll_retry_s = CASE WHEN relay_poll_retry_s = 0 THEN 0 END,
                      generation = generation + 1
                  WHERE subscription_id = ?1 AND principal = ?2 AND status = 'active'",
                 (subscription_id, principal),

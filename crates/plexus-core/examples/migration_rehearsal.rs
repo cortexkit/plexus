@@ -1362,6 +1362,59 @@ mod seeded_rehearsal_tests {
     }
 
     #[test]
+    fn seeded_schema_89_backup_preserves_watches_without_arming_retries() {
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_89_backup_preserves_watches_without_arming_retries";
+        const ENV: &str = "PLEXUS_SEEDED_89_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            let copy = private_source_copy(&path);
+            let path = copy.path().to_str().unwrap();
+            run(path);
+            let retry: Option<i64> = open_existing(path).unwrap().query_row(
+                "SELECT relay_poll_retry_s FROM trigger_subscriptions WHERE subscription_id='existing'",
+                [], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(retry, None);
+            return;
+        }
+        let source = plexus_core::test_scratch::Scratch::database("seeded-schema-89");
+        let path = source.path().to_str().unwrap();
+        let inner = cortexkit_store::open_sqlite(&plexus_store_descriptor(path)).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().take_while(|m| m.version <= 89).count();
+        inner.migrate("plexus", &migrations[..boundary]).unwrap();
+        inner.with_conn_fenced(|conn| conn.execute_batch(
+            "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+             VALUES ('direct','github','github','active',1,2);
+             INSERT INTO trigger_subscriptions (subscription_id,principal,connection_id,action,cadence_s,
+                 cursor_kind,cursor_state,schema_hash,status,created_at_ms,fixed_args,last_success_at_ms,
+                 consecutive_vendor_failures)
+             VALUES ('existing','direct','github','list_pull_requests',300,'sorted_head','{}',
+                 'hash','active',3,'{\"owner\":\"org\",\"repo\":\"repo\"}',4,1);"
+        )).unwrap();
+        drop(inner);
+        let before = std::fs::read(path).unwrap();
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("schema version: 89 ->"), "{stdout}");
+        assert!(stdout.contains("tables with row drift: 0"), "{stdout}");
+        assert!(
+            stdout.contains("second migration run: unchanged"),
+            "{stdout}"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    #[test]
     fn seeded_schema_73_backup_rehearses_usage_outbox_migration() {
         const NAME: &str =
             "seeded_rehearsal_tests::seeded_schema_73_backup_rehearses_usage_outbox_migration";

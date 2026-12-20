@@ -5,6 +5,9 @@ use crate::test_scratch::Scratch;
 use crate::transport::{MockResponse, MockTransport, TransportRequest, TransportResponse};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 
+#[path = "poller_repository_identity_tests/relay_poll_retry.rs"]
+mod relay_poll_retry;
+
 const PRINCIPAL: &str = "watch-owner";
 const GITHUB: &str = "conn-github";
 const ACTIONS: &str = "conn-github-actions";
@@ -44,20 +47,22 @@ struct Fixture {
     mock: MockTransport,
     path: Scratch,
 }
+
+fn descriptor(path: &Scratch) -> StorageDescriptor {
+    StorageDescriptor {
+        module_id: "plexus".into(),
+        storage_namespace: path.to_string_lossy().into_owned(),
+        isolation: Isolation::Module,
+        backend: StorageBackend::Sqlite {
+            path: path.to_string_lossy().into_owned(),
+        },
+    }
+}
+
 impl Fixture {
     fn new(actions: bool) -> Self {
         let path = Scratch::database("poll-repository-identity");
-        let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
-                module_id: "plexus".into(),
-                storage_namespace: path.to_string_lossy().into_owned(),
-                isolation: Isolation::Module,
-                backend: StorageBackend::Sqlite {
-                    path: path.to_string_lossy().into_owned(),
-                },
-            })
-            .unwrap(),
-        );
+        let store = Arc::new(PlexusStore::open(&descriptor(&path)).unwrap());
         for source in [
             include_str!("../../../catalog/github.jsonc"),
             include_str!("../../../catalog/github_actions.jsonc"),

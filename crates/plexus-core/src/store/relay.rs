@@ -382,18 +382,17 @@ fn cursor(conn: &rusqlite::Connection, source: &str) -> rusqlite::Result<Option<
     .optional()
 }
 
+enum ReconcileReason {
+    WebhookMarker,
+    CoverageReset,
+    Disconnect,
+}
+
 // Only schedules existing watches: the scheduler still owns authorization and quota admission.
 fn reconcile(
     conn: &rusqlite::Connection,
     repository: Option<(&str, Option<i64>)>,
-) -> rusqlite::Result<usize> {
-    reconcile_backstop(conn, repository, true)
-}
-
-fn reconcile_backstop(
-    conn: &rusqlite::Connection,
-    repository: Option<(&str, Option<i64>)>,
-    include_releases: bool,
+    reason: ReconcileReason,
 ) -> rusqlite::Result<usize> {
     if let Some((repo, Some(id))) = repository {
         let recorded: Option<i64> = conn
@@ -408,13 +407,16 @@ fn reconcile_backstop(
             return Ok(0);
         }
     }
-    conn.execute("UPDATE trigger_subscriptions SET last_polled_at_ms=NULL
+    conn.execute("UPDATE trigger_subscriptions SET last_polled_at_ms=NULL,
+        relay_poll_retry_s=CASE WHEN ?3 AND action IN ('list_issues','list_pull_requests')
+            THEN 0 ELSE relay_poll_retry_s END
         WHERE status='active' AND action IN ('list_issues','list_pull_requests','get_latest_release','list_releases','list_workflow_runs')
         AND (?2 OR action NOT IN ('get_latest_release','list_releases'))
         AND (?1 IS NULL OR lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1))
         AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
             AND c.connection_id=trigger_subscriptions.connection_id AND c.app_key IN ('github','github_actions'))",
-        rusqlite::params![repository.map(|(name, _)| name), include_releases])
+        (repository.map(|(name, _)| name), !matches!(reason, ReconcileReason::Disconnect),
+         matches!(reason, ReconcileReason::WebhookMarker)))
 }
 
 fn reread<I>(conn: &rusqlite::Connection, event: &Event<I>) -> rusqlite::Result<usize> {
@@ -422,6 +424,7 @@ fn reread<I>(conn: &rusqlite::Connection, event: &Event<I>) -> rusqlite::Result<
     reconcile(
         conn,
         repo.as_ref().map(|(name, id)| (name.as_str(), Some(*id))),
+        ReconcileReason::WebhookMarker,
     )
 }
 
@@ -462,7 +465,7 @@ impl PlexusStore {
     /// covered by the relay App, so their polling schedule is left alone.
     pub fn relay_disconnected(&self) -> Result<(), StoreError> {
         self.inner
-            .with_conn_fenced(|conn| reconcile_backstop(conn, None, false).map(|_| ()))
+            .with_conn_fenced(|conn| reconcile(conn, None, ReconcileReason::Disconnect).map(|_| ()))
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn relay_cursor(&self, source: &str) -> Result<Option<Cursor>, StoreError> {
@@ -495,7 +498,7 @@ impl PlexusStore {
             if changed {
                 reset = Some(CoverageReset::StreamChanged);
                 diag!(warn relay: "relay {source} stream changed; full reconcile queued");
-                watches += reconcile(conn, None)?;
+                watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
             }
             let floor = hello.oldest_seq - 1;
             // On the same stream the relay will next send `next_seq`, so a
@@ -506,13 +509,13 @@ impl PlexusStore {
             if !changed && committed >= hello.next_seq {
                 reset = Some(CoverageReset::SequenceReset);
                 diag!(warn relay: "relay {source} sequence went back from committed {committed} to next {}; full reconcile queued", hello.next_seq);
-                watches += reconcile(conn, None)?;
+                watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
                 committed = floor.max(hello.last_acked_seq.min(hello.next_seq - 1));
             }
             if committed < floor || committed < hello.last_acked_seq {
                 reset = reset.or(Some(CoverageReset::Gap));
                 diag!(warn relay: "relay {source} gap {}..{}; full reconcile queued", committed + 1, floor.max(hello.last_acked_seq));
-                watches += reconcile(conn, None)?;
+                watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
                 committed = floor.max(hello.last_acked_seq);
             }
             let committed = i64::try_from(committed)
@@ -620,7 +623,7 @@ impl PlexusStore {
                         Stub::Overflow => "overflow",
                     };
                     for repo in repositories {
-                        due_watches += reconcile(conn, Some((&repo, None)))?;
+                        due_watches += reconcile(conn, Some((&repo, None)), ReconcileReason::WebhookMarker)?;
                     }
                     if matches!(stub, Stub::Overflow) {
                         diag!(warn relay: "relay {source} overflow gap at seq={}; bound repositories queued for reconcile", event.seq);
@@ -636,14 +639,14 @@ impl PlexusStore {
                     diag!(warn relay: "relay overflow gap at seq={} installation={}; full reconcile queued", event.seq, installation_id.unwrap_or_default());
                     // Relay installations are not agent bot Apps; without an authoritative mapping, reconcile all watches.
                     marker_reason = "overflow";
-                    due_watches += reconcile(conn, None)?;
+                    due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?;
                 }
                 None if event.event == "cortexkit_installation_bound" => {
                     marker_reason = "installation_bound";
                     match event.body.get("repositories") {
-                        Some(Value::Null) => due_watches += reconcile(conn, None)?,
+                        Some(Value::Null) => due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?,
                         Some(Value::Array(repos)) => for repo in repos {
-                            if let Some((name, id)) = repository_item(repo) { due_watches += reconcile(conn, Some((&name, Some(id))))?; }
+                            if let Some((name, id)) = repository_item(repo) { due_watches += reconcile(conn, Some((&name, Some(id))), ReconcileReason::WebhookMarker)?; }
                         },
                         _ => return Err(protocol_error()),
                     }
@@ -1020,7 +1023,7 @@ fn admit<I>(
         // A PR conversation comment contains an issue timestamp, not the PR's
         // canonical timestamp. Let the PR poll publish and enrich the change
         // instead of emitting a second event under an issue key.
-        let queued = conn.execute("UPDATE trigger_subscriptions SET last_polled_at_ms=NULL
+        let queued = conn.execute("UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, relay_poll_retry_s=0
             WHERE status='active' AND action='list_pull_requests'
             AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1)
             AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
