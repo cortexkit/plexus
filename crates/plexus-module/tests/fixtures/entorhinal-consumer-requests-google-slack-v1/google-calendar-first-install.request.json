@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "442dc332388f32297f2761cc31b3d5a6c12e8d2efe8de18b60189a40613e6bf6",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "8cd22b8f677c74bd084691d9139d6e6322af1e96d7bd02f985b216b5d5645e96",
+        "name": "@cortexkit/plugin-google-calendar",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:4d3880995beef0ae048bcfc2fa87ef3364f77da71dfcffc5c37f6601a32191b1",
+    "review": "compact/v2"
+  }
+}

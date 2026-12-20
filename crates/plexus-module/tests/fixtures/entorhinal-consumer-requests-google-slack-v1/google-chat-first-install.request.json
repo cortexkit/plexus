@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "4dd0060b3451681f6540740dccab2e2c2adf768beb1f9cf8643c3e4c906d95fb",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "7935168635212b040297a04bc99de868365bdc3f8a940b90ef5e087f16912eae",
+        "name": "@cortexkit/plugin-google-chat",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:13134eadb215c7463bbc3bd87bc84f7f94a4fabe4ed98a63a313b8322ab2d811",
+    "review": "compact/v2"
+  }
+}

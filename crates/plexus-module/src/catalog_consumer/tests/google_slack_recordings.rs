@@ -6,7 +6,11 @@ use super::{
 use crate::catalog_consumer::activation::tests::apply_pins_for_test;
 use plexus_core::jcs::sha256_hex;
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 #[path = "../../../tests/support/package_archive.rs"]
 mod archive;
@@ -41,19 +45,31 @@ fn pin_archive(mut folder: SignedFolder) -> SignedFolder {
     folder
 }
 
-fn request_pin(folder: &SignedFolder) -> Value {
-    let mut pin = folder.pin.clone();
-    // The pinned Agents and Projects requests include catalog metadata alongside
-    // the digests. Reuse their fixture publisher, not a live signing identity.
-    pin["publisher_fingerprint"] =
-        json!("137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b");
-    pin["capabilities"] = json!([]);
-    pin["has_scripts"] = json!(false);
-    pin["range"] = json!(format!("={}", pin["version"].as_str().unwrap()));
-    pin["root"] = json!(true);
-    pin["root_certified"] = json!(true);
-    pin["trust"] = json!("trusted");
-    pin
+fn read_requests(root: &Path) -> BTreeMap<String, String> {
+    let sums = fs::read_to_string(root.join("SHA256SUMS")).unwrap();
+    assert_eq!(
+        sha256_hex(sums.as_bytes()),
+        "e06fa1c2caaf5da6eccbd5ff223edaaa86f9275a53dd2e3416e3d9be910fa7d6",
+        "Agents and Projects export SHA256SUMS"
+    );
+    let mut listed = BTreeSet::from(["SHA256SUMS".to_owned()]);
+    let mut requests = BTreeMap::new();
+    for line in sums.lines() {
+        let (digest, file) = line.split_once("  ").unwrap();
+        listed.insert(file.to_owned());
+        let bytes =
+            fs::read_to_string(root.join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
+        assert_eq!(sha256_hex(bytes.as_bytes()), digest, "{file}");
+        if let Some(case) = file.strip_suffix(".request.json") {
+            requests.insert(case.to_owned(), bytes);
+        }
+    }
+    let present: BTreeSet<_> = fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(present, listed, "Agents and Projects export files");
+    requests
 }
 
 struct ReviewFleet;
@@ -86,6 +102,7 @@ fn with_added_scope(old: &SignedFolder, plugin: &str, scope: &str) -> SignedFold
 
 struct Recordings<'a> {
     root: &'a Path,
+    requests: BTreeMap<String, String>,
     regenerate: bool,
 }
 
@@ -111,43 +128,17 @@ impl Recordings<'_> {
     async fn check(
         &self,
         name: &str,
-        packages: &[&SignedFolder],
+        package: &SignedFolder,
         replaces: Option<(&SignedFolder, &str)>,
     ) {
         let store = crate::test_support::open_memory_store(name);
-        let mut pins: Vec<_> = packages
-            .iter()
-            .map(|package| request_pin(package))
-            .collect();
-        let mut folders = packages.to_vec();
+        let mut folders = vec![package];
         if let Some((old, _)) = replaces {
-            assert_eq!(pins.len(), 1);
             apply_pins_for_test(&store, &Folders(&[old]), vec![old.pin.clone()]).await;
-            pins[0]["replaces"] = request_pin(old);
             folders.push(old);
         }
-        let plan_id = format!("install-review-v2:{}", sha256_hex(name.as_bytes()));
-        let request = json!({
-            "method": CHECK,
-            "params": {
-                "accepts": ["picks.note"],
-                "connect_ref": "0123456789abcdef0123456789abcdef",
-                "packages": pins,
-                "plan_id": plan_id,
-                "review": "compact/v2",
-            },
-        });
-        let request_bytes = serde_json::to_string(&request).unwrap();
-        let path = self.root.join(format!("{name}.json"));
-        let expected = (!self.regenerate).then(|| fs::read_to_string(&path).unwrap());
-        let request = if let Some(expected) = &expected {
-            let [exchange]: [Value; 1] = serde_json::from_str(expected).unwrap();
-            let recorded = exchange["request_bytes"].as_str().unwrap();
-            assert_eq!(recorded, request_bytes, "{name}: request bytes");
-            serde_json::from_str(recorded).unwrap()
-        } else {
-            request
-        };
+        let request_bytes = &self.requests[name];
+        let request: Value = serde_json::from_str(request_bytes).unwrap();
         let method = request["method"].as_str().unwrap();
         assert_eq!(method, CHECK);
         let reply = dispatch(
@@ -160,23 +151,22 @@ impl Recordings<'_> {
         .await;
         let result = &reply["result"];
         assert_eq!(result["ok"], true, "{name}: {reply}");
-        let facts = result["facts"].as_array().unwrap();
-        assert_eq!(facts.len(), packages.len(), "{name}");
-        for (fact, package) in facts.iter().zip(packages) {
-            assert_eq!(fact["package"], package.pin["name"], "{name}");
-            assert_eq!(fact["version"], package.pin["version"], "{name}");
-            let update = &fact["update"];
-            if let Some((old, scope)) = replaces {
-                assert_eq!(update["from_version"], old.pin["version"], "{name}");
-                assert_eq!(update["keeps_access"], false, "{name}");
-                assert_eq!(update["removed_scopes"], json!([]), "{name}");
-                let [added] = update["added_scopes"].as_array().unwrap().as_slice() else {
-                    panic!("{name}: expected one added scope: {update}");
-                };
-                assert_eq!(added["scope"], scope, "{name}");
-            } else {
-                assert!(update.is_null(), "{name}: unexpected update fact: {update}");
-            }
+        let [fact] = result["facts"].as_array().unwrap().as_slice() else {
+            panic!("{name}: expected one package fact: {result}");
+        };
+        assert_eq!(fact["package"], package.pin["name"], "{name}");
+        assert_eq!(fact["version"], package.pin["version"], "{name}");
+        let update = &fact["update"];
+        if let Some((old, scope)) = replaces {
+            assert_eq!(update["from_version"], old.pin["version"], "{name}");
+            assert_eq!(update["keeps_access"], false, "{name}");
+            assert_eq!(update["removed_scopes"], json!([]), "{name}");
+            let [added] = update["added_scopes"].as_array().unwrap().as_slice() else {
+                panic!("{name}: expected one added scope: {update}");
+            };
+            assert_eq!(added["scope"], scope, "{name}");
+        } else {
+            assert!(update.is_null(), "{name}: unexpected update fact: {update}");
         }
 
         let record = json!([{
@@ -186,51 +176,49 @@ impl Recordings<'_> {
             "reply_bytes": serde_json::to_string(&reply).unwrap(),
         }]);
         let actual = format!("{}\n", serde_json::to_string_pretty(&record).unwrap());
-        if let Some(expected) = expected {
-            assert_eq!(actual, expected, "{name}: recording bytes");
-        } else {
+        let path = self.root.join(format!("{name}.json"));
+        if self.regenerate {
             fs::write(path, actual).unwrap();
+        } else {
+            assert_eq!(
+                actual,
+                fs::read_to_string(&path).unwrap(),
+                "{name}: recording bytes"
+            );
         }
     }
 }
 
 #[tokio::test]
 async fn google_slack_recordings_match_the_real_handler() {
-    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = crate_dir.join("tests/fixtures/plugin-check-google-slack-v1");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let root = fixtures.join("plugin-check-google-slack-v1");
     let recordings = Recordings {
         root: &root,
+        requests: read_requests(&fixtures.join("entorhinal-consumer-requests-google-slack-v1")),
         regenerate: std::env::var("PLEXUS_REGENERATE_PLUGIN_CHECK_GOOGLE_SLACK_V1").as_deref()
             == Ok("1"),
     };
+    let installs = PLUGINS.map(|plugin| format!("{plugin}-first-install"));
+    let updates = UPDATES.map(|(plugin, _)| format!("{plugin}-scope-update"));
+    assert_eq!(
+        recordings.requests.keys().collect::<BTreeSet<_>>(),
+        installs.iter().chain(&updates).collect(),
+        "Agents and Projects export cases"
+    );
     let originals = PLUGINS.map(|plugin| {
         let package =
             SignedFolder::from_dir(&root.join("packages").join(format!("{plugin}-1.0.0")));
         assert_eq!(package.pin["version"], "1.0.0");
         pin_archive(package)
     });
-    for (plugin, package) in PLUGINS.iter().zip(&originals) {
-        recordings
-            .check(&format!("{plugin}-first-install"), &[package], None)
-            .await;
+    for (name, package) in installs.iter().zip(&originals) {
+        recordings.check(name, package, None).await;
     }
-    recordings
-        .check(
-            "all-first-install",
-            &originals.iter().collect::<Vec<_>>(),
-            None,
-        )
-        .await;
-    for (plugin, scope) in UPDATES {
+    for (name, (plugin, scope)) in updates.iter().zip(UPDATES) {
         let index = PLUGINS.iter().position(|name| *name == plugin).unwrap();
         let old = &originals[index];
         let next = recordings.package_copy(plugin, "1.0.1", &with_added_scope(old, plugin, scope));
-        recordings
-            .check(
-                &format!("{plugin}-scope-update"),
-                &[&next],
-                Some((old, scope)),
-            )
-            .await;
+        recordings.check(name, &next, Some((old, scope))).await;
     }
 }

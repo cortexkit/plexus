@@ -1,0 +1,41 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "23c22db9c96d6ae2c0c54b35e55d004c97c394d5dd1294d53311b5598b737ae7",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "23f3321ada6df8bf60dbba9414eb0e1a09d8f47c06e29ae59d91b4decf3384c3",
+        "name": "@cortexkit/plugin-google-gmail",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.1",
+        "replaces": {
+          "archive_sha256": "1c6700bb2bbf52843ed7755b4187586c9c134d85454039e0e51c7194751e8ec2",
+          "capabilities": [],
+          "has_scripts": false,
+          "kind": "plugin",
+          "manifest_sha256": "2f8dcc2f6a919473be6d23b0003288c7f6d78815eff6191aa87cba981c55cee4",
+          "name": "@cortexkit/plugin-google-gmail",
+          "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+          "range": "=1.0.0",
+          "root": true,
+          "root_certified": true,
+          "trust": "trusted",
+          "version": "1.0.0"
+        },
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.1"
+      }
+    ],
+    "plan_id": "install-review-v2:f2c729b6b3335b5811bad9e6fe3a95bc0534de67fc9ebb9cd1c78f0994f57f95",
+    "review": "compact/v2"
+  }
+}

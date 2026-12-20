@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "a1f10c61aae10dd2979521f3ad239ff9c1b4253d50f4aa040d540d1ba8a0590f",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "5c3e5567b1621757bd643c6b7c0a2752d50ad01a1aa39bde0f33f0a45629b8bc",
+        "name": "@cortexkit/plugin-google-sheets",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:83828f83e909a520796514c57f97618289645b8bef6388f8588bf80dab0256d0",
+    "review": "compact/v2"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "2c3a8b5181ee4da56bc6c5b196cf0c576408e4241eaa1bf8e97e2cc9416ab611",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "ea0cabd35a0906de67762801c4c42e61673548bd20f77ce151580bba4ddb3608",
+        "name": "@cortexkit/plugin-google-drive",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:fff771f5bafda60669465763099cf8ad3fea9e2d4e911b77ee99b208635c62e1",
+    "review": "compact/v2"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "33c0f2ec1e550469c0d7eb026d7b9abd22d43f7b6c685d1e68a5dce5cd1b1ea0",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "a5b8faa1e77a77891ca32438a6f0442c860d1ca31cd50ae46073028902f22cf6",
+        "name": "@cortexkit/plugin-google-docs",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:6451867ef283d82634caacbc4edf1cbd7cf573511a7cae9416532950e605a10e",
+    "review": "compact/v2"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "1c6700bb2bbf52843ed7755b4187586c9c134d85454039e0e51c7194751e8ec2",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "2f8dcc2f6a919473be6d23b0003288c7f6d78815eff6191aa87cba981c55cee4",
+        "name": "@cortexkit/plugin-google-gmail",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:d28ae55c9968f2a741c35c883b9d2d0341bef3f6f30dbbd2145048164f75b6f9",
+    "review": "compact/v2"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "c6a628632474efb3a9755f09f97dceb555e3612fb55a29bc2c0d209a9a9e7a7b",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "e5417aff6b38cfdc0e0bb44e1794fbdc87fdc9b2267e4a0138b2891db923c2ef",
+        "name": "@cortexkit/plugin-google-tasks",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:a6354f1faf308f19a664d3a9f30ef1ae0150f4e4360b054658c97fd8b8573b77",
+    "review": "compact/v2"
+  }
+}

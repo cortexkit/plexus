@@ -1,0 +1,27 @@
+{
+  "method": "catalog_consumer.check",
+  "params": {
+    "accepts": [
+      "picks.note"
+    ],
+    "connect_ref": "0123456789abcdef0123456789abcdef",
+    "packages": [
+      {
+        "archive_sha256": "c7840bd13e46703ad4f75d5bd1fca7ed6f0922e57877f58308a7f419a44b2850",
+        "capabilities": [],
+        "has_scripts": false,
+        "kind": "plugin",
+        "manifest_sha256": "c7394571b03b7a52b0b8ce89982e3bfcc05fe2367639ecbe592aed70172e65ab",
+        "name": "@cortexkit/plugin-google-slides",
+        "publisher_fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b",
+        "range": "=1.0.0",
+        "root": true,
+        "root_certified": true,
+        "trust": "trusted",
+        "version": "1.0.0"
+      }
+    ],
+    "plan_id": "install-review-v2:6daec21497322541fcdcccb68811ae1666e3024dcb8a34fb95eade2a0bbe93fa",
+    "review": "compact/v2"
+  }
+}
