@@ -5,7 +5,8 @@ use crate::{
         MockPublisher,
     },
     events_get_tests::{basal_flow_scope, execute_tool_call, seed_agent_binding},
-    hub_events::{commit, publish_event, publish_pending, subscribe},
+    health::HealthState,
+    hub_events::{commit, consume, publish_event, publish_pending, subscribe},
     Principal,
 };
 use async_nats::jetstream::{self, consumer::push, stream};
@@ -52,6 +53,130 @@ async fn get(store: &Arc<PlexusStore>, agent: &str, key: &str, version: u8) -> V
         json!({"event_key":key,"event_name":KIND,"version":version}),
     )
     .await
+}
+
+fn consumer_metric(health: &HealthState) -> Value {
+    let subc_protocol::session::ModuleControlResponse::HealthCheck { metrics, .. } =
+        health.report()
+    else {
+        panic!("expected a health report");
+    };
+    metrics.unwrap()["githubHubConsumer"].clone()
+}
+
+#[tokio::test]
+async fn poison_deliveries_are_terminated_and_the_same_consumer_commits_a_newer_record() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("hub-poison-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let hub = hub_stream(&rig.admin).await;
+    let box_id = BoxId::parse("0123456789abcdef0123456789abcdef").unwrap();
+    let messages = subscribe(&rig.admin, &box_id, Duration::from_secs(2))
+        .await
+        .unwrap();
+    let (_watch_scratch, watcher) = test_store("hub-poison-watcher");
+    let (_peer_scratch, peer) = test_store("hub-poison-peer");
+    let sub = seed_connection_and_subscription(&watcher, "conn-github");
+    let key = "a".repeat(64);
+    poll(&watcher, &sub, &key, json!({"number":7}));
+    let mut valid =
+        serde_json::to_value(watcher.pending_hub_events(1).unwrap().pop().unwrap()).unwrap();
+    valid["future_metadata"] = json!({"added_in_a_newer_build":true});
+    let mut invalid_identity = valid.clone();
+    invalid_identity["headers"]["repo"] = json!("");
+
+    let subject = "ck.fleet.plexus.events.github.github_issue_changed";
+    for (subject, payload) in [
+        (subject, b"not JSON".to_vec()),
+        (subject, serde_json::to_vec(&invalid_identity).unwrap()),
+        (
+            "ck.fleet.plexus.events.github.github_pr_changed",
+            serde_json::to_vec(&valid).unwrap(),
+        ),
+        (subject, serde_json::to_vec(&valid).unwrap()),
+    ] {
+        rig.admin
+            .publish(subject, payload.into())
+            .await
+            .unwrap()
+            .await
+            .unwrap();
+    }
+
+    let health = HealthState::new();
+    let mut durable = hub
+        .get_consumer::<push::Config>(&format!("plexus-github-{box_id}"))
+        .await
+        .unwrap();
+    tokio::select! {
+        code = consume(messages, &peer, &health) => panic!("poison stopped the hub consumer: {code}"),
+        result = tokio::time::timeout(LIMIT, async {
+            loop {
+                let info = durable.info().await.unwrap();
+                if info.ack_floor.stream_sequence == 4 && info.num_ack_pending == 0
+                    && consumer_metric(&health)["lastDeliveredAtMs"].is_number()
+                {
+                    assert_eq!(info.num_redelivered, 0);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }) => result.expect("the consumer must settle all four deliveries"),
+    }
+    let metric = consumer_metric(&health);
+    assert_eq!(metric["rejected"], 3);
+    assert!(metric["lastDeliveredAtMs"].is_number());
+    let original = watcher.canonical_event_by_key(&key).unwrap().unwrap();
+    let received = peer.canonical_event_by_key(&key).unwrap().unwrap();
+    assert_eq!(received.body, original.body);
+    assert_eq!(received.envelope_v2, original.envelope_v2);
+}
+
+#[tokio::test]
+async fn a_store_error_leaves_the_delivery_unsettled_for_redelivery() {
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("hub-store-error-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    hub_stream(&rig.admin).await;
+    let box_id = BoxId::parse("0123456789abcdef0123456789abcdef").unwrap();
+    let ack_wait = Duration::from_secs(2);
+    let messages = subscribe(&rig.admin, &box_id, ack_wait).await.unwrap();
+    let (_watch_scratch, watcher) = test_store("hub-store-error-watcher");
+    let (peer_scratch, peer) = test_store("hub-store-error-peer");
+    let sub = seed_connection_and_subscription(&watcher, "conn-github");
+    let key = "a".repeat(64);
+    poll(&watcher, &sub, &key, json!({"number":7}));
+
+    let sqlite = rusqlite::Connection::open(peer_scratch.path()).unwrap();
+    sqlite
+        .execute_batch(
+            "CREATE TRIGGER reject_for_test BEFORE INSERT ON trigger_events
+         BEGIN SELECT RAISE(ABORT, 'test store failure'); END;",
+        )
+        .unwrap();
+    assert_eq!(publish_pending(&rig.admin, &watcher).await, Ok(1));
+    let health = HealthState::new();
+    assert_eq!(
+        tokio::time::timeout(LIMIT, consume(messages, &peer, &health))
+            .await
+            .unwrap(),
+        "commit_event"
+    );
+    assert_eq!(consumer_metric(&health)["rejected"], 0);
+    assert!(!peer.canonical_event_exists(&key).unwrap());
+
+    sqlite
+        .execute_batch("DROP TRIGGER reject_for_test;")
+        .unwrap();
+    let mut messages = subscribe(&rig.admin, &box_id, ack_wait).await.unwrap();
+    let retry = next(&mut messages).await;
+    assert_eq!(retry.info().unwrap().delivered, 2);
+    assert!(matches!(
+        commit(&peer, &retry).await.unwrap(),
+        crate::hub_events::CommitOutcome::Committed
+    ));
+    retry.double_ack().await.unwrap();
+    assert!(peer.canonical_event_exists(&key).unwrap());
 }
 
 #[tokio::test]

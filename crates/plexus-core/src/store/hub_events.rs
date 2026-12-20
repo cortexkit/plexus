@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub(super) const OMITTED_V1: i64 = 1;
 pub(super) const OMITTED_V2: i64 = 2;
 
+/// Computers can run different versions during a rollout. Mark each new field
+/// `#[serde(default)]` so newer consumers can read records from older publishers.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HubEvent {
     pub event_key: String,
@@ -32,6 +34,12 @@ pub struct HubEvent {
     item_kind: Option<String>,
     actor_logins: Option<String>,
     actor_unknown_reason: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HubConsumeOutcome {
+    Committed,
+    InvalidIdentity,
 }
 
 impl HubEvent {
@@ -139,11 +147,13 @@ impl PlexusStore {
         })
     }
 
-    /// Commit the record and local notice eligibility together. The caller must
-    /// not acknowledge delivery until this transaction returns successfully.
-    pub fn consume_hub_event(&self, event: &HubEvent) -> Result<(), StoreError> {
+    /// Commit the record and local notice eligibility together. Only acknowledge
+    /// a stored delivery after `Committed`; invalid identities never enter SQLite.
+    pub fn consume_hub_event(&self, event: &HubEvent) -> Result<HubConsumeOutcome, StoreError> {
+        if event_outbox::validate_identity(&event.identity()).is_err() {
+            return Ok(HubConsumeOutcome::InvalidIdentity);
+        }
         let changed = self.inner.with_conn_fenced(|conn| {
-            event_outbox::validate_identity(&event.identity())?;
             let phase: Option<i64> = conn.query_row(
                 "SELECT hub_phase FROM event_outbox WHERE event_key=?1",
                 [&event.event_key], |r| r.get(0),
@@ -182,6 +192,6 @@ impl PlexusStore {
         if changed {
             self.outbox_ready.notify_one();
         }
-        Ok(())
+        Ok(HubConsumeOutcome::Committed)
     }
 }

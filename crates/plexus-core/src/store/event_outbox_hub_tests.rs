@@ -1,9 +1,98 @@
 use super::{
-    open_sqlite, pending_after_query,
+    open_sqlite, pending_after_query, prunable_event_range_sql,
     tests::{commit, headers, input, store, subscription},
-    PlexusStore, MIGRATIONS,
+    OutboxVersion, PlexusStore, MIGRATIONS,
 };
+use crate::poller::{UNACKED_MAX_AGE_MS, UNACKED_MAX_ROWS};
 use serde_json::json;
+
+#[test]
+fn peer_retention_prunes_aged_and_excess_rows_but_protects_pending_notices() {
+    let watcher = store();
+    let peer = store();
+    let sub = "remote-watch";
+    subscription(&watcher, sub, "ordered_timestamp");
+    let now = crate::now_ms();
+    let day = 86_400_000;
+    let key = |number| format!("{number:064x}");
+    for (number, age) in [
+        (1, UNACKED_MAX_AGE_MS + day),
+        (2, 10 * day),
+        (3, UNACKED_MAX_AGE_MS + 15 * day),
+    ] {
+        commit(
+            &watcher,
+            sub,
+            &[input(
+                &json!({"number":number}),
+                &key(number),
+                &headers("p"),
+            )],
+        );
+        let event = watcher
+            .pending_hub_events(3)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_key == key(number))
+            .unwrap();
+        peer.consume_hub_event(&event).unwrap();
+        let at = now - age;
+        peer.inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "UPDATE trigger_events SET created_at_ms=?2 WHERE event_key=?1",
+                    (key(number), at),
+                )
+            })
+            .unwrap();
+        peer.mark_events_published(&[&key(number)], OutboxVersion::V1, at)
+            .unwrap();
+        if number == 1 {
+            // A terminal v2 notice no longer protects the body. Removing it
+            // could mark a coverage gap on the watcher, but not on the peer.
+            peer.mark_outbox_unpublishable(&key(number), OutboxVersion::V2, "notice_invalid", at)
+                .unwrap();
+        } else if number == 2 {
+            peer.mark_events_published(&[&key(number)], OutboxVersion::V2, at)
+                .unwrap();
+        }
+    }
+    assert!(peer.subscription("direct", sub).unwrap().is_none());
+    peer.inner.with_read(|conn| {
+        for aged in [true, false] {
+            let mut query = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", prunable_event_range_sql(aged)))?;
+            let plan = query.query_map(rusqlite::params!["direct", sub, now - 7 * day, 0, now - UNACKED_MAX_AGE_MS, 10, 0], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(plan.iter().any(|line| line.contains("SEARCH e USING INDEX idx_trigger_events_subscription (principal=? AND subscription_id=? AND created_at_ms")), "peer age/count pruning must seek the subscription/time range: {plan:?}");
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(
+        peer.prune_all_events(UNACKED_MAX_AGE_MS, UNACKED_MAX_ROWS, now)
+            .unwrap(),
+        1
+    );
+    assert!(!peer.canonical_event_exists(&key(1)).unwrap());
+    assert!(peer.canonical_event_exists(&key(2)).unwrap());
+    assert!(peer.canonical_event_exists(&key(3)).unwrap());
+    assert_eq!(
+        peer.prune_all_events(UNACKED_MAX_AGE_MS, 1, now).unwrap(),
+        1
+    );
+    assert!(!peer.canonical_event_exists(&key(2)).unwrap());
+    assert!(peer.canonical_event_exists(&key(3)).unwrap());
+    let counts = peer
+        .inner
+        .with_read(|conn| {
+            conn.query_row(
+                "SELECT count(*), count(*) FILTER (WHERE kind='gap') FROM trigger_events",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+        })
+        .unwrap();
+    assert_eq!(counts, (1, 0));
+}
 
 #[test]
 fn hub_migration_preserves_published_versions_and_queues_only_pending_records() {

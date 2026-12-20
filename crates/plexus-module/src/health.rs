@@ -268,6 +268,7 @@ struct GithubHubConsumerHealth {
     connected: bool,
     down_since: Option<tokio::time::Instant>,
     last_delivered_at_ms: Option<i64>,
+    rejected: u64,
 }
 
 impl HealthState {
@@ -320,6 +321,14 @@ impl HealthState {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .last_delivered_at_ms = Some(plexus_core::now_ms());
+    }
+
+    pub(crate) fn note_github_hub_rejection(&self) {
+        let mut consumer = self
+            .github_hub_consumer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        consumer.rejected = consumer.rejected.saturating_add(1);
     }
 
     pub fn new() -> Self {
@@ -914,6 +923,7 @@ impl HealthState {
                 "githubHubConsumer": {
                     "connected": hub.connected,
                     "lastDeliveredAtMs": hub.last_delivered_at_ms,
+                    "rejected": hub.rejected,
                 },
                 "heartbeatAgeMs": heartbeat_wall_age_ms,
                 "moduleLifetimeMs": lifetime_ms,

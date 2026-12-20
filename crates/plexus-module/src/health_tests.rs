@@ -47,7 +47,7 @@ async fn github_hub_consumer_degrades_only_after_the_bus_grace() {
     health.note_github_hub_consumer(false);
     assert_eq!(
         metric(),
-        json!({"connected":false,"lastDeliveredAtMs":null})
+        json!({"connected":false,"lastDeliveredAtMs":null,"rejected":0})
     );
     tokio::time::advance(Duration::from_secs(BUS_UNREACHABLE_AFTER_SECS - 1)).await;
     health.note_github_hub_consumer(false);
@@ -60,7 +60,10 @@ async fn github_hub_consumer_degrades_only_after_the_bus_grace() {
         .contains("GitHub hub event consumer"));
 
     health.note_github_hub_consumer(true);
-    assert_eq!(metric(), json!({"connected":true,"lastDeliveredAtMs":null}));
+    assert_eq!(
+        metric(),
+        json!({"connected":true,"lastDeliveredAtMs":null,"rejected":0})
+    );
     health.note_github_hub_delivery();
     assert!(metric()["lastDeliveredAtMs"].is_number());
     assert_eq!(status_of(&health.report()), HealthStatus::Ok);

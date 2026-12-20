@@ -16,7 +16,11 @@ use cortexkit_bus_naming::federation::{
     HUB_PLEXUS_EVENTS_SUBJECT,
 };
 use futures_util::StreamExt;
-use plexus_core::{storage::hub_events::HubEvent, PlexusStore};
+use plexus_core::{
+    storage::hub_events::{HubConsumeOutcome, HubEvent},
+    PlexusStore,
+};
+use serde::Deserialize;
 use subc_client_rs::{ConsumerOptions, SubcConsumer};
 use tokio::sync::mpsc;
 
@@ -160,22 +164,70 @@ pub(super) async fn subscribe(
     .map_err(|_| "event_consumer_not_bound")?
 }
 
+#[derive(Debug)]
+pub(super) enum CommitOutcome {
+    Committed,
+    Rejected {
+        key: Option<String>,
+        code: &'static str,
+    },
+}
+
 pub(super) async fn commit(
     db: &Arc<PlexusStore>,
     message: &jetstream::Message,
-) -> Result<(), &'static str> {
-    let event: HubEvent = serde_json::from_slice(&message.payload).map_err(|_| "decode_event")?;
+) -> Result<CommitOutcome, &'static str> {
+    let event: HubEvent = match serde_json::from_slice(&message.payload) {
+        Ok(event) => event,
+        Err(_) => {
+            #[derive(Deserialize)]
+            struct EventKey {
+                event_key: String,
+            }
+            return Ok(CommitOutcome::Rejected {
+                key: serde_json::from_slice::<EventKey>(&message.payload)
+                    .ok()
+                    .map(|record| record.event_key),
+                code: "decode_event",
+            });
+        }
+    };
     if message.subject.as_str() != github_subject(&event.event_name) {
-        return Err("event_subject_mismatch");
+        return Ok(CommitOutcome::Rejected {
+            key: Some(event.event_key),
+            code: "event_subject_mismatch",
+        });
     }
     let store = db.clone();
-    tokio::task::spawn_blocking(move || store.consume_hub_event(&event))
-        .await
-        .map_err(|_| "commit_event_join")?
-        .map_err(|_| "commit_event")
+    tokio::task::spawn_blocking(move || match store.consume_hub_event(&event) {
+        Ok(HubConsumeOutcome::Committed) => Ok(CommitOutcome::Committed),
+        Ok(HubConsumeOutcome::InvalidIdentity) => Ok(CommitOutcome::Rejected {
+            key: Some(event.event_key),
+            code: "invalid_event_identity",
+        }),
+        Err(_) => Err("commit_event"),
+    })
+    .await
+    .map_err(|_| "commit_event_join")?
 }
 
-async fn consume(
+fn rejection_id(message: &jetstream::Message, key: Option<String>) -> String {
+    // Only log canonical keys, never untrusted message text as an identifier.
+    if let Some(key) = key.filter(|key| {
+        key.len() == 64
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }) {
+        format!("event_key={key}")
+    } else if let Ok(info) = message.info() {
+        format!("stream_sequence={}", info.stream_sequence)
+    } else {
+        "stream_sequence=unknown".into()
+    }
+}
+
+pub(super) async fn consume(
     mut messages: jetstream::consumer::push::Messages,
     db: &Arc<PlexusStore>,
     health: &HealthState,
@@ -184,8 +236,21 @@ async fn consume(
         let Ok(message) = message else {
             return "receive_event";
         };
-        if let Err(code) = commit(db, &message).await {
-            return code;
+        match commit(db, &message).await {
+            Ok(CommitOutcome::Committed) => {}
+            Ok(CommitOutcome::Rejected { key, code }) => {
+                if message
+                    .double_ack_with(jetstream::AckKind::Term)
+                    .await
+                    .is_err()
+                {
+                    return "term_event";
+                }
+                plexus_core::diag!(warn bus: "GitHub hub event rejected ({code}): {}", rejection_id(&message, key));
+                health.note_github_hub_rejection();
+                continue;
+            }
+            Err(code) => return code,
         }
         // The notice drain may already have woken up, but neither a notice
         // nor this acknowledgement can precede the record's SQLite commit.
