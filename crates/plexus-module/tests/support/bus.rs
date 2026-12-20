@@ -183,6 +183,16 @@ impl subc_client_rs::ModuleHandler for FixtureCredential {
                     .unwrap();
                 json!({"signature_b64": STANDARD.encode(self.user.sign(&nonce).unwrap())})
             }
+            // This rig has no hub. The hub event consumer asks anyway and
+            // must back off quietly, as it does on a computer whose hub is
+            // unreachable.
+            "ckbus.hub_credential" => {
+                return subc_client_rs::HandlerOutcome::Response(
+                    json!({"error":{"code":"hub_unavailable","message":"this test rig has no hub"}})
+                        .to_string()
+                        .into_bytes(),
+                );
+            }
             other => panic!("unexpected credential operation: {other}"),
         };
         subc_client_rs::HandlerOutcome::Response(json!({"result":result}).to_string().into_bytes())
