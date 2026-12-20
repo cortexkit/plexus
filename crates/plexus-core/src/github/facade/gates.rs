@@ -29,6 +29,13 @@ pub struct Authority {
 
 /// The implementation must return store errors rather than treating them as missing grants.
 pub trait GateStore {
+    fn move_gate(
+        &self,
+        _agent: &str,
+    ) -> Result<Option<crate::storage::github_store::agent_move::BotMoveGate>, String> {
+        Ok(None)
+    }
+
     fn bot_bindings_fenced(&self) -> bool {
         false
     }
@@ -86,6 +93,7 @@ pub struct GateReply {
     pub refusal_code: Option<String>,
     pub grant_refusal: Option<crate::grant_refusal::GrantRefusal>,
     pub invalid_request_field: Option<String>,
+    pub(super) move_gate: Option<crate::storage::github_store::agent_move::BotMoveGate>,
     pub claimed_agent_id: Option<String>,
     pub app_handle_id: Option<String>,
     pub action: String,
@@ -342,6 +350,7 @@ pub(super) fn run_scoped_mode(
         refusal_code: None,
         grant_refusal: None,
         invalid_request_field: None,
+        move_gate: None,
         claimed_agent_id: None,
         app_handle_id: None,
         action: "github.bot_request".into(),
@@ -362,6 +371,15 @@ pub(super) fn run_scoped_mode(
         return reply.refuse("G1", "delegating_scope_required");
     };
     reply.claimed_agent_id = Some(agent.to_string());
+    match store.move_gate(agent) {
+        Ok(Some(gate)) => {
+            let code = gate.code();
+            reply.move_gate = Some(gate);
+            return reply.refuse("G1", code);
+        }
+        Ok(None) => (),
+        Err(code) => return reply.refuse("G1", code),
+    }
     let expect = match expect
         .map(super::expectation::Expectation::parse)
         .transpose()
@@ -718,6 +736,11 @@ pub(super) fn run_scoped_mode(
     ) {
         Ok(Claim::PayloadMismatch) => return reply.refuse("G4", "nonce_payload_mismatch"),
         Ok(Claim::InFlight) => return reply.refuse("G4", "nonce_in_flight"),
+        Ok(Claim::MoveBlocked(gate)) => {
+            let code = gate.code();
+            reply.move_gate = Some(gate);
+            return reply.refuse("G7", code);
+        }
         Ok(Claim::PendingApproval(_)) if moved.is_some() => {
             return reply.refuse("G6", "consent_unavailable");
         }

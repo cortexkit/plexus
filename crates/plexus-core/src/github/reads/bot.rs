@@ -213,6 +213,7 @@ pub(crate) fn next_page(link: Option<&str>) -> Option<u64> {
 /// Why a bot read was refused or failed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BotReadError {
+    MoveBlocked(crate::storage::github_store::agent_move::BotMoveGate),
     ActionDigestUnsupported,
     /// The route's stamp names no agent a bot read can use.
     AgentIdentityRequired,
@@ -357,6 +358,12 @@ fn visible_handle(
     identity: &BotReadIdentity,
     repository: &str,
 ) -> Result<GithubHandle, BotReadError> {
+    if let Some(gate) = store
+        .github_bot_move_gate(identity.agent())
+        .map_err(|_| BotReadError::Denied(Denial::StoreFailure))?
+    {
+        return Err(BotReadError::MoveBlocked(gate));
+    }
     store
         .github_handle_for_repo(repository)
         .map_err(|_| BotReadError::Denied(Denial::StoreFailure))?

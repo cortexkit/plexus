@@ -151,6 +151,7 @@ pub(super) async fn handle_management_request(
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
     let principal_key = principal::principal_key(&principal);
+    // Bot setup elsewhere than connector home is separate from moving an existing bot.
     if matches!(
         method,
         manifest::GITHUB_IMPORT_OP

@@ -26,6 +26,7 @@ pub(super) struct RouteBinding {
     pub(super) phone_route: bool,
     pub(super) peer_build: Option<String>,
     pub(super) connections_app: bool,
+    pub(super) agent_data: bool,
 }
 
 // Held approval calls live for up to 110 seconds and share this budget with
@@ -157,6 +158,7 @@ impl RouteBindings {
                 phone_route,
                 peer_build,
                 connections_app,
+                agent_data: false,
             },
         );
         Ok(())
@@ -174,6 +176,18 @@ impl RouteBindings {
         }
         *last = Some(now);
         true
+    }
+
+    fn mark_agent_data(&self, channel: u16, epoch: u32) -> Result<(), ModuleError> {
+        let mut routes = self
+            .inner
+            .write()
+            .map_err(|_| ModuleError::Message("route binding state was poisoned".into()))?;
+        let binding = routes
+            .get_mut(&(channel, epoch))
+            .ok_or_else(|| ModuleError::Message("agent-data route bind was lost".into()))?;
+        binding.agent_data = true;
+        Ok(())
     }
 
     /// The whole binding on `(channel, epoch)`: principal, daemon scope and
@@ -272,6 +286,27 @@ pub(super) async fn handle_control_request(
             consumer_capabilities,
             ..
         } => {
+            let agent_service = matches!(&target, subc_protocol::RouteTarget::InternalService { service_id, .. }
+                if service_id == cortexkit_role_agent_data::SERVICE_ID);
+            if agent_service
+                && (!agent_move::admitted(principal.as_ref())
+                    || scope.is_some()
+                    || call_mode
+                        .as_ref()
+                        .is_some_and(|mode| *mode != CallMode::Classic))
+            {
+                let response = Frame::build_with_version(
+                    frame.header.ver,
+                    FrameType::Error,
+                    wire::control_flags(),
+                    0,
+                    0,
+                    frame.header.corr,
+                    serde_json::to_vec(&agent_move::caller_error()).map_err(ModuleError::Json)?,
+                )
+                .map_err(|error| ModuleError::Message(error.to_string()))?;
+                return send(writer, response).await;
+            }
             if !state.runtime.federated_admission.admits_scope(
                 &principal,
                 scope.as_ref(),
@@ -320,11 +355,12 @@ pub(super) async fn handle_control_request(
             let display_reader = principal
                 .as_ref()
                 .is_some_and(principal::is_tool_display_reader);
-            if ((catalog_caller || catalog_service) && !catalog_consumer)
-                || (!federated::is_callosum(principal.as_ref())
-                    && !catalog_consumer
-                    && !display_reader
-                    && !principal::trust_for_principal(&principal).is_first_party())
+            if !agent_service
+                && (((catalog_caller || catalog_service) && !catalog_consumer)
+                    || (!federated::is_callosum(principal.as_ref())
+                        && !catalog_consumer
+                        && !display_reader
+                        && !principal::trust_for_principal(&principal).is_first_party()))
             {
                 eprintln!(info wire:
                     "route bind from principal '{bind_label}' on channel {route_channel}: REFUSED (not first-party)"
@@ -420,7 +456,11 @@ pub(super) async fn handle_control_request(
                 peer_build,
                 local_app || federated_app,
             ) {
-                Ok(()) => {}
+                Ok(()) => {
+                    if agent_service {
+                        route_bindings.mark_agent_data(route_channel, epoch)?;
+                    }
+                }
                 Err(ModuleError::RouteCapacity) => {
                     let response = wire::build_error_frame(
                         frame.header.ver,

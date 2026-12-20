@@ -185,6 +185,9 @@ pub(super) fn configure_outcome_response(
     outcome: Result<ConfigureOutcome, cortexkit_store::StoreError>,
 ) -> Value {
     match outcome {
+        Ok(ConfigureOutcome::AgentMoving) => crate::facade::bot_move_refusal(
+            &plexus_core::storage::github_store::agent_move::BotMoveGate::Moving,
+        ),
         Ok(ConfigureOutcome::AdminRequired) => {
             json!({"error": {"code": "connection_admin_required", "message": "connection administration grant required"}})
         }
@@ -252,6 +255,9 @@ pub(super) fn facade_connections_revoke(call: &FacadeArguments<'_>) -> Result<Va
             .store()
             .revoke_connection_if_admin(principal_key, connection_id, principal_key)
         {
+            Ok(ConnectionAdminRevokeOutcome::AgentMoving) => crate::facade::bot_move_refusal(
+                &plexus_core::storage::github_store::agent_move::BotMoveGate::Moving,
+            ),
             Ok(ConnectionAdminRevokeOutcome::AdminRequired) => {
                 json!({"error": {"code": "connection_admin_required", "message": "connection administration grant required"}})
             }

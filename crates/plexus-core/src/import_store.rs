@@ -132,6 +132,11 @@ const TABLES: &[&str] = &[
     "federated_processed_cards",
     // An imported store must not accept a lease generation the source rejected.
     "connector_home_generation",
+    // Install the ordinary rows first, before restoring their write fences.
+    // The writer cutover must keep move replies, freezes and tombstones.
+    "agent_moves",
+    "agent_move_replies",
+    "agent_move_repositories",
 ];
 
 /// Tables of the current schema that `import_store` deliberately does not

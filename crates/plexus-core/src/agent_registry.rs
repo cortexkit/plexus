@@ -39,6 +39,15 @@ pub enum Residence {
     Unknown,
 }
 
+/// A fresh location for deciding whether this computer can use a Fonso's bot.
+pub enum BotResidence {
+    Local,
+    Remote(Option<AgentResidence>),
+    Archived(Option<String>),
+    Moving,
+    Unavailable,
+}
+
 /// The registry's set-time verdict for a requested delivery agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentLookup {
@@ -66,6 +75,19 @@ pub trait AgentRegistry: Send + Sync {
     fn remote_residence(&self, _agent_id: &str) -> Option<AgentResidence> {
         None
     }
+
+    fn bot_residence(&self, agent_id: &str) -> BotResidence {
+        match self.residence(agent_id) {
+            Residence::Local => BotResidence::Local,
+            Residence::Remote => BotResidence::Remote(self.remote_residence(agent_id)),
+            Residence::Archived => BotResidence::Archived(None),
+            Residence::Unknown => self
+                .remote_residence(agent_id)
+                .map_or(BotResidence::Unavailable, |remote| {
+                    BotResidence::Remote(Some(remote))
+                }),
+        }
+    }
 }
 
 /// In-memory registry stub for tests that need explicit registry verdicts.
@@ -74,6 +96,7 @@ pub struct StubAgentRegistry {
     default_response: Mutex<AgentLookup>,
     responses: Mutex<HashMap<String, AgentLookup>>,
     requests: Mutex<Vec<String>>,
+    bots_are_local: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -83,12 +106,18 @@ impl Default for StubAgentRegistry {
             default_response: Mutex::new(AgentLookup::Unavailable),
             responses: Mutex::new(HashMap::new()),
             requests: Mutex::new(Vec::new()),
+            bots_are_local: false,
         }
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl StubAgentRegistry {
+    pub fn with_local_bots(mut self) -> Self {
+        self.bots_are_local = true;
+        self
+    }
+
     pub fn with_default_response(response: AgentLookup) -> Self {
         Self {
             default_response: Mutex::new(response),
@@ -121,6 +150,14 @@ impl StubAgentRegistry {
 
 #[cfg(any(test, feature = "test-support"))]
 impl AgentRegistry for StubAgentRegistry {
+    fn bot_residence(&self, _: &str) -> BotResidence {
+        if self.bots_are_local {
+            BotResidence::Local
+        } else {
+            BotResidence::Unavailable
+        }
+    }
+
     fn lookup(&self, agent_id: &str) -> AgentLookup {
         self.requests
             .lock()
@@ -199,6 +236,24 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
             _ => Residence::Unknown,
         }
     }
+
+    fn bot_residence(&self, agent_id: &str) -> BotResidence {
+        let Some(row) = self
+            .where_reply(agent_id)
+            .filter(|row| row.known && !row.stale)
+        else {
+            return BotResidence::Unavailable;
+        };
+        match row.status.as_str() {
+            "held_here" => BotResidence::Local,
+            "held_elsewhere" => row.remote().map_or(BotResidence::Unavailable, |remote| {
+                BotResidence::Remote(Some(remote))
+            }),
+            "archived" => BotResidence::Archived(row.archive_id),
+            "moving" => BotResidence::Moving,
+            _ => BotResidence::Unavailable,
+        }
+    }
 }
 
 impl<P: PrefrontalRoutePeer> EntorhinalAgentRegistry<P> {
@@ -222,6 +277,7 @@ struct ResidenceRow {
     epoch: Option<u64>,
     holder_box: Option<String>,
     archived_on: Option<Value>,
+    archive_id: Option<String>,
 }
 
 impl ResidenceRow {

@@ -1,7 +1,7 @@
 #[path = "artifact_file_read_tests.rs"]
 mod artifact_file_tests;
 #[path = "bot_read_tests.rs"]
-mod bot_read_tests;
+pub(crate) mod bot_read_tests;
 #[path = "bot_read_vector_tests.rs"]
 mod bot_read_vector_tests;
 #[path = "ci_read_tests.rs"]

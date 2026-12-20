@@ -82,7 +82,28 @@ pub struct MovedBot<'a> {
     registry: &'a dyn AgentRegistry,
 }
 
+thread_local! {
+    static LEGACY_BOT_AGENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn is_legacy_dispatch_for(agent: &str) -> bool {
+    LEGACY_BOT_AGENT.with(|current| current.borrow().as_deref() == Some(agent))
+}
+
 impl MovedBot<'_> {
+    /// Mark dispatch on this blocking thread as using the admitted paired
+    /// route. Its own lease and the cut fences still apply.
+    pub fn with_legacy_dispatch<T>(&self, dispatch: impl FnOnce() -> T) -> T {
+        struct Reset(Option<String>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                LEGACY_BOT_AGENT.replace(self.0.take());
+            }
+        }
+        let _reset = Reset(LEGACY_BOT_AGENT.replace(Some(self.agent_id().into())));
+        dispatch()
+    }
+
     pub fn agent_id(&self) -> &str {
         self.claim.agent_id
     }

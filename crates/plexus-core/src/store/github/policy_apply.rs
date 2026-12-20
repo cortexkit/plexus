@@ -18,6 +18,7 @@ impl PlexusStore {
     ) -> Result<ApplyPlan, StoreError> {
         self.inner.with_read(|conn| {
             let mut plan = plan::derive(Source::Policy(checked), &read_view(conn)?, now_ms());
+            hold_moves(conn, &mut plan)?;
             self.refuse_revoked_ids(conn, &mut plan)?;
             Ok(plan)
         })
@@ -66,6 +67,7 @@ impl PlexusStore {
             let now = now_ms();
             let before = read_view(conn)?;
             let mut plan = plan::derive(Source::Policy(Some(checked)), &before, now);
+            hold_moves(conn, &mut plan)?;
             if !plan.enabled
                 || !connector_home()
                 || !plan.has_eligible_agents()
@@ -105,6 +107,7 @@ impl PlexusStore {
                 return Err(refusal("connector home lost during policy apply"));
             }
             let mut remaining = plan::derive(Source::Policy(Some(checked)), &read_view(conn)?, now);
+            hold_moves(conn, &mut remaining)?;
             self.refuse_revoked_ids(conn, &mut remaining)?;
             Ok((remaining, bindings_changed))
         })?;
@@ -154,6 +157,30 @@ impl PlexusStore {
         }
         Ok(())
     }
+}
+
+fn hold_moves(conn: &Connection, plan: &mut ApplyPlan) -> rusqlite::Result<()> {
+    // Skip these agents before appending revocations. Waiting for a binding
+    // trigger to refuse would leave a journal entry for a rolled-back plan.
+    for row in plan.agents.iter_mut().filter(|row| row.target.is_some()) {
+        if let Some(gate) = super::agent_move::bot_move_gate(conn, &row.agent)? {
+            row.held = Some(gate.code());
+            row.target = None;
+            continue;
+        }
+        for repository in &row.add_repos {
+            if super::agent_move::repository_reserved(conn, repository)? {
+                row.conflicts.push(PolicyConflict {
+                    reason: "repository_reserved_by_move",
+                    resource: Some(repository.clone()),
+                    handle: row.handle.clone(),
+                });
+                row.target = None;
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn refusal(message: impl Into<String>) -> rusqlite::Error {

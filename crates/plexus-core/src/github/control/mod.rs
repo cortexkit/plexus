@@ -788,6 +788,12 @@ fn bind_with(
     }
     // Refuse an unknown or disabled handle before spending a vault read on
     // it; the store checks both again inside its transaction.
+    if let Some(code) = store
+        .github_move_bind_gate(app_handle_id, &listed)
+        .map_err(|_| "store_failure")?
+    {
+        return Err(code.into());
+    }
     let (handle, _) = store
         .github_handle_and_bindings(app_handle_id)
         .map_err(|_| "store_failure")?
