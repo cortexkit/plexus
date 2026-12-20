@@ -1,0 +1,5 @@
+[
+  {"module_id":"service-connections","state":"running","ready":true,"roles":[],"control_ops":[],"role_declarations":{"role-lease/v1":{"roles":["watch.*"]}},"first_party":true},
+  {"module_id":"mail-bridge","state":"running","ready":true,"roles":[],"control_ops":[],"role_declarations":{"role-lease/v1":{"roles":["watch.gmail"]}},"first_party":true},
+  {"module_id":"acme-sync","state":"running","ready":true,"roles":[],"control_ops":[],"role_declarations":{"role-lease/v1":{"roles":["watch.github"]}},"first_party":false}
+]

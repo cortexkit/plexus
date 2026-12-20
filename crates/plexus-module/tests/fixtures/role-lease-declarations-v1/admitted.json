@@ -1,0 +1,4 @@
+[
+  {"op":"role.lease","request":{"role":"watch.github"},"principal":{"kind":"reserved","moduleId":"service-connections"},"frames":[{"type":"StreamData","body":{"holding":true,"gen":3,"valid_for_ms":45000,"issued_at_ms":100000,"seq":1}}]},
+  {"op":"role.lease.ack","request":{"role":"watch.github","seq":1},"principal":{"kind":"reserved","moduleId":"service-connections"},"frames":[{"type":"Response","body":{"result":{"acknowledged":true}}}]}
+]
