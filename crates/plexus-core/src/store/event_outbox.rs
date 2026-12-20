@@ -22,7 +22,7 @@ const REPO_REFRESH_MS: i64 = 24 * REPO_RETRY_MS;
 const PENDING_NOTICE: &str = "(
     (o.published_at_ms IS NULL AND NOT EXISTS (
         SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=1))
-    OR (o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL AND NOT EXISTS (
+    OR (o.digest_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL AND NOT EXISTS (
         SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=2)))";
 
 // Name each partial index to keep the planner from scanning published rows.
@@ -35,7 +35,7 @@ const PENDING_NOTICE_COUNT: &str = "SELECT COUNT(*) FROM (
         SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=1)
     UNION
     SELECT o.event_key, o.rowid FROM event_outbox o INDEXED BY idx_event_outbox_pending_v2
-    WHERE o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL
+    WHERE o.digest_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL
       AND o.created_at_ms >= ?1 AND NOT EXISTS (
         SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version=2))";
 
@@ -143,6 +143,19 @@ pub struct CanonicalEvent {
     pub digest_v2: Option<String>,
     #[serde(skip)]
     pub published_v2_at_ms: Option<i64>,
+    #[serde(skip)]
+    pub hub_omitted_bodies: i64,
+}
+
+impl CanonicalEvent {
+    pub fn body_omitted(&self, version: u8) -> bool {
+        let version = if version == 2 {
+            super::hub_events::OMITTED_V2
+        } else {
+            super::hub_events::OMITTED_V1
+        };
+        self.hub_omitted_bodies & version != 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -424,8 +437,8 @@ pub(super) fn count_dropped(
 
 const CANONICAL_SELECT: &str = "SELECT o.event_key, o.event_id, o.event_name, o.repo_id, o.change,
     o.repo, o.project, o.pr, o.branch, o.conclusion, o.published_at_ms,
-    CASE WHEN o.digest_v1='' THEN NULL WHEN typeof(COALESCE(o.body_v1,e.payload))='text' THEN COALESCE(o.body_v1,e.payload) ELSE NULL END,
-    e.principal, e.connection_id, e.subscription_id, o.envelope_v2, o.digest_v2, o.published_v2_at_ms,o.digest_v1, o.agent
+    CASE WHEN o.digest_v1='' OR (o.hub_omitted_bodies&1)!=0 THEN NULL WHEN typeof(COALESCE(o.body_v1,e.payload))='text' THEN COALESCE(o.body_v1,e.payload) ELSE NULL END,
+    e.principal, e.connection_id, e.subscription_id, o.envelope_v2, o.digest_v2, o.published_v2_at_ms,o.digest_v1, o.agent, o.hub_omitted_bodies
     FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id";
 
 // Select only metadata so denied lookups never read the stored body. Unknown
@@ -454,15 +467,16 @@ const OUTSIDE_FLOW_EVENT_VISIBILITY_SQL: &str = "SELECT EXISTS(
       AND e.activity_at_ms>w.created_at_ms
       AND CASE o.event_name
         WHEN 'github_release_published' THEN w.kind='release'
-        WHEN 'github_issue_changed' THEN w.kind='issue' AND w.number=COALESCE(
-            json_extract(o.envelope_v2,'$.number'), CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.number') END)
-        WHEN 'github_pr_changed' THEN w.kind='pull_request' AND w.number=COALESCE(
-            json_extract(o.envelope_v2,'$.number'), CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.number') END)
+         WHEN 'github_issue_changed' THEN w.kind='issue' AND w.number=COALESCE(
+             o.hub_item_number,json_extract(o.envelope_v2,'$.number'), CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.number') END)
+         WHEN 'github_pr_changed' THEN w.kind='pull_request' AND w.number=COALESCE(
+             o.hub_item_number,json_extract(o.envelope_v2,'$.number'), CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.number') END)
         ELSE 0 END)";
 
 fn canonical_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalEvent> {
     let body: String = row.get::<_, Option<String>>(11)?.unwrap_or_default();
-    let digest = if body.is_empty() {
+    let hub_omitted_bodies: i64 = row.get("hub_omitted_bodies")?;
+    let digest = if body.is_empty() && hub_omitted_bodies & super::hub_events::OMITTED_V1 == 0 {
         String::new()
     } else {
         row.get::<_, Option<String>>(18)?
@@ -491,6 +505,7 @@ fn canonical_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalEvent> {
         envelope_v2: row.get(15)?,
         digest_v2: row.get(16)?,
         published_v2_at_ms: row.get(17)?,
+        hub_omitted_bodies,
     })
 }
 
@@ -606,7 +621,7 @@ impl PlexusStore {
                 return Ok(EventLookupOutcome::NotVisible);
             }
             let event = conn.query_row(&format!("{CANONICAL_SELECT} WHERE o.event_key = ?1"), [key], canonical_row)?;
-            if (version!=2 && event.digest.is_empty()) || (version==2 && (event.envelope_v2.is_none() || event.digest_v2.is_none())) {
+            if !event.body_omitted(version) && ((version!=2 && event.digest.is_empty()) || (version==2 && (event.envelope_v2.is_none() || event.digest_v2.is_none()))) {
                 return Ok(EventLookupOutcome::NotVisible);
             }
             Ok(EventLookupOutcome::Found(Box::new(event)))
@@ -978,7 +993,7 @@ pub(super) fn record_repo_id_resolution_on_conn(
 
 fn pending_after_query(version: u8) -> String {
     let predicate = if version == 2 {
-        "o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL"
+        "o.digest_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL"
     } else {
         "o.published_at_ms IS NULL"
     };
@@ -986,13 +1001,13 @@ fn pending_after_query(version: u8) -> String {
         "FROM event_outbox o",
         ", o.created_at_ms FROM event_outbox o",
     );
-    format!("{select} WHERE {predicate} AND NOT EXISTS (SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version={version}) AND (o.created_at_ms,o.event_key)>(?2,?3) ORDER BY o.created_at_ms,o.event_key LIMIT ?1")
+    format!("{select} WHERE o.hub_phase=2 AND {predicate} AND NOT EXISTS (SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version={version}) AND (o.created_at_ms,o.event_key)>(?2,?3) ORDER BY o.created_at_ms,o.event_key LIMIT ?1")
 }
 
 #[cfg(any(test, feature = "test-support"))]
 fn pending_query(version: u8) -> String {
     let pending = if version == 2 {
-        "o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL"
+        "o.digest_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL"
     } else {
         "o.published_at_ms IS NULL"
     };
@@ -1026,7 +1041,7 @@ fn prunable_event_range_sql(aged: bool) -> String {
     format!(
         "SELECT e.event_id,
             CASE WHEN e.kind='gap' THEN COALESCE(e.gap_from_ms,e.observed_at_ms) ELSE e.observed_at_ms END AS coverage_from,
-            e.acked_at_ms IS NULL AND (o.published_at_ms IS NULL OR (o.envelope_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL)) AS undelivered,
+            e.acked_at_ms IS NULL AND (o.published_at_ms IS NULL OR (o.digest_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL)) AS undelivered,
             CASE WHEN e.kind='gap' THEN COALESCE(e.gap_to_ms,e.observed_at_ms) ELSE e.observed_at_ms END AS coverage_to
              FROM trigger_events e LEFT JOIN event_outbox o ON o.event_id=e.event_id
              LEFT JOIN trigger_subscriptions s ON s.subscription_id=e.subscription_id
@@ -1261,6 +1276,10 @@ fn cache_entry(conn: &Connection, repo: &str) -> rusqlite::Result<Option<RepoIdC
 #[cfg(test)]
 #[path = "event_outbox_health_tests.rs"]
 mod health_tests;
+
+#[cfg(test)]
+#[path = "event_outbox_hub_tests.rs"]
+mod hub_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1507,6 +1526,8 @@ mod tests {
         {
             let store = PlexusStore::open(&descriptor).unwrap();
             old_row(&store, "ci_runs", 0, None);
+            let event = store.pending_hub_events(1).unwrap().pop().unwrap();
+            store.consume_hub_event(&event).unwrap();
             let original = store.canonical_event_by_key(KEY).unwrap().unwrap();
             assert!(store
                 .mark_outbox_unpublishable(KEY, OutboxVersion::V1, "raw SQL: payload", 10)
@@ -2196,80 +2217,6 @@ mod tests {
         assert_eq!(v2.digest_v2, original.digest_v2);
     }
 
-    #[test]
-    fn keyset_drain_pages_ties_strictly_and_uses_partial_searches() {
-        let store = store();
-        subscription(&store, "a", "ordered_timestamp");
-        for n in 1..=5 {
-            commit(
-                &store,
-                "a",
-                &[input(
-                    &json!({"number":n}),
-                    &format!("{n:064x}"),
-                    &headers("p"),
-                )],
-            );
-        }
-        store
-            .inner
-            .with_conn_fenced(|conn| conn.execute("UPDATE event_outbox SET created_at_ms=7", []))
-            .unwrap();
-        for version in [1, 2] {
-            let first = store
-                .drain_event_outbox_version_after(2, version, None)
-                .unwrap();
-            let second = store
-                .drain_event_outbox_version_after(2, version, Some(&first[1].1))
-                .unwrap();
-            let third = store
-                .drain_event_outbox_version_after(2, version, Some(&second[1].1))
-                .unwrap();
-            assert_eq!(
-                third.len(),
-                1,
-                "keyset pages must neither skip nor repeat tied timestamps"
-            );
-            let keys: Vec<_> = first
-                .iter()
-                .chain(&second)
-                .chain(&third)
-                .map(|(_, cursor)| cursor.event_key.clone())
-                .collect();
-            assert_eq!(
-                keys,
-                (1..=5).map(|n| format!("{n:064x}")).collect::<Vec<_>>()
-            );
-            assert!(store
-                .drain_event_outbox_version_after(2, version, Some(&third[0].1))
-                .unwrap()
-                .is_empty());
-            let plan = store
-                .inner
-                .with_read(|conn| {
-                    let mut query = conn.prepare(&format!(
-                        "EXPLAIN QUERY PLAN {}",
-                        pending_after_query(version)
-                    ))?;
-                    let rows = query
-                        .query_map(rusqlite::params![2, 7, first[1].1.event_key], |row| {
-                            row.get::<_, String>(3)
-                        })?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    Ok(rows.join("; "))
-                })
-                .unwrap();
-            println!("keyset v{version}: {plan}");
-            assert!(
-                plan.contains(&format!(
-                    "SEARCH o USING INDEX idx_event_outbox_pending_v{version}"
-                )),
-                "keyset drain must SEARCH the ordered partial index: {plan}"
-            );
-            assert!(!plan.contains("TEMP B-TREE"));
-        }
-    }
-
     // File-backed like production, including for the ignored measurement.
     pub(super) fn store() -> PlexusStore {
         PlexusStore::open(&crate::storage::plexus_store_descriptor(
@@ -2278,7 +2225,7 @@ mod tests {
         .unwrap()
     }
 
-    fn subscription(store: &PlexusStore, id: &str, kind: &str) {
+    pub(super) fn subscription(store: &PlexusStore, id: &str, kind: &str) {
         store.inner.with_conn_fenced(|conn| {
             conn.execute("INSERT INTO trigger_subscriptions
                 (subscription_id, principal, connection_id, action, cadence_s, cursor_kind, cursor_state, schema_hash, status, created_at_ms, fixed_args)
@@ -2334,7 +2281,7 @@ mod tests {
         }
     }
 
-    fn headers(project: &str) -> EventHeaders {
+    pub(super) fn headers(project: &str) -> EventHeaders {
         EventHeaders {
             repo: "OWNER/Repo".into(),
             project: Some(project.into()),
@@ -2344,7 +2291,7 @@ mod tests {
         }
     }
 
-    fn input<'a>(
+    pub(super) fn input<'a>(
         payload: &'a Value,
         key: &'a str,
         headers: &'a EventHeaders,
@@ -2370,7 +2317,7 @@ mod tests {
         }
     }
 
-    fn commit(
+    pub(super) fn commit(
         store: &PlexusStore,
         sub: &str,
         inputs: &[KeyedPollEventInput<'_>],
@@ -3358,6 +3305,7 @@ mod tests {
             grant_journal: None,
             plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
+            hub_events_ready: tokio::sync::Notify::new(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             github_bot_routing: Default::default(),

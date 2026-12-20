@@ -231,6 +231,7 @@ pub struct HealthState {
     /// Outbox rows the drain found it can never publish and now skips.
     outbox_unpublishable: AtomicU64,
     bus: std::sync::Mutex<BusHealth>,
+    github_hub_consumer: std::sync::Mutex<GithubHubConsumerHealth>,
     /// Origin for the monotonic half of the sample above. Never used as a wall
     /// clock: it deliberately does not count suspended time. Verdict stamps use
     /// the same elapsed clock, anchored numerically at `started_at_ms` so tests
@@ -260,6 +261,14 @@ enum BusHealth {
     NoOutage,
     NotSetUp,
     UnreachableSince(tokio::time::Instant),
+}
+
+#[derive(Clone, Copy, Default)]
+struct GithubHubConsumerHealth {
+    connected: bool,
+    down_since: Option<tokio::time::Instant>,
+    last_delivered_at_ms: Option<i64>,
+    rejected: u64,
 }
 
 impl HealthState {
@@ -292,6 +301,36 @@ impl HealthState {
         *self.bus.lock().unwrap_or_else(|p| p.into_inner()) = BusHealth::NoOutage;
     }
 
+    pub(crate) fn note_github_hub_consumer(&self, connected: bool) {
+        let mut consumer = self
+            .github_hub_consumer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        consumer.connected = connected;
+        if connected {
+            consumer.down_since = None;
+        } else {
+            consumer
+                .down_since
+                .get_or_insert_with(tokio::time::Instant::now);
+        }
+    }
+
+    pub(crate) fn note_github_hub_delivery(&self) {
+        self.github_hub_consumer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .last_delivered_at_ms = Some(plexus_core::now_ms());
+    }
+
+    pub(crate) fn note_github_hub_rejection(&self) {
+        let mut consumer = self
+            .github_hub_consumer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        consumer.rejected = consumer.rejected.saturating_add(1);
+    }
+
     pub fn new() -> Self {
         let monotonic_origin = Instant::now();
         let now = now_ms();
@@ -306,6 +345,7 @@ impl HealthState {
             publish_error: std::sync::Mutex::new(None),
             probe_failures: std::sync::Mutex::default(),
             bus: std::sync::Mutex::default(),
+            github_hub_consumer: std::sync::Mutex::default(),
             started_at_ms: now,
             last_heartbeat_ms: AtomicU64::new(now),
             scheduler_alive: AtomicBool::new(true),
@@ -825,6 +865,19 @@ impl HealthState {
         if let Some(message) = self.relay.degraded_message() {
             failures.push(message.into());
         }
+        let hub = *self
+            .github_hub_consumer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(seconds) = hub
+            .down_since
+            .map(|since| since.elapsed().as_secs())
+            .filter(|seconds| *seconds >= BUS_UNREACHABLE_AFTER_SECS)
+        {
+            failures.push(format!(
+                "GitHub hub event consumer has been unreachable for {seconds} s"
+            ));
+        }
         let (status, detail) = if failures.is_empty() {
             (HealthStatus::Ok, None)
         } else {
@@ -867,6 +920,11 @@ impl HealthState {
                 "githubPolling": self.relay.polling_status(),
                 "agentPolicy": self.agent_policy.lock().unwrap_or_else(|p| p.into_inner()).status(),
                 "githubAppsRelay": self.relay.apps_state(),
+                "githubHubConsumer": {
+                    "connected": hub.connected,
+                    "lastDeliveredAtMs": hub.last_delivered_at_ms,
+                    "rejected": hub.rejected,
+                },
                 "heartbeatAgeMs": heartbeat_wall_age_ms,
                 "moduleLifetimeMs": lifetime_ms,
                 "schedulerAlive": scheduler_alive,

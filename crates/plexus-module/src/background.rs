@@ -156,6 +156,10 @@ pub(super) fn spawn_background_tasks(
         crate::bus::session_factory(Some(connection_file.to_path_buf())),
     );
 
+    let (hub_shutdown, hub_stop) = mpsc::channel::<()>(1);
+    let hub_task =
+        crate::hub_events::spawn(Arc::clone(&state), connection_file.to_path_buf(), hub_stop);
+
     let (relay_shutdown, relay_stop) = mpsc::channel::<()>(1);
     let relay_task = relay::spawn(Arc::clone(&state), relay_stop);
 
@@ -187,6 +191,7 @@ pub(super) fn spawn_background_tasks(
             claim_shutdown,
             scheduler_shutdown,
             outbox_shutdown,
+            hub_shutdown,
             relay_shutdown,
             search_shutdown,
             plugin_shutdown,
@@ -201,6 +206,7 @@ pub(super) fn spawn_background_tasks(
             ("connector-home refresh", claim_task, TASK_SHUTDOWN_GRACE),
             (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
+            ("GitHub hub events", hub_task, BUS_SHUTDOWN_GRACE),
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
             ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
             ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),

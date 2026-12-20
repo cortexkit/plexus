@@ -33,6 +33,42 @@ fn detail_of(response: &ModuleControlResponse) -> Option<String> {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn github_hub_consumer_degrades_only_after_the_bus_grace() {
+    use std::time::Duration;
+
+    let health = HealthState::new();
+    let metric = || {
+        let ModuleControlResponse::HealthCheck { metrics, .. } = health.report() else {
+            panic!("expected a health report");
+        };
+        metrics.unwrap()["githubHubConsumer"].clone()
+    };
+    health.note_github_hub_consumer(false);
+    assert_eq!(
+        metric(),
+        json!({"connected":false,"lastDeliveredAtMs":null,"rejected":0})
+    );
+    tokio::time::advance(Duration::from_secs(BUS_UNREACHABLE_AFTER_SECS - 1)).await;
+    health.note_github_hub_consumer(false);
+    assert_eq!(status_of(&health.report()), HealthStatus::Ok);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let report = health.report();
+    assert_eq!(status_of(&report), HealthStatus::Degraded);
+    assert!(detail_of(&report)
+        .unwrap()
+        .contains("GitHub hub event consumer"));
+
+    health.note_github_hub_consumer(true);
+    assert_eq!(
+        metric(),
+        json!({"connected":true,"lastDeliveredAtMs":null,"rejected":0})
+    );
+    health.note_github_hub_delivery();
+    assert!(metric()["lastDeliveredAtMs"].is_number());
+    assert_eq!(status_of(&health.report()), HealthStatus::Ok);
+}
+
 /// A pass measuring ZERO milliseconds is still a pass that happened.
 ///
 /// The gauge reports null when no pass has polled anything, and the obvious

@@ -1281,6 +1281,7 @@ fn facade_tool_reply_inner(
             &principal_key,
             route_scope.as_ref(),
             audience.as_ref(),
+            name == manifest::EVENTS_GET_TOOL,
             event_v1_has_v2,
         ),
         (manifest::EVENTS_TOOL, Some("resume")) => return facade_events_resume(&call),

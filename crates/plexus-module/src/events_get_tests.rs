@@ -22,7 +22,7 @@ fn test_store(name: &str) -> (Scratch, Arc<PlexusStore>, PathBuf) {
     (scratch, store, path)
 }
 
-fn seed_agent_binding(path: &Path, agent_id: &str, repo: &str) {
+pub(crate) fn seed_agent_binding(path: &Path, agent_id: &str, repo: &str) {
     let conn = rusqlite::Connection::open(path).expect("open sqlite for seeding");
     let handle = format!("handle-{agent_id}");
     conn.execute("INSERT INTO github_app_handle(app_handle_id, agent_id, app_id, credential_reference, status, proven_at, connection_principal, connection_id)
@@ -50,7 +50,7 @@ mod event_fixtures;
 pub(super) use event_fixtures::seed_test_events;
 use event_fixtures::seed_test_events_with_issue_payload;
 
-async fn execute_tool_call(
+pub(crate) async fn execute_tool_call(
     store: Arc<PlexusStore>,
     principal: Principal,
     scope: Option<CallScope>,
@@ -571,7 +571,7 @@ async fn event_list_metadata_stays_complete_or_returns_a_measured_refusal() {
     assert!(reply_guard::EffectiveFormat::Legacy.fits(&authority_overflow));
 }
 
-fn basal_flow_scope(agent_id: Option<&str>) -> CallScope {
+pub(crate) fn basal_flow_scope(agent_id: Option<&str>) -> CallScope {
     CallScope {
         owner: "basal".to_string(),
         scope_ref: "scope-1".to_string(),
@@ -1927,7 +1927,7 @@ fn hostile_argument_agent_id_never_overrides_stamp() {
         let mut event_v1_has_v2 = false;
         let reply = event_get_reply(&store,
                 json!({"event_key":issue_key, "event_name":"github_issue_changed", "agent_id":argument}).as_object().unwrap(),
-                "reserved:basal", Some(&basal_flow_scope(Some(stamp))), None, &mut event_v1_has_v2);
+                "reserved:basal", Some(&basal_flow_scope(Some(stamp))), None, true, &mut event_v1_has_v2);
         if visible {
             assert!(reply.get("result").is_some(), "{reply}");
         } else {

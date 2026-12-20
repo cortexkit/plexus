@@ -742,6 +742,7 @@ pub(super) fn event_get_reply(
     principal_key: &str,
     route_scope: Option<&CallScope>,
     audience: Option<&flow_audience::Audience>,
+    offer_v2_hint: bool,
     event_v1_has_v2: &mut bool,
 ) -> Value {
     let is_basal_flow = principal_key == principal::BASAL_PRINCIPAL
@@ -835,14 +836,6 @@ pub(super) fn event_get_reply(
                     }
                 }
             }
-            let (body, digest, published_at) = if version == 2 {
-                let (Some(body), Some(digest)) = (&event.envelope_v2, &event.digest_v2) else {
-                    return tool_error("event_not_visible", "event not visible");
-                };
-                (body, digest, event.published_v2_at_ms)
-            } else {
-                (&event.body, &event.digest, event.published_at_ms)
-            };
             if event.event_name != event_name {
                 tool_error(
                     "event_name_mismatch",
@@ -855,6 +848,19 @@ pub(super) fn event_get_reply(
             } else {
                 *event_v1_has_v2 =
                     version == 1 && event.envelope_v2.is_some() && event.digest_v2.is_some();
+                if event.body_omitted(version as u8) {
+                    return crate::remaining_tool_guard::event_body_too_large(
+                        offer_v2_hint && *event_v1_has_v2,
+                    );
+                }
+                let (body, digest, published_at) = if version == 2 {
+                    let (Some(body), Some(digest)) = (&event.envelope_v2, &event.digest_v2) else {
+                        return tool_error("event_not_visible", "event not visible");
+                    };
+                    (body, digest, event.published_v2_at_ms)
+                } else {
+                    (&event.body, &event.digest, event.published_at_ms)
+                };
                 json!({
                     "result": {
                         "body": body,

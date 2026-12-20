@@ -645,6 +645,28 @@ fn insert_test_event_at(
     payload: &Value,
     observed_at: i64,
 ) {
+    insert_poll_event_at(store, sub_id, key, event_name, repo, payload, observed_at);
+    // These local notice tests start with a record already delivered by the
+    // hub. The hub tests use insert_poll_event_at to exercise the full path.
+    if let Some(event) = store
+        .pending_hub_events(1024)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_key == key)
+    {
+        store.consume_hub_event(&event).unwrap();
+    }
+}
+
+pub(crate) fn insert_poll_event_at(
+    store: &PlexusStore,
+    sub_id: &str,
+    key: &str,
+    event_name: &str,
+    repo: &str,
+    payload: &Value,
+    observed_at: i64,
+) {
     let headers = EventHeaders {
         repo: repo.to_string(),
         project: Some("p1".to_string()),

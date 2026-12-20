@@ -1,0 +1,197 @@
+//! Durable exchange of immutable GitHub event snapshots between computers.
+
+use super::{event_outbox, new_id, PlexusStore, StoreError};
+use event_outbox::{EventHeaders, KeyedEventIdentity};
+use rusqlite::{params, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+pub(super) const OMITTED_V1: i64 = 1;
+pub(super) const OMITTED_V2: i64 = 2;
+
+/// Computers can run different versions during a rollout. Mark each new field
+/// `#[serde(default)]` so newer consumers can read records from older publishers.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct HubEvent {
+    pub event_key: String,
+    pub event_name: String,
+    pub body_v1: Option<String>,
+    pub body_v2: Option<String>,
+    pub digest_v1: Option<String>,
+    pub digest_v2: Option<String>,
+    pub omitted_bodies: i64,
+    item_number: Option<i64>,
+    repo_id: i64,
+    change: Option<String>,
+    headers: EventHeaders,
+    agent: Option<String>,
+    principal: String,
+    connection_id: String,
+    subscription_id: String,
+    vendor_event_id: String,
+    payload_hash: String,
+    observed_at_ms: i64,
+    activity_at_ms: Option<i64>,
+    item_kind: Option<String>,
+    actor_logins: Option<String>,
+    actor_unknown_reason: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HubConsumeOutcome {
+    Committed,
+    InvalidIdentity,
+}
+
+impl HubEvent {
+    pub fn omit_v1(&mut self) {
+        // Outside-repository watches still need the exact item number when a
+        // body cannot travel. Prefer v2, just as the local read path does.
+        self.item_number = self.body_v2.iter().chain(&self.body_v1).find_map(|body| {
+            serde_json::from_str::<serde_json::Value>(body).ok()?["number"].as_i64()
+        });
+        if self.body_v1.take().is_some() {
+            self.omitted_bodies |= OMITTED_V1;
+        }
+    }
+
+    pub fn omit_v2(&mut self) {
+        if self.body_v2.take().is_some() {
+            self.omitted_bodies |= OMITTED_V2;
+        }
+    }
+
+    fn identity(&self) -> KeyedEventIdentity<'_> {
+        KeyedEventIdentity {
+            event_key: &self.event_key,
+            event_name: &self.event_name,
+            repo_id: self.repo_id,
+            change: self.change.as_deref(),
+            headers: &self.headers,
+        }
+    }
+}
+
+fn pending_event(row: &Row<'_>) -> rusqlite::Result<HubEvent> {
+    let body_v1: Option<String> = row.get("body_v1")?;
+    let body_v2: Option<String> = row.get("envelope_v2")?;
+    let digest_v1 = row.get::<_, Option<String>>("digest_v1")?.or_else(|| {
+        body_v1
+            .as_ref()
+            .map(|body| crate::jcs::sha256_hex(body.as_bytes()))
+    });
+    Ok(HubEvent {
+        event_key: row.get("event_key")?,
+        event_name: row.get("event_name")?,
+        body_v1,
+        body_v2,
+        digest_v1,
+        digest_v2: row.get("digest_v2")?,
+        omitted_bodies: 0,
+        item_number: None,
+        repo_id: row.get("repo_id")?,
+        change: row.get("change")?,
+        headers: EventHeaders {
+            repo: row.get("repo")?,
+            project: row.get("project")?,
+            pr: row.get("pr")?,
+            branch: row.get("branch")?,
+            conclusion: row.get("conclusion")?,
+        },
+        agent: row.get("agent")?,
+        principal: row.get("principal")?,
+        connection_id: row.get("connection_id")?,
+        subscription_id: row.get("subscription_id")?,
+        vendor_event_id: row.get("vendor_event_id")?,
+        payload_hash: row.get("payload_hash")?,
+        observed_at_ms: row.get("observed_at_ms")?,
+        activity_at_ms: row.get("activity_at_ms")?,
+        item_kind: row.get("item_kind")?,
+        actor_logins: row.get("actor_logins")?,
+        actor_unknown_reason: row.get("actor_unknown_reason")?,
+    })
+}
+
+impl PlexusStore {
+    pub async fn hub_events_committed(&self) {
+        self.hub_events_ready.notified().await;
+    }
+
+    /// Read the original frozen snapshot, not the current repository binding.
+    pub fn pending_hub_events(&self, limit: u32) -> Result<Vec<HubEvent>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(
+                "SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.pr,
+                        o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
+                        CASE WHEN o.digest_v1='' THEN NULL
+                          WHEN typeof(COALESCE(o.body_v1,e.payload))='text'
+                            THEN COALESCE(o.body_v1,e.payload) END AS body_v1,
+                        e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
+                        e.observed_at_ms,e.activity_at_ms,e.item_kind,e.actor_logins,e.actor_unknown_reason
+                 FROM event_outbox o JOIN trigger_events e ON e.event_id=o.event_id
+                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1",
+            )?;
+            let rows = query.query_map([limit], pending_event)?;
+            rows.collect()
+        })
+    }
+
+    pub fn mark_hub_published(&self, keys: &[String]) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let mut stamp = conn.prepare(
+                "UPDATE event_outbox SET hub_phase=1 WHERE event_key=?1 AND hub_phase=0",
+            )?;
+            for key in keys {
+                stamp.execute([key])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Commit the record and local notice eligibility together. Only acknowledge
+    /// a stored delivery after `Committed`; invalid identities never enter SQLite.
+    pub fn consume_hub_event(&self, event: &HubEvent) -> Result<HubConsumeOutcome, StoreError> {
+        if event_outbox::validate_identity(&event.identity()).is_err() {
+            return Ok(HubConsumeOutcome::InvalidIdentity);
+        }
+        let changed = self.inner.with_conn_fenced(|conn| {
+            let phase: Option<i64> = conn.query_row(
+                "SELECT hub_phase FROM event_outbox WHERE event_key=?1",
+                [&event.event_key], |r| r.get(0),
+            ).optional()?;
+            if let Some(phase) = phase {
+                // The watcher already has the bytes. Its consumer can arrive
+                // before the publisher has stamped the hub acknowledgement.
+                if phase != 2 {
+                    conn.execute("UPDATE event_outbox SET hub_phase=2 WHERE event_key=?1", [&event.event_key])?;
+                }
+                return Ok(phase != 2);
+            }
+            let id = new_id("event");
+            let now = crate::now_ms();
+            conn.execute(
+                "INSERT INTO trigger_events (event_id,principal,connection_id,subscription_id,
+                    vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms,
+                    item_kind,activity_at_ms,actor_logins,actor_unknown_reason,event_key)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,'event',?8,?9,?10,?11,?12,?13,?14)",
+                params![id,event.principal,event.connection_id,event.subscription_id,event.vendor_event_id,
+                    event.payload_hash,event.body_v1.as_deref().unwrap_or("{}"),event.observed_at_ms,now,
+                    event.item_kind,event.activity_at_ms,event.actor_logins,event.actor_unknown_reason,event.event_key],
+            )?;
+            let h = &event.headers;
+            conn.execute(
+                "INSERT INTO event_outbox (event_key,event_id,event_name,repo_id,change,repo,project,pr,
+                    branch,conclusion,created_at_ms,envelope_v2,digest_v2,body_v1,digest_v1,agent,
+                    hub_phase,hub_omitted_bodies,hub_item_number)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,2,?17,?18)",
+                params![event.event_key,id,event.event_name,event.repo_id,event.change,h.repo,h.project,h.pr,
+                    h.branch,h.conclusion,now,event.body_v2,event.digest_v2,event.body_v1,event.digest_v1,
+                    event.agent,event.omitted_bodies,event.item_number],
+            )?;
+            Ok(true)
+        })?;
+        if changed {
+            self.outbox_ready.notify_one();
+        }
+        Ok(HubConsumeOutcome::Committed)
+    }
+}

@@ -90,6 +90,7 @@ mod github_bindings_list;
 mod github_bot_admin;
 mod github_read_tool;
 pub mod health;
+mod hub_events;
 pub mod manifest;
 pub mod operator_confirmation;
 pub mod principal;

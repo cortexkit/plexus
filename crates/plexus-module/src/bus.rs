@@ -777,7 +777,7 @@ impl SessionFactory for ProductionSessions {
 
 // A full batch can have more rows behind it; otherwise a notification or the
 // fallback timer starts the next pass.
-fn reconnect_backoff(failures: u32) -> Duration {
+pub(crate) fn reconnect_backoff(failures: u32) -> Duration {
     Duration::from_millis(plexus_core::backoff::doubling_ms(
         1_000, failures, 9, 300_000,
     ))

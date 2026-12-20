@@ -676,6 +676,7 @@ impl PlexusStore {
         }
         if outcome == CommitOutcome::Stored {
             self.outbox_ready.notify_one();
+            self.hub_events_ready.notify_one();
         }
         Ok(outcome)
     }
