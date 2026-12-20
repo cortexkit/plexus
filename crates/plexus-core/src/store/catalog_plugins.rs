@@ -811,6 +811,10 @@ fn install_on_conn(
             )?;
         }
         if url_changed && next.tools == Some(Tools::FromServer) {
+            conn.execute(
+                "UPDATE connections SET tool_listing='pending' WHERE principal=?1 AND connection_id=?2",
+                (OWNER, &connection_id),
+            )?;
             hold_tools_for_url_change(conn, OWNER, &connection_id, now)?;
         }
         if next.tools == Some(Tools::FromServer) {

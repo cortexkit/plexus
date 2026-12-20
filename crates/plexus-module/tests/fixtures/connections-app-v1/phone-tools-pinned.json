@@ -38,6 +38,7 @@
   },
   "reply": {
     "body": {
+      "listing": "listed",
       "tools": [
         {
           "description": "Remove an item in the demo service",

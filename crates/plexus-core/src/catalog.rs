@@ -15,7 +15,7 @@ use crate::mcp_route::{
     McpRouteConnection, McpRoutePeer, McpRouteTransport, RouteDiscoveryError, ServerEntryError,
 };
 use crate::rest_api::{RestConnection, RestTransport};
-use crate::storage::catalog_plugins::LocalServer;
+use crate::storage::catalog_plugins::{LocalServer, LocalServerRecord};
 use crate::storage::{
     CatalogAction, CatalogActionInput, PlexusStore, ServerObservation, CATALOG_PRINCIPAL,
 };
@@ -197,33 +197,47 @@ pub fn check_local_server_entry(
     principal: &str,
     connection_id: &str,
 ) -> Result<LocalEntryCheck, CatalogError> {
+    check_local_server_entry_inner(store, route, principal, connection_id, false)
+}
+
+fn check_local_server_entry_inner(
+    store: &PlexusStore,
+    route: &LocalMcpTransport,
+    principal: &str,
+    connection_id: &str,
+    discovery: bool,
+) -> Result<LocalEntryCheck, CatalogError> {
     let recorded = match store.local_server(principal, connection_id)? {
         LocalServer::Record(recorded) => recorded,
         LocalServer::NotLocal => return Err(CatalogError::Manifest),
         LocalServer::Unreadable => {
-            mark_local_degraded(store, principal, connection_id);
+            mark_refresh_failed(store, principal, connection_id, None, None);
             return Err(CatalogError::LocalServer("record_unreadable".into()));
         }
+    };
+    let address = discovery.then(|| recorded.tool_listing_address());
+    let fail = |start_error| {
+        mark_refresh_failed(
+            store,
+            principal,
+            connection_id,
+            address.as_deref(),
+            start_error,
+        );
     };
     let entry = match route.server_entry(&recorded.server) {
         Ok(entry) => entry,
         Err(ServerEntryError::NotConfigured) => {
-            mark_local_start_error(
-                store,
-                principal,
-                connection_id,
-                "server_not_configured",
-                None,
-            );
+            fail(Some(("server_not_configured", None)));
             return Err(CatalogError::LocalServer("server_not_configured".into()));
         }
         Err(ServerEntryError::Unavailable) => {
-            mark_local_degraded(store, principal, connection_id);
+            fail(None);
             return Err(CatalogError::LocalServer("adapter_unavailable".into()));
         }
         Err(ServerEntryError::Protocol(reason)) => {
             crate::diag!(warn catalog: "local MCP adapter entry for {connection_id} is invalid: {reason}");
-            mark_local_degraded(store, principal, connection_id);
+            fail(None);
             return Err(CatalogError::LocalServer("adapter_protocol_error".into()));
         }
     };
@@ -241,26 +255,28 @@ pub fn check_local_server_entry(
     }
 }
 
-fn mark_local_degraded(store: &PlexusStore, principal: &str, connection_id: &str) {
-    let health = serde_json::json!({"reason": "catalog_refresh_failed"});
-    if let Err(error) = store.set_connection_health(principal, connection_id, "degraded", &health) {
-        crate::diag!(warn catalog: "mark degraded health failed for connection {principal}/{connection_id}: {error}");
-    }
-}
-
-fn mark_local_start_error(
+fn mark_refresh_failed(
     store: &PlexusStore,
     principal: &str,
     connection_id: &str,
-    start_error: &str,
-    env_var: Option<&str>,
+    listing_address: Option<&str>,
+    start_error: Option<(&str, Option<&str>)>,
 ) {
-    let mut health =
-        serde_json::json!({"reason": "catalog_refresh_failed", "start_error": start_error});
-    if let Some(name) = env_var {
-        health["env_var"] = serde_json::json!(name);
+    let mut health = serde_json::json!({"reason": "catalog_refresh_failed"});
+    if let Some((code, env_var)) = start_error {
+        health["start_error"] = serde_json::json!(code);
+        if let Some(name) = env_var {
+            health["env_var"] = serde_json::json!(name);
+        }
     }
-    if let Err(error) = store.set_connection_health(principal, connection_id, "degraded", &health) {
+    let result = if let Some(address) = listing_address {
+        store.mark_tool_listing_failed(principal, connection_id, address, &health)
+    } else {
+        store
+            .set_connection_health(principal, connection_id, "degraded", &health)
+            .map(|_| ())
+    };
+    if let Err(error) = result {
         crate::diag!(warn catalog: "mark degraded health failed for connection {principal}/{connection_id}: {error}");
     }
 }
@@ -345,6 +361,17 @@ impl CatalogReconciler {
         self.register_checked(principal, &connection.connection_id, || {
             self.transport.register_connection(connection.clone());
         })?;
+        let address =
+            (manifest.tools == Some(Tools::FromServer)).then_some(manifest.transport.url.as_str());
+        let fail = || {
+            mark_refresh_failed(
+                &self.store,
+                principal,
+                &connection.connection_id,
+                address,
+                None,
+            )
+        };
         let listed = {
             let _watched =
                 crate::poller::enter_watched_call(&connection.connection_id, DISCOVERY_CALL);
@@ -353,12 +380,12 @@ impl CatalogReconciler {
         let discovered = match listed {
             Ok(discovered) => discovered,
             Err(error) => {
-                self.mark_degraded(principal, connection);
+                fail();
                 return Err(CatalogError::Transport(error));
             }
         };
         if let Err(error) = self.reconcile(principal, connection, manifest, &discovered) {
-            self.mark_degraded(principal, connection);
+            fail();
             return Err(error);
         }
         // Clear a previous refresh failure now that one has succeeded.
@@ -368,7 +395,9 @@ impl CatalogReconciler {
         // left a connection degraded permanently. The call is a no-op unless
         // the row is currently `degraded`, so a healthy connection is untouched
         // and an operator-revoked one is not resurrected by a lucky probe.
-        self.clear_recovery_health(principal, &connection.connection_id);
+        if address.is_none() {
+            self.clear_recovery_health(principal, &connection.connection_id);
+        }
         Ok(discovered)
     }
 
@@ -568,7 +597,7 @@ impl CatalogReconciler {
         CatalogError,
     > {
         let (manifest, prepared) =
-            self.load_connection(principal, connection_id, endpoint_override)?;
+            self.load_connection_inner(principal, connection_id, endpoint_override, true)?;
         // Whether a credential is required is decided by the REVIEWED MANIFEST,
         // never inferred just from a missing binding. Only auth.mode = none or
         // optional_api_key permits an anonymous request. A bound optional key
@@ -605,6 +634,16 @@ impl CatalogReconciler {
         principal: &str,
         connection_id: &str,
         endpoint_override: Option<&str>,
+    ) -> Result<(AppManifest, PreparedConnection), CatalogError> {
+        self.load_connection_inner(principal, connection_id, endpoint_override, false)
+    }
+
+    fn load_connection_inner(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        endpoint_override: Option<&str>,
+        discovery: bool,
     ) -> Result<(AppManifest, PreparedConnection), CatalogError> {
         #[cfg(not(any(test, feature = "test-support")))]
         if endpoint_override.is_some() {
@@ -700,9 +739,13 @@ impl CatalogReconciler {
                 // Calls reach the program only after a read of the adapter's
                 // entry succeeds, at boot as at every discovery. Until then the
                 // connection stays off the route, so its calls fail closed.
-                if let Err(error) =
-                    check_local_server_entry(&self.store, route, principal, connection_id)
-                {
+                if let Err(error) = check_local_server_entry_inner(
+                    &self.store,
+                    route,
+                    principal,
+                    connection_id,
+                    discovery,
+                ) {
                     route.unregister_connection(connection_id);
                     return Err(error);
                 }
@@ -787,9 +830,13 @@ impl CatalogReconciler {
                 .ok_or_else(|| CatalogError::TransportUnavailable {
                     kind: "mcp_stdio".into(),
                 })?;
-        let reviewed = match self.store.local_server(principal, id)? {
-            LocalServer::Record(record) => record.reviewed(),
+        let record = match self.store.local_server(principal, id)? {
+            LocalServer::Record(record) => record,
             _ => return Err(CatalogError::Manifest),
+        };
+        let address = record.tool_listing_address();
+        let fail = |start_error| {
+            mark_refresh_failed(&self.store, principal, id, Some(&address), start_error);
         };
         let listed = {
             let _watched = crate::poller::enter_watched_call(id, DISCOVERY_CALL);
@@ -800,43 +847,39 @@ impl CatalogReconciler {
             // The adapter checked `expect_digest` and its entry is not the
             // reviewed one: nothing was listed, so hold what is known.
             Err(RouteDiscoveryError::Refused { code, .. }) if code == "server_changed" => {
-                if let Err(error) = self
-                    .store
-                    .hold_local_server(principal, id, "server_changed")
-                {
+                if let Err(error) = self.store.hold_local_server_after_failed_listing(
+                    principal,
+                    id,
+                    &address,
+                    "server_changed",
+                ) {
                     crate::diag!(warn catalog: "holding local server {principal}/{id} failed: {error}");
                 }
                 return Err(CatalogError::LocalServer(code));
             }
             Err(RouteDiscoveryError::Refused { code, detail }) => {
-                match local_start_error(&code, detail.as_ref()) {
-                    Some((start_error, env_var)) => mark_local_start_error(
-                        &self.store,
-                        principal,
-                        id,
-                        start_error,
-                        env_var.as_deref(),
-                    ),
-                    None => self.mark_degraded_id(principal, id),
-                }
+                let start_error = local_start_error(&code, detail.as_ref());
+                fail(
+                    start_error
+                        .as_ref()
+                        .map(|(code, var)| (*code, var.as_deref())),
+                );
                 return Err(CatalogError::LocalServer(code));
             }
             Err(RouteDiscoveryError::Route(error)) => {
-                self.mark_degraded_id(principal, id);
+                fail(None);
                 return Err(CatalogError::LocalServer(format!("route {error:?}")));
             }
         };
         if let Err(error) =
-            self.reconcile_actions_held(principal, id, manifest, &discovered, !reviewed)
+            self.reconcile_actions_held(principal, id, manifest, &discovered, Some(&record))
         {
-            self.mark_degraded_id(principal, id);
+            fail(None);
             return Err(error);
         }
-        if !reviewed {
-            mark_local_start_error(&self.store, principal, id, "server_changed", None);
+        if !record.reviewed() {
             return Err(CatalogError::LocalServer("server_changed".into()));
         }
-        self.clear_recovery_health(principal, id);
         Ok(discovered)
     }
 
@@ -940,19 +983,18 @@ impl CatalogReconciler {
         manifest: &AppManifest,
         discovered: &[DiscoveredAction],
     ) -> Result<(), CatalogError> {
-        self.reconcile_actions_held(principal, connection_id, manifest, discovered, false)
+        self.reconcile_actions_held(principal, connection_id, manifest, discovered, None)
     }
 
-    /// Reconcile like [`Self::reconcile_actions`]. With `hold_all`, every
-    /// server-listed tool is held for review, including tools seen for the
-    /// first time, which otherwise start active.
+    /// When a local entry differs from the one reviewed, hold every tool,
+    /// including tools seen for the first time, which otherwise start active.
     fn reconcile_actions_held(
         &self,
         principal: &str,
         connection_id: &str,
         manifest: &AppManifest,
         discovered: &[DiscoveredAction],
-        hold_all: bool,
+        local: Option<&LocalServerRecord>,
     ) -> Result<(), CatalogError> {
         // A successful call that returned NO tools is a failed observation, not
         // a vendor that removed its entire surface.
@@ -966,9 +1008,7 @@ impl CatalogReconciler {
         // yields an empty view than a real removal of everything.
         //
         // Guarded only when the connection already HAS actions, so a genuinely
-        // empty first discovery still records nothing and stays honest — the
-        // refusal is about destroying known state, not about empty results as
-        // such.
+        // empty first discovery can complete without removing anything.
         //
         // `compare` in crates/plexus-conformance/src/drift.rs refuses the same
         // shape for the same reason. That check only reports; this one writes
@@ -989,6 +1029,9 @@ impl CatalogReconciler {
             .map(|action| (action.name.as_str(), action))
             .collect();
         if manifest.tools == Some(Tools::FromServer) {
+            let hold_all = local.is_some_and(|record| !record.reviewed());
+            let local_address = local.map(LocalServerRecord::tool_listing_address);
+            let address = local_address.as_deref().unwrap_or(&manifest.transport.url);
             let observations = discovered
                 .iter()
                 .filter_map(|tool| {
@@ -1012,7 +1055,7 @@ impl CatalogReconciler {
                 .collect::<Result<Vec<_>, _>>()?;
             return self
                 .store
-                .reconcile_server_tools(principal, connection_id, &observations)
+                .reconcile_server_tools(principal, connection_id, address, &observations, hold_all)
                 .map_err(CatalogError::from);
         }
         let severity = tier_name(manifest);
@@ -1126,19 +1169,8 @@ impl CatalogReconciler {
         }
     }
 
-    fn mark_degraded(&self, principal: &str, connection: &McpConnection) {
-        self.mark_degraded_id(principal, &connection.connection_id);
-    }
-
     fn mark_degraded_id(&self, principal: &str, connection_id: &str) {
-        if let Err(error) = self.store.set_connection_health(
-            principal,
-            connection_id,
-            "degraded",
-            &serde_json::json!({"reason": "catalog_refresh_failed"}),
-        ) {
-            eprintln!(warn catalog: "mark degraded health failed for connection {principal}/{connection_id}: {error}");
-        }
+        mark_refresh_failed(&self.store, principal, connection_id, None, None);
     }
 
     fn staleness_bound(&self, manifest: &AppManifest, severity: Severity) -> Duration {
@@ -3775,7 +3807,7 @@ mod tests {
     /// stubbed into failing, which is what makes this a refresh failure rather
     /// than an assertion about one.
     ///
-    /// Mutation-proved: removing `self.mark_degraded(..)` from the discovery
+    /// Removing the failed refresh's health write from the discovery
     /// error arm in `refresh` fails this on the status assertion, while both
     /// clearing tests stay green.
     #[test]

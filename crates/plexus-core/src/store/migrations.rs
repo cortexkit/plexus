@@ -1675,6 +1675,21 @@ ALTER TABLE catalog_actions ADD COLUMN tool_answer_shape_json TEXT;
 ALTER TABLE catalog_actions ADD COLUMN tool_answer_shape_pins TEXT;
 "#,
     },
+    // A successful empty listing leaves no tool rows to infer completion from.
+    // Before this column existed, only discovered tool rows prove a listing.
+    Migration {
+        version: 89,
+        statements: r#"
+ALTER TABLE connections ADD COLUMN tool_listing TEXT NOT NULL DEFAULT 'pending'
+    CHECK(tool_listing IN ('pending', 'listed', 'failed'));
+UPDATE connections AS c SET tool_listing='listed'
+WHERE EXISTS (
+    SELECT 1 FROM catalog_actions AS a
+    WHERE a.principal=c.principal AND a.connection_id=c.connection_id
+      AND a.tool_annotations_hash IS NOT NULL
+);
+"#,
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

@@ -823,6 +823,7 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
                     .as_array()
                     .is_some_and(|tools| !tools.is_empty())
                 {
+                    assert_eq!(tools["listing"], "listed");
                     assert_eq!(
                         tools["tools"][0]["held_reason"],
                         "credential_returning_tool"
