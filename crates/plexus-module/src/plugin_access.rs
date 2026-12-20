@@ -1393,12 +1393,19 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!(bound.header.ty, FrameType::Response, "{:?}", bound.body);
-        crate::call_mode_tests::call_request(
+        let reply = crate::call_mode_tests::call_request(
             state,
             &routes,
             &json!({"name":"notion_search","arguments":{}}),
         )
-        .await
+        .await;
+        // Plugin tools always answer in tool-result/v1. Hand the refusal back
+        // as the `error` body these tests compare.
+        if reply["isError"] == true {
+            assert_eq!(reply["errorCode"], reply["structuredContent"]["code"]);
+            return json!({"error": reply["structuredContent"]});
+        }
+        reply
     }
 
     fn live_grant_rows(path: &std::path::Path) -> Vec<(String, Option<String>)> {
@@ -1505,9 +1512,10 @@ pub(crate) mod tests {
                 "granted"
             );
             take(&notices);
-            assert_eq!(
-                invoke(&state, A).await["result"]["transmission"],
-                "completed"
+            let read = invoke(&state, A).await;
+            assert!(
+                read.get("error").is_none() && read.get("structuredContent").is_some(),
+                "{read}"
             );
             let db = rusqlite::Connection::open(path.as_ref()).unwrap();
             db.execute_batch("CREATE TABLE revoke_parent (id INTEGER PRIMARY KEY);
@@ -1656,9 +1664,10 @@ pub(crate) mod tests {
                 ("other-alfonso".into(), Some(B.into()))
             ]
         );
-        assert_eq!(
-            invoke(&state, B).await["result"]["transmission"],
-            "completed"
+        let read = invoke(&state, B).await;
+        assert!(
+            read.get("error").is_none() && read.get("structuredContent").is_some(),
+            "{read}"
         );
         assert_eq!(transport.requests().len(), 1);
         pin(
