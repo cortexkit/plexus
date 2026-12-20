@@ -4982,7 +4982,7 @@ mod tests {
         let store = PlexusStore::open(&descriptor).unwrap();
         store.inner.with_conn_fenced(|conn| {
             let after: Vec<rusqlite::types::Value> = conn.query_row("SELECT * FROM trigger_subscriptions", [], |r| (0..r.as_ref().column_count()).map(|i| r.get(i)).collect())?;
-            assert_eq!(old, after, "CHECK rebuild must preserve every column");
+            assert_eq!(old[..], after[..old.len()], "CHECK rebuild must preserve every column; later migrations may append columns");
             assert_eq!(conn.query_row("SELECT COUNT(*) FROM trigger_events WHERE event_key IS NULL AND delivery_id IS NULL AND payload='{\"number\":7}'", [], |r| r.get::<_, i64>(0))?, 1);
             assert_eq!(conn.execute(CI_INSERT, [])?, 1, "new CHECK must admit ci_runs");
             assert!(conn.execute("UPDATE trigger_subscriptions SET project_id=NULL WHERE subscription_id='old'", []).is_err(), "project provenance trigger must survive rebuild");
