@@ -53,7 +53,22 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         serde_json::to_string(&body.manifest.provenance).unwrap()
     );
     assert_eq!(raw.matches(&provenance).count(), 1);
-    let comparable = raw.replacen(&provenance, "\"provenance\":null", 1);
+    let full = raw.replacen(&provenance, "\"provenance\":null", 1);
+    // The agent-data/v1 participant (its capability and provider role) is the
+    // newest addition. Leave it out of every earlier pin; the last pin covers it.
+    let move_capability = format!(
+        ",{}",
+        serde_json::to_string(cortexkit_role_agent_data::PROVIDES).unwrap()
+    );
+    let move_role = format!(
+        ",{}",
+        serde_json::to_string(&crate::agent_move::provider_role()).unwrap()
+    );
+    assert_eq!(full.matches(&move_capability).count(), 1);
+    assert_eq!(full.matches(&move_role).count(), 1);
+    let comparable = full
+        .replacen(&move_capability, "", 1)
+        .replacen(&move_role, "", 1);
     assert_eq!(
         body.manifest.display_name.as_deref(),
         Some("Service Connections")
@@ -187,6 +202,11 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
         "331923b0721600d4836e60aaf4c2deab927feffb100ce342e32eefe9469f36ad",
+        "registration HELLO bytes outside build provenance and the agent-data participant changed"
+    );
+    assert_eq!(
+        plexus_core::jcs::sha256_hex(full.as_bytes()),
+        "d7ef81b5d9ef192722f631b56da779b0b120fe3ee3848d3a516fd2f2034129c3",
         "registration HELLO bytes outside build provenance changed"
     );
 }
