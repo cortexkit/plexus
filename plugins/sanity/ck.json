@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-sanity",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Sanity",
   "summary": "Find and update content in Sanity.",
@@ -13,19 +13,459 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "0c0014ad61d54783a1c7c71585fc62a8e9e4ae1c913bc8606d9b9183dfd652b4",
+      "bytes": 1063
+    },
+    {
       "path": "mcp.json",
       "sha256": "c817bc7e5f0c047ec0a40a095dc241f677b42969f745528bded15bb34c576934",
       "bytes": 355
     },
     {
       "path": "plugin.json",
-      "sha256": "2bbc91720d4a54c986fb263b81940bfe1a13bef143c39e233711a6a4ab5357ff",
+      "sha256": "f6c877961d1ce757a90c4a5fc281355b3f6ddadcd2d0c7862b32c95bbc088435",
       "bytes": 222
+    },
+    {
+      "path": "skills/content-experimentation-best-practices/SKILL.md",
+      "sha256": "2c7a119eba4bf52533a7e98d7f0ee9668af244bc276962f9ffc2f16ce1000c9a",
+      "bytes": 1883
+    },
+    {
+      "path": "skills/content-experimentation-best-practices/references/cms-integration.md",
+      "sha256": "ac53a897e517db34e6a7861e65f9afb49448a822e9c8fa85b10f9d2f8b23c87d",
+      "bytes": 7010
+    },
+    {
+      "path": "skills/content-experimentation-best-practices/references/common-pitfalls.md",
+      "sha256": "0f2395f3cd977c8bf7ba2edeab3f43a56a3c75e25338594bbe1096e4dc3323c4",
+      "bytes": 6902
+    },
+    {
+      "path": "skills/content-experimentation-best-practices/references/experiment-design.md",
+      "sha256": "1a24c5566d527a7ef3c43f7abd47b5db6f39bc85ad64329573a74f058c5c8cf2",
+      "bytes": 3128
+    },
+    {
+      "path": "skills/content-experimentation-best-practices/references/statistical-foundations.md",
+      "sha256": "e6f17abfe2edce302429eba23c7156ea89583ce8dff87b34d9dd8ea8c39873d5",
+      "bytes": 5050
+    },
+    {
+      "path": "skills/content-modeling-best-practices/SKILL.md",
+      "sha256": "ec31f2602c81e7b0f5d15c6a207c06836c65ee523339453bd9a45509f0850777",
+      "bytes": 2103
+    },
+    {
+      "path": "skills/content-modeling-best-practices/references/content-reuse.md",
+      "sha256": "0f4725e8c9f09afe1906d228bfbf87708f7d7562c1bef7f11ec2ab85fea9ece4",
+      "bytes": 3020
+    },
+    {
+      "path": "skills/content-modeling-best-practices/references/reference-vs-embedding.md",
+      "sha256": "798553ba4342884f15cd269afe95cb7c591d41ade9a6d38d224e2df97055d405",
+      "bytes": 2342
+    },
+    {
+      "path": "skills/content-modeling-best-practices/references/separation-of-concerns.md",
+      "sha256": "d9edcc8cd8e595d8f6192e08fa1badbda2c1cfd1c0c7772ef963bec1d26f560b",
+      "bytes": 2147
+    },
+    {
+      "path": "skills/content-modeling-best-practices/references/taxonomy-classification.md",
+      "sha256": "622b02e1fd26a6df484a9f8ec9437343d1047ade14bbe2bee87c99f86456e4f7",
+      "bytes": 3405
+    },
+    {
+      "path": "skills/portable-text-conversion/SKILL.md",
+      "sha256": "6dc622dff286a9090292ca4da8681e5617d726019287b82b545478ecf8c28c7c",
+      "bytes": 2671
+    },
+    {
+      "path": "skills/portable-text-conversion/rules/html-to-pt.md",
+      "sha256": "c7b0991acae51967a42b3c3a41ce62659e4211c52a26f41ce17d615e0b1d7e58",
+      "bytes": 7115
+    },
+    {
+      "path": "skills/portable-text-conversion/rules/manual-construction.md",
+      "sha256": "dac88b1c2f50c4d38355391813ba2366cfd1305b630b33370a5f62ac587fe407",
+      "bytes": 5006
+    },
+    {
+      "path": "skills/portable-text-conversion/rules/markdown-to-pt.md",
+      "sha256": "2bf6aded4d88f286957728845c6ce074ed58a887aff478a51aa856d82047c4c3",
+      "bytes": 5593
+    },
+    {
+      "path": "skills/portable-text-serialization/SKILL.md",
+      "sha256": "082c107c6e82a10222e34ab1a511db611de108e4608ee123a60166074c800f72",
+      "bytes": 4402
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/astro.md",
+      "sha256": "be9c3edf554784a1d602acc05d1b521a2a0b1580c1c7fb9aee8f36445e791528",
+      "bytes": 2341
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/html.md",
+      "sha256": "bb440317e12ce9b5182cebf7482dc4408d6c74b3fb2d30ca4f742d13aad4ae00",
+      "bytes": 3170
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/markdown.md",
+      "sha256": "24faa1cbd0d7e7a0b9560a1541abab1c847d3b59e0c8ab0ca60cfe0846b56b85",
+      "bytes": 3918
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/plain-text.md",
+      "sha256": "7cac70e1b7ac0714c065f2d24dd36d6fa79fbf6ca0b70230e10ff1acd71c01bb",
+      "bytes": 1698
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/react.md",
+      "sha256": "9d649265c0824eeea3692da27a6057fffdee09aaa824b3c06d71959592e016cd",
+      "bytes": 3621
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/svelte.md",
+      "sha256": "1bdb5fccdab0a94672587f5778dd83132feb7255aad82721b2805d1cc24bf1dc",
+      "bytes": 2741
+    },
+    {
+      "path": "skills/portable-text-serialization/rules/vue.md",
+      "sha256": "6c651f597959abd585a1b147695307ab62353c924cded9056f3f571ec78e4da8",
+      "bytes": 3110
+    },
+    {
+      "path": "skills/sanity-best-practices/SKILL.md",
+      "sha256": "5e3d67f624e0dfac2276002bc17d3193c19d4b1b41e8a9d1b03227d4e460d2d0",
+      "bytes": 12026
+    },
+    {
+      "path": "skills/sanity-best-practices/references/angular.md",
+      "sha256": "d2493dd3818561f2dc18b9872b968a86ea95628de80653d2c7fc985a11e774d5",
+      "bytes": 29864
+    },
+    {
+      "path": "skills/sanity-best-practices/references/app-sdk.md",
+      "sha256": "415b60ff80a9bcfb35aa49ee25d19053e7bdc0d53e0bfe66d7a710ad981f8ae0",
+      "bytes": 12914
+    },
+    {
+      "path": "skills/sanity-best-practices/references/astro.md",
+      "sha256": "63e85d32d081584791fd9dbfc355ba7905062067c1409ab26f7ab9c54ddb4ccd",
+      "bytes": 5020
+    },
+    {
+      "path": "skills/sanity-best-practices/references/blueprints.md",
+      "sha256": "813d55c13ac76e021626b2091d917c24b59278299c40486057379919f0e3b827",
+      "bytes": 14391
+    },
+    {
+      "path": "skills/sanity-best-practices/references/dashboard.md",
+      "sha256": "488bb93ddd69506b21392343428f31f821ac73f8bb044b551122bca518992ec9",
+      "bytes": 10129
+    },
+    {
+      "path": "skills/sanity-best-practices/references/functions.md",
+      "sha256": "229269545114008350d981b97db1ac080abe81252106529311d7668a7125b928",
+      "bytes": 30376
+    },
+    {
+      "path": "skills/sanity-best-practices/references/get-started.md",
+      "sha256": "706f4ec086ac2c0131dc2c30b1bcd6b8683745cb759c30b5e2102eaf380aa329",
+      "bytes": 24416
+    },
+    {
+      "path": "skills/sanity-best-practices/references/groq.md",
+      "sha256": "1b03587fb2eeaa5ebc41627313b704eec7a7f5ad28084d3db1ffc2adc103c7e0",
+      "bytes": 15677
+    },
+    {
+      "path": "skills/sanity-best-practices/references/hydrogen.md",
+      "sha256": "0673ef909a479df6facd1ec49ee103a32ed93dd17a407420196b18cde8718a82",
+      "bytes": 7163
+    },
+    {
+      "path": "skills/sanity-best-practices/references/image.md",
+      "sha256": "92cfc004367203c98d8b676052ea0217c8feae7a686f7a8cf26a5abb8333f562",
+      "bytes": 3348
+    },
+    {
+      "path": "skills/sanity-best-practices/references/localization.md",
+      "sha256": "40462f822f92d70229e666e1f0ee24afcaf2a15b20318ad33846ddfec6ccb40f",
+      "bytes": 12286
+    },
+    {
+      "path": "skills/sanity-best-practices/references/migration-html-import.md",
+      "sha256": "48517bfe8b33b977c5ccfe527eb6f9ba67fdd6513aaccdbaa562006dae99f704",
+      "bytes": 7641
+    },
+    {
+      "path": "skills/sanity-best-practices/references/migration.md",
+      "sha256": "9f982a266d0481ab04cdfb63bbe2babe0d7d89ba3f60839f4fe32fdc9aa75abb",
+      "bytes": 2911
+    },
+    {
+      "path": "skills/sanity-best-practices/references/nextjs.md",
+      "sha256": "d5a2a26e6bd9687564c6dd22181f38fae08ad6c60bf4d551c183f2c4dd3e68fe",
+      "bytes": 18386
+    },
+    {
+      "path": "skills/sanity-best-practices/references/nuxt.md",
+      "sha256": "c2755157b31b4ef9976fdaea803064a9db48218a028b5b9e1fcfd48e63d9bb02",
+      "bytes": 6246
+    },
+    {
+      "path": "skills/sanity-best-practices/references/page-builder.md",
+      "sha256": "d40dff55d27734b4f15d2e4efca294b24871c2e8d625fcd89d9e69801556f695",
+      "bytes": 8351
+    },
+    {
+      "path": "skills/sanity-best-practices/references/portable-text.md",
+      "sha256": "ccf234b1eefa69af83bcd08f0e302ef02d46f0d473e8c5fec63d4ac910ca4eba",
+      "bytes": 9996
+    },
+    {
+      "path": "skills/sanity-best-practices/references/project-structure.md",
+      "sha256": "1f3823dc94a0f776de6649a82ffc6ebd4df30f6630df8687e8fe73a0bc7b81d5",
+      "bytes": 3584
+    },
+    {
+      "path": "skills/sanity-best-practices/references/remix.md",
+      "sha256": "09b96c418cc724d95e25d8577ea63ed058338dca93ced3f9f156d15e77d79cd3",
+      "bytes": 9037
+    },
+    {
+      "path": "skills/sanity-best-practices/references/schema.md",
+      "sha256": "f0cc9a43ae81f49ef2b0d4df81b1eac7453b37b53974bc7e8b0b3c0337b1b4ad",
+      "bytes": 13483
+    },
+    {
+      "path": "skills/sanity-best-practices/references/security.md",
+      "sha256": "97563c0135dd2e7c71bd98d448e090267af127b071e814fd410ee8ffd55ff5cb",
+      "bytes": 10166
+    },
+    {
+      "path": "skills/sanity-best-practices/references/seo.md",
+      "sha256": "d780b8fb0fd3ee833e326a409a8aea2cb3473880d1b75099c04f79457e318b4d",
+      "bytes": 8470
+    },
+    {
+      "path": "skills/sanity-best-practices/references/studio-structure.md",
+      "sha256": "e1cdfd1f9aebc08333a92fdfd81449bec6d7c456c760fae4f5541734bee00e41",
+      "bytes": 4689
+    },
+    {
+      "path": "skills/sanity-best-practices/references/svelte.md",
+      "sha256": "6d9ac31e8cc95f2f7aca2900f004afdf15f5347f2eef2218f86cac6052651b3b",
+      "bytes": 10242
+    },
+    {
+      "path": "skills/sanity-best-practices/references/tanstack.md",
+      "sha256": "ba6f9404d71fd8bf816c81fbf320ffc7cde444e65273a7ecea6ec8dcc189b983",
+      "bytes": 20038
+    },
+    {
+      "path": "skills/sanity-best-practices/references/typegen.md",
+      "sha256": "ba0f22b7024b460f55067d5f970a9ea26c655bc049cc0e6e7cb55f9281c4e2a9",
+      "bytes": 6205
+    },
+    {
+      "path": "skills/sanity-best-practices/references/visual-editing.md",
+      "sha256": "23516ee7b15f5874d70af243bc08b8cf3715ecdbee40ae176280caac8d9a7aaf",
+      "bytes": 9178
+    },
+    {
+      "path": "skills/sanity-form-component-suspense/SKILL.md",
+      "sha256": "7e7e3c3b406f641ecc8c51c32e17b7762e4d9f5648eb5e9e110bbeb970a93ac4",
+      "bytes": 5401
     },
     {
       "path": "skills/sanity-guide/SKILL.md",
       "sha256": "85483e773cbb88a56814a7ae65b73095568c4b80ac013853b44c108d855fa220",
       "bytes": 362
+    },
+    {
+      "path": "skills/sanity-migration/SKILL.md",
+      "sha256": "a5789712911fcd86afb681b5da4938a744a9225edab527659dca39fa09538ffc",
+      "bytes": 5580
+    },
+    {
+      "path": "skills/sanity-migration/references/aem.md",
+      "sha256": "3bb6fb50631481ab2e40d5fdc0087412db74004c3e795f518c24483b6ccea5b4",
+      "bytes": 6967
+    },
+    {
+      "path": "skills/sanity-migration/references/contentful.md",
+      "sha256": "8d4c49c566ed2e49ee6d541251ecd7dc7fb92bf9b4714e19e1b6efd01ac951c8",
+      "bytes": 9717
+    },
+    {
+      "path": "skills/sanity-migration/references/drupal.md",
+      "sha256": "c16b8064289e2a7f91b988b7301e90f770639f67bf379ff62dc9bdbc7f7e4636",
+      "bytes": 4485
+    },
+    {
+      "path": "skills/sanity-migration/references/general.md",
+      "sha256": "699a39da2e0e4efdbc32e1d52f58bea57173a4558b31724a1ea8083e93e58d45",
+      "bytes": 13286
+    },
+    {
+      "path": "skills/sanity-migration/references/markdown.md",
+      "sha256": "97885eb91913120abe0cd85a7cd522bd7d8faddd7170d1da1b6a6a472c99584f",
+      "bytes": 5207
+    },
+    {
+      "path": "skills/sanity-migration/references/payload.md",
+      "sha256": "0d4dd34259d4241fe87ae3efa9c4023adb484ea018f2b2d78233e895521aad39",
+      "bytes": 7726
+    },
+    {
+      "path": "skills/sanity-migration/references/strapi.md",
+      "sha256": "816e92f318724cbbe1c61d9abd803545283aeb2fb35e4aaada80109428ca69f7",
+      "bytes": 6412
+    },
+    {
+      "path": "skills/sanity-migration/references/webflow.md",
+      "sha256": "d1e1c9d9c676f8b21e5c14e8453e056e37969300bc2f53c27164409df50745b8",
+      "bytes": 5817
+    },
+    {
+      "path": "skills/sanity-migration/references/wordpress.md",
+      "sha256": "60bb5cd0953d07d0c77f965c1ed9f0649e649bce2f52fb91bb8f7718833dee2e",
+      "bytes": 12848
+    },
+    {
+      "path": "skills/sanity-singletons/SKILL.md",
+      "sha256": "1c525e009a3fe831f1155293739a81a06fbb51b074b8215ca064e3893f01fe17",
+      "bytes": 21632
+    },
+    {
+      "path": "skills/sanity-studio-listeners/SKILL.md",
+      "sha256": "7bc68091bc06b7604fa896a7e08dc10d03093d98632fe28b0f13aff0aa5f2687",
+      "bytes": 8786
+    },
+    {
+      "path": "skills/sanity-studio-listeners/references/patterns.md",
+      "sha256": "b5239be19db21fb511701f4167e504595f40ed9973020f44b7a6a82d97af8576",
+      "bytes": 6325
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/SKILL.md",
+      "sha256": "17eca8734a9c4b0e501a3aa953dd5873d610955481db9b4ab6868ad750815684",
+      "bytes": 19735
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/boundaries.md",
+      "sha256": "4d6b52ebfb287b320a32d7309ac1cdee7dd056a3b25f92c0df110bc0b900999e",
+      "bytes": 4889
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/boundary.v4.md",
+      "sha256": "6da56dcc50ae3c27c340142e6f4a4374194cb5ba3bbbd30860b2609fba342307",
+      "bytes": 6048
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/boundary.v5.md",
+      "sha256": "757c940d2ed21b96e3df55e014afce87b5464557a76e318829d2b11300148cb1",
+      "bytes": 7408
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/boundary.v6.md",
+      "sha256": "651db57de7a3058d664297b7c030cb517ed82ddaae33237208e9fde5029c8b8c",
+      "bytes": 7929
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/deprecations.md",
+      "sha256": "c820a9654ed3207304bdfe8709c7cf2a05c2eae2750d2ef60f7f2b552e70e64d",
+      "bytes": 2566
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/detect.md",
+      "sha256": "14949c467d150e20d955b789f64d2662c40117f0df3ff044bec0b0e21399d469",
+      "bytes": 15078
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/package-coupling.md",
+      "sha256": "c82610a71412c22e9949394543daac09ef66ea37907ae50e0c4820e3d3333396",
+      "bytes": 14924
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/plugins.md",
+      "sha256": "48ba9a8007ff2dd51ab347a092cce9c182e0bd85a7c456572e595ee077563750",
+      "bytes": 23813
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/report-template.md",
+      "sha256": "91f77c287169c1eecb03e45bbdec1b30dcc1adb91c997c2d5ad9f0e4decec974",
+      "bytes": 17624
+    },
+    {
+      "path": "skills/sanity-studio-upgrade/references/version-lookup.md",
+      "sha256": "2ccfeebd1dce20d4e2611884abb550cfe06b2b123422bc0eccfc68a4b1a99ce4",
+      "bytes": 19385
+    },
+    {
+      "path": "skills/sanity-studio-v7-migration/SKILL.md",
+      "sha256": "9a3769ca898c8413830d47592190d146e0ca2b24dc3c9dd90957dd3d30c32a7a",
+      "bytes": 14219
+    },
+    {
+      "path": "skills/sanity-studio-v7-migration/references/feedback.md",
+      "sha256": "4a21cc65f8b3a0fe85f5db85f70588df61800da27b34ab6923f0d29c14fa757e",
+      "bytes": 3810
+    },
+    {
+      "path": "skills/sanity-studio-v7-migration/references/findings.md",
+      "sha256": "a9202e6869308d4761372c6cc89cbc31cb8296679376824b1574260aa2a4b399",
+      "bytes": 17637
+    },
+    {
+      "path": "skills/sanity-studio-v7-migration/references/major-upgrades.md",
+      "sha256": "00c1b9862d2489085880fbb9688f544a5ebc5cdf37f365120857b1bbbaad1e63",
+      "bytes": 4829
+    },
+    {
+      "path": "skills/sanity-studio-v7-migration/references/report-template.md",
+      "sha256": "a582ebc15f0d036490c748b2ff0027dc147ce8609292fcb753c03754ac1ed1b5",
+      "bytes": 3887
+    },
+    {
+      "path": "skills/sanity-studio-v7-migration/references/undetected-changes.md",
+      "sha256": "de651d5584df1914e3292f0907da83fafd62b5343ce74cea4a187bb0e0ac60b9",
+      "bytes": 5080
+    },
+    {
+      "path": "skills/seo-aeo-best-practices/SKILL.md",
+      "sha256": "21d5865242c9939ee524ec0cc396c3098ccd7eac846ca9e043789beef22c9c25",
+      "bytes": 1874
+    },
+    {
+      "path": "skills/seo-aeo-best-practices/references/aeo-considerations.md",
+      "sha256": "b9f7c5eca66a0b3594e57b648838f3e01c8daf39d69dfd542bc14199bc3ccd74",
+      "bytes": 5259
+    },
+    {
+      "path": "skills/seo-aeo-best-practices/references/eeat-principles.md",
+      "sha256": "7ff154f8f26df3a597f9f5f72751eda28f19f9064b8126b3c6cfb298fb700b22",
+      "bytes": 3617
+    },
+    {
+      "path": "skills/seo-aeo-best-practices/references/structured-data.md",
+      "sha256": "e61b75e85c4ad34caaa13a0dcf9e9f391ca609d0099db9419860734b5da78949",
+      "bytes": 4383
+    },
+    {
+      "path": "skills/seo-aeo-best-practices/references/technical-seo.md",
+      "sha256": "0f35171b8d423125143f10c9ec07a7fd46f7096e1da443b5fa00b8717b20d069",
+      "bytes": 4526
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "f308fd5cb1ffc57581f2ab11234c5b5e29407ded8f610968b70e35ecd5284ed5",
+      "bytes": 725
     }
   ],
   "body": {

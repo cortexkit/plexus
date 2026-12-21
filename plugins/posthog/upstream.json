@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/PostHog/ai-plugin.git",
+  "subdirectory": "openai-listing/plugin",
+  "manifest": "codex",
+  "commit": "6e7d8999b73719043ec56d9c066e7093b9a55861",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/setup"
+  ]
+}

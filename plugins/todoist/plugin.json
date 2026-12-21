@@ -3,6 +3,6 @@
   "name": "todoist",
   "displayName": "Todoist",
   "description": "Organize Todoist tasks and projects.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

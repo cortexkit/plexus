@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/clickup/clickup-plugin.git",
+  "subdirectory": ".",
+  "manifest": "agent-plugins",
+  "commit": "e5d5d9bb8d9e3c2e2d6aa95ca0174fdba8184e95",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/daily-standup",
+    "skills/repeat-project",
+    "skills/task-decomposition"
+  ]
+}

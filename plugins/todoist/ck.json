@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-todoist",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Todoist",
   "summary": "Organize Todoist tasks and projects.",
@@ -13,19 +13,29 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "4484e3e6a93f87d1bd6d9376323c4ec17b7a30a4b1985b185d958ce17904b4d0",
+      "bytes": 1062
+    },
+    {
       "path": "mcp.json",
       "sha256": "a13874aff779dc8a98d03b6ec1954e2856e8c5d89c22661a1ee4b3d6a27f2d0e",
       "bytes": 361
     },
     {
       "path": "plugin.json",
-      "sha256": "092a62571fdea8a5d72381f42f14ca531630d1e57518140d2ec1ab909d48a5ba",
+      "sha256": "e3ff2e401e81c9fca546614944d941e36a02c0e05513020314b348d52c7bc547",
       "bytes": 226
     },
     {
       "path": "skills/todoist-guide/SKILL.md",
       "sha256": "a2eb04846ce8f39a3d1467cd77b919db228aef04f28a8674e785eb74ce63a29c",
       "bytes": 346
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "a6849129362b76f2c297ef4b0768847f7cba5f20d1907cd9f326e21c60196474",
+      "bytes": 250
     }
   ],
   "body": {

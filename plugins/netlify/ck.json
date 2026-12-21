@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-netlify",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Netlify",
   "summary": "Inspect and manage Netlify sites and deployments.",
@@ -13,19 +13,219 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "a0a3cabb18cf4b1593f8f7556dbb102b935354241ecc9165198786e7bfd5532e",
+      "bytes": 1064
+    },
+    {
       "path": "mcp.json",
       "sha256": "67dc12ea292dc523eaa045071f8327e20552afcded6328db87d5bc4787514c12",
       "bytes": 362
     },
     {
       "path": "plugin.json",
-      "sha256": "0dc0aa1ca9e6df2e59ea5c0c10cd62915382e65c1bde2b9cbb3828404ecf5c4f",
+      "sha256": "c895d409f1997a50a2a81659324017aa86adb5e6aa5b377651ab804c33661127",
       "bytes": 239
+    },
+    {
+      "path": "skills/netlify-access-control/SKILL.md",
+      "sha256": "071a7f7a2df7cb66330cfa54d635236f1e1491bc7eb8414e57882e4cadeba6aa",
+      "bytes": 15095
+    },
+    {
+      "path": "skills/netlify-access-control/references/two-layer-pattern.md",
+      "sha256": "adbf249e8132a4140f828cd98bf54bec451ecf2046125dc0f53dce5f05c9f0a6",
+      "bytes": 5424
+    },
+    {
+      "path": "skills/netlify-agent-runner/SKILL.md",
+      "sha256": "b76e52a0251b36493e8ab0729cce9f68cb7adea5d0ae88cb3e6a0c9cbe028588",
+      "bytes": 10923
+    },
+    {
+      "path": "skills/netlify-ai-gateway/SKILL.md",
+      "sha256": "48cdffd8969c352281e343718db375764fea70935b73fda2acab086e2880ade1",
+      "bytes": 16330
+    },
+    {
+      "path": "skills/netlify-blobs/SKILL.md",
+      "sha256": "19a8c628118f7cec51802bd37326b236635ff13399bf6c6aa673a148c36f157b",
+      "bytes": 12623
+    },
+    {
+      "path": "skills/netlify-caching/SKILL.md",
+      "sha256": "8355f0c45bc1a053544e960ca90b8c066882118c76801be5d246fc0f45f0c1cd",
+      "bytes": 16207
+    },
+    {
+      "path": "skills/netlify-config/SKILL.md",
+      "sha256": "949bd6581c1910691e9a56e90db8ae89ab73fe32258570d6acabad385c129caf",
+      "bytes": 18943
+    },
+    {
+      "path": "skills/netlify-database/SKILL.md",
+      "sha256": "4e4b0aa4d08858e4663704dc49358e8cb8981e66b68a6c39eda1f92c14991d4f",
+      "bytes": 15692
+    },
+    {
+      "path": "skills/netlify-database/references/cli-commands.md",
+      "sha256": "60d73ff7df63585a38d49bb6d0f99507d48d0c273e1633eb5871b387ddd4278d",
+      "bytes": 4272
+    },
+    {
+      "path": "skills/netlify-database/references/legacy-extension.md",
+      "sha256": "a14b2cec898a90b676b74642668e7766c13f261e9062c2a110107ba8a4dc9750",
+      "bytes": 3482
+    },
+    {
+      "path": "skills/netlify-database/references/local-dev.md",
+      "sha256": "04530407381e06ecdd0474c59781616965e1082ecdd0849d9caddbfe9a4613ed",
+      "bytes": 2926
+    },
+    {
+      "path": "skills/netlify-database/references/migration-from-extension.md",
+      "sha256": "1da69e090304b212937ba63bd6d22472c219a083e3662c84ee4f9e3170a05ada",
+      "bytes": 10410
+    },
+    {
+      "path": "skills/netlify-database/references/migrations.md",
+      "sha256": "78bba1f1125c54dca09a7f0363cb094ee189b1fec7cae10cfd090e5df3e8520a",
+      "bytes": 9533
+    },
+    {
+      "path": "skills/netlify-database/references/operational-footguns.md",
+      "sha256": "bbdbe1c1d06fbb2deb2e5ab426aca37f6d1a7f52fbfee698be9b4637ebd64d03",
+      "bytes": 4010
+    },
+    {
+      "path": "skills/netlify-deploy/SKILL.md",
+      "sha256": "10594c29bc1a1fcdcd2a73051c78f3dccdd3ce333c39fd52a23e2093a78c1541",
+      "bytes": 17048
+    },
+    {
+      "path": "skills/netlify-deploy/references/cli-commands.md",
+      "sha256": "ee13906271ce98bb94721af7f9681ee2d366c87f9db0e7a8c6e9ecd75599edfd",
+      "bytes": 3522
+    },
+    {
+      "path": "skills/netlify-deploy/references/deployment-patterns.md",
+      "sha256": "30500141db7df8eb20a582965f0c502777c726dfef8edc4bf25f0c25078d591b",
+      "bytes": 5188
+    },
+    {
+      "path": "skills/netlify-deploy/references/netlify-toml.md",
+      "sha256": "0020510798bfb441e2986ee17a6c153769ece334913680884da8d5a1764508eb",
+      "bytes": 2754
+    },
+    {
+      "path": "skills/netlify-edge-functions/SKILL.md",
+      "sha256": "c152ffea3ed7e2563f8f66c06712c4264babad142c67071adae68391f2bff27f",
+      "bytes": 18261
+    },
+    {
+      "path": "skills/netlify-forms/SKILL.md",
+      "sha256": "dd2042e576a1b43a75b0feb18b4c222ce1afb480735e290e1170ea7b00a0c7ca",
+      "bytes": 13919
+    },
+    {
+      "path": "skills/netlify-frameworks/SKILL.md",
+      "sha256": "1e75968abefff35445d97cd5861cbbec3b25019b756403cf60f84f5e2632322e",
+      "bytes": 14734
+    },
+    {
+      "path": "skills/netlify-frameworks/references/astro.md",
+      "sha256": "df43ae1e6a21d269143e6ba9a20ebd2d10aac28654179d9aeb523d9ceee1773f",
+      "bytes": 4730
+    },
+    {
+      "path": "skills/netlify-frameworks/references/nextjs.md",
+      "sha256": "c9f48ed0b2ae01fb9b0cea3c58b0091db20a73e3f486360ed9a6260545827fcd",
+      "bytes": 4555
+    },
+    {
+      "path": "skills/netlify-frameworks/references/nuxt.md",
+      "sha256": "d935a1ccd54e0c47544f39994ddcbd5b692fc6064408c07f0a0c67147543dc19",
+      "bytes": 1556
+    },
+    {
+      "path": "skills/netlify-frameworks/references/sveltekit.md",
+      "sha256": "368f998bba3b0d66a58674aa70f14033a3986f03ffdd9f93a0d0ae1d124363f5",
+      "bytes": 2114
+    },
+    {
+      "path": "skills/netlify-frameworks/references/tanstack.md",
+      "sha256": "93381ec9b3ecfd569e234219940c28c261f36952a92a9f302ef1d932640c3867",
+      "bytes": 2943
+    },
+    {
+      "path": "skills/netlify-frameworks/references/vite.md",
+      "sha256": "aa0ceb5e8e43b0522e0f44a1e0d9371ca7ff036e46a4a5c2facd2da0f19e58a3",
+      "bytes": 3216
+    },
+    {
+      "path": "skills/netlify-functions/SKILL.md",
+      "sha256": "00fecbd524f66dca587bd28edfa30bfb0aca78173e16f92e48bc07563e2e6ab8",
+      "bytes": 20843
     },
     {
       "path": "skills/netlify-guide/SKILL.md",
       "sha256": "c0d9351e89fc7a6dab66d47b7a36e5692da86b455287b38c3e72e1782af6d102",
       "bytes": 385
+    },
+    {
+      "path": "skills/netlify-identity/SKILL.md",
+      "sha256": "31c8a2bc5981cae0f82d99c254298e8fe113035d1e003afb001e393efbb48466",
+      "bytes": 16945
+    },
+    {
+      "path": "skills/netlify-identity/references/advanced-patterns.md",
+      "sha256": "2f8a3132ef3e6658733d2a961a00e63d400d9261f5f88c395ea7343d6e46e929",
+      "bytes": 4428
+    },
+    {
+      "path": "skills/netlify-identity/references/authorization-and-sessions.md",
+      "sha256": "e0ef37b2e84c1fc754607791b151d74b4941953d9bcd0793dc0c22450571a234",
+      "bytes": 3384
+    },
+    {
+      "path": "skills/netlify-image-cdn/SKILL.md",
+      "sha256": "8c83a5a117e6bb14eeaeec840c9f7f6878706e122c55c10b799b3a426ec14ff6",
+      "bytes": 10219
+    },
+    {
+      "path": "skills/netlify-image-cdn/references/user-uploads.md",
+      "sha256": "2cc17636becf88d71839dbcb56f552270f3ce778f8399916190abcc004bc76fb",
+      "bytes": 4815
+    },
+    {
+      "path": "skills/netlify-mcp-servers/SKILL.md",
+      "sha256": "ecb6f37c2803360dbc7aa776f7da15831055a2971bffe35e79de30285bfb6579",
+      "bytes": 17036
+    },
+    {
+      "path": "skills/netlify-mcp-servers/references/authentication.md",
+      "sha256": "b5744bc1708d2e8e307e9462643e029b21a60e01466978a5174c881f40360178",
+      "bytes": 4274
+    },
+    {
+      "path": "skills/netlify-mcp-servers/references/connecting-clients.md",
+      "sha256": "5cd62f54aaa392ab3bfc75a8270313b591d41caa65ff4bf40a9cf86a4a43f186",
+      "bytes": 3683
+    },
+    {
+      "path": "skills/netlify-mcp-servers/references/file-uploads.md",
+      "sha256": "fd4c4f6770bfd379adf31304297dde42be5fb5b5e1bf8b221631f228ea18c066",
+      "bytes": 3544
+    },
+    {
+      "path": "skills/netlify-server/SKILL.md",
+      "sha256": "b73f097798d6ad41c1a892b367947c2f1d3a764cb1f2f6fb0592b3f91e1cc5f0",
+      "bytes": 21274
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "70d4da8462cb5fc2dfdd125dd176a0f2f2b2cbdd14d9c7b8f70da83d99c4276b",
+      "bytes": 770
     }
   ],
   "body": {

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/neondatabase/agent-skills.git",
+  "subdirectory": ".",
+  "manifest": "agent-plugins",
+  "commit": "49da82f58bd3e9d5dd843129597d34393cb7a0c8",
+  "ref": "main",
+  "license": "Apache-2.0",
+  "skills": [
+    "skills/neon",
+    "skills/neon-ai-gateway",
+    "skills/neon-auth",
+    "skills/neon-functions",
+    "skills/neon-object-storage",
+    "skills/neon-postgres",
+    "skills/neon-realtime"
+  ]
+}

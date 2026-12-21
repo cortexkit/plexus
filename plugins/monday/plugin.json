@@ -3,6 +3,6 @@
   "name": "monday",
   "displayName": "monday.com",
   "description": "Find and update boards and work items in monday.com.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

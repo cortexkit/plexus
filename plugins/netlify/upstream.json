@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/netlify/context-and-tools.git",
+  "subdirectory": "agent-plugin",
+  "manifest": "agent-plugins",
+  "commit": "ad0f24fd0e373f67a7db9d28b9dea81c6ca67aa6",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/netlify-access-control",
+    "skills/netlify-agent-runner",
+    "skills/netlify-ai-gateway",
+    "skills/netlify-blobs",
+    "skills/netlify-caching",
+    "skills/netlify-config",
+    "skills/netlify-database",
+    "skills/netlify-deploy",
+    "skills/netlify-edge-functions",
+    "skills/netlify-forms",
+    "skills/netlify-frameworks",
+    "skills/netlify-functions",
+    "skills/netlify-identity",
+    "skills/netlify-image-cdn",
+    "skills/netlify-mcp-servers",
+    "skills/netlify-server"
+  ]
+}

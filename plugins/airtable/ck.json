@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-airtable",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Airtable",
   "summary": "Find and update records in Airtable.",
@@ -13,19 +13,129 @@
   },
   "files": [
     {
+      "path": "LICENSE.md",
+      "sha256": "3f47daf23f76e54b51a6f013cbba6b418b674039d5b8b519092ef8b3081c2813",
+      "bytes": 1065
+    },
+    {
       "path": "mcp.json",
       "sha256": "0946d77ea44319b083c214f56e3803ff60fd815920946aafd43db22ab4445afb",
       "bytes": 364
     },
     {
       "path": "plugin.json",
-      "sha256": "b214b236d52d735c7f34982a6384a114c2778260c7c5facb927e1eb542f36809",
+      "sha256": "c2e4916fc7639b69b13593ac54bf03d2caebfd2fbbcc7c82ff34675ca748e42a",
       "bytes": 228
+    },
+    {
+      "path": "skills/agent-activity-log/SKILL.md",
+      "sha256": "8d3fc6a9fff917694ea855b836d57412bf90a206d9ab2fc90a6ffbff2f908df5",
+      "bytes": 9726
+    },
+    {
+      "path": "skills/airtable-cli/SKILL.md",
+      "sha256": "1bc8f0dcf7d664f5b5f0c42513ba8584310998ee2ba9ed2fdb50764bac20dc5b",
+      "bytes": 8628
+    },
+    {
+      "path": "skills/airtable-filters/SKILL.md",
+      "sha256": "190348895b401875d12a8bb42be5d0a75d90dbe4cd1c3415b59431c426ea7761",
+      "bytes": 7441
     },
     {
       "path": "skills/airtable-guide/SKILL.md",
       "sha256": "38e773ea937c1082521979459c1b9158d6245969497a98f63e35d8f3fb5f917f",
       "bytes": 376
+    },
+    {
+      "path": "skills/airtable-overview/SKILL.md",
+      "sha256": "08266197caf994c0e7cf1824b9fc5fb157170f59152bed7d65d6f10b51b2cd25",
+      "bytes": 2067
+    },
+    {
+      "path": "skills/marketing-ops/SKILL.md",
+      "sha256": "a78a01cee57fb451c3188f25fd3ea1cebad1afd7a8e8dafac3683605ff76a200",
+      "bytes": 30783
+    },
+    {
+      "path": "skills/marketing-ops/references/build-shapes.md",
+      "sha256": "eb68b66bf89134c2adc89971bc8195333b0c7864dcf65ecc9b6d2be50beca74d",
+      "bytes": 19715
+    },
+    {
+      "path": "skills/marketing-ops/references/migrations.md",
+      "sha256": "7818fbd2291996223305912bfa3d700c9b0f599d4fb82b33533d6fbf2c9a3513",
+      "bytes": 29793
+    },
+    {
+      "path": "skills/marketing-ops/references/schema-shapes.md",
+      "sha256": "d0c8ef65f669154c602f951eab82dab1ad6844ad51c90af5ca2aa3eb311a7fd1",
+      "bytes": 28726
+    },
+    {
+      "path": "skills/marketing-ops/references/sub-workflows.md",
+      "sha256": "08e10ea5aa8ed779dda2ff2f700505a2ed265e1ad17d46bd6d0f973daa3666a9",
+      "bytes": 30716
+    },
+    {
+      "path": "skills/product-ops/SKILL.md",
+      "sha256": "711eceef98a31ab5e9fd3a063a467e22e723b8706bc73e7e3c263cab1a61ceed",
+      "bytes": 24710
+    },
+    {
+      "path": "skills/product-ops/references/build-shapes.md",
+      "sha256": "89753d0f8e9dcdefb2f2f29a8e1b2a2d935b4fb82452ee67197e2ae7ffe21e10",
+      "bytes": 12516
+    },
+    {
+      "path": "skills/product-ops/references/schema-shapes.md",
+      "sha256": "685b1830de6e77520a6ff1b2a561fcf0d46ce60642c9931b53574fac63778549",
+      "bytes": 19175
+    },
+    {
+      "path": "skills/product-ops/references/sub-workflows.md",
+      "sha256": "9cca95ee1a88ef6417b2e64152f7dfe9514edf7094e85dab0faf76e2fcde0a82",
+      "bytes": 25204
+    },
+    {
+      "path": "skills/sales-ops/SKILL.md",
+      "sha256": "7401878527b38ee2f97d9cedbb277113408a858f6c26626cb58591d57bc912dd",
+      "bytes": 30663
+    },
+    {
+      "path": "skills/sales-ops/references/build-shapes.md",
+      "sha256": "9b01c24e3cbefab774d6e6254628e00ba4393843bce650d82a95b2c3a67fae49",
+      "bytes": 18253
+    },
+    {
+      "path": "skills/sales-ops/references/integrations.md",
+      "sha256": "8b4e2c475a26f8f29d50e4535b375ea95dc87665f56ca33fdf909ef09bbcae47",
+      "bytes": 35685
+    },
+    {
+      "path": "skills/sales-ops/references/schema-shapes.md",
+      "sha256": "b2aaffb646e7004757e61b0759b28e1075952e58f5366cc5338d2abc2fccfa67",
+      "bytes": 33404
+    },
+    {
+      "path": "skills/sales-ops/references/sub-workflows.md",
+      "sha256": "f306db656af514624c3ec4c5d490a1b90dcb3ec9d56c63060713a78c64b11c81",
+      "bytes": 34035
+    },
+    {
+      "path": "skills/sales-ops/references/vertical-shapes.md",
+      "sha256": "ea4b95b508a2b963249925faebc2ea5d0a79cf5eb7520a981db0a444a99289a2",
+      "bytes": 18828
+    },
+    {
+      "path": "skills/show-airtable-link/SKILL.md",
+      "sha256": "c8b159787df12208eb9fd36665f18bb1aeb67740214d497fabbbe84961f97dda",
+      "bytes": 5971
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "5007ad55dd7b0e8a695bffb633b015e5cbda446ee73786de8f32b10dac291a4c",
+      "bytes": 482
     }
   ],
   "body": {

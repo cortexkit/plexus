@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/Airtable/skills.git",
+  "subdirectory": "plugins/airtable",
+  "manifest": "codex",
+  "commit": "812ee67f1fd3d76fb45ff8df40afaa0448602ba8",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/agent-activity-log",
+    "skills/airtable-cli",
+    "skills/airtable-filters",
+    "skills/airtable-overview",
+    "skills/marketing-ops",
+    "skills/product-ops",
+    "skills/sales-ops",
+    "skills/show-airtable-link"
+  ]
+}

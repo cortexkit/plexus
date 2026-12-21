@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/atlassian/atlassian-mcp-server.git",
+  "subdirectory": ".",
+  "manifest": "agent-plugins",
+  "commit": "e7b96a35085bcfcf1f7e62368b2069caee492fa4",
+  "ref": "main",
+  "license": "Apache-2.0",
+  "skills": [
+    "skills/assess-release",
+    "skills/atlassian-design",
+    "skills/atlassian-mcp-code-search",
+    "skills/before-you-start",
+    "skills/capture-tasks-from-meeting-notes",
+    "skills/catch-up",
+    "skills/decision-trace",
+    "skills/dependency-map",
+    "skills/generate-status-report",
+    "skills/how-it-works",
+    "skills/jira-sprint-dashboard",
+    "skills/search-company-knowledge",
+    "skills/spec-to-backlog",
+    "skills/teamwork-graph-context",
+    "skills/triage-issue"
+  ]
+}
