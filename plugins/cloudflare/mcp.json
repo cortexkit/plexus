@@ -9,6 +9,14 @@
           "auth": {
             "method": "oauth",
             "oauth_profile": "mcp"
+          },
+          "tools": {
+            "docs": {
+              "risk": "read"
+            },
+            "search": {
+              "risk": "read"
+            }
           }
         }
       }

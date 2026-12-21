@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-cloudflare",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Cloudflare",
   "summary": "Inspect and manage Cloudflare resources.",
@@ -14,12 +14,12 @@
   "files": [
     {
       "path": "mcp.json",
-      "sha256": "7fdf4fba9110b1fbb450bdeae38bf03dd91e2f484fbb56d451b15f6d67c33abe",
-      "bytes": 368
+      "sha256": "295942b20ad3f27bccb52d5d09cccc49ad34b04247ff0eb09481f2e1a22822e5",
+      "bytes": 535
     },
     {
       "path": "plugin.json",
-      "sha256": "55f16525717796ebcb44773d01fca33fc89de7f3639ce5f030b8ca1a115493c2",
+      "sha256": "7b9fb1fe3eb1eb4bfd488c37ba61bebec822dfeaccb057b086c3ffcbca0bf72d",
       "bytes": 236
     },
     {
