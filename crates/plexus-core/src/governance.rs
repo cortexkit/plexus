@@ -2365,62 +2365,19 @@ where
             if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
                 return outcome;
             }
-            let read_setting_call =
-                reservation
-                    .federated_read_setting
-                    .as_ref()
-                    .map(|(owner, subject)| {
-                        federated_invoke::federated_read_call(
-                            reservation
-                                .federated_caller
-                                .as_ref()
-                                .expect("federated read reservation has a caller"),
-                            owner,
-                            subject,
-                        )
-                    });
-            let targeted_call = reservation
-                .target_rule_check
-                .as_ref()
-                .and(reservation.federated_caller.as_ref())
-                .map(|caller| {
-                    federated_invoke::federated_invoke_call(
-                        caller,
-                        &reservation.principal,
-                        &reservation.connection_id,
-                        if reservation.risk == Risk::Read {
-                            "read"
-                        } else {
-                            "write"
-                        },
-                    )
-                });
-            match self.store.claim_reservation(
-                &reservation_record(reservation),
-                &reservation.request_id,
-                &*self.now_ms,
-                reservation.federated_search_use,
-                read_setting_call
-                    .as_ref()
-                    .map(|call| (call, Some(&self.safety_settings)))
-                    .or_else(|| targeted_call.as_ref().map(|call| (call, None))),
-                reservation.target_rule_check.as_ref(),
-            ) {
+            let claim = self.with_claim_terms(reservation, |terms| {
+                self.store.claim_reservation(
+                    &reservation_record(reservation),
+                    &reservation.request_id,
+                    &*self.now_ms,
+                    terms,
+                )
+            });
+            match claim {
                 Ok(crate::storage::ReservationClaim::Claimed(schema)) => Some(schema),
-                Ok(crate::storage::ReservationClaim::Stale) => None,
-                Ok(crate::storage::ReservationClaim::TargetDenied) => {
-                    return self.refuse_before_transmit(
-                        reservation,
-                        TARGET_DENIED_CODE,
-                        "a standing rule forbids this target",
-                    );
-                }
-                Ok(crate::storage::ReservationClaim::FederatedDenied) => {
-                    return self.refuse_before_transmit(
-                        reservation,
-                        "consent_denied",
-                        "a standing denial forbids this paired call",
-                    );
+                Ok(crate::storage::ReservationClaim::Refused(loss)) => {
+                    let expired = self.now_ms() >= reservation.expires_at_ms;
+                    return self.refuse_lost_authority(reservation, loss, expired);
                 }
                 Err(error) => {
                     // The claim's transaction did not commit, so neither the
@@ -2430,20 +2387,8 @@ where
                         "claim of reservation {} failed: {error}",
                         reservation.reservation_id
                     );
-                    self.abandon_unsent_reservation(reservation);
-                    self.audit_dispatch_denial(reservation, "store_failure");
-                    return self.maybe_report_decision_outcome(
-                        reservation,
-                        DispatchOutcome::not_sent(
-                            reservation,
-                            "store_failure".to_string(),
-                            "the reservation could not be claimed".to_string(),
-                            Retryability::AutoRetryable,
-                        ),
-                        OutcomeTerminal::Refused {
-                            reason: "store_failure".to_string(),
-                        },
-                    );
+                    return self
+                        .refuse_store_failure(reservation, "the reservation could not be claimed");
                 }
             }
         } else {
@@ -2451,33 +2396,10 @@ where
         };
         let Some(input_schema) = claimed else {
             let expired = self.now_ms() >= reservation.expires_at_ms;
-            let reason = if expired {
-                "reservation_expired"
-            } else {
-                "aborted_stale_authorization"
-            };
-            self.audit_dispatch_denial(reservation, reason);
-            let terminal = if expired {
-                OutcomeTerminal::Expired
-            } else {
-                OutcomeTerminal::Refused {
-                    reason: "stale_authorization".to_string(),
-                }
-            };
-            return self.maybe_report_decision_outcome(
+            return self.refuse_lost_authority(
                 reservation,
-                DispatchOutcome::not_sent(
-                    reservation,
-                    reason.to_string(),
-                    if expired {
-                        "reservation expired".to_string()
-                    } else {
-                        "authorization changed before dispatch".to_string()
-                    },
-                    Retryability::Terminal,
-                )
-                .with_read_retryable(expired),
-                terminal,
+                crate::storage::AuthorityLoss::Stale,
+                expired,
             );
         };
 
@@ -2629,13 +2551,8 @@ where
         {
             return outcome;
         }
-        // Preparing an installation token may outlast the caller's run. The
-        // run's expiry was read when the write was admitted; check it again.
-        if run_deadline_ms.is_some_and(|deadline| {
-            u64::try_from(self.now_ms()).map_or(true, |now| now >= deadline)
-        }) {
-            self.abandon_marked_transmit(reservation);
-            return self.deny_before_transmit(reservation, crate::scope::SCOPE_ENDED.into());
+        if let Some(outcome) = self.check_run_deadline(reservation, run_deadline_ms) {
+            return outcome;
         }
         let occurred_at_ms = self.now_ms();
         let credential_used = handle.is_some() || app_credential;
@@ -2645,7 +2562,7 @@ where
             // reconciliation, public rechecks). Elsewhere this records nothing.
             let _watched =
                 crate::poller::enter_watched_call(&reservation.connection_id, &reservation.action);
-            let admission = match self
+            let _admission = match self
                 .store
                 .admit_github_dispatch(&reservation.principal, &reservation.connection_id)
             {
@@ -2657,45 +2574,29 @@ where
                         .with_read_retryable(true);
                 }
             };
-            // The final residence lookup can block while grants and policies
-            // change. Recheck local authority after it, with the dispatch
-            // admitted so a concurrent prepare cannot pass the cut check.
-            if let Some(admission) = &admission {
-                let denial = match self.store.github_bot_move_gate(admission.agent()) {
-                    Ok(Some(gate)) => Some(Denial::AgentMove(gate)),
-                    Ok(None) => None,
-                    Err(_) => Some(Denial::StoreFailure),
-                };
-                if let Some(denial) = denial {
-                    self.abandon_marked_transmit(reservation);
-                    return self
-                        .deny_before_transmit(reservation, denial.reason_code().into())
-                        .with_read_retryable(denial.clears_by_waiting());
-                }
-            }
-            if let Some(outcome) = self.revalidate_receipt_authority(reservation, &connection) {
-                self.abandon_marked_transmit(reservation);
+            // Marked before the wait below, not after: a caller that gives up
+            // during the wait cannot stop the call, so it must not be told
+            // that nothing will be sent.
+            crate::transport::mark_call_leaving();
+            // The transport can make this call wait behind an earlier one on
+            // the same connection, long enough for any of its authority to
+            // end. It asks for this recheck once that wait is over, before
+            // anything is sent. The dispatch is already admitted, so a bot
+            // move cannot start between the recheck and the send.
+            let mut refused = None;
+            let response = self.transport.dispatch_after_check(
+                request,
+                &credential,
+                reservation.origin == RequestOrigin::Facade,
+                &mut || {
+                    refused = self.recheck_before_send(reservation, &connection, run_deadline_ms);
+                    refused.is_none()
+                },
+            );
+            if let Some(outcome) = refused {
                 return outcome;
             }
-            if reservation.receipt.is_some() {
-                let stale = self
-                    .store
-                    .marked_write_staleness(reservation, self.now_ms())
-                    .unwrap_or(Some("authorization_snapshot_stale"));
-                if let Some(dimension) = stale {
-                    self.abandon_marked_transmit(reservation);
-                    return self.deny_before_transmit(
-                        reservation,
-                        format!("stale_authority{{{dimension}}}"),
-                    );
-                }
-            }
-            crate::transport::mark_call_leaving();
-            if reservation.origin == RequestOrigin::Facade {
-                self.transport.dispatch_github_facade(request, &credential)
-            } else {
-                self.transport.dispatch(request, &credential)
-            }
+            response
         };
         if github_leg.is_some() {
             if let Some(tokens) = &self.github_policy_tokens {

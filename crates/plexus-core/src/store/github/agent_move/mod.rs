@@ -214,12 +214,6 @@ pub(crate) struct DispatchAdmission<'a> {
     agent: String,
 }
 
-impl DispatchAdmission<'_> {
-    pub(crate) fn agent(&self) -> &str {
-        &self.agent
-    }
-}
-
 impl Drop for DispatchAdmission<'_> {
     fn drop(&mut self) {
         let mut dispatches = self

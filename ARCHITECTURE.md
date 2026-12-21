@@ -15,7 +15,7 @@ The desktop app can add one remote MCP server at a time (`connections.add_mcp`).
 **Governance pipeline** (`GovernanceEngine`). A tool call goes RESERVE → REVALIDATE → DISPATCH:
 1. The invoke boundary refuses undeclared identity-token fields (`assertion`, `agent_assertion`). Governance refuses credential-named argument keys recursively for every caller, including internal calls. Fonso identity comes only from the daemon's route scope stamp. Ordinary Fonso authority requires both `delegates: true` and `owner_authorized: true`; named plugin tools use the authorized run stamp described below instead. With consent cards configured, an unscoped call cannot raise a cardless approval.
 2. Authorize: connection health, catalog status, a matching grant, policy (`allow` / `ask_first` / `block`), severity (S3/S4 need a decision plane; none is configured in production, so they are refused), and resource filters. Write a 60-second reservation that pins the generations of every row it read.
-3. Revalidate at claim time. Any generation that moved aborts the call.
+3. Revalidate at claim time. Any generation that moved aborts the call. Calls on one connection go out one at a time, so a claimed call can wait behind a slow one; it is revalidated again when that wait ends, just before anything is sent. A refusal there undoes the claim, and an approval it consumed is usable again.
 4. Resolve the credential from the vault (credential-free manifests dispatch anonymously), dispatch, report the outcome, and write the audit row.
 
 A write whose outcome is unknown and whose action declares a read-back class is queued for reconciliation. It is resolved by a governed read under the acting caller's current grants and never re-sent.

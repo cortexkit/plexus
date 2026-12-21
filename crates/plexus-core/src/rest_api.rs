@@ -35,7 +35,7 @@ use crate::manifest::{
     AppManifest, CredentialBinding, HttpMethod, HttpOperation, RestParameterLocation,
 };
 use crate::transport::{
-    Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
+    BeforeSend, Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
 };
 
 pub(crate) mod artifact_file;
@@ -415,6 +415,23 @@ impl RestTransport {
         true
     }
 
+    /// Run `work` while this connection's pooled entry is locked, as it is
+    /// during a slow vendor call. `work` gets a check of whether another call
+    /// has found the entry since, and so must wait for the lock.
+    #[cfg(test)]
+    pub(crate) fn while_busy_for_test<R>(
+        &self,
+        connection_id: &str,
+        work: impl FnOnce(&dyn Fn() -> bool) -> R,
+    ) -> R {
+        let entry = self
+            .entry_for(connection_id, &self.config_for(connection_id))
+            .unwrap_or_else(|_| panic!("pooled entry for {connection_id}"));
+        let owners = Arc::strong_count(&entry);
+        let _busy = entry.lock().unwrap();
+        work(&|| Arc::strong_count(&entry) > owners)
+    }
+
     /// Sweep idle connections without waiting for in-flight requests. The pool
     /// map is shared by all REST connections: waiting for an entry while holding
     /// it would block unrelated dispatches from looking up their own clients.
@@ -513,7 +530,7 @@ impl Transport for RestTransport {
         request: TransportRequest,
         credential: &ResolvedCredential,
     ) -> TransportResponse {
-        self.dispatch_rest(request, credential, true)
+        self.dispatch_rest(request, credential, true, &mut || true)
     }
 
     fn dispatch(
@@ -521,7 +538,17 @@ impl Transport for RestTransport {
         request: TransportRequest,
         credential: &ResolvedCredential,
     ) -> TransportResponse {
-        self.dispatch_rest(request, credential, false)
+        self.dispatch_rest(request, credential, false, &mut || true)
+    }
+
+    fn dispatch_after_check(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+        github_facade: bool,
+        before_send: &mut BeforeSend<'_>,
+    ) -> TransportResponse {
+        self.dispatch_rest(request, credential, github_facade, before_send)
     }
 }
 
@@ -531,6 +558,7 @@ impl RestTransport {
         request: TransportRequest,
         credential: &ResolvedCredential,
         github_facade: bool,
+        before_send: &mut BeforeSend<'_>,
     ) -> TransportResponse {
         let config = self.config_for(&request.connection_id);
         // An action with no declared HTTP shape cannot be routed. Ingest
@@ -566,6 +594,7 @@ impl RestTransport {
                 &request,
                 credential,
                 github_facade,
+                before_send,
             )
         }));
         match sent {
@@ -587,6 +616,7 @@ impl RestTransport {
 
 impl RestTransport {
     /// Send one request on a connection whose entry lock the caller holds.
+    #[allow(clippy::too_many_arguments)]
     fn send_locked(
         &self,
         state: &mut RestConnectionEntry,
@@ -595,6 +625,7 @@ impl RestTransport {
         request: &TransportRequest,
         credential: &ResolvedCredential,
         github_facade: bool,
+        before_send: &mut BeforeSend<'_>,
     ) -> TransportResponse {
         // A registered config that changed since this entry was built gets fresh
         // clients (its timeouts and pool limit are baked into them) and loses the
@@ -613,6 +644,11 @@ impl RestTransport {
             ThrottleGate::Refuse(remaining) => return throttle_refusal("REST", remaining),
             ThrottleGate::Wait(delay) => state.clock.sleep(delay),
             ThrottleGate::Clear => {}
+        }
+        // The waits for the connection and for its throttle are over, and
+        // nothing has been sent yet.
+        if !before_send() {
+            return TransportResponse::refused_before_send();
         }
         if let Some(shape) = crate::github::reads::bot::envelope_shape(&request.action)
             .filter(|_| operation.credentialless_tail.is_none())

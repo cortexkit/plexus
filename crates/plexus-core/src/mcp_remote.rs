@@ -33,7 +33,7 @@ use crate::mcp_payload::{
     tools_call_params, ToolPage, ToolPagesError,
 };
 use crate::transport::{
-    Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
+    BeforeSend, Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
 };
 
 mod approval;
@@ -543,6 +543,22 @@ impl McpRemoteTransport {
             .lock()
             .map(|entries| entries.len())
             .unwrap_or(0)
+    }
+
+    /// Run `work` while this connection's pooled entry is locked, as it is
+    /// during a slow vendor call. `work` gets a check of whether another call
+    /// has found the entry since, and so must wait for the lock.
+    #[cfg(test)]
+    pub(crate) fn while_busy_for_test<R>(
+        &self,
+        connection_id: &str,
+        work: impl FnOnce(&dyn Fn() -> bool) -> R,
+    ) -> R {
+        let entry = self
+            .entry_for(connection_id, &self.config_for(connection_id))
+            .unwrap();
+        let _busy = entry.lock().unwrap();
+        work(&|| entry.leases.load(Ordering::Relaxed) > 1)
     }
 
     /// Take a lease on a pooled entry by id, so a test can hold one the way an
@@ -1076,6 +1092,16 @@ impl Transport for McpRemoteTransport {
         request: TransportRequest,
         credential: &ResolvedCredential,
     ) -> TransportResponse {
+        self.dispatch_after_check(request, credential, false, &mut || true)
+    }
+
+    fn dispatch_after_check(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+        _github_facade: bool,
+        before_send: &mut BeforeSend<'_>,
+    ) -> TransportResponse {
         let config = self.config_for(&request.connection_id);
         let entry = match self.entry_for(&request.connection_id, &config) {
             Ok(entry) => entry,
@@ -1112,7 +1138,21 @@ impl Transport for McpRemoteTransport {
             record: &request.vendor_approval,
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            self.rpc(
+            // Wait out a short throttle here rather than in the first leg, so
+            // the check below comes after the last wait and before that leg,
+            // which can be a handshake rather than the call itself.
+            let now = state.clock.now();
+            match throttle_gate(&mut state.throttle_until, now) {
+                ThrottleGate::Clear => {}
+                ThrottleGate::Wait(remaining) => state.clock.sleep(remaining),
+                ThrottleGate::Refuse(remaining) => {
+                    return Err(Box::new(throttle_refusal("MCP", remaining)))
+                }
+            }
+            if !before_send() {
+                return Err(Box::new(TransportResponse::refused_before_send()));
+            }
+            Ok(self.rpc(
                 &request.connection_id,
                 &mut state,
                 &config,
@@ -1120,10 +1160,11 @@ impl Transport for McpRemoteTransport {
                 credential,
                 request.input_schema.as_deref(),
                 Some(&approval),
-            )
+            ))
         }));
         let outcome = match outcome {
-            Ok(outcome) => outcome,
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(refusal)) => return *refusal,
             Err(_) => {
                 eprintln!(error transport:
                     "MCP request on connection {} panicked mid-request; reported as outcome unknown and the session discarded",
