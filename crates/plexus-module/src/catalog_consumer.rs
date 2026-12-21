@@ -7,6 +7,7 @@ mod body;
 mod claims;
 mod picks;
 mod review;
+pub(super) mod skills;
 pub(super) mod uses;
 pub(super) use picks::{card_fleet_labels, picked_names, EntorhinalFleet, Fleet};
 
@@ -120,6 +121,16 @@ struct Package {
 }
 
 impl Package {
+    fn from_install(install: &Install) -> Self {
+        Self {
+            name: install.package.clone(),
+            kind: "plugin".into(),
+            version: json!(install.version),
+            manifest_sha256: install.manifest_sha256.clone(),
+            archive_sha256: install.archive_sha256.clone(),
+        }
+    }
+
     fn version(&self) -> &str {
         self.version.as_str().unwrap_or_default()
     }
@@ -747,4 +758,4 @@ fn card_label(value: &str) -> String {
 #[cfg(feature = "test-support")]
 pub mod test_support;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

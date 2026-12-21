@@ -574,6 +574,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
                     | plugin_access::LIST
                     | plugin_access::GRANT
                     | plugin_access::REVOKE
+                    | plugin_skills::LIST
+                    | plugin_skills::READ
             )
         )
     {
@@ -646,6 +648,17 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             None => tool_error(
                 "route_not_bound",
                 "permissions operations require an accepted route.bind",
+            ),
+        };
+        return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
+            .await;
+    }
+    if let Some(method) = method.filter(|method| plugin_skills::is_method(method)) {
+        let reply = match route_bindings.binding(channel, epoch)? {
+            Some(binding) => plugin_skills::run(state, &binding, method, object).await,
+            None => tool_error(
+                "route_not_bound",
+                "plugin skills require an accepted route.bind",
             ),
         };
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)

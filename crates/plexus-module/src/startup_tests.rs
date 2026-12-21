@@ -54,8 +54,36 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(raw.matches(&provenance).count(), 1);
     let full = raw.replacen(&provenance, "\"provenance\":null", 1);
-    // The agent-data/v1 participant (its capability and provider role) is the
-    // newest addition. Leave it out of every earlier pin; the last pin covers it.
+    // Keep the earlier pins comparable to HELLO without the skills surface.
+    let skills_event = body
+        .manifest
+        .events
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|event| event.name == plexus_core::event_key::PLUGIN_SKILLS_CHANGED)
+        .unwrap();
+    let event_bytes = format!(",{}", serde_json::to_string(skills_event).unwrap());
+    assert_eq!(full.matches(&event_bytes).count(), 1);
+    let mut before_skills = full.replacen(&event_bytes, "", 1);
+    for role in &body.manifest.provides {
+        if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } = role {
+            for name in [crate::plugin_skills::LIST, crate::plugin_skills::READ] {
+                let operation = operations
+                    .iter()
+                    .find(|operation| operation.name == name)
+                    .unwrap();
+                assert_eq!(
+                    operation.kind,
+                    subc_protocol::manifest::ManagementOperationKind::Query
+                );
+                let bytes = format!("{},", serde_json::to_string(operation).unwrap());
+                assert_eq!(before_skills.matches(&bytes).count(), 1);
+                before_skills = before_skills.replacen(&bytes, "", 1);
+            }
+        }
+    }
+    // Remove the agent-data/v1 participant from pins that predate its capability and role.
     let move_capability = format!(
         ",{}",
         serde_json::to_string(cortexkit_role_agent_data::PROVIDES).unwrap()
@@ -66,7 +94,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(full.matches(&move_capability).count(), 1);
     assert_eq!(full.matches(&move_role).count(), 1);
-    let mut comparable = full
+    let mut comparable = before_skills
         .replacen(&move_capability, "", 1)
         .replacen(&move_role, "", 1);
     // The GitHub watch provisioning operations are newer than every pin below
@@ -229,8 +257,13 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         "registration HELLO bytes outside build provenance and the agent-data participant changed"
     );
     assert_eq!(
-        plexus_core::jcs::sha256_hex(full.as_bytes()),
+        plexus_core::jcs::sha256_hex(before_skills.as_bytes()),
         "13bb6ed3beed61293f86fa320b05c8852503424397cb4f1877449ae006de0190",
+        "registration HELLO bytes outside build provenance and the plugin skills surface changed"
+    );
+    assert_eq!(
+        plexus_core::jcs::sha256_hex(full.as_bytes()),
+        "b1a1aa5321ca610b625f5b9ab4b5716202bf159fcdbba997383036c088f2b48e",
         "registration HELLO bytes outside build provenance changed"
     );
 }

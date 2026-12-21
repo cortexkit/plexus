@@ -40,30 +40,7 @@ pub(super) fn parse(manifest: &Value) -> Result<Plugin<'_>, Refusal> {
     for (member, field) in [("skills", "body.skills"), ("flows", "body.flows")] {
         references(body.get(member), &manifest["requires"]["packages"], field)?;
     }
-    let files = manifest["files"]
-        .as_array()
-        .ok_or_else(|| invalid("files", "expected an array"))?;
-    let mut inventory = BTreeMap::new();
-    for entry in files {
-        let entry = object(entry, "files[]", &["path", "sha256", "bytes"])?;
-        let path = text(entry.get("path"), "files[].path")?;
-        if path == "hooks.json" || path.starts_with("hooks/") {
-            return Err(invalid(path, "plugin hooks are unsupported"));
-        }
-        let file = File {
-            path,
-            sha256: text(entry.get("sha256"), "files[].sha256")?,
-            // Catalog documents use integers exactly representable in ECMAScript.
-            bytes: entry
-                .get("bytes")
-                .and_then(Value::as_u64)
-                .filter(|bytes| *bytes < (1 << 53))
-                .ok_or_else(|| invalid("files[].bytes", "expected a non-negative safe integer"))?,
-        };
-        if inventory.insert(path, file).is_some() {
-            return Err(invalid("files", "duplicate path"));
-        }
-    }
+    let mut inventory = files(manifest)?;
     let plugin = inventory
         .remove("plugin.json")
         .ok_or_else(|| invalid("plugin.json", "not listed in the signed inventory"))?;
@@ -124,6 +101,34 @@ pub(super) fn parse(manifest: &Value) -> Result<Plugin<'_>, Refusal> {
     })
 }
 
+pub(super) fn files(manifest: &Value) -> Result<BTreeMap<&str, File<'_>>, Refusal> {
+    let files = manifest["files"]
+        .as_array()
+        .ok_or_else(|| invalid("files", "expected an array"))?;
+    let mut inventory = BTreeMap::new();
+    for entry in files {
+        let entry = object(entry, "files[]", &["path", "sha256", "bytes"])?;
+        let path = text(entry.get("path"), "files[].path")?;
+        if path == "hooks.json" || path.starts_with("hooks/") {
+            return Err(invalid(path, "plugin hooks are unsupported"));
+        }
+        let file = File {
+            path,
+            sha256: text(entry.get("sha256"), "files[].sha256")?,
+            // Catalog documents use integers exactly representable in ECMAScript.
+            bytes: entry
+                .get("bytes")
+                .and_then(Value::as_u64)
+                .filter(|bytes| *bytes < (1 << 53))
+                .ok_or_else(|| invalid("files[].bytes", "expected a non-negative safe integer"))?,
+        };
+        if inventory.insert(path, file).is_some() {
+            return Err(invalid("files", "duplicate path"));
+        }
+    }
+    Ok(inventory)
+}
+
 fn plugin_title(value: &Value, max: usize) -> Result<&str, Refusal> {
     let title = text(Some(value), "title")?;
     if title.len() > max || title.trim() != title || title.chars().any(|ch| {
@@ -134,7 +139,7 @@ fn plugin_title(value: &Value, max: usize) -> Result<&str, Refusal> {
     Ok(title)
 }
 
-fn is_skill(path: &str) -> bool {
+pub(super) fn is_skill(path: &str) -> bool {
     path.strip_prefix("skills/")
         .and_then(|path| path.strip_suffix("/SKILL.md"))
         .is_some_and(|folder| {

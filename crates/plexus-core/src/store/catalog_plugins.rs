@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod access;
 #[path = "catalog_plugins/added.rs"]
 mod added;
+#[path = "catalog_plugins/skills.rs"]
+mod skills;
 pub(super) use access::RecoveryFence;
 use access::{
     current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
@@ -22,6 +24,9 @@ pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, Plugi
 pub use added::{
     is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
     AddedMcpTarget, LocalEntryObservation, LocalServer, LocalServerRecord, McpAuth,
+};
+pub use skills::{
+    GrantedSkillPackage, PluginSkill, PluginSkillFile, PluginSkillIndex, PluginSkillProblem,
 };
 
 pub const OWNER: &str = "direct";
@@ -82,6 +87,7 @@ pub struct PluginPackageAccess {
 pub struct CatalogPluginApply {
     pub changed_connections: Vec<String>,
     pub pair_changes: Vec<PluginPairChange>,
+    pub skill_agents: BTreeSet<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -358,6 +364,23 @@ impl PlexusStore {
         unchanged: &BTreeSet<&str>,
         access: &BTreeMap<String, PluginPackageAccess>,
     ) -> Result<CatalogPluginApply, StoreError> {
+        self.apply_catalog_plugins_with_skills(
+            generation,
+            reviewed,
+            unchanged,
+            access,
+            &BTreeMap::new(),
+        )
+    }
+
+    pub fn apply_catalog_plugins_with_skills(
+        &self,
+        generation: &str,
+        reviewed: &[ReviewedPlugin],
+        unchanged: &BTreeSet<&str>,
+        access: &BTreeMap<String, PluginPackageAccess>,
+        skills: &BTreeMap<String, PluginSkillIndex>,
+    ) -> Result<CatalogPluginApply, StoreError> {
         if reviewed.iter().any(|row| is_local_plugin(&row.package))
             || unchanged.iter().any(|package| is_local_plugin(package))
         {
@@ -403,6 +426,7 @@ impl PlexusStore {
                     &plugin.package,
                     reviewed_access.map(|row| &row.capability),
                 )?;
+                skills::set_on_conn(conn, &plugin.package, skills.get(&plugin.package))?;
                 if let (Some(prior), Some(old_manifest)) = (prior, &old_manifest) {
                     retire_names(
                         conn,
@@ -499,6 +523,11 @@ impl PlexusStore {
             Ok(CatalogPluginApply {
                 changed_connections,
                 pair_changes: pair_changes(&before, &after, &names),
+                // Retained grants need an invalidation too: the package's pins changed.
+                skill_agents: before
+                    .union(&after)
+                    .map(|(_, agent)| agent.clone())
+                    .collect(),
             })
         })
     }

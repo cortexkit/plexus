@@ -20,7 +20,7 @@ mod google_slack_recordings;
 mod replaces_v1;
 mod review_v2;
 mod review_v3_2;
-pub(super) mod signed_folder;
+pub(crate) mod signed_folder;
 use crate::catalog_loader::parse_catalog_manifest;
 
 fn json_text(text: &str) -> Value {

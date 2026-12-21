@@ -5,7 +5,7 @@ pub(crate) mod vault;
 use super::{
     blobs::{CatalogPeer, Entorhinal},
     claims::Claims,
-    key_is_loaded, picks, review_package, Package, Refusal,
+    key_is_loaded, picks, skills, Package, Refusal,
 };
 use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
 use plexus_core::diag;
@@ -33,12 +33,15 @@ pub(crate) struct Wakes {
     pub(crate) vault: Notify,
     pub(crate) install_marker: crate::bus_wakes::InstallMarkerWake,
     pub(crate) access_sink: OnceLock<Arc<dyn PluginAccessSink>>,
+    pub(crate) skills_sink: OnceLock<crate::plugin_skills::Sink>,
     pub(crate) uses: super::uses::Wakes,
     pub(crate) tools_changed: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub(crate) trait PluginAccessSink: Send + Sync {
     fn changed(&self, changes: &[PluginPairChange]);
+
+    fn skills_changed(&self, _agents: BTreeSet<String>) {}
 
     fn recovered(&self) {}
 
@@ -56,6 +59,10 @@ impl<F: Fn(&[PluginPairChange]) + Send + Sync> PluginAccessSink for F {
 impl PluginAccessSink for ModuleState {
     fn changed(&self, changes: &[PluginPairChange]) {
         crate::plugin_access::publish_changes(self, changes);
+    }
+
+    fn skills_changed(&self, agents: BTreeSet<String>) {
+        crate::plugin_skills::publish_changes(self, agents);
     }
 
     fn recovered(&self) {
@@ -373,6 +380,12 @@ impl Activation {
             changed(applied.changed_connections, refresh);
             self.publish_revocations(revoked, events);
             publish(events, &applied.pair_changes);
+            let mut skill_agents = applied.skill_agents;
+            for change in &applied.pair_changes {
+                // Pair transitions already publish a skills invalidation.
+                skill_agents.remove(&change.agent_id);
+            }
+            events.skills_changed(skill_agents);
             self.applied = Some(generation.generation_id.clone());
             // The store is already updated, even if acknowledgement fails.
             self.install_generation = number.or(self.install_generation);
@@ -445,6 +458,7 @@ async fn apply(
     let mut unchanged = BTreeSet::new();
     let mut reviewed = Vec::new();
     let mut access = BTreeMap::new();
+    let mut skill_indexes = BTreeMap::new();
     for pin in &generation.closure {
         let package = &pin.package;
         super::refuse_local_scope(&package.name)?;
@@ -466,15 +480,25 @@ async fn apply(
             unchanged.insert(package.name.as_str());
             continue;
         }
-        if let Some(connector) = review_package(
+        let bytes = super::blobs::manifest(package, peer)
+            .await
+            .map_err(|error| plugin_error(&package.name, error))?;
+        if let Some(connector) = super::review_package_bytes(
             package,
             peer,
             |key| blocking_section(|| key_is_loaded(store, &package.name, key)),
             Some(&pin.version),
+            &bytes,
         )
         .await
         .map_err(|error| plugin_error(&package.name, error))?
         {
+            let manifest = super::parse_plugin_manifest(&bytes, package, Some(&pin.version))
+                .map_err(|error| plugin_error(&package.name, error))?;
+            let index = skills::index(package, &manifest, Some(&connector.capability.guide), peer)
+                .await
+                .map_err(|error| plugin_error(&package.name, error))?;
+            skill_indexes.insert(package.name.clone(), index);
             access.insert(
                 package.name.clone(),
                 PluginPackageAccess {
@@ -550,11 +574,12 @@ async fn apply(
             None => None,
         };
         let applied = store
-            .apply_catalog_plugins_with_access(
+            .apply_catalog_plugins_with_skills(
                 &generation.generation_id,
                 &reviewed,
                 &unchanged,
                 &access,
+                &skill_indexes,
             )
             .map_err(store_failure)?;
         if let Some(reason) = skipped {
@@ -609,6 +634,9 @@ pub(crate) fn spawn(
                         diag!(warn catalog: "plugin activation deferred ({code}): {detail:?}");
                     }
                     last_error = error;
+                }
+                if let Err(error) = skills::backfill(&state, &peer).await {
+                    diag!(warn catalog: "plugin skill inventory backfill deferred: {error}");
                 }
             }
             blocking_section(|| vault.apply(&state));
@@ -690,3 +718,5 @@ pub(crate) fn discover_added(state: &ModuleState, id: &str) {
 
 #[cfg(test)]
 pub(in crate::catalog_consumer) mod tests;
+#[cfg(test)]
+pub(crate) use tests::{apply_pins_for_test, reconcile_skills_for_test};

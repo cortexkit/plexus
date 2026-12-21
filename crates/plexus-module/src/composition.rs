@@ -196,6 +196,8 @@ pub struct ModuleRuntime {
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
     #[cfg(test)]
     pub(crate) plugin_access_fleet: Option<crate::plugin_access::tests::FixtureFleet>,
+    #[cfg(test)]
+    pub(crate) plugin_skill_peer: Option<crate::catalog_consumer::skills::FixturePeer>,
     /// Keeps a test offline: added-server discovery, which now runs on every
     /// computer, would otherwise reach the fixture's unreachable server.
     #[cfg(test)]
@@ -331,6 +333,8 @@ impl ModuleRuntime {
         let (plugin_tools, mut catalog_plugin_wakes) = compose_plugin_tools(&store);
         catalog_plugin_wakes.access_sink =
             OnceLock::from(crate::plugin_access::bus_sink(route_facts.clone()));
+        catalog_plugin_wakes.skills_sink =
+            OnceLock::from(crate::plugin_skills::bus_sink(route_facts.clone()));
         let (web_search, usage_peer) = production_web_search(connection_file);
         if let Err(error) = web_search.recover_spending_cards(&store) {
             plexus_core::diag!(warn wire: "could not recover unsettled search cards: {error}");
@@ -341,6 +345,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            plugin_skill_peer: None,
             #[cfg(test)]
             offline_added_discovery: false,
             plugin_tools,
@@ -422,6 +428,8 @@ impl ModuleRuntime {
             #[cfg(test)]
             plugin_access_fleet: None,
             #[cfg(test)]
+            plugin_skill_peer: None,
+            #[cfg(test)]
             offline_added_discovery: false,
             plugin_tools,
             vault_peer: None,
@@ -500,6 +508,8 @@ impl ModuleRuntime {
             catalog_plugin_wakes,
             #[cfg(test)]
             plugin_access_fleet: None,
+            #[cfg(test)]
+            plugin_skill_peer: None,
             #[cfg(test)]
             offline_added_discovery: false,
             plugin_tools,

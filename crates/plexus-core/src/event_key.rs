@@ -13,6 +13,7 @@ pub const GITHUB_CI_JOB_FAILED: &str = "github_ci_job_failed";
 pub const GITHUB_CI_JOB_COMPLETED: &str = "github_ci_job_completed";
 pub const GITHUB_CI_RUN_COMPLETED: &str = "github_ci_run_completed";
 pub const PLUGIN_ACCESS_CHANGED: &str = "plugin_access_changed";
+pub const PLUGIN_SKILLS_CHANGED: &str = "plugin_skills_changed";
 
 /// Published event names and filter headers declared in HELLO.
 /// The outbox uses this registry to refuse undeclared notices.
@@ -39,7 +40,9 @@ pub(crate) fn has_agent_header(event_name: &str) -> bool {
 
 impl PublishedEvent {
     pub fn versions(&self) -> &'static [u8] {
-        if self.name == PLUGIN_ACCESS_CHANGED || is_normalized_notice(self.name) {
+        if matches!(self.name, PLUGIN_ACCESS_CHANGED | PLUGIN_SKILLS_CHANGED)
+            || is_normalized_notice(self.name)
+        {
             &[1]
         } else {
             PUBLISHED_EVENT_VERSIONS
@@ -105,6 +108,11 @@ pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
         name: PLUGIN_ACCESS_CHANGED,
         headers: &["agent", "package"],
         summary: "A Fonso's access to an installed plugin changed.",
+    },
+    PublishedEvent {
+        name: PLUGIN_SKILLS_CHANGED,
+        headers: &["agent"],
+        summary: "A Fonso's inventory of installed plugin skills changed.",
     },
 ];
 
