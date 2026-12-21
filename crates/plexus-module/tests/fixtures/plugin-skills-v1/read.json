@@ -1,0 +1,173 @@
+[
+  {
+    "case": "default_path",
+    "reply": {
+      "result": {
+        "digest": "35b0f7381863f9fa86fcd09e6aa21445f6b644e88bd65a38db82749d6fecd35a",
+        "size": 118,
+        "source": {
+          "kind": "plugin_package",
+          "package": "@example/plugin-alpha",
+          "plugin_title": "Alpha"
+        },
+        "text": "---\nname: shared\ndescription: >-\n  Search the example\n  workspace.\ntitle: Workspace search\n---\n\nExample instructions.\n"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "pinned_reference",
+    "reply": {
+      "result": {
+        "digest": "bb79621f8f0c6fb1e6be558299400767ba98361bc2a7bf5540ca00ddc44b6874",
+        "size": 18,
+        "source": {
+          "kind": "plugin_package",
+          "package": "@example/plugin-alpha",
+          "plugin_title": "Alpha"
+        },
+        "text": "Sample reference.\n"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "references/about.txt",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "traversal",
+    "reply": {
+      "error": {
+        "code": "skill_file_unsupported",
+        "message": "The requested file must be pinned UTF-8 text of at most 1 MiB inside this skill folder"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "../broken/secret.txt",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "unlisted",
+    "reply": {
+      "error": {
+        "code": "skill_file_unsupported",
+        "message": "The requested file must be pinned UTF-8 text of at most 1 MiB inside this skill folder"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "missing.txt",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "binary",
+    "reply": {
+      "error": {
+        "code": "skill_file_unsupported",
+        "message": "The requested file must be pinned UTF-8 text of at most 1 MiB inside this skill folder"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "binary.txt",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "too_large",
+    "reply": {
+      "error": {
+        "code": "skill_file_unsupported",
+        "message": "The requested file must be pinned UTF-8 text of at most 1 MiB inside this skill folder"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "large.txt",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "digest_mismatch",
+    "reply": {
+      "error": {
+        "code": "skill_file_unverified",
+        "message": "The file could not be verified against the installed package"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "tampered.txt",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "stale_revision",
+    "reply": {
+      "error": {
+        "code": "skill_inventory_stale",
+        "message": "List plugin skills again before reading a file"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  },
+  {
+    "case": "revoked_grant",
+    "reply": {
+      "error": {
+        "code": "skill_not_available",
+        "message": "The plugin skill is not available to this Fonso"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+      }
+    }
+  }
+]

@@ -1740,6 +1740,11 @@ CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
         version: 95,
         statements: include_str!("migrations/github_agent_moves.sql"),
     },
+    Migration {
+        version: 96,
+        statements: "ALTER TABLE catalog_plugin_installs ADD COLUMN skill_inventory_json TEXT
+            CHECK(skill_inventory_json IS NULL OR json_valid(skill_inventory_json));",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

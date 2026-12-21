@@ -22,13 +22,29 @@ const PACKAGE: &str = "@cortexkit/plugin-linear";
 const KEY: &str = "cortexkit__linear";
 const ID: &str = "plugin-cortexkit__linear";
 
-pub(in crate::catalog_consumer) async fn apply_pins_for_test(
+pub(crate) async fn apply_pins_for_test(
     store: &PlexusStore,
     peer: &impl CatalogPeer,
     pins: Vec<Value>,
 ) {
     let generation = serde_json::from_value(generation("installed", "active", 100, pins)).unwrap();
     apply(store, peer, &generation, None, true).await.unwrap();
+}
+
+pub(crate) async fn reconcile_skills_for_test(
+    state: &ModuleState,
+    pins: Vec<Value>,
+    read: impl Fn(&'static str, Value) -> Result<Value, Refusal> + Sync,
+) {
+    let active = generation("updated-skills", "active", 101, pins);
+    let peer = |method: &'static str, params: Value| match method {
+        INSTALL_GENERATION => Ok(json!({"active":active,"ready":[]})),
+        _ => read(method, params),
+    };
+    Activation::default()
+        .reconcile(state.store(), &peer, |_, _| {}, state)
+        .await
+        .unwrap();
 }
 
 fn seed_reviewed(

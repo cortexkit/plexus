@@ -15,7 +15,7 @@ const DEFAULT_MEMBER_CHUNK_BYTES: u64 = 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = crate::MAX_REQUEST_BYTES as u64;
 const PEER_BOUND: Duration = Duration::from_secs(3);
 
-pub(super) trait CatalogPeer: Sync {
+pub(crate) trait CatalogPeer: Sync {
     fn call(
         &self,
         method: &'static str,
@@ -227,10 +227,19 @@ pub(super) async fn read_member(
     limit: u64,
     peer: &impl CatalogPeer,
 ) -> Result<Vec<u8>, Refusal> {
+    read_archive_member(&package.archive_sha256, file, limit, peer).await
+}
+
+pub(super) async fn read_archive_member(
+    archive_sha256: &str,
+    file: &body::File<'_>,
+    limit: u64,
+    peer: &impl CatalogPeer,
+) -> Result<Vec<u8>, Refusal> {
     read(
         peer,
         READ_MEMBER,
-        json!({"archive_sha256": package.archive_sha256, "path": file.path}),
+        json!({"archive_sha256": archive_sha256, "path": file.path}),
         file.sha256,
         Some(file.bytes),
         limit,

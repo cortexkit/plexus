@@ -61,7 +61,7 @@ pub(super) fn validate_request(request: &serde_json::Map<String, Value>) -> Resu
     Ok(())
 }
 
-fn invalid(field: &str, reason: &str) -> Value {
+pub(super) fn invalid(field: &str, reason: &str) -> Value {
     let field = plexus_core::text::refusal_echo(field);
     json!({"error":{"code":"invalid_request", "field":field, "reason":reason, "message":format!("{reason}: {field}")}})
 }
@@ -214,11 +214,7 @@ fn prepare<'a>(
                     Principal::Direct => {
                         matches!(method, GET | LIST | REVOKE) && binding.scope.is_none()
                     }
-                    Principal::Reserved { module_id } if module_id == "prefrontal" => {
-                        !binding.scope.as_ref().is_some_and(|scope| {
-                            scope.flow_id.is_some() || scope.acting_agent().is_some()
-                        })
-                    }
+                    Principal::Reserved { .. } => prefrontal_service(binding),
                     _ => false,
                 })
     };
@@ -246,6 +242,17 @@ fn prepare<'a>(
         );
     }
     Ok((agent_id, package))
+}
+
+pub(super) fn prefrontal_service(binding: &RouteBinding) -> bool {
+    !binding.phone_route
+        && binding.mode == CallMode::Classic
+        && binding.federated_caller.is_none()
+        && matches!(&binding.principal, Principal::Reserved { module_id } if module_id == "prefrontal")
+        && !binding
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some())
 }
 
 fn revoke(state: &ModuleState, binding: &RouteBinding, agent_id: &str, package: &str) -> Value {
@@ -484,6 +491,16 @@ pub(super) fn publish_changes(state: &ModuleState, changes: &[PluginPairChange])
         if let Some(sink) = state.runtime.catalog_plugin_wakes.access_sink.get() {
             sink.changed(changes);
         }
+        crate::plugin_skills::publish_changes(
+            state,
+            changes
+                .iter()
+                .filter(|change| {
+                    !plexus_core::storage::catalog_plugins::is_local_plugin(&change.package)
+                })
+                .map(|change| change.agent_id.clone())
+                .collect(),
+        );
     }
 }
 
@@ -535,6 +552,8 @@ pub(super) fn bus_sink(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod skills;
+
     mod phone_routes;
     mod revoke_confirmation;
     mod use_reports;

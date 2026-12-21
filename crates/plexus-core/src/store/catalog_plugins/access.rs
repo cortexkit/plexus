@@ -724,8 +724,18 @@ fn access_on_conn(
     install: &Install,
     agent_id: &str,
 ) -> rusqlite::Result<PluginAccessState> {
-    let served = Served::new(&installed_manifest(conn, install)?);
-    let grants = Grants::read(conn, &install.connection_id, false)?;
+    let manifest = installed_manifest(conn, install)?;
+    access_for_manifest(conn, &install.connection_id, &manifest, agent_id)
+}
+
+pub(super) fn access_for_manifest(
+    conn: &Connection,
+    connection_id: &str,
+    manifest: &AppManifest,
+    agent_id: &str,
+) -> rusqlite::Result<PluginAccessState> {
+    let served = Served::new(manifest);
+    let grants = Grants::read(conn, connection_id, false)?;
     let granted = served.as_ref().is_some_and(|served| {
         grants.module(served, now_ms()).is_some()
             && grants
