@@ -40,6 +40,11 @@ pub(crate) trait Composite {
     fn repeats_choice(&self, _state: &ModuleState) -> bool {
         false
     }
+
+    /// True only when the command has no work to perform, even in always-confirm mode.
+    fn already_satisfied(&self) -> bool {
+        false
+    }
 }
 
 /// Where the connector-home role is checked. The role fences every effect
@@ -88,7 +93,7 @@ pub(crate) async fn run<P: Composite>(
         Ok(plan) => plan,
         Err(response) => return Ok(response),
     };
-    if plan.dry_run() {
+    if plan.dry_run() || plan.already_satisfied() {
         return Ok(json!({ "result": plan.preview() }));
     }
     if home == ConnectorHome::BeforeApplying {

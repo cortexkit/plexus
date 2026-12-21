@@ -167,10 +167,13 @@ commands:
   onboard-github-bot
                  import, prove, bind and grant one GitHub App handle after you
                  verify it's you once (preview by default)
+  github-watch export
+                 print a versioned plan for mirrored GitHub watches, without secrets
+  github-watch provision --plan <file> [--apply]
+                 preview local watch provisioning; --apply verifies it's you once
 
-The four commands above and add-web-search-provider each ask you to verify it's you
-once for the whole change. The single-step commands they combine stay
-available as the manual fallback.
+Composite commands ask you to verify it's you once for the whole change.
+The single-step commands they combine stay available as the manual fallback.
 
 import-store --from <old.db> --to <new.db>
     Stop the module first; the source lease enforces this. The destination must
@@ -478,7 +481,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             "--json is not supported; output format is command-specific",
         ));
     }
-    let subcommand_position = if matches!(command.as_str(), "connector-home" | "agent-policy") {
+    let subcommand_position = if !spec.subcommands.is_empty() {
         let mut index = 1;
         while let Some(argument) = arguments.get(index) {
             if !argument.starts_with('-') {
@@ -497,10 +500,10 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     let subcommand = subcommand_position
         .map(|index| {
             arguments.get(index).map(String::as_str).ok_or_else(|| {
-                Failure::usage(if command == "connector-home" {
-                    "connector-home requires status"
-                } else {
-                    "agent-policy requires preview, enable, or disable"
+                Failure::usage(match command.as_str() {
+                    "connector-home" => "connector-home requires status",
+                    "agent-policy" => "agent-policy requires preview, enable, or disable",
+                    _ => "github-watch requires export or provision",
                 })
             })
         })
@@ -601,6 +604,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     let (method, params) = match command.as_str() {
         "connector-home" => connector_home_request(subcommand.unwrap(), &flags)?,
         "agent-policy" => agent_policy_request(subcommand.unwrap())?,
+        "github-watch" => github_watch_request(subcommand.unwrap(), &flags)?,
         "grant" => grant_request(&flags)?,
         "label-add" | "label-remove" | "grant-label" => label_request(command, &flags)?,
         "widen-ceiling" => widen_ceiling_request(&flags)?,
@@ -631,6 +635,20 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     };
     let connection_file = flags.required("--subc")?;
     let module_id = flags.value("--module").unwrap_or(DEFAULT_MODULE_ID);
+    if command == "github-watch" && flags.has("--apply") {
+        let mut preview_params = params.clone();
+        preview_params["dry_run"] = json!(true);
+        let preview = call_management(
+            Path::new(connection_file),
+            module_id,
+            method,
+            preview_params,
+        )?;
+        if preview.get("error").is_some() {
+            return report(command, &preview, &flags);
+        }
+        eprintln!("{:#}", preview["result"]);
+    }
     if matches!(command.as_str(), "label-add" | "grant-label") {
         return preview_then_apply(
             command,
@@ -735,6 +753,73 @@ const COMMON_FLAGS: &[&str] = &["--subc", "--module"];
 
 /// The command-specific flags, in addition to [`COMMON_FLAGS`]. Unknown flags
 /// are refused so a mistyped selector cannot silently use a wider default.
+fn github_watch_request(subcommand: &str, flags: &Flags) -> Result<(&'static str, Value), Failure> {
+    use plexus_module::manifest::{ADMIN_GITHUB_WATCH_EXPORT_OP, ADMIN_GITHUB_WATCH_PROVISION_OP};
+    match subcommand {
+        "export" => {
+            if flags.has("--apply") || flags.value("--plan").is_some() {
+                return Err(Failure::usage(
+                    "github-watch export does not take --plan or --apply",
+                ));
+            }
+            Ok((ADMIN_GITHUB_WATCH_EXPORT_OP, json!({})))
+        }
+        "provision" => {
+            let path = flags.required("--plan")?;
+            let source = std::fs::read(path)
+                .map_err(|error| Failure::usage(format!("could not read --plan: {error}")))?;
+            let plan: plexus_core::storage::github_watch_provision::GithubWatchPlan =
+                serde_json::from_slice(&source).map_err(|_| {
+                    Failure::usage("--plan must contain a GitHub watch plan JSON object")
+                })?;
+            Ok((
+                ADMIN_GITHUB_WATCH_PROVISION_OP,
+                json!({"plan": plan, "dry_run": !flags.has("--apply")}),
+            ))
+        }
+        _ => Err(Failure::usage("github-watch requires export or provision")),
+    }
+}
+
+#[cfg(test)]
+mod github_watch_cli_tests {
+    use super::*;
+
+    #[test]
+    fn cli_exports_and_previews_unless_apply_is_explicit() {
+        use plexus_module::manifest::*;
+        let empty = Flags::parse(&[]).unwrap();
+        assert_eq!(
+            github_watch_request("export", &empty).unwrap(),
+            (ADMIN_GITHUB_WATCH_EXPORT_OP, json!({}))
+        );
+        assert!(github_watch_request("provision", &empty).is_err());
+
+        let scratch = plexus_core::test_scratch::Scratch::directory("watch-plan-cli");
+        let path = scratch.join("plan.json");
+        let plan = json!({"version":1,"connections":[]});
+        std::fs::write(&path, plan.to_string()).unwrap();
+        let args = vec!["--plan".into(), path.to_str().unwrap().into()];
+        let preview = Flags::parse(&args).unwrap();
+        assert_eq!(
+            github_watch_request("provision", &preview).unwrap(),
+            (
+                ADMIN_GITHUB_WATCH_PROVISION_OP,
+                json!({"plan":plan,"dry_run":true})
+            )
+        );
+        assert!(github_watch_request("export", &preview).is_err());
+
+        let mut args = args;
+        args.push("--apply".into());
+        let apply = Flags::parse(&args).unwrap();
+        assert_eq!(
+            github_watch_request("provision", &apply).unwrap().1["dry_run"],
+            false
+        );
+    }
+}
+
 fn agent_policy_request(subcommand: &str) -> Result<(&'static str, Value), Failure> {
     use plexus_module::manifest::*;
     let operation = match subcommand {
@@ -788,6 +873,7 @@ macro_rules! command {
 const COMMANDS: &[CommandSpec] = &[
     command!("connector-home", "Manage the connector home role", [], ["status" => "Read the live connector home role"]),
     command!("agent-policy", "Manage the Fonso policy gate", [], ["preview" => "Preview the Fonso policy gate", "enable" => "Enable the Fonso policy gate", "disable" => "Disable the Fonso policy gate"]),
+    command!("github-watch", "Provision another computer for mirrored GitHub watches", ["--plan", "--apply"], ["export" => "Print a secret-free JSON plan", "provision" => "Preview or apply a GitHub watch plan"]),
     command!(
         "import-store",
         "Import an old store offline",
@@ -1032,6 +1118,7 @@ fn option_description(flag: &str) -> &'static str {
         "--consumer" => "Principal receiving consume authority",
         "--consume-actions" => "Comma-separated consume actions",
         "--inventory" => "GitHub handle inventory path",
+        "--plan" => "GitHub watch plan JSON file (required for provision)",
         "--read-actions" => "Comma-separated read actions",
         "--poll-actions" => "Comma-separated poll actions",
         "--shim-manifest-maps-repo" => "Assert that the shim manifest maps repositories",
@@ -1068,7 +1155,12 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
     } else {
         COMMON_FLAGS
     };
-    for flag in spec.flags.iter().chain(common) {
+    let flags = if spec.name == "github-watch" && child.is_some_and(|(name, _)| name == "export") {
+        &[][..]
+    } else {
+        spec.flags
+    };
+    for flag in flags.iter().chain(common) {
         let value = if BARE_FLAGS.contains(flag) {
             ""
         } else {
@@ -2197,6 +2289,9 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
         );
     }
     if let Some(error) = response.get("error") {
+        if command == "github-watch" && error.get("connections").is_some() {
+            eprintln!("{:#}", error["connections"]);
+        }
         let code = error["code"].as_str().unwrap_or("unknown_error");
         let message = error["message"].as_str().unwrap_or("no message");
         return Err(Failure::refused(format!("{code}: {message}")));
@@ -2208,6 +2303,14 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             Failure::unknown("malformed management response: expected result object or error")
         })?;
     match command {
+        "github-watch" => {
+            if result["connections"].as_array().is_some_and(Vec::is_empty)
+                && result.get("dry_run").is_none()
+            {
+                eprintln!("no active mirrored GitHub watch connections to export");
+            }
+            println!("{result:#}");
+        }
         "label-add" | "label-remove" | "grant-label" => {
             println!(
                 "{}",

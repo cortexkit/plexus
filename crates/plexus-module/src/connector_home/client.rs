@@ -83,6 +83,7 @@ pub(crate) async fn run_github_watch(
     credentials: Arc<dyn plexus_core::CredentialSource>,
     ready: tokio::sync::watch::Receiver<bool>,
 ) {
+    let overview = store.subscribe_connections_overview();
     run_role(
         role,
         store,
@@ -92,6 +93,8 @@ pub(crate) async fn run_github_watch(
             credentials,
             ready,
             refused: Default::default(),
+            overview,
+            checked_structure: 0,
         }),
     )
     .await;
@@ -101,10 +104,15 @@ struct GithubEligibility {
     credentials: Arc<dyn plexus_core::CredentialSource>,
     ready: tokio::sync::watch::Receiver<bool>,
     refused: std::collections::BTreeSet<String>,
+    overview: tokio::sync::watch::Receiver<plexus_core::storage::OverviewChanges>,
+    checked_structure: u64,
 }
 
 impl GithubEligibility {
     async fn reason(&mut self, store: &Arc<PlexusStore>) -> Option<&'static str> {
+        // Record the generation before reading authority so a commit during the
+        // check still wakes the next pass.
+        self.checked_structure = self.overview.borrow().structure;
         if !*self.ready.borrow() {
             return Some("watch_state_unavailable");
         }
@@ -142,6 +150,7 @@ impl GithubEligibility {
     async fn next_check(&mut self) {
         tokio::select! {
             _ = self.ready.changed() => {},
+            _ = self.overview.wait_for(|signal| signal.structure != self.checked_structure) => {},
             _ = tokio::time::sleep(CHECK_CANDIDATE) => {},
         }
     }

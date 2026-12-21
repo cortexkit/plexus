@@ -124,6 +124,8 @@ pub const ADMIN_ADD_POLL_CONNECTION_OP: &str = "plexus.admin.add_poll_connection
 /// Widen a connection's ceiling and grant the added actions in one
 /// transaction under a single operator confirmation.
 pub const ADMIN_WIDEN_AND_GRANT_OP: &str = "plexus.admin.widen_and_grant";
+pub const ADMIN_GITHUB_WATCH_EXPORT_OP: &str = "plexus.admin.github_watch_export";
+pub const ADMIN_GITHUB_WATCH_PROVISION_OP: &str = "plexus.admin.github_watch_provision";
 /// Import, prove, bind and grant one GitHub App handle under a single
 /// operator confirmation.
 pub const ADMIN_ONBOARD_GITHUB_BOT_OP: &str = "plexus.admin.onboard_github_bot";
@@ -535,6 +537,16 @@ pub fn build_with_launch_nonce_source(
                     name: ADMIN_ONBOARD_GITHUB_BOT_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
                     description: Some("Preview or apply a GitHub App handle's import, probe, bind and grants after you verify it's you once; Direct only".to_string()),
+                },
+                ManagementOperation {
+                    name: ADMIN_GITHUB_WATCH_EXPORT_OP.to_string(),
+                    kind: ManagementOperationKind::Query,
+                    description: Some("Export the local connections and grants needed by mirrored GitHub watches without exporting credentials; Direct only".into()),
+                },
+                ManagementOperation {
+                    name: ADMIN_GITHUB_WATCH_PROVISION_OP.to_string(),
+                    kind: ManagementOperationKind::Mutate,
+                    description: Some("Preview or provision GitHub watch connections and grants in one transaction after you verify it's you once; Direct only".into()),
                 },
                 ManagementOperation {
                     name: ADMIN_AGENT_POLICY_PREVIEW_OP.to_string(),

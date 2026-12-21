@@ -147,7 +147,18 @@ impl Case {
                 );
                 json!({"inventory":inventory(),"actions":["add_issue_comment"],
                     "carrier":"reserved:basal","effect":"allow",
-                    "shim_manifest_maps_repo":true,"dry_run":false})
+                     "shim_manifest_maps_repo":true,"dry_run":false})
+            }
+            manifest::ADMIN_GITHUB_WATCH_PROVISION_OP => {
+                install_catalog_manifest(&store, include_str!("../../../catalog/github.jsonc"));
+                install_catalog_manifest(
+                    &store,
+                    include_str!("../../../catalog/github_actions.jsonc"),
+                );
+                runtime.vault_peer = Some(Arc::new(
+                    super::github_watch_admin_tests::MetadataVault(true),
+                ));
+                json!({"plan":super::github_watch_admin_tests::plan(),"dry_run":false})
             }
             manifest::ADMIN_AGENT_POLICY_ENABLE_OP => json!({}),
             manifest::GITHUB_IMPORT_OP | manifest::GITHUB_BIND_OP | manifest::GITHUB_GRANT_OP => {
@@ -253,6 +264,7 @@ const WIDENING: &[&str] = &[
     manifest::ADMIN_ADD_POLL_CONNECTION_OP,
     manifest::ADMIN_WIDEN_AND_GRANT_OP,
     manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
+    manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
     manifest::ADMIN_AGENT_POLICY_ENABLE_OP,
 ];
 

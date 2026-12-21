@@ -532,6 +532,13 @@ impl PlexusStore {
             Ok(manifest) => manifest,
             Err(error) => return Err(StoreError::Backend(error.to_string())),
         };
+        Ok(Self::resource_filters_for_manifest(&manifest, requested))
+    }
+
+    pub(super) fn resource_filters_for_manifest(
+        manifest: &AppManifest,
+        requested: &Value,
+    ) -> Result<Value, ConfigureOutcome> {
         let declared: std::collections::BTreeSet<&str> = manifest
             .resource_filters
             .required
@@ -558,10 +565,10 @@ impl PlexusStore {
         // operator should never have to run. The caller named the key
         // deliberately, so the useful reply is which keys exist.
         let malformed = |field: &str, expected: &str| {
-            Ok(Err(ConfigureOutcome::MalformedFilters {
+            Err(ConfigureOutcome::MalformedFilters {
                 field: field.to_string(),
                 expected: expected.to_string(),
-            }))
+            })
         };
         let Some(requested) = requested.as_object() else {
             return malformed("resource_filters", "an object");
@@ -572,10 +579,10 @@ impl PlexusStore {
                 .keys()
                 .find(|key| !READ_KEYS.contains(&key.as_str()))
             {
-                return Ok(Err(ConfigureOutcome::UnreadFilterKey {
+                return Err(ConfigureOutcome::UnreadFilterKey {
                     key: unread.clone(),
                     accepted: READ_KEYS.map(String::from).to_vec(),
-                }));
+                });
             }
         }
 
@@ -597,9 +604,9 @@ impl PlexusStore {
             .iter()
             .find(|key| !manifest_write_enabling.contains(**key))
         {
-            return Ok(Err(ConfigureOutcome::UndeclaredFilter(
+            return Err(ConfigureOutcome::UndeclaredFilter(
                 (*undeclared).to_string(),
-            )));
+            ));
         }
         let requested_values = match requested.get("values") {
             None => None,
@@ -608,15 +615,15 @@ impl PlexusStore {
         };
         if let Some(values) = requested_values {
             if let Some(undeclared) = values.keys().find(|key| !declared.contains(key.as_str())) {
-                return Ok(Err(ConfigureOutcome::UndeclaredFilter(undeclared.clone())));
+                return Err(ConfigureOutcome::UndeclaredFilter(undeclared.clone()));
             }
         }
 
-        Ok(Ok(resource_filter_document(
+        Ok(resource_filter_document(
             &manifest.resource_filters.required,
             requested_write_enabling,
             requested_values,
-        )))
+        ))
     }
 
     pub fn set_connection_filters(
