@@ -66,9 +66,33 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(full.matches(&move_capability).count(), 1);
     assert_eq!(full.matches(&move_role).count(), 1);
-    let comparable = full
+    let mut comparable = full
         .replacen(&move_capability, "", 1)
         .replacen(&move_role, "", 1);
+    // The GitHub watch provisioning operations are newer than every pin below
+    // except the full one, so take their declarations out first.
+    for name in [
+        crate::manifest::ADMIN_GITHUB_WATCH_EXPORT_OP,
+        crate::manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
+    ] {
+        let operation = body
+            .manifest
+            .provides
+            .iter()
+            .find_map(|role| match role {
+                subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } => {
+                    operations.iter().find(|op| op.name == name)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let declaration = format!("{},", serde_json::to_string(operation).unwrap());
+        assert_eq!(comparable.matches(&declaration).count(), 1, "{name}");
+        comparable = comparable.replacen(&declaration, "", 1);
+        let listed = format!(",\"{name}\"");
+        assert!(comparable.matches(&listed).count() <= 1, "{name}");
+        comparable = comparable.replacen(&listed, "", 1);
+    }
     assert_eq!(
         body.manifest.display_name.as_deref(),
         Some("Service Connections")
@@ -206,7 +230,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(full.as_bytes()),
-        "d7ef81b5d9ef192722f631b56da779b0b120fe3ee3848d3a516fd2f2034129c3",
+        "13bb6ed3beed61293f86fa320b05c8852503424397cb4f1877449ae006de0190",
         "registration HELLO bytes outside build provenance changed"
     );
 }
