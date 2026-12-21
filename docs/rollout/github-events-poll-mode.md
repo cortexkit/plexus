@@ -47,6 +47,8 @@ The token behind it needs Actions read access to every watched repository,
 private ones included, and to the scratch repo. Without it, GitHub refuses CI
 reads with "Resource not accessible by personal access token".
 
+To prepare another computer to take the `watch.github` lease, follow [GitHub watch provisioning](github-watch-provisioning.md).
+
 **Pass:** every path is supplied and readable, the observer can subscribe, the
 flow route is admitted, and the scratch workflow/repo is disposable. Missing
 credentials or a missing flow route is a stop, not an empty successful check.

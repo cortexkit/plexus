@@ -414,6 +414,18 @@ impl PlexusStore {
             return Ok(Err(CeremonyRefusal::RetiredApp(app_key.to_string())));
         }
         let manifest = document.map_err(StoreError::Backend)?;
+        Ok(Self::ceiling_for_manifest(
+            &manifest,
+            risk,
+            requested_selectors,
+        ))
+    }
+
+    pub(super) fn ceiling_for_manifest(
+        manifest: &AppManifest,
+        risk: Risk,
+        requested_selectors: &[String],
+    ) -> Result<Ceiling, CeremonyRefusal> {
         let declared: Vec<String> = manifest
             .actions_baseline
             .iter()
@@ -426,25 +438,25 @@ impl PlexusStore {
             .max()
             .unwrap_or(Risk::Read);
         if !risk.within(manifest_max) {
-            return Ok(Err(CeremonyRefusal::RiskAboveCeiling {
+            return Err(CeremonyRefusal::RiskAboveCeiling {
                 requested: risk.to_string(),
                 ceiling: manifest_max.to_string(),
-            }));
+            });
         }
         let selectors = if requested_selectors.iter().any(|value| value == "*") {
             declared
         } else {
             for selector in requested_selectors {
                 if !declared.contains(selector) {
-                    return Ok(Err(CeremonyRefusal::UndeclaredAction(selector.clone())));
+                    return Err(CeremonyRefusal::UndeclaredAction(selector.clone()));
                 }
             }
             requested_selectors.to_vec()
         };
-        Ok(Ok(Ceiling {
+        Ok(Ceiling {
             risk,
             action_selectors: selectors,
-        }))
+        })
     }
 
     /// True when the vendor's reviewed manifest declares `auth.mode = none`.

@@ -265,6 +265,8 @@ pub mod relay;
 pub mod event_outbox;
 #[path = "store/fleet_watches.rs"]
 pub mod fleet_watches;
+#[path = "store/github_watch_provision.rs"]
+pub mod github_watch_provision;
 #[path = "store/hub_events.rs"]
 pub mod hub_events;
 #[path = "store/route_fact_outbox.rs"]

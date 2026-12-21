@@ -118,7 +118,8 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | manifest::ADMIN_WIDEN_AND_GRANT_OP
         | manifest::ADMIN_LABEL_ADD_OP
         | manifest::ADMIN_GRANT_LABEL_OP
-        | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP => params["dry_run"] == false,
+        | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
+        | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP => params["dry_run"] == false,
         _ => false,
     }
 }
@@ -197,6 +198,7 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_ADD_WRITE_CONNECTION_OP
             | manifest::ADMIN_ADD_POLL_CONNECTION_OP
             | manifest::ADMIN_WIDEN_AND_GRANT_OP
+            | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
             | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
             | manifest::ADMIN_REVOKE_GRANT_OP

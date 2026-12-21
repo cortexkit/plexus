@@ -2,7 +2,6 @@
 
 use super::*;
 use rusqlite::params;
-use serde_json::json;
 use std::sync::atomic::Ordering;
 
 pub struct WatchEdit {
@@ -25,6 +24,64 @@ pub struct WatchCursorEdit {
 pub struct GithubWatchAuthority {
     pub missing_connection: bool,
     pub missing_grants: std::collections::BTreeSet<String>,
+}
+
+pub(super) struct WatchRequirements {
+    pub key: String,
+    pub owner: String,
+    pub operator_polls: Vec<(String, String)>,
+    pub outside_poll: Option<(String, String)>,
+}
+
+fn watch_requirements(
+    (key, body): (String, String),
+    canonical: bool,
+) -> rusqlite::Result<WatchRequirements> {
+    use crate::github_watch::{PUBLIC_CHECK, PUBLIC_CONNECTION};
+    let body: Value = parse_json_column(&body)?;
+    let field = |key: &str| body[key].as_str().ok_or(rusqlite::Error::InvalidQuery);
+    let owner = field("principal")?.to_owned();
+    let connection = field("connection_id")?.to_owned();
+    let action = field("action")?.to_owned();
+    let outside = body["outside"] == true;
+    let mut operator_polls = vec![(connection.clone(), action.clone())];
+    if !canonical
+        && (outside
+            || (body["fixed_args"]["owner"].is_string() && body["fixed_args"]["repo"].is_string()))
+    {
+        operator_polls.push((PUBLIC_CONNECTION.into(), PUBLIC_CHECK.into()));
+    }
+    if let Some(actor) = body["actor_source_json"].as_str() {
+        let actor: Value = parse_json_column(actor)?;
+        if let (Some(connection), Some(action)) =
+            (actor["connection_id"].as_str(), actor["action"].as_str())
+        {
+            operator_polls.push((connection.into(), action.into()));
+        }
+    }
+    Ok(WatchRequirements {
+        key,
+        owner,
+        operator_polls,
+        outside_poll: outside.then_some((connection, action)),
+    })
+}
+
+pub(super) fn mirrored_watch_requirements(
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<Vec<WatchRequirements>> {
+    conn.prepare(
+        "SELECT s.key,s.body FROM fleet_watch_seen s
+         WHERE s.body->>'kind'='subscription' AND s.body->>'status'='active'
+           AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=s.key)
+           AND (s.body->>'outside'=0 OR EXISTS (SELECT 1 FROM fleet_watch_seen a
+               WHERE a.body->>'kind'='attachment' AND a.body->>'expires_at_ms'>?1
+                 AND a.body->>'subscription_id'=s.body->>'subscription_id'))",
+    )?
+    .query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?
+    .map(|row| watch_requirements(row?, false))
+    .collect()
 }
 
 fn revision(text: Option<&str>) -> u64 {
@@ -101,57 +158,39 @@ impl PlexusStore {
     pub fn github_watch_authority(&self, now: i64) -> Result<GithubWatchAuthority, StoreError> {
         use crate::github_watch::{WatchKind, BASAL, OWNER, PUBLIC_CHECK, PUBLIC_CONNECTION};
         self.inner.with_read(|conn| {
-            let mut rows = conn.prepare(
-                "SELECT s.key,s.body FROM fleet_watch_seen s
-                 WHERE s.body->>'kind'='subscription' AND s.body->>'status'='active'
-                   AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=s.key)
-                   AND (s.body->>'outside'=0 OR EXISTS (SELECT 1 FROM fleet_watch_seen a
-                       WHERE a.body->>'kind'='attachment' AND a.body->>'expires_at_ms'>?1
-                         AND a.body->>'subscription_id'=s.body->>'subscription_id'))",
-            )?.query_map([now], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let canonical = rows.is_empty();
-            if canonical {
+            let mut rows = mirrored_watch_requirements(conn, now)?;
+            if rows.is_empty() {
                 rows = conn.prepare("SELECT key,body FROM fleet_watch_subscription_records r WHERE body->>'status'='active'
                       AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=r.key)")?
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                      .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                      .map(|row| watch_requirements(row?, true)).collect::<rusqlite::Result<Vec<_>>>()?;
                 for (connection, action) in WatchKind::ALL.map(WatchKind::poll).into_iter()
                     .chain([(PUBLIC_CONNECTION, "list_workflow_runs"), (PUBLIC_CONNECTION, PUBLIC_CHECK)]) {
-                    rows.push((format!("{connection}/{action}"), json!({
-                        "principal":OWNER,"connection_id":connection,"action":action,
-                    }).to_string()));
+                    rows.push(WatchRequirements {
+                        key: format!("{connection}/{action}"),
+                        owner: OWNER.into(),
+                        operator_polls: vec![(connection.into(), action.into())],
+                        outside_poll: None,
+                    });
                 }
             }
             let mut result = GithubWatchAuthority::default();
-            for (key, body) in rows {
-                let body: Value = serde_json::from_str(&body).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-                let owner = body["principal"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
-                let connection = body["connection_id"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
-                let action = body["action"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
-                let outside = body["outside"] == true;
-                let actor: Option<Value> = body["actor_source_json"].as_str().map(serde_json::from_str).transpose()
-                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-                let mut requirements = vec![(connection, action)];
-                if !canonical && (outside || (body["fixed_args"]["owner"].is_string() && body["fixed_args"]["repo"].is_string())) {
-                    requirements.push((PUBLIC_CONNECTION, PUBLIC_CHECK));
-                }
-                if let Some(actor) = &actor {
-                    if let (Some(connection), Some(action)) = (actor["connection_id"].as_str(), actor["action"].as_str()) {
-                        requirements.push((connection, action));
-                    }
-                }
-                for (connection, action) in requirements {
+            for WatchRequirements { key, owner, operator_polls, outside_poll } in rows {
+                for (connection, action) in &operator_polls {
                     if !conn.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2 AND status='active')",
-                        (owner, connection), |r| r.get::<_, bool>(0))? {
+                        (&owner, connection), |r| r.get::<_, bool>(0))? {
                         result.missing_connection = true;
                         continue;
                     }
-                    let grants = subscriptions_store::poll_grants_on_conn(conn, owner, Some(connection), now)?;
-                    if subscriptions_store::poll_authority_from_grants(&grants, connection, owner, &[action.into()], now).1 != "live" {
+                    let grants = subscriptions_store::poll_grants_on_conn(conn, &owner, Some(connection), now)?;
+                    if subscriptions_store::poll_authority_from_grants(&grants, connection, &owner, std::slice::from_ref(action), now).1 != "live" {
                         result.missing_grants.insert(key.clone());
                     }
                 }
-                if outside && !github_outside_watches_store::poll_grant(conn, BASAL, connection, action, now)? {
-                    result.missing_grants.insert(key);
+                if let Some((connection, action)) = outside_poll {
+                    if !github_outside_watches_store::poll_grant(conn, BASAL, &connection, &action, now)? {
+                        result.missing_grants.insert(key);
+                    }
                 }
             }
             Ok(result)

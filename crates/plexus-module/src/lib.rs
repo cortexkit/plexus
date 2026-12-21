@@ -91,6 +91,7 @@ mod fleet_watches;
 mod github_bindings_list;
 mod github_bot_admin;
 mod github_read_tool;
+mod github_watch_admin;
 pub mod health;
 mod hub_events;
 pub mod manifest;

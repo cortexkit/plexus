@@ -1073,6 +1073,8 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             ADMIN_ADD_POLL_CONNECTION_OP,
             ADMIN_WIDEN_AND_GRANT_OP,
             ADMIN_ONBOARD_GITHUB_BOT_OP,
+            ADMIN_GITHUB_WATCH_EXPORT_OP,
+            ADMIN_GITHUB_WATCH_PROVISION_OP,
             ADMIN_AGENT_POLICY_PREVIEW_OP,
             ADMIN_AGENT_POLICY_ENABLE_OP,
             ADMIN_AGENT_POLICY_DISABLE_OP,

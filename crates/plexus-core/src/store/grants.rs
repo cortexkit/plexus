@@ -315,7 +315,10 @@ fn bounded_grant_on_conn(
     }))
 }
 
-fn insert_grant_on_conn(conn: &rusqlite::Connection, input: &GrantInput) -> rusqlite::Result<()> {
+pub(super) fn insert_grant_on_conn(
+    conn: &rusqlite::Connection,
+    input: &GrantInput,
+) -> rusqlite::Result<()> {
     let selectors = serde_json::to_string(&input.action_selectors)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
     conn.execute(

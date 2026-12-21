@@ -47,6 +47,8 @@ The connection check exempts catalog plugin installs and search-provider connect
 
 For Fonsos who moved before their bots could move with them, the existing paired route still reaches the bot on connector home after verifying the caller's residence. Paired calls and watch enrichment may use a bot whose Fonso lives elsewhere, but neither can use a frozen or tombstoned handle.
 
+Operators can [provision another `watch.github` candidate](docs/rollout/github-watch-provisioning.md) in one confirmation by copying local connection and grant configuration, while the credential material stays in each computer's vault.
+
 **Transports.** Shipped manifests can use `RestTransport` or `McpRemoteTransport`. The local `McpRouteTransport` adapter is test infrastructure, not a supported catalog transport; manifest validation refuses `mcp_stdio`. Fonsos see only sanitized error text. Full vendor diagnostics go to the operator log.
 
 **Triggers.** A scheduler task ticks every second and polls due subscriptions sequentially using `sync_token`, `ordered_timestamp`, `scalar_diff`, `sorted_head`, `ci_runs`, or a registered probe. Failures back off exponentially, and five in a row trip a resumable circuit breaker. Events are deduplicated on (connection, subscription, vendor id, payload hash), so an edited item arrives as a new event, and coverage holes are recorded as `gap` rows. A per-poll ledger enforces `examined == inserted + dropped` with a closed set of drop reasons. Consumers read and ack events through `events_consume` grants; `events op:list` returns at most 500 events by default (`limit` up to 1000) and a `next_after` cursor to page on while more remain. Subscriptions can be tagged with a project and a delivery Fonso.
