@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
+from windows_imports import verify_windows_archive
+
 
 BINARIES = ("ck-plexus", "ck-plexus-admin")
 TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
@@ -87,6 +89,10 @@ def check_glibc(args):
 
 def verify_target(args):
     validate_revision(args.revision)
+    # Check both Windows ZIPs before executing either binary or writing a checksum.
+    if args.target.startswith("windows-"):
+        for binary in BINARIES:
+            verify_windows_archive(archive_path(args.directory, args.target, binary))
     for binary in BINARIES:
         path = archive_path(args.directory, args.target, binary)
         # Test the extracted release bytes, including the effect of hardened
@@ -236,6 +242,8 @@ def main():
     commands.add_parser("check-floor")
     glibc = commands.add_parser("check-glibc")
     glibc.add_argument("binaries", type=Path, nargs="+")
+    windows_crt = commands.add_parser("check-windows-crt")
+    windows_crt.add_argument("archives", type=Path, nargs="+")
     args = parser.parse_args()
     try:
         if args.command == "pack":
@@ -248,6 +256,9 @@ def main():
             print(f"requires_core: {core_floor(dry_run=False)}")
         elif args.command == "check-glibc":
             check_glibc(args)
+        elif args.command == "check-windows-crt":
+            for archive in args.archives:
+                verify_windows_archive(archive)
     except (BadZipFile, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"release assets: {error}\n")
 

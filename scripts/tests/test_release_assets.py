@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import struct
 import sys
 from zipfile import ZipFile
 
@@ -14,6 +15,50 @@ TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-a
 VERSION = "0.1.0"
 REVISION = "a" * 40
 DIGEST = "b" * 64
+
+
+# PE fixture from Automations (CortexKit/basal, commit 40f7f5b0, script/tests/release_assets.py).
+def pe_fixture(*, direct=(), delay=(), by_address=False, pe32=False):
+    # One section with room for both tables, their zero terminators, and names.
+    image = bytearray(0x600)
+    image[:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x80)
+    image[0x80:0x84] = b"PE\0\0"
+    optional = 0x98
+    optional_size = 0xE0 if pe32 else 0xF0
+    machine = 0x14C if pe32 else 0x8664
+    struct.pack_into("<HHIIIHH", image, 0x84, machine, 1, 0, 0, 0, optional_size, 2)
+    image_base = 0x400000 if pe32 or by_address else 0x140000000
+    if pe32:
+        struct.pack_into("<H", image, optional, 0x10B)
+        struct.pack_into("<I", image, optional + 28, image_base)
+        directories = optional + 96
+    else:
+        struct.pack_into("<H", image, optional, 0x20B)
+        struct.pack_into("<Q", image, optional + 24, image_base)
+        directories = optional + 112
+    struct.pack_into("<I", image, directories - 4, 16)
+    struct.pack_into("<I", image, optional + 60, 0x200)
+    struct.pack_into("<8sIIII", image, optional + optional_size, b".rdata", 0x400, 0x1000, 0x400, 0x200)
+
+    name_offset = 0x300
+    for index, names, offset, stride in ((1, direct, 0x200, 20), (13, delay, 0x280, 32)):
+        if not names:
+            continue
+        struct.pack_into("<II", image, directories + 8 * index, offset + 0xE00, (len(names) + 1) * stride)
+        for dll in names:
+            name_rva = name_offset + 0xE00
+            name = dll.encode("ascii") + b"\0"
+            image[name_offset:name_offset + len(name)] = name
+            name_offset += len(name)
+            if index == 1:
+                struct.pack_into("<I", image, offset + 12, name_rva)
+            elif by_address:
+                struct.pack_into("<II", image, offset, 0, image_base + name_rva)
+            else:
+                struct.pack_into("<II", image, offset, 1, name_rva)
+            offset += stride
+    return image
 
 
 class ReleaseAssetsTests(Scratch):
@@ -149,6 +194,82 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("ck-plexus-admin: requires GLIBC_2.38", result.stdout)
         self.assertIn("glibc requirement exceeds GLIBC_2.28: ck-plexus-admin", result.stderr)
+
+    def check_windows_crt(self, image):
+        path = self.tmp / "fixture.zip"
+        with ZipFile(path, "w") as archive:
+            archive.writestr("fixture.exe", image)
+        return self.invoke("check-windows-crt", path)
+
+    def assert_windows_crt_rejected(self, image, message):
+        result = self.check_windows_crt(image)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"fixture.zip: fixture.exe: {message}", result.stderr)
+
+    def test_windows_crt_accepts_system_dlls_and_ucrt(self):
+        result = self.check_windows_crt(pe_fixture(
+            direct=("KERNEL32.dll", "msvcrt.dll", "ucrtbase.dll"),
+            delay=("api-ms-win-crt-runtime-l1-1-0.dll",),
+        ))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PE imports: KERNEL32.dll, msvcrt.dll, ucrtbase.dll, api-ms-win-crt-runtime-l1-1-0.dll",
+                      result.stdout)
+
+    def test_windows_crt_refuses_direct_vcruntime(self):
+        self.assert_windows_crt_rejected(pe_fixture(direct=("KERNEL32.dll", "VCRUNTIME140.dll")),
+                                         "imports Visual C++ runtime DLL(s): VCRUNTIME140.dll")
+
+    def test_windows_crt_refuses_delay_loaded_msvcp(self):
+        self.assert_windows_crt_rejected(pe_fixture(delay=("MSVCP140.dll",)),
+                                         "imports Visual C++ runtime DLL(s): MSVCP140.dll")
+
+    def test_windows_crt_refuses_by_address_delay_import(self):
+        for pe32 in (False, True):
+            with self.subTest(pe32=pe32):
+                self.assert_windows_crt_rejected(pe_fixture(delay=("mSvCp140_1.DlL",), by_address=True, pe32=pe32),
+                                                 "imports Visual C++ runtime DLL(s): mSvCp140_1.DlL")
+
+    def test_windows_crt_refuses_other_redistributable_families(self):
+        for dll in ("MSVCR120.dll", "CONCRT140.dll", "VCOMP140.dll", "VCCORLIB140.dll", "UCRTBASED.DLL"):
+            with self.subTest(dll=dll):
+                self.assert_windows_crt_rejected(pe_fixture(direct=(dll,)), f"imports Visual C++ runtime DLL(s): {dll}")
+
+    def test_windows_crt_refuses_non_pe(self):
+        self.assert_windows_crt_rejected(b"not a PE file", "invalid PE: missing PE DOS signature")
+
+    def test_windows_crt_refuses_truncated_delay_directory(self):
+        self.assert_windows_crt_rejected(pe_fixture(delay=("KERNEL32.dll",))[:0x290],
+                                         "invalid PE: truncated PE import directory 13")
+
+    def test_windows_crt_checks_both_packaged_binaries_before_probes_or_checksums(self):
+        for target in ("windows-x64", "windows-arm64"):
+            for blocked in BINARIES:
+                with self.subTest(target=target, blocked=blocked):
+                    built = self.tmp / f"built-{target}-{blocked}"
+                    for binary in BINARIES:
+                        path = self.tmp / f"{binary}.exe"
+                        imports = ("VCRUNTIME140.dll",) if binary == blocked else ("KERNEL32.dll",)
+                        path.write_bytes(pe_fixture(direct=imports))
+                        packed = self.invoke("pack", self.tmp, built, target, binary)
+                        self.assertEqual(packed.returncode, 0, packed.stderr)
+                        # The check must read the archive member, not the build output.
+                        path.write_bytes(pe_fixture())
+                    result = self.invoke("verify-target", built, target, VERSION, REVISION)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{blocked}-{target}.zip: {blocked}.exe: imports Visual C++ runtime DLL(s): VCRUNTIME140.dll",
+                                  result.stderr)
+                    self.assertFalse(list(built.glob("*.sha256")))
+
+    def test_windows_crt_checks_dll_members_in_the_final_zip(self):
+        path = self.tmp / "ck-plexus-windows-x64.zip"
+        with ZipFile(path, "w") as archive:
+            archive.writestr("ck-plexus.exe", pe_fixture(direct=("KERNEL32.dll",)))
+            archive.writestr("bin/helper.DLL", pe_fixture(delay=("MSVCP140.dll",)))
+        result = self.invoke("verify-target", self.tmp, "windows-x64", VERSION, REVISION)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("ck-plexus-windows-x64.zip: bin/helper.DLL: imports Visual C++ runtime DLL(s): MSVCP140.dll",
+                      result.stderr)
+        self.assertFalse(list(self.tmp.glob("*.sha256")))
 
     def verify_archives(self, target, *, result=42, admin_version=VERSION):
         output = self.tmp / "assets"
