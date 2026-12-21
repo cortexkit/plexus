@@ -37,6 +37,7 @@ use crate::storage::{
         RepoIdUpdate, RepoResolutionAdmission, RETENTION_MAX_WINDOW_MS as MAX_WINDOW_MS,
         SORTED_HEAD_REPLAY_WINDOW_MS,
     },
+    fleet_watches::LOCAL_WATCH_REFUSALS,
     now_ms, ActorSource, EventHeaders, KeyedEventIdentity, KeyedPollEventInput, PollEventInput,
     PollGapInput, SubscriptionResumeRefusal, TriggerEventInsertOutcome, TriggerSubscription,
 };
@@ -1985,7 +1986,8 @@ where
                 Ok(response) => response,
                 Err(failure) => {
                     let cycle = self.read_failure_cycle(principal, subscription_id, failure);
-                    if matches!(cycle, PollCycle::Inconclusive { .. })
+                    if matches!(&cycle, PollCycle::Inconclusive { code }
+                        if !LOCAL_WATCH_REFUSALS.contains(&code.as_str()))
                         && !needs_credential_repair(&cycle)
                         && matches!(
                             subscription.action.as_str(),
@@ -2639,7 +2641,7 @@ where
     ///
     /// - Report a store failure without changing subscription state.
     /// - Suspend polling for an authorization refusal or denial that retrying
-    ///   alone cannot fix, and retain its reason.
+    ///   alone cannot fix, except for local authority on a mirrored watch.
     /// - Count a definitive vendor failure toward consecutive failures. Enough
     ///   failures stop polling until an operator intervenes.
     /// - Treat a request never sent or with an unknown outcome as inconclusive.
@@ -3410,10 +3412,34 @@ where
         ))
     }
 
-    /// Suspend a subscription and report it. `PlexusStore::suspend` records the
-    /// coverage gap the suspension creates, so the operator sees the interval
-    /// the poller stopped covering.
+    /// Report a poll refusal. A mirrored watch stays active when only this
+    /// computer lacks its catalog or poll authority. Other suspensions record
+    /// a coverage gap so the operator sees the interval without polling.
     fn suspend(&self, principal: &str, subscription_id: &str, reason: &str) -> PollCycle {
+        if LOCAL_WATCH_REFUSALS.contains(&reason) {
+            match self
+                .engine
+                .store()
+                .record_mirrored_watch_refusal(principal, subscription_id)
+            {
+                Ok(Some(true)) => {
+                    return PollCycle::Inconclusive {
+                        code: reason.into(),
+                    };
+                }
+                Ok(Some(false)) => {
+                    return PollCycle::NotEligible {
+                        reason: SUBSCRIPTION_NOT_ACTIVE.into(),
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    return PollCycle::StoreFailed {
+                        reason: error.to_string(),
+                    };
+                }
+            }
+        }
         match self
             .engine
             .store()

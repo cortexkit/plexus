@@ -595,6 +595,7 @@ impl PlexusStore {
                 github_bot_grants::RoutingMode::Policy
             })
         })?;
+        fleet_watches::repair_local_watch_suspensions(&store)?;
         store.watch_fleet_work()?;
         Ok(Self {
             inner: store,

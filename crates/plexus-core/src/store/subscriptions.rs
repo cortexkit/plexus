@@ -1,5 +1,6 @@
 //! Subscription authority, probe registration, and polling schedules.
 
+use super::fleet_watches::mirrored_fleet_watch;
 use super::*;
 
 macro_rules! trigger_subscription_columns {
@@ -12,7 +13,7 @@ macro_rules! trigger_subscription_columns {
 }
 const TRIGGER_SUBSCRIPTION_COLUMNS: &str = trigger_subscription_columns!();
 macro_rules! due_subscriptions_select {
-    ($extra:literal) => {
+    ($extra:expr, $filter:expr) => {
         concat!(
             "SELECT ",
             trigger_subscription_columns!(),
@@ -21,18 +22,24 @@ macro_rules! due_subscriptions_select {
               WHERE principal = ?1 AND status = 'active'
                 AND (last_polled_at_ms IS NULL OR last_polled_at_ms > ?2 OR (?2 - last_polled_at_ms) >= 1000 *
                     CASE WHEN relay_poll_retry_s > 0 AND consecutive_vendor_failures <= 0
-                         THEN min(cadence_s, relay_poll_retry_s) ELSE cadence_s END)
-              ORDER BY created_at_ms, subscription_id"
+                         THEN min(cadence_s, relay_poll_retry_s) ELSE cadence_s END)",
+            $filter,
+            " ORDER BY created_at_ms, subscription_id"
         )
     };
 }
-pub(super) const DUE_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_select!("");
+pub(super) const DUE_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_select!("", "");
 pub(super) const DUE_SCHEDULER_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_select!(
-    ", cursor_kind <> 'probe' AND EXISTS (
+    concat!(
+        ", (",
+        mirrored_fleet_watch!(""),
+        " OR (cursor_kind <> 'probe' AND EXISTS (
          SELECT 1 FROM connections c WHERE c.principal = trigger_subscriptions.principal
            AND c.connection_id = trigger_subscriptions.connection_id
            AND c.app_key IN ('github','github_actions','github_rest')
-       ) AS github_watch"
+       ))) AS github_watch"
+    ),
+    concat!(" AND (?3 OR NOT ", mirrored_fleet_watch!(""), ")")
 );
 
 pub(super) fn poll_grants_on_conn(
@@ -1301,22 +1308,22 @@ impl PlexusStore {
         principal: &str,
         now_ms: i64,
     ) -> Result<Vec<TriggerSubscription>, StoreError> {
-        self.select_due_subscriptions(DUE_SUBSCRIPTIONS_SELECT, principal, now_ms, |row| {
+        self.select_due_subscriptions(DUE_SUBSCRIPTIONS_SELECT, (principal, now_ms), |row| {
             map_trigger_subscription_row(row, now_ms)
         })
     }
 
-    /// Fetch each due row with the GitHub flag used to choose its polling lease.
-    /// The relay cadence can defer all of these candidates without polling.
+    /// Fetch due rows with the GitHub flag used to choose their polling lease.
+    /// A computer without that lease does not select hub-backed watches.
     pub(crate) fn due_scheduler_subscriptions(
         &self,
         principal: &str,
         now_ms: i64,
+        watches_github: bool,
     ) -> Result<Vec<(TriggerSubscription, bool)>, StoreError> {
         self.select_due_subscriptions(
             DUE_SCHEDULER_SUBSCRIPTIONS_SELECT,
-            principal,
-            now_ms,
+            (principal, now_ms, watches_github),
             |row| {
                 Ok((
                     map_trigger_subscription_row(row, now_ms)?,
@@ -1329,13 +1336,12 @@ impl PlexusStore {
     fn select_due_subscriptions<T>(
         &self,
         sql: &str,
-        principal: &str,
-        now_ms: i64,
+        params: impl rusqlite::Params,
         map_row: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>, StoreError> {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(sql)?;
-            let rows = statement.query_map((principal, now_ms), map_row)?;
+            let rows = statement.query_map(params, map_row)?;
             rows.collect()
         })
     }
