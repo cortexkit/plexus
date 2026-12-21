@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-slack",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "kind": "plugin",
   "title": "Slack",
   "summary": "Search and read your Slack, and send messages as you.",
@@ -24,7 +24,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "41970acde7281920a778d1f001ae45a586f4aef1f8fc76fd72640e002b7426e8",
+      "sha256": "a20d615451266bb4fa98665195813be1636737f6edf14669e0f2f2517b64357b",
       "bytes": 239
     },
     {

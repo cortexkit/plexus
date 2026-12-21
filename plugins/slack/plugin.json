@@ -3,6 +3,6 @@
   "name": "slack",
   "displayName": "Slack",
   "description": "Search and read your Slack, and send messages as you.",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "license": "MIT"
 }
