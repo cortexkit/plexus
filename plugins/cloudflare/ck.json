@@ -5,7 +5,7 @@
   "kind": "plugin",
   "title": "Cloudflare",
   "summary": "Inspect and manage Cloudflare resources.",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,1219 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "bytes": 11357
+    },
+    {
       "path": "mcp.json",
       "sha256": "295942b20ad3f27bccb52d5d09cccc49ad34b04247ff0eb09481f2e1a22822e5",
       "bytes": 535
     },
     {
       "path": "plugin.json",
-      "sha256": "7b9fb1fe3eb1eb4bfd488c37ba61bebec822dfeaccb057b086c3ffcbca0bf72d",
-      "bytes": 236
+      "sha256": "058a7fd30d7e30c1e75646ba9d7a1efd2119fa89eb475e498eb0bd4de77a157e",
+      "bytes": 251
+    },
+    {
+      "path": "skills/agents-sdk/SKILL.md",
+      "sha256": "3743af1e8635a78255923fcf4c07e2124fb4bd9d3c1d97d416a54e6621e00da8",
+      "bytes": 12281
+    },
+    {
+      "path": "skills/agents-sdk/references/browse-the-web.md",
+      "sha256": "c78beb4ce000b40284f7fc90988471d06ac4db3c553878f29cc3276bbbfecfeb",
+      "bytes": 1627
+    },
+    {
+      "path": "skills/agents-sdk/references/callable.md",
+      "sha256": "422e6587c8fd458942a1c0bc310cebca63195b7acfd4b8525e47d8815c027e2c",
+      "bytes": 2121
+    },
+    {
+      "path": "skills/agents-sdk/references/client-sdk.md",
+      "sha256": "fa5720b4a332e5d3c2c2d0cacfa28a767978537bc4d7d4c52ca91c0e30d28ad2",
+      "bytes": 1224
+    },
+    {
+      "path": "skills/agents-sdk/references/codemode.md",
+      "sha256": "bcc04b7787a7dc3ac6d2f35eb2889ac5ef88e7bece273a575e0cfe027b443f48",
+      "bytes": 2916
+    },
+    {
+      "path": "skills/agents-sdk/references/configuration.md",
+      "sha256": "a915d1737d1cf2d069d002cd1ad99b02ce51de3c5eb417d1ec8e16e636c998bf",
+      "bytes": 2000
+    },
+    {
+      "path": "skills/agents-sdk/references/durable-execution.md",
+      "sha256": "ca48b1fdaa3f09267012bf4e62a9f5e6b2f8bb2dcd5240e5b406b9abe1e1aca4",
+      "bytes": 1711
+    },
+    {
+      "path": "skills/agents-sdk/references/email.md",
+      "sha256": "46949c59a96ba0ca072674d2bbcac067686c3b55a5ae073c1e61f5f5606d34f8",
+      "bytes": 3568
+    },
+    {
+      "path": "skills/agents-sdk/references/human-in-the-loop.md",
+      "sha256": "61c5d197067f5238ce06d2912b385cb979e53dee6f8963babf09e4ec42b1f390",
+      "bytes": 941
+    },
+    {
+      "path": "skills/agents-sdk/references/mcp.md",
+      "sha256": "fdc0cb2e434da4750e892bfee9fd325a25d6bf113578892b0b4a3eaa4aded394",
+      "bytes": 1325
+    },
+    {
+      "path": "skills/agents-sdk/references/observability.md",
+      "sha256": "505bfe84e1afe7ec6132073eb1caf82770e8453d4a7dd57c1af0cf7c0e728f49",
+      "bytes": 1341
+    },
+    {
+      "path": "skills/agents-sdk/references/queue-retries.md",
+      "sha256": "7df070c6e9521a32e599353d1aea3783702f2eec1648584145e899d33d5a73e3",
+      "bytes": 1445
+    },
+    {
+      "path": "skills/agents-sdk/references/routing.md",
+      "sha256": "87f1ca19cd4849996ce0bb050893b12ed963454c48ebfcc8cfd8eaee8f2b6b97",
+      "bytes": 1834
+    },
+    {
+      "path": "skills/agents-sdk/references/server-driven-messages.md",
+      "sha256": "a4d980f3a233f9e30f85def9960c81a6d44c2554662183d51b38ccae48ce3c01",
+      "bytes": 880
+    },
+    {
+      "path": "skills/agents-sdk/references/skill-feedback.md",
+      "sha256": "4398b5597999dba7d0887bb62c30b8f917e78ab11600e2c8038dfe7a4d617392",
+      "bytes": 2787
+    },
+    {
+      "path": "skills/agents-sdk/references/state-scheduling.md",
+      "sha256": "2419a0d2263c97cde29b370f0ffd7e44bda4101d20747a42497630fd5fd8a62f",
+      "bytes": 1526
+    },
+    {
+      "path": "skills/agents-sdk/references/streaming-chat.md",
+      "sha256": "eba6e6e0e35e1e4f2ecdc119211dd59be1bfb41da38c01a3246cc58668e73d01",
+      "bytes": 1470
+    },
+    {
+      "path": "skills/agents-sdk/references/think.md",
+      "sha256": "9ad3c294f7feef292cdbe6ece0ac916054e4604af00e91fd02a4216fc4ad9df5",
+      "bytes": 2933
+    },
+    {
+      "path": "skills/agents-sdk/references/voice.md",
+      "sha256": "8beef66cdc18a9117bcfd22cf42c7af3cb606e6639826b565c4c6a9a04f68f02",
+      "bytes": 1930
+    },
+    {
+      "path": "skills/agents-sdk/references/webhooks-push.md",
+      "sha256": "be803fac894dc3112ccd6bc667314a6e3860afe2034d6b0276f7fba4eacf4fe1",
+      "bytes": 1922
+    },
+    {
+      "path": "skills/agents-sdk/references/workflows.md",
+      "sha256": "e073a081f0494d583f1ea380f6e75389131e198e2b11c44f623d9d50011687f2",
+      "bytes": 2330
+    },
+    {
+      "path": "skills/artifacts/SKILL.md",
+      "sha256": "1fe49625d0c04ccf68cfa6f31e86d0204ba5db09cd9bf0d1de1ef3722a3d74b4",
+      "bytes": 7665
+    },
+    {
+      "path": "skills/artifacts/references/skill-feedback.md",
+      "sha256": "251fafb2da74311e08120801ba7ec95024848c3e68469f80fd2cbb19ccbb7fb9",
+      "bytes": 2784
+    },
+    {
+      "path": "skills/basin/SKILL.md",
+      "sha256": "5f62ae9b86544c352db2829e1f28009b1e97e9549e10bb3081a09a08d060ef1e",
+      "bytes": 2837
+    },
+    {
+      "path": "skills/basin/references/catalog/README.md",
+      "sha256": "5eff5d0082048d5d3831bf848cb6a11370f986f80d89fcfab650c3b337dad9e9",
+      "bytes": 1239
+    },
+    {
+      "path": "skills/basin/references/catalog/api.md",
+      "sha256": "665d3a4a3f9bca9c90a68099abc4fe81fa6a226d1c128d8f4ff50ac33465e3c6",
+      "bytes": 3355
+    },
+    {
+      "path": "skills/basin/references/catalog/configuration.md",
+      "sha256": "2a87a17f0cdfb3a7cc4fe3ea9486d83fe15c5ca458c0c9aa19a6d8cf7d79d4e3",
+      "bytes": 2168
+    },
+    {
+      "path": "skills/basin/references/catalog/gotchas.md",
+      "sha256": "1b686e92454fe18f676450e4f21eed907e8b41f452ee026e54402f19e51b320d",
+      "bytes": 2219
+    },
+    {
+      "path": "skills/basin/references/catalog/patterns.md",
+      "sha256": "96a24418a349015917ae4433513573ec4cb748e6f5d6c16251519958482cd37b",
+      "bytes": 1752
+    },
+    {
+      "path": "skills/basin/references/pipelines/README.md",
+      "sha256": "7ec1b773955bb15e0e499603bf5d770a1c4224a3dea73b5df1bd20e646dc3092",
+      "bytes": 4580
+    },
+    {
+      "path": "skills/basin/references/pipelines/api.md",
+      "sha256": "1c62c78a3560ecc8b5a225292c081bb028a727a2709ba5e8ba304d5e2a6afde6",
+      "bytes": 5118
+    },
+    {
+      "path": "skills/basin/references/pipelines/configuration.md",
+      "sha256": "78e763218d21a79d9b580fe1b8e4b8671619175943771ba386b1e0aeace4a44c",
+      "bytes": 6237
+    },
+    {
+      "path": "skills/basin/references/pipelines/gotchas.md",
+      "sha256": "48e62c4b7a3650edb057c55b3fae6acd60a174bb513e2e97434966baee02eb5f",
+      "bytes": 3059
+    },
+    {
+      "path": "skills/basin/references/pipelines/patterns.md",
+      "sha256": "19a664575424374c1f280b9a3d7226381596fca65b0a0776e1947e97cddbc0ff",
+      "bytes": 4752
+    },
+    {
+      "path": "skills/basin/references/skill-feedback.md",
+      "sha256": "7cb56e8118e1edbe8a27d9e2aeaa80da5a3928b6b6b6cabe624733f9d619ffcc",
+      "bytes": 2772
+    },
+    {
+      "path": "skills/basin/references/sql/README.md",
+      "sha256": "0354cf712258777e477a653d743071e33dcde5ae083332819c0740de2ef43772",
+      "bytes": 3443
+    },
+    {
+      "path": "skills/basin/references/sql/api.md",
+      "sha256": "e65401806d08a686c318ff41053f96a218a87a1d09760cc6af111290696feac4",
+      "bytes": 4921
+    },
+    {
+      "path": "skills/basin/references/sql/configuration.md",
+      "sha256": "ca737cee6436e3dc74bcbd56e07a3c42a65e40e2e056848eb311046041e60405",
+      "bytes": 1809
+    },
+    {
+      "path": "skills/basin/references/sql/gotchas.md",
+      "sha256": "95f5732f84c1a3c76c5463bb52a793cd27350793050dd1946fff11dab63a64a9",
+      "bytes": 2040
+    },
+    {
+      "path": "skills/basin/references/sql/patterns.md",
+      "sha256": "50fd06e4f915b0b8900a385e818cd2e8d1b109fbb8f906b725095cf64aaba820",
+      "bytes": 4382
+    },
+    {
+      "path": "skills/cf-cli/SKILL.md",
+      "sha256": "e40515aaaa8d71d688af6d462b590b8100428fbc9fcd1eb0dadf08ad11f57655",
+      "bytes": 8794
+    },
+    {
+      "path": "skills/cf-cli/references/skill-feedback.md",
+      "sha256": "3039115019cdac4608ab3a3cd136e549e76a32f8967d55e2742989e585d00857",
+      "bytes": 2775
+    },
+    {
+      "path": "skills/cloudflare-app-bootstrap/SKILL.md",
+      "sha256": "0e844a5d3fc39f922a51b906b4e48892610132a207c5e994521a8b0eb7535d91",
+      "bytes": 6153
+    },
+    {
+      "path": "skills/cloudflare-app-bootstrap/references/skill-feedback.md",
+      "sha256": "cb38d9741cade60e8c50c44499de08537415432e1b984781ca067083620c853e",
+      "bytes": 2829
+    },
+    {
+      "path": "skills/cloudflare-email-service/SKILL.md",
+      "sha256": "bbd70ddeea8b395489bb6a78d0df0d60c6d22a052682a16c4ffab94c1d1eda10",
+      "bytes": 6796
+    },
+    {
+      "path": "skills/cloudflare-email-service/references/cli-and-mcp.md",
+      "sha256": "a7b4115514ca685fd664afaa54fe27240e87ce268b854beaf9aa26a16d41e65f",
+      "bytes": 4047
+    },
+    {
+      "path": "skills/cloudflare-email-service/references/deliverability.md",
+      "sha256": "16fac60424f90fdeeb2081eb844e79b0f3f535202778b0a5b0b1c06691eb233a",
+      "bytes": 9060
+    },
+    {
+      "path": "skills/cloudflare-email-service/references/rest-api.md",
+      "sha256": "b3c512d0e76a30dd51c6f131488c438cd3975aa0f14f42bad00ef2d442721083",
+      "bytes": 1868
+    },
+    {
+      "path": "skills/cloudflare-email-service/references/routing.md",
+      "sha256": "22e42f3b60a4c256e79c865c2c8fb0512e656e95b2b9ee206d5e7f18d9de92ec",
+      "bytes": 7470
+    },
+    {
+      "path": "skills/cloudflare-email-service/references/sending.md",
+      "sha256": "1ab24af4014abbc62c770724198f14d9b4d9042befcd9bd75a4299ef12ff8f38",
+      "bytes": 2635
+    },
+    {
+      "path": "skills/cloudflare-email-service/references/skill-feedback.md",
+      "sha256": "52c094d21cf15b8749c46fcaf57385fb3e7055ea51a75f6ffc6ba7ab3f3e3bf3",
+      "bytes": 2829
     },
     {
       "path": "skills/cloudflare-guide/SKILL.md",
-      "sha256": "699c5021399a9ead03faad1fa2b2cef3a190dd9473608f032011350bae65e3ea",
-      "bytes": 396
+      "sha256": "759f9baf08ba36394540f9789525703f525a70039070f8708013705d7656593a",
+      "bytes": 483
+    },
+    {
+      "path": "skills/cloudflare-one-migrations/SKILL.md",
+      "sha256": "e447f78f01cf92b048d6ea9e16d5331e7da6a854af69ec8e43a619e75c79f2a8",
+      "bytes": 12673
+    },
+    {
+      "path": "skills/cloudflare-one-migrations/references/skill-feedback.md",
+      "sha256": "cb427d9fefe47c5f6b676980939901b0ff2f7c080168568242e4edcdd19334c9",
+      "bytes": 2832
+    },
+    {
+      "path": "skills/cloudflare-one/SKILL.md",
+      "sha256": "9b4cb44412a74e5ad2557d24a78b314cabdd2266131e6ac8025c863209d4b3ff",
+      "bytes": 26496
+    },
+    {
+      "path": "skills/cloudflare-one/references/skill-feedback.md",
+      "sha256": "fdac0814387314f64d3ba835f0923aef86935d2818325d40aaaa0c1e07768774",
+      "bytes": 2799
+    },
+    {
+      "path": "skills/cloudflare/SKILL.md",
+      "sha256": "b0fe2717858521a8e20b24dfe1a88087dee83577a897ac09c999f5746aa32703",
+      "bytes": 34094
+    },
+    {
+      "path": "skills/cloudflare/references/ai-gateway/README.md",
+      "sha256": "87498b44d8f22ef991b426b8d779ab58ab40f781bbcf917c8224ecb348caee80",
+      "bytes": 1989
+    },
+    {
+      "path": "skills/cloudflare/references/ai-gateway/configuration.md",
+      "sha256": "730a5eeb2839a8e1852d0b50f88cd1c49af9c27e07988ba6df4f5b6f0bac19f5",
+      "bytes": 2273
+    },
+    {
+      "path": "skills/cloudflare/references/ai-gateway/dynamic-routing.md",
+      "sha256": "dbf1c6efabbc80b1d5e82e9c3a0fb97e4eb3ec16cd868a0ad79c605f66d2e487",
+      "bytes": 1925
+    },
+    {
+      "path": "skills/cloudflare/references/ai-gateway/features.md",
+      "sha256": "3f3882f0b55c998ecb1a6a6f8af6c52f71d9f0189d338c19dc8c13db7c1b4249",
+      "bytes": 2641
+    },
+    {
+      "path": "skills/cloudflare/references/ai-gateway/sdk-integration.md",
+      "sha256": "02ddb57d53deeb811183b41e9b898916c53e3b56b8be92d4dee75a2dfc9341c4",
+      "bytes": 2301
+    },
+    {
+      "path": "skills/cloudflare/references/ai-gateway/troubleshooting.md",
+      "sha256": "3e9a459ae3486d58d58ff38f043b0e85a783a3da6787de64986dac600dee89ee",
+      "bytes": 2529
+    },
+    {
+      "path": "skills/cloudflare/references/ai-search/README.md",
+      "sha256": "e556d9df7242231cc91ab55722e4570e71281363ffdf0fe33c584ab51f28d22a",
+      "bytes": 1869
+    },
+    {
+      "path": "skills/cloudflare/references/ai-search/api.md",
+      "sha256": "d7d636f23d518a057950e623e15706a417bdfe867e4b2c2a7cac2a574c047c3d",
+      "bytes": 1287
+    },
+    {
+      "path": "skills/cloudflare/references/ai-search/configuration.md",
+      "sha256": "ad630849a5db7d3fa370d7106891c88fafffbede2af9d5fec66e0a6de3581ab7",
+      "bytes": 1855
+    },
+    {
+      "path": "skills/cloudflare/references/ai-search/gotchas.md",
+      "sha256": "6b5e87ff5af301f0dee487c637448090d0bfb8a865b369683686100077150569",
+      "bytes": 1664
+    },
+    {
+      "path": "skills/cloudflare/references/ai-search/patterns.md",
+      "sha256": "4a180463c1618c638bc488826c416d19ae70bb883805c41664efa9ae204d8e85",
+      "bytes": 1748
+    },
+    {
+      "path": "skills/cloudflare/references/bindings/README.md",
+      "sha256": "49e6574c3dec6061c3d716f94e598e42381a4e57fb17edc995e9a1e564961903",
+      "bytes": 1352
+    },
+    {
+      "path": "skills/cloudflare/references/bindings/api.md",
+      "sha256": "6d82acf4c32c1fa989fe055ced384595aa1ff39c49eeea941fdb6a2cbf3497b9",
+      "bytes": 2423
+    },
+    {
+      "path": "skills/cloudflare/references/bindings/configuration.md",
+      "sha256": "f29c9a7b6c3f0be999d2a68f19e9db989910b025b4aad36e78ceb1ee6c270f2b",
+      "bytes": 2554
+    },
+    {
+      "path": "skills/cloudflare/references/bindings/gotchas.md",
+      "sha256": "6d074cb6f7c11d1fd3551305711d1c7eddd409252ac1c7ea982c0fc4761426a6",
+      "bytes": 3055
+    },
+    {
+      "path": "skills/cloudflare/references/bindings/patterns.md",
+      "sha256": "3febffffb2480603368f23923867b7e9c7af110689d661decf1a4ba8194b762f",
+      "bytes": 2442
+    },
+    {
+      "path": "skills/cloudflare/references/browser-rendering/README.md",
+      "sha256": "9f02f2fedbbda127bba359e43cd07cdc52583164ef813b2ea93a1d476acec09b",
+      "bytes": 1270
+    },
+    {
+      "path": "skills/cloudflare/references/browser-rendering/api.md",
+      "sha256": "8b54c5124e32019131b1d427305c9df0eccf0d0aebefc43a2ee14b4b6068304f",
+      "bytes": 1208
+    },
+    {
+      "path": "skills/cloudflare/references/browser-rendering/configuration.md",
+      "sha256": "97c6c06fdbb5fe8f95b9797f303531e2219f351b196ac001aaaf2627e9eab55d",
+      "bytes": 1330
+    },
+    {
+      "path": "skills/cloudflare/references/browser-rendering/gotchas.md",
+      "sha256": "fccdd456a3c20857a283bfe6465db962d91a3656235a5aa80dc7a46cfb7793da",
+      "bytes": 1931
+    },
+    {
+      "path": "skills/cloudflare/references/browser-rendering/patterns.md",
+      "sha256": "62b3f6dd3feeaa1d405ca43daa4aa7e35fbbe07b7a5c333e6713f07342bb009c",
+      "bytes": 1528
+    },
+    {
+      "path": "skills/cloudflare/references/containers/README.md",
+      "sha256": "a195b97e1b02fec51420cdd811f3ffb7d3cfc0348c563e5bc2e07aad62603a97",
+      "bytes": 1934
+    },
+    {
+      "path": "skills/cloudflare/references/containers/api.md",
+      "sha256": "1a39095498f42eeb66927fc51264eabe61ffd201b73b135b122bd2b8b66385f2",
+      "bytes": 1651
+    },
+    {
+      "path": "skills/cloudflare/references/containers/configuration.md",
+      "sha256": "117259f41d8018d2bc0ce8f8621e1729201ca9150ff206bd40c7ee663b9f6e64",
+      "bytes": 1873
+    },
+    {
+      "path": "skills/cloudflare/references/containers/gotchas.md",
+      "sha256": "376589e45c3f9d27c891fd0f985b27f112c20ef557192cf83a234ea00c72ca2d",
+      "bytes": 2520
+    },
+    {
+      "path": "skills/cloudflare/references/containers/patterns.md",
+      "sha256": "dbb2a488d0fb75d5e822071a92c692699b3483c00c1b446fb8f2020bb881b182",
+      "bytes": 2640
+    },
+    {
+      "path": "skills/cloudflare/references/cron-triggers/README.md",
+      "sha256": "d724efb8824b6fcd3ac65089b8a2f35ec4961bd5b54f63cb31974b1655229565",
+      "bytes": 1546
+    },
+    {
+      "path": "skills/cloudflare/references/cron-triggers/api.md",
+      "sha256": "ccefaace648f6da1b846d3ea7b4f03e4b19d2d84b65c147ac32e871dd17d2b0d",
+      "bytes": 1718
+    },
+    {
+      "path": "skills/cloudflare/references/cron-triggers/configuration.md",
+      "sha256": "4f7c1e7ef5ec5a28451f015cfb7e6f0b5c810147da24e6429a8fe0bb2d7600d2",
+      "bytes": 1705
+    },
+    {
+      "path": "skills/cloudflare/references/cron-triggers/gotchas.md",
+      "sha256": "e4537fe0a884e1ac467446dced294128075598f2d7162021a43a6adcb5ea610e",
+      "bytes": 2399
+    },
+    {
+      "path": "skills/cloudflare/references/cron-triggers/patterns.md",
+      "sha256": "5dca8dae0b8c35c142e1eb6e39816968d41f52bcdb81bcc3c114d3b94bef4c00",
+      "bytes": 2010
+    },
+    {
+      "path": "skills/cloudflare/references/d1/README.md",
+      "sha256": "347ea7c6b9d6ac23b2d5ffeb9b1999d846171e8cd7d3d3ce90f4e9971b536fcf",
+      "bytes": 1433
+    },
+    {
+      "path": "skills/cloudflare/references/d1/api.md",
+      "sha256": "554d2e44ed907fe597b76368b9f9744f9fb4d189aad7bc91d0d865a38aa403ff",
+      "bytes": 1954
+    },
+    {
+      "path": "skills/cloudflare/references/d1/configuration.md",
+      "sha256": "89f6ddc7eb1995cb616d7ae36c479c3891227337856cc8cb629811fa83e00589",
+      "bytes": 2090
+    },
+    {
+      "path": "skills/cloudflare/references/d1/gotchas.md",
+      "sha256": "49d0dddf3549f88419911d4e15db404ac7c7cc4452bc9fe2d6a87c76adbbfb66",
+      "bytes": 2608
+    },
+    {
+      "path": "skills/cloudflare/references/d1/patterns.md",
+      "sha256": "dd4bad7c7dc0c61fd081e6cb2edb9c1898c3bd3b3a17d301cd22c997d4088e79",
+      "bytes": 2434
+    },
+    {
+      "path": "skills/cloudflare/references/hyperdrive/README.md",
+      "sha256": "d02307c2b912e2e39f0ca45e5d9ba30878efa6d9974d7afa2ffe4817ff7352ed",
+      "bytes": 2493
+    },
+    {
+      "path": "skills/cloudflare/references/hyperdrive/api.md",
+      "sha256": "076723505ca605827042f2094456e4421af3258e06f0592a3519227f17630c57",
+      "bytes": 3203
+    },
+    {
+      "path": "skills/cloudflare/references/hyperdrive/configuration.md",
+      "sha256": "cd0999f8afe3b58ec0caa82541878eb09f5f1a61a12defdd2fc9380916e8a3da",
+      "bytes": 4077
+    },
+    {
+      "path": "skills/cloudflare/references/hyperdrive/gotchas.md",
+      "sha256": "e733f059104c0647550ad2c59c23eb8fb666bf0dfba84208da3f62ad8bd219bf",
+      "bytes": 3601
+    },
+    {
+      "path": "skills/cloudflare/references/hyperdrive/patterns.md",
+      "sha256": "47ead78cd1b86acc52194de4cf94b7e6297cd74fdc33797275353fc8b2d9677c",
+      "bytes": 2801
+    },
+    {
+      "path": "skills/cloudflare/references/images/README.md",
+      "sha256": "d53622e2cb9dcc2c2ffadf57a030ea17a6f4d89e910f987d82b05c364be137cf",
+      "bytes": 983
+    },
+    {
+      "path": "skills/cloudflare/references/images/api.md",
+      "sha256": "4a5c5e459c39e930469bf9e4b76f2929a090e0a023fa24c58c42057cd743333a",
+      "bytes": 1627
+    },
+    {
+      "path": "skills/cloudflare/references/images/configuration.md",
+      "sha256": "34a88630a08cfcf1c0fd88e381fc254dab42338b6a9b9888e12512b61bb7a09f",
+      "bytes": 2143
+    },
+    {
+      "path": "skills/cloudflare/references/images/gotchas.md",
+      "sha256": "0ea3c3102fa8cdf913299711491cdbfc590f52e4655931dedc0661523f7cc13b",
+      "bytes": 2280
+    },
+    {
+      "path": "skills/cloudflare/references/images/patterns.md",
+      "sha256": "f9b90bfb22521249919e1398726b248219bf6fa080a749af2b8cc403eeafd32e",
+      "bytes": 1885
+    },
+    {
+      "path": "skills/cloudflare/references/kv/README.md",
+      "sha256": "5646cca1a630d61d69da22161ade1aa588ae7c8e330e5358b7f369d710ef69bb",
+      "bytes": 1536
+    },
+    {
+      "path": "skills/cloudflare/references/kv/api.md",
+      "sha256": "941bdc99c1369dc93c43366f6538eebfcbdb99ff989306e28e11255daf246697",
+      "bytes": 1782
+    },
+    {
+      "path": "skills/cloudflare/references/kv/configuration.md",
+      "sha256": "f4184c419e907ff67ef33c5f5b88553b001f0130c14546e06d7ff4fa63d217f2",
+      "bytes": 1722
+    },
+    {
+      "path": "skills/cloudflare/references/kv/gotchas.md",
+      "sha256": "d89b1a9d16abe805f168b64d89173de7e6f2c0583d572290c2cde19ebd1ba091",
+      "bytes": 2489
+    },
+    {
+      "path": "skills/cloudflare/references/kv/patterns.md",
+      "sha256": "d967bb515b3f8596f3efcd567e5a0a87f6c8bd7cce751bb0fc713d2ae843632a",
+      "bytes": 2932
+    },
+    {
+      "path": "skills/cloudflare/references/miniflare/README.md",
+      "sha256": "353c726b5e4b252901c4650f1e1755a89bf6c6f248fcec70ac2e9758971efbf7",
+      "bytes": 1614
+    },
+    {
+      "path": "skills/cloudflare/references/miniflare/api.md",
+      "sha256": "96410f7e05d6413930c53b1b70aa0d9de68b0081786f6fca76e321d0c4bc7f3d",
+      "bytes": 1872
+    },
+    {
+      "path": "skills/cloudflare/references/miniflare/configuration.md",
+      "sha256": "844a14a117dcec45c657bc562b0b35aac04d12a27a7b7692405dc92afd1000c0",
+      "bytes": 2196
+    },
+    {
+      "path": "skills/cloudflare/references/miniflare/gotchas.md",
+      "sha256": "42dec8c5747a053a879eb28ad1f5e09f18cf14bc81a1652f7bc20fb9e99839d4",
+      "bytes": 2392
+    },
+    {
+      "path": "skills/cloudflare/references/miniflare/patterns.md",
+      "sha256": "afa967d3ba9b01ab057d683b6b92b4a961738da19873cb76f1cedb629561e572",
+      "bytes": 2296
+    },
+    {
+      "path": "skills/cloudflare/references/observability/README.md",
+      "sha256": "7a89cc5ce7aa8faa1f1e36ed8d4d4f42313f7bb3a45b6203f3c1f9bd37180792",
+      "bytes": 2565
+    },
+    {
+      "path": "skills/cloudflare/references/observability/api.md",
+      "sha256": "168510bf1bc1d0cb8a4e16d7bfdec76f8ca02c3379ebe9cd1167e2043268874b",
+      "bytes": 2264
+    },
+    {
+      "path": "skills/cloudflare/references/observability/configuration.md",
+      "sha256": "5c0187482a0dc128321c5ac846011084bedf131e75090f6a84899b7e43bec2ed",
+      "bytes": 2517
+    },
+    {
+      "path": "skills/cloudflare/references/observability/gotchas.md",
+      "sha256": "47cc66515778aff2481cbdad04428392e44f13d63563dd3bc3e6b636a612ce0c",
+      "bytes": 3825
+    },
+    {
+      "path": "skills/cloudflare/references/observability/patterns.md",
+      "sha256": "9d16a23e7e7e32441e9f45ca2c67c09b473f54cecdfecd5450117f1ae5060c4d",
+      "bytes": 3100
+    },
+    {
+      "path": "skills/cloudflare/references/pages-functions/README.md",
+      "sha256": "45898747692e8269e846bb31c701084a29e8a785a423e7d5926d120e2a24b6e9",
+      "bytes": 1319
+    },
+    {
+      "path": "skills/cloudflare/references/pages-functions/api.md",
+      "sha256": "626867517dbee5912606b8e6a8090ce905daf7a9bcd7c4248f233d753ed09d06",
+      "bytes": 1154
+    },
+    {
+      "path": "skills/cloudflare/references/pages-functions/configuration.md",
+      "sha256": "91ec1a833f5e2a1149713917cd3f65810ba6a88b6c132c59c6885e9a66fb9aa9",
+      "bytes": 1286
+    },
+    {
+      "path": "skills/cloudflare/references/pages-functions/gotchas.md",
+      "sha256": "6d66736624b97f5ca055a4f361b208f69cef4614ce80dd4eb54428cd069c6549",
+      "bytes": 1677
+    },
+    {
+      "path": "skills/cloudflare/references/pages-functions/patterns.md",
+      "sha256": "413851b9fd542bd242d6b4f663da35012cdcf13175b0536930ce55c174b85a0b",
+      "bytes": 1420
+    },
+    {
+      "path": "skills/cloudflare/references/pages/README.md",
+      "sha256": "8fcd42d68bd027106efefe31e0f2f5e97afc2e4e868a2247a2731f27e817f279",
+      "bytes": 1534
+    },
+    {
+      "path": "skills/cloudflare/references/pages/api.md",
+      "sha256": "fc957494ef33c34bc2607ab8199d6d953a5494ede1bf7f3817310819a8ca2eb3",
+      "bytes": 1104
+    },
+    {
+      "path": "skills/cloudflare/references/pages/configuration.md",
+      "sha256": "1f0ae1a4197795185cfb8a6df9e49c9166b91b30bcf47bcfea56fab30c468e41",
+      "bytes": 1570
+    },
+    {
+      "path": "skills/cloudflare/references/pages/gotchas.md",
+      "sha256": "94cdae626b0f5f62d7ff65b9e2688568479848a653dd065271d92892e2175314",
+      "bytes": 1722
+    },
+    {
+      "path": "skills/cloudflare/references/pages/patterns.md",
+      "sha256": "3e071b0c5774c2ffecb6269ff3b41d0fdf978142408215334f4853f2c3eb4896",
+      "bytes": 1247
+    },
+    {
+      "path": "skills/cloudflare/references/queues/README.md",
+      "sha256": "e252ce1995374902d1d3b76f9e297f6ff8ca740120fd9f047a27d87bb63d4c22",
+      "bytes": 1862
+    },
+    {
+      "path": "skills/cloudflare/references/queues/api.md",
+      "sha256": "2449c0108dd6dbaae908d917670235202dd41ae90d21532241aeb025634d93bf",
+      "bytes": 1801
+    },
+    {
+      "path": "skills/cloudflare/references/queues/configuration.md",
+      "sha256": "666eaa459487f5429cce0ffe1b7d570259ec4003df68faffdab2c1dbac75385e",
+      "bytes": 2404
+    },
+    {
+      "path": "skills/cloudflare/references/queues/gotchas.md",
+      "sha256": "5c0460026c0b31252e0182afac257c80237fdd1ee421beacba1cb274320e26a6",
+      "bytes": 2848
+    },
+    {
+      "path": "skills/cloudflare/references/queues/patterns.md",
+      "sha256": "4c5dbae635292fdf293fa59c367ffd6da0cea7d76669f4d2f06415b44712b2e7",
+      "bytes": 2703
+    },
+    {
+      "path": "skills/cloudflare/references/r2/README.md",
+      "sha256": "66ae4811c899fd61b5e12238c70f981624da003146c698c2c81919933c20f2d3",
+      "bytes": 1705
+    },
+    {
+      "path": "skills/cloudflare/references/r2/api.md",
+      "sha256": "53885985d170f8a73027ee9a5af847764d3f59060e236d120c1ebf2fddbb0f3e",
+      "bytes": 1743
+    },
+    {
+      "path": "skills/cloudflare/references/r2/configuration.md",
+      "sha256": "e961825596a90a49f1529b778f066aba260dd53917d9150869d5a12297927fef",
+      "bytes": 2242
+    },
+    {
+      "path": "skills/cloudflare/references/r2/gotchas.md",
+      "sha256": "90ce92ef7765dfdb9478c57b16b081c6d6d2bb9cc0dbdad4069a1061690ee1ac",
+      "bytes": 3409
+    },
+    {
+      "path": "skills/cloudflare/references/r2/patterns.md",
+      "sha256": "ecc1b176ea100388d8a273b277efa26bfdbe8996afed43715ab1788dd9a0d667",
+      "bytes": 2286
+    },
+    {
+      "path": "skills/cloudflare/references/secrets-store/README.md",
+      "sha256": "d4acb33b2a998867d020f68612404c8f3cf3db7e36cbd6e50f23c29b1b61817c",
+      "bytes": 1851
+    },
+    {
+      "path": "skills/cloudflare/references/secrets-store/api.md",
+      "sha256": "2ad7f7167efbfc6f6a41f9f36af7ebd8c32acdebb8c5dbac0c9d7ae2f49ae867",
+      "bytes": 1905
+    },
+    {
+      "path": "skills/cloudflare/references/secrets-store/configuration.md",
+      "sha256": "d62d66496d3459af92192f5880344d31f2c637e753a6c98da474f3fc800469d9",
+      "bytes": 2460
+    },
+    {
+      "path": "skills/cloudflare/references/secrets-store/gotchas.md",
+      "sha256": "932c27b12e62f9211f36b9e210ea12b4225a000415ac70c2ca4b6f7cf0f9f104",
+      "bytes": 2840
+    },
+    {
+      "path": "skills/cloudflare/references/secrets-store/patterns.md",
+      "sha256": "c5bb3578306be1f5d49261faf7805d838d04d02389d5c77c5810043d7273418d",
+      "bytes": 3085
+    },
+    {
+      "path": "skills/cloudflare/references/skill-feedback.md",
+      "sha256": "599b623d74db11fa30118ba1d5cd147eb155118202a3c788fd2c39d7ee1a85fe",
+      "bytes": 2787
+    },
+    {
+      "path": "skills/cloudflare/references/static-assets/README.md",
+      "sha256": "a89c2c6d79651aac203f75dd08cc2e97bbc5d1688c481ca15fc67808f5a5e324",
+      "bytes": 1729
+    },
+    {
+      "path": "skills/cloudflare/references/static-assets/api.md",
+      "sha256": "93513c4a113c983b452bd851c9bb30dbdeec52ffcfe1dcb6e76f7237ff67be3b",
+      "bytes": 1741
+    },
+    {
+      "path": "skills/cloudflare/references/static-assets/configuration.md",
+      "sha256": "818727ec7feb0b6882033ca436ef9035f3287346cff6191792460a2002be8dc8",
+      "bytes": 2192
+    },
+    {
+      "path": "skills/cloudflare/references/static-assets/gotchas.md",
+      "sha256": "80bcccc104703ea3308324488e79c24e1acf4c79adead5bc2511b3b51840b004",
+      "bytes": 2773
+    },
+    {
+      "path": "skills/cloudflare/references/static-assets/patterns.md",
+      "sha256": "d225146151494401e78433c753910cdef0e8afac7fdc5b2a4350ef0a6d7cc883",
+      "bytes": 2251
+    },
+    {
+      "path": "skills/cloudflare/references/stream/README.md",
+      "sha256": "f651e6b9277980113d3ba26e0b43e46ef557c7bfd205b841be5ac84cf0f92cfd",
+      "bytes": 1818
+    },
+    {
+      "path": "skills/cloudflare/references/stream/api-live.md",
+      "sha256": "810b8567e7956dea126d9d62139686c99ec64ed34d1dd7079cf97a7269558bd8",
+      "bytes": 2153
+    },
+    {
+      "path": "skills/cloudflare/references/stream/api.md",
+      "sha256": "a64914f271e73a7ee6984a8ad64bba4a5023fe404cc40aafe12148883d422d16",
+      "bytes": 2478
+    },
+    {
+      "path": "skills/cloudflare/references/stream/configuration.md",
+      "sha256": "64ce3745c29e8ba1b81de5c1a55f730aa49a91c70d032b722551561138295d2c",
+      "bytes": 2040
+    },
+    {
+      "path": "skills/cloudflare/references/stream/gotchas.md",
+      "sha256": "ee50e8e05f6aeefb568df9ffc7dcb105f17126929701b2c8624660443fb13951",
+      "bytes": 2338
+    },
+    {
+      "path": "skills/cloudflare/references/stream/patterns.md",
+      "sha256": "8112ea776016d8351298fd7e6757c19844ab02b81e23e06e5d4675e74b74e5df",
+      "bytes": 2323
+    },
+    {
+      "path": "skills/cloudflare/references/tail-workers/README.md",
+      "sha256": "9dbfe7b84d5fca81c444a7d69670e31f52163d778abf109c1b0e9ea6de7015f1",
+      "bytes": 1466
+    },
+    {
+      "path": "skills/cloudflare/references/tail-workers/api.md",
+      "sha256": "d444ec811a043e6b85c8d71d711347aa65bb348afd30a71e51037af0b9a6616c",
+      "bytes": 1388
+    },
+    {
+      "path": "skills/cloudflare/references/tail-workers/configuration.md",
+      "sha256": "f4acf480417d97e82a0ec42cf4c14fe910695e516b963f1d2f5aca8fbf843690",
+      "bytes": 1469
+    },
+    {
+      "path": "skills/cloudflare/references/tail-workers/gotchas.md",
+      "sha256": "f46f67a06f6f63beb58ede8510d8c7a1c5cefcfc266e014ca6501ba85d621a23",
+      "bytes": 1601
+    },
+    {
+      "path": "skills/cloudflare/references/tail-workers/patterns.md",
+      "sha256": "b1590c904e881ded5f9e3cc73591890ac0ae1ab9c06d5b8318174b4c02597937",
+      "bytes": 1564
+    },
+    {
+      "path": "skills/cloudflare/references/tunnel/README.md",
+      "sha256": "587de0ca649e3ceb123c4076ee17f71b1e87a82384306cc5cd2fda95b1bd26b2",
+      "bytes": 1547
+    },
+    {
+      "path": "skills/cloudflare/references/tunnel/api.md",
+      "sha256": "34ddb754f12197ff8275c05a47c2e0a73ae8f083969f293849b6303c1af8ff6a",
+      "bytes": 1301
+    },
+    {
+      "path": "skills/cloudflare/references/tunnel/configuration.md",
+      "sha256": "9e1af9503876caffe91a773b4c4ad7d0767e130db46b020334b1aeb6e9eb3371",
+      "bytes": 1369
+    },
+    {
+      "path": "skills/cloudflare/references/tunnel/gotchas.md",
+      "sha256": "3e87041cfe5ba891260bc90ced81db6701cb4c28e349efc308c7db618b8750a4",
+      "bytes": 1572
+    },
+    {
+      "path": "skills/cloudflare/references/tunnel/networking.md",
+      "sha256": "21ef941081debc3a4ab46dc4227557f303302a9cb80e5e74b51fce8c49c56c9a",
+      "bytes": 1504
+    },
+    {
+      "path": "skills/cloudflare/references/tunnel/patterns.md",
+      "sha256": "bb18ec9c06422599cea57cd4c992c4e991c35fd42ef2d1cdce35c5523b5cda61",
+      "bytes": 1513
+    },
+    {
+      "path": "skills/cloudflare/references/vectorize/README.md",
+      "sha256": "5552d78b49b9fd8b309e443d5a1d632d9f229693e3d71115a4482df792f27cd9",
+      "bytes": 2101
+    },
+    {
+      "path": "skills/cloudflare/references/vectorize/api.md",
+      "sha256": "00491120d36d56deccfc1c1095dae28b595df8263bca0748bde1feb601eaa5bb",
+      "bytes": 2135
+    },
+    {
+      "path": "skills/cloudflare/references/vectorize/configuration.md",
+      "sha256": "d62f209c52affa2e554f7ae4166f180892bba795eaaa0360e09e64edfbf11582",
+      "bytes": 2096
+    },
+    {
+      "path": "skills/cloudflare/references/vectorize/gotchas.md",
+      "sha256": "69fde81568edc8004574497ab3e31f3537bac1025990a71081364eeaea2ee9cb",
+      "bytes": 2454
+    },
+    {
+      "path": "skills/cloudflare/references/vectorize/patterns.md",
+      "sha256": "d4efda851fce5e77889a18d5d04654ee40012256accfc9f9c0dc46212b694dd6",
+      "bytes": 2699
+    },
+    {
+      "path": "skills/cloudflare/references/waf/README.md",
+      "sha256": "9cad587f05a333bd82f4b95f446778e34c3ae886d75498470ebc9bfdf9598ddd",
+      "bytes": 1625
+    },
+    {
+      "path": "skills/cloudflare/references/waf/api.md",
+      "sha256": "deeeac5253838dccd91476dd1535b7e9f5734b2bb7ff6cc98c5fdc93df9c0b09",
+      "bytes": 2014
+    },
+    {
+      "path": "skills/cloudflare/references/waf/configuration.md",
+      "sha256": "4da82c579d41340d39e973c9a5d3cf696f7033aa9123ef98da00ccd8d7fb28a5",
+      "bytes": 1966
+    },
+    {
+      "path": "skills/cloudflare/references/waf/gotchas.md",
+      "sha256": "d9f68c3f9492ba4e09d7d9014dfaca011b27f9a3ca92b88bbd119a951fb84eaa",
+      "bytes": 2395
+    },
+    {
+      "path": "skills/cloudflare/references/waf/patterns.md",
+      "sha256": "c3c99dcbffdd6842952c23a8014da74465783af451fb4916f012f64532254329",
+      "bytes": 1944
+    },
+    {
+      "path": "skills/cloudflare/references/workers-ai/README.md",
+      "sha256": "5ac3782a02b880a811567aabc03e39ac5191ff7284eb84966e3457481bd0ee78",
+      "bytes": 1883
+    },
+    {
+      "path": "skills/cloudflare/references/workers-ai/api.md",
+      "sha256": "90bd94aa41d8b22aac1b212a37d4de325e0ccf0211f5062b91ec217322195940",
+      "bytes": 1304
+    },
+    {
+      "path": "skills/cloudflare/references/workers-ai/configuration.md",
+      "sha256": "14ed0fae276fcd69809a01086a36476f5a8d69ad83a03d8479a5b8c119f6e3f3",
+      "bytes": 1624
+    },
+    {
+      "path": "skills/cloudflare/references/workers-ai/gotchas.md",
+      "sha256": "e26ae077e6eff63f18f5a4244300a4f03e4721b8108dfa040347d221b386f411",
+      "bytes": 1949
+    },
+    {
+      "path": "skills/cloudflare/references/workers-ai/patterns.md",
+      "sha256": "8b88df5057cfa1800aed1555b50380ab1207bf9b116fdf9ed2674eb42d13abfc",
+      "bytes": 1732
+    },
+    {
+      "path": "skills/cloudflare/references/workflows/README.md",
+      "sha256": "7cca0a3ab3b69d07b0e88fb5210dee620d728a930632c4bc9679d30178da9d74",
+      "bytes": 1873
+    },
+    {
+      "path": "skills/cloudflare/references/workflows/api.md",
+      "sha256": "56295f97179e0fd0c9d23917b1c0c7b2b0890d6bc639cabd227de289b5970b55",
+      "bytes": 1834
+    },
+    {
+      "path": "skills/cloudflare/references/workflows/configuration.md",
+      "sha256": "297b59fc474f885a6c313212bc22b3485642495dced1ab4919da57c6223a2563",
+      "bytes": 2033
+    },
+    {
+      "path": "skills/cloudflare/references/workflows/gotchas.md",
+      "sha256": "c79c9d5fd29d6332349cb341c02a4b9f1305d7bf94df3f612d99c05f9a22e8a5",
+      "bytes": 2881
+    },
+    {
+      "path": "skills/cloudflare/references/workflows/patterns.md",
+      "sha256": "91ea4976873dc1737173f23762b433e6fdbd3ed8ab989189490325eaeb66815f",
+      "bytes": 2720
+    },
+    {
+      "path": "skills/durable-objects/SKILL.md",
+      "sha256": "ef690603d7d998a25ba9748c79f399bb75d943fe1955ba258167116c101ef98c",
+      "bytes": 6259
+    },
+    {
+      "path": "skills/durable-objects/references/rules.md",
+      "sha256": "8ec51f1270d6014763139236c3fb9f3a21a3bed4054c99b101f392eb5cb363bf",
+      "bytes": 2851
+    },
+    {
+      "path": "skills/durable-objects/references/skill-feedback.md",
+      "sha256": "f46d58cf1c577d576e544a674cd61f5665f4fa9d1e4bffa40e0dcdecf223ba9f",
+      "bytes": 2802
+    },
+    {
+      "path": "skills/durable-objects/references/testing.md",
+      "sha256": "1a99e6a2e1bd7f2fa34573b07ad036e3c2ddcf97df6a42926d737eb2d87b3168",
+      "bytes": 2521
+    },
+    {
+      "path": "skills/durable-objects/references/workers.md",
+      "sha256": "96577e193083aac62a5450a0d75eb6bbfd26477c156114fde2d6718236c75202",
+      "bytes": 7991
+    },
+    {
+      "path": "skills/flagship/SKILL.md",
+      "sha256": "1393bec8d1eeae6e394759da1cd588ffa7ff1efd3f2227aed0335fe51829c87b",
+      "bytes": 8440
+    },
+    {
+      "path": "skills/flagship/references/skill-feedback.md",
+      "sha256": "ba22f62ffa7890a2dd380c70844e337908ba594a6a79753076cc3fdb11277051",
+      "bytes": 2781
+    },
+    {
+      "path": "skills/frameworks-on-cloudflare/SKILL.md",
+      "sha256": "7647e89de06cd1c9794f90b52fea99f9ac9cc2b886231309887cea6108b1f724",
+      "bytes": 6584
+    },
+    {
+      "path": "skills/frameworks-on-cloudflare/references/skill-feedback.md",
+      "sha256": "cef5673f1445b52c6da179d2e87471bc46a035f81844cb5e5fddcaaefcd03bf9",
+      "bytes": 2829
+    },
+    {
+      "path": "skills/gateway-workers/SKILL.md",
+      "sha256": "63f3d183f531ceba625b33761b993264c29c3fc00dbd982e2180767d1e9fb768",
+      "bytes": 4684
+    },
+    {
+      "path": "skills/gateway-workers/references/skill-feedback.md",
+      "sha256": "00dc8edd072df6ad6bab6c0f78bc91e72a8a5d5136bdbeeebb669255b20e23d7",
+      "bytes": 2802
+    },
+    {
+      "path": "skills/k2/SKILL.md",
+      "sha256": "94c199923bd4d3eb836dbdd360a37d254b2249ed9f1cb3e20421ed2d34996587",
+      "bytes": 2602
+    },
+    {
+      "path": "skills/k2/references/skill-feedback.md",
+      "sha256": "a15f88d0d9bdc1f1e748102f78e4e7bbe35fc77a5bae91a7d20d5130a6ff4051",
+      "bytes": 2763
+    },
+    {
+      "path": "skills/nextjs-on-cloudflare/SKILL.md",
+      "sha256": "2e7d42b5a42a871a9ac3f1f638ac4d44e612650544058480164bd4994251a7dd",
+      "bytes": 2898
+    },
+    {
+      "path": "skills/nextjs-on-cloudflare/references/skill-feedback.md",
+      "sha256": "010bdfccb40c6a8c18708a617bc657976a69c2ab66bbe68b23abf65cd249065c",
+      "bytes": 2817
+    },
+    {
+      "path": "skills/programmable-flow-protection/SKILL.md",
+      "sha256": "b508c9313369ee0a5a3de229f21b0f8df03b6d2fed425ea6fb4675bb5b93c7d1",
+      "bytes": 8061
+    },
+    {
+      "path": "skills/programmable-flow-protection/references/skill-feedback.md",
+      "sha256": "61b3436a763a6d83395a785b939d0c740c451f1f81f50084498c05fc9f9fb8eb",
+      "bytes": 2841
+    },
+    {
+      "path": "skills/sandbox-migrate-to-next/SKILL.md",
+      "sha256": "a3afd0eccaf4100ff48613f985c201469365fa58b1747006c49486aecdc5564c",
+      "bytes": 8089
+    },
+    {
+      "path": "skills/sandbox-migrate-to-next/references/skill-feedback.md",
+      "sha256": "65f81b0a00f9414010eb1d57c2da17e34e8f485f8ae12b25facc37ca5f065042",
+      "bytes": 2826
+    },
+    {
+      "path": "skills/sandbox-next/SKILL.md",
+      "sha256": "86e00416e89acf7f77b4d3926301345725abbc6e3dedec81493fd62ee69f1104",
+      "bytes": 6921
+    },
+    {
+      "path": "skills/sandbox-next/references/api-quick-ref.md",
+      "sha256": "b1f2c78d26b0e01a816ea20d47faa64062b8c4055a0236b0e739fa6fb9c63676",
+      "bytes": 2312
+    },
+    {
+      "path": "skills/sandbox-next/references/examples.md",
+      "sha256": "08d1e6776e16931dec2bb637b82a425679ff217081ac1d50182ab94de40f4fc6",
+      "bytes": 526
+    },
+    {
+      "path": "skills/sandbox-next/references/skill-feedback.md",
+      "sha256": "9c69010915f718e00ab9cb65d7ee61af69aaf507ad886446928f582276363ac9",
+      "bytes": 2793
+    },
+    {
+      "path": "skills/sandbox-stable/SKILL.md",
+      "sha256": "be65d5c94fc2baf862b5025a9782188af226778e1a2126dfe8681e2501d8ae0a",
+      "bytes": 9496
+    },
+    {
+      "path": "skills/sandbox-stable/references/skill-feedback.md",
+      "sha256": "4714fe1e2695aff4182fa6eac6b2f0c1e1a7f3b248a08e32a68b64d7cc33f296",
+      "bytes": 2799
+    },
+    {
+      "path": "skills/turnstile-spin/README.md",
+      "sha256": "d7a9b38b31941196696d85769289893612264c218f8c6dd9ead1449ef6ba7ec6",
+      "bytes": 3892
+    },
+    {
+      "path": "skills/turnstile-spin/SKILL.md",
+      "sha256": "077590991a3eb90c362aa380b91e6da334cc6da0001d7a9bc39fed86da13858b",
+      "bytes": 28876
+    },
+    {
+      "path": "skills/turnstile-spin/references/astro.md",
+      "sha256": "6e2faeba9bf9ad24c062c6a723dc37c74644e5843dd7a06164999240e83d7a96",
+      "bytes": 5929
+    },
+    {
+      "path": "skills/turnstile-spin/references/hugo.md",
+      "sha256": "5bc91dca7264de9bcb163d4c8e21a20d64afcad7becdd69926f9c7a09d1bb05c",
+      "bytes": 3852
+    },
+    {
+      "path": "skills/turnstile-spin/references/nextjs-app.md",
+      "sha256": "a8e10a569937efd076c3f32f37b48a8083c8c52918c9aa309b770d35d5a03273",
+      "bytes": 7643
+    },
+    {
+      "path": "skills/turnstile-spin/references/nextjs-pages.md",
+      "sha256": "f6fa729155fa682f6c77b157cbb75492caf172f7451bcc889bc417441a3f02a5",
+      "bytes": 2737
+    },
+    {
+      "path": "skills/turnstile-spin/references/skill-feedback.md",
+      "sha256": "2b5c1b3d1fdc6ec489c2eb9e54951ffaabf6a5db05efaa2bd69f342a44b0afb1",
+      "bytes": 2799
+    },
+    {
+      "path": "skills/turnstile-spin/references/sveltekit.md",
+      "sha256": "da8dbe10014a0a94d25c51e80010ffd4fb5f0719caa7226c42b9dacb3ae8933a",
+      "bytes": 5513
+    },
+    {
+      "path": "skills/turnstile-spin/references/vanilla-html.md",
+      "sha256": "bb01ca94b0e942c0e329c2fcaf50d0c5ff846f1ae166aa6d654d4c962d48fa9d",
+      "bytes": 5756
+    },
+    {
+      "path": "skills/turnstile-spin/scripts/auth-probe.sh",
+      "sha256": "a54d7ab1f6e6ac98a6aeb45498d7bb3568d173669d2d3a7c6a08b56ed2c20182",
+      "bytes": 11270
+    },
+    {
+      "path": "skills/turnstile-spin/scripts/persist-skill.sh",
+      "sha256": "804081c7460d617b31a7bfc110030bd98c356f5781a8bf46f7d282e531499aa3",
+      "bytes": 3696
+    },
+    {
+      "path": "skills/turnstile-spin/scripts/validate.sh",
+      "sha256": "45af59068104650ac8b247cf2059d985fa17960d9c2f3d867287fc296771de81",
+      "bytes": 4438
+    },
+    {
+      "path": "skills/turnstile-spin/scripts/widget-create.sh",
+      "sha256": "ebc3ef13ef99f4f6f93400ce66ffc3848c1913aac0cb0876470c6378cf1d9fed",
+      "bytes": 4149
+    },
+    {
+      "path": "skills/turnstile-spin/tests/test_persist_skill.py",
+      "sha256": "4f056e24454c166c289edac2dc07fb46032bb2b091a8f4cc08f7264be3bdb756",
+      "bytes": 3132
+    },
+    {
+      "path": "skills/turnstile-spin/tests/validation.md",
+      "sha256": "6c6be1c540997fd1d56973bd11dff92856c4256090886bfe9a385e51058fca53",
+      "bytes": 3314
+    },
+    {
+      "path": "skills/web-perf/SKILL.md",
+      "sha256": "0160c9e7f1b73eb80347efd899a6082219d43bb9de30424667c8017628a48469",
+      "bytes": 8446
+    },
+    {
+      "path": "skills/web-perf/references/skill-feedback.md",
+      "sha256": "d9a25e839f2af5f0b92c4af0fb0d5e075befffc711653124440a4586d3695c7f",
+      "bytes": 2781
+    },
+    {
+      "path": "skills/workers-best-practices/SKILL.md",
+      "sha256": "9d536f865544f4bb91e5f98efdffe9f66318d40e50876fd65076ba157fca6557",
+      "bytes": 6291
+    },
+    {
+      "path": "skills/workers-best-practices/references/configuration.md",
+      "sha256": "d6153120cb3b5301652ca3dcafe5f729be1723a7d8b099c866e66be314c78de0",
+      "bytes": 6722
+    },
+    {
+      "path": "skills/workers-best-practices/references/platform-apis.md",
+      "sha256": "9ca9f5a7a82f92de45d310f5e2ee05aa464ddb7a63a737529caa17fff3660f28",
+      "bytes": 3876
+    },
+    {
+      "path": "skills/workers-best-practices/references/runtime-patterns.md",
+      "sha256": "455e270a6a2cb6aaf8db7c7690e6963688ea73602993edd9eb97293de0e36c14",
+      "bytes": 14071
+    },
+    {
+      "path": "skills/workers-best-practices/references/skill-feedback.md",
+      "sha256": "7bc7ac3c0ba025e3d89d4672c734d5359f748cdfc70628028e27e626422a0655",
+      "bytes": 2823
+    },
+    {
+      "path": "skills/workers-development/SKILL.md",
+      "sha256": "67e2ba7afa50e7d212c232b29f70dd1f89705108e4f089f4992c9c112be12ce7",
+      "bytes": 2860
+    },
+    {
+      "path": "skills/workers-development/references/skill-feedback.md",
+      "sha256": "2e195be5de7ec0ac741d8a8d843b476e19e8dc89ebca16e0ca4e6c8c387d98d1",
+      "bytes": 2814
+    },
+    {
+      "path": "skills/workers-profiling/SKILL.md",
+      "sha256": "ff76a20ba270d4023bde680152c60c919a165286ede377820cb79598c7cf1971",
+      "bytes": 2187
+    },
+    {
+      "path": "skills/workers-profiling/references/skill-feedback.md",
+      "sha256": "d0f67417b1e4cb11a4fb9d51d75c442e33d1d838022ad5fd56940a3b7172c8c2",
+      "bytes": 2808
+    },
+    {
+      "path": "skills/wrangler/SKILL.md",
+      "sha256": "b9640d33242a454ea1bdf007175e49e5419c6ba16f6b998e6ca0995d2bef5b7b",
+      "bytes": 12518
+    },
+    {
+      "path": "skills/wrangler/references/skill-feedback.md",
+      "sha256": "f24d02c8beebbc7484c7c9d42e957e7b58c92bcf80798e8b86111b850913a57a",
+      "bytes": 2781
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "6c74de7f0aaede96c6e6c7b82fe8d126e8e86cb27b2480fee589be475f3463ba",
+      "bytes": 1001
     }
   ],
   "body": {

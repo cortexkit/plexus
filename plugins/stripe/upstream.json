@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/stripe/ai.git",
+  "subdirectory": "providers/agent-plugins/plugin",
+  "manifest": "agent-plugins",
+  "commit": "071b938af90f59729b516c2ad48b83580341b5c0",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/connect-recommend",
+    "skills/connect-required-verification-information",
+    "skills/metronome",
+    "skills/stripe-apps",
+    "skills/stripe-best-practices",
+    "skills/stripe-bfcm-dashboard",
+    "skills/stripe-directory",
+    "skills/stripe-docs",
+    "skills/stripe-implementation-planner",
+    "skills/stripe-pay",
+    "skills/stripe-projects"
+  ]
+}

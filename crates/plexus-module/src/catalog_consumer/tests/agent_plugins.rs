@@ -23,9 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const LINEAR: &str = "@cortexkit/plugin-linear";
 const AGENT: &str = "agent_0000000000000001";
-const REPUBLISHED_SERVERS: [(&str, &str, &str); 2] = [
-    ("linear", "Linear", "mcp.linear.app"),
-    ("notion", "Notion", "mcp.notion.com"),
+const REPUBLISHED_SERVERS: [(&str, &str, &str, &str); 2] = [
+    ("linear", "Linear", "mcp.linear.app", "1.0.2"),
+    ("notion", "Notion", "mcp.notion.com", "1.0.1"),
 ];
 
 fn pre_agent_plugin(slug: &str) -> SignedFolder {
@@ -136,14 +136,14 @@ async fn unmarked_exact_installed_old_form_pin_passes_a_generation_check() {
     super::assert_check_refusal(&reply, "manifest_invalid", "body.connector");
 }
 
-fn republished_plugin(slug: &str) -> SignedFolder {
+fn republished_plugin(slug: &str, version: &str) -> SignedFolder {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../plugins")
         .join(slug);
     let next = SignedFolder::from_dir(&path);
     let portable: Value = serde_json::from_slice(&next.members["plugin.json"]).unwrap();
-    assert_eq!(next.pin["version"], "1.0.1");
-    assert_eq!(portable["version"], "1.0.1");
+    assert_eq!(next.pin["version"], version);
+    assert_eq!(portable["version"], version);
     next
 }
 
@@ -151,7 +151,7 @@ fn republish_params(next: &SignedFolder) -> Value {
     json!({"plan_id":"republish","review":"compact/v2","packages":[next.pin]})
 }
 
-fn expected_republish_review(slug: &str, title: &str, host: &str) -> Value {
+fn expected_republish_review(slug: &str, title: &str, host: &str, version: &str) -> Value {
     let url = format!("https://{host}/mcp");
     let need = json!({"provider":"mcp","resource":url});
     json!({"result": {
@@ -161,7 +161,7 @@ fn expected_republish_review(slug: &str, title: &str, host: &str) -> Value {
         "needs": [need],
         "facts": [{
             "package": format!("@cortexkit/plugin-{slug}"),
-            "version": "1.0.1",
+            "version": version,
             "connector": {"name":title,"url":url,"tools":"from_server"},
             "needs": [need],
             "update": null,
@@ -173,7 +173,7 @@ fn expected_republish_review(slug: &str, title: &str, host: &str) -> Value {
 
 #[tokio::test]
 async fn format_only_update_preserves_reviewed_authority_and_fonso_access() {
-    for (slug, title, host) in REPUBLISHED_SERVERS {
+    for (slug, title, host, version) in REPUBLISHED_SERVERS {
         let store = crate::test_support::open_memory_store("format-update");
         let prior = pre_agent_plugin(slug);
         install_pre_agent_plugin(&store, &prior);
@@ -182,11 +182,11 @@ async fn format_only_update_preserves_reviewed_authority_and_fonso_access() {
             store.catalog_plugin_access_state(AGENT, package).unwrap(),
             PluginAccessState::Granted
         );
-        let next = republished_plugin(slug);
-        // The peer serves only 1.0.1. Trying to read either old digest fails the test.
+        let next = republished_plugin(slug, version);
+        // The peer serves only the new package. Trying to read either old digest fails the test.
         let peer = |method: &'static str, params: Value| next.read(method, &params);
         let mut params = republish_params(&next);
-        let mut expected = expected_republish_review(slug, title, host);
+        let mut expected = expected_republish_review(slug, title, host, version);
         let fact = &mut expected["result"]["facts"][0];
         fact["asks"] = json!(false);
         fact["update"] = json!({"from_version":"1.0.0","keeps_access":true,"rows":[]});
@@ -213,9 +213,9 @@ async fn format_only_update_preserves_reviewed_authority_and_fonso_access() {
 
 #[tokio::test]
 async fn republish_without_install_refuses_the_old_form_replaces_pin() {
-    for (slug, _, _) in REPUBLISHED_SERVERS {
+    for (slug, _, _, version) in REPUBLISHED_SERVERS {
         let prior = pre_agent_plugin(slug);
-        let next = republished_plugin(slug);
+        let next = republished_plugin(slug, version);
         let peer = Folders(&[&next, &prior]);
         let mut params = republish_params(&next);
         params["packages"][0]["replaces"] = prior.pin.clone();
@@ -232,10 +232,10 @@ async fn republish_without_install_refuses_the_old_form_replaces_pin() {
 
 #[tokio::test]
 async fn republish_without_install_or_replaces_passes_fresh_check() {
-    for (slug, title, host) in REPUBLISHED_SERVERS {
-        let next = republished_plugin(slug);
+    for (slug, title, host, version) in REPUBLISHED_SERVERS {
+        let next = republished_plugin(slug, version);
         let reply = check_without_fleet(CHECK, &republish_params(&next), &Folders(&[&next])).await;
-        assert_eq!(reply, expected_republish_review(slug, title, host));
+        assert_eq!(reply, expected_republish_review(slug, title, host, version));
     }
 }
 

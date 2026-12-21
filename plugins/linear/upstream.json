@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/linear/gemini-plugin.git",
+  "subdirectory": ".",
+  "manifest": "gemini",
+  "commit": "e014d9cd98b82f3401eb6dd8e25bcf9a6d750405",
+  "ref": "main",
+  "license": "MIT",
+  "skills": ["skills/linear-workspace"]
+}

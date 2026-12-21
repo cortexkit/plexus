@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-linear",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Linear",
   "summary": "Track issues and projects in Linear.",
@@ -13,19 +13,34 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "cadb1586eea3ac9db624ebb50d8f79ce4ee76531b503884a7413e277d7c3ea82",
+      "bytes": 1063
+    },
+    {
       "path": "mcp.json",
       "sha256": "eafabc7e68d61ad0689f0dfa5d4d6d7d9f22968ab4ffc445c4be7bf4c6650d80",
       "bytes": 360
     },
     {
       "path": "plugin.json",
-      "sha256": "12bb9f67cea2f9ff628d6912cda3954df701151309a2740ef21f1aa996a03dae",
+      "sha256": "b1d8fc4e923e32a689583e76a017af459671a0962c0c12b4c8731c90e9e00bc7",
       "bytes": 224
     },
     {
       "path": "skills/linear-guide/SKILL.md",
-      "sha256": "4830c33756c79b51db89fe7a441d307ff2640d078f6b3e61b66e2abb12ba53aa",
-      "bytes": 397
+      "sha256": "2fc3ff5af22d650f9e8f6e4abeaa00d83718b3d6a7259971b31ebd3ab2e5845b",
+      "bytes": 445
+    },
+    {
+      "path": "skills/linear-workspace/SKILL.md",
+      "sha256": "d82bdc7ffbb23844274bb1f0879b5fa433decb1a591c8b71ded6136d5a63d05f",
+      "bytes": 3214
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "848c15f5b887eee1b45a2e5dfce58d7be2ea12df248b3e50b40de7149ff60bba",
+      "bytes": 262
     }
   ],
   "body": {

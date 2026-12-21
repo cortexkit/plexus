@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/getsentry/plugin-claude.git",
+  "subdirectory": ".",
+  "manifest": "claude",
+  "commit": "d2388177a1d6b2726d55befcb829908bda149ed8",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/sentry-create-alert",
+    "skills/sentry-debug-issue",
+    "skills/sentry-fix-stack-traces",
+    "skills/sentry-get-started",
+    "skills/sentry-instrument",
+    "skills/sentry-otel-exporter-setup",
+    "skills/sentry-setup-releases",
+    "skills/sentry-snapshots-cocoa"
+  ],
+  "server_url": {
+    "use": "https://mcp.sentry.dev/mcp",
+    "vendor": "https://mcp.sentry.dev/mcp?utm_source=plugin",
+    "reason": "Omit the vendor tracking query; sign-in is bound to the address without it."
+  }
+}

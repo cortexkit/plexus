@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-stripe",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Stripe",
   "summary": "Look up and manage customers, payments, invoices and products in Stripe.",
@@ -13,19 +13,239 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "04460ff88cf26c5801e062b9b2847bfebd3f08c1432f97dc0124edfbbb6d671b",
+      "bytes": 1080
+    },
+    {
       "path": "mcp.json",
       "sha256": "c8914b956b74a16190e1490fde502499187db86f9d9f2c46a61ecb13d5858afc",
       "bytes": 357
     },
     {
       "path": "plugin.json",
-      "sha256": "e1f6741da8cfbe0098eeb71a15e7e91e2589f6cc32d44ab08f6b3f4e59a8a373",
+      "sha256": "69815dfaea19ad6ed3acf707e95fa5792ac53265261a5d366ae0310abaa461e7",
       "bytes": 260
     },
     {
+      "path": "skills/connect-recommend/SKILL.md",
+      "sha256": "d6da822dc55b03fd163663c64ed2a0bfb8c317bc531842aed2942c5141079d91",
+      "bytes": 23468
+    },
+    {
+      "path": "skills/connect-recommend/references/account-types.md",
+      "sha256": "80874f610f3705f8f9b136c2f3891d95e4950477581cbf217cea497820a0b824",
+      "bytes": 19020
+    },
+    {
+      "path": "skills/connect-recommend/references/charge-patterns.md",
+      "sha256": "cab498b99cdd3fa2a2a164c68f8882c4168307069fa2392e8ad95f62e01e7958",
+      "bytes": 12634
+    },
+    {
+      "path": "skills/connect-recommend/references/company-researcher.md",
+      "sha256": "8d00da0791a5151fd6fab6e87bd397160ff6c3d8198fc60e37cbaad5a877c28b",
+      "bytes": 7833
+    },
+    {
+      "path": "skills/connect-recommend/references/compatibility-matrix.md",
+      "sha256": "551e3ff78924eb89d375d4a6b3dbb4ba21ee6560a513b49ca0a6b2be10442afb",
+      "bytes": 17244
+    },
+    {
+      "path": "skills/connect-recommend/references/decision-matrix.md",
+      "sha256": "0e4b4700d4a8d2dc8f34a6ff3279a1dbb081419a05e51f0fc1c8105e08b44f24",
+      "bytes": 38157
+    },
+    {
+      "path": "skills/connect-recommend/references/discovery-questions.md",
+      "sha256": "0e6b815ff2d47ffaea482c9b183983c21728773ac064eae1d779822cda58e449",
+      "bytes": 20265
+    },
+    {
+      "path": "skills/connect-recommend/references/recommendation-template.md",
+      "sha256": "c1ec4a22f04b728c198383b2ecac4921e11d6e73c5c28bc7a8af44c591f2d3ab",
+      "bytes": 17712
+    },
+    {
+      "path": "skills/connect-recommend/references/terminology-rules.md",
+      "sha256": "dc89a0370ac4dc2f3803ec0eb2501e41075e06f45bb6be5b54e320cf6427816c",
+      "bytes": 9109
+    },
+    {
+      "path": "skills/connect-required-verification-information/SKILL.md",
+      "sha256": "42db22dc6c2daf4619aa1628cbd06643bbf54f1b19ba08057da109b2100884e5",
+      "bytes": 28842
+    },
+    {
+      "path": "skills/metronome/SKILL.md",
+      "sha256": "1aa0b126bd9eb301575aa17443d5ef50529852f534a7c1fa12ce5f3b6022a697",
+      "bytes": 12986
+    },
+    {
+      "path": "skills/stripe-apps/SKILL.md",
+      "sha256": "b071c045b76d353c05e3878c0210bcde6b56e8886af529459e928705112bedc8",
+      "bytes": 7764
+    },
+    {
+      "path": "skills/stripe-apps/references/authentication.md",
+      "sha256": "68e530ff1c2866ed0846351407fdad717ecad3b6e246454fca17304856936656",
+      "bytes": 4750
+    },
+    {
+      "path": "skills/stripe-apps/references/backend.md",
+      "sha256": "bcd6ccda5f043c3583d5b1eefbfc5c43efd4d1876361485c595754515a00de12",
+      "bytes": 4457
+    },
+    {
+      "path": "skills/stripe-apps/references/canonical-docs.md",
+      "sha256": "1c7a68d2577afaaac660bb201ad3af69452161c8cf373a44f4a282bf56e9c093",
+      "bytes": 4478
+    },
+    {
+      "path": "skills/stripe-apps/references/discovery.md",
+      "sha256": "e2b16883adc66c3940a5cad34b1e4229ff8e8ba23f3ca1f72f8155f84b9f02fd",
+      "bytes": 9751
+    },
+    {
+      "path": "skills/stripe-apps/references/extension-types.md",
+      "sha256": "1f51c4ef3ca60bde4f226d1456e10a09806dbd7c0d2724ff972bfd0eda457f4a",
+      "bytes": 5245
+    },
+    {
+      "path": "skills/stripe-apps/references/feedback.md",
+      "sha256": "590c74e49dc00150f3315df1b34636d75b733039f0d76bce582e8564928157dc",
+      "bytes": 1977
+    },
+    {
+      "path": "skills/stripe-apps/references/onboarding-ux.md",
+      "sha256": "ab0a03d223fdd1caee10f1f0e75663d8efa7f41d9b5cfa7b8a2a31166d3c8011",
+      "bytes": 2732
+    },
+    {
+      "path": "skills/stripe-apps/references/publishing.md",
+      "sha256": "959865b921f68ee3bffdb4fa5baa66c6703e8e08daad0db3504520ea8f1c1441",
+      "bytes": 5814
+    },
+    {
+      "path": "skills/stripe-apps/references/script-extensions.md",
+      "sha256": "26ebf9b160c89450cb3b5cb3f8111cdc0d3d688cfb03b9531390d290f8240054",
+      "bytes": 7512
+    },
+    {
+      "path": "skills/stripe-apps/references/ui-extensions.md",
+      "sha256": "df11a9cb27592f8faca047aa93df4611fdef340447d80e16fa2f84b403aca664",
+      "bytes": 21188
+    },
+    {
+      "path": "skills/stripe-apps/references/webhooks.md",
+      "sha256": "11e4a8486582cf187f01b820519996eb35f1763eb24c1b863e1c35a28d48e020",
+      "bytes": 3489
+    },
+    {
+      "path": "skills/stripe-apps/references/workflow.md",
+      "sha256": "a53c3cf0263745ebd0877a72b105f3ad8e5538b19e296a2bedd6ef64f77e1d53",
+      "bytes": 8436
+    },
+    {
+      "path": "skills/stripe-best-practices/SKILL.md",
+      "sha256": "0b73cc40793e150c6500b79a5f531eff47222d6710f512a1cc2827624d6b59f1",
+      "bytes": 7005
+    },
+    {
+      "path": "skills/stripe-best-practices/references/atlas.md",
+      "sha256": "eea5aeb9c7e958dfd54241bc36aa316974592cffe915362fe811459b9e745722",
+      "bytes": 1949
+    },
+    {
+      "path": "skills/stripe-best-practices/references/billing.md",
+      "sha256": "f70be3bd4b29cce746d8cfcb037d722efd7ba29f6513f28979da6316766ad7e9",
+      "bytes": 10660
+    },
+    {
+      "path": "skills/stripe-best-practices/references/connect.md",
+      "sha256": "05b081c1272091e21aec92c1c7d09ac904d9b691e4a2210cab2a3b039ed4a6d6",
+      "bytes": 14097
+    },
+    {
+      "path": "skills/stripe-best-practices/references/payments.md",
+      "sha256": "5797b68695e6a542b17f92efd086dda970d64336ad910100c811e8415ef21586",
+      "bytes": 9275
+    },
+    {
+      "path": "skills/stripe-best-practices/references/security.md",
+      "sha256": "c460390214fa8288829b57bafec4460d96c1f6cbe4357b9b4345e796086e4e02",
+      "bytes": 10395
+    },
+    {
+      "path": "skills/stripe-best-practices/references/tax.md",
+      "sha256": "17a32511f3a139932a8c1f62f47ccb00ebd7944132907eb75bda0dc79f7f7118",
+      "bytes": 27212
+    },
+    {
+      "path": "skills/stripe-best-practices/references/treasury.md",
+      "sha256": "ccd38ef29a654b2c59bde4d56e5537af6a89f10a7297ed0b87c3b9e9f2bb8ffa",
+      "bytes": 793
+    },
+    {
+      "path": "skills/stripe-bfcm-dashboard/SKILL.md",
+      "sha256": "b5c9dd7535dcb160abb19cf8a4ecd5174f122ee8132b4c7f50680d58c5d7c338",
+      "bytes": 9880
+    },
+    {
+      "path": "skills/stripe-bfcm-dashboard/references/dashboard-design.md",
+      "sha256": "721633920d7745755ac796c3a8388b37a8feb742a5ceb3170a08c1d2b6f15547",
+      "bytes": 16364
+    },
+    {
+      "path": "skills/stripe-bfcm-dashboard/references/dashboard-output.md",
+      "sha256": "37f75bc9a71df03b98874e5be2a200c11630a378d71576bc5571be390541383d",
+      "bytes": 13813
+    },
+    {
+      "path": "skills/stripe-bfcm-dashboard/references/queries.md",
+      "sha256": "55d75613abecbe569814bd875684d4c1840fa401443874e651279b947654eec0",
+      "bytes": 28452
+    },
+    {
+      "path": "skills/stripe-directory/SKILL.md",
+      "sha256": "205aab2676ba1750ac60f9446a1ff9a672301a6978e51aaefd82933f197f4871",
+      "bytes": 16184
+    },
+    {
+      "path": "skills/stripe-docs/SKILL.md",
+      "sha256": "af38e784edcdb2f1b273825705c749c1fb3a2614a25875d0705abde02eaa603f",
+      "bytes": 1356
+    },
+    {
       "path": "skills/stripe-guide/SKILL.md",
-      "sha256": "61965e21cb41e75b3d99e2e29162d4c977dac0bbea1661ed6524d70d5fe84745",
-      "bytes": 412
+      "sha256": "8834cce578bd8424bdb0a011894d8476ab2efeeae4758d3ab5cf8cd5639cb8d1",
+      "bytes": 518
+    },
+    {
+      "path": "skills/stripe-implementation-planner/SKILL.md",
+      "sha256": "f82b5db89bfe882ed78df98b8d48e707c72a862f3e88799195f86002ed96579d",
+      "bytes": 6480
+    },
+    {
+      "path": "skills/stripe-pay/SKILL.md",
+      "sha256": "9a5694730f8ca7b6e8a782110041ec4c4d6867e335863a6b47e9dd90a4aea482",
+      "bytes": 5268
+    },
+    {
+      "path": "skills/stripe-projects/SKILL.md",
+      "sha256": "f72d3b819614672f5cc68f75b56f64d8528989b84bb661bfe31ab0aa7a99d125",
+      "bytes": 6210
+    },
+    {
+      "path": "skills/stripe-projects/references/stripe-projects-cli.md",
+      "sha256": "36ac77338a9c8ccf1ed355055e7d077b8fb3928abde6bdf576056a1353adb085",
+      "bytes": 6575
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "b7f3c16039955b760f29ac6aeffb230a143c79b22a536db0e5d11f1c8a1f34a4",
+      "bytes": 630
     }
   ],
   "body": {

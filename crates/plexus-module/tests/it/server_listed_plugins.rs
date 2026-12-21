@@ -5,7 +5,7 @@ use plexus_core::{
 };
 use plexus_module::catalog_consumer_test_support;
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeSet, fs, path::PathBuf};
 
 #[path = "../support/package_archive.rs"]
 mod archive;
@@ -211,15 +211,53 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             .unwrap()
             .starts_with(&format!("---\nname: {folder}\n")));
         let files = ck["files"].as_array().unwrap();
-        assert_eq!(files.len(), 3);
+        if !dir.join("upstream.json").exists() {
+            assert_eq!(files.len(), 3);
+        }
         for path in ["plugin.json", "mcp.json", guide] {
-            let file = files.iter().find(|f| f["path"] == path).unwrap();
-            let data = fs::read(dir.join(path)).unwrap();
+            assert!(files.iter().any(|f| f["path"] == path));
+        }
+        for file in files {
+            let data = fs::read(dir.join(file["path"].as_str().unwrap())).unwrap();
             assert_eq!(file["bytes"], data.len());
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
     assert_eq!(count, 39);
+}
+
+#[test]
+fn vendored_packages_list_the_selected_vendor_skills() {
+    for (plugin, expected_count) in [
+        ("cloudflare", 25),
+        ("stripe", 11),
+        ("sentry", 8),
+        ("linear", 1),
+    ] {
+        let dir = plugin_dir(plugin);
+        let upstream: Value =
+            serde_json::from_slice(&fs::read(dir.join("upstream.json")).unwrap()).unwrap();
+        let ck: Value = serde_json::from_slice(&fs::read(dir.join("ck.json")).unwrap()).unwrap();
+        let guide = ck["body"]["capability"]["guide"].as_str().unwrap();
+        let vendor: BTreeSet<_> = ck["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|file| {
+                let path = file["path"].as_str().unwrap();
+                let folder = path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")?;
+                (path != guide && !folder.contains('/')).then_some(folder)
+            })
+            .collect();
+        let expected: BTreeSet<_> = upstream["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().unwrap().rsplit('/').next().unwrap())
+            .collect();
+        assert_eq!(expected.len(), expected_count, "{plugin}");
+        assert_eq!(vendor, expected, "{plugin}");
+    }
 }
 
 async fn check_package(plugin: &str, title: &str, url: &str) {
@@ -249,16 +287,23 @@ async fn check_package_review(
     let manifest = fs::read(dir.join("ck.json")).unwrap();
     let ck: Value = serde_json::from_slice(&manifest).unwrap();
     let guide_path = ck["body"]["capability"]["guide"].as_str().unwrap();
-    let mcp = fs::read(dir.join("mcp.json")).unwrap();
-    let portable = fs::read(dir.join("plugin.json")).unwrap();
-    let guide = fs::read(dir.join(guide_path)).unwrap();
-    let members = [
-        ("ck.json", manifest.as_slice()),
-        ("mcp.json", mcp.as_slice()),
-        ("plugin.json", portable.as_slice()),
-        (guide_path, guide.as_slice()),
-    ];
-    let (archive, ranges) = package_archive(members);
+    let inventory: Vec<_> = ck["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| {
+            let path = file["path"].as_str().unwrap();
+            (path, fs::read(dir.join(path)).unwrap())
+        })
+        .collect();
+    let members: Vec<_> = std::iter::once(("ck.json", manifest.as_slice()))
+        .chain(
+            inventory
+                .iter()
+                .map(|(path, data)| (*path, data.as_slice())),
+        )
+        .collect();
+    let (archive, ranges) = package_archive(members.iter().copied());
     let manifest_sha256 = sha256_hex(&manifest);
     let archive_sha256 = sha256_hex(&archive);
     let name = format!("@cortexkit/plugin-{plugin}");
@@ -306,16 +351,18 @@ async fn check_package_review(
     );
     assert_eq!(result["needs"], needs);
 
-    let version = if matches!(plugin, "linear" | "notion" | "cloudflare") {
-        "1.0.1"
-    } else {
-        "1.0.0"
+    let version = match plugin {
+        "linear" => "1.0.2",
+        "notion" | "cloudflare" | "stripe" | "sentry" => "1.0.1",
+        _ => "1.0.0",
     };
     assert_eq!(ck["version"], version, "{plugin}");
     let capability = &ck["body"]["capability"];
     assert_eq!(capability["tag"], plugin_capability_tag(&name, 1).unwrap());
     assert_eq!(ck["title"], title);
-    let guide_text = std::str::from_utf8(&guide).unwrap();
+    let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
+    let guide = member(guide_path);
+    let guide_text = std::str::from_utf8(guide).unwrap();
     let (front_matter, prose) = guide_text
         .strip_prefix("---\n")
         .unwrap()
@@ -325,7 +372,7 @@ async fn check_package_review(
     assert!(prose.len() < 1_500);
     assert!(guide.len() <= 16_384);
 
-    let mcp: Value = serde_json::from_slice(&mcp).unwrap();
+    let mcp: Value = serde_json::from_slice(member("mcp.json")).unwrap();
     let server = &mcp["mcpServers"][plugin];
     assert_eq!(server["type"], "streamable-http");
     assert_eq!(server["url"], url);

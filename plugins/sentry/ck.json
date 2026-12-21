@@ -1,11 +1,11 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-sentry",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Sentry",
   "summary": "Read and manage Sentry issues and errors.",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,1114 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "d4a59a34056a3a4943d7b5fff9c4125432692069c811fcbabd5385d890ccfcbd",
+      "bytes": 1100
+    },
+    {
+      "path": "LICENSE-APACHE-2.0",
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+      "bytes": 10280
+    },
+    {
+      "path": "README.md",
+      "sha256": "265db6c52fe30e1071cc71140c71ad89fd1f4998d75d204da40cd4f5b727b9b9",
+      "bytes": 452
+    },
+    {
       "path": "mcp.json",
       "sha256": "df8fadb03b71b159f5f11341859c721b90d6c09d9be8dd237cafc6e541300680",
       "bytes": 360
     },
     {
       "path": "plugin.json",
-      "sha256": "ce11aa5c3846bcbdc5e8d30bffe98bda21ace7abd125e2f8f5526fe4bf4cbca8",
-      "bytes": 229
+      "sha256": "7730784a170cceb05fcbe2936826ff209f88e92509963c33c79166b6473f29df",
+      "bytes": 244
+    },
+    {
+      "path": "skills/sentry-create-alert/SKILL.md",
+      "sha256": "e00b85ebc74ef64b41f5744feb94db1ff59b213361fdff7b2c45424a53f7dfae",
+      "bytes": 7445
+    },
+    {
+      "path": "skills/sentry-debug-issue/SKILL.md",
+      "sha256": "7fd7a690060fa09178ae92daabe96a61b6957d66ab40e21e93ddf8c906f3ec78",
+      "bytes": 9036
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/ai-monitoring.md",
+      "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12",
+      "bytes": 6578
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/choosing-a-signal.md",
+      "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12",
+      "bytes": 5299
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/crons.md",
+      "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75",
+      "bytes": 3804
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/data-scrubbing.md",
+      "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349",
+      "bytes": 1981
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/errors.md",
+      "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1",
+      "bytes": 1994
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/logging.md",
+      "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f",
+      "bytes": 4833
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/metrics.md",
+      "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763",
+      "bytes": 2692
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/monitors.md",
+      "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04",
+      "bytes": 3909
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/profiling.md",
+      "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e",
+      "bytes": 1901
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/reduce-volume.md",
+      "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf",
+      "bytes": 2566
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/releases.md",
+      "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b",
+      "bytes": 2150
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/session-replay.md",
+      "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430",
+      "bytes": 1846
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/tracing.md",
+      "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888",
+      "bytes": 3367
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/uptime.md",
+      "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a",
+      "bytes": 5758
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/concepts/user-feedback.md",
+      "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13",
+      "bytes": 1685
+    },
+    {
+      "path": "skills/sentry-debug-issue/references/search-query-language.md",
+      "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614",
+      "bytes": 12925
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/SKILL.md",
+      "sha256": "5b9fa2d3bf1d8d94f39a42831a1aec91fab9cad1370029ccfb40357ac02a8c30",
+      "bytes": 4945
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/auth-token.md",
+      "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8",
+      "bytes": 3272
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/ai-monitoring.md",
+      "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12",
+      "bytes": 6578
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/choosing-a-signal.md",
+      "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12",
+      "bytes": 5299
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/crons.md",
+      "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75",
+      "bytes": 3804
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/data-scrubbing.md",
+      "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349",
+      "bytes": 1981
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/errors.md",
+      "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1",
+      "bytes": 1994
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/logging.md",
+      "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f",
+      "bytes": 4833
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/metrics.md",
+      "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763",
+      "bytes": 2692
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/monitors.md",
+      "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04",
+      "bytes": 3909
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/profiling.md",
+      "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e",
+      "bytes": 1901
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/reduce-volume.md",
+      "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf",
+      "bytes": 2566
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/releases.md",
+      "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b",
+      "bytes": 2150
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/session-replay.md",
+      "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430",
+      "bytes": 1846
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/tracing.md",
+      "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888",
+      "bytes": 3367
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/uptime.md",
+      "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a",
+      "bytes": 5758
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/concepts/user-feedback.md",
+      "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13",
+      "bytes": 1685
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/android.md",
+      "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370",
+      "bytes": 3115
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/apple.md",
+      "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb",
+      "bytes": 4316
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/dotnet.md",
+      "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d",
+      "bytes": 3350
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/flutter.md",
+      "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72",
+      "bytes": 2793
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/index.md",
+      "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892",
+      "bytes": 4898
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/javascript.md",
+      "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440",
+      "bytes": 4120
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/matching.md",
+      "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa",
+      "bytes": 4006
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/debug-artifacts/react-native.md",
+      "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7",
+      "bytes": 3211
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/sdk-docs.md",
+      "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476",
+      "bytes": 5855
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/search-query-language.md",
+      "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614",
+      "bytes": 12925
+    },
+    {
+      "path": "skills/sentry-fix-stack-traces/references/setup-verification.md",
+      "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4",
+      "bytes": 5740
+    },
+    {
+      "path": "skills/sentry-get-started/SKILL.md",
+      "sha256": "5ab4fd2411bc33fc6a31a3e85a552e1d5f78df8066079a1238be0cfd2ce03757",
+      "bytes": 13355
+    },
+    {
+      "path": "skills/sentry-get-started/references/auth-token.md",
+      "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8",
+      "bytes": 3272
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/ai-monitoring.md",
+      "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12",
+      "bytes": 6578
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/choosing-a-signal.md",
+      "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12",
+      "bytes": 5299
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/crons.md",
+      "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75",
+      "bytes": 3804
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/data-scrubbing.md",
+      "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349",
+      "bytes": 1981
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/errors.md",
+      "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1",
+      "bytes": 1994
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/logging.md",
+      "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f",
+      "bytes": 4833
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/metrics.md",
+      "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763",
+      "bytes": 2692
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/monitors.md",
+      "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04",
+      "bytes": 3909
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/profiling.md",
+      "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e",
+      "bytes": 1901
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/reduce-volume.md",
+      "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf",
+      "bytes": 2566
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/releases.md",
+      "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b",
+      "bytes": 2150
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/session-replay.md",
+      "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430",
+      "bytes": 1846
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/tracing.md",
+      "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888",
+      "bytes": 3367
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/uptime.md",
+      "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a",
+      "bytes": 5758
+    },
+    {
+      "path": "skills/sentry-get-started/references/concepts/user-feedback.md",
+      "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13",
+      "bytes": 1685
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/android.md",
+      "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370",
+      "bytes": 3115
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/apple.md",
+      "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb",
+      "bytes": 4316
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/dotnet.md",
+      "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d",
+      "bytes": 3350
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/flutter.md",
+      "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72",
+      "bytes": 2793
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/index.md",
+      "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892",
+      "bytes": 4898
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/javascript.md",
+      "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440",
+      "bytes": 4120
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/matching.md",
+      "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa",
+      "bytes": 4006
+    },
+    {
+      "path": "skills/sentry-get-started/references/debug-artifacts/react-native.md",
+      "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7",
+      "bytes": 3211
+    },
+    {
+      "path": "skills/sentry-get-started/references/first-error-setup.md",
+      "sha256": "c3605e7919c3a2663933ef2728ec2b4dea45bd7f650e57d8342e6ce4ce731a99",
+      "bytes": 8942
+    },
+    {
+      "path": "skills/sentry-get-started/references/new-project.md",
+      "sha256": "21d3fd411243edd7a66b45e83d118bfabb4ae43cb9a54de14c3741d43e400ca8",
+      "bytes": 2391
+    },
+    {
+      "path": "skills/sentry-get-started/references/releases/ci-pipeline.md",
+      "sha256": "28cc68660a14f7ed5bcabb242f5454f63f15470099b22cd5baee7eb90ce784b1",
+      "bytes": 9442
+    },
+    {
+      "path": "skills/sentry-get-started/references/releases/index.md",
+      "sha256": "7505b36e5bde992b9cadc4c02d1413357d1842c7e3a345e88e849c66eb027855",
+      "bytes": 5374
+    },
+    {
+      "path": "skills/sentry-get-started/references/releases/suspect-commits.md",
+      "sha256": "78655207ac327d1f800951ddd7d84003ec8dbbc9f0c831686348e282c780990f",
+      "bytes": 6510
+    },
+    {
+      "path": "skills/sentry-get-started/references/releases/tagging.md",
+      "sha256": "d163ba830accbdb2c4198f147dbcdbd89fe36c631279dd41d1f2b7ba702da095",
+      "bytes": 7563
+    },
+    {
+      "path": "skills/sentry-get-started/references/releases/troubleshooting.md",
+      "sha256": "4d6516f8c8dd690ab0cb36142697a780464354b15321b91de97fa6611d07f67f",
+      "bytes": 5843
+    },
+    {
+      "path": "skills/sentry-get-started/references/sdk-docs.md",
+      "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476",
+      "bytes": 5855
+    },
+    {
+      "path": "skills/sentry-get-started/references/search-query-language.md",
+      "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614",
+      "bytes": 12925
+    },
+    {
+      "path": "skills/sentry-get-started/references/setup-verification.md",
+      "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4",
+      "bytes": 5740
     },
     {
       "path": "skills/sentry-guide/SKILL.md",
-      "sha256": "d1121d5ded6aa6733c579727924789e5f0b14e73fffadf7b66d6a58e250a389a",
-      "bytes": 356
+      "sha256": "cd2a9471156afa4afdf023a632f66b8a82831e76b8fe9e6da1b4c3126b50537e",
+      "bytes": 454
+    },
+    {
+      "path": "skills/sentry-instrument/SKILL.md",
+      "sha256": "1be6bb6d88137e8caa0f396af6dddfc66e1b1f473d3dba8516e4d461ce13a0ec",
+      "bytes": 12893
+    },
+    {
+      "path": "skills/sentry-instrument/references/auth-token.md",
+      "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8",
+      "bytes": 3272
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/ai-monitoring.md",
+      "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12",
+      "bytes": 6578
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/choosing-a-signal.md",
+      "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12",
+      "bytes": 5299
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/crons.md",
+      "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75",
+      "bytes": 3804
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/data-scrubbing.md",
+      "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349",
+      "bytes": 1981
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/errors.md",
+      "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1",
+      "bytes": 1994
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/logging.md",
+      "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f",
+      "bytes": 4833
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/metrics.md",
+      "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763",
+      "bytes": 2692
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/monitors.md",
+      "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04",
+      "bytes": 3909
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/profiling.md",
+      "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e",
+      "bytes": 1901
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/reduce-volume.md",
+      "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf",
+      "bytes": 2566
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/releases.md",
+      "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b",
+      "bytes": 2150
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/session-replay.md",
+      "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430",
+      "bytes": 1846
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/tracing.md",
+      "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888",
+      "bytes": 3367
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/uptime.md",
+      "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a",
+      "bytes": 5758
+    },
+    {
+      "path": "skills/sentry-instrument/references/concepts/user-feedback.md",
+      "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13",
+      "bytes": 1685
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/android.md",
+      "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370",
+      "bytes": 3115
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/apple.md",
+      "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb",
+      "bytes": 4316
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/dotnet.md",
+      "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d",
+      "bytes": 3350
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/flutter.md",
+      "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72",
+      "bytes": 2793
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/index.md",
+      "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892",
+      "bytes": 4898
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/javascript.md",
+      "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440",
+      "bytes": 4120
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/matching.md",
+      "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa",
+      "bytes": 4006
+    },
+    {
+      "path": "skills/sentry-instrument/references/debug-artifacts/react-native.md",
+      "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7",
+      "bytes": 3211
+    },
+    {
+      "path": "skills/sentry-instrument/references/first-error-setup.md",
+      "sha256": "c3605e7919c3a2663933ef2728ec2b4dea45bd7f650e57d8342e6ce4ce731a99",
+      "bytes": 8942
+    },
+    {
+      "path": "skills/sentry-instrument/references/new-project.md",
+      "sha256": "21d3fd411243edd7a66b45e83d118bfabb4ae43cb9a54de14c3741d43e400ca8",
+      "bytes": 2391
+    },
+    {
+      "path": "skills/sentry-instrument/references/releases/ci-pipeline.md",
+      "sha256": "28cc68660a14f7ed5bcabb242f5454f63f15470099b22cd5baee7eb90ce784b1",
+      "bytes": 9442
+    },
+    {
+      "path": "skills/sentry-instrument/references/releases/index.md",
+      "sha256": "7505b36e5bde992b9cadc4c02d1413357d1842c7e3a345e88e849c66eb027855",
+      "bytes": 5374
+    },
+    {
+      "path": "skills/sentry-instrument/references/releases/suspect-commits.md",
+      "sha256": "78655207ac327d1f800951ddd7d84003ec8dbbc9f0c831686348e282c780990f",
+      "bytes": 6510
+    },
+    {
+      "path": "skills/sentry-instrument/references/releases/tagging.md",
+      "sha256": "d163ba830accbdb2c4198f147dbcdbd89fe36c631279dd41d1f2b7ba702da095",
+      "bytes": 7563
+    },
+    {
+      "path": "skills/sentry-instrument/references/releases/troubleshooting.md",
+      "sha256": "4d6516f8c8dd690ab0cb36142697a780464354b15321b91de97fa6611d07f67f",
+      "bytes": 5843
+    },
+    {
+      "path": "skills/sentry-instrument/references/sdk-docs.md",
+      "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476",
+      "bytes": 5855
+    },
+    {
+      "path": "skills/sentry-instrument/references/search-query-language.md",
+      "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614",
+      "bytes": 12925
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/angular.md",
+      "sha256": "385a13cf06f7abb2190ba49ea6eb8fa9bc42b711651f6db6fb1705bf289b7117",
+      "bytes": 189
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/app.md",
+      "sha256": "ddb4821fcefb1227e8f9273845c3ad192b5435dc791c7f957a751244700165dd",
+      "bytes": 3043
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/art.md",
+      "sha256": "4db8b65bfe00003300504fe6f1cff7c7d77927e40f4921dc4fc943f6b54c0c79",
+      "bytes": 1580
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/aws.md",
+      "sha256": "d6f26cf7524ab8350d5f6e7dc29831fd4861a90f09a7fbb5ddf3daa341adb118",
+      "bytes": 4159
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/browser.md",
+      "sha256": "8c19010254c0fcf8df313c04134ba5a19819b0b4389469a4738d98d629d7deeb",
+      "bytes": 3808
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/cache.md",
+      "sha256": "ec8bbb78de9151f84784beec18171a9808ffa7ee948aadf95b0356b1c497204d",
+      "bytes": 574
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/client.md",
+      "sha256": "cdfca9602228f504fb544d6989add1df9d1f5ebbd11bc3b0ffa3879e7e82c95d",
+      "bytes": 337
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/cloud.md",
+      "sha256": "f1cc1bd79b4518b3c56c6fbc1b5dab187e2eeb35119c6c28c3379bea6f17c62b",
+      "bytes": 668
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/cloudflare.md",
+      "sha256": "a6264273e88649b0e39073d4c19e56d0ca7077b634c1506cd93c8f7cd9c27cc1",
+      "bytes": 1920
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/code.md",
+      "sha256": "f644ff8e16637c7a3293e7f2554397f62f0ff9dc883df754b9a72505a83a7f15",
+      "bytes": 908
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/culture.md",
+      "sha256": "6931e844fc96e64c294bd08a04908adc96f118888b831ab1e7cf9211277dca71",
+      "bytes": 532
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/db.md",
+      "sha256": "1e7db9835f2487058240667256e38f299e8b86391b1fcfcddb5654346e1803e7",
+      "bytes": 2328
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/device.md",
+      "sha256": "fdda4d88878fa547fa72a798847c4a683404a892884cc40bcf783efa17d244e5",
+      "bytes": 3435
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/error.md",
+      "sha256": "7c86133a7585ecde5399898d3ede6d391586bf67d0f28980f4cd300df710b020",
+      "bytes": 201
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/event.md",
+      "sha256": "76245e98055a9330b2143d24409397404b740f7c0798b13334154ca84bb2ea99",
+      "bytes": 290
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/exception.md",
+      "sha256": "fe690e957c7c3bf60653de5041e183e70a7d255b3a7c5ce518c05b57634ba542",
+      "bytes": 772
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/faas.md",
+      "sha256": "2a2cf05cbc55b2cdc70243d26d18b96a63420af097452400e705b88e4531d2e1",
+      "bytes": 1413
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/file.md",
+      "sha256": "34471103c3df83001b03cd4955084949c02b9b2c0ffae705802fdc97afed5d49",
+      "bytes": 200
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/flag.md",
+      "sha256": "4741eb6a2839556ebf9945dbdf1029711e863a76f8afdb55567f489ff09fb992",
+      "bytes": 312
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/gcp.md",
+      "sha256": "7c3cb9d32106ec9887f2104dc7e2c9432b8a4ac04f2b9e3ca18404e016689c43",
+      "bytes": 1153
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/gen_ai.md",
+      "sha256": "d58bacc8c35d4ebfc52c6412a9d2ff9b1a84ec82047fb235fe5759cbc9565b35",
+      "bytes": 7035
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/general.md",
+      "sha256": "3b801c1db8dbb75b9796a08b2e7a89f0a35516bb7d51662a95d4c607e0b66da3",
+      "bytes": 526
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/graphql.md",
+      "sha256": "b896aada38147dd515b99d164196b33a6699fb9daaf84d4c4f746f41b72ec3f1",
+      "bytes": 362
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/grpc.md",
+      "sha256": "1943ba7e10e36fb5f5acef89d7f43d2372605a92ed9fe699747ef0ffeb668049",
+      "bytes": 3509
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/http.md",
+      "sha256": "601d5e0fad8c6bd57e74f134d301c08e38ce02dffc707eab306cc5966846dd94",
+      "bytes": 5138
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/jsonrpc.md",
+      "sha256": "acf87cf2cce15688dbdee4171413130b0416eb95cd7f5eb1be782898df0df88e",
+      "bytes": 301
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/jvm.md",
+      "sha256": "75fa1284d29c4e48c34606450928418eb1b554425e25c8b4ba895c4e44f22d52",
+      "bytes": 487
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/koa.md",
+      "sha256": "5eeae07fadb0b4bdef313524eb94157562412d11f6db7b5ba2998f667ca3f106",
+      "bytes": 191
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/logger.md",
+      "sha256": "a640af6138989caf79f833cb604bd2934dd6239f7c4f042453d66f519a9add8c",
+      "bytes": 190
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/mcp.md",
+      "sha256": "db35deeab993cd77cb4ed11be5e9da68e968bdfc088e40b965f6198779e3da2c",
+      "bytes": 3064
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/mdc.md",
+      "sha256": "26e3685241251e84ead7a86047b4870607bcf925101d57f228ea4135c77e783e",
+      "bytes": 449
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/messaging.md",
+      "sha256": "ecac600bfb930bc3f5b6803057425931553ad8ee6b090dea72c41bd7b1eec71e",
+      "bytes": 2240
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/middleware.md",
+      "sha256": "d837e8ba42c93e4ff6332f2bb27dc15120fa555a625f2b0d6c70023a7dc7fad2",
+      "bytes": 179
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/navigation.md",
+      "sha256": "b2da442267f1b75fbf840768f082d3ba6907b14bf95374eea4e89ffe738c14d0",
+      "bytes": 571
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/nel.md",
+      "sha256": "6c44c0b58852886975469aa7e637829b23811192eef0e72ab5caa19c4d94e5ce",
+      "bytes": 742
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/network.md",
+      "sha256": "5b5cfa7052dbd2f90c47f1a0c5f575b2b85ed503203f08a9d26e3740419c1210",
+      "bytes": 1309
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/os.md",
+      "sha256": "a1563db7d0346625daf2d9933b4a2e31aa1a7d55adc658d1a22adbd2d0350eae",
+      "bytes": 1055
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/otel.md",
+      "sha256": "4e34159586c04a4784444c269dcb59efeffc7c87ffc23be1375620edd408b8d4",
+      "bytes": 596
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/params.md",
+      "sha256": "2616a047700edd2da754dbd3ab7e261d5c543172eee63bd3115825cfcf111ef4",
+      "bytes": 247
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/process.md",
+      "sha256": "635dd10c74e82e1b951588f4a078fdd512a60840f849a1e3135537c23d07462d",
+      "bytes": 1153
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/react.md",
+      "sha256": "972425476cf884f5ac2cb05e03326c55402c8e7edfdbdf553d05d784f1157013",
+      "bytes": 174
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/remix.md",
+      "sha256": "635761576b2b7851c42dca3a11e6c56669881211571e24df2a1f78c0f4bc229b",
+      "bytes": 242
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/resource.md",
+      "sha256": "e6cf4503a6c1abc75dfdfd5fdf87293089a3de0edd4108df4d48622414e56c1d",
+      "bytes": 223
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/rpc.md",
+      "sha256": "97fbed53257f8d5aa1bf06889848ee77c1ab5eca1131799c78242bb92a03e2db",
+      "bytes": 559
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/score.md",
+      "sha256": "dc712441b65a8413ca6d829678ab80aaa759ec8c5cc6886eea95f79f06e9a311",
+      "bytes": 623
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/sentry.md",
+      "sha256": "1cc2abe0e3b6f7d5f2c502b0ea5dbbe077fa1e9ac05f9e5a9e550036a596c351",
+      "bytes": 8840
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/server.md",
+      "sha256": "54feb71a2a906ed9c3885946cc29a9dc08a02431015986d44f671c28242a28c6",
+      "bytes": 325
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/service.md",
+      "sha256": "f0b74b08b071489b75e8f3fcc0d3afbcb964f6d5842ef30f12506c3f9fe480a6",
+      "bytes": 330
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/session.md",
+      "sha256": "43c5c49a5481251d0b7111b8d09ba44cd0b4abf795ac7268c1cb4b3c03d19982",
+      "bytes": 224
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/state.md",
+      "sha256": "7c96c5de693d21ef5a98d8cf8b07d241eb44ab3336bbfde391b3485f08bd96ad",
+      "bytes": 172
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/thread.md",
+      "sha256": "11911f341c48cd42351ae175fdbfc8635b8a5c1f72ccc83ad36a1611e6f54523",
+      "bytes": 211
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/timber.md",
+      "sha256": "ec2982b98160b35891484e1af4e28c304e708d2628837081c05c8ef0251f71af",
+      "bytes": 186
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/trpc.md",
+      "sha256": "5c881ffa45def2503b6f238b73808a5f276a449fdeb7b1ab06b20296914147a2",
+      "bytes": 252
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/ui.md",
+      "sha256": "3c78b0d1a55cf2e9af8620023d38aaa31a27f65961f3d43cab202934cc9e5a65",
+      "bytes": 1263
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/url.md",
+      "sha256": "3f717aa0e793f4c235ce653064cac2b307308b891196f9cd89681d626667b712",
+      "bytes": 1095
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/user.md",
+      "sha256": "d787fdc98ceba254ff23ee1926b2dac8d49a83e9f56eec28da8cb47dc91a6317",
+      "bytes": 886
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/user_agent.md",
+      "sha256": "d21d4e147f069cb2e577bfb546bcbc88bcd225793323b6978fa07b5924dcb9a7",
+      "bytes": 212
+    },
+    {
+      "path": "skills/sentry-instrument/references/semantics/vercel.md",
+      "sha256": "77ea1d2d41b645524c22a8fc14ac687e899f8f073748157c33c970a4abca0a96",
+      "bytes": 2935
+    },
+    {
+      "path": "skills/sentry-instrument/references/setup-verification.md",
+      "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4",
+      "bytes": 5740
+    },
+    {
+      "path": "skills/sentry-otel-exporter-setup/SKILL.md",
+      "sha256": "8671e32a5d05dc708846889f1081e28c782c24ee1575a33de89a2d2a9d81c8fc",
+      "bytes": 17523
+    },
+    {
+      "path": "skills/sentry-setup-releases/SKILL.md",
+      "sha256": "d7e482855e8cbfd4dd460c23f00ed9d183c4005791b90f87f4738cda91912975",
+      "bytes": 7133
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/auth-token.md",
+      "sha256": "1a8ad4b601fd99f36be3e3f3e08148027cd7f281df698b9cf7132b272ed116a8",
+      "bytes": 3272
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/ai-monitoring.md",
+      "sha256": "2adbb95efec75e75589c545528e5795af9e67007f6344cfb4830d2be959b3a12",
+      "bytes": 6578
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/choosing-a-signal.md",
+      "sha256": "ae6f568afa88a1908ae00c3321df2b20aa3904c86284a1bffc1163a22682bb12",
+      "bytes": 5299
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/crons.md",
+      "sha256": "286949112fcb52485b8b5f1c002fa661456dc18b3e8d6b16da7ea1912eedff75",
+      "bytes": 3804
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/data-scrubbing.md",
+      "sha256": "04a6b929db78862843baa6dbf6f7fa19ab22841881b7345e02e5968db14ed349",
+      "bytes": 1981
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/errors.md",
+      "sha256": "1a74885db07b19ce5f0bd173cfa431522eeb25234a49180c7d3fdfb450f2a7a1",
+      "bytes": 1994
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/logging.md",
+      "sha256": "cbddb3adabdfedfddb39c0671e8e777e9c05e07457e6e7dc12ed82c6cafac67f",
+      "bytes": 4833
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/metrics.md",
+      "sha256": "7888ad1a59edad7f63f0d39d8c4d13a9419daa86d1dc26eeb126d849872f8763",
+      "bytes": 2692
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/monitors.md",
+      "sha256": "3c5d3a32d26307bb331dcfa539f801f82a0187d59f8cd45a26dc83d7d3800c04",
+      "bytes": 3909
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/profiling.md",
+      "sha256": "b6033b25779c4b536206e8dc4bd4d340d481b5f931fac6325e2fbdd4f353557e",
+      "bytes": 1901
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/reduce-volume.md",
+      "sha256": "108b58dde5e447d0a57c4f75669ce5e3f033311f3c84651e6e1b2d2a507293cf",
+      "bytes": 2566
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/releases.md",
+      "sha256": "a0113c10d2ebff3ed012f269cc2a699315af5d58b03ebd316efa0953e1a3a55b",
+      "bytes": 2150
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/session-replay.md",
+      "sha256": "2efede55f45e41b0e9a00efe276e2456653e7b13df2892da3a1e4a45f8ca7430",
+      "bytes": 1846
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/tracing.md",
+      "sha256": "d9355c9c21622c1fb1b1906bb529e35d33de8ab5af332f076af1e7a2208ba888",
+      "bytes": 3367
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/uptime.md",
+      "sha256": "6c3a316477cce221819d524c890e97e24ac09c66102470e49e2704a68351396a",
+      "bytes": 5758
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/concepts/user-feedback.md",
+      "sha256": "fb72ff8a609ac8d4ef9e20f9f1f1e502969e26d24802d072620e903390228a13",
+      "bytes": 1685
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/android.md",
+      "sha256": "765aec7213ca461f35c7632b2b1a46545ed2a83432d432b4557cfd0f6ad07370",
+      "bytes": 3115
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/apple.md",
+      "sha256": "a2353c51050e79773f612af98038acc23e82b2f0a577ef3a7aa27b592da01deb",
+      "bytes": 4316
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/dotnet.md",
+      "sha256": "493c475dbfaeb15c1a0d89e50debf4257533e7068ce268b95c1c1a0eb8b14e1d",
+      "bytes": 3350
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/flutter.md",
+      "sha256": "070fb745ae92a71adf00720b0f2bb5422ece9883a1276280bc0866849096cf72",
+      "bytes": 2793
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/index.md",
+      "sha256": "f783c47fdfbaabed5ad447e16c019f33d2b669bb17573d78b97207892fee3892",
+      "bytes": 4898
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/javascript.md",
+      "sha256": "02ddbd4aa845a929ccc34bd16d90ccd8b2a7dac72ce4d4482a90688d18ac5440",
+      "bytes": 4120
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/matching.md",
+      "sha256": "674e80fbdbb620349cc3e58aacf4403d567aa424c4753da23aba706c5750abaa",
+      "bytes": 4006
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/debug-artifacts/react-native.md",
+      "sha256": "21fe64da4625ee595d4a2637bc56d1cc810a5909e9983e559cd4fbfcf25efee7",
+      "bytes": 3211
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/releases/ci-pipeline.md",
+      "sha256": "28cc68660a14f7ed5bcabb242f5454f63f15470099b22cd5baee7eb90ce784b1",
+      "bytes": 9442
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/releases/index.md",
+      "sha256": "7505b36e5bde992b9cadc4c02d1413357d1842c7e3a345e88e849c66eb027855",
+      "bytes": 5374
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/releases/suspect-commits.md",
+      "sha256": "78655207ac327d1f800951ddd7d84003ec8dbbc9f0c831686348e282c780990f",
+      "bytes": 6510
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/releases/tagging.md",
+      "sha256": "d163ba830accbdb2c4198f147dbcdbd89fe36c631279dd41d1f2b7ba702da095",
+      "bytes": 7563
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/releases/troubleshooting.md",
+      "sha256": "4d6516f8c8dd690ab0cb36142697a780464354b15321b91de97fa6611d07f67f",
+      "bytes": 5843
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/sdk-docs.md",
+      "sha256": "bc39287032ac1ad881540bbd0ff9aebdfe99565a05d8d02736d4e3322fccd476",
+      "bytes": 5855
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/search-query-language.md",
+      "sha256": "3039f497ef028162d98f39b3249b61bb884490d3fe9fcb35c67d476e1ff45614",
+      "bytes": 12925
+    },
+    {
+      "path": "skills/sentry-setup-releases/references/setup-verification.md",
+      "sha256": "1eabba5b0c28afe5fb806bf736e4d7f7c851d55fdb0bd9126434e4b95c8373e4",
+      "bytes": 5740
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/SKILL.md",
+      "sha256": "5409028f9c4199c3a565fdb7c713222021096ff7b65d98f089751c3b12046392",
+      "bytes": 5738
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/references/github-actions-fanout.md",
+      "sha256": "b898782d1934186003a92a09194f33f43012f1e1f0622821410b6028609eb296",
+      "bytes": 7673
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/references/github-actions-simple.md",
+      "sha256": "3d9b7a6d3e3b6bd5dfbf3fd08c7b4ac8afa1f39c59fb4c4a231fc28cf5619f37",
+      "bytes": 3623
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/references/github-actions-swift-snapshot-testing.md",
+      "sha256": "ea5962fdb2ebed19b8de03ecc3cdd6f1c7cad66d6259a0c76456e0edb6673a03",
+      "bytes": 4203
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/references/snapshot-previews.md",
+      "sha256": "e433a7d29b335e36d9fba6dabf6aeaa63fd8317685396d7deb7c4f416a48da71",
+      "bytes": 4205
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/references/snapshots.md",
+      "sha256": "cb80ec078a73971245583a810897a3a8a3b18442ac3970a9903df7105a8a7934",
+      "bytes": 5501
+    },
+    {
+      "path": "skills/sentry-snapshots-cocoa/references/wizard-setup.md",
+      "sha256": "de480acdd6d87552fa144284f04c31eac566bb29b3c4c8b9896a1603943405a7",
+      "bytes": 6229
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "efeb02d7aa25bdc2ca8fcede2f48e4813bbb558163c37fdcbfddf11b27b18881",
+      "bytes": 744
     }
   ],
   "body": {

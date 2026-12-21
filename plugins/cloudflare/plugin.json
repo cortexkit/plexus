@@ -4,5 +4,5 @@
   "displayName": "Cloudflare",
   "description": "Inspect and manage Cloudflare resources.",
   "version": "1.0.1",
-  "license": "MIT"
+  "license": "MIT AND Apache-2.0"
 }
