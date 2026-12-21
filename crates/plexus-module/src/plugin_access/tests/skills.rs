@@ -12,6 +12,7 @@ const GUIDE: &str = "skills/guide/SKILL.md";
 const SHARED: &str = "skills/shared/SKILL.md";
 const UNCACHED: &str = "skills/shared/references/about.txt";
 const TAMPERED: &str = "skills/shared/tampered.txt";
+const OUTAGE: &str = "skills/shared/outage.txt";
 
 fn package(name: &str, title: &str, version: &str) -> SignedFolder {
     let server = SignedFolder::server(
@@ -35,6 +36,7 @@ fn package(name: &str, title: &str, version: &str) -> SignedFolder {
             ),
             (UNCACHED.into(), b"Sample reference.\n".to_vec()),
             (TAMPERED.into(), b"pinned".to_vec()),
+            (OUTAGE.into(), b"pinned".to_vec()),
             ("skills/shared/binary.txt".into(), vec![0xff]),
             (
                 "skills/shared/large.txt".into(),
@@ -125,6 +127,12 @@ impl Rig {
         runtime.plugin_skill_peer = Some(catalog_consumer::skills::FixturePeer(Box::new(
             move |method, params| {
                 counted.fetch_add(1, Ordering::Relaxed);
+                if params["path"] == OUTAGE {
+                    return Err(catalog_consumer::Refusal {
+                        code: "catalog_read_failed",
+                        detail: "Entorhinal route unavailable".into(),
+                    });
+                }
                 let mut chunk = read_package(&folders, method, &params)?;
                 if params["path"] == TAMPERED {
                     // Keep the correct length so only a digest check catches the swap.
@@ -310,6 +318,7 @@ async fn reads_only_pinned_text_at_the_current_revision() {
         ("binary", "binary.txt", "skill_file_unsupported"),
         ("too_large", "large.txt", "skill_file_unsupported"),
         ("digest_mismatch", "tampered.txt", "skill_file_unverified"),
+        ("source_outage", "outage.txt", "skill_source_unavailable"),
     ] {
         let mut params = read.clone();
         params["path"] = json!(path);
@@ -333,7 +342,7 @@ async fn reads_only_pinned_text_at_the_current_revision() {
     samples.push(capture("revoked_grant", plugin_skills::READ, read, revoked));
     assert_eq!(
         rig.reads.load(Ordering::Relaxed),
-        4,
+        5,
         "traversal, unlisted, oversized, stale and revoked reads must not reach the peer"
     );
     pin("read.json", json!(samples));

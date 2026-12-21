@@ -18,7 +18,7 @@
       "params": {
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -42,7 +42,7 @@
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
         "path": "references/about.txt",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -60,7 +60,7 @@
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
         "path": "../broken/secret.txt",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -78,7 +78,7 @@
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
         "path": "missing.txt",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -96,7 +96,7 @@
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
         "path": "binary.txt",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -114,7 +114,7 @@
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
         "path": "large.txt",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -132,7 +132,25 @@
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
         "path": "tampered.txt",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
+      }
+    }
+  },
+  {
+    "case": "source_outage",
+    "reply": {
+      "error": {
+        "code": "skill_source_unavailable",
+        "message": "The installed package could not be read right now; try again"
+      }
+    },
+    "request": {
+      "method": "plugin_skills.read",
+      "params": {
+        "agent_id": "agent_0000000000000001",
+        "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+        "path": "outage.txt",
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -149,7 +167,7 @@
       "params": {
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   },
@@ -166,7 +184,7 @@
       "params": {
         "agent_id": "agent_0000000000000001",
         "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
-        "revision": "psr_161c1a0368a51e57ba32db958e32939db7ba00d97bf302050618cc20f04e3a4e"
+        "revision": "psr_3e1d90842167f6d5fda62f1d3bbc109238e32c9761bd3ac896f42a3d157edf2d"
       }
     }
   }

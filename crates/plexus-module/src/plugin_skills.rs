@@ -216,11 +216,18 @@ async fn dispatch(
     // The archive read is asynchronous. Do not hand out bytes if access or
     // the accepted package changed while Entorhinal was answering.
     inventory(state.store(), agent)?.resolve(id, revision)?;
-    let bytes = file.map_err(|_| {
-        crate::tool_error(
+    // Only a digest mismatch says the bytes differ from the installed package;
+    // any other failure is Entorhinal being unreachable or answering badly, which
+    // a later read can get past.
+    let bytes = file.map_err(|refusal| match refusal.code {
+        "sha_mismatch" => crate::tool_error(
             "skill_file_unverified",
             "The file could not be verified against the installed package",
-        )
+        ),
+        _ => crate::tool_error(
+            "skill_source_unavailable",
+            "The installed package could not be read right now; try again",
+        ),
     })?;
     let text = String::from_utf8(bytes).map_err(|_| unsupported())?;
     Ok(
