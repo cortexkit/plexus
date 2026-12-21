@@ -223,8 +223,7 @@ def endpoint(document, path):
     return server["url"]
 
 
-def compare_endpoint(tree, cfg, manifest, local_mcp):
-    plugin_url = endpoint(json_object(local_mcp, "mcp.json"), "mcp.json")
+def vendor_endpoint(tree, cfg, manifest):
     value = manifest.get("mcpServers")
     if not isinstance(value, dict):
         if value is None:
@@ -235,7 +234,12 @@ def compare_endpoint(tree, cfg, manifest, local_mcp):
     else:
         path = tree.prefix + MANIFESTS[cfg["manifest"]]
         mcp = {"mcpServers": value}
-    vendor_url = endpoint(mcp, path)
+    return endpoint(mcp, path), path
+
+
+def compare_endpoint(tree, cfg, manifest, local_mcp):
+    plugin_url = endpoint(json_object(local_mcp, "mcp.json"), "mcp.json")
+    vendor_url, path = vendor_endpoint(tree, cfg, manifest)
     review = cfg.get("server_url")
     if review is None:
         # An absent HTTPS path sends '/' too. Compare the root forms without rewriting
@@ -247,6 +251,7 @@ def compare_endpoint(tree, cfg, manifest, local_mcp):
     else:
         matched = (plugin_url, vendor_url) == (review["use"], review["vendor"])
     require(matched, f"MCP server address mismatch: package {plugin_url!r}; vendor {vendor_url!r} ({path})")
+    return vendor_url
 
 
 def selected_skills(tree, cfg, manifest):
@@ -391,7 +396,7 @@ def expected_package(directory, scratch):
     with tempfile.TemporaryDirectory(prefix="vendor-plugin-", dir=scratch) as temporary:
         tree = VendorTree(Path(temporary), cfg)
         manifest = tree.manifest(cfg["manifest"])
-        compare_endpoint(tree, cfg, manifest, present["mcp.json"][0])
+        vendor_url = compare_endpoint(tree, cfg, manifest, present["mcp.json"][0])
         vendor, executable, licenses = vendor_files(tree, cfg, manifest, guide_folder)
     licenses.add("MIT")  # The CortexKit overlay is MIT-licensed.
     package_license = ck.get("license")
@@ -407,11 +412,11 @@ def expected_package(directory, scratch):
     for path, data in vendor.items():
         files[path] = (data, path in executable)
     files["ck.json"] = (package_manifest(ck, files), present["ck.json"][1])
-    return present, files
+    return present, files, vendor_url
 
 
 def build(directory, scratch, check):
-    present, expected = expected_package(directory, scratch)
+    present, expected, vendor_url = expected_package(directory, scratch)
     changed = sorted(path for path in present.keys() | expected.keys() if present.get(path) != expected.get(path))
     if check:
         require(not changed, f"package drift at {', '.join(changed)}; rerun the builder without --check")
@@ -433,6 +438,7 @@ def build(directory, scratch, check):
                 target.write_bytes(data)
                 target.chmod(0o755 if executable else 0o644)
     print(f"{directory.name}: {'checked' if check else 'built' if changed else 'unchanged'} ({len(expected)} archive members)")
+    return vendor_url
 
 
 def main(argv=None):

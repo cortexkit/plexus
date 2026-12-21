@@ -46,4 +46,44 @@ size, reader limits for the manifest and guide, and skill count, front matter
 size, and folder/name agreement. It does not replace the catalog's full YAML
 and package validation at publish time.
 
+## Nightly update proposals
+
+The **Vendor plugin updates** workflow runs nightly at 04:23 UTC on the
+default branch and can also be dispatched manually. It resolves branches with
+`git ls-remote` and `latest-release` with the latest published GitHub release
+and its tag's commit. An unchanged pin requires no fetch. For changed tips it
+checks forward ancestry with the GitHub compare API or, for other hosts, with
+Git history. The upstream lookups are unauthenticated.
+
+Before opening a proposal, the workflow rebuilds at the new pin, bumps the
+patch version in both manifests, reruns the builder in `--check` mode, and
+runs the builder tests and the offline catalog package tests. It never runs
+vendor scripts. Each PR lists the old and new SHA, links to the upstream
+comparison, and lists added, changed, and removed skills and files. The
+`vendor-update/<plugin>` branches are reserved for the job. The job updates
+the same branch and PR when a new proposal replaces it, leaves identical
+proposals alone even if their PR was closed, and labels PRs `vendor-update`.
+
+A non-fast-forward move, changed licence or Model Context Protocol server
+address, builder refusal, or failed package test opens or updates the issue
+`vendor-update blocked: <plugin>`
+instead of proposing that update. An upstream lookup failure appears in the
+run log. Review and close blocked issues manually. The workflow uses only
+`GITHUB_TOKEN`; the repository must allow GitHub Actions to create pull
+requests. It never merges or publishes. Publishing stays a separate,
+human-approved daily batch after review and merge.
+
+To inspect updates without writing to GitHub:
+
+```sh
+python3 scripts/plugins/check-upstream.py
+python3 scripts/plugins/propose-upstream.py --dry-run cloudflare
+```
+
+The checker prints JSON with `updates`, `blocked`, and `errors` arrays. Omit
+the plugin slug to preview every tracked package. The dry run builds in
+scratch space and prints the PR or issue it would open or update. It skips
+the workflow's Rust package tests and makes no changes to branches, PRs,
+issues, or package files. The workflow's `dry_run` input does the same.
+
 [spdx]: https://github.com/spdx/license-list-data/tree/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text

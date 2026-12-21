@@ -351,16 +351,17 @@ async fn check_package_review(
     );
     assert_eq!(result["needs"], needs);
 
-    let version = match plugin {
-        "linear" => "1.0.2",
-        "notion" | "cloudflare" | "stripe" | "sentry" => "1.0.1",
-        _ => "1.0.0",
-    };
-    assert_eq!(ck["version"], version, "{plugin}");
+    let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
+    if dir.join("upstream.json").exists() {
+        let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();
+        assert_eq!(portable["version"], ck["version"], "{plugin}");
+    } else {
+        let version = if plugin == "notion" { "1.0.1" } else { "1.0.0" };
+        assert_eq!(ck["version"], version, "{plugin}");
+    }
     let capability = &ck["body"]["capability"];
     assert_eq!(capability["tag"], plugin_capability_tag(&name, 1).unwrap());
     assert_eq!(ck["title"], title);
-    let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
     let guide = member(guide_path);
     let guide_text = std::str::from_utf8(guide).unwrap();
     let (front_matter, prose) = guide_text
