@@ -9,7 +9,6 @@ use plexus_core::{
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const REPO: &str = "org/repo";
-const CONNECTION: &str = "conn-react";
 /// The id a handle import gives the connection of the bot `app-fixture`. A bot
 /// runs without `connector_home` only on a connection named this way.
 const IMPORTED_CONNECTION: &str = "github-handle-app-fixture";
@@ -141,7 +140,7 @@ impl Fixture {
         configure_policy_tokens: bool,
     ) -> Self {
         Self::on_connection(
-            CONNECTION,
+            "conn-react",
             apply,
             active,
             extra_actions,
@@ -605,7 +604,7 @@ fn draft_timeline_narrows_as_a_named_catalog_leg() {
     let action = "github.issue_timeline.list";
     let request = plexus_core::AuthorizationRequest::new(
         "reserved:aft",
-        CONNECTION,
+        "conn-react",
         action,
         json!({"owner":"org","repo":"repo","issue_number":7,"page":1}),
     );
@@ -683,7 +682,7 @@ fn poll_actor_timeline(f: &Fixture) -> TriggerEvent {
     }
     for (connection, actions) in [
         (CONNECTION, vec![FEED.into(), COMMENTS.into()]),
-        (CONNECTION, vec![ACTOR_TIMELINE_ACTION.into()]),
+        ("conn-react", vec![ACTOR_TIMELINE_ACTION.into()]),
     ] {
         store
             .insert_grant(&GrantInput {
