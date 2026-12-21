@@ -3,6 +3,6 @@
   "name": "airtable",
   "displayName": "Airtable",
   "description": "Find and update records in Airtable.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

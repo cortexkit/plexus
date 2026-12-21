@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/mondaycom/monday-claude-cowork-plugin.git",
+  "subdirectory": ".",
+  "manifest": "claude",
+  "commit": "7be4163f6032f634811b108491715f8f025ac375",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/board-setup",
+    "skills/docs-collaborator",
+    "skills/forms-builder",
+    "skills/onboard-to-monday",
+    "skills/project-status-report",
+    "skills/task-management"
+  ]
+}

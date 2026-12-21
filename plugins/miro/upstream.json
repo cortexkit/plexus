@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/miroapp/miro-ai.git",
+  "subdirectory": "claude-plugins/miro",
+  "manifest": "claude",
+  "commit": "a47127f066470daa05f8c9df8535646349764870",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/miro-code-explain-on-board",
+    "skills/miro-code-review",
+    "skills/miro-code-spec"
+  ]
+}

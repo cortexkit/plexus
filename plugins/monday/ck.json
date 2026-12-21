@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-monday",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "monday.com",
   "summary": "Find and update boards and work items in monday.com.",
@@ -13,19 +13,99 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "714da6b76b528617e2f5e3111e6600f5d40496182b831a9a90984fc3bade5f56",
+      "bytes": 1072
+    },
+    {
       "path": "mcp.json",
       "sha256": "6d17943887ee15efed5aaed5711c243cbe10e169cbb8158cbf8b0cc34f6dbb09",
       "bytes": 360
     },
     {
       "path": "plugin.json",
-      "sha256": "553d21328044e12d0966d432c01b2ef7f2a27d26a8081b73bb48c2b80c0f5a82",
+      "sha256": "0a6b1d238287a3d1d51b575d5760346dcf5b0860899d5115d8844d8fbfd539c3",
       "bytes": 244
+    },
+    {
+      "path": "skills/board-setup/SKILL.md",
+      "sha256": "8f126aa400c4dc5fb3b87b9d90a6465a5ad77f1d503266a14421f5f0202df7ff",
+      "bytes": 20142
+    },
+    {
+      "path": "skills/board-setup/references/column-types-guide.md",
+      "sha256": "312129f3bfe7b7b37ee48659229521e74064efeba8a8204d1db15142c4e724b9",
+      "bytes": 8157
+    },
+    {
+      "path": "skills/docs-collaborator/SKILL.md",
+      "sha256": "9af97fbf87655be7c5dcd919031c62a6173a3bf897377dc34b32612e792af4c0",
+      "bytes": 23933
+    },
+    {
+      "path": "skills/docs-collaborator/references/block-operations-matrix.md",
+      "sha256": "3935671847d7d87e0af8ad967f3a5e074cd6c8e3b5625adcc1181bb29a82e9a9",
+      "bytes": 10848
+    },
+    {
+      "path": "skills/docs-collaborator/references/create-modes.md",
+      "sha256": "d77afb44e98328abfc86030d648e05740daf8552828a1787b49549ee315a0ead",
+      "bytes": 2151
+    },
+    {
+      "path": "skills/docs-collaborator/references/delta-format-cheatsheet.md",
+      "sha256": "b60581f2596ce8389110f2d4e16eaf7414202fb886d5d1c0b9d6a19fdf37eb5e",
+      "bytes": 10885
+    },
+    {
+      "path": "skills/docs-collaborator/references/errors.md",
+      "sha256": "524c63918ecc05bf09077bfdc4a5bc453d6947b8cc57466aeb367dce691dfd48",
+      "bytes": 2438
+    },
+    {
+      "path": "skills/docs-collaborator/references/read-rendering.md",
+      "sha256": "667ffb41c07893e66cbe95baf79dce5967b735078675bb53f0791f5ae7568e7d",
+      "bytes": 1162
+    },
+    {
+      "path": "skills/docs-collaborator/references/rich-content.md",
+      "sha256": "d0fb295d4dd9becfe4c6cde755317bad81ba5eb4c1955c0bb170cdfcd3718750",
+      "bytes": 5227
+    },
+    {
+      "path": "skills/forms-builder/SKILL.md",
+      "sha256": "318f94e18008d3c4637efabb02f4bb4b60b50c4963e18e126162f7a5e060833d",
+      "bytes": 16873
     },
     {
       "path": "skills/monday-guide/SKILL.md",
       "sha256": "8f3e3e70c88309bbd1abbd46fd4b4717581d597908888f58ee39ead0d0e84234",
       "bytes": 398
+    },
+    {
+      "path": "skills/onboard-to-monday/SKILL.md",
+      "sha256": "43a0591c0e328739df97231ab481fadf403e90b3a1bfca6fb1985470e75b7661",
+      "bytes": 11180
+    },
+    {
+      "path": "skills/project-status-report/SKILL.md",
+      "sha256": "de68af661a27fac7c9d79be003c33b147172fc2c4c1ac0a5f4b46a65a956d323",
+      "bytes": 11244
+    },
+    {
+      "path": "skills/task-management/SKILL.md",
+      "sha256": "90f93fdde1b3d4aba95379bba08a1874ce033b10fcf26de9a03aa5d1fec54d98",
+      "bytes": 15395
+    },
+    {
+      "path": "skills/task-management/references/column-value-formats.md",
+      "sha256": "13c9044b24e9f82cdfd782e8a669c5a0fc0e64d10bbb1b46fd84318a4a548559",
+      "bytes": 7852
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "88db102acd4d2de83366fc8a29e2679f437ae4c535dfeeb8371522372586ef8f",
+      "bytes": 440
     }
   ],
   "body": {

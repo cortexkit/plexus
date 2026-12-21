@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-railway",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Railway",
   "summary": "Manage Railway projects and deployments.",
@@ -13,19 +13,169 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "91a8803581f508c1ed19af5d31889b73b72a855f1fb143e13d4cc301ff252026",
+      "bytes": 1076
+    },
+    {
       "path": "mcp.json",
       "sha256": "f9138cf18e7c613083f9d12205f140e7f4fea3f44dca6f46f6e4b5552450b09c",
       "bytes": 358
     },
     {
       "path": "plugin.json",
-      "sha256": "f60b91032def390a88f8673a1ec6d577114fa54c0f63d3de8747eb2178384f6d",
+      "sha256": "619ba5e9b730dea647ae76b7af9c39decf6a3330082a4e10766e36a66e2ff582",
       "bytes": 230
     },
     {
       "path": "skills/railway-guide/SKILL.md",
       "sha256": "591aa6a11fedfa696c3f3e7b68e3b98f981e26b0effc4251e45500a7f95ed817",
       "bytes": 392
+    },
+    {
+      "path": "skills/use-railway/SKILL.md",
+      "sha256": "6cf54a844a50db4c21a09596567612fc7da7cd411993159b04b14cb3db1fa0a5",
+      "bytes": 34391
+    },
+    {
+      "path": "skills/use-railway/references/analyze-db-mongo.md",
+      "sha256": "52e4470b5893563d6a02411a005d8434e0d7668a0c53e188f8b542bc8f4bcfac",
+      "bytes": 4029
+    },
+    {
+      "path": "skills/use-railway/references/analyze-db-mysql.md",
+      "sha256": "281e01c4cac538c7aa0ed90b3e5e0517fb5fa95d9ec8be0db03befdc7232a799",
+      "bytes": 12453
+    },
+    {
+      "path": "skills/use-railway/references/analyze-db-postgres.md",
+      "sha256": "8c71a39dac66ea434b11b315b1df1363f07927768bbf5c5298387aab231f44ff",
+      "bytes": 28482
+    },
+    {
+      "path": "skills/use-railway/references/analyze-db-redis.md",
+      "sha256": "5cc56fbf787b8c1a87641c72f4fd48f1c513d38726dc501aaa3575496afcffc0",
+      "bytes": 9731
+    },
+    {
+      "path": "skills/use-railway/references/analyze-db.md",
+      "sha256": "15062ec729ca6102a6b72c97940a5cab4a74e59fdc9754e61725904508caaf20",
+      "bytes": 16874
+    },
+    {
+      "path": "skills/use-railway/references/cloud-agents.md",
+      "sha256": "431169db5618653f1fbacd91c19a4fc1505ce0e3309f0dc1b72b6bd28b77042f",
+      "bytes": 6145
+    },
+    {
+      "path": "skills/use-railway/references/configure.md",
+      "sha256": "c16ae79625f56295feee445e7fbe7e012d138d1cd97cd9ff2a68252c87c0d5ff",
+      "bytes": 22844
+    },
+    {
+      "path": "skills/use-railway/references/databases.md",
+      "sha256": "badf2bfc0924074d1d40956a0363d5bbc607b6b8199ab4696cf8b96c047913a9",
+      "bytes": 8608
+    },
+    {
+      "path": "skills/use-railway/references/deploy.md",
+      "sha256": "98c7dbf9b0632c01182d084e3f4e0623e2d5b2003990beec3901fe8f0b6d345a",
+      "bytes": 11790
+    },
+    {
+      "path": "skills/use-railway/references/feature-flags.md",
+      "sha256": "2385092bac17589fe4528942e732f1dabc47da27486f7d6941b8fbea4357f8b9",
+      "bytes": 5012
+    },
+    {
+      "path": "skills/use-railway/references/iac.md",
+      "sha256": "ed9de70ec7965dc153247b4c035d2ff022ee25bdfbdaba6026620a0b825f4f76",
+      "bytes": 14323
+    },
+    {
+      "path": "skills/use-railway/references/operate.md",
+      "sha256": "5cebc7de43ad8453126e9b7828d18573818bca85f92fe7e3fc699c8bf40889ef",
+      "bytes": 16343
+    },
+    {
+      "path": "skills/use-railway/references/railql.md",
+      "sha256": "34a30af76490c57a3309a5e2f65d744618ae91af2381f434cf1651e3b614febf",
+      "bytes": 24505
+    },
+    {
+      "path": "skills/use-railway/references/request.md",
+      "sha256": "5a56406282d7a8b3c675dcb04efbbfc91f3ca04d263b00527fdbdfbded31e20e",
+      "bytes": 14511
+    },
+    {
+      "path": "skills/use-railway/references/sandbox.md",
+      "sha256": "4d82223eccddcc85bbe8027c1088d2928fdcb384124f09f394d5414641b9f004",
+      "bytes": 10271
+    },
+    {
+      "path": "skills/use-railway/references/setup.md",
+      "sha256": "0f7a7f52cba0d4109190666b86485c5c2d38bb18b6e865ac56e850e05626c3eb",
+      "bytes": 17106
+    },
+    {
+      "path": "skills/use-railway/references/tracing.md",
+      "sha256": "b2eb807b9ad1077186e827495e0bb2851e2004e13ae28edd95db20219c725963",
+      "bytes": 38192
+    },
+    {
+      "path": "skills/use-railway/references/usage.md",
+      "sha256": "428b33b231fa3708bf1e60dfa9120962ff5d8afa73af5f51c5b3d956eef6463e",
+      "bytes": 3861
+    },
+    {
+      "path": "skills/use-railway/scripts/analyze-mongo.py",
+      "sha256": "0ad9ded1dae89afc32959c13861234881a2df47199d3ad12a940ce2018b6088a",
+      "bytes": 63959
+    },
+    {
+      "path": "skills/use-railway/scripts/analyze-mysql.py",
+      "sha256": "daf7c87434326c3e3c9af644a76a3d3602bb8cef24a51da3e957763ee4b1e2b6",
+      "bytes": 49755
+    },
+    {
+      "path": "skills/use-railway/scripts/analyze-postgres.py",
+      "sha256": "4fca72278e9e6135b79cbc58d7d4b2ff1e1c57c0fb31ba1e8cc5954d280fd97f",
+      "bytes": 147048
+    },
+    {
+      "path": "skills/use-railway/scripts/analyze-redis.py",
+      "sha256": "42a24cef643539a6dc5815d28e84d20dfd6439015d0f086dfd7aafc4786a71cc",
+      "bytes": 43254
+    },
+    {
+      "path": "skills/use-railway/scripts/dal.py",
+      "sha256": "fe74d383242446c04c8b60bd3ca89441f2d9fe56ee5ceb8493d5c0b5cc30e640",
+      "bytes": 23510
+    },
+    {
+      "path": "skills/use-railway/scripts/enable-pg-stats.py",
+      "sha256": "eea271c4eb7e794920cfee2a5ba98c892ae75b9d126522d9b79f315d1e7058cd",
+      "bytes": 6241
+    },
+    {
+      "path": "skills/use-railway/scripts/pg-extensions.py",
+      "sha256": "443b34c6fe7418090e426a8830062106f4f89309a754c684d7b9e720e443fc9d",
+      "bytes": 13363
+    },
+    {
+      "path": "skills/use-railway/scripts/railway-api.sh",
+      "sha256": "f49bba6d31e29012ffb3b6f2c5949a9e6ff05de8eeeef9d53f12d15dd44eada6",
+      "bytes": 1754
+    },
+    {
+      "path": "skills/use-railway/scripts/railway-api.test.sh",
+      "sha256": "0177e7c372ef774b203a1a3f2f159d664230c67a9210ffdcc76736c0d1c1b97e",
+      "bytes": 2141
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "82a20a529d989eab4f9f2726b345f6c36d46b8946eb0dd5607d93b6b42ca51af",
+      "bytes": 283
     }
   ],
   "body": {

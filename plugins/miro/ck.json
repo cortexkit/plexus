@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-miro",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Miro",
   "summary": "Read and update Miro boards.",
@@ -13,19 +13,89 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "50a2435de2c9c5e3a0328dd5d8aef554e8de686fd447e6b78fb9d4dc0407917c",
+      "bytes": 1061
+    },
+    {
       "path": "mcp.json",
       "sha256": "ab7518a1e4755aafbc5bbfc604d37f229078c0ee6d7c8ff1b1b450ef5a3b8ee6",
       "bytes": 353
     },
     {
       "path": "plugin.json",
-      "sha256": "bd991c54d915a6921a35988cff881f74cee3f6ee7051dce23c605c8ba7d6ef9e",
+      "sha256": "d549b2184c09e9e72c1b0ad5a79857d9dbd398b1cfc64b1e6f07f803d0e9b3c3",
       "bytes": 212
+    },
+    {
+      "path": "skills/miro-code-explain-on-board/SKILL.md",
+      "sha256": "ced9c22cab652c26b790c74f40c82593e06dc1ed7d40d6fd7b447cab26a66645",
+      "bytes": 9761
+    },
+    {
+      "path": "skills/miro-code-explain-on-board/references/diagramming-principles.md",
+      "sha256": "7a3a60b40c9041dfc502ebbead09aa6f435a001d88826a5fba5e1bb88d106b33",
+      "bytes": 7767
+    },
+    {
+      "path": "skills/miro-code-review/SKILL.md",
+      "sha256": "947b165d54e48b18702d3d82f63daf21e012af4eedec7202d87516ff70ed7d1b",
+      "bytes": 19361
+    },
+    {
+      "path": "skills/miro-code-review/references/background.md",
+      "sha256": "5c2bd782a08467132e0187f7deec29582b3ecd8775d442b7ec43f03bb1ae0e88",
+      "bytes": 2441
+    },
+    {
+      "path": "skills/miro-code-review/references/diagram-conventions.md",
+      "sha256": "0a8b07310a948687d7d69fd6ac556f78d455fa54fba62c2e4c7d586511bd7712",
+      "bytes": 1139
+    },
+    {
+      "path": "skills/miro-code-review/references/document-templates.md",
+      "sha256": "29295827e3500d760a63ae01391ca01fe88e6bbf74331c0a240229e6589146ed",
+      "bytes": 2539
+    },
+    {
+      "path": "skills/miro-code-review/references/pr-linking.md",
+      "sha256": "16ab13f94bde190abdd4dcdf7a292a3826082b44a2a083d66aa6189db898f32e",
+      "bytes": 2179
+    },
+    {
+      "path": "skills/miro-code-review/references/review-patterns.md",
+      "sha256": "d92db2f199d68b72e7edfb514d5520439af0772c56711add807a0fe0c2d34979",
+      "bytes": 4350
+    },
+    {
+      "path": "skills/miro-code-review/references/risk-assessment.md",
+      "sha256": "e63b33c78b75814d9a8c0a4dbdc39eb0a1a2a2c3046165156abd34ef32d0fc15",
+      "bytes": 3678
+    },
+    {
+      "path": "skills/miro-code-review/references/source-links.md",
+      "sha256": "65bdf4ea9bcaa9322507635b6e903270bf61f7eef52e301f53933cb3d6718755",
+      "bytes": 2889
+    },
+    {
+      "path": "skills/miro-code-spec/SKILL.md",
+      "sha256": "30ec4c32bf2ca9bb212685929cbbd48f732954133a74ab2886259b9636302ece",
+      "bytes": 19007
+    },
+    {
+      "path": "skills/miro-code-spec/references/spec-storage.md",
+      "sha256": "009ab51332362a37199eaaa5ab3cafcc28f50895ee4033fb6744586da1b92633",
+      "bytes": 12219
     },
     {
       "path": "skills/miro-guide/SKILL.md",
       "sha256": "8c59a87568ca9c664b142e408387b7c3d43a0d3254c39a5c1a7a00e5fed51489",
       "bytes": 355
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "971d711fb3c401219f7b8de4f4295391dd00254a52cb8c01b04ce296f584bfd8",
+      "bytes": 353
     }
   ],
   "body": {

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/railwayapp/railway-skills.git",
+  "subdirectory": "plugins/railway",
+  "manifest": "codex",
+  "commit": "a4064f24f16d856f74d4183abacb876533776c82",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/use-railway"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/sanity-io/agent-toolkit.git",
+  "subdirectory": ".",
+  "manifest": "agent-plugins",
+  "commit": "28fe93318e5017f51b8e867afd8236745be93db5",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/content-experimentation-best-practices",
+    "skills/content-modeling-best-practices",
+    "skills/portable-text-conversion",
+    "skills/portable-text-serialization",
+    "skills/sanity-best-practices",
+    "skills/sanity-form-component-suspense",
+    "skills/sanity-migration",
+    "skills/sanity-singletons",
+    "skills/sanity-studio-listeners",
+    "skills/sanity-studio-upgrade",
+    "skills/sanity-studio-v7-migration",
+    "skills/seo-aeo-best-practices"
+  ]
+}

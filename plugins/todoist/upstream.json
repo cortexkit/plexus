@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/todoist/todoist-mcp.git",
+  "subdirectory": "plugins/todoist",
+  "manifest": "claude",
+  "commit": "ba262902613daae6fa217ffe26ea419fd719cd04",
+  "ref": "main",
+  "license": "MIT",
+  "skills": []
+}

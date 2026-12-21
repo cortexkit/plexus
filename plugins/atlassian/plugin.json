@@ -3,6 +3,6 @@
   "name": "atlassian",
   "displayName": "Atlassian",
   "description": "Search and update Jira issues and Confluence pages.",
-  "version": "1.0.0",
-  "license": "MIT"
+  "version": "1.0.1",
+  "license": "MIT AND Apache-2.0"
 }

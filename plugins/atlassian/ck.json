@@ -1,11 +1,11 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-atlassian",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Atlassian",
   "summary": "Search and update Jira issues and Confluence pages.",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,794 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "fff3bdc1d0125e492d7a2cb866c01a8ab587dee0405e77440ca524205a1f8c28",
+      "bytes": 11351
+    },
+    {
       "path": "mcp.json",
       "sha256": "8558df7e5ee6398f68ca3950ee914310182002242a536b471b5016938cd3078d",
       "bytes": 369
     },
     {
       "path": "plugin.json",
-      "sha256": "4f0613419cda9ac78f4f4733eeaada1813cbc419f6d5f560949b4e7038d906b1",
-      "bytes": 245
+      "sha256": "54152669da9f10d7b1a3545c4b5523dc080b9bc5ff3dd3cdfcc7c762eabe84b5",
+      "bytes": 260
+    },
+    {
+      "path": "skills/assess-release/SKILL.md",
+      "sha256": "73be0e62772a2776dedac1c5254c30e1b9b9fca1030a7a7e984534234eb9dff9",
+      "bytes": 12189
+    },
+    {
+      "path": "skills/assess-release/example.json",
+      "sha256": "0fdce9ea0d9aeda112d474d671babae57c3c5174c69acd647017bd9196656ea4",
+      "bytes": 10850
+    },
+    {
+      "path": "skills/assess-release/references/collection.md",
+      "sha256": "95ec48d416fc13c6bf48f545fa54e1ad88402b18ee43cae5dd68243679973df4",
+      "bytes": 24932
+    },
+    {
+      "path": "skills/assess-release/references/hand-built.md",
+      "sha256": "205473083e997bec575e0edd8e2f21124d8623d29389a28f8c33f0947dc43577",
+      "bytes": 1004
+    },
+    {
+      "path": "skills/assess-release/references/readiness-rules.md",
+      "sha256": "7d227bc45cbd1d48f96129ceea813e328980c46f2d6586101359bbae785bda21",
+      "bytes": 9929
+    },
+    {
+      "path": "skills/assess-release/references/report-export.md",
+      "sha256": "21193f4ea17d122f40af8f539d246e7ac73d202005a82f2cfa34c28d55b2b881",
+      "bytes": 7349
+    },
+    {
+      "path": "skills/assess-release/render.py",
+      "sha256": "757db68d1f0967f5e7783bea30720fbfc39383c86f13875427304cc139032935",
+      "bytes": 5525
+    },
+    {
+      "path": "skills/atlassian-design/SKILL.md",
+      "sha256": "bddc1d5c75920c67fab3adf7ac1aa2400e2574eb61bfb9c177538914c4892a27",
+      "bytes": 7284
+    },
+    {
+      "path": "skills/atlassian-design/references/components.md",
+      "sha256": "b78cf01bdc30867288017fecd2019eccc35803cb4a2a5c7348414c38b19060b2",
+      "bytes": 28965
+    },
+    {
+      "path": "skills/atlassian-design/references/data-format.md",
+      "sha256": "35ae834792762a5d0a6d8d8ba97681a3521639e9a30d8e7433594023a1ecb6d6",
+      "bytes": 4465
+    },
+    {
+      "path": "skills/atlassian-design/references/hand-built.md",
+      "sha256": "4299ddf43771e6e692e58a5ff9d25c834ec80702b163bc23e9ac951ee5f6d1ab",
+      "bytes": 26216
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/__init__.py",
+      "sha256": "371aaf1f781a7313652d078c69d7ecb91347aa803bb6ba618cfe1ce7fb0197d0",
+      "bytes": 2095
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/ads.css",
+      "sha256": "ffa85fb3e88d7bdc44e815f69edc121c1e46101068a5f39e26609051360c8c0b",
+      "bytes": 10746
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/board.css",
+      "sha256": "f9b721677043986215843f4fef61976f449acfbfc3eaaa5e6539dbc664a3cae3",
+      "bytes": 4776
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/board.py",
+      "sha256": "f2894d7f5d4acb3e0280283f0434f360765a652d179b75fda6e8fd443f6d2c8e",
+      "bytes": 8648
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/code.css",
+      "sha256": "f9569a252baeb2f9611b4e5d723c6c05ee1318687c79ada6490ddb4bdf95cec9",
+      "bytes": 3131
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/code.py",
+      "sha256": "4626293102d856b2a526d0a5bec7f0e3ef71ae0aa0f4bb820dc1821eddaf751d",
+      "bytes": 6680
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/decisions.css",
+      "sha256": "19665774933fb18211ce15e653512bb42804e0356b45ee24ff63497adbefc244",
+      "bytes": 1804
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/decisions.py",
+      "sha256": "0c937f384b9adca1767b690b1fdc39ae472914fc2cf9c4127a0ea2a552e62bb6",
+      "bytes": 3296
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/diagram.css",
+      "sha256": "fbed0c399d1f4ba052fd6fb04b56cf75c8187e87f44cece86002ea5b680b7e3c",
+      "bytes": 3652
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/diagram.py",
+      "sha256": "de6b4d32bec32fec65d0c9e19d51d32efc0eff1b7cd90ff1adf3777367bfdb60",
+      "bytes": 19626
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/efforts.css",
+      "sha256": "3067aeb96cc297ad8bc6b80831a1e8b7be3ab8224fa0f3f0906c7089f43bcdce",
+      "bytes": 1085
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/efforts.py",
+      "sha256": "b1d64e82b94873cffd116b93424a902a4b7ef980c78b18f67ef498985eeb62c1",
+      "bytes": 2958
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/evidence.css",
+      "sha256": "0f191c1168ae36f18ce49154802e19857f13fb4e4922057eab5b3b32bdacdc1e",
+      "bytes": 745
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/evidence.py",
+      "sha256": "eb06a80ba6f059a6c9c6e8d7ee6da51d6691e4d66b680f03d04c6a54f845e43a",
+      "bytes": 1429
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/findings.css",
+      "sha256": "8334a71f37ab3e03089b1b34c3ceeaacccab6438e017a4629116f4b07a633fcc",
+      "bytes": 1780
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/findings.py",
+      "sha256": "75760ee0e704c3a2c5f8efce210f75542de1e9d36f41a30837e58606df2e9e7b",
+      "bytes": 5255
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/icons.py",
+      "sha256": "a4e33485d4c6f83f7c77baebc242b45e7cd27ebe6b864f1a6c0a552be4a7f18f",
+      "bytes": 5315
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/index.py",
+      "sha256": "2b1ade12e0d6fc7d5208d6869638311f500924172aa3825c69ac79d239e4b01d",
+      "bytes": 4220
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/layout.css",
+      "sha256": "06d9dd1ff410d6d4d16b2cdc606b530d8fcbdd75d38584666683cbfca3b3735b",
+      "bytes": 3520
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/layout.py",
+      "sha256": "93dcf92b7f6b7cb7960be67571fa938d56875cd75c1d31006871d87e927c9886",
+      "bytes": 6824
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/links.css",
+      "sha256": "23365cc08c712a9f9fb7858d8ee5614fe0ccedce42d20a643306a6110d361933",
+      "bytes": 3069
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/links.py",
+      "sha256": "43ebccc22bbb60dad2a1fbb1ee7b001adeab9ef2a5669dcb47bc9a3d55b1c078",
+      "bytes": 4017
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/meetings.css",
+      "sha256": "ea628981157c9a73ec5630dd2e871bb1299967aef085ff5d544e86ad074eafd1",
+      "bytes": 1258
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/meetings.py",
+      "sha256": "18722107d74dfe589bb065c8c65074cdf78e8c1132538ea00e51d7f99157811f",
+      "bytes": 3218
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/metrics.css",
+      "sha256": "b8d8f0e7cd700b486523bbb2d04e270dcd2d45470a85ca18560d6114eb81032a",
+      "bytes": 796
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/metrics.py",
+      "sha256": "ae838f369cfbc32a0080138b1de3c1c5406ee895e47b3f63f8d7c3cab5f840ef",
+      "bytes": 983
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/page.py",
+      "sha256": "93fc04f435d7e5fc7e3deb5245416cb0e521cfec43751a7ad53f311193024475",
+      "bytes": 6625
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/people.css",
+      "sha256": "762cc58e0d9036e937e6a4cdbb900d39ce1ed511d68cd27a49781e978e45b040",
+      "bytes": 1726
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/people.py",
+      "sha256": "05c166a63e75dbd66a79aea02b3494125d5165450c8266b2f305e916b7183492",
+      "bytes": 2771
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/status.py",
+      "sha256": "708081de6731ecf89598fd43b3a36a9ceed023267e8a8c2599860ee0eba75a64",
+      "bytes": 1032
+    },
+    {
+      "path": "skills/atlassian-design/render_kit/tokens.css",
+      "sha256": "1c98e803ad5fb35acef105b55a4cf78b54f564293771c9bce0957f8ca9a8869b",
+      "bytes": 21907
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/README.md",
+      "sha256": "2998d8f06c4deb4722fcc64d53a3c1f51b23c1b88e7b316cd61c0e44f3e7d90b",
+      "bytes": 5585
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/__init__.py",
+      "sha256": "dee459db63e4ee58bb0b151b74d660e39f8d83f95de7017c1c5b6a21fa606d7a",
+      "bytes": 1615
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/app_stack.css",
+      "sha256": "948fa3d033b23287b3988811a5e76b8f691e2061c08af2c88d1bbb7a2ec1a933",
+      "bytes": 538
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/app_stack.py",
+      "sha256": "8dacc12efaf546635bad0525e5786bf6fc6af6d596e812117c0a81725fa39923",
+      "bytes": 1103
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/avatar_group.css",
+      "sha256": "8e7918a11e57cedde6b36f92dcdbcda82fbb1f45203a07402853171fe3e7bc14",
+      "bytes": 1906
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/avatar_group.py",
+      "sha256": "ecb744151edf09fa48e796ac2b0e8f4fc1475072dba89b74ec287820760b02b5",
+      "bytes": 2494
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/base.css",
+      "sha256": "fe4c1969d8bf95b0a29dc6784c719546179ff0b33cb421c6a4b92a8b481e60d9",
+      "bytes": 1211
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/checklist.css",
+      "sha256": "71875d58744c0b99712d199fdb37538d36b6e829879a05f3e0038c1cf3d5a240",
+      "bytes": 2024
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/checklist.py",
+      "sha256": "cb52d6c389eecfaf221023cd43a7453e2858bf37a0c2b7661bcf083636e96d26",
+      "bytes": 1128
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/code.css",
+      "sha256": "7e6776725f84d633ec667147ecf374311dbf756e23c449d85f9e356b2d3e8bcd",
+      "bytes": 2533
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/code.py",
+      "sha256": "d93b0502a4b22f4441ae6371bd1c0e9852b7ed9d8b07aff7692dee6f77938311",
+      "bytes": 3731
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/copy_block.css",
+      "sha256": "ada9fdbdf07047a6e747bf03b4d7a9782651b9997c3ba91f2c8867fd9bf3dbea",
+      "bytes": 1495
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/copy_block.py",
+      "sha256": "23891c1fb43956fd338d9476cb6114c3ea911d3e5296ded46fb6647d7bf076f9",
+      "bytes": 1731
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/flow.css",
+      "sha256": "283eb721fc46da92ce9335a9beb49d4527a025e6a69baa30fdd9df3dddce50d5",
+      "bytes": 1358
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/flow.py",
+      "sha256": "f054c5e40c198619a8d9e47041b61f3198c69e1850bcec3f03c1383853ba4404",
+      "bytes": 17532
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/frame.css",
+      "sha256": "9b8028e72f46aa38d9bf89ce72649f9e52672c29be718708a6e17bef09ed995e",
+      "bytes": 2654
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/frame.py",
+      "sha256": "53717f72be7c59bf4eefbfcdf6e1f72a58e8b920564c3cf06a2baade4c197707",
+      "bytes": 3176
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/glyphs.css",
+      "sha256": "cee667a2f877b9126b8ae615eaa257d448ba7df08f82acc55016731b5765f82f",
+      "bytes": 450
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/glyphs.py",
+      "sha256": "916b697ab28be62d0500ca6d9d8a17ec04ec6f40355ae809509056038495716d",
+      "bytes": 10334
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/hover_panel.css",
+      "sha256": "c08eea0177f8a3c94230226232050b2c77334312a2ddf0ec14d0112a720051fa",
+      "bytes": 2216
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/hover_panel.py",
+      "sha256": "2927651e38a0cd1aff75936e67e23503b3a9af36855830150c77fb78100861a4",
+      "bytes": 3286
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/links.css",
+      "sha256": "89d3505ef111b1a6f4059bf5cac30036f4dc555e3014e065e065eeaa61a851b4",
+      "bytes": 1573
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/links.py",
+      "sha256": "c81544d157dcb40d6dd6144d93d0513c9ecf9e2be70a1ca7cb25db92bf6e7c48",
+      "bytes": 4088
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos.css",
+      "sha256": "81ce4197126c72ffd87c7f17dc5681c93da2e2e0c4a5bbbd2e8982e853296cc6",
+      "bytes": 372
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos.py",
+      "sha256": "89866d325c870ed5b7f82ac149f11407525a59d1635232d0e668ee9d245c0181",
+      "bytes": 2223
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/confluence.svg",
+      "sha256": "02135a1db6be6aca1bf8e36a0fa35357265d63ba319d9b136b81313caea271b2",
+      "bytes": 1620
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/gmail.svg",
+      "sha256": "347b2dc826b36ea7d7188243a3c226caf4af07084514f5f1b00bd2e4548b0d7b",
+      "bytes": 1849
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/goals.svg",
+      "sha256": "1b00ad50a9c703702a73b83104181dc71f1ba7cfd7b6cb6d92cf19022981b7a7",
+      "bytes": 1068
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/google-calendar.svg",
+      "sha256": "5a73cbde5a9e0c2ed9c3f3952f3b7d9c34e207eb1f25ced0abb33a588e37204e",
+      "bytes": 5520
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/google-drive.svg",
+      "sha256": "e8f26c82cb5357055d26cd113754a5e264c6c61d8606f8c99a2a4c79fd08d2d2",
+      "bytes": 1653
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/jira.svg",
+      "sha256": "0f895f4f68b62bd3cc12ff01594e54bceced71a9a48fc9f5513dc607f299225d",
+      "bytes": 1053
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/loom-charlie.svg",
+      "sha256": "547fa0dc753529f559fd61eae450c10e4979e36b247e1a3a5ff08918ef7c0335",
+      "bytes": 1153
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/microsoft-outlook.svg",
+      "sha256": "7749bb3cc41007129fdc314b93bb8dbf4642075b3ed043fa7d4ef820521a920d",
+      "bytes": 9016
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/microsoft-sharepoint.svg",
+      "sha256": "1a5f3ad82a05b505ddbb91cd801447a0b4b6907708c8bdf36db34ea1f13de1d8",
+      "bytes": 7651
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/microsoft-teams.svg",
+      "sha256": "9f9b0f695c8dac74cc3f42d18e175e47d55c79bcf4f9200a4ca867b1f94e6601",
+      "bytes": 7381
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/projects.svg",
+      "sha256": "15d52ed75e8d4bea720082c321b0e7e9e2f8fe0857efea7008babb23c9a091b2",
+      "bytes": 961
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/slack.svg",
+      "sha256": "56f124e66d52989bdf8eb8952ce20c7925780b2c6bf7d5940d54e00b689cb9c9",
+      "bytes": 1909
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/logos/zoom.svg",
+      "sha256": "6eb45c2c6b36190bf29fc509000ac061a159ac81ccb78db6f4045e0cdc7069b5",
+      "bytes": 561
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/lozenge.css",
+      "sha256": "d79147887d892c79c551b0a6aa696704241ea63c18c88b960e451fd8d0720f30",
+      "bytes": 1641
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/lozenge.py",
+      "sha256": "9afb9a93b62753e9cfd4911ee79594a7fb41391894a5d8e3f791feffd33d4ebd",
+      "bytes": 689
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/page.py",
+      "sha256": "b6f6f2d825ae29f15b404acc1ba174d7a50840db9e69639902b3c04fb147ada5",
+      "bytes": 5845
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/rows.css",
+      "sha256": "e62dc8fc306bd70119e91874cb5fdc33bdb45fcad4fbf6459e65c7e9c68d3f79",
+      "bytes": 1598
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/rows.py",
+      "sha256": "4de69886c333567ef377ec3c95e3a13153edb500fb5ca2fe4c30f905946bb2c7",
+      "bytes": 2285
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/skill_tag.css",
+      "sha256": "4cfb92bef4f841b963929113ad07c7dd6aa91cd4f5a2b8f0041615509721d011",
+      "bytes": 499
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/skill_tag.py",
+      "sha256": "29259f6770954c5bf7d8d69d0c0a4ec07b82fc625265ba77e53c51cb94a06b39",
+      "bytes": 1059
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/source_rows.css",
+      "sha256": "aae3d47efb54422a61dd06d79788770817b5c13d45d647989f65ffd79c360a81",
+      "bytes": 195
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/source_rows.py",
+      "sha256": "29bf533bf792cad4cf03b12979d855e3b3a8b75d7dc6337e419f8e909d538300",
+      "bytes": 1163
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/table.css",
+      "sha256": "09f0f6a562cfba46dfa0d52edccadf214c48dff81309e479051ba6a6cd0ca4b3",
+      "bytes": 1849
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/table.py",
+      "sha256": "7e2574f75dc3a99a74b1abe1255079f03459fd25623e15821f328b5b10dccd67",
+      "bytes": 1135
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/tag.css",
+      "sha256": "3070e74e88bfa9b282820fe967b47a2a63a91a3b4157a505e4b5a930ba12f901",
+      "bytes": 651
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/tag.py",
+      "sha256": "0cc6d86a607482fdd1922510341cc39cbeac161248c1f645883e47c7408d1de6",
+      "bytes": 494
+    },
+    {
+      "path": "skills/atlassian-design/render_kit_next/tokens.css",
+      "sha256": "e980d388fed8132ca8bdc0c2bf8a37f8263a915d3716b837c1da365662c473a8",
+      "bytes": 21985
     },
     {
       "path": "skills/atlassian-guide/SKILL.md",
       "sha256": "8aaa4c0d10891e25b39f672570b0b798c2becb073171aa4deff7d9596e1829a3",
       "bytes": 425
+    },
+    {
+      "path": "skills/atlassian-mcp-code-search/SKILL.md",
+      "sha256": "0b245871df0b428fbad26eae9248b6636083e8db079e17cd96c434a45713b772",
+      "bytes": 5882
+    },
+    {
+      "path": "skills/before-you-start/SKILL.md",
+      "sha256": "d1d9ad9639ac2bb6bb215897c2b3e85bc3d0bdb8367228765a2d030a85659e44",
+      "bytes": 8875
+    },
+    {
+      "path": "skills/before-you-start/example.json",
+      "sha256": "ac0c8911c44a13e70c6f2e41e194d850ca64db0471b5dd2a905436f109d13990",
+      "bytes": 6555
+    },
+    {
+      "path": "skills/before-you-start/references/assessment.md",
+      "sha256": "7c316517e5d99238ae6dc92da38cd74e20fc9de943043f3d67644e5a3b8db562",
+      "bytes": 7350
+    },
+    {
+      "path": "skills/before-you-start/references/discovery.md",
+      "sha256": "6a3be1611e5ba4c17a9b55d77f20b45d2511f8701cb826e5f020cdb9ebcfaa00",
+      "bytes": 17746
+    },
+    {
+      "path": "skills/before-you-start/references/hand-built.md",
+      "sha256": "adc80081ad686a4b30a4cf9c525ed9f6167b1c6e4d22c969f928012194fdc222",
+      "bytes": 916
+    },
+    {
+      "path": "skills/before-you-start/references/report-export.md",
+      "sha256": "d5ae9d2786f0e3f53a6b42eafc8e356ca33b79346cde956ab0d05db3bdf14d88",
+      "bytes": 5929
+    },
+    {
+      "path": "skills/before-you-start/render.py",
+      "sha256": "70e11f3ab9f4055144f1a45fc4130b941e515fa7c39d1a1ec6acb7d77c5a05c8",
+      "bytes": 1937
+    },
+    {
+      "path": "skills/capture-tasks-from-meeting-notes/SKILL.md",
+      "sha256": "18f22bc1159f6db16499cb109da422eaae7f822bcd6a04d02e18dbe7d3e2571c",
+      "bytes": 11290
+    },
+    {
+      "path": "skills/capture-tasks-from-meeting-notes/references/action-item-patterns.md",
+      "sha256": "b630fd46b06d348803de5b97b8180269c1f9b51ea3121dfa1e9e50ce0dbb6195",
+      "bytes": 7358
+    },
+    {
+      "path": "skills/capture-tasks-from-meeting-notes/references/meeting-examples.md",
+      "sha256": "187c823a72e0733a27cbaf9ff4241db3996e0d2f6d3b61c996c2e39a764d5c7a",
+      "bytes": 5225
+    },
+    {
+      "path": "skills/catch-up/SKILL.md",
+      "sha256": "1da428fa5b7b154250a2b8a85677fb107af0c96635104262df34bf704f6341cd",
+      "bytes": 9113
+    },
+    {
+      "path": "skills/catch-up/example.json",
+      "sha256": "b6c6cdeed8294bde4ab92fa851e74eb70fbfa3ad5c99ce06233f3723ca18d0c1",
+      "bytes": 8417
+    },
+    {
+      "path": "skills/catch-up/references/assessment.md",
+      "sha256": "dc4e5629e0395de04bdd65db9682040c8091bbe1173cc117dcb184f1275c011d",
+      "bytes": 4302
+    },
+    {
+      "path": "skills/catch-up/references/collection.md",
+      "sha256": "d821cafdb4d93682cbadb7146203526ba5e1aa0f34eaf84989d27def19fb61f9",
+      "bytes": 18924
+    },
+    {
+      "path": "skills/catch-up/references/hand-built.md",
+      "sha256": "af5990df7479cc8b7eb24f143cebb962a1bbdff0304e76c439c282b380c60663",
+      "bytes": 1084
+    },
+    {
+      "path": "skills/catch-up/references/report-export.md",
+      "sha256": "3396087da9df49f4384ac5606fe9b78e3df2cb0875fb43b2cfe99f11494358b7",
+      "bytes": 7426
+    },
+    {
+      "path": "skills/catch-up/references/window-and-seen.md",
+      "sha256": "fcdfa6bbfb19bb746e314f6e97450d7481a90b9a11d4b68f447a5c6fc6a56d8a",
+      "bytes": 9790
+    },
+    {
+      "path": "skills/catch-up/render.py",
+      "sha256": "dd96466caa9fdc44ce62242bbbacb1c9e91db456a358bacedd064a675d482dfc",
+      "bytes": 4422
+    },
+    {
+      "path": "skills/decision-trace/SKILL.md",
+      "sha256": "091d3df2f065334720b85d1776d00bddb649582e2a9ffe5af88cd2975adb4472",
+      "bytes": 12085
+    },
+    {
+      "path": "skills/decision-trace/example.json",
+      "sha256": "bfbfd6dc85cc231affdaac2a8ed1b00b3910bcef350a54b0a78ecac7934594ee",
+      "bytes": 9494
+    },
+    {
+      "path": "skills/decision-trace/references/assessment.md",
+      "sha256": "d2661abb32167509da544e1c7cd8930662f4170b058566393fe9ddb9a9a5d759",
+      "bytes": 7640
+    },
+    {
+      "path": "skills/decision-trace/references/hand-built.md",
+      "sha256": "4f27e6b8fa036f8218fc5324e371048345ede9efb64cfe0df36952f822cdfd15",
+      "bytes": 808
+    },
+    {
+      "path": "skills/decision-trace/references/records-and-history.md",
+      "sha256": "a2efa529f2f6a4a397f1c02b060e86423016116957370ed47f8f16569dab247e",
+      "bytes": 17358
+    },
+    {
+      "path": "skills/decision-trace/references/related-evidence.md",
+      "sha256": "f72cbd098cda54c33223cbe499c68eca28bbc87e5669da3d8b586ab6d5571a16",
+      "bytes": 5748
+    },
+    {
+      "path": "skills/decision-trace/references/report-export.md",
+      "sha256": "5aae3ff93da61109b0fcd8b2929c9b937bc89cbd69ac83f21339e4c11408a6bb",
+      "bytes": 8199
+    },
+    {
+      "path": "skills/decision-trace/render.py",
+      "sha256": "83fffe70c9dd9964b15b136a755b5f48a4c1a8fea835eedeef5b71afb8add549",
+      "bytes": 2650
+    },
+    {
+      "path": "skills/dependency-map/SKILL.md",
+      "sha256": "b144c500d7d7e5a977eb9983598783ea04c554dd60ba1e06f5db0c1311c61340",
+      "bytes": 10919
+    },
+    {
+      "path": "skills/dependency-map/example.json",
+      "sha256": "091ac69044ac217024d60aeca59c4ab4bfe7d1c51eca741b20f1c35ea47afcaf",
+      "bytes": 7940
+    },
+    {
+      "path": "skills/dependency-map/references/hand-built.md",
+      "sha256": "3733454e210f8a52679c43ebafe3145897a1d7cb4af924236b9c63a3c877035f",
+      "bytes": 7215
+    },
+    {
+      "path": "skills/dependency-map/references/recorded-links.md",
+      "sha256": "5b01d5346332754ca265b759ad658084f5d34dc23402ef2688088b6be593c1d9",
+      "bytes": 7880
+    },
+    {
+      "path": "skills/dependency-map/references/report-export.md",
+      "sha256": "3c2b5528e210f8983dbd97184ae76b1dbf2818671d7f80e11b445770e67f3b95",
+      "bytes": 8873
+    },
+    {
+      "path": "skills/dependency-map/render.py",
+      "sha256": "ec65f1629569a5b6e886331cacc9c0402f445faa27aed808095f331e43ed499d",
+      "bytes": 4603
+    },
+    {
+      "path": "skills/generate-status-report/SKILL.md",
+      "sha256": "757595fadbda9e8df116c382f5a11d6a847fe6ff5afda99d7396a38c731da981",
+      "bytes": 14897
+    },
+    {
+      "path": "skills/generate-status-report/references/jql-patterns.md",
+      "sha256": "bac0cc8f2cff9cbff8a715f4900803968b5984a33086f612ee788a05a8e9f649",
+      "bytes": 1780
+    },
+    {
+      "path": "skills/generate-status-report/references/report-templates.md",
+      "sha256": "618ac02868d47504db18147543b69577105a47bc3dff7116fa5067f3a6b21cf1",
+      "bytes": 2556
+    },
+    {
+      "path": "skills/generate-status-report/scripts/jql_builder.py",
+      "sha256": "7ebf59034972cdf04d73b30f885885d6a6359609778fa584c06759ae03c5f303",
+      "bytes": 6596
+    },
+    {
+      "path": "skills/how-it-works/SKILL.md",
+      "sha256": "db5cc5b8530fe7621b39d251ece7992c8a63c02103c099a277a7d83f77428162",
+      "bytes": 39674
+    },
+    {
+      "path": "skills/how-it-works/example.json",
+      "sha256": "28be796c190f7c790a37af05420c57fb37689545af51e3606102c96957cfa5cc",
+      "bytes": 17401
+    },
+    {
+      "path": "skills/how-it-works/references/hand-built.md",
+      "sha256": "79fb3381c719d263c332383fedc63d9fb8c83f9e95298dcd585df4e164825507",
+      "bytes": 10221
+    },
+    {
+      "path": "skills/how-it-works/render.py",
+      "sha256": "a20762d45a4151b632bea115c3f81b2b8aed48505ae4af984b370fff3ffe933b",
+      "bytes": 7929
+    },
+    {
+      "path": "skills/jira-sprint-dashboard/SKILL.md",
+      "sha256": "60f53f1037c0370c19df7dbbac6e608024b42da1765517d5c7357d30d8ee8cfe",
+      "bytes": 16836
+    },
+    {
+      "path": "skills/search-company-knowledge/SKILL.md",
+      "sha256": "bc8b640417a78afa616bef58c47d3f86a5f0a417c70b25afb657f88cd9b9299d",
+      "bytes": 15112
+    },
+    {
+      "path": "skills/search-company-knowledge/references/answer-examples.md",
+      "sha256": "1f5ce0d7fcb689d867bb7c7b54a59493f15e4879184f8a0304ac8aef05b44c74",
+      "bytes": 3389
+    },
+    {
+      "path": "skills/spec-to-backlog/SKILL.md",
+      "sha256": "d41da2bde143d5e769db1fc30f283ee1238725c73b7756833a4eb4de9e18314d",
+      "bytes": 16545
+    },
+    {
+      "path": "skills/spec-to-backlog/references/breakdown-examples.md",
+      "sha256": "57ff3c616ef0e761911cde849848497028faf570b027c9a16689a2889525eb30",
+      "bytes": 9573
+    },
+    {
+      "path": "skills/spec-to-backlog/references/epic-templates.md",
+      "sha256": "ca1c28239608b0dfef47426ab0420f6ddcf16370f30f6ed6796e0c391ebb5ce8",
+      "bytes": 12106
+    },
+    {
+      "path": "skills/spec-to-backlog/references/ticket-writing-guide.md",
+      "sha256": "fcc9369f54089ac41bd7a2813f8c19b1b6d092d6226cf4b4104d494b03400754",
+      "bytes": 9854
+    },
+    {
+      "path": "skills/teamwork-graph-context/SKILL.md",
+      "sha256": "e15f360d7dd27d2ef9b75c75445877fb75e40f71c0d672fcecd361686f4bbb92",
+      "bytes": 17545
+    },
+    {
+      "path": "skills/teamwork-graph-context/adapters/claude.md",
+      "sha256": "c7fdb1cd0aae8ce8838410ceef1a8eb2287cfa5bfd8d6c1bdba23c2c4f70976d",
+      "bytes": 11632
+    },
+    {
+      "path": "skills/teamwork-graph-context/live-artifacts.md",
+      "sha256": "f60b562e540b8ffe882e7fee47549aa342fb5a0f41cfd196c4307657c3c50de3",
+      "bytes": 2517
+    },
+    {
+      "path": "skills/teamwork-graph-context/references/author-checklist.md",
+      "sha256": "ff4dd36ba6005b5a04ba1030fbdae3ee951687164f02ce75c3097d08db305db6",
+      "bytes": 1605
+    },
+    {
+      "path": "skills/teamwork-graph-context/references/graph-context.md",
+      "sha256": "535d96b756492d52aa7dcfbd1e170dbb81418f017b51c86e88eab8ddf57dfb98",
+      "bytes": 13125
+    },
+    {
+      "path": "skills/teamwork-graph-context/references/publication.md",
+      "sha256": "28b3fc040fc780b2969ddb7cb5f5e10f6f9e981a52d8872783c92d0856b4b59a",
+      "bytes": 7669
+    },
+    {
+      "path": "skills/teamwork-graph-context/references/tool-reference.md",
+      "sha256": "c67e742622be9c5f86e34dd25af476ebaf721daed457a2357f164c9a6b53e9f6",
+      "bytes": 17188
+    },
+    {
+      "path": "skills/triage-issue/SKILL.md",
+      "sha256": "e171ccbc91cf681d1a4004526f83fe4430f4ccd8994ce3145cd89b00806f9ba6",
+      "bytes": 13692
+    },
+    {
+      "path": "skills/triage-issue/references/bug-report-templates.md",
+      "sha256": "ece9041b1c1a827707d70113c5c29cf6b2638ddd102dac496ddbef326f559d8a",
+      "bytes": 9960
+    },
+    {
+      "path": "skills/triage-issue/references/search-patterns.md",
+      "sha256": "7f25799e3d2cda78c98c37b75c7e46b838025e06c6b42ca1c929a6ab797ede02",
+      "bytes": 6211
+    },
+    {
+      "path": "skills/triage-issue/references/triage-examples.md",
+      "sha256": "ccd94ff6ad6c6d9dc21811ea8201a22e47f8fe526249ced66f533422dbcf0d99",
+      "bytes": 7178
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "eda60fe1df27724bf641f6188c2dba0a1e716afadbc9173ad3481c63f4f3f898",
+      "bytes": 755
     }
   ],
   "body": {

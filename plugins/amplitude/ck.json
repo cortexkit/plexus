@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-amplitude",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Amplitude",
   "summary": "Analyze product usage in Amplitude.",
@@ -13,19 +13,249 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "6dfc0f143c138301c15426bc4112e71170033941937d96838e9d7991b2840e09",
+      "bytes": 1072
+    },
+    {
       "path": "mcp.json",
       "sha256": "e128a03a14e11ae1e792cb89a753db8a204b6968130810f60ed9c83b336d9f40",
       "bytes": 366
     },
     {
       "path": "plugin.json",
-      "sha256": "993b698c1de94648ec7016cc8e434bb8da12f791a8260c25720cf5b0347834bb",
+      "sha256": "b39fcc04c30957fbd9d90e0ab9becf74529ac071e5b3aedc19d370fec9ce38d1",
       "bytes": 229
+    },
+    {
+      "path": "skills/add-analytics-instrumentation/SKILL.md",
+      "sha256": "8e3648a6f45a3ac5fc6821818359f789f916a0e4d6ea1fa2b969cd31cb74076b",
+      "bytes": 6989
     },
     {
       "path": "skills/amplitude-guide/SKILL.md",
       "sha256": "89729eecd0a1e40791b7ce644c2a95b5fd3f73df28196efb7bc0d37375ef72e7",
       "bytes": 376
+    },
+    {
+      "path": "skills/analyze-account-health/SKILL.md",
+      "sha256": "c26ce9be3bc09993a5a94fb87cacfba9379588330d1bbc3be0a19eb7f888cb95",
+      "bytes": 7406
+    },
+    {
+      "path": "skills/analyze-ai-topics/SKILL.md",
+      "sha256": "d69a45a0b1d57f939532a73182b13bc9ad83ebd8e4fb4677469e497b9387df38",
+      "bytes": 9148
+    },
+    {
+      "path": "skills/analyze-chart/SKILL.md",
+      "sha256": "ca25aab2246801eef10c1ce973a9ec64777f958f4b19510a714008294a52b6bd",
+      "bytes": 4452
+    },
+    {
+      "path": "skills/analyze-dashboard/SKILL.md",
+      "sha256": "5003a6eae75f1224cbbd5c65da49115bede40b0769320d3cbfdc7e5fbd680ec7",
+      "bytes": 5316
+    },
+    {
+      "path": "skills/analyze-experiment-consolidated/SKILL.md",
+      "sha256": "1cedc89984a20b95656be9a068087faf0cd101250b38b8cd416409b7f08cf78c",
+      "bytes": 23283
+    },
+    {
+      "path": "skills/analyze-experiment-consolidated/references/key-scenarios.md",
+      "sha256": "03a5779f5e82fe0d26b2534e9aa0fd293ea609dba395e1d3c826e18246623cb2",
+      "bytes": 1463
+    },
+    {
+      "path": "skills/analyze-experiment/SKILL.md",
+      "sha256": "7ebe7431c591913fc692b7ecbb3b56ca8f7eff0583ce15ade9fd33347aaaca52",
+      "bytes": 23388
+    },
+    {
+      "path": "skills/analyze-feedback/SKILL.md",
+      "sha256": "23243fcafd611cca1754a9ea490d18cb9476888458af791a5a9e0ac120635286",
+      "bytes": 3722
+    },
+    {
+      "path": "skills/build-charts-with-typed-params/SKILL.md",
+      "sha256": "48a034802229c2f23b3bafe533e602f7327befafb3169a9b0dad8eb50d06bfdc",
+      "bytes": 12683
+    },
+    {
+      "path": "skills/chart-link-analysis/SKILL.md",
+      "sha256": "32bffa74932d52d8ddfe4db5c3ead08d7b803b3806924f4d0e6ec9679ae9ae5b",
+      "bytes": 2693
+    },
+    {
+      "path": "skills/compare-user-journeys/SKILL.md",
+      "sha256": "8c50095fb703a1958c97717016002b29aaab0f9f3f0b30c01ab3975c9bff116d",
+      "bytes": 15773
+    },
+    {
+      "path": "skills/copy-tracking-plan-to-projects/SKILL.md",
+      "sha256": "5489551cfa04f556b25a5e94164b90ab12055007f279a302a7126ce0ad957e04",
+      "bytes": 21054
+    },
+    {
+      "path": "skills/copy-tracking-plan-to-projects/references/import-review-merge.md",
+      "sha256": "1940f1e8705fc36b3b3fb17a4054d9b3146ff082200e1925f8cc2bde9fc46105",
+      "bytes": 11800
+    },
+    {
+      "path": "skills/create-chart/SKILL.md",
+      "sha256": "9f34f2c51c749c5bc3b3505651432b5cb15664a250a70fa6a044a0f6b3007c26",
+      "bytes": 11129
+    },
+    {
+      "path": "skills/create-dashboard/SKILL.md",
+      "sha256": "5b244a4f8132f5261f48fa764416e3d00e6484eb7da6fe06c2638ab4a2e6255a",
+      "bytes": 3881
+    },
+    {
+      "path": "skills/daily-brief/SKILL.md",
+      "sha256": "14a7dc5e063438be09a8b146b0d60c63766f0a1bc5eaa85c302cb49028957a8d",
+      "bytes": 22630
+    },
+    {
+      "path": "skills/debug-replay/SKILL.md",
+      "sha256": "f7e71d4c162ca46424d03a9e42608edddda66ae8327a83fe6dd30f099fe25b15",
+      "bytes": 10002
+    },
+    {
+      "path": "skills/diagnose-errors/SKILL.md",
+      "sha256": "ff2328810c781ad174d1bacf2a23f11cab6daea8a60fe28f413c1af452feb9c8",
+      "bytes": 12588
+    },
+    {
+      "path": "skills/diff-intake/SKILL.md",
+      "sha256": "8b1ebb161e846465acee7617aaf05e0dc77c020f6f2f591da6068d6d2b50554c",
+      "bytes": 5637
+    },
+    {
+      "path": "skills/discover-analytics-patterns/SKILL.md",
+      "sha256": "39b408958ed26a117ea3a0bcac04db1a4265df8a8b69f096c8de1d2dcfcfe8f6",
+      "bytes": 9465
+    },
+    {
+      "path": "skills/discover-event-surfaces/SKILL.md",
+      "sha256": "5e03ff32dc875e184dcebf2456369130d7b6a9190752a1a38dcd961d5468cd1f",
+      "bytes": 19574
+    },
+    {
+      "path": "skills/discover-opportunities/SKILL.md",
+      "sha256": "5837ca328282c061e5d7e79ecc638c0ab11a67a5b43e8e03d455e88f59f4d8b9",
+      "bytes": 16164
+    },
+    {
+      "path": "skills/edit-guides-surveys/SKILL.md",
+      "sha256": "41dae33bfe7f1cd6f3f0f96db967aa5c2549b1227aa868b25da9d3139a413324",
+      "bytes": 10204
+    },
+    {
+      "path": "skills/instrument-events/SKILL.md",
+      "sha256": "67eba5244061fe44abcffcfb1fa61d886e6cf1e91c810484ef9ed2411f9ac856",
+      "bytes": 15521
+    },
+    {
+      "path": "skills/investigate-ai-session/SKILL.md",
+      "sha256": "1a7bdca2f8afdd1cfcf38a9286f11a13f8c122373e442686504ab899a2ceafc4",
+      "bytes": 10320
+    },
+    {
+      "path": "skills/live-data-forensics/SKILL.md",
+      "sha256": "920486fa388be92332a478cbaba2ca5a76fa8d242eeaefdaadd9daf6b33b23b2",
+      "bytes": 4105
+    },
+    {
+      "path": "skills/manage-amp-context/SKILL.md",
+      "sha256": "217c234516216d6241544342e81ff1e3523b95476f602e350f2c448bc6ddba2e",
+      "bytes": 1149
+    },
+    {
+      "path": "skills/monitor-ai-quality/SKILL.md",
+      "sha256": "8d0a812612f24881667f49175e1f5e62d24c834631322d07fdaa36069b6f3ad4",
+      "bytes": 8671
+    },
+    {
+      "path": "skills/monitor-experiments-consolidated/SKILL.md",
+      "sha256": "23b4daaa8be09b0f0325f66efad3ec9587f1a77ea1997f048d95974e9a403ab3",
+      "bytes": 16127
+    },
+    {
+      "path": "skills/monitor-experiments/SKILL.md",
+      "sha256": "2b78d452281500cdc48a8f8c8f5d82a94bdefed5e073e3de390cb4138f6be353",
+      "bytes": 15915
+    },
+    {
+      "path": "skills/monitor-reliability/SKILL.md",
+      "sha256": "2571dbb2af67bb1fe4ee1376aee605932bce51162675a0956ad01750bc90c5f9",
+      "bytes": 14266
+    },
+    {
+      "path": "skills/replay-ux-audit/SKILL.md",
+      "sha256": "031c1d71b6790e6e1c199fc237b143ce452c00039a83472537185741d52a731d",
+      "bytes": 12266
+    },
+    {
+      "path": "skills/review-agent-insights/SKILL.md",
+      "sha256": "3c796aa19a1c681573fa225e0f96096a5a4e1ccc28739e2dc11a8809bd7d59d1",
+      "bytes": 9135
+    },
+    {
+      "path": "skills/scheduled-report-refresh/SKILL.md",
+      "sha256": "207d02e551d3040845994f37d528d4e49cfc89c0476b743e0ee1869b8a69ad6e",
+      "bytes": 2087
+    },
+    {
+      "path": "skills/taxonomy/SKILL.md",
+      "sha256": "8557efd50101fc822fb61f6e7547121a04c6734fcaadf3cb47be4c4851a08bb1",
+      "bytes": 23826
+    },
+    {
+      "path": "skills/taxonomy/references/audit-reference.md",
+      "sha256": "ae7f0cc7b296e3bbea98a2768af8d873d276244d4a83fa2167433904d8a31820",
+      "bytes": 4813
+    },
+    {
+      "path": "skills/taxonomy/references/instrumentation-standards.md",
+      "sha256": "5b0330f9e39339374973e02cfa49abc9e0a1ba78a488a0052ae42e716cc303cc",
+      "bytes": 5604
+    },
+    {
+      "path": "skills/tracking-plan-audit/SKILL.md",
+      "sha256": "b3f0b6b4304849b57030c76d885378840b4d32d70a7ad61ec2d7c20594b96ec1",
+      "bytes": 8004
+    },
+    {
+      "path": "skills/tracking-plan-audit/references/modes.md",
+      "sha256": "d0bc22abc6579b651a1418b647f9f73de3ce20b5a0e1860708e2a91988c9a145",
+      "bytes": 5880
+    },
+    {
+      "path": "skills/tracking-plan-audit/references/mutations.md",
+      "sha256": "240bec910419e1f2a9bb6ba80dd48c23d78c04db0af60cbe605883322a52a24f",
+      "bytes": 5401
+    },
+    {
+      "path": "skills/use-mcp-analytics/SKILL.md",
+      "sha256": "c97e47277f1956bcd78a02f828bd6286efae0e37c33bb5a0a9d23777587adac0",
+      "bytes": 4655
+    },
+    {
+      "path": "skills/user-cohort-forensics/SKILL.md",
+      "sha256": "799a7b2c6ff8a6a1cbff7a858ee28717a0897fa7feefdf08b32b337406d55ec3",
+      "bytes": 2246
+    },
+    {
+      "path": "skills/weekly-brief/SKILL.md",
+      "sha256": "f1b2df85743cd3ab0c0ec5363f7dd4e5640bef4bdcbe79daba3edccb09a9c3dd",
+      "bytes": 21563
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "f757439a03852fdfd49ec5ce9cf43fd70b97d5ed809d28603ff0a2537a968313",
+      "bytes": 1561
     }
   ],
   "body": {

@@ -229,10 +229,22 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
 #[test]
 fn vendored_packages_list_the_selected_vendor_skills() {
     for (plugin, expected_count) in [
+        ("airtable", 8),
+        ("amplitude", 38),
+        ("atlassian", 15),
+        ("clickup", 3),
         ("cloudflare", 25),
-        ("stripe", 11),
-        ("sentry", 8),
         ("linear", 1),
+        ("miro", 3),
+        ("monday", 6),
+        ("neon", 7),
+        ("netlify", 16),
+        ("posthog", 1),
+        ("railway", 1),
+        ("sanity", 12),
+        ("sentry", 8),
+        ("stripe", 11),
+        ("todoist", 0),
     ] {
         let dir = plugin_dir(plugin);
         let upstream: Value =
@@ -353,7 +365,9 @@ async fn check_package_review(
 
     let version = match plugin {
         "linear" => "1.0.2",
-        "notion" | "cloudflare" | "stripe" | "sentry" => "1.0.1",
+        "airtable" | "amplitude" | "atlassian" | "clickup" | "miro" | "monday" | "neon"
+        | "netlify" | "posthog" | "railway" | "sanity" | "todoist" | "notion" | "cloudflare"
+        | "stripe" | "sentry" => "1.0.1",
         _ => "1.0.0",
     };
     assert_eq!(ck["version"], version, "{plugin}");
