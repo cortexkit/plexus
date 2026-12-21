@@ -793,12 +793,10 @@ fn missing_connection_or_action_invalidates_claim_without_store_error() {
                     &reservation_record(&reservation),
                     "attempt",
                     &crate::storage::now_ms,
-                    false,
-                    None,
-                    None,
+                    crate::storage::ClaimTerms::default(),
                 )
                 .unwrap(),
-            crate::storage::ReservationClaim::Stale
+            crate::storage::ReservationClaim::Refused(crate::storage::AuthorityLoss::Stale)
         );
         assert_eq!(
             engine
@@ -860,12 +858,13 @@ fn claim_pins_policy_identity_not_only_generation() {
                 &reservation_record(&reservation),
                 "attempt",
                 &crate::storage::now_ms,
-                false,
-                None,
-                reservation.target_rule_check.as_ref(),
+                crate::storage::ClaimTerms {
+                    target_rules: reservation.target_rule_check.as_ref(),
+                    ..Default::default()
+                },
             )
             .unwrap(),
-        crate::storage::ReservationClaim::Stale
+        crate::storage::ReservationClaim::Refused(crate::storage::AuthorityLoss::Stale)
     );
     assert!(engine.transport().requests().is_empty());
 }
@@ -907,12 +906,13 @@ fn claim_rechecks_module_and_agent_expiry() {
                     &record,
                     "attempt",
                     &crate::storage::now_ms,
-                    false,
-                    None,
-                    reservation.target_rule_check.as_ref()
+                    crate::storage::ClaimTerms {
+                        target_rules: reservation.target_rule_check.as_ref(),
+                        ..Default::default()
+                    },
                 )
                 .unwrap(),
-            crate::storage::ReservationClaim::Stale,
+            crate::storage::ReservationClaim::Refused(crate::storage::AuthorityLoss::Stale),
             "agent={agent}"
         );
     }
@@ -1479,8 +1479,8 @@ fn private_facade_origin_passes_catalog_fence() {
     assert!(engine.transport().requests().is_empty());
 }
 
-fn claimed_facade_reservation(
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+fn claimed_facade_reservation<T: Transport>(
+    engine: &GovernanceEngine<StubCredentialSource, T>,
     seams: &Arc<TestHandleSeams>,
     nonce: &str,
     owner: &str,

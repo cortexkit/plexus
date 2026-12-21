@@ -345,6 +345,233 @@ where
         )
     }
 
+    /// Judge a claimed call once more, after its wait for the connection and
+    /// before anything is sent: the fences, the rows a GitHub facade call
+    /// captured, and everything the claim checked. Reads are judged like
+    /// writes, as the claim judges them. A refusal undoes the claim, so an
+    /// approval behind the call stays usable by a retry with valid authority.
+    pub(super) fn recheck_before_send(
+        &self,
+        reservation: &Reservation,
+        connection: &ConnectionRecord,
+        run_deadline_ms: Option<u64>,
+    ) -> Option<DispatchOutcome> {
+        let outcome = self.authority_lost_before_send(reservation, connection, run_deadline_ms)?;
+        let target_denied = matches!(&outcome.outcome,
+            TransportOutcome::NotSent { code, .. } if code == TARGET_DENIED_CODE);
+        if let Err(error) = self.store.undo_unsent_claim(
+            &reservation.principal,
+            &reservation.reservation_id,
+            &reservation.request_id,
+            &reservation.approved_args,
+            target_denied,
+        ) {
+            eprintln!(error governance:
+                "could not undo the claim of unsent reservation {}; an approval behind it stays consumed: {error}",
+                reservation.reservation_id
+            );
+        }
+        Some(outcome)
+    }
+
+    fn authority_lost_before_send(
+        &self,
+        reservation: &Reservation,
+        connection: &ConnectionRecord,
+        run_deadline_ms: Option<u64>,
+    ) -> Option<DispatchOutcome> {
+        // The fences can block on the residence lookup while grants and
+        // policies change, so the local rows are judged after them.
+        if let Some(outcome) =
+            self.check_dispatch_fences(reservation, reservation.receipt.is_some())
+        {
+            return Some(outcome);
+        }
+        if let Some(outcome) = self.check_run_deadline(reservation, run_deadline_ms) {
+            return Some(outcome);
+        }
+        if let Some(outcome) = self.revalidate_receipt_authority(reservation, connection) {
+            self.abandon_marked_transmit(reservation);
+            return Some(outcome);
+        }
+        if reservation.receipt.is_some() {
+            let stale = self
+                .store
+                .marked_write_staleness(reservation, self.now_ms())
+                .unwrap_or(Some("authorization_snapshot_stale"));
+            if let Some(dimension) = stale {
+                self.abandon_marked_transmit(reservation);
+                return Some(
+                    self.deny_before_transmit(
+                        reservation,
+                        format!("stale_authority{{{dimension}}}"),
+                    ),
+                );
+            }
+        }
+        let loss = self.with_claim_terms(reservation, |terms| {
+            self.store.recheck_claimed_reservation(
+                &reservation_record(reservation),
+                self.now_ms(),
+                terms,
+            )
+        });
+        let outcome = match loss {
+            Ok(None) => return None,
+            Ok(Some(loss)) => self.refuse_lost_authority(reservation, loss, false),
+            Err(error) => {
+                eprintln!(error governance:
+                    "authority of reservation {} unreadable before sending: {error}",
+                    reservation.reservation_id
+                );
+                self.refuse_store_failure(reservation, "the call's authority could not be read")
+            }
+        };
+        self.abandon_marked_transmit(reservation);
+        Some(outcome)
+    }
+
+    /// Refuse a call whose run has ended. The run's expiry was read when the
+    /// call was admitted, and preparing a token or waiting for the connection
+    /// can outlast it.
+    pub(super) fn check_run_deadline(
+        &self,
+        reservation: &Reservation,
+        run_deadline_ms: Option<u64>,
+    ) -> Option<DispatchOutcome> {
+        let deadline = run_deadline_ms?;
+        if u64::try_from(self.now_ms()).is_ok_and(|now| now < deadline) {
+            return None;
+        }
+        self.abandon_marked_transmit(reservation);
+        Some(self.deny_before_transmit(reservation, crate::scope::SCOPE_ENDED.into()))
+    }
+
+    /// Call `judge` with what this reservation is judged against. The claim
+    /// and the recheck before sending both use it, so they judge alike.
+    pub(super) fn with_claim_terms<R>(
+        &self,
+        reservation: &Reservation,
+        judge: impl FnOnce(crate::storage::ClaimTerms<'_>) -> R,
+    ) -> R {
+        let read_setting_call =
+            reservation
+                .federated_read_setting
+                .as_ref()
+                .map(|(owner, subject)| {
+                    federated_invoke::federated_read_call(
+                        reservation
+                            .federated_caller
+                            .as_ref()
+                            .expect("federated read reservation has a caller"),
+                        owner,
+                        subject,
+                    )
+                });
+        let targeted_call = reservation
+            .target_rule_check
+            .as_ref()
+            .and(reservation.federated_caller.as_ref())
+            .map(|caller| {
+                federated_invoke::federated_invoke_call(
+                    caller,
+                    &reservation.principal,
+                    &reservation.connection_id,
+                    if reservation.risk == Risk::Read {
+                        "read"
+                    } else {
+                        "write"
+                    },
+                )
+            });
+        judge(crate::storage::ClaimTerms {
+            consumed_search_use: reservation.federated_search_use,
+            federated: read_setting_call
+                .as_ref()
+                .map(|call| (call, Some(&self.safety_settings)))
+                .or_else(|| targeted_call.as_ref().map(|call| (call, None))),
+            target_rules: reservation.target_rule_check.as_ref(),
+        })
+    }
+
+    /// Refuse a call whose reservation no longer has its authority, audited
+    /// and reported as not sent. `expired` says the reservation's own window
+    /// closed before it was claimed.
+    pub(super) fn refuse_lost_authority(
+        &self,
+        reservation: &Reservation,
+        loss: crate::storage::AuthorityLoss,
+        expired: bool,
+    ) -> DispatchOutcome {
+        match loss {
+            crate::storage::AuthorityLoss::TargetDenied => {
+                return self.refuse_before_transmit(
+                    reservation,
+                    TARGET_DENIED_CODE,
+                    "a standing rule forbids this target",
+                );
+            }
+            crate::storage::AuthorityLoss::FederatedDenied => {
+                return self.refuse_before_transmit(
+                    reservation,
+                    "consent_denied",
+                    "a standing denial forbids this paired call",
+                );
+            }
+            crate::storage::AuthorityLoss::Stale => {}
+        }
+        let (reason, message, terminal) = if expired {
+            (
+                "reservation_expired",
+                "reservation expired",
+                OutcomeTerminal::Expired,
+            )
+        } else {
+            (
+                "aborted_stale_authorization",
+                "authorization changed before dispatch",
+                OutcomeTerminal::Refused {
+                    reason: "stale_authorization".to_string(),
+                },
+            )
+        };
+        self.audit_dispatch_denial(reservation, reason);
+        self.maybe_report_decision_outcome(
+            reservation,
+            DispatchOutcome::not_sent(
+                reservation,
+                reason.to_string(),
+                message.to_string(),
+                Retryability::Terminal,
+            )
+            .with_read_retryable(expired),
+            terminal,
+        )
+    }
+
+    /// Refuse a call whose authority the store could not judge. A retry can
+    /// succeed.
+    pub(super) fn refuse_store_failure(
+        &self,
+        reservation: &Reservation,
+        message: &str,
+    ) -> DispatchOutcome {
+        self.abandon_unsent_reservation(reservation);
+        self.audit_dispatch_denial(reservation, "store_failure");
+        self.maybe_report_decision_outcome(
+            reservation,
+            DispatchOutcome::not_sent(
+                reservation,
+                "store_failure".to_string(),
+                message.to_string(),
+                Retryability::AutoRetryable,
+            ),
+            OutcomeTerminal::Refused {
+                reason: "store_failure".to_string(),
+            },
+        )
+    }
+
     pub(super) fn deny_before_transmit(
         &self,
         reservation: &Reservation,

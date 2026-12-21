@@ -278,10 +278,52 @@ const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, acti
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReservationClaim {
-    FederatedDenied,
     Claimed(Value),
+    Refused(AuthorityLoss),
+}
+
+/// Why a reservation's authority no longer covers its call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthorityLoss {
+    /// A row the reservation pinned changed, expired or is gone.
     Stale,
+    /// A standing rule now forbids one of the call's targets.
     TargetDenied,
+    /// A standing denial now forbids this paired computer's call.
+    FederatedDenied,
+}
+
+/// What a reservation is judged against beyond the rows it pinned.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ClaimTerms<'a> {
+    /// Set only for a search whose card answer was consumed before its cache
+    /// lookup. Such a dispatch pins the reservation, not the now-terminal
+    /// card; fallback attempts share that call's use.
+    pub consumed_search_use: bool,
+    /// The paired computer's call, with the safety settings when its authority
+    /// is the remote-reads setting.
+    pub federated: Option<(
+        &'a crate::federated::matcher::Call<'a>,
+        Option<&'a crate::safety_settings::SafetySettings>,
+    )>,
+    pub target_rules: Option<&'a TargetRuleCheck>,
+}
+
+/// Which side of its claim a reservation is judged on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaimPhase {
+    /// Not claimed yet: it must still be reserved and inside its own window.
+    Reserved,
+    /// Already claimed, with nothing sent yet. Its own window ended at the
+    /// claim, so a long wait alone does not end its authority.
+    Claimed,
+}
+
+/// A reservation as it stands now, and what its authority lost, if anything.
+struct JudgedReservation {
+    expires_at: i64,
+    approval_request_id: Option<String>,
+    loss: Option<AuthorityLoss>,
 }
 
 pub(crate) struct LocalCardRefusal {
@@ -1363,6 +1405,179 @@ impl PlexusStore {
         })
     }
 
+    /// Judge a reservation against the rows it pinned and the rules standing at
+    /// `now`. The claim and the recheck just before sending both decide here.
+    /// `None` means the reservation row is gone. Changes nothing.
+    fn judge_reservation_on_conn(
+        &self,
+        conn: &Connection,
+        reservation: &ReservationRecord,
+        phase: ClaimPhase,
+        now: i64,
+        terms: ClaimTerms<'_>,
+    ) -> rusqlite::Result<Option<JudgedReservation>> {
+        let read_setting = terms
+            .federated
+            .and_then(|(call, settings)| settings.map(|settings| (call, settings)));
+        let read_setting_valid = match read_setting {
+            Some((call, settings)) => {
+                settings.choices().allow_remote_reads
+                    && self.federated_read_setting_on_conn(conn, call, now)?
+            }
+            None => false,
+        };
+        #[allow(clippy::type_complexity)]
+        let current: Option<(
+            String,
+            i64,
+            i64,
+            i64,
+            i64,
+            Option<String>,
+            Option<i64>,
+        )> = conn
+            .query_row(
+                "SELECT status, expires_at,
+                        COALESCE((SELECT generation FROM connections
+                         WHERE principal = ?1 AND connection_id = ?2), -1),
+                        COALESCE((SELECT generation FROM catalog_actions
+                         WHERE principal = ?1 AND connection_id = ?2 AND name = ?3), -1),
+                        -- Pin the grant that authorized this reservation.
+                        -- A maximum across matching grants cannot detect
+                        -- the revocation of the authorizing grant whenever
+                        -- another grant holds the maximum, and conversely
+                        -- lets an unrelated grant invalidate work it never
+                        -- authorized. A revoked grant yields NULL, which
+                        -- coalesces to -1 and can never equal a stored
+                        -- generation, so revocation always aborts.
+                         CASE WHEN ?7 THEN
+                             CASE WHEN federated_row_id IS NULL AND card_ref IS NULL
+                                 AND grant_id IS NULL AND agent_grant_id IS NULL
+                                 THEN 0 ELSE -1 END
+                         WHEN federated_row_id IS NOT NULL THEN
+                            CASE WHEN EXISTS (SELECT 1 FROM federated_rows
+                                WHERE id = reservations.federated_row_id AND effect = 'allow')
+                                AND grant_id IS NULL AND agent_grant_id IS NULL
+                                THEN 0 ELSE -1 END
+                        WHEN card_ref IS NOT NULL THEN
+                            CASE WHEN grant_id IS NULL AND agent_grant_id IS NULL
+                              THEN CASE WHEN ?6 THEN 0
+                              WHEN EXISTS (SELECT 1 FROM federated_card_records c
+                                WHERE c.card_ref=reservations.card_ref AND c.state='consumed'
+                                  AND c.owner_principal=?1 AND c.subject=?2 AND c.action=?3
+                                  AND c.args_digest=reservations.approved_args_hash
+                                  AND c.schema_hash=reservations.schema_hash)
+                              THEN 0 ELSE -1 END ELSE -1 END
+                         WHEN ?8 AND grant_id IS NULL AND agent_grant_id IS NULL THEN 0
+                         ELSE COALESCE((SELECT generation FROM call_grants
+                          WHERE principal = ?1 AND connection_id = ?2
+                            AND (expires_at IS NULL OR expires_at > ?5)
+                            AND grant_id = reservations.grant_id
+                          ORDER BY label_priority LIMIT 1), -1) END,
+                        approval_request_id,
+                        -- The agent grant of a call made as an agent, pinned
+                        -- the same way. NULL when the call named no agent
+                        -- grant or the grant is gone.
+                        (SELECT generation FROM grants
+                         WHERE principal = ?1 AND (expires_at IS NULL OR expires_at > ?5) AND grant_id = reservations.agent_grant_id)
+                 FROM reservations
+                 WHERE principal = ?1 AND reservation_id = ?4",
+                (
+                    reservation.principal.as_str(),
+                    reservation.connection_id.as_str(),
+                    reservation.action.as_str(),
+                    reservation.reservation_id.as_str(),
+                    now,
+                    terms.consumed_search_use,
+                    read_setting_valid,
+                    terms.federated.is_some() && terms.target_rules.is_some(),
+                ),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            status,
+            expires_at,
+            connection,
+            catalog,
+            grant,
+            approval_request_id,
+            agent_grant,
+        )) = current
+        else {
+            return Ok(None);
+        };
+        let policy = governing_policy(
+            conn,
+            &reservation.principal,
+            &reservation.connection_id,
+            &reservation.action,
+            now,
+        )?;
+        let judged = |loss| {
+            Ok(Some(JudgedReservation {
+                expires_at,
+                approval_request_id: approval_request_id.clone(),
+                loss,
+            }))
+        };
+        // A rule mutation invalidates reservations, but an invalidated live
+        // reservation must still recognize a deny and retire its approval.
+        let judge_rules = match phase {
+            ClaimPhase::Reserved => {
+                matches!(status.as_str(), "reserved" | "invalidated") && expires_at > now
+            }
+            ClaimPhase::Claimed => status == "dispatched",
+        };
+        let mut covered = true;
+        if let Some(check) = terms
+            .target_rules
+            .filter(|_| judge_rules && !policy.as_ref().is_some_and(|row| row.effect == "block"))
+        {
+            if let Some((call, None)) = terms.federated {
+                if super::federated_store::matching_row_on_conn(conn, call, now)?
+                    .is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny)
+                {
+                    return judged(Some(AuthorityLoss::FederatedDenied));
+                }
+            }
+            let matches = check.evaluate(conn, reservation)?;
+            if matches.first_deny().is_some() {
+                return judged(Some(AuthorityLoss::TargetDenied));
+            }
+            covered = !check.requires_rule_allow || matches.covers_call();
+        }
+        let agent_grant_unchanged = match reservation.agent_grant.as_ref() {
+            Some(pinned) => agent_grant == Some(pinned.generation),
+            None => true,
+        };
+        let in_phase = match phase {
+            ClaimPhase::Reserved => status == "reserved" && expires_at > now,
+            ClaimPhase::Claimed => status == "dispatched",
+        };
+        let current = in_phase
+            && connection == reservation.snapshot.connection
+            && catalog == reservation.snapshot.catalog_action
+            && grant == reservation.snapshot.grant
+            && policy.as_ref().map_or(0, |value| value.generation) == reservation.snapshot.policy
+            && policy.as_ref().map(|value| &value.policy_id)
+                == reservation.snapshot.policy_id.as_ref()
+            && (read_setting.is_none() || read_setting_valid)
+            && agent_grant_unchanged
+            && covered;
+        judged((!current).then_some(AuthorityLoss::Stale))
+    }
+
     /// Atomically verifies a reservation's snapshot and claims it for dispatch.
     /// A successful claim returns the schema from the generation it verified.
     /// Stale/expired reserved rows are consumed so they cannot be replayed.
@@ -1388,196 +1603,65 @@ impl PlexusStore {
     /// `now_ms` is the governance engine's clock. It is read inside the
     /// transaction, the moment the claim is judged, so the claim and the
     /// engine's own expiry checks use one clock.
-    ///
-    /// `consumed_search_use` is carried only from a search whose answer was
-    /// consumed before its cache lookup. Such a dispatch pins the reservation,
-    /// not the now-terminal card; fallback attempts share that call's use.
     pub(crate) fn claim_reservation(
         &self,
         reservation: &ReservationRecord,
         attempt_request_id: &str,
         now_ms: &dyn Fn() -> i64,
-        consumed_search_use: bool,
-        federated: Option<(
-            &crate::federated::matcher::Call<'_>,
-            Option<&crate::safety_settings::SafetySettings>,
-        )>,
-        target_rules: Option<&TargetRuleCheck>,
+        terms: ClaimTerms<'_>,
     ) -> Result<ReservationClaim, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             let claim_now = now_ms();
-            let read_setting = federated.and_then(|(call, settings)| settings.map(|settings| (call, settings)));
-            let read_setting_valid = match read_setting {
-                Some((call, settings)) => settings.choices().allow_remote_reads
-                    && self.federated_read_setting_on_conn(conn, call, claim_now)?,
-                None => false,
-            };
-            #[allow(clippy::type_complexity)]
-            let current: Option<(
-                String,
-                i64,
-                i64,
-                i64,
-                i64,
-                Option<String>,
-                Option<i64>,
-            )> = conn
-                .query_row(
-                    "SELECT status, expires_at,
-                            COALESCE((SELECT generation FROM connections
-                             WHERE principal = ?1 AND connection_id = ?2), -1),
-                            COALESCE((SELECT generation FROM catalog_actions
-                             WHERE principal = ?1 AND connection_id = ?2 AND name = ?3), -1),
-                            -- Pin the grant that authorized this reservation.
-                            -- A maximum across matching grants cannot detect
-                            -- the revocation of the authorizing grant whenever
-                            -- another grant holds the maximum, and conversely
-                            -- lets an unrelated grant invalidate work it never
-                            -- authorized. A revoked grant yields NULL, which
-                            -- coalesces to -1 and can never equal a stored
-                            -- generation, so revocation always aborts.
-                             CASE WHEN ?7 THEN
-                                 CASE WHEN federated_row_id IS NULL AND card_ref IS NULL
-                                     AND grant_id IS NULL AND agent_grant_id IS NULL
-                                     THEN 0 ELSE -1 END
-                             WHEN federated_row_id IS NOT NULL THEN
-                                CASE WHEN EXISTS (SELECT 1 FROM federated_rows
-                                    WHERE id = reservations.federated_row_id AND effect = 'allow')
-                                    AND grant_id IS NULL AND agent_grant_id IS NULL
-                                    THEN 0 ELSE -1 END
-                            WHEN card_ref IS NOT NULL THEN
-                                CASE WHEN grant_id IS NULL AND agent_grant_id IS NULL
-                                  THEN CASE WHEN ?6 THEN 0
-                                  WHEN EXISTS (SELECT 1 FROM federated_card_records c
-                                    WHERE c.card_ref=reservations.card_ref AND c.state='consumed'
-                                      AND c.owner_principal=?1 AND c.subject=?2 AND c.action=?3
-                                      AND c.args_digest=reservations.approved_args_hash
-                                      AND c.schema_hash=reservations.schema_hash)
-                                  THEN 0 ELSE -1 END ELSE -1 END
-                             WHEN ?8 AND grant_id IS NULL AND agent_grant_id IS NULL THEN 0
-                             ELSE COALESCE((SELECT generation FROM call_grants
-                              WHERE principal = ?1 AND connection_id = ?2
-                                AND (expires_at IS NULL OR expires_at > ?5)
-                                AND grant_id = reservations.grant_id
-                              ORDER BY label_priority LIMIT 1), -1) END,
-                            approval_request_id,
-                            -- The agent grant of a call made as an agent, pinned
-                            -- the same way. NULL when the call named no agent
-                            -- grant or the grant is gone.
-                            (SELECT generation FROM grants
-                             WHERE principal = ?1 AND (expires_at IS NULL OR expires_at > ?5) AND grant_id = reservations.agent_grant_id)
-                     FROM reservations
-                     WHERE principal = ?1 AND reservation_id = ?4",
-                    (
-                        reservation.principal.as_str(),
-                        reservation.connection_id.as_str(),
-                        reservation.action.as_str(),
-                        reservation.reservation_id.as_str(),
-                        claim_now,
-                        consumed_search_use,
-                        read_setting_valid,
-                        federated.is_some() && target_rules.is_some(),
-                    ),
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                            row.get(5)?,
-                            row.get(6)?,
-                        ))
-                    },
-                )
-                .optional()?;
-            let Some((
-                status,
+            let Some(JudgedReservation {
                 expires_at,
-                connection,
-                catalog,
-                grant,
                 approval_request_id,
-                agent_grant,
-            )) = current
-            else {
-                return Ok(ReservationClaim::Stale);
-            };
-            let policy = governing_policy(
+                mut loss,
+            }) = self.judge_reservation_on_conn(
                 conn,
-                &reservation.principal,
-                &reservation.connection_id,
-                &reservation.action,
+                reservation,
+                ClaimPhase::Reserved,
                 claim_now,
-            )?;
-            // A rule mutation invalidates reservations, but an invalidated live
-            // reservation must still recognize a deny and retire its approval.
-            let mut covered = true;
-            if let Some(check) = target_rules.filter(|_| {
-                matches!(status.as_str(), "reserved" | "invalidated")
-                    && expires_at > claim_now
-                    && !policy.as_ref().is_some_and(|row| row.effect == "block")
-            }) {
-                if let Some((call, None)) = federated {
-                    if super::federated_store::matching_row_on_conn(conn, call, claim_now)?
-                        .is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny)
-                    {
-                        conn.execute("UPDATE reservations SET status='invalidated' WHERE principal=?1 AND reservation_id=?2 AND status='reserved'",
-                            (&reservation.principal, &reservation.reservation_id))?;
-                        return Ok(ReservationClaim::FederatedDenied);
-                    }
-                }
-                let matches = check.evaluate(conn, reservation)?;
-                if matches.first_deny().is_some() {
-                    if let Some(id) = approval_request_id.as_deref() {
-                        retire_target_denied_on_conn(conn, &reservation.principal, id)?;
-                    }
-                    conn.execute(
-                        "UPDATE reservations SET status='invalidated'
-                         WHERE principal=?1 AND reservation_id=?2 AND status='reserved'",
-                        (&reservation.principal, &reservation.reservation_id),
-                    )?;
-                    return Ok(ReservationClaim::TargetDenied);
-                }
-                covered = !check.requires_rule_allow || matches.covers_call();
-            }
-            let agent_grant_unchanged = match reservation.agent_grant.as_ref() {
-                Some(pinned) => agent_grant == Some(pinned.generation),
-                None => true,
+                terms,
+            )?
+            else {
+                return Ok(ReservationClaim::Refused(AuthorityLoss::Stale));
             };
-            let mut valid = status == "reserved"
-                && expires_at > claim_now
-                && connection == reservation.snapshot.connection
-                && catalog == reservation.snapshot.catalog_action
-                && grant == reservation.snapshot.grant
-                && policy.as_ref().map_or(0, |value| value.generation) == reservation.snapshot.policy
-                && policy.as_ref().map(|value| &value.policy_id) == reservation.snapshot.policy_id.as_ref()
-                && (read_setting.is_none() || read_setting_valid)
-                && agent_grant_unchanged
-                && covered;
-            if valid {
-                if let Some(approval_request_id) = approval_request_id.as_deref() {
-                    // Zero rows means the approval was already consumed by
-                    // another claim, lapsed, or was never approved: this
-                    // reservation no longer has the consent it was issued
-                    // under. A scope hold recorded on the approval is cleared,
-                    // since the approval is now being sent.
-                    let consumed = conn.execute(
-                        "UPDATE action_requests SET status = 'consumed', scope_outcome = NULL,
-                                claimed_request_id = ?4
-                         WHERE principal = ?1 AND request_id = ?2
-                           AND status = 'approved' AND expires_at > ?3",
-                        (
-                            reservation.principal.as_str(),
+            if let Some(approval_request_id) = approval_request_id.as_deref() {
+                match loss {
+                    Some(AuthorityLoss::TargetDenied) => {
+                        retire_target_denied_on_conn(
+                            conn,
+                            &reservation.principal,
                             approval_request_id,
-                            claim_now,
-                            attempt_request_id,
-                        ),
-                    )?;
-                    valid = consumed == 1;
+                        )?;
+                    }
+                    None => {
+                        // Zero rows means the approval was already consumed by
+                        // another claim, lapsed, or was never approved: this
+                        // reservation no longer has the consent it was issued
+                        // under. A note that the approval was waiting for its
+                        // session to be confirmed live is cleared, since the
+                        // approval is now being sent.
+                        let consumed = conn.execute(
+                            "UPDATE action_requests SET status = 'consumed', scope_outcome = NULL,
+                                    claimed_request_id = ?4
+                             WHERE principal = ?1 AND request_id = ?2
+                               AND status = 'approved' AND expires_at > ?3",
+                            (
+                                reservation.principal.as_str(),
+                                approval_request_id,
+                                claim_now,
+                                attempt_request_id,
+                            ),
+                        )?;
+                        if consumed != 1 {
+                            loss = Some(AuthorityLoss::Stale);
+                        }
+                    }
+                    Some(AuthorityLoss::Stale | AuthorityLoss::FederatedDenied) => {}
                 }
             }
-            let next_status = if valid {
+            let next_status = if loss.is_none() {
                 "dispatched"
             } else if expires_at <= claim_now {
                 "expired"
@@ -1593,18 +1677,95 @@ impl PlexusStore {
                     reservation.reservation_id.as_str(),
                 ),
             )?;
-            if !valid {
-                return Ok(ReservationClaim::Stale);
+            if let Some(loss) = loss {
+                return Ok(ReservationClaim::Refused(loss));
             }
             // Read the schema before releasing the writer fence so a concurrent
             // catalog refresh cannot substitute a schema we did not authorize.
             let schema = conn.query_row(
                 "SELECT schema_json FROM catalog_actions
                  WHERE principal = ?1 AND connection_id = ?2 AND name = ?3",
-                (&reservation.principal, &reservation.connection_id, &reservation.action),
+                (
+                    &reservation.principal,
+                    &reservation.connection_id,
+                    &reservation.action,
+                ),
                 |row| parse_json_column(&row.get::<_, String>(0)?),
             )?;
             Ok(ReservationClaim::Claimed(schema))
+        })
+    }
+
+    /// Judge a claimed reservation again just before it is sent, by the rules
+    /// the claim used. The claim happened before the call waited for its
+    /// connection, and anything it pinned can change during that wait. `None`
+    /// means the call may go out.
+    pub(crate) fn recheck_claimed_reservation(
+        &self,
+        reservation: &ReservationRecord,
+        now: i64,
+        terms: ClaimTerms<'_>,
+    ) -> Result<Option<AuthorityLoss>, StoreError> {
+        self.inner.with_read(|conn| {
+            Ok(self
+                .judge_reservation_on_conn(conn, reservation, ClaimPhase::Claimed, now, terms)?
+                .map_or(Some(AuthorityLoss::Stale), |judged| judged.loss))
+        })
+    }
+
+    /// Undo a claim whose call was refused before any of it left for the
+    /// vendor: the reservation is invalidated and the approval it consumed is
+    /// `approved` again, as if the claim itself had refused. This authorizes
+    /// nothing. A retry is authorized and claimed in full, and the approval
+    /// keeps its own expiry.
+    ///
+    /// `args` are the approved arguments. Consuming an approval whose card
+    /// showed a temporary preview clears the stored ones, and a retry must
+    /// find them, so they are put back until the approval settles again.
+    ///
+    /// With `target_denied`, a standing rule forbids the call. The approval is
+    /// then retired, as the claim does, rather than made usable.
+    pub(crate) fn undo_unsent_claim(
+        &self,
+        principal: &str,
+        reservation_id: &str,
+        attempt_request_id: &str,
+        args: &Value,
+        target_denied: bool,
+    ) -> Result<(), StoreError> {
+        let args = (!target_denied)
+            .then(|| serde_json::to_string(args))
+            .transpose()
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        self.inner.with_conn_fenced(|conn| {
+            let approval: Option<String> = conn
+                .query_row(
+                    "UPDATE reservations SET status = 'invalidated'
+                     WHERE principal = ?1 AND reservation_id = ?2 AND status = 'dispatched'
+                     RETURNING approval_request_id",
+                    (principal, reservation_id),
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            let Some(approval) = approval else {
+                return Ok(());
+            };
+            // Matching the attempt leaves alone an approval that some other
+            // claim or refusal consumed.
+            let restored = conn.execute(
+                "UPDATE action_requests SET status = 'approved', claimed_request_id = NULL,
+                        settled_outcome = NULL, settled_at_ms = NULL,
+                        args_snapshot = CASE WHEN transient_preview_refiles IS NULL
+                            THEN args_snapshot ELSE COALESCE(?4, args_snapshot) END
+                 WHERE principal = ?1 AND request_id = ?2
+                   AND status = 'consumed' AND claimed_request_id = ?3",
+                rusqlite::params![principal, approval, attempt_request_id, args],
+            )?;
+            if restored == 1 && target_denied {
+                retire_target_denied_on_conn(conn, principal, &approval)?;
+            }
+            Ok(())
         })
     }
 
