@@ -597,14 +597,18 @@ where
         let mut due = Vec::new();
         let mut cadences = self.polling_cadences();
         for principal in principals {
-            let candidates = match self.store.due_subscriptions(principal, now_ms) {
+            let candidates = match self.store.due_scheduler_subscriptions(
+                principal,
+                now_ms,
+                self.watches_github(),
+            ) {
                 Ok(candidates) => candidates,
                 Err(error) => {
                     eprintln!(warn scheduler: "due selection failed for principal {principal}: {error}");
                     continue;
                 }
             };
-            for subscription in candidates {
+            for (subscription, _) in candidates {
                 if self.classify_subscription(&subscription, now_ms, &mut cadences)
                     == DueDecision::Poll
                 {
@@ -852,7 +856,10 @@ where
             if !self.may_run(PassTask::Polls) {
                 break;
             }
-            match self.store.due_scheduler_subscriptions(principal, now_ms) {
+            match self
+                .store
+                .due_scheduler_subscriptions(principal, now_ms, self.watches_github())
+            {
                 Ok(subscriptions) => candidates.extend(
                     subscriptions
                         .into_iter()
@@ -941,6 +948,11 @@ where
                     } else {
                         None
                     };
+                    // The lease can change while looking up the fleet revision.
+                    // Recheck before entering the poller's local authorization gates.
+                    if github && !admitted() {
+                        continue;
+                    }
                     // A simulated deadline cannot bound real transport I/O.
                     // The scheduler still uses it to decide when to start a poll.
                     let poll_deadline = test_clock.is_none().then_some(deadline);
@@ -1174,6 +1186,8 @@ fn effective_interval_ms(cadence_s: i64, consecutive_vendor_failures: i64) -> i6
 
 #[cfg(test)]
 mod tests {
+    mod fleet_watches;
+
     use super::*;
 
     use std::sync::atomic::{AtomicU64, Ordering};
