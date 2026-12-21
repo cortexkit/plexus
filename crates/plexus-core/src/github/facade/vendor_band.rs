@@ -1650,7 +1650,9 @@ fn state_not_observed(reply: &mut gates::GateReply, responses: &[(&str, Value)])
     reply.refusal_code = Some(code.into());
     let mut result = json!({
         "status":"refused", "refusal_code":code, "retry_same_nonce":true,
-        "message":"GitHub did not show the requested state. The original write may still land; retrying with the same nonce is safe."
+        // The gh shim repeats the call on `retry_same_nonce` and shows this
+        // sentence only if the repeats don't settle it.
+        "detail":{"message":"GitHub didn't show the change yet. It may still happen. Check GitHub before you run the command again."}
     });
     if !responses.is_empty() {
         result["legs_sent"] = json!(responses

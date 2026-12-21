@@ -92,7 +92,8 @@ completes the effect normally and marks the facade audit `confirmed_by_read_back
 If the state is plainly different, the facade releases the claim and returns
 `write_state_not_observed`. The original write may still land; a same-nonce
 retry can repeat only the unfinished state change and skips completed steps.
-The refusal does not claim `transmission: "not_sent"`.
+The refusal does not claim `transmission: "not_sent"`. Its `detail.message` is
+the sentence for the Fonso, shown if the caller's retries don't settle it.
 
 A failed, denied or ambiguous read leaves `status: "outcome_unknown"`, and
 the receipt prevents retransmission. The same applies to uncertain writes that
