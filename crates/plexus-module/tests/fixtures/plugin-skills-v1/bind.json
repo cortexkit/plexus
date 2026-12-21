@@ -1,0 +1,33 @@
+{
+  "bind": {
+    "call_mode": "classic",
+    "epoch": 3,
+    "identity": {
+      "harness": "plugin-access-test",
+      "session": "session"
+    },
+    "op": "route.bind",
+    "principal": {
+      "kind": "reserved",
+      "module_id": "prefrontal"
+    },
+    "route_channel": 17,
+    "target": {
+      "kind": "management_surface",
+      "module_id": "plexus"
+    }
+  },
+  "reply": {
+    "result": {
+      "revision": "psr_4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "skills": [],
+      "unavailable_sources": []
+    }
+  },
+  "request": {
+    "method": "plugin_skills.list",
+    "params": {
+      "agent_id": "agent_0000000000000001"
+    }
+  }
+}
