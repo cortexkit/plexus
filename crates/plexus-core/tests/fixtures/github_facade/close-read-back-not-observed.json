@@ -1,0 +1,10 @@
+{
+  "repo_binding_generation": 1,
+  "result": {
+    "legs_sent": ["add_issue_comment"],
+    "message": "GitHub did not show the requested state. The original write may still land; retrying with the same nonce is safe.",
+    "refusal_code": "write_state_not_observed",
+    "retry_same_nonce": true,
+    "status": "refused"
+  }
+}

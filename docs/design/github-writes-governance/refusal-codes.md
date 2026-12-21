@@ -57,11 +57,9 @@ the target is not owned remains a terminal ownership refusal.
 Reads run again when an unfinished multi-leg receipt resumes. If a write was
 already attempted, read failures retain their existing classification and
 `legs_sent` reports completed write effects; the reply does not claim
-`transmission: "not_sent"`. A write's unknown transport outcome remains
-`status: "outcome_unknown"`, and the receipt prevents retransmitting that write.
+`transmission: "not_sent"`.
 
-Every call to `read()` in `facade/vendor_band.rs` is before the current
-invocation's write loop:
+Pre-dispatch calls to `read()` in `facade/vendor_band.rs` are:
 
 | Call site | Reads | Can an earlier write of the same request already be complete? |
 |---|---|---|
@@ -83,6 +81,24 @@ read may finish after expiry, but no further read starts; the refusal is
 most roughly 120 + 30 seconds of vendor wait, rather than 30 seconds per member
 of an arbitrarily large stack. Local authorization and scheduling time are not
 a hard end-to-end response deadline.
+
+## Read-back after an uncertain state change
+
+When a write can be checked against the issue or pull request itself, the
+facade can make one governed GET after an uncertain outcome. It uses the same
+bot, requires the existing read grants, and charges that bot's read budget.
+The facade does not resend the write. A GET that shows the requested state
+completes the effect normally and marks the facade audit `confirmed_by_read_back`.
+If the state is plainly different, the facade releases the claim and returns
+`write_state_not_observed`. The original write may still land; a same-nonce
+retry can repeat only the unfinished state change and skips completed steps.
+The refusal does not claim `transmission: "not_sent"`.
+
+A failed, denied or ambiguous read leaves `status: "outcome_unknown"`, and
+the receipt prevents retransmission. The same applies to uncertain writes that
+cannot be checked by the target GET, such as comment creation. A close or
+reopen with a comment still posts the comment first; only the state change
+can be checked by reading back the target.
 
 ## Refusal table
 
@@ -148,6 +164,7 @@ a hard end-to-end response deadline.
 | `store_failure` | Preflight, admission/claim, read, authority, and dispatch paths. [mod.rs:101-130](../../../crates/plexus-core/src/github/facade/mod.rs) [gates.rs:672-688](../../../crates/plexus-core/src/github/facade/gates.rs) [vendor_band.rs:540-558](../../../crates/plexus-core/src/github/facade/vendor_band.rs) | **Maybe**: phase-dependent; retryable failures release the claim, but an uncertain write prevents release. | Before claim: no claim. After claim: retryable store failures release it, subject to the uncertain-write guard. | Storage operator fixes persistent failure; caller retries when safe. |
 | `transport_not_sent` | Fallback mapping for governance/transport `NotSent` outcomes. [taxonomy.rs:94-110](../../../crates/plexus-core/src/github/facade/taxonomy.rs) | **Maybe**: current write step was not sent; prior reads/writes may have been. | Depends on the underlying dispatch retryability; retry only when the refusal releases the claim. | Caller/operator addresses the underlying transport or governance failure. |
 | `vendor_rejected{status: N}`; `vendor_rejected{status: 422, errors: E}` | Vendor response mapping; GraphQL read errors can also produce the 422 form. [taxonomy.rs:74-86](../../../crates/plexus-core/src/github/facade/taxonomy.rs) [vendor_band.rs:362-373](../../../crates/plexus-core/src/github/facade/vendor_band.rs) | **Yes**: a vendor response was received. | HTTP 429/503 may release the claim for safe retry; otherwise terminal. [taxonomy.rs:37-56](../../../crates/plexus-core/src/github/facade/taxonomy.rs) | Caller fixes the rejected request, or operator resolves vendor/API configuration; retry 429/503 after backoff. |
+| `write_state_not_observed` | G10: a governed read did not see the requested state after an uncertain write. | **Yes** for the read; the write may still land. `legs_sent` lists only earlier completed write steps. | `retry_same_nonce: true`; the claim is released and a retry skips earlier completed steps. | Caller may retry the same request and nonce. |
 
 The parameterized `pipeline_denied` grammar is emitted by `pipeline_denial`; the facade special-cases grant refusals into bare `module_grant_absent`/`agent_grant_absent` codes. The listed denial variants are only the variants this GitHub path can return, not every variant governance can produce. [taxonomy.rs:30-35,59-64](../../../crates/plexus-core/src/github/facade/taxonomy.rs) [vendor_band.rs:100-127,897-914](../../../crates/plexus-core/src/github/facade/vendor_band.rs) [governance.rs:1215-1294](../../../crates/plexus-core/src/governance.rs)
 

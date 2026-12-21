@@ -1103,6 +1103,34 @@ impl PlexusStore {
             params![agent, nonce, owner, now])? == 1))
     }
 
+    /// Reset only the in-doubt state setter that a governed read did not see.
+    /// Release in the same statement so a failed update cannot promise a retry.
+    pub(crate) fn release_github_claim_after_read_back(
+        &self,
+        agent: &str,
+        nonce: &str,
+        owner: &str,
+        index: usize,
+        request_id: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            Ok(conn.execute(
+                "UPDATE github_bot_receipt SET claim_owner=NULL, claim_lease_expires_at=NULL,
+                    effects=json_set(effects, '$[' || ?4 || '].dispatch_attempted_at', json('null'),
+                        '$[' || ?4 || '].request_id', json('null')), updated_at=?6
+                 WHERE agent_id=?1 AND request_nonce=?2 AND claim_owner=?3 AND state='pending'
+                 AND claim_lease_expires_at>?6
+                 AND json_extract(effects, '$[' || ?4 || '].request_id')=?5
+                 AND json_type(effects, '$[' || ?4 || '].outcome')='null'
+                 AND NOT EXISTS (SELECT 1 FROM json_each(effects) WHERE key!=?4
+                     AND json_type(value,'$.dispatch_attempted_at')='integer'
+                     AND json_type(value,'$.outcome')='null')",
+                params![agent, nonce, owner, index as i64, request_id, now],
+            )? == 1)
+        })
+    }
+
     /// Commit the refusal and approval consumption in the same transaction. An
     /// uncertain write never comes here: its approval stays approved.
     #[allow(clippy::too_many_arguments)]
@@ -1260,17 +1288,26 @@ impl PlexusStore {
         reply: &crate::github::facade::gates::GateReply,
     ) -> Result<(), StoreError> {
         let scope = reply.scope.as_ref();
+        let confirmed = reply.confirmed_write_request_id.as_deref();
+        let reason = reply
+            .refusal_code
+            .as_deref()
+            .unwrap_or(if confirmed.is_some() {
+                "confirmed_by_read_back"
+            } else {
+                "allowed"
+            });
         self.inner.with_conn_fenced(|conn| {
             // The stamp names an agent, not a claimed bot login. Keep the
             // additive agent_handle column NULL on facade ingress audit rows.
             conn.execute("INSERT INTO audit_journal (ts,principal,actor,acting_principal,agent_id,app_handle_id,
                 action,request_id,decision,reason_code,gate,idempotency_key_fingerprint,agent_handle,
                 scope_owner,scope_ref,scope_epoch,scope_kind,scope_parent,scope_parent_state,
-                scope_delegates,scope_owner_authorized,scope_flow_id)
-                VALUES (?1,?10,?10,?10,?2,?3,?4,?5,?6,?7,?8,?9,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+                scope_delegates,scope_owner_authorized,scope_flow_id,reconciliation_of)
+                VALUES (?1,?10,?10,?10,?2,?3,?4,?5,?6,?7,?8,?9,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
                 params![now_ms(), reply.claimed_agent_id, reply.app_handle_id, reply.action,
                     reply.request_id, if reply.refusal_code.is_some() {"deny"} else {"allow"},
-                    reply.refusal_code.as_deref().unwrap_or("allowed"), reply.gate,
+                    reason, reply.gate,
                     reply.mapped.as_ref().map(|mapped| mapped.fingerprint.as_str()),
                     reply.caller_principal, Option::<String>::None,
                     scope.map(|scope| scope.owner.as_str()),
@@ -1281,7 +1318,7 @@ impl PlexusStore {
                     scope.and_then(|scope| scope.parent_state.as_deref()),
                     scope.map(|scope| scope.delegates),
                     scope.map(|scope| scope.owner_authorized),
-                    scope.and_then(|scope| scope.flow_id.as_deref())])?;
+                    scope.and_then(|scope| scope.flow_id.as_deref()), confirmed])?;
             Ok(())
         })
     }

@@ -1,0 +1,14 @@
+{
+  "repo_binding_generation": 1,
+  "result": {
+    "result": {
+      "comment": {
+        "id": 9,
+        "url": "https://github.com/org/repo/issues/42#issuecomment-9"
+      },
+      "state": "closed",
+      "state_reason": "completed"
+    },
+    "status": "completed"
+  }
+}
