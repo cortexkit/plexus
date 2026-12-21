@@ -3,7 +3,7 @@
   "mcpServers": {
     "vercel": {
       "type": "streamable-http",
-      "url": "https://mcp.vercel.com",
+      "url": "https://mcp.vercel.com/",
       "extensions": {
         "io.cortexkit": {
           "auth": {

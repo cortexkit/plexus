@@ -67,7 +67,7 @@ async fn supabase_package_passes_catalog_consumer_check() {
 
 #[tokio::test]
 async fn vercel_package_passes_catalog_consumer_check() {
-    check_package("vercel", "Vercel", "https://mcp.vercel.com").await;
+    check_package("vercel", "Vercel", "https://mcp.vercel.com/").await;
 }
 
 #[tokio::test]
