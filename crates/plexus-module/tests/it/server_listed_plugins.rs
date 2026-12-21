@@ -71,13 +71,26 @@ async fn vercel_package_passes_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn cloudflare_package_passes_catalog_consumer_check() {
+    let url = "https://mcp.cloudflare.com/mcp";
+    check_package_review(
+        "cloudflare",
+        "Cloudflare",
+        url,
+        json!([{"provider": "mcp", "resource": url}]),
+        SERVER_LISTED_CARD,
+        json!({"docs":{"risk":"read"}, "search":{"risk":"read"}}),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn next_vendor_packages_pass_catalog_consumer_check() {
     for (plugin, title, url) in [
         ("airtable", "Airtable", "https://mcp.airtable.com/mcp"),
         ("amplitude", "Amplitude", "https://mcp.amplitude.com/mcp"),
         ("attio", "Attio", "https://mcp.attio.com/mcp"),
         ("clickup", "ClickUp", "https://mcp.clickup.com/mcp"),
-        ("cloudflare", "Cloudflare", "https://mcp.cloudflare.com/mcp"),
         (
             "datadog",
             "Datadog (US1)",
@@ -288,8 +301,7 @@ async fn check_package_review(
     );
     assert_eq!(result["needs"], needs);
 
-    // Linear and Notion were republished in the Agent Plugins form as 1.0.1.
-    let version = if matches!(plugin, "linear" | "notion") {
+    let version = if matches!(plugin, "linear" | "notion" | "cloudflare") {
         "1.0.1"
     } else {
         "1.0.0"

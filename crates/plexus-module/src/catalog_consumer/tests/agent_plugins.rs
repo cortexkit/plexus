@@ -335,6 +335,79 @@ async fn changing_the_api_key_header_or_prefix_changes_sign_in_and_revokes_acces
 }
 
 #[tokio::test]
+async fn cloudflare_reviewed_reads_override_server_labels() {
+    use plexus_core::{
+        catalog::CatalogReconciler,
+        mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport},
+    };
+    use std::sync::Arc;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/cloudflare");
+    let folder = SignedFolder::from_dir(&path);
+    assert_eq!(folder.pin["version"], "1.0.1");
+    let pin = serde_json::from_value(folder.pin.clone()).unwrap();
+    let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
+        .await
+        .unwrap()
+        .unwrap();
+    let manifest = &reviewed.manifest.manifest;
+    let store = Arc::new(crate::test_support::open_memory_store(
+        "cloudflare-reviewed-reads",
+    ));
+    store.upsert_manifest("system", &reviewed.manifest).unwrap();
+    store
+        .insert_connection(
+            "direct",
+            "cloudflare",
+            &manifest.key,
+            "active",
+            &json!({"required": [], "write_enabling": []}),
+        )
+        .unwrap();
+    let reconciler = CatalogReconciler::new(
+        store.clone(),
+        Arc::new(McpRemoteTransport::default()),
+        Default::default(),
+    );
+    let tools: Vec<_> = ["docs", "search", "execute"]
+        .into_iter()
+        .map(|name| DiscoveredAction {
+            name: name.into(),
+            title: None,
+            description: None,
+            input_schema: json!({}),
+            annotations: Some(
+                json!({"readOnlyHint": false, "destructiveHint": false})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+            output_schema: None,
+        })
+        .collect();
+    reconciler
+        .reconcile(
+            "direct",
+            &McpConnection::new("cloudflare", "https://mcp.cloudflare.com/mcp"),
+            manifest,
+            &tools,
+        )
+        .unwrap();
+    for (name, risk, ask_first) in [
+        ("docs", "read", false),
+        ("search", "read", false),
+        ("execute", "write", true),
+    ] {
+        let action = store
+            .catalog_action("direct", "cloudflare", name)
+            .unwrap()
+            .unwrap();
+        assert_eq!(action.risk, risk, "{name}");
+        assert_eq!(action.ask_first, ask_first, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn partial_exceptions_translate_and_leave_the_risk_label_to_the_server() {
     let folder = SignedFolder::plugin(
         LINEAR,
