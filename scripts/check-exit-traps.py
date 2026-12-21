@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Refuse tracked shell scripts with errexit and EXIT but no explicit success."""
 
+import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -42,19 +44,49 @@ finished=1
     return True
 
 
+def pinned_vendor_skill(root: Path, name: str, tracked: set[str]) -> bool:
+    parts = name.split("/", 4)
+    if len(parts) != 5 or parts[0] != "plugins" or parts[2] != "skills":
+        return False
+    _, plugin, _, folder, _ = parts
+    metadata = f"plugins/{plugin}/upstream.json"
+    manifest = f"plugins/{plugin}/ck.json"
+    if not {metadata, manifest} <= tracked or (root / name).is_symlink():
+        return False
+    try:
+        upstream = json.loads((root / metadata).read_bytes())
+        skills = upstream.get("skills") if isinstance(upstream, dict) and upstream.get("schema") == 1 else None
+        if not isinstance(skills, list) or not any(
+            isinstance(skill, str) and skill.rsplit("/", 1)[-1] == folder for skill in skills
+        ):
+            return False
+        ck = json.loads((root / manifest).read_bytes())
+    except (OSError, ValueError):
+        return False
+    files = ck.get("files") if isinstance(ck, dict) else None
+    if not isinstance(files, list):
+        return False
+    path = f"skills/{folder}/{parts[4]}"
+    pins = [pin for pin in files if isinstance(pin, dict) and pin.get("path") == path]
+    return len(pins) == 1 and pins[0].get("sha256") == hashlib.sha256((root / name).read_bytes()).hexdigest()
+
+
 def main() -> int:
     if not self_test():
         return 2
     root = Path(__file__).resolve().parent.parent
     try:
-        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
+        tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0"))
         checked = 0
         violations = []
-        for name in filter(None, tracked):
+        for name in sorted(tracked - {""}):
             path = root / name
             with path.open("rb") as source:
                 header = source.readline(256)
             if path.suffix != ".sh" and not re.match(rb"#![^\n]*\b(?:bash|sh|dash|ksh|zsh)(?:\s|$)", header):
+                continue
+            # Pinned vendor skill scripts are package data, not scripts Plexus runs or maintains.
+            if pinned_vendor_skill(root, name, tracked):
                 continue
             checked += 1
             if unsafe(path.read_text()):

@@ -1,5 +1,7 @@
 """Exercise the real EXIT handlers without running builds, downloads or pushes."""
 
+import hashlib
+import json
 import re
 import shlex
 import shutil
@@ -175,6 +177,46 @@ class Bash32ExitTrapTests(ExitTrapHarness):
 
 
 class ExitTrapLayoutTests(ExitTrapHarness):
+    def test_only_pinned_vendor_skill_scripts_are_exempt(self):
+        repo = self.tmp / "repo"
+        (repo / "scripts").mkdir(parents=True)
+        shutil.copy2(SCRIPTS / "check-exit-traps.py", repo / "scripts")
+        (repo / "scripts/guarded.sh").write_text("finished=1\n")
+        package = repo / "plugins/example"
+        imported = package / "skills/imported/check.sh"
+        unlisted = package / "skills/owned/check.sh"
+        added = imported.with_name("added.sh")
+        unsafe = b'#!/bin/bash\nset -e\ntrap cleanup EXIT\n'
+        for path in (imported, unlisted):
+            path.parent.mkdir(parents=True)
+        imported.write_bytes(unsafe)
+        (package / "upstream.json").write_text(json.dumps({"schema": 1, "skills": ["skills/imported"]}))
+        digest = hashlib.sha256(unsafe).hexdigest()
+        (package / "ck.json").write_text(json.dumps({"files": [
+            {"path": path.relative_to(package).as_posix(), "sha256": digest} for path in (imported, unlisted)
+        ]}))
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+        def check():
+            return subprocess.run([sys.executable, "-B", repo / "scripts/check-exit-traps.py"],
+                                  cwd=repo, capture_output=True, text=True, timeout=10)
+
+        git("init", "-q")
+        git("add", ".")
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        unlisted.write_bytes(unsafe)
+        added.write_bytes(unsafe)
+        imported.write_bytes(unsafe + b"# local change\n")
+        git("add", ".")
+        result = check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for path in (unlisted, added, imported):
+            self.assertIn(f"refusing: {path.relative_to(repo).as_posix()}:", result.stderr)
+
     def test_tracked_scripts_are_checked_after_planted_controls(self):
         repo = self.tmp / "repo"
         (repo / "scripts").mkdir(parents=True)
