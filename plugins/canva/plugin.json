@@ -3,6 +3,6 @@
   "name": "canva",
   "displayName": "Canva",
   "description": "Find, create and edit designs in your Canva account.",
-  "version": "1.0.0",
-  "license": "MIT"
+  "version": "1.0.1",
+  "license": "Apache-2.0 AND MIT"
 }

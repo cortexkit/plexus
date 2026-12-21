@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/huggingface/skills.git",
+  "subdirectory": ".",
+  "manifest": "claude",
+  "commit": "a36995947892afcd42e27f168c9d9962f54ff273",
+  "ref": "main",
+  "license": "Apache-2.0",
+  "skills": [
+    "skills/hf-cli",
+    "skills/hf-cloud-aws-context-discovery",
+    "skills/hf-cloud-python-env-setup",
+    "skills/hf-cloud-sagemaker-deployment-planner",
+    "skills/hf-cloud-sagemaker-iam-preflight",
+    "skills/hf-cloud-sagemaker-production-defaults",
+    "skills/hf-cloud-serving-image-selection",
+    "skills/hf-mem",
+    "skills/huggingface-datasets",
+    "skills/huggingface-gradio",
+    "skills/huggingface-papers",
+    "skills/huggingface-spaces",
+    "skills/huggingface-trackio",
+    "skills/huggingface-vision-trainer",
+    "skills/huggingface-zerogpu",
+    "skills/train-sentence-transformers",
+    "skills/transformers-js",
+    "skills/trl-training"
+  ]
+}

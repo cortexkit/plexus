@@ -1,11 +1,11 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-hugging-face",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Hugging Face",
   "summary": "Find models, datasets, and demos on Hugging Face.",
-  "license": "MIT",
+  "license": "Apache-2.0 AND MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,564 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    {
+      "path": "LICENSE-MIT",
+      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+      "bytes": 1078
+    },
+    {
       "path": "mcp.json",
       "sha256": "33ea24c3175d1c0f2df88b96973a2a3ac64b734def8d040e093feb6f440bdebc",
       "bytes": 372
     },
     {
       "path": "plugin.json",
-      "sha256": "8889a67565a0dc01d5ead9d7b7a6f4af7292610b90ad4bbaaaa0a27fea9084d2",
-      "bytes": 249
+      "sha256": "c4c40ff3981ac145c70c007034f12d40ef8a16895b574190559e6083f58235dd",
+      "bytes": 264
+    },
+    {
+      "path": "skills/hf-cli/SKILL.md",
+      "sha256": "954506abf66550248fe4fec383d2b16911ba843f25764f5c1b80570914bc5297",
+      "bytes": 9463
+    },
+    {
+      "path": "skills/hf-cloud-aws-context-discovery/SKILL.md",
+      "sha256": "6b59128ea1834913b01ff6752d52e529d304ee6086e2edec5c7ce451f7a14dff",
+      "bytes": 3972
+    },
+    {
+      "path": "skills/hf-cloud-python-env-setup/SKILL.md",
+      "sha256": "c5d108b134dc5237ec63fbbb3200717853f2c5281ab33b7a2f1576b46a4d0fe8",
+      "bytes": 6723
+    },
+    {
+      "path": "skills/hf-cloud-python-env-setup/requirements.txt",
+      "sha256": "61b04600d76456637412f3c6abf2f18250fed32399031d46985d17164e8ad617",
+      "bytes": 796
+    },
+    {
+      "path": "skills/hf-cloud-python-env-setup/scripts/check_versions.py",
+      "sha256": "60e5c0cdd8443d2be1e09adb2cd0b02bef19c68748535793e1e632ac7c53ca48",
+      "bytes": 740
+    },
+    {
+      "path": "skills/hf-cloud-python-env-setup/scripts/setup_env.py",
+      "sha256": "2656f04db77e1f755e5b14ee44f925606be5a42bc4bfe353c5eb7989b0d9f682",
+      "bytes": 5035
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-deployment-planner/SKILL.md",
+      "sha256": "2538e5f705466ef2912c07eb4311befc29940f026dfd17720242e4c976a8d8e9",
+      "bytes": 8620
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-iam-preflight/SKILL.md",
+      "sha256": "a4ff26c2af2c0ce82a4ab34c5cf5eadce5db4573ed2525745c4ee7b21f1773e4",
+      "bytes": 7051
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-iam-preflight/references/minimum-permissions.json",
+      "sha256": "100c4dc345e69f5a7afc3104a17591d126ddff808a648cd3e84fd0a4054beb09",
+      "bytes": 1043
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-iam-preflight/references/trust-policy.json",
+      "sha256": "bbc7c7b5775c8bb26d3e3d5eb4240d7e55f2d728a81c3b97ee42155f6a4746de",
+      "bytes": 197
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-iam-preflight/scripts/check_role.py",
+      "sha256": "567af89033ca686c8189302bc853b5c2ec0fc72d371ff86d0984a2de5541a962",
+      "bytes": 6862
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-iam-preflight/scripts/create_role.py",
+      "sha256": "eb9e9b68f2f2020b9b87ec07fd862b5bb98b5e02bc2088f1194bffdc845a631a",
+      "bytes": 3856
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/SKILL.md",
+      "sha256": "6a8c1aff465e548ac4476d56831f864621af83b6a0f54544637601f3ecc44f9e",
+      "bytes": 27636
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/references/deployment-template.md",
+      "sha256": "c5d65eb2c667f002d92b3a33f69958d1d734a96a7b13dcb1561e51f5c3bdbcbc",
+      "bytes": 3664
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/scripts/_common.py",
+      "sha256": "698f166212a005a5420b774ebdff1569e54244d14ee4d90bb8653ee8696d508d",
+      "bytes": 4874
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/scripts/deploy.py",
+      "sha256": "0299f3857409b8f7a7a57efd74602bf7e8364237c4252e5c09468831dfb81223",
+      "bytes": 12991
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/scripts/deploy_async.py",
+      "sha256": "37ef561fbb19db5f11eb7fe53ef1681d31b5c5ddc64f0009359d2b11b6eeb60e",
+      "bytes": 18522
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/scripts/deploy_ic.py",
+      "sha256": "eed165a57034937027c50622e9d0c7e356fd085abbd0a695f1a3ca7f82207fd0",
+      "bytes": 20700
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/scripts/invoke_endpoint.py",
+      "sha256": "559173501af510e257156f27990e27c23d2cc3bede1f1ecb1a767de4b5b960e9",
+      "bytes": 6509
+    },
+    {
+      "path": "skills/hf-cloud-sagemaker-production-defaults/scripts/teardown.py",
+      "sha256": "640c35eca572c492ab3dae016ed227d192f7db878dbb11e72dd2b550da8d220d",
+      "bytes": 9461
+    },
+    {
+      "path": "skills/hf-cloud-serving-image-selection/SKILL.md",
+      "sha256": "6af6adfe1cdcf7bcc061ee11e1e2cf88bae9fbb08bf79d16945ce748839c1d76",
+      "bytes": 18539
+    },
+    {
+      "path": "skills/hf-cloud-serving-image-selection/references/model-to-image.md",
+      "sha256": "49ab6db136a53c6336ded2b92619d8057eb7ed85e6baa9bb1cde8eb2f592318d",
+      "bytes": 10826
+    },
+    {
+      "path": "skills/hf-cloud-serving-image-selection/scripts/mirror_image.py",
+      "sha256": "994fb2ed93243114baa2c33ba4805565e1a4fda15d3d6b800e28f018bcb411de",
+      "bytes": 4803
+    },
+    {
+      "path": "skills/hf-mem/SKILL.md",
+      "sha256": "f5e8976964d372b3c1f1fdf879317e6fdc00d04688d7ef2542ba78dd787bcbe1",
+      "bytes": 1901
     },
     {
       "path": "skills/hugging-face-guide/SKILL.md",
       "sha256": "72216534777c6b8e33086b5bd85786f45fcdab7f818b12ebd94753384463962e",
       "bytes": 424
+    },
+    {
+      "path": "skills/huggingface-datasets/SKILL.md",
+      "sha256": "eeca50adf211ea64a288b852938f85a5183b045c720dc696b62db9aa2ea8deb2",
+      "bytes": 4671
+    },
+    {
+      "path": "skills/huggingface-gradio/SKILL.md",
+      "sha256": "63012146c9ca5f40e6bd3d941b1488ac092dfdb5ee6d876476a6e474c70b6a4c",
+      "bytes": 5687
+    },
+    {
+      "path": "skills/huggingface-gradio/references/api-signatures.md",
+      "sha256": "283900b54761cf69a1a844dbdf4617d0f963393bd329d861dc562ddbae98ff4c",
+      "bytes": 16583
+    },
+    {
+      "path": "skills/huggingface-gradio/references/event-listeners.md",
+      "sha256": "519fba53e4bdd03873f9f18da445ad68acca57c13eaad5a80ec09f1f6bc1d94f",
+      "bytes": 3809
+    },
+    {
+      "path": "skills/huggingface-gradio/references/examples.md",
+      "sha256": "698503fbe17f8778c8117d8cb58e67a797d977410ac98ce8adc516e74cf8e7cf",
+      "bytes": 19847
+    },
+    {
+      "path": "skills/huggingface-papers/SKILL.md",
+      "sha256": "985c2d5c7261aba2b157811cde0c2b30134663694a4ab701280de28f941eb3b2",
+      "bytes": 9348
+    },
+    {
+      "path": "skills/huggingface-spaces/README.md",
+      "sha256": "7d478e2dee162aadab87d57969b25f9fb16166324e727b73bf7c8e23f80bfb42",
+      "bytes": 412
+    },
+    {
+      "path": "skills/huggingface-spaces/SKILL.md",
+      "sha256": "efa6506be823aaea03c31ef6cd06734485f7c451065aab43cfa5b5053c0df82b",
+      "bytes": 17903
+    },
+    {
+      "path": "skills/huggingface-spaces/references/3d-cuda-extensions.md",
+      "sha256": "f6f9e81238ed3a60394d3d170233cf9f6c39723d039039989084b15fcb05102b",
+      "bytes": 9397
+    },
+    {
+      "path": "skills/huggingface-spaces/references/3d-generation.md",
+      "sha256": "884fd62a915bcd654959bc3ca1301fb5155826ddc8d45be9fa97518028bb843e",
+      "bytes": 8760
+    },
+    {
+      "path": "skills/huggingface-spaces/references/3d-gsplat.md",
+      "sha256": "323eb8dd108fb0bc2189f760194fca990dd8d7025e05b41f8a33f81c18ac218b",
+      "bytes": 7376
+    },
+    {
+      "path": "skills/huggingface-spaces/references/3d-models.md",
+      "sha256": "f472d6cac304ec903730ac3edc0ed921f396419b1e23cb7f9ffb0a5c406bcbe9",
+      "bytes": 20120
+    },
+    {
+      "path": "skills/huggingface-spaces/references/3d-outputs.md",
+      "sha256": "37d26a20e91c512d3061295c5671a8a890f017a42b6d0694c9ae7c40f7ac5334",
+      "bytes": 9553
+    },
+    {
+      "path": "skills/huggingface-spaces/references/buckets.md",
+      "sha256": "45a4faa48d5e04fe2255792da4d9c8b1f460eed1065605c56a3389d0a62dfe90",
+      "bytes": 4384
+    },
+    {
+      "path": "skills/huggingface-spaces/references/debugging.md",
+      "sha256": "98befd8ca23b178fefe93212888c9e1c0cf0399745a43e742a6d01919b37d95b",
+      "bytes": 11562
+    },
+    {
+      "path": "skills/huggingface-spaces/references/gradio.md",
+      "sha256": "ec341392222a05e903cf5c8a1419a64558e16c877af76646cd67d9abc525afe6",
+      "bytes": 9423
+    },
+    {
+      "path": "skills/huggingface-spaces/references/grants.md",
+      "sha256": "f87c6b70c075088fa3821c31bd658ef6530c92816ff183c97b543077d064e400",
+      "bytes": 3203
+    },
+    {
+      "path": "skills/huggingface-spaces/references/inference-providers.md",
+      "sha256": "c11c02f2c2679c1dccec684b9d5803493e912d45e44f11164c6cb8623ed73051",
+      "bytes": 3873
+    },
+    {
+      "path": "skills/huggingface-spaces/references/known-errors.md",
+      "sha256": "638cb9ea501c36695de31973b92674b5c97e40d1c0c02ca9373bb05a7de6229c",
+      "bytes": 13625
+    },
+    {
+      "path": "skills/huggingface-spaces/references/requirements.md",
+      "sha256": "556b834b6d31ed37fa2249e0bef34344ada98b75fe77078281846acc4f7b2385",
+      "bytes": 11520
+    },
+    {
+      "path": "skills/huggingface-spaces/references/zerogpu.md",
+      "sha256": "9364442337690bbf0d6f51276e57bed99e9ff12d51e79e0efd632a1de0abeb09",
+      "bytes": 21401
+    },
+    {
+      "path": "skills/huggingface-trackio/SKILL.md",
+      "sha256": "540f52974f4f77c2455a7b37ed983da0dbfb0f5af3d2c482e4736f14f1cc8724",
+      "bytes": 5128
+    },
+    {
+      "path": "skills/huggingface-trackio/references/alerts.md",
+      "sha256": "4065538fd2d090a145cdb66b7b84019d448becd3038740c87708b8fa1bdaef08",
+      "bytes": 5950
+    },
+    {
+      "path": "skills/huggingface-trackio/references/logging_metrics.md",
+      "sha256": "238849c975496dad8b6b7816d8d0ef1868c1a61456e0063c6a88db390ea89b29",
+      "bytes": 5576
+    },
+    {
+      "path": "skills/huggingface-trackio/references/retrieving_metrics.md",
+      "sha256": "fa1339a8f6a7f88d2d83b191324eb8412d80ee837e9779fbc70cda81408e5e90",
+      "bytes": 8707
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/SKILL.md",
+      "sha256": "719786169b26f3bb0fb78dfc729f14af5ead2c9272e04ce0a639ab3afd8c1d70",
+      "bytes": 30173
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/references/finetune_sam2_trainer.md",
+      "sha256": "0d8f2efe145ccb00b41f2f433c1881ad6773cc8c0d37eaf16be0f973e13a6737",
+      "bytes": 6432
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/references/hub_saving.md",
+      "sha256": "b4fc7120ba3874d5118a28d81b6279daa169fb90846c20032784704a90535c03",
+      "bytes": 16949
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/references/image_classification_training_notebook.md",
+      "sha256": "df702e1c21f8ee160621ed370002b294f0b492a9db00a32dbd17c0b41ebf34db",
+      "bytes": 11075
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/references/object_detection_training_notebook.md",
+      "sha256": "ae88afa3af1cabcfd76a81d08c084b80c0ddb1d9f5481054970fea905753942c",
+      "bytes": 29917
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/references/reliability_principles.md",
+      "sha256": "9818dd7fa84003d4b088e11aea9887b8aa910ab4aeada0ac40b6b3a83817ab0d",
+      "bytes": 9487
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/references/timm_trainer.md",
+      "sha256": "e7bdc0985d28c46181f830d7c096939b3ef380192e724148d9d10ffb03d37fbb",
+      "bytes": 3547
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/scripts/dataset_inspector.py",
+      "sha256": "6363a2213cb0a6966e7bad5357cb7bdb9979f5d81211a785b55b76c878ee548b",
+      "bytes": 31789
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/scripts/estimate_cost.py",
+      "sha256": "918f2800888ee77c4d07d3856dfdf73644793496e6decd73cee43a9ccf7dd0e6",
+      "bytes": 7341
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/scripts/image_classification_training.py",
+      "sha256": "08db90dc053724a750c2a8bc282aa8f31d04d4193ce732fd0f49f389f70fe07f",
+      "bytes": 13385
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/scripts/object_detection_training.py",
+      "sha256": "e5ad30d2681fa8572c2f7aafdd21129a9fd00c60a37b0fcccbf49c272664dde8",
+      "bytes": 27371
+    },
+    {
+      "path": "skills/huggingface-vision-trainer/scripts/sam_segmentation_training.py",
+      "sha256": "a9880d7b233dd2e3c9bbbcccb9d8b8f6615fc5002d23f7e37c5ebdff73a6e1a7",
+      "bytes": 13946
+    },
+    {
+      "path": "skills/huggingface-zerogpu/SKILL.md",
+      "sha256": "829659aec34224970fe7ed619729fdc7849fc5dd696e2000256c3ee0b517eff7",
+      "bytes": 18278
+    },
+    {
+      "path": "skills/huggingface-zerogpu/references/concurrency.md",
+      "sha256": "b53d9ee64596730dc7879ffe7b1d37ce2759345092ad711b33ad921b67d27c22",
+      "bytes": 2564
+    },
+    {
+      "path": "skills/huggingface-zerogpu/references/cuda-and-deps.md",
+      "sha256": "8a0461e7d46dd5b89bb66e34c7785f4279ba65a6e5a8dddbaba7bf6beb4d51c7",
+      "bytes": 4802
+    },
+    {
+      "path": "skills/huggingface-zerogpu/references/how-quota-works.md",
+      "sha256": "0d87d16e65cb2246fc1b1ef77f313f08356ed41526db73d2aaf4df0bd7338591",
+      "bytes": 3887
+    },
+    {
+      "path": "skills/huggingface-zerogpu/references/how-zerogpu-works.md",
+      "sha256": "649e2bfa6752d794452e76dfe9ce5a0127f8413e98eda80e9f70519443d7a7d0",
+      "bytes": 4820
+    },
+    {
+      "path": "skills/train-sentence-transformers/SKILL.md",
+      "sha256": "9bd098d81049fc245032ee4f97cf5d9de906d726731ace4a6df0bad6d9dcd182",
+      "bytes": 10502
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/base_model_selection.md",
+      "sha256": "9af8bd8aaadec62ce475471ba703d59adec22eaa2ec3400ec48cf00c5a3e2e84",
+      "bytes": 7647
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/dataset_formats.md",
+      "sha256": "60a7851e76821a6f61afa1c7ec08716aae815f0503df1f5b446101e27d93d61d",
+      "bytes": 6484
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/evaluators_cross_encoder.md",
+      "sha256": "ba4da9df01b3e72b409098de4299bbad22ab963ea5e96bbcb8a7b366f0d12136",
+      "bytes": 5602
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/evaluators_multi_vector_encoder.md",
+      "sha256": "762ba342deed466d12029bc87a2dd735e962f05960f9a94a9d7d3b2d718a9012",
+      "bytes": 7210
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/evaluators_sentence_transformer.md",
+      "sha256": "0658f345dfeef64deb6cf108b148b5a34a8b39f36e3f20b256bda16820c0de7a",
+      "bytes": 5986
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/evaluators_sparse_encoder.md",
+      "sha256": "0811d1a8c67ddb8d68cb1fa44b29467ea18099e0c26de15e18dc2997539b8ed0",
+      "bytes": 5024
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/hardware_guide.md",
+      "sha256": "4297c7b71fdc5ee1d2fb4d6a1020bb524787912cfa6cb4ecc0edfd47f1c39cee",
+      "bytes": 6031
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/hf_jobs_execution.md",
+      "sha256": "2bc5a8c98bc765d0caeba73d349f2f53a42b7c40f2cb9774d462e447a02efab3",
+      "bytes": 7210
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/losses_cross_encoder.md",
+      "sha256": "533698605dc8c86d2e719474373dc33a7e57f43d165e066ff545a5efb6eb00da",
+      "bytes": 9736
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/losses_multi_vector_encoder.md",
+      "sha256": "c9a11f8b091dbf48bb5b242d2f26c1e27fcd2f63a9d86eb1e8208ad6319da421",
+      "bytes": 12215
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/losses_sentence_transformer.md",
+      "sha256": "83c3d8a64245a49628d2474a05a85961fe9e59c748a1eb1f635e78eaf3f73d48",
+      "bytes": 10980
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/losses_sparse_encoder.md",
+      "sha256": "7ef324f71c1464b6fdb830d72ed6d17cfb8eae8eaa295807dcdbce98b0eb4650",
+      "bytes": 5174
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/model_architectures.md",
+      "sha256": "766d848d3da9a4d00060ab601ba802e99061667a6b39596037aefa21943733ea",
+      "bytes": 9176
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/prompts_and_instructions.md",
+      "sha256": "f1f01cc2bd560c252b283a1e13a31e867309a812494570f745a912fe13c2c2c0",
+      "bytes": 6540
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/training_args.md",
+      "sha256": "c443d687c98dad836ee9c09a4768aae0c5269b48881b1af6d15dfba7433f0042",
+      "bytes": 15387
+    },
+    {
+      "path": "skills/train-sentence-transformers/references/troubleshooting.md",
+      "sha256": "73ab8eeeadb1eab7a736ce8bc612eadb87ca52cfc3e6f5eeeb13307bc46328f4",
+      "bytes": 13237
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/mine_hard_negatives.py",
+      "sha256": "aba423d132f433782b1a0b33c719a967c1ec46cc3937bb06fa68ebbb4920060b",
+      "bytes": 8460
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_cross_encoder_distillation_example.py",
+      "sha256": "04de00df51a8abec89ecc367ccce73a29783316921799856f1a61b60ed6d8bb7",
+      "bytes": 9412
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_cross_encoder_example.py",
+      "sha256": "9cfaa176a9d57a28649963bf7882014edd0390aa52562239f50b129109e9dbf3",
+      "bytes": 9232
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_cross_encoder_listwise_example.py",
+      "sha256": "31aab6672626db5497e348fbdc4f96aff9cd76d26ebf3454671de88de4386849",
+      "bytes": 10411
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_multi_vector_encoder_example.py",
+      "sha256": "affff23b19036864113b2f2e742f6c03a85163c79308d6a1e686278cce70736c",
+      "bytes": 9017
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_distillation_example.py",
+      "sha256": "d715b92cb61aadd9f423eae8cffb69d6b1d58a591f3e19137a14df1051d43c89",
+      "bytes": 12232
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_example.py",
+      "sha256": "a9424a89baf0625818eb26e10e5bb685fd5f44580da2d7d39296478a6571a02e",
+      "bytes": 7722
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_make_multilingual_example.py",
+      "sha256": "9c96a3cc8d12e615fc32d0b991d61dd63cf0d040f72a2b0467082f8ac4d7ede0",
+      "bytes": 11825
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_matryoshka_example.py",
+      "sha256": "c2dd416df30af0ae8483460f5f071637b1fa544b9835ecf9e5bc6b1872b26808",
+      "bytes": 7302
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_multi_dataset_example.py",
+      "sha256": "76606529ca278050fd77555b8429be3324286e3d42914a1c89c28288a340b3a1",
+      "bytes": 10115
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_static_embedding_example.py",
+      "sha256": "9040e4c125bde15420c652879eeaa6417d51b71acba985fe85133f24a9425862",
+      "bytes": 10517
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sentence_transformer_with_lora_example.py",
+      "sha256": "5ad2080a569d1b82aa8d94c92279621d5f84a44852139fb194b12b7da346df19",
+      "bytes": 10567
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sparse_encoder_distillation_example.py",
+      "sha256": "4f73fdd60f44320ddf82ececfe7864dc8e6e2ffe7ac45e355d43daa691392226",
+      "bytes": 9655
+    },
+    {
+      "path": "skills/train-sentence-transformers/scripts/train_sparse_encoder_example.py",
+      "sha256": "83f9590103746f24c8fcbef1f688b3e62c89a4452672de4067288f1fd1130a5d",
+      "bytes": 8259
+    },
+    {
+      "path": "skills/transformers-js/SKILL.md",
+      "sha256": "241ef15a39acbdf1d610acab683c0f76500d7c021c9c0303e6bb2c751ac3d395",
+      "bytes": 24911
+    },
+    {
+      "path": "skills/transformers-js/references/CACHE.md",
+      "sha256": "8f71ede1889bb16fcc3ef62aa803dc721a77a92fbfbdd5f1ab0c818db86f0c37",
+      "bytes": 9195
+    },
+    {
+      "path": "skills/transformers-js/references/CONFIGURATION.md",
+      "sha256": "095273cf0d43faa3005eaa399411cdc04e48a1408888c026d43ce1f948bb6f6f",
+      "bytes": 11043
+    },
+    {
+      "path": "skills/transformers-js/references/EXAMPLES.md",
+      "sha256": "3ba8931d4ef306f3942d338488153c928b426460efc5810f8c5bd8fbffe64d1c",
+      "bytes": 15691
+    },
+    {
+      "path": "skills/transformers-js/references/MODEL_ARCHITECTURES.md",
+      "sha256": "5c2a5d83d9ba5826cc3a34ab99870692de215d7dfc9810e5af8188c8eab10c2b",
+      "bytes": 5590
+    },
+    {
+      "path": "skills/transformers-js/references/MODEL_REGISTRY.md",
+      "sha256": "1baca18045eaeb09249e34a01abf0599f7e37e48cfcd877eeab12b22b93245b2",
+      "bytes": 6052
+    },
+    {
+      "path": "skills/transformers-js/references/PIPELINE_OPTIONS.md",
+      "sha256": "808fcd24e24e29f0d5fb4abda5922ad0189ee7429c53fea2dff0a06e39007526",
+      "bytes": 14950
+    },
+    {
+      "path": "skills/transformers-js/references/TEXT_GENERATION.md",
+      "sha256": "84382abc32a02ac96b8ceee989cef56b87ed8ab20328114e3de188de4cbf5c00",
+      "bytes": 7876
+    },
+    {
+      "path": "skills/trl-training/SKILL.md",
+      "sha256": "42c855bdc6171390abc7413cdb19bd4fd8dddfb31094d519a874427de08ddc2a",
+      "bytes": 4323
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "08f2c5f7d482d6f83c2d4ffd4cfe1d946cc71b26877f88183b35a30b3d695a21",
+      "bytes": 912
     }
   ],
   "body": {

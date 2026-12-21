@@ -1,11 +1,11 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-paypal",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "PayPal",
   "summary": "Manage PayPal invoices and look up payments.",
-  "license": "MIT",
+  "license": "Apache-2.0 AND MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,124 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "9df6ee2168d9fbcc3199fa71a341ea9f76e06df954f2e9769e47806d80037c15",
+      "bytes": 11341
+    },
+    {
       "path": "mcp.json",
       "sha256": "6d5cb6ae010c5c8d1f6ec17fcc71514d19a96000dfd3fd836f9acdcf4a0e6d23",
       "bytes": 360
     },
     {
       "path": "plugin.json",
-      "sha256": "24bc1ab97f03d9eecc650f4e225701a6c1906d31ea7738e08f7c4585aef3ab01",
-      "bytes": 232
+      "sha256": "91a93958a68fbdb6ea4b7f52046bb2bb95202b6bd1cd6dcfe48730b2b4c41926",
+      "bytes": 247
+    },
+    {
+      "path": "skills/paypal-best-practices/SKILL.md",
+      "sha256": "feb4c9771d170b5e7ee1154da03327c65a797c12c5e0165251c998d401734d48",
+      "bytes": 17239
+    },
+    {
+      "path": "skills/paypal-best-practices/references/3d-secure.md",
+      "sha256": "8717be582ee0acfcf7be047297f00a10f747ca9a74afe5ff6d7e3f05db04db4f",
+      "bytes": 2204
+    },
+    {
+      "path": "skills/paypal-best-practices/references/agentic-commerce.md",
+      "sha256": "9438daa201c445198d5cbcf9d20415bc27f8b75591dcdb522feac517a259e5ae",
+      "bytes": 1811
+    },
+    {
+      "path": "skills/paypal-best-practices/references/authentication.md",
+      "sha256": "2a604ece4c5258d16a6a8c1ed48f3eaf10730eed47fc85fea491aa27ee02ba86",
+      "bytes": 1991
+    },
+    {
+      "path": "skills/paypal-best-practices/references/bnpl.md",
+      "sha256": "1538e1a9c27db99f2987c6504420403a0c848c54d132d05b82dc327bd9a06252",
+      "bytes": 2586
+    },
+    {
+      "path": "skills/paypal-best-practices/references/checkout.md",
+      "sha256": "6b88084c6e6e7430fd2e51c726211f9d75f706bce64ea3c64dbf7d9b482645f7",
+      "bytes": 4522
+    },
+    {
+      "path": "skills/paypal-best-practices/references/disputes-refunds.md",
+      "sha256": "834b6ca1c5634cf2ed35e8068c9b3273153494c0da6b5491dd9193f32ee61375",
+      "bytes": 2193
+    },
+    {
+      "path": "skills/paypal-best-practices/references/expanded-checkout.md",
+      "sha256": "065706972391ead351ccfeacfc934b563d54cf885403e5208947ad439b73041e",
+      "bytes": 3242
+    },
+    {
+      "path": "skills/paypal-best-practices/references/fastlane-braintree.md",
+      "sha256": "9382141d6b2490203f9ef23b52c77f181f58b1eb3d5e8d1e1a20f3dbe0a4e44f",
+      "bytes": 20828
+    },
+    {
+      "path": "skills/paypal-best-practices/references/fastlane.md",
+      "sha256": "62207f577448879700010ae7971f0e8313189c8b7cf7dd11c1a01b55a869092e",
+      "bytes": 17657
+    },
+    {
+      "path": "skills/paypal-best-practices/references/invoicing.md",
+      "sha256": "541b7baed82a136b8f6bb1e1372657083cb65a90d063851f174124b6ffab505f",
+      "bytes": 1488
+    },
+    {
+      "path": "skills/paypal-best-practices/references/js-sdk-v6.md",
+      "sha256": "4b2c9b8936d1788fd808d03eeb2c0e4747c69e64e4faaf003931525b5b90c3b4",
+      "bytes": 29666
+    },
+    {
+      "path": "skills/paypal-best-practices/references/mcp-tools.md",
+      "sha256": "5f0d0dc27b59cfd8f15a2d0f2f1a64797dedaf4ffa4833d538d7eb261e2c0983",
+      "bytes": 1678
+    },
+    {
+      "path": "skills/paypal-best-practices/references/payouts.md",
+      "sha256": "7d485119ca194a742fe4fbbdf5ed2d6e6b3bad38a9d38c7c7f2ee166da3b7b9d",
+      "bytes": 1744
+    },
+    {
+      "path": "skills/paypal-best-practices/references/subscriptions.md",
+      "sha256": "370890c28d76b81b942cc70f3272659b0f28e5a7903553ebc2047d328d8f726d",
+      "bytes": 2082
+    },
+    {
+      "path": "skills/paypal-best-practices/references/venmo.md",
+      "sha256": "2bc8a539b752ea8af86db6f299414c538d1bb2fcfceca8422d80756a41648fb4",
+      "bytes": 1920
+    },
+    {
+      "path": "skills/paypal-best-practices/references/webhook-sandbox.md",
+      "sha256": "32af7b0c5acd99dacee70f8a41a06309a327fcb3b1c2c21f0f3cd6bf79a623f3",
+      "bytes": 37509
+    },
+    {
+      "path": "skills/paypal-best-practices/references/webhooks.md",
+      "sha256": "01d4a6b43a147199bdb7603f64917ba4d28a7afd0974d4ad84041eb99d73d90b",
+      "bytes": 3481
     },
     {
       "path": "skills/paypal-guide/SKILL.md",
       "sha256": "18529601705a6c62338d4b3418e6d3a373ef557fce5a91005250f466ea31caaf",
       "bytes": 342
+    },
+    {
+      "path": "skills/paypal-routing/SKILL.md",
+      "sha256": "b3f53619bc9a7f6fc300ecc0511fbd0b98e1751ab3cc4b7fd0a6b50a5c71c374",
+      "bytes": 51689
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "d592412d0bd13060f966bdd36fd21d6774104c00f99019da8a0390699ce93e87",
+      "bytes": 509
     }
   ],
   "body": {

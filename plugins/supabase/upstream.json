@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/supabase/agent-skills.git",
+  "subdirectory": ".",
+  "manifest": "claude",
+  "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+  "ref": "main",
+  "license": "MIT",
+  "server_url": {
+    "use": "https://mcp.supabase.com/mcp",
+    "vendor": "https://mcp.supabase.com/mcp?features=docs",
+    "reason": "Keep the full server; the vendor plugin enables only the docs tools."
+  },
+  "skills": [
+    "skills/supabase"
+  ]
+}

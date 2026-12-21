@@ -1,11 +1,11 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-datadog",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Datadog (US1)",
   "summary": "Investigate logs, metrics, and incidents in Datadog US1.",
-  "license": "MIT",
+  "license": "Apache-2.0 AND MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,84 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "fc2dcf473ae5adbab23c97b484a0aa07bf75a48a3d2879e92e9b762cc4b12525",
+      "bytes": 11377
+    },
+    {
+      "path": "NOTICE",
+      "sha256": "ece511d08740aa28f0bfd249b6d09f4fe6358901606d8fa838b90a132f24a50a",
+      "bytes": 147
+    },
+    {
       "path": "mcp.json",
       "sha256": "0e0d775248aedd796dc029962ff3d4b6a08a15ff3f563bbcca6e3745366fd3b4",
       "bytes": 367
     },
     {
       "path": "plugin.json",
-      "sha256": "b700c88fe109584d40c93fbd7a92df2acad926b6fb8011a3f1ec96956801cd0c",
-      "bytes": 252
+      "sha256": "afd0aa6071d31ee6feb1ad3343d820bea9d0e01f96e54c2d9b7f273372d8bab8",
+      "bytes": 267
+    },
+    {
+      "path": "skills/datadog-app/SKILL.md",
+      "sha256": "bec3201018d403b4ef42e58e04db57d440cbf9df67c35c5bc2695548af48f0e2",
+      "bytes": 1395
+    },
+    {
+      "path": "skills/datadog-app/references/getting-started.md",
+      "sha256": "30ae6b0b78dd8c8f6cf1727f4373c2a46a3ec86b8432b561b6a667f550c057e3",
+      "bytes": 1675
     },
     {
       "path": "skills/datadog-guide/SKILL.md",
       "sha256": "d59b0c552f51e09c6e3f6f5feb1ca9dda6b8f3f0c917dd793ef624121f571601",
       "bytes": 445
+    },
+    {
+      "path": "skills/ddtoolsets/SKILL.md",
+      "sha256": "f5b20b919b5081bef5eef07203c611e50dc08127c3a43a05e6a87ed8aed25146",
+      "bytes": 8563
+    },
+    {
+      "path": "skills/ddtoolsets/references/mcp-settings.md",
+      "sha256": "17b08a9c84013b70cf1cc194a673f2e82ea312e09123742cc3ddd411601bbe4c",
+      "bytes": 5226
+    },
+    {
+      "path": "skills/ddviz/SKILL.md",
+      "sha256": "7d72fecc5ef5fd4da32fbdbb3cb60ef8ebdfb9b82843977448622a6372b0d80b",
+      "bytes": 7427
+    },
+    {
+      "path": "skills/ddviz/scripts/disable.sh",
+      "sha256": "5a0d5e204012a1564f37f65c2cc8be325c3c8d6bb296302b653f0b3512658b68",
+      "bytes": 560
+    },
+    {
+      "path": "skills/ddviz/scripts/enable.sh",
+      "sha256": "5fc67ee36a467ac9d70cc738974d0b86cda07a1bac19c9694b3b31c21d6a0d25",
+      "bytes": 521
+    },
+    {
+      "path": "skills/ddviz/scripts/lib_paths.sh",
+      "sha256": "e8aae0df734c4d7e6e313625357117e44b5933793bf80506fa67753c5c613d7d",
+      "bytes": 369
+    },
+    {
+      "path": "skills/ddviz/scripts/status.sh",
+      "sha256": "69079cb87e205b16fdae2c494c8e7516dd525d98471c036e067615f464fb8d1b",
+      "bytes": 1817
+    },
+    {
+      "path": "skills/visualizations/SKILL.md",
+      "sha256": "eaae470f5c0469737a714a6593eed9ef30f6c496b463fc616782c3529029f191",
+      "bytes": 3866
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "4a408bb108670c0d33a778aef198ca09485e84e4247a79f133e983d08a109d53",
+      "bytes": 595
     }
   ],
   "body": {

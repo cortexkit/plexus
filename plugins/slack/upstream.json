@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/slackapi/slack-skills-plugin.git",
+  "subdirectory": ".",
+  "manifest": "codex",
+  "commit": "30615285a07dd442322c051c9040e3745417b9cd",
+  "ref": "main",
+  "license": "MIT",
+  "skills": [
+    "skills/block-kit",
+    "skills/create-slack-app",
+    "skills/deploy-slack-app",
+    "skills/slack-api",
+    "skills/slack-cli",
+    "skills/slack-docs",
+    "skills/slack-messaging",
+    "skills/slack-search",
+    "skills/test-slack-app"
+  ]
+}

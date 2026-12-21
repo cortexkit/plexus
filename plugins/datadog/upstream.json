@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/datadog-labs/claude-code-plugin.git",
+  "subdirectory": ".",
+  "manifest": "claude",
+  "commit": "8e82eb43cdacd9f144e4f2e3885bb22ce0b96907",
+  "ref": "main",
+  "license": "Apache-2.0",
+  "server_url": {
+    "use": "https://mcp.datadoghq.com/v1/mcp",
+    "vendor": "https://${DD_MCP_DOMAIN:-${user_config.mcp_domain}}/v1/mcp",
+    "reason": "Use the package’s US1 endpoint instead of the vendor’s region template."
+  },
+  "skills": [
+    "skills/datadog-app",
+    "skills/ddtoolsets",
+    "skills/ddviz",
+    "skills/visualizations"
+  ]
+}

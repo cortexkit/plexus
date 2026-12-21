@@ -3,6 +3,6 @@
   "name": "supabase",
   "displayName": "Supabase",
   "description": "Manage Supabase projects, databases and edge functions.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

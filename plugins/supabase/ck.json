@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-supabase",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Supabase",
   "summary": "Manage Supabase projects, databases and edge functions.",
@@ -13,19 +13,49 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "b65e575eb4f04a13c187d64e958321298e2ab84d67aa8428819f362056ba292c",
+      "bytes": 1065
+    },
+    {
       "path": "mcp.json",
       "sha256": "72ed3cee0426de1ca4cb30ea8646e127127161b7b3e3a06769e7ecd0ccd6e45b",
       "bytes": 364
     },
     {
       "path": "plugin.json",
-      "sha256": "0c7875bcf9399b226c89dbad419b01b4536d31df336115a6ba54e84bebd3c3fc",
+      "sha256": "8233e18c3e223c31357429cf5183dbd7f52300dc6f29f262b584ec330a28d4d0",
       "bytes": 247
     },
     {
       "path": "skills/supabase-guide/SKILL.md",
       "sha256": "1361db3e0559cd964ce5f400f8aa06c902c1d5f608c70155c23a27df4a410cb8",
       "bytes": 375
+    },
+    {
+      "path": "skills/supabase/CHANGELOG.md",
+      "sha256": "4b9c9387871d7888f18e9c97a7d5691ea38e333401ccdcb0161d2140cb16b2d8",
+      "bytes": 8345
+    },
+    {
+      "path": "skills/supabase/SKILL.md",
+      "sha256": "697e0e949f97621c6fc1784169eb3ccbf673747d6bb8299a52962d3d84d93dc6",
+      "bytes": 14307
+    },
+    {
+      "path": "skills/supabase/assets/feedback-issue-template.md",
+      "sha256": "ea211aa174c5a096fe76461f25143b8bc23f3bde3adc9e727cda38218cc8c282",
+      "bytes": 459
+    },
+    {
+      "path": "skills/supabase/references/skill-feedback.md",
+      "sha256": "09ad94c0291735dfc04c92557c8734fa259ec39e1d56bf2bd5c6a6529d838717",
+      "bytes": 1035
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "8cca6c58865fa7dbb0de2c2415e2fb47d5edb9be237aa01e6e893c920f23ca2b",
+      "bytes": 474
     }
   ],
   "body": {

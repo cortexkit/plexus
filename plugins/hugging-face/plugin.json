@@ -3,6 +3,6 @@
   "name": "hugging-face",
   "displayName": "Hugging Face",
   "description": "Find models, datasets, and demos on Hugging Face.",
-  "version": "1.0.0",
-  "license": "MIT"
+  "version": "1.0.1",
+  "license": "Apache-2.0 AND MIT"
 }

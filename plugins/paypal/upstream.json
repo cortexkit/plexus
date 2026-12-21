@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/paypal/AI-Toolkit.git",
+  "subdirectory": ".",
+  "manifest": "codex",
+  "commit": "89ac03f4f7fe27a45163ebeae44a61899735cdd4",
+  "ref": "main",
+  "license": "Apache-2.0",
+  "server_url": {
+    "use": "https://mcp.paypal.com/mcp",
+    "vendor": "https://mcp.sandbox.paypal.com/sse",
+    "reason": "Use the production endpoint; the vendor plugin points to the sandbox."
+  },
+  "skills": [
+    "skills/paypal-best-practices",
+    "skills/paypal-routing"
+  ]
+}

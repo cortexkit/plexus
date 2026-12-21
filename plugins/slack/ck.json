@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-slack",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Slack",
   "summary": "Search and read your Slack, and send messages as you.",
@@ -13,19 +13,129 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "ccbd532eabd9c4a87884b19caa6738bd6541e047460a736aca3bf1ac4fd91300",
+      "bytes": 1091
+    },
+    {
       "path": "mcp.json",
       "sha256": "bb03fa96c5fc5dc562fe0178661cbc515eed5701e4e6de22ba2c3ca67592ceaa",
       "bytes": 1431
     },
     {
       "path": "plugin.json",
-      "sha256": "a20d615451266bb4fa98665195813be1636737f6edf14669e0f2f2517b64357b",
+      "sha256": "41970acde7281920a778d1f001ae45a586f4aef1f8fc76fd72640e002b7426e8",
       "bytes": 239
+    },
+    {
+      "path": "skills/block-kit/SKILL.md",
+      "sha256": "a76645c670c62ea5b13aa9a4ce0a1cc88fff9fda793b7dab1966b40be87ddf8d",
+      "bytes": 19736
+    },
+    {
+      "path": "skills/block-kit/references/agent-progress-design.md",
+      "sha256": "444cf38ef5dec40b4a06b31e4fead9b38aba7664985ddc1a22282301d3db883b",
+      "bytes": 10862
+    },
+    {
+      "path": "skills/block-kit/references/common-patterns.md",
+      "sha256": "5a55eb71f34901c8b2f19bce14bcc84e40a3f2ce84c6eb1c83afc96c62325251",
+      "bytes": 15766
+    },
+    {
+      "path": "skills/block-kit/references/data-display-design.md",
+      "sha256": "419c648415837094d901bdf58089d8be393131062752316c3c3830a37180cae4",
+      "bytes": 7550
+    },
+    {
+      "path": "skills/block-kit/references/design-principles.md",
+      "sha256": "f0d7e31bce1f053dfb01c39c7b1a23cf239d753309a4731a716ceb4209b6a48d",
+      "bytes": 12573
+    },
+    {
+      "path": "skills/block-kit/references/home-tab-design.md",
+      "sha256": "7f678825ef3de491a6f3d3f41f0354a64968cc6708dd5e7ebcf7a8137a505146",
+      "bytes": 4859
+    },
+    {
+      "path": "skills/block-kit/references/human-in-the-loop.md",
+      "sha256": "873e83b8a65b2331a931afdfe2b5ea16cf5a57a144312b2a58488ad1c68e9c9a",
+      "bytes": 13681
+    },
+    {
+      "path": "skills/block-kit/references/modal-design.md",
+      "sha256": "9d95b30f7fcdf34208e9a7cf6a125e69c603926aa505776ebb77b08a288848f7",
+      "bytes": 9649
+    },
+    {
+      "path": "skills/create-slack-app/SKILL.md",
+      "sha256": "44840b2305131dd3b7fbf1f08478ff6d090fd87ef3275be36e2edb4daa6ceabf",
+      "bytes": 19272
+    },
+    {
+      "path": "skills/deploy-slack-app/SKILL.md",
+      "sha256": "8675b4d67fd4aaab1e94c6309df7c2f81188aef033150469763b20455ea6bc6a",
+      "bytes": 23120
+    },
+    {
+      "path": "skills/deploy-slack-app/references/deploy-heroku.sh",
+      "sha256": "3d1d28a36d8acbcebb26edaf2a7afe48fa36370ad5e88e5f2c2f15cc22eb5cdc",
+      "bytes": 9207
+    },
+    {
+      "path": "skills/deploy-slack-app/references/deploy-railway.sh",
+      "sha256": "2e85b3b47017cef2f0680e93a5529bdfbd14c45d7c310cbf681868574557bb3c",
+      "bytes": 6334
+    },
+    {
+      "path": "skills/deploy-slack-app/references/heroku.md",
+      "sha256": "072b80edfc005072abd9d42457ab3ac3d9ef1031ddc359b170bb62b020e08732",
+      "bytes": 5887
+    },
+    {
+      "path": "skills/deploy-slack-app/references/railway.md",
+      "sha256": "85b4264c5178e16912a6ec8927d739f2bb4d85f7f639a5f8fcf9d3d928242526",
+      "bytes": 3877
+    },
+    {
+      "path": "skills/slack-api/SKILL.md",
+      "sha256": "16d955d66766aa3487145a30eae4f52590aafbf08b6c4a99a1d08aa6a858dd06",
+      "bytes": 14749
+    },
+    {
+      "path": "skills/slack-cli/SKILL.md",
+      "sha256": "c0e9f13b5f2e4bce5f84053a75d3ca93b8e745c0e81e62d5a7f64de4ff2eddb7",
+      "bytes": 13959
+    },
+    {
+      "path": "skills/slack-docs/SKILL.md",
+      "sha256": "77a150de947ff34c4b7b5396381e77544be9009ba27c03d5a5cbe843ce22fd38",
+      "bytes": 11643
     },
     {
       "path": "skills/slack-guide/SKILL.md",
       "sha256": "fd08e28cfb1f96a2dbb5cde5c403acae5d6ac8ab938bd3fd16261f30548472a1",
       "bytes": 396
+    },
+    {
+      "path": "skills/slack-messaging/SKILL.md",
+      "sha256": "f41b54158899cf594767c93e9e56b8991d94f64daf8060509419a4a0bcd041ca",
+      "bytes": 5711
+    },
+    {
+      "path": "skills/slack-search/SKILL.md",
+      "sha256": "1c57112b4e86c8c38824eb4532b66689ff829c6e7eaa5561235be0f697c73f09",
+      "bytes": 5864
+    },
+    {
+      "path": "skills/test-slack-app/SKILL.md",
+      "sha256": "973efbcf34f2ee6d1dc4b824fd6b5cabba8ab1d75359e77298e5a7255cbc73cb",
+      "bytes": 13359
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "9bbd54d565284f5d6ee0ce94fd5b906eed3cbc123781e82a6d4354eddb3f81cd",
+      "bytes": 491
     }
   ],
   "body": {

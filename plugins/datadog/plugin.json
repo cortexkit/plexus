@@ -3,6 +3,6 @@
   "name": "datadog",
   "displayName": "Datadog (US1)",
   "description": "Investigate logs, metrics, and incidents in Datadog US1.",
-  "version": "1.0.0",
-  "license": "MIT"
+  "version": "1.0.1",
+  "license": "Apache-2.0 AND MIT"
 }

@@ -1,11 +1,11 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-canva",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Canva",
   "summary": "Find, create and edit designs in your Canva account.",
-  "license": "MIT",
+  "license": "Apache-2.0 AND MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
     "capabilities": [],
@@ -13,19 +13,124 @@
   },
   "files": [
     {
+      "path": "LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    {
       "path": "mcp.json",
       "sha256": "1ee2ec4d521e137a979baedbd8600d977f43f65d38c2ddadb62f1282263df501",
       "bytes": 358
     },
     {
       "path": "plugin.json",
-      "sha256": "52664bede423492bdf1433c57c215652d3866a1ffb5d3041dd761ef481219e34",
-      "bytes": 238
+      "sha256": "f489afef9863ec1fd5fdfab384e340d11a71ef984248d1cbbfdd08ae670564a5",
+      "bytes": 253
+    },
+    {
+      "path": "skills/canva-autofill/SKILL.md",
+      "sha256": "5e4cd84024eaa81ddabfbc047c808a014c6b12b25f1aefb358bc8e1572c26c4c",
+      "bytes": 12342
+    },
+    {
+      "path": "skills/canva-brand-check/SKILL.md",
+      "sha256": "0c90be629e9babd122b81d621d881a11e6a310dabca060d9dff6df60c85708d1",
+      "bytes": 4316
+    },
+    {
+      "path": "skills/canva-bulk-create/SKILL.md",
+      "sha256": "9be4d090a04900285da2c3594e9ae34cf76d225efc758eaed23f2ea2c7a60eea",
+      "bytes": 5347
+    },
+    {
+      "path": "skills/canva-cli/SKILL.md",
+      "sha256": "5d6ad867acb55b01db9d8ff63d6ef0567597681aad4e01859c25cf0442ed7c79",
+      "bytes": 4207
+    },
+    {
+      "path": "skills/canva-create-flyer/SKILL.md",
+      "sha256": "013b2f69e3aa741b1dfea595b56f3c3d3522e7cc3c3e546d381322fa71f403d9",
+      "bytes": 12963
+    },
+    {
+      "path": "skills/canva-create-flyer/references/flyer-formats.md",
+      "sha256": "160ebdd165b81cd08489bc8d99b1a92007b44600877c17d65757544306732539",
+      "bytes": 2678
+    },
+    {
+      "path": "skills/canva-design-feedback/SKILL.md",
+      "sha256": "f719907976fa0d60659bf62b461728443be123dbae8b0097ba766a86c835b07c",
+      "bytes": 3653
+    },
+    {
+      "path": "skills/canva-edit-design/SKILL.md",
+      "sha256": "b3dcd4f019d0c6b79053877df030be5218fb6151ff9b51fc96ac11b4bf91a36a",
+      "bytes": 3056
     },
     {
       "path": "skills/canva-guide/SKILL.md",
       "sha256": "42f79b980966ffd102bd967b80956934d803a022dfa2bd14e43d989b6b517d18",
       "bytes": 390
+    },
+    {
+      "path": "skills/canva-implement-feedback/SKILL.md",
+      "sha256": "8c05e66fefce873d356666c492e854d0b2de2a3fb6ade5ec4912ef57caab1cbd",
+      "bytes": 5210
+    },
+    {
+      "path": "skills/canva-instagram-post/SKILL.md",
+      "sha256": "bc5cf3f5bf8ba5167844a329b5f78584f68f73d7c9a24f4647b6aa7245cf7685",
+      "bytes": 7166
+    },
+    {
+      "path": "skills/canva-instagram-post/references/publish-links.md",
+      "sha256": "274b46875c36f59490282855fa2a4c97fb39ab6d3f3cdf582d211e59a590d868",
+      "bytes": 3313
+    },
+    {
+      "path": "skills/canva-product-ad/SKILL.md",
+      "sha256": "9277ab158002977186d410bceaf17f686016a03c7a883f5b3bf3e24af79a9c65",
+      "bytes": 19594
+    },
+    {
+      "path": "skills/canva-resize-for-social-media/SKILL.md",
+      "sha256": "85c872a9577e14e5bbe54a0c5a914db24faaee7251aac809d9f56081bb9b14ea",
+      "bytes": 7413
+    },
+    {
+      "path": "skills/canva-resize-for-social-media/references/channel-formats.md",
+      "sha256": "827e886d6e9574618a6f4b90e2feb1f53fd346c625678b657f18cf9528b8f55f",
+      "bytes": 2074
+    },
+    {
+      "path": "skills/canva-resize-for-social-media/references/publish-links.md",
+      "sha256": "274b46875c36f59490282855fa2a4c97fb39ab6d3f3cdf582d211e59a590d868",
+      "bytes": 3313
+    },
+    {
+      "path": "skills/canva-social-media-campaign/SKILL.md",
+      "sha256": "8284209b20590643bda3b9dbb83aad62a198c61970456132d88f6f17d3652595",
+      "bytes": 27768
+    },
+    {
+      "path": "skills/canva-social-media-campaign/references/publish-links.md",
+      "sha256": "274b46875c36f59490282855fa2a4c97fb39ab6d3f3cdf582d211e59a590d868",
+      "bytes": 3313
+    },
+    {
+      "path": "skills/canva-thumbnail-maker/SKILL.md",
+      "sha256": "85987f5222e69b9f4bc61b554905e53a9948279bf29008ae2c52179abd712542",
+      "bytes": 5533
+    },
+    {
+      "path": "skills/canva-thumbnail-maker/references/publish-links.md",
+      "sha256": "274b46875c36f59490282855fa2a4c97fb39ab6d3f3cdf582d211e59a590d868",
+      "bytes": 3313
+    },
+    {
+      "path": "upstream.json",
+      "sha256": "00eba8cf8332880b10bb9e193a607a6e5051bd1912930d4cd484d1125ad1bdc3",
+      "bytes": 713
     }
   ],
   "body": {

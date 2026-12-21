@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/canva-sdks/canva-skills.git",
+  "subdirectory": "plugins/canva",
+  "manifest": "agent-plugins",
+  "commit": "ffc3ebd735436f53bd6c5bf2e4cb2dc188b613cf",
+  "ref": "main",
+  "license": "Apache-2.0",
+  "skills": [
+    "skills/canva-autofill",
+    "skills/canva-brand-check",
+    "skills/canva-bulk-create",
+    "skills/canva-cli",
+    "skills/canva-create-flyer",
+    "skills/canva-design-feedback",
+    "skills/canva-edit-design",
+    "skills/canva-implement-feedback",
+    "skills/canva-instagram-post",
+    "skills/canva-product-ad",
+    "skills/canva-resize-for-social-media",
+    "skills/canva-social-media-campaign",
+    "skills/canva-thumbnail-maker"
+  ]
+}
