@@ -67,7 +67,12 @@ async fn supabase_package_passes_catalog_consumer_check() {
 
 #[tokio::test]
 async fn vercel_package_passes_catalog_consumer_check() {
-    check_package("vercel", "Vercel", "https://mcp.vercel.com/").await;
+    check_package("vercel", "Vercel", "https://mcp.vercel.com").await;
+}
+
+#[tokio::test]
+async fn pagerduty_package_passes_catalog_consumer_check() {
+    check_package("pagerduty", "PagerDuty", "https://mcp.pagerduty.com/mcp").await;
 }
 
 #[tokio::test]
@@ -201,7 +206,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 38);
+    assert_eq!(count, 39);
 }
 
 async fn check_package(plugin: &str, title: &str, url: &str) {

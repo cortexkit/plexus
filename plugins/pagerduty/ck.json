@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pagerduty",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PagerDuty",
+  "summary": "Work with PagerDuty incidents, services and on-call schedules.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c70ae01217e22b1bbe2db360219bd90e5128140da5cbed17c3a7b2e187597a9f",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d574b464d34f6d41cf76bf442c9e44686e54ccdb8ae4dd286e19fc5f825c0cd5",
+      "bytes": 256
+    },
+    {
+      "path": "skills/pagerduty-guide/SKILL.md",
+      "sha256": "8542d8c09e2542e8871b01356f2d575babb990668b7e6fe961715bf7b0f8c4c7",
+      "bytes": 405
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pagerduty/v1",
+      "guide": "skills/pagerduty-guide/SKILL.md"
+    }
+  }
+}
