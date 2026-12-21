@@ -112,6 +112,7 @@ pub struct GateReply {
     /// An extra liveness constraint; the route scope still supplies authority.
     pub run_scope: Option<super::run_scope::RunScope>,
     pub(super) action_binding: Option<ActionBinding>,
+    pub(crate) confirmed_write_request_id: Option<String>,
 }
 
 impl GateReply {
@@ -362,6 +363,7 @@ pub(super) fn run_scoped_mode(
         scope: scope.cloned(),
         run_scope: None,
         action_binding: None,
+        confirmed_write_request_id: None,
     };
     let agent = match moved {
         Some(moved) => Some(moved.agent_id()),
