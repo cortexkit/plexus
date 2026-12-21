@@ -160,13 +160,20 @@ jobs:
           tar -xJf "$zigbuild.tar.xz"
           printf '%s\n' "$RUNNER_TEMP/$zig" "$RUNNER_TEMP/$zigbuild" >> "$GITHUB_PATH"
 
-      - name: Build and stamp both binaries
+      - name: Build both binaries from the release commit
         run: |
           case "${RELEASE_TARGET##*-}:$RUNNER_ARCH" in
             arm64:ARM64|x64:X64) ;;
             *) echo "::error::$RELEASE_TARGET cannot be built natively on $RUNNER_ARCH"; exit 1 ;;
           esac
-          bash scripts/release-build.sh "$LINUX_RUST_TARGET"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Cargo takes these environment flags instead of the MSVC target
+            # rustflags in .cargo/config.toml, which select the static CRT.
+            unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+            bash scripts/release-build.sh --build-only
+          else
+            bash scripts/release-build.sh "$LINUX_RUST_TARGET"
+          fi
 
       - name: Check Linux glibc requirements
         if: runner.os == 'Linux'
@@ -223,7 +230,7 @@ jobs:
             python scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET" "$binary"
           done
 
-      - name: Verify packaged binaries and checksum final ZIPs
+      - name: Verify packaged imports and binaries, then checksum final ZIPs
         run: python scripts/release/assets.py verify-target target/release-assets "$RELEASE_TARGET" "$RELEASE_VERSION" "$RELEASE_REVISION"
 
       - uses: actions/upload-artifact@v4

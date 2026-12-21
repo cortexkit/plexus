@@ -1641,6 +1641,9 @@ mod web_search_provider_admin_tests;
 #[path = "composite_admin_tests.rs"]
 mod composite_admin_tests;
 
+#[path = "github_watch_admin_tests.rs"]
+mod github_watch_admin_tests;
+
 fn delete_audit_rows(path: &Path, connection_id: &str) -> i64 {
     rusqlite::Connection::open(path)
         .unwrap()

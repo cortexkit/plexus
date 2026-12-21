@@ -33,6 +33,7 @@ test = false
 [dependencies]
 cortexkit-doctor = "=0.4.2"
 cortexkit-log = { workspace = true }
+cortexkit-role-agent-data = "0.5.1"
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
@@ -45,6 +46,8 @@ plexus-core = { path = "../plexus-core" }
 plexus-probe = { path = "../plexus-probe" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yaml_ng = "0.10"
+sha2 = { workspace = true }
 tokio = { workspace = true }
 subc-protocol = { workspace = true }
 subc-transport = { workspace = true }
@@ -66,7 +69,9 @@ cortexkit-bus-client = "=0.5.4"
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
 async-trait = "0.1"
 base64 = "0.22"
+data-encoding = "2.11"
 getrandom = "0.3"
+hex = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
@@ -94,7 +99,3 @@ cortexkit-test-support = "=0.1.10"
 subc-daemon = { workspace = true }
 plexus-conformance = { path = "../plexus-conformance" }
 subc-control = { workspace = true }
-# Lets the provenance test compare the embedded digest against the real lock
-# file rather than only checking its shape. Already resolved in the workspace
-# lock, so this adds no new dependency to the linked set.
-sha2 = { workspace = true }

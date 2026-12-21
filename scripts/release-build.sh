@@ -4,6 +4,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+build_only=0
+if [[ "${1:-}" == --build-only ]]; then
+  build_only=1
+  shift
+fi
+
 REV="$(git rev-parse HEAD)"
 
 # A dirty checkout cannot be identified by its commit, even if the binaries
@@ -37,6 +43,9 @@ if [[ "$after_rev" != "$REV" || -n "$dirty" ]]; then
   echo "refusing to report provenance: the checkout changed during the build (expected clean $REV; HEAD is $after_rev)" >&2
   exit 1
 fi
+
+# Windows release probes must wait until the final ZIPs pass the CRT gate.
+if [[ "$build_only" == 1 ]]; then exit 0; fi
 
 echo
 # A ckdev- probe leaves any live production process unambiguous. The hard

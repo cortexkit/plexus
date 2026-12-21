@@ -7,3 +7,10 @@ t = "test --locked"
 # Plexus does not use SQLite's global allocation statistics or heap limits.
 # Disable their shared mutex so independent connections do not contend on it.
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
+
+# Windows releases must start without installing the Visual C++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

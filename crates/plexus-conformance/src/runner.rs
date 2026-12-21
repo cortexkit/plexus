@@ -1561,6 +1561,7 @@ fn verify_denial_audit(
         Denial::ResourceFilter(_) => "resource_filter",
         Denial::Credential(_) | Denial::EmailSenderUnverified => "credential",
         Denial::ConnectorHomeNotHeld { .. } => "connector_home",
+        Denial::AgentMove(_) | Denial::AgentResidenceUnavailable => "agent_residence",
         Denial::StoreFailure => "store",
         Denial::OwnershipProofMissing => "facade",
         Denial::CredentialMaterialForbidden => "credential",

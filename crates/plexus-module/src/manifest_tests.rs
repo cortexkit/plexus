@@ -392,6 +392,7 @@ fn manifest_events_match_published_names_and_notice_headers() {
                     "github_issue_changed"
                         | "github_pr_changed"
                         | plexus_core::event_key::PLUGIN_ACCESS_CHANGED
+                        | plexus_core::event_key::PLUGIN_SKILLS_CHANGED
                 ),
                 "agent filter declaration for {} v{version}",
                 published.name
@@ -406,6 +407,12 @@ fn manifest_events_match_published_names_and_notice_headers() {
                 == plexus_core::event_key::PLUGIN_ACCESS_CHANGED
             {
                 crate::bus::plugin_access_headers("synthetic-agent", "@cortexkit/plugin-example")
+                    .unwrap()
+                    .into_iter()
+                    .map(|(key, _)| key.to_owned())
+                    .collect()
+            } else if published.name == plexus_core::event_key::PLUGIN_SKILLS_CHANGED {
+                crate::bus::plugin_skills_headers("synthetic-agent")
                     .unwrap()
                     .into_iter()
                     .map(|(key, _)| key.to_owned())
@@ -436,17 +443,28 @@ fn manifest_event_declarations_pass_subc_protocol_validation() {
 #[test]
 fn manifest_events_pin_the_serialized_wire_json() {
     let events = build("plexus").events.expect("events are declared");
-    assert_eq!(events.len(), 16);
+    assert_eq!(events.len(), 17);
     let plugin_event = events
         .iter()
         .find(|event| event.name == plexus_core::event_key::PLUGIN_ACCESS_CHANGED)
         .unwrap();
     assert_eq!(plugin_event.version, 1);
     assert_eq!(plugin_event.headers, ["agent", "package"]);
+    let skills = events
+        .iter()
+        .find(|event| event.name == plexus_core::event_key::PLUGIN_SKILLS_CHANGED)
+        .unwrap();
+    assert_eq!(skills.version, 1);
+    assert_eq!(skills.headers, ["agent"]);
     let v1: Vec<_> = events
         .iter()
         .filter(|event| {
-            event.version == 1 && event.name != plexus_core::event_key::PLUGIN_ACCESS_CHANGED
+            event.version == 1
+                && !matches!(
+                    event.name.as_str(),
+                    plexus_core::event_key::PLUGIN_ACCESS_CHANGED
+                        | plexus_core::event_key::PLUGIN_SKILLS_CHANGED
+                )
         })
         .collect();
     let v2: Vec<_> = events.iter().filter(|event| event.version == 2).collect();
@@ -1031,6 +1049,8 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::plugin_access::LIST,
             crate::plugin_access::GRANT,
             crate::plugin_access::REVOKE,
+            crate::plugin_skills::LIST,
+            crate::plugin_skills::READ,
             "connections.overview",
             "connections.email_senders",
             "connections.sign_in_scopes",
@@ -1073,6 +1093,8 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             ADMIN_ADD_POLL_CONNECTION_OP,
             ADMIN_WIDEN_AND_GRANT_OP,
             ADMIN_ONBOARD_GITHUB_BOT_OP,
+            ADMIN_GITHUB_WATCH_EXPORT_OP,
+            ADMIN_GITHUB_WATCH_PROVISION_OP,
             ADMIN_AGENT_POLICY_PREVIEW_OP,
             ADMIN_AGENT_POLICY_ENABLE_OP,
             ADMIN_AGENT_POLICY_DISABLE_OP,

@@ -102,8 +102,10 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
             };
-            // RouteBind admits Entorhinal only to the catalog consumer service.
-            let catalog_route = catalog_consumer::is_caller(Some(&binding.principal));
+            // Catalog consumption and agent moves bind separate services. The
+            // Entorhinal principal alone does not admit catalog calls here.
+            let catalog_route =
+                !binding.agent_data && catalog_consumer::is_caller(Some(&binding.principal));
             let body = ((federated_route || binding.connections_app || catalog_route)
                 && frame.body.len() <= MAX_REQUEST_BYTES)
                 .then(|| serde_json::from_slice::<Value>(&frame.body).ok())
@@ -150,6 +152,19 @@ pub(super) async fn handle_frame(
             let principal_permit = binding.admission.try_acquire_owned();
             let permit = route_bindings.in_flight.clone().try_acquire_owned();
             let (Ok(permit), Ok(principal_permit)) = (permit, principal_permit) else {
+                if binding.agent_data {
+                    connections_app::reply(
+                        writer,
+                        &frame,
+                        Err(ErrorBody {
+                            code: "unavailable".into(),
+                            message: "Service Connections is serving too many requests".into(),
+                            detail: None,
+                        }),
+                    )
+                    .await?;
+                    return Ok(true);
+                }
                 let response = Frame::build_with_version(
                     frame.header.ver, FrameType::Error, wire::control_flags(),
                     frame.header.channel, frame.header.epoch, frame.header.corr,
@@ -160,6 +175,17 @@ pub(super) async fn handle_frame(
                 send(writer, response).await?;
                 return Ok(true);
             };
+            if binding.agent_data {
+                let writer = writer.clone();
+                let state = Arc::clone(state);
+                tokio::spawn(async move {
+                    let _permits = (permit, principal_permit);
+                    if let Err(error) = agent_move::serve(&state, &writer, &frame).await {
+                        plexus_core::diag!(warn wire: "could not send agent-data reply: {error}");
+                    }
+                });
+                return Ok(true);
+            }
             if let Some(method) = operator_op {
                 let writer = writer.clone();
                 let state = Arc::clone(state);
@@ -548,6 +574,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
                     | plugin_access::LIST
                     | plugin_access::GRANT
                     | plugin_access::REVOKE
+                    | plugin_skills::LIST
+                    | plugin_skills::READ
             )
         )
     {
@@ -620,6 +648,17 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             None => tool_error(
                 "route_not_bound",
                 "permissions operations require an accepted route.bind",
+            ),
+        };
+        return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
+            .await;
+    }
+    if let Some(method) = method.filter(|method| plugin_skills::is_method(method)) {
+        let reply = match route_bindings.binding(channel, epoch)? {
+            Some(binding) => plugin_skills::run(state, &binding, method, object).await,
+            None => tool_error(
+                "route_not_bound",
+                "plugin skills require an accepted route.bind",
             ),
         };
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)

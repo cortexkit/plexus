@@ -8,7 +8,7 @@ pub(in crate::catalog_consumer) const GUIDE: &[u8] =
     b"---\nname: guide\ndescription: Review issues.\n---\n\n# Linear\nReview issues.\n";
 
 #[derive(Clone)]
-pub(in crate::catalog_consumer) struct SignedFolder {
+pub(crate) struct SignedFolder {
     pub pin: Value,
     pub members: BTreeMap<String, Vec<u8>>,
 }

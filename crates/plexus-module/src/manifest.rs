@@ -124,6 +124,8 @@ pub const ADMIN_ADD_POLL_CONNECTION_OP: &str = "plexus.admin.add_poll_connection
 /// Widen a connection's ceiling and grant the added actions in one
 /// transaction under a single operator confirmation.
 pub const ADMIN_WIDEN_AND_GRANT_OP: &str = "plexus.admin.widen_and_grant";
+pub const ADMIN_GITHUB_WATCH_EXPORT_OP: &str = "plexus.admin.github_watch_export";
+pub const ADMIN_GITHUB_WATCH_PROVISION_OP: &str = "plexus.admin.github_watch_provision";
 /// Import, prove, bind and grant one GitHub App handle under a single
 /// operator confirmation.
 pub const ADMIN_ONBOARD_GITHUB_BOT_OP: &str = "plexus.admin.onboard_github_bot";
@@ -277,7 +279,7 @@ pub fn build_with_launch_nonce_source(
         // Automations decides which programs may call them; this module still
         // checks every grant on each call.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string()],
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))
@@ -387,6 +389,8 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List a Fonso's access to every installed plugin, sorted by package; available to Prefrontal, the local operator, paired desktops and phones".into()) },
                 ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let a Fonso use an installed plugin after you verify it's you; available to the local operator, paired desktops and production phones".into()) },
                 ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke a Fonso's access to an installed plugin; available to Prefrontal, the local operator and paired desktops".into()) },
+                ManagementOperation { name: crate::plugin_skills::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List verified skills from installed plugin packages the Fonso can use; reserved:prefrontal only".into()) },
+                ManagementOperation { name: crate::plugin_skills::READ.into(), kind: ManagementOperationKind::Query, description: Some("Read a pinned file from a skill in the current plugin skill inventory; reserved:prefrontal only".into()) },
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::EMAIL_SENDERS.into(), kind: ManagementOperationKind::Query, description: Some("Read verified email sender accounts for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::SIGN_IN_SCOPES.into(), kind: ManagementOperationKind::Query, description: Some("Read the OAuth scopes installed plugins need for a sign-in provider".into()) },
@@ -537,6 +541,16 @@ pub fn build_with_launch_nonce_source(
                     description: Some("Preview or apply a GitHub App handle's import, probe, bind and grants after you verify it's you once; Direct only".to_string()),
                 },
                 ManagementOperation {
+                    name: ADMIN_GITHUB_WATCH_EXPORT_OP.to_string(),
+                    kind: ManagementOperationKind::Query,
+                    description: Some("Export the local connections and grants needed by mirrored GitHub watches without exporting credentials; Direct only".into()),
+                },
+                ManagementOperation {
+                    name: ADMIN_GITHUB_WATCH_PROVISION_OP.to_string(),
+                    kind: ManagementOperationKind::Mutate,
+                    description: Some("Preview or provision GitHub watch connections and grants in one transaction after you verify it's you once; Direct only".into()),
+                },
+                ManagementOperation {
                     name: ADMIN_AGENT_POLICY_PREVIEW_OP.to_string(),
                     kind: ManagementOperationKind::Query,
                     description: Some("Read the signed Fonso policy plan against the store; Direct only".into()),
@@ -570,7 +584,7 @@ pub fn build_with_launch_nonce_source(
             transport: subc_protocol::manifest::InternalTransport::Bulk,
             agent_facing: false,
             operations: vec![crate::catalog_consumer::CHECK.to_string(), crate::catalog_consumer::PREFETCH.to_string()],
-        }])
+         }, crate::agent_move::provider_role()])
     // Routing chooses each web search's provider among the routes declared
     // here. HELLO declares every route in the provider table because the
     // store, and so which providers are connected, cannot be read yet: its

@@ -743,17 +743,65 @@ fn facade_tool_reply_inner(
     } else {
         op
     };
-    if let Some(refusal) = connector_home::tool_call_refusal(
-        &state.runtime.connector_home,
-        state.store(),
-        &connector_home::ToolAct {
-            name,
-            op: effect_op,
-            arguments,
-            principal: &principal_key,
-            plugin_connection: plugin_tool.map(|tool| tool.connection.as_str()),
-        },
-    ) {
+    let bot_read_effect = name == manifest::GITHUB_READ_TOOL
+        && (bulk_read
+            || (moved.is_some() && effect_op != Some("github.bindings.list"))
+            || effect_op.is_some_and(|action| {
+                BotReadForm::of(
+                    action,
+                    &principal_key,
+                    arguments.get("args").unwrap_or(&Value::Null),
+                )
+                .is_some()
+            }));
+    let repository_bot_read = name == manifest::GITHUB_READ_TOOL
+        && effect_op
+            .is_some_and(|action| plexus_core::github::reads::BOT_ACTIONS.contains(&action));
+    let bot_write = bot_digest || reaction_request.is_some();
+    if bot_write || bot_read_effect {
+        let refusal = blocking_section(|| {
+            if let Some(claim) = &moved {
+                // Legacy paired callers still use this computer's bot under
+                // connector home, unless that bot's own cut has fenced it.
+                return bot_cut_refusal(state, claim.agent_id());
+            }
+            if bot_read_effect {
+                plexus_core::scope::bot_read_identity(
+                    route_scope.as_ref(),
+                    on_behalf_of_agent.as_deref(),
+                )
+                .and_then(|identity| bot_residence_refusal(state, identity.agent()))
+            } else {
+                route_scope
+                    .as_ref()
+                    .and_then(CallScope::acting_agent)
+                    .and_then(|agent| bot_residence_refusal(state, agent))
+            }
+        });
+        if let Some(mut refusal) = refusal {
+            if bot_write {
+                refusal["error"]["retry_same_nonce"] = json!(true);
+            }
+            return Ok(refusal);
+        }
+    }
+    if let Some(refusal) = (moved.is_some()
+        || !(bot_write || bot_read_effect || repository_bot_read))
+        .then(|| {
+            connector_home::tool_call_refusal(
+                &state.runtime.connector_home,
+                state.store(),
+                &connector_home::ToolAct {
+                    name,
+                    op: effect_op,
+                    arguments,
+                    principal: &principal_key,
+                    plugin_connection: plugin_tool.map(|tool| tool.connection.as_str()),
+                },
+            )
+        })
+        .flatten()
+    {
         return Ok(refusal);
     }
     let call = FacadeArguments {
@@ -840,35 +888,41 @@ fn facade_tool_reply_inner(
                         == Some(BotReadForm::JobLogRange);
                     github_read_tool::bounded_args(action, args, range).0
                 };
-                return Ok(blocking_section(
-                    || match plexus_core::github::reads::bot::read_moved(
-                        &state.runtime.engine,
-                        moved,
-                        action,
-                        &repository,
-                        &args,
-                        route_scope.as_ref(),
-                        bulk_read,
-                        read_digest,
-                    ) {
-                        Err(
-                            plexus_core::github::reads::bot::BotReadError::RepositoryNotVisible,
-                        ) => federated::caller_not_allowed(),
-                        result => bot_read_reply(result),
-                    },
-                ));
+                return Ok(blocking_section(|| {
+                    moved.with_legacy_dispatch(
+                        || match plexus_core::github::reads::bot::read_moved(
+                            &state.runtime.engine,
+                            moved,
+                            action,
+                            &repository,
+                            &args,
+                            route_scope.as_ref(),
+                            bulk_read,
+                            read_digest,
+                        ) {
+                            Err(
+                                plexus_core::github::reads::bot::BotReadError::RepositoryNotVisible,
+                            ) => federated::caller_not_allowed(),
+                            result => bot_read_reply(result),
+                        },
+                    )
+                }));
             }
             if bulk_read {
-                return Ok(bot_read_reply(plexus_core::github::reads::bot::read_bulk(
-                    &state.runtime.engine,
-                    &principal_key,
-                    action,
-                    &repository,
-                    &args,
-                    route_scope.as_ref(),
-                    on_behalf_of_agent.as_deref(),
-                    read_digest,
-                )));
+                return Ok(blocking_section(|| {
+                    connector_home::with_local_bot(|| {
+                        bot_read_reply(plexus_core::github::reads::bot::read_bulk(
+                            &state.runtime.engine,
+                            &principal_key,
+                            action,
+                            &repository,
+                            &args,
+                            route_scope.as_ref(),
+                            on_behalf_of_agent.as_deref(),
+                            read_digest,
+                        ))
+                    })
+                }));
             }
             let bot_read = BotReadForm::of(action, &principal_key, &args);
             let (args, applied_max_bytes) = github_read_tool::bounded_args(
@@ -878,29 +932,31 @@ fn facade_tool_reply_inner(
             );
             if let Some(bot_read) = bot_read {
                 return Ok(blocking_section(|| {
-                    let engine = &state.runtime.engine;
-                    let scope = route_scope.as_ref();
-                    let on_behalf_of = on_behalf_of_agent.as_deref();
-                    bot_read_reply(match bot_read {
-                        BotReadForm::Repository => plexus_core::github::reads::bot::read(
-                            engine,
-                            &principal_key,
-                            action,
-                            &repository,
-                            &args,
-                            scope,
-                            on_behalf_of,
-                            read_digest,
-                        ),
-                        BotReadForm::JobLogRange => plexus_core::github::reads::bot::job_log(
-                            engine,
-                            &principal_key,
-                            &repository,
-                            &args,
-                            scope,
-                            on_behalf_of,
-                            read_digest,
-                        ),
+                    connector_home::with_local_bot(|| {
+                        let engine = &state.runtime.engine;
+                        let scope = route_scope.as_ref();
+                        let on_behalf_of = on_behalf_of_agent.as_deref();
+                        bot_read_reply(match bot_read {
+                            BotReadForm::Repository => plexus_core::github::reads::bot::read(
+                                engine,
+                                &principal_key,
+                                action,
+                                &repository,
+                                &args,
+                                scope,
+                                on_behalf_of,
+                                read_digest,
+                            ),
+                            BotReadForm::JobLogRange => plexus_core::github::reads::bot::job_log(
+                                engine,
+                                &principal_key,
+                                &repository,
+                                &args,
+                                scope,
+                                on_behalf_of,
+                                read_digest,
+                            ),
+                        })
                     })
                 }));
             }
@@ -908,19 +964,24 @@ fn facade_tool_reply_inner(
                 return Ok(vocabulary::refusal());
             }
             blocking_section(|| {
-                let read = if mode == CallMode::Codemode {
-                    plexus_core::github::reads::read_codemode
-                } else {
-                    plexus_core::github::reads::read_scoped
+                let read = || {
+                    plexus_core::github::reads::read_with_bot_residence(
+                        &state.runtime.engine,
+                        &principal_key,
+                        action,
+                        &repository,
+                        &args,
+                        route_scope.as_ref(),
+                        mode == CallMode::Codemode,
+                        &|agent| bot_residence_refusal(state, agent),
+                    )
                 };
-                match read(
-                    &state.runtime.engine,
-                    &principal_key,
-                    action,
-                    &repository,
-                    &args,
-                    route_scope.as_ref(),
-                ) {
+                let result = if repository_bot_read {
+                    connector_home::with_local_bot(read)
+                } else {
+                    read()
+                };
+                match result {
                     Ok(mut result) => {
                         if let Some(max_bytes) = applied_max_bytes {
                             result["max_bytes"] = json!(max_bytes);
@@ -933,6 +994,7 @@ fn facade_tool_reply_inner(
                     Err(plexus_core::github::reads::ReadError::Denied(denial)) => {
                         denial_response(&denial)
                     }
+                    Err(plexus_core::github::reads::ReadError::Residence(refusal)) => refusal,
                     Err(plexus_core::github::reads::ReadError::Dispatch(outcome)) => {
                         github_read_failure(outcome)
                     }
@@ -994,11 +1056,30 @@ fn facade_tool_reply_inner(
                     let Some(scope) = route_scope.as_ref() else {
                         return federated::caller_not_allowed();
                     };
-                    return plexus_core::github::facade::bot_request_moved(
+                    return moved.with_legacy_dispatch(|| {
+                        plexus_core::github::facade::bot_request_moved(
+                            state.store(),
+                            &state.runtime.engine,
+                            moved,
+                            scope,
+                            &request,
+                            nonce,
+                            expect,
+                            run_scope,
+                            action_digest,
+                            &request_id,
+                            &owner,
+                            now,
+                        )
+                        .unwrap_or_else(federated::caller_not_allowed)
+                    });
+                }
+                connector_home::with_local_bot(|| {
+                    plexus_core::github::facade::bot_request_scoped_with_preconditions(
                         state.store(),
                         &state.runtime.engine,
-                        moved,
-                        scope,
+                        &principal_key,
+                        route_scope.as_ref(),
                         &request,
                         nonce,
                         expect,
@@ -1008,22 +1089,7 @@ fn facade_tool_reply_inner(
                         &owner,
                         now,
                     )
-                    .unwrap_or_else(federated::caller_not_allowed);
-                }
-                plexus_core::github::facade::bot_request_scoped_with_preconditions(
-                    state.store(),
-                    &state.runtime.engine,
-                    &principal_key,
-                    route_scope.as_ref(),
-                    &request,
-                    nonce,
-                    expect,
-                    run_scope,
-                    action_digest,
-                    &request_id,
-                    &owner,
-                    now,
-                )
+                })
             })
         }
         (manifest::CONNECTIONS_TOOL, Some("list")) => return facade_connections_list(&call),
@@ -1127,7 +1193,7 @@ fn facade_tool_reply_inner(
                 .engine
                 .clone()
                 .with_connector_home_guard(Arc::new(move |connection_id: &str| {
-                    home.refusal_for(guard_store.connector_home_lease(connection_id))
+                    home.refusal_for(guard_store.vendor_connector_home_lease(connection_id))
                         .or_else(|| guard_budget.expired().then(request_expired_reply))
                 }));
             blocking_section(|| {
@@ -1145,11 +1211,13 @@ fn facade_tool_reply_inner(
                     return flow_plugin::dispatch(engine, request, &budget);
                 }
                 let result = if name == manifest::INVOKE_TOOL {
-                    engine.invoke_held_with_usage(
-                        request,
-                        held_deadline,
-                        budget_attribution.clone(),
-                    )
+                    connector_home::with_local_bot(|| {
+                        engine.invoke_held_with_usage(
+                            request,
+                            held_deadline,
+                            budget_attribution.clone(),
+                        )
+                    })
                 } else {
                     engine.invoke_held(request, held_deadline)
                 };
@@ -2091,6 +2159,7 @@ fn bot_read_reply(result: Result<Value, plexus_core::github::reads::bot::BotRead
     let refusal = |code: &str, message: &str, transmission: &str| json!({"error": {"code": code, "message": message, "transmission": transmission}});
     match result {
         Ok(result) => json!({"result": result}),
+        Err(BotReadError::MoveBlocked(gate)) => bot_move_refusal(&gate),
         Err(BotReadError::ActionDigestUnsupported) => plexus_core::github::vocabulary::refusal(),
         Err(BotReadError::AgentIdentityRequired) => refusal(
             "agent_identity_required",
@@ -2155,6 +2224,59 @@ fn bot_read_reply(result: Result<Value, plexus_core::github::reads::bot::BotRead
             "read_response_invalid",
             "GitHub returned an unusable read response",
             "sent",
+        ),
+    }
+}
+
+pub(super) fn bot_move_refusal(
+    gate: &plexus_core::storage::github_store::agent_move::BotMoveGate,
+) -> Value {
+    use plexus_core::storage::github_store::agent_move::BotMoveGate;
+    let message = match gate {
+        BotMoveGate::Moving => "The Fonso's GitHub bot is moving; retry after the move finishes",
+        BotMoveGate::Moved {
+            archive: Some(_), ..
+        } => "The Fonso's GitHub bot was archived",
+        BotMoveGate::Moved { .. } => "The Fonso's GitHub bot moved to another computer",
+    };
+    let mut reply = json!({"error":{"code":gate.code(),"message":message,"transmission":"not_sent",
+        "retryable":matches!(gate, BotMoveGate::Moving)}});
+    if let Some(detail) = gate.detail() {
+        reply["error"]["detail"] = detail;
+    }
+    reply
+}
+
+fn bot_cut_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
+    // The local checkpoint fences prepares without depending on Entorhinal's
+    // availability, and retains the destination even after its grants are gone.
+    match state.store().github_bot_move_gate(agent) {
+        Ok(gate) => gate.as_ref().map(bot_move_refusal),
+        Err(_) => Some(denial_response(&plexus_core::Denial::StoreFailure)),
+    }
+}
+
+fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
+    use plexus_core::{
+        agent_registry::BotResidence, storage::github_store::agent_move::BotMoveGate,
+    };
+    if let Some(refusal) = bot_cut_refusal(state, agent) {
+        return Some(refusal);
+    }
+    match state.runtime.agent_registry.bot_residence(agent) {
+        BotResidence::Local => None,
+        BotResidence::Remote(remote) => Some(bot_move_refusal(&BotMoveGate::Moved {
+            holder_box: remote.map(|remote| remote.holder_box),
+            archive: None,
+        })),
+        BotResidence::Archived(archive) => Some(bot_move_refusal(&BotMoveGate::Moved {
+            holder_box: None,
+            archive,
+        })),
+        BotResidence::Moving => Some(bot_move_refusal(&BotMoveGate::Moving)),
+        BotResidence::Unavailable => Some(
+            json!({"error":{"code":"stale_authority","dimension":"residence",
+            "message":"Could not confirm the Fonso's current residence","transmission":"not_sent","retryable":true}}),
         ),
     }
 }
@@ -2360,7 +2482,8 @@ mod bot_read_reply_tests {
                 | BotReadError::RepositoryNotVisible
                 | BotReadError::EndpointNotAllowed { .. }
                 | BotReadError::BudgetExhausted { .. }
-                | BotReadError::Denied(_) => "not_sent",
+                | BotReadError::Denied(_)
+                | BotReadError::MoveBlocked(_) => "not_sent",
                 BotReadError::ResponseTooLarge
                 | BotReadError::Vendor { .. }
                 | BotReadError::JobNotFinished

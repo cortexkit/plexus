@@ -813,6 +813,9 @@ fn refuse(
         value["code"] = json!("stale_authority");
         value["dimension"] = json!("residence");
         value["transmission"] = json!("not_sent");
+    } else if matches!(code.as_str(), "agent_moved" | "agent_moving") {
+        value["code"] = json!(code);
+        value["transmission"] = json!("not_sent");
     }
     // The flag mirrors the receipt action taken below, not a table of code
     // names: released claims (including the wait-and-retry `nonce_in_flight`)

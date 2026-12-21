@@ -150,18 +150,28 @@ impl RouteFactBus {
         body: Vec<u8>,
     ) -> Result<(), &'static str> {
         use plexus_core::event_key::PLUGIN_ACCESS_CHANGED;
+        let filters =
+            plugin_access_headers(agent, package).ok_or("plugin_access_notice_invalid")?;
+        self.publish_plugin_notice(PLUGIN_ACCESS_CHANGED, &filters, body)
+            .await
+    }
+
+    pub(crate) async fn publish_plugin_notice(
+        &self,
+        event: &str,
+        filters: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Result<(), &'static str> {
         if body.len() > PLUGIN_ACCESS_BODY_LIMIT {
             return Err("plugin_access_notice_invalid");
         }
-        let filters =
-            plugin_access_headers(agent, package).ok_or("plugin_access_notice_invalid")?;
         let client = self.session()?;
         let account = AccountNames::derive(client.acct()).map_err(|_| "ckbus_invalid_account")?;
         let subject = account
-            .event_subject("plexus", PLUGIN_ACCESS_CHANGED, 1)
+            .event_subject("plexus", event, 1)
             .map_err(|_| "plugin_access_subject_invalid")?;
         // The bus client's inline-body helper does not accept filter headers.
-        // Send the same digest and message id with the two declared labels.
+        // Send the same digest and message id with the declared labels.
         let mut headers = async_nats::HeaderMap::new();
         headers.insert(
             async_nats::header::NATS_MESSAGE_ID,
@@ -171,7 +181,7 @@ impl RouteFactBus {
             "Ck-Content-Digest",
             ContentDigest::of_bytes(&body).to_string().as_str(),
         );
-        for (name, value) in filters {
+        for &(name, value) in filters {
             headers.insert(name, value);
         }
         async_nats::jetstream::new(client.connection().client())
@@ -193,6 +203,10 @@ pub(crate) fn plugin_access_headers<'a>(
 ) -> Option<[(&'static str, &'a str); 2]> {
     (!agent.chars().any(char::is_control) && !package.chars().any(char::is_control))
         .then_some([("agent", agent), ("package", package)])
+}
+
+pub(crate) fn plugin_skills_headers(agent: &str) -> Option<[(&'static str, &str); 1]> {
+    (!agent.chars().any(char::is_control)).then_some([("agent", agent)])
 }
 
 impl plexus_core::web_search::routing::RouteFactPublisher for RouteFactBus {

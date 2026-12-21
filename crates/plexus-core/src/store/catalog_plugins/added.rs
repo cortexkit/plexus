@@ -563,6 +563,7 @@ impl PlexusStore {
             Ok(AddLocalMcpOutcome::Added(CatalogPluginApply {
                 changed_connections: vec![id],
                 pair_changes: pair_changes(&BTreeSet::new(), &after, &names),
+                skill_agents: BTreeSet::new(),
             }))
         })
     }
@@ -637,6 +638,7 @@ impl PlexusStore {
             Ok(AddMcpOutcome::Added(CatalogPluginApply {
                 changed_connections: vec![id],
                 pair_changes: pair_changes(&BTreeSet::new(), &after, &names),
+                skill_agents: BTreeSet::new(),
             }))
         })
     }
@@ -695,6 +697,7 @@ impl PlexusStore {
             Ok(Some(CatalogPluginApply {
                 changed_connections: vec![id.clone()],
                 pair_changes: pair_changes(&before, &BTreeSet::new(), &labels([&current])),
+                skill_agents: BTreeSet::new(),
             }))
         })
     }

@@ -44,6 +44,8 @@ pub(super) async fn handle_management_request(
             | manifest::ADMIN_ADD_POLL_CONNECTION_OP
             | manifest::ADMIN_WIDEN_AND_GRANT_OP
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
+            | manifest::ADMIN_GITHUB_WATCH_EXPORT_OP
+            | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP
             | manifest::ADMIN_AGENT_POLICY_PREVIEW_OP
             | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
             | manifest::ADMIN_AGENT_POLICY_DISABLE_OP
@@ -151,6 +153,7 @@ pub(super) async fn handle_management_request(
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
     let principal_key = principal::principal_key(&principal);
+    // Bot setup elsewhere than connector home is separate from moving an existing bot.
     if matches!(
         method,
         manifest::GITHUB_IMPORT_OP
@@ -453,6 +456,10 @@ pub(super) async fn handle_management_request(
         manifest::ADMIN_ONBOARD_GITHUB_BOT_OP => {
             github_bot_admin::onboard(route, params, writer, state, route_bindings, &principal_key)
                 .await?
+        }
+        manifest::ADMIN_GITHUB_WATCH_EXPORT_OP => github_watch_admin::export(state, params),
+        manifest::ADMIN_GITHUB_WATCH_PROVISION_OP => {
+            github_watch_admin::provision(route, params, writer, state, route_bindings).await?
         }
         _ => unreachable!("management operation was checked above"),
     };

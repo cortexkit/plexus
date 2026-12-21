@@ -2,6 +2,32 @@
 
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn matching_grant_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection_id: &str,
+    grantee: &str,
+    action: &str,
+    authority_kind: &str,
+    now: i64,
+    requested_risk: Option<&str>,
+) -> rusqlite::Result<Option<GrantRecord>> {
+    let mut statement = conn.prepare(
+        "SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
+                action_selectors, authority_kind, expires_at, generation
+         FROM call_grants
+         WHERE principal = ?1 AND connection_id = ?2 AND authority_kind = ?4
+           AND grantee_principal = ?3 AND grantee_principal <> '*' AND agent_id IS NULL
+         ORDER BY label_priority, grant_id",
+    )?;
+    let rows = statement.query_map((owner, connection_id, grantee, authority_kind), |row| {
+        map_grant_row(row, now)
+    })?;
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(grant_candidate(&rows, action, now, requested_risk).cloned())
+}
+
 /// Select the single policy governing an action at `now`.
 ///
 /// Authorization and reservation claiming must use this same query so expiry
@@ -289,7 +315,10 @@ fn bounded_grant_on_conn(
     }))
 }
 
-fn insert_grant_on_conn(conn: &rusqlite::Connection, input: &GrantInput) -> rusqlite::Result<()> {
+pub(super) fn insert_grant_on_conn(
+    conn: &rusqlite::Connection,
+    input: &GrantInput,
+) -> rusqlite::Result<()> {
     let selectors = serde_json::to_string(&input.action_selectors)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
     conn.execute(
@@ -361,22 +390,16 @@ impl PlexusStore {
         requested_risk: Option<&str>,
     ) -> Result<Option<GrantRecord>, StoreError> {
         self.inner.with_read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
-                        action_selectors, authority_kind, expires_at, generation
-                 FROM call_grants
-                 WHERE principal = ?1 AND connection_id = ?2
-                   AND authority_kind = ?4
-                   AND grantee_principal = ?3 AND grantee_principal <> '*'
-                   AND agent_id IS NULL
-                 ORDER BY label_priority, grant_id",
-            )?;
-            let rows = statement
-                .query_map((owner, connection_id, grantee, authority_kind), |row| {
-                    map_grant_row(row, now)
-                })?;
-            let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(grant_candidate(&rows, action, now, requested_risk).cloned())
+            matching_grant_on_conn(
+                conn,
+                owner,
+                connection_id,
+                grantee,
+                action,
+                authority_kind,
+                now,
+                requested_risk,
+            )
         })
     }
 
@@ -909,6 +932,15 @@ impl PlexusStore {
         let Some(revoked) = grant_summary_on_conn(conn, principal, grant_id, now_ms())? else {
             return Ok(false);
         };
+        let moving: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_move_frozen_connection
+            WHERE connection_principal=?1 AND connection_id=?2)",
+            rusqlite::params![principal, revoked.connection_id],
+            |row| row.get(0),
+        )?;
+        if moving {
+            return Err(rusqlite::Error::InvalidParameterName("agent_moving".into()));
+        }
         let entry = crate::grant_journal::Revocation {
             principal: principal.into(),
             grant_id: grant_id.into(),

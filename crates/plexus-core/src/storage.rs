@@ -265,6 +265,8 @@ pub mod relay;
 pub mod event_outbox;
 #[path = "store/fleet_watches.rs"]
 pub mod fleet_watches;
+#[path = "store/github_watch_provision.rs"]
+pub mod github_watch_provision;
 #[path = "store/hub_events.rs"]
 pub mod hub_events;
 #[path = "store/route_fact_outbox.rs"]
@@ -381,6 +383,7 @@ pub struct PlexusStore {
     pub(crate) usage_outbox: usage_outbox::Wake,
     github_bot_binding_changed: tokio::sync::Notify,
     github_bot_routing: std::sync::RwLock<github_bot_grants::RoutingMode>,
+    github_move_dispatches: github_store::agent_move::Dispatches,
     /// Resume removal of outbox markers whose trigger event is gone; restart on open.
     orphan_sweep_after: std::sync::Mutex<Option<String>>,
     /// Run values from recent `workflow_run` webhooks, for later job webhooks.
@@ -604,6 +607,7 @@ impl PlexusStore {
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             github_bot_routing: std::sync::RwLock::new(github_bot_routing),
+            github_move_dispatches: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),
             manifest_cache: Default::default(),

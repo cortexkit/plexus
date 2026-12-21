@@ -18,6 +18,7 @@ macro_rules! eprintln {
     };
 }
 
+mod agent_move;
 mod answer_shape;
 mod app_ops;
 mod background;
@@ -41,6 +42,7 @@ mod management;
 mod permissions;
 mod plugin_access;
 mod plugin_reply;
+mod plugin_skills;
 mod replies;
 mod routes;
 mod runtime_loop;
@@ -90,6 +92,7 @@ mod fleet_watches;
 mod github_bindings_list;
 mod github_bot_admin;
 mod github_read_tool;
+mod github_watch_admin;
 pub mod health;
 mod hub_events;
 pub mod manifest;

@@ -29,6 +29,7 @@ pub struct Receipt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {
+    MoveBlocked(crate::storage::github_store::agent_move::BotMoveGate),
     Owned(Receipt),
     InFlight,
     PayloadMismatch,

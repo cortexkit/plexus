@@ -2,7 +2,7 @@
 
 use crate::event_key::{
     GithubEventKind, GITHUB_PR_DEQUEUED, GITHUB_PR_REVIEW_COMMENT_CREATED,
-    GITHUB_PR_REVIEW_SUBMITTED, PLUGIN_ACCESS_CHANGED,
+    GITHUB_PR_REVIEW_SUBMITTED, PLUGIN_ACCESS_CHANGED, PLUGIN_SKILLS_CHANGED,
 };
 use serde_json::{json, Map, Value};
 
@@ -34,6 +34,10 @@ pub fn for_event(name: &str, version: u8) -> Option<Value> {
                     field("string", "One line describing what the plugin offers. Absent when the install has none stored."),
                 ),
             ]),
+        (PLUGIN_SKILLS_CHANGED, 1) => Object::default().require([
+            ("agent_id", field("string", "The Fonso's id.")),
+            ("revision", field("string", "The opaque revision of the Fonso's plugin skills inventory.")),
+        ]),
         (_, 1) => vendor_object(GithubEventKind::parse(name).ok()?),
         (_, 2) => envelope(GithubEventKind::parse(name).ok()?),
         _ => return None,

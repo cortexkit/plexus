@@ -44,6 +44,8 @@ pub(super) fn dispatched(result: governance::DispatchOutcome) -> Result<Value, F
                     | "throttled"
                     | "transport_transient"
                     | "connector_home_not_held"
+                    | "stale_authority"
+                    | "agent_moving"
                     | "store_error"
                     | "store_failure"
                     | crate::github::credential::UNRESOLVABLE_TRANSIENT
@@ -97,6 +99,9 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
             }
             "grant_hash_mismatch" => "stale_authority{dimension: grant_hash_mismatch}",
             "reservation_expired" => "stale_authority{dimension: reservation_expired}",
+            "stale_authority" => "stale_authority{dimension: residence}",
+            "agent_moved" => "agent_moved",
+            "agent_moving" => "agent_moving",
             // The bot handle has no credential configured, or its credential
             // cannot be resolved. Retrying cannot fix that; an operator has to
             // repair the handle's credential.

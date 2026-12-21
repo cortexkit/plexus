@@ -764,6 +764,8 @@ pub enum Denial {
     },
     Connection(ConnectionDenial),
     PluginToolUnavailable,
+    AgentMove(crate::storage::github_store::agent_move::BotMoveGate),
+    AgentResidenceUnavailable,
     AgentScopeRequired,
     Catalog(CatalogDenial),
     Resolver(ResolverDenial),
@@ -894,6 +896,8 @@ impl Denial {
         match self {
             Self::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
             Self::PluginToolUnavailable => "plugin_tool_unavailable",
+            Self::AgentMove(gate) => gate.code(),
+            Self::AgentResidenceUnavailable => "stale_authority",
             Self::AgentScopeRequired => "agent_scope_required",
             Self::BotActionRequiresFacade => "bot_action_requires_facade",
             Self::OwnershipProofMissing => "ownership_proof_missing",
@@ -1002,6 +1006,8 @@ impl Denial {
             | Self::Resolver(ResolverDenial::StoreFailure)
             | Self::ConnectorHomeNotHeld { .. }
             | Self::PluginToolUnavailable
+            | Self::AgentMove(crate::storage::github_store::agent_move::BotMoveGate::Moving)
+            | Self::AgentResidenceUnavailable
             | Self::Credential(CredentialDenial::Transient(_))
             | Self::Credential(CredentialDenial::StoreUnavailable)
             | Self::Connection(ConnectionDenial::Unhealthy) => true,
@@ -1427,6 +1433,8 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         }
         Denial::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
+        Denial::AgentMove(gate) => return gate.code().into(),
+        Denial::AgentResidenceUnavailable => return "stale_authority".into(),
         Denial::AgentScopeRequired => "agent_scope_required",
         Denial::ConsentUnavailable { .. } | Denial::EmailSendCardRequired => "consent_unavailable",
         Denial::AccessPending { .. } => "access_pending",
@@ -1671,6 +1679,7 @@ where
     /// Asked with the connection an act would use; answers the refusal state
     /// when that act needs the connector-home lease this machine lacks.
     connector_home_guard: Option<ConnectorHomeGuard>,
+    github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
     /// Confirms an authorized write's target is still current before it is
@@ -1729,6 +1738,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             connector_home_guard: self.connector_home_guard.clone(),
+            github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
             freshness_check: self.freshness_check.clone(),
@@ -1757,6 +1767,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             connector_home_guard: None,
+            github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
             freshness_check: None,
@@ -1831,6 +1842,75 @@ where
     pub fn with_connector_home_guard(mut self, guard: ConnectorHomeGuard) -> Self {
         self.connector_home_guard = Some(guard);
         self
+    }
+
+    pub fn with_github_agent_registry(
+        mut self,
+        registry: Arc<dyn crate::agent_registry::AgentRegistry>,
+    ) -> Self {
+        self.github_agent_registry = Some(registry);
+        self
+    }
+
+    fn check_bot_dispatch(
+        &self,
+        owner: &str,
+        connection: &str,
+        residence: bool,
+    ) -> Result<(), Denial> {
+        use crate::{agent_registry::BotResidence, storage::github_store::agent_move::BotMoveGate};
+        // Development fixtures also exercise linked handle rows under legacy
+        // ids. Production handles are registered under github-handle-*.
+        let Some(agent) = self
+            .store
+            .github_dispatch_agent(owner, connection)
+            .map_err(|_| Denial::StoreFailure)?
+        else {
+            if self.github_agent_registry.is_some() && connection.starts_with("github-handle-") {
+                return Err(Denial::Connection(ConnectionDenial::NotFound));
+            }
+            return Ok(());
+        };
+        if let Some(gate) = self
+            .store
+            .github_bot_move_gate(&agent)
+            .map_err(|_| Denial::StoreFailure)?
+        {
+            return Err(Denial::AgentMove(gate));
+        }
+        if !residence
+            || crate::github::moved_bot::is_legacy_dispatch_for(&agent)
+            || crate::transport::github_watch_leg(connection)
+                == Some(crate::transport::GithubWatchLeg::Watching)
+        {
+            return Ok(());
+        }
+        let verdict = self
+            .github_agent_registry
+            .as_ref()
+            .map(|registry| registry.bot_residence(&agent));
+        // The residence registry can block. The bot may freeze during the
+        // lookup while the agent who owns it still lives on this computer.
+        if let Some(gate) = self
+            .store
+            .github_bot_move_gate(&agent)
+            .map_err(|_| Denial::StoreFailure)?
+        {
+            return Err(Denial::AgentMove(gate));
+        }
+        match verdict {
+            None | Some(BotResidence::Local) => Ok(()),
+            Some(BotResidence::Remote(remote)) => Err(Denial::AgentMove(BotMoveGate::Moved {
+                holder_box: remote.map(|holder| holder.holder_box),
+                archive: None,
+            })),
+            Some(BotResidence::Archived(archive)) => Err(Denial::AgentMove(BotMoveGate::Moved {
+                holder_box: None,
+                archive,
+            })),
+            Some(BotResidence::Moving) => Err(Denial::AgentMove(BotMoveGate::Moving)),
+            Some(BotResidence::Unavailable) => Err(Denial::AgentResidenceUnavailable),
+        }
     }
 
     pub(crate) fn connector_home_denial(&self, connection_id: &str) -> Option<Denial> {
@@ -2528,10 +2608,6 @@ where
                 None => return self.deny_before_transmit(reservation, "credential_missing".into()),
             },
         };
-        if let Some(outcome) = self.revalidate_receipt_authority(reservation, &connection) {
-            self.abandon_marked_transmit(reservation);
-            return outcome;
-        }
         if github_leg.is_some()
             && self.store.github_bot_routing_mode()
                 == crate::storage::github_bot_grants::RoutingMode::Fenced
@@ -2561,11 +2637,6 @@ where
             self.abandon_marked_transmit(reservation);
             return self.deny_before_transmit(reservation, crate::scope::SCOPE_ENDED.into());
         }
-        if github_leg.is_some() {
-            if let Some(tokens) = &self.github_policy_tokens {
-                tokens.record_leg();
-            }
-        }
         let occurred_at_ms = self.now_ms();
         let credential_used = handle.is_some() || app_credential;
         let response = {
@@ -2574,6 +2645,51 @@ where
             // reconciliation, public rechecks). Elsewhere this records nothing.
             let _watched =
                 crate::poller::enter_watched_call(&reservation.connection_id, &reservation.action);
+            let admission = match self
+                .store
+                .admit_github_dispatch(&reservation.principal, &reservation.connection_id)
+            {
+                Ok(admission) => admission,
+                Err(_) => {
+                    self.abandon_marked_transmit(reservation);
+                    return self
+                        .deny_before_transmit(reservation, "store_failure".into())
+                        .with_read_retryable(true);
+                }
+            };
+            // The final residence lookup can block while grants and policies
+            // change. Recheck local authority after it, with the dispatch
+            // admitted so a concurrent prepare cannot pass the cut check.
+            if let Some(admission) = &admission {
+                let denial = match self.store.github_bot_move_gate(admission.agent()) {
+                    Ok(Some(gate)) => Some(Denial::AgentMove(gate)),
+                    Ok(None) => None,
+                    Err(_) => Some(Denial::StoreFailure),
+                };
+                if let Some(denial) = denial {
+                    self.abandon_marked_transmit(reservation);
+                    return self
+                        .deny_before_transmit(reservation, denial.reason_code().into())
+                        .with_read_retryable(denial.clears_by_waiting());
+                }
+            }
+            if let Some(outcome) = self.revalidate_receipt_authority(reservation, &connection) {
+                self.abandon_marked_transmit(reservation);
+                return outcome;
+            }
+            if reservation.receipt.is_some() {
+                let stale = self
+                    .store
+                    .marked_write_staleness(reservation, self.now_ms())
+                    .unwrap_or(Some("authorization_snapshot_stale"));
+                if let Some(dimension) = stale {
+                    self.abandon_marked_transmit(reservation);
+                    return self.deny_before_transmit(
+                        reservation,
+                        format!("stale_authority{{{dimension}}}"),
+                    );
+                }
+            }
             crate::transport::mark_call_leaving();
             if reservation.origin == RequestOrigin::Facade {
                 self.transport.dispatch_github_facade(request, &credential)
@@ -2581,6 +2697,11 @@ where
                 self.transport.dispatch(request, &credential)
             }
         };
+        if github_leg.is_some() {
+            if let Some(tokens) = &self.github_policy_tokens {
+                tokens.record_leg();
+            }
+        }
         let lost_connector_home = response.transmission == TransmissionState::NotSent
             && response.error_code.as_deref() == Some("connector_home_not_held");
         if lost_connector_home {
@@ -2735,6 +2856,11 @@ where
         if !self.request_admin(&request, decider)? {
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
+        self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
+        let bot_linked = self
+            .store
+            .github_bot_request_linked(principal, request_id)
+            .map_err(|_| Denial::StoreFailure)?;
         // The generic Requests page cannot show the complete Send preview.
         // Keep the request pending so the person can answer its own card.
         if request
@@ -2744,11 +2870,13 @@ where
         {
             return Err(Denial::EmailSendCardRequired);
         }
-        if !self
-            .store
-            .decide_action_request(principal, request_id, true, decider)
-            .map_err(|_| Denial::StoreFailure)?
-        {
+        if !self.store.decide_action_request_as_admin(
+            principal,
+            request_id,
+            true,
+            decider,
+            &*self.now_ms,
+        )? {
             // Only a live pending request can be decided. Re-read the row so
             // the refusal names the state it is actually in rather than calling
             // every non-pending request expired.
@@ -2771,6 +2899,25 @@ where
         // answered the request's card on their phone: withdraw the card so
         // the phone no longer offers a decision.
         self.withdraw_consent_card(&request);
+        if bot_linked {
+            // Only bot_request can claim this nonce and send with its receipt.
+            self.audit_approval_resolution(&request, decider, crate::scope::APPROVED_WAITING);
+            return Ok(DispatchOutcome {
+                reservation_id: request_id.into(),
+                reconciliation: None,
+                transmission: TransmissionState::NotSent,
+                retryability: Retryability::AutoRetryable,
+                read_retry_override: None,
+                retry_after_ms: None,
+                error_signal: None,
+                outcome: TransportOutcome::NotSent {
+                    code: crate::scope::APPROVED_WAITING.into(),
+                    message:
+                        "The approval is recorded; retry the GitHub bot request with the same nonce"
+                            .into(),
+                },
+            });
+        }
         self.dispatch_approved(request, decider)
     }
 
@@ -2908,10 +3055,14 @@ where
         if !self.request_admin(&request, decider)? {
             return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
         }
-        let denied = self
-            .store
-            .decide_action_request(principal, request_id, false, decider)
-            .map_err(|_| Denial::StoreFailure)?;
+        self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
+        let denied = self.store.decide_action_request_as_admin(
+            principal,
+            request_id,
+            false,
+            decider,
+            &*self.now_ms,
+        )?;
         if denied {
             self.audit_approval_resolution(&request, decider, "approval_denied");
             self.withdraw_consent_card(&request);
@@ -2996,11 +3147,22 @@ where
         // A retry that omitted a reviewed fixed argument must find the same
         // held call as one that supplied the pinned value explicitly.
         if self.consent_cards.is_some() && request.scope.is_some() {
+            if request.authority_kind == AUTHORITY_INVOKE
+                && !crate::secret_input::contains_secret_input(&request.args)
+            {
+                if let Some(seams) = &self.seams {
+                    seams.prepare_invoke(&mut request).map_err(|reason| {
+                        self.audited_refusal(&request, Denial::Resolver(reason))
+                    })?;
+                }
+            }
             if let Some(connection) = self
                 .store
                 .connection_for_invoke(&request.principal, &request.connection_id)
                 .map_err(|_| Denial::StoreFailure)?
             {
+                self.check_bot_dispatch(&connection.principal, &connection.connection_id, true)
+                    .map_err(|denial| self.audited_refusal(&request, denial))?;
                 if let Ok(declaration) = self
                     .store
                     .reviewed_target_declaration(&connection.app_key, &request.action)
@@ -3511,6 +3673,7 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::ResourceFilter(_) => "resource_filter",
         Denial::Credential(_) => "credential",
         Denial::ConnectorHomeNotHeld { .. } => "connector_home",
+        Denial::AgentMove(_) | Denial::AgentResidenceUnavailable => "agent_residence",
         Denial::StoreFailure => "store",
     }
 }

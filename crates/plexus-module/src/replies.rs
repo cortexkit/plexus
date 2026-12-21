@@ -64,6 +64,9 @@ pub(super) fn map_contains_secret_input(value: &serde_json::Map<String, Value>) 
 pub(super) const CONSENT_PENDING_TEXT: &str = "Waiting for the user to approve <service> <action>. The request has gone to them. End your turn now; you will be resumed with the answer, and then you should run this same call again.";
 
 pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
+    if let plexus_core::Denial::AgentMove(gate) = denial {
+        return crate::facade::bot_move_refusal(gate);
+    }
     if matches!(denial, plexus_core::Denial::EmailSendCardRequired) {
         return json!({"error":{"code":"consent_unavailable","message":"Review and approve this email on its Send card.","transmission":"not_sent"}});
     }

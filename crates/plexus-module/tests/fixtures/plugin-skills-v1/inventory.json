@@ -1,0 +1,136 @@
+{
+  "calls": [
+    {
+      "case": "before_grant",
+      "reply": {
+        "result": {
+          "revision": "psr_4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "skills": [],
+          "unavailable_sources": []
+        }
+      },
+      "request": {
+        "method": "plugin_skills.list",
+        "params": {
+          "agent_id": "agent_0000000000000001"
+        }
+      }
+    },
+    {
+      "case": "listed",
+      "reply": {
+        "result": {
+          "revision": "psr_81927e8c41486eb60ca43317996e6862b11f7112c3f91b10da4c20e3663e26d8",
+          "skills": [
+            {
+              "description": "Review issues.",
+              "guide": true,
+              "id": "ps_fodengkdutusolx7npzpd7c7q6rimsbnhnwnpqny3tdrwmrjiydq",
+              "name": "guide",
+              "source": {
+                "kind": "plugin_package",
+                "package": "@example/plugin-alpha",
+                "plugin_title": "Alpha"
+              }
+            },
+            {
+              "description": "Search the example workspace.",
+              "guide": false,
+              "id": "ps_fxtxn7oecgf7rorcqf2t27dhdoy2gdlxtjr2kfeosizc6ldfeena",
+              "name": "shared",
+              "source": {
+                "kind": "plugin_package",
+                "package": "@example/plugin-alpha",
+                "plugin_title": "Alpha"
+              },
+              "title": "Workspace search"
+            },
+            {
+              "description": "Review issues.",
+              "guide": true,
+              "id": "ps_k7hfkv7ym74bhc2udvfbzhbfrcimyji4ib5zmgdko4yiapnezola",
+              "name": "guide",
+              "source": {
+                "kind": "plugin_package",
+                "package": "@example/plugin-beta",
+                "plugin_title": "Beta"
+              }
+            },
+            {
+              "description": "Search the example workspace.",
+              "guide": false,
+              "id": "ps_up7yb43f7wpopti6qc6ofswyt2zshqdessjgyj7tk4p3y52gb6ea",
+              "name": "shared",
+              "source": {
+                "kind": "plugin_package",
+                "package": "@example/plugin-beta",
+                "plugin_title": "Beta"
+              },
+              "title": "Workspace search"
+            }
+          ],
+          "unavailable_sources": [
+            {
+              "kind": "plugin_package",
+              "package": "@example/plugin-alpha",
+              "reason_code": "skill_metadata_invalid"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "plugin_skills.list",
+        "params": {
+          "agent_id": "agent_0000000000000001"
+        }
+      }
+    },
+    {
+      "case": "after_revoke",
+      "reply": {
+        "result": {
+          "revision": "psr_61a6802b6c54d2869b091db9c4767224acd58af8b2dbf7f3e24d086e612f37e8",
+          "skills": [
+            {
+              "description": "Review issues.",
+              "guide": true,
+              "id": "ps_k7hfkv7ym74bhc2udvfbzhbfrcimyji4ib5zmgdko4yiapnezola",
+              "name": "guide",
+              "source": {
+                "kind": "plugin_package",
+                "package": "@example/plugin-beta",
+                "plugin_title": "Beta"
+              }
+            },
+            {
+              "description": "Search the example workspace.",
+              "guide": false,
+              "id": "ps_up7yb43f7wpopti6qc6ofswyt2zshqdessjgyj7tk4p3y52gb6ea",
+              "name": "shared",
+              "source": {
+                "kind": "plugin_package",
+                "package": "@example/plugin-beta",
+                "plugin_title": "Beta"
+              },
+              "title": "Workspace search"
+            }
+          ],
+          "unavailable_sources": []
+        }
+      },
+      "request": {
+        "method": "plugin_skills.list",
+        "params": {
+          "agent_id": "agent_0000000000000001"
+        }
+      }
+    }
+  ],
+  "notice": {
+    "body": {
+      "agent_id": "agent_0000000000000001",
+      "revision": "psr_61a6802b6c54d2869b091db9c4767224acd58af8b2dbf7f3e24d086e612f37e8"
+    },
+    "subject": "plexus.plugin_skills_changed.v1"
+  }
+}

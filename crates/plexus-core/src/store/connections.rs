@@ -187,6 +187,15 @@ pub(super) fn revoke_connection_on_conn(
     Ok(changed != 0)
 }
 
+fn frozen_connection(conn: &Connection, owner: &str, connection: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_move_frozen_connection
+        WHERE connection_principal=?1 AND connection_id=?2)",
+        (owner, connection),
+        |row| row.get(0),
+    )
+}
+
 fn map_connection_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionRecord> {
     let filters: String = row.get(4)?;
     let health: String = row.get(5)?;
@@ -494,6 +503,9 @@ impl PlexusStore {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
                 return Ok(ConfigureOutcome::AdminRequired);
             }
+            if frozen_connection(conn, owner, connection_id)? {
+                return Ok(ConfigureOutcome::AgentMoving);
+            }
             if set_connection_filters_on_conn(conn, owner, connection_id, &stored, now)? {
                 Ok(ConfigureOutcome::Configured(filters))
             } else {
@@ -532,6 +544,13 @@ impl PlexusStore {
             Ok(manifest) => manifest,
             Err(error) => return Err(StoreError::Backend(error.to_string())),
         };
+        Ok(Self::resource_filters_for_manifest(&manifest, requested))
+    }
+
+    pub(super) fn resource_filters_for_manifest(
+        manifest: &AppManifest,
+        requested: &Value,
+    ) -> Result<Value, ConfigureOutcome> {
         let declared: std::collections::BTreeSet<&str> = manifest
             .resource_filters
             .required
@@ -558,10 +577,10 @@ impl PlexusStore {
         // operator should never have to run. The caller named the key
         // deliberately, so the useful reply is which keys exist.
         let malformed = |field: &str, expected: &str| {
-            Ok(Err(ConfigureOutcome::MalformedFilters {
+            Err(ConfigureOutcome::MalformedFilters {
                 field: field.to_string(),
                 expected: expected.to_string(),
-            }))
+            })
         };
         let Some(requested) = requested.as_object() else {
             return malformed("resource_filters", "an object");
@@ -572,10 +591,10 @@ impl PlexusStore {
                 .keys()
                 .find(|key| !READ_KEYS.contains(&key.as_str()))
             {
-                return Ok(Err(ConfigureOutcome::UnreadFilterKey {
+                return Err(ConfigureOutcome::UnreadFilterKey {
                     key: unread.clone(),
                     accepted: READ_KEYS.map(String::from).to_vec(),
-                }));
+                });
             }
         }
 
@@ -597,9 +616,9 @@ impl PlexusStore {
             .iter()
             .find(|key| !manifest_write_enabling.contains(**key))
         {
-            return Ok(Err(ConfigureOutcome::UndeclaredFilter(
+            return Err(ConfigureOutcome::UndeclaredFilter(
                 (*undeclared).to_string(),
-            )));
+            ));
         }
         let requested_values = match requested.get("values") {
             None => None,
@@ -608,15 +627,15 @@ impl PlexusStore {
         };
         if let Some(values) = requested_values {
             if let Some(undeclared) = values.keys().find(|key| !declared.contains(key.as_str())) {
-                return Ok(Err(ConfigureOutcome::UndeclaredFilter(undeclared.clone())));
+                return Err(ConfigureOutcome::UndeclaredFilter(undeclared.clone()));
             }
         }
 
-        Ok(Ok(resource_filter_document(
+        Ok(resource_filter_document(
             &manifest.resource_filters.required,
             requested_write_enabling,
             requested_values,
-        )))
+        ))
     }
 
     pub fn set_connection_filters(
@@ -729,6 +748,9 @@ impl PlexusStore {
         self.inner.with_overview_write(|conn| {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
                 return Ok(ConnectionAdminRevokeOutcome::AdminRequired);
+            }
+            if frozen_connection(conn, owner, connection_id)? {
+                return Ok(ConnectionAdminRevokeOutcome::AgentMoving);
             }
             Ok(
                 if revoke_connection_on_conn(conn, owner, connection_id, now)? {

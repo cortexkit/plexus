@@ -41,11 +41,24 @@ impl PlexusStore {
     /// a search-provider connection. An unknown id, any other row sharing the
     /// id, or a store failure needs the lease.
     pub fn connector_home_lease(&self, connection_id: &str) -> ConnectorHomeLease {
+        self.connection_lease(connection_id, false)
+    }
+
+    /// Bot dispatch checks the Fonso's residence rather than the fleet watch
+    /// lease. Operator setup still uses the ordinary check.
+    pub fn vendor_connector_home_lease(&self, connection_id: &str) -> ConnectorHomeLease {
+        self.connection_lease(connection_id, true)
+    }
+
+    fn connection_lease(&self, connection_id: &str, allow_bot: bool) -> ConnectorHomeLease {
         let rows = self.inner.with_read(|conn| {
             conn.prepare(
                 "SELECT c.principal, c.app_key,
                         EXISTS(SELECT 1 FROM catalog_plugin_installs i
-                               WHERE i.connection_id = c.connection_id AND i.key = c.app_key)
+                               WHERE i.connection_id = c.connection_id AND i.key = c.app_key),
+                        EXISTS(SELECT 1 FROM github_app_handle h WHERE h.connection_id=c.connection_id
+                               AND h.connection_principal=c.principal AND c.app_key='github_rest'
+                               AND c.connection_id='github-handle-' || h.app_handle_id)
                  FROM connections c WHERE c.connection_id = ?1",
             )?
             .query_map([connection_id], |row| {
@@ -53,6 +66,7 @@ impl PlexusStore {
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -60,8 +74,10 @@ impl PlexusStore {
         let Ok(rows) = rows else {
             return ConnectorHomeLease::Required;
         };
-        let own_sign_in = |(principal, app_key, installed): &(String, String, bool)| {
-            (*installed && principal == catalog_plugins::OWNER) || search_app_key(app_key)
+        let own_sign_in = |(principal, app_key, installed, bot): &(String, String, bool, bool)| {
+            (*installed && principal == catalog_plugins::OWNER)
+                || search_app_key(app_key)
+                || (allow_bot && *bot)
         };
         if !rows.is_empty() && rows.iter().all(own_sign_in) {
             ConnectorHomeLease::NotNeeded
@@ -97,7 +113,10 @@ impl PlexusStore {
         let connection = self
             .action_request(principal, request_id)
             .map(|request| request.map(|request| request.connection_id));
-        self.lease_of(connection)
+        match connection {
+            Ok(Some(connection_id)) => self.vendor_connector_home_lease(&connection_id),
+            Ok(None) | Err(_) => ConnectorHomeLease::Required,
+        }
     }
 
     /// Classify an act on the call `carrier` holds under `call_key`.

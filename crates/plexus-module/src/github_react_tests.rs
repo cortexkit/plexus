@@ -504,7 +504,7 @@ async fn github_react_replays_a_repeated_nonce_without_reacting_again() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_react_samples_match_handler_replies() {
-    let (mut flow, transport, _flow_scratch) = runtime("flow-samples", "basal");
+    let (flow, transport, _flow_scratch) = runtime("flow-samples", "basal");
     let (classic, classic_transport, _classic_scratch) = runtime("classic-samples", "aft");
     let store = flow.store();
     let mut other = store.github_handle_for_repo("org/repo").unwrap().unwrap();
@@ -587,19 +587,6 @@ async fn github_react_samples_match_handler_replies() {
     assert!(classic_transport.requests().is_empty());
     samples.push(("delegating_scope_required.json", sample));
 
-    Arc::get_mut(&mut flow).unwrap().runtime.connector_home =
-        Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    let sample = capture(
-        &flow,
-        "basal",
-        stamp(true, true),
-        react("sample-home", "eyes"),
-    )
-    .await;
-    let reply: Value = serde_json::from_str(sample["reply_bytes"].as_str().unwrap()).unwrap();
-    assert_eq!(reply["error"]["code"], "connector_home_not_held", "{reply}");
-    assert_eq!(transport.requests().len(), 2);
-    samples.push(("connector_home_not_held.json", sample));
     crate::test_fixtures::check_captured_samples(
         "github-react-v1",
         "PLEXUS_REGENERATE_GITHUB_REACT_SAMPLES",
@@ -786,21 +773,33 @@ async fn github_react_is_refused_in_codemode() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn github_react_stops_while_this_machine_does_not_hold_the_connector_home() {
-    let (mut state, transport, scratch) = runtime("home", "aft");
-    Arc::get_mut(&mut state).unwrap().runtime.connector_home =
-        Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    let reply = call(
-        &state,
-        Some(stamp(true, false)),
-        "github_react",
-        react("nonce-h", "eyes"),
-    )
-    .await;
-    assert_eq!(reply["error"]["code"], "connector_home_not_held", "{reply}");
-    assert_eq!(reply["error"]["transmission"], "not_sent");
-    assert!(transport.requests().is_empty());
-    assert_eq!(receipts(&scratch), 0);
+async fn resident_bot_writes_without_the_connector_home_lease() {
+    let (mut state, transport, scratch) = runtime_with_carrier(
+        "home",
+        "basal",
+        &["add_reaction"],
+        crate::consent_test_support::anonymous_handle_credentials(),
+        true,
+    );
+    let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
+    let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    runtime.connector_home = home.clone();
+    runtime.engine = runtime
+        .engine
+        .clone()
+        .with_connector_home_guard(home.governance_guard(runtime.store.clone()));
+    for (tool, args) in [
+        ("github_react", react("nonce-h", "eyes")),
+        ("github", bot_request("nonce-bot", "eyes")),
+    ] {
+        let reply: Value = serde_json::from_slice(
+            &send(&state, "basal", Some(stamp(true, true)), tool, args).await,
+        )
+        .unwrap();
+        assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    }
+    assert_eq!(transport.requests().len(), 2);
+    assert_eq!(receipts(&scratch), 2);
 }
 
 /// github_react and the equivalent github bot_request return the same bytes,

@@ -31,7 +31,7 @@ pub(super) fn bot_runtime() -> (
     imported_runtime_with_actions(BOT_ACTIONS)
 }
 
-pub(super) fn head(agent: Option<&str>) -> ScopeStamp {
+pub(crate) fn head(agent: Option<&str>) -> ScopeStamp {
     ScopeStamp::new(
         Principal::Reserved {
             module_id: "aft".into(),
@@ -62,9 +62,26 @@ pub(super) fn worker(on_behalf_of: Option<&str>) -> ScopeStamp {
 /// Send one tool call on a route bound the way a daemon bind binds it: the
 /// stamp's scope, plus its `on_behalf_of_agent` kept beside the scope. Returns
 /// the reply frame's exact body bytes.
-pub(super) async fn send_bound(
+pub(crate) async fn send_bound(
     runtime: &Arc<ModuleState>,
     carrier: &str,
+    scope: Option<ScopeStamp>,
+    body: &Value,
+) -> Vec<u8> {
+    send_bound_with_principal(
+        runtime,
+        Principal::Reserved {
+            module_id: carrier.into(),
+        },
+        scope,
+        body,
+    )
+    .await
+}
+
+pub(crate) async fn send_bound_with_principal(
+    runtime: &Arc<ModuleState>,
+    principal: Principal,
     scope: Option<ScopeStamp>,
     body: &Value,
 ) -> Vec<u8> {
@@ -83,9 +100,7 @@ pub(super) async fn send_bound(
     routes
         .insert_bound(
             (frame.header.channel, frame.header.epoch),
-            Principal::Reserved {
-                module_id: carrier.into(),
-            },
+            principal,
             scope.as_ref().map(CallScope::from_stamp),
             derive_call_mode(scope.as_ref()),
             None,

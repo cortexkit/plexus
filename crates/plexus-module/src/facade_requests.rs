@@ -65,11 +65,12 @@ pub(super) fn facade_requests_approve(call: &FacadeArguments<'_>) -> Result<Valu
         // transport and, for a request raised under a daemon scope, waits
         // on the daemon's scope.describe reply.
         blocking_section(|| {
-            match state
-                .runtime
-                .engine
-                .approve_request(principal_key, request_id, principal_key)
-            {
+            match super::connector_home::with_local_bot(|| {
+                state
+                    .runtime
+                    .engine
+                    .approve_request(principal_key, request_id, principal_key)
+            }) {
                 Ok(outcome) => dispatch_response(outcome),
                 Err(denial) => denial_response(&denial),
             }
@@ -87,11 +88,12 @@ pub(super) fn facade_requests_deny(call: &FacadeArguments<'_>) -> Result<Value, 
                 json!({"error": {"code": "invalid_request", "message": "deny requires request_id"}}),
             );
         };
-        match state
-            .runtime
-            .engine
-            .deny_request(principal_key, request_id, principal_key)
-        {
+        match blocking_section(|| {
+            state
+                .runtime
+                .engine
+                .deny_request(principal_key, request_id, principal_key)
+        }) {
             Ok(true) => json!({"result": {"denied": true}}),
             Ok(false) => {
                 json!({"error": {"code": "request_not_pending", "message": "request is no longer pending"}})
