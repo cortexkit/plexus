@@ -100,7 +100,7 @@ fn active_keys(reply: &Value) -> Result<BTreeMap<SearchKey, VaultChargeMetadata>
     Ok(keys)
 }
 
-fn listed_app_id(metadata: &Value, slug: &str) -> Option<i64> {
+pub(crate) fn listed_app_id(metadata: &Value, slug: &str) -> Option<i64> {
     if metadata["slug"].as_str() != Some(slug) {
         return None;
     }

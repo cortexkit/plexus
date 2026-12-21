@@ -73,13 +73,23 @@ pub(super) fn spawn_background_tasks(
     let (lease_shutdown, lease_stop) = mpsc::channel::<()>(1);
     let lease_home = state.runtime.connector_home.clone();
     let lease_store = state.runtime.store.clone();
+    let lease_credentials = state.runtime.credential_source().clone();
+    let lease_vault = state.runtime.vault_peer.clone();
+    let lease_ready = state
+        .runtime
+        .fleet_watch_ready
+        .as_ref()
+        .map(|ready| ready.subscribe());
     let lease_connection_file = connection_file.to_owned();
     let lease_task = tokio::spawn(async move {
-        crate::connector_home::client::run(
+        crate::connector_home::client::run_connector_home(
             lease_home,
             lease_store,
             &lease_connection_file,
             lease_stop,
+            lease_credentials,
+            lease_vault,
+            lease_ready,
         )
         .await;
     });

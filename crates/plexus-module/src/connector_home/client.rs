@@ -1,6 +1,7 @@
 use super::{role_reply, ConnectorHome, ROLE};
 use crate::blocking_section;
 use futures_util::future::BoxFuture;
+use plexus_core::credentials::{CkcredRoutePeer, CredentialError, PermanentCredentialError};
 use plexus_core::PlexusStore;
 use serde_json::{json, Value};
 use std::{future, path::Path, sync::Arc, time::Duration};
@@ -11,7 +12,7 @@ use subc_protocol::{error_codes, BindIdentity, ErrorBody, RouteTarget};
 use tokio::sync::mpsc;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 const CALL_BOUND: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_secs(3);
@@ -60,13 +61,24 @@ impl Drop for Disconnect<'_> {
     }
 }
 
-pub(crate) async fn run(
+/// Run the `connector_home` lease while this computer has a GitHub credential
+/// to serve it with.
+pub(crate) async fn run_connector_home(
     home: Arc<ConnectorHome>,
     store: Arc<PlexusStore>,
     connection_file: &Path,
     stop: mpsc::Receiver<()>,
+    credentials: Arc<dyn plexus_core::CredentialSource>,
+    vault: Option<Arc<dyn CkcredRoutePeer>>,
+    ready: Option<tokio::sync::watch::Receiver<bool>>,
 ) {
-    run_role(home, store, connection_file, stop, None).await;
+    let eligibility = Eligibility::ConnectorHome(HomeEligibility {
+        credentials,
+        vault,
+        ready,
+        unread: false,
+    });
+    run_role(home, store, connection_file, stop, eligibility).await;
 }
 
 fn github_keys_available(credentials: &dyn plexus_core::CredentialSource) -> bool {
@@ -88,7 +100,7 @@ pub(crate) async fn run_github_watch(
         store,
         connection_file,
         stop,
-        Some(GithubEligibility {
+        Eligibility::GithubWatch(GithubEligibility {
             credentials,
             ready,
             refused: Default::default(),
@@ -145,12 +157,168 @@ impl GithubEligibility {
             _ = tokio::time::sleep(CHECK_CANDIDATE) => {},
         }
     }
+}
 
-    async fn wait_until_ineligible(&mut self, store: &Arc<PlexusStore>) -> &'static str {
+/// The operator's documented GitHub credential. It can be in the vault before
+/// any connection uses it.
+const OPERATOR_GITHUB: &str = "apikey:github";
+
+struct HomeEligibility {
+    credentials: Arc<dyn plexus_core::CredentialSource>,
+    vault: Option<Arc<dyn CkcredRoutePeer>>,
+    ready: Option<tokio::sync::watch::Receiver<bool>>,
+    /// The last check could not get an answer, so ask again soon.
+    unread: bool,
+}
+
+impl HomeEligibility {
+    async fn check(&mut self, store: &Arc<PlexusStore>) -> Option<Ineligible> {
+        let credentials = self.credentials.clone();
+        let vault = self.vault.clone();
+        let store = store.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            github_credential_here(&store, credentials.as_ref(), vault.as_deref())
+        })
+        .await
+        .unwrap_or(Err(Unread));
+        self.unread = found.is_err();
+        match found {
+            Ok(true) => None,
+            Ok(false) => Some(Ineligible {
+                reason: "github_credentials_unavailable",
+                unread: false,
+            }),
+            Err(Unread) => Some(Ineligible {
+                reason: "github_credentials_unreadable",
+                unread: true,
+            }),
+        }
+    }
+
+    async fn next_check(&mut self, store: &PlexusStore) {
+        let wait = if self.unread { RETRY } else { CHECK_CANDIDATE };
+        let ready_closed = tokio::select! {
+            changed = async {
+                match &mut self.ready {
+                    Some(ready) => ready.changed().await,
+                    None => future::pending().await,
+                }
+            } => changed.is_err(),
+            _ = store.github_handles_changed() => false,
+            _ = tokio::time::sleep(wait) => false,
+        };
+        if ready_closed {
+            // A closed channel reports a change on every poll.
+            self.ready = None;
+        }
+    }
+}
+
+/// The store or the vault gave no usable answer.
+#[derive(Debug, PartialEq, Eq)]
+struct Unread;
+
+/// Whether this computer has a GitHub credential that connector home could act
+/// with. A credential that is in the vault but not set up in Plexus yet counts:
+/// importing the first App and adding the first operator GitHub connection both
+/// need the role, so requiring them first would lock out a new installation.
+fn github_credential_here(
+    store: &PlexusStore,
+    credentials: &dyn plexus_core::CredentialSource,
+    vault: Option<&dyn CkcredRoutePeer>,
+) -> Result<bool, Unread> {
+    let mut identities = store.github_identities().map_err(|_| Unread)?;
+    let listed = vault
+        .and_then(|vault| vault.call("credential.list_scoped", json!({})).ok())
+        .and_then(|reply| reply.pointer("/result/credentials")?.as_array().cloned());
+    let mut unread = listed.is_none();
+    // The vault also lists retired records and ones that need a new sign-in.
+    let app_here = listed.iter().flatten().any(|row| {
+        row["state"] == "active"
+            && row["id"].as_str().is_some_and(|id| {
+                id.strip_prefix("github_app:").is_some_and(|slug| {
+                    identities.handles.contains(id)
+                        || crate::web_search_auto::listed_app_id(&row["github_app"], slug).is_some()
+                })
+            })
+    });
+    if app_here {
+        return Ok(true);
+    }
+    identities.connections.insert(OPERATOR_GITHUB.into());
+    for id in &identities.connections {
+        match credentials.get_by_id(id) {
+            Ok(_) => return Ok(true),
+            Err(
+                CredentialError::AuthRequired
+                | CredentialError::Permanent(
+                    PermanentCredentialError::NotFound
+                    | PermanentCredentialError::RefreshUnsupported,
+                ),
+            ) => {}
+            Err(_) => unread = true,
+        }
+    }
+    if unread {
+        Err(Unread)
+    } else {
+        Ok(false)
+    }
+}
+
+/// Why this computer may not take a role now.
+struct Ineligible {
+    reason: &'static str,
+    /// The check got no answer. That is no reason to give up a role this
+    /// computer already holds.
+    unread: bool,
+}
+
+/// Which computers may take a role. A computer that isn't eligible doesn't open
+/// the lease route, so Entorhinal never gives it the role.
+enum Eligibility {
+    GithubWatch(GithubEligibility),
+    ConnectorHome(HomeEligibility),
+}
+
+impl Eligibility {
+    async fn check(&mut self, store: &Arc<PlexusStore>) -> Option<Ineligible> {
+        match self {
+            Self::GithubWatch(check) => check.reason(store).await.map(|reason| Ineligible {
+                reason,
+                unread: false,
+            }),
+            Self::ConnectorHome(check) => check.check(store).await,
+        }
+    }
+
+    async fn next_check(&mut self, store: &PlexusStore) {
+        match self {
+            Self::GithubWatch(check) => check.next_check().await,
+            Self::ConnectorHome(check) => check.next_check(store).await,
+        }
+    }
+
+    /// Wait until this computer must close its lease route.
+    async fn wait_until_ineligible(
+        &mut self,
+        home: &ConnectorHome,
+        store: &Arc<PlexusStore>,
+    ) -> &'static str {
+        let mut logged = false;
         loop {
-            self.next_check().await;
-            if let Some(reason) = self.reason(store).await {
-                return reason;
+            self.next_check(store).await;
+            match self.check(store).await {
+                None => logged = false,
+                // The vault restarts often. Moving the role each time would
+                // interrupt GitHub work on a computer that can still do it.
+                Some(ineligible) if ineligible.unread && home.gate.granted() => {
+                    if !logged {
+                        plexus_core::diag!(warn wire: "{} kept while its eligibility check fails ({})", home.role, ineligible.reason);
+                        logged = true;
+                    }
+                }
+                Some(ineligible) => return ineligible.reason,
             }
         }
     }
@@ -161,34 +329,28 @@ async fn run_role(
     store: Arc<PlexusStore>,
     connection_file: &Path,
     mut stop: mpsc::Receiver<()>,
-    mut eligibility: Option<GithubEligibility>,
+    mut eligibility: Eligibility,
 ) {
     let _disconnect = Disconnect(&home);
     let mut last_error = None;
     loop {
-        if let Some(eligibility) = &mut eligibility {
-            let reason = tokio::select! {
+        let ineligible = tokio::select! {
+            _ = stop.recv() => return,
+            ineligible = eligibility.check(&store) => ineligible,
+        };
+        *home.candidate_reason.lock().unwrap() = ineligible.as_ref().map(|found| found.reason);
+        if ineligible.is_some() {
+            tokio::select! {
                 _ = stop.recv() => return,
-                reason = eligibility.reason(&store) => reason,
-            };
-            *home.candidate_reason.lock().unwrap() = reason;
-            if reason.is_some() {
-                tokio::select! {
-                    _ = stop.recv() => return,
-                    _ = eligibility.next_check() => continue,
-                }
+                _ = eligibility.next_check(&store) => continue,
             }
         }
-        let exit = if let Some(eligibility) = &mut eligibility {
-            tokio::select! {
-                exit = open(&home, &store, connection_file, &mut stop) => exit,
-                reason = eligibility.wait_until_ineligible(&store) => {
-                    *home.candidate_reason.lock().unwrap() = Some(reason);
-                    Exit::Ended(failure(reason, "this computer is not eligible to watch GitHub"))
-                },
-            }
-        } else {
-            open(&home, &store, connection_file, &mut stop).await
+        let exit = tokio::select! {
+            exit = open(&home, &store, connection_file, &mut stop) => exit,
+            reason = eligibility.wait_until_ineligible(&home, &store) => {
+                *home.candidate_reason.lock().unwrap() = Some(reason);
+                Exit::Ended(failure(reason, "this computer is not eligible for the role"))
+            },
         };
         // Keep the last refusal while retrying. Only a new outcome replaces it;
         // opening a new route alone says nothing about whether it will be allowed.

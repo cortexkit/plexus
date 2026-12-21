@@ -181,7 +181,7 @@ use connections_store::{
 #[cfg(test)]
 use connections_store::{decode_connection_binding, CONNECTION_KEYED_TABLES};
 pub(crate) use connections_store::{is_reference_binding, removed_binding_error};
-pub use connector_home_lease::{search_app_key, ConnectorHomeLease};
+pub use connector_home_lease::{search_app_key, ConnectorHomeLease, GithubIdentities};
 
 #[path = "store/ceremony.rs"]
 mod ceremony_store;
@@ -595,7 +595,7 @@ impl PlexusStore {
                 github_bot_grants::RoutingMode::Policy
             })
         })?;
-        store.watch_fleet_work()?;
+        store.watch_committed_changes()?;
         Ok(Self {
             inner: store,
             grant_journal,

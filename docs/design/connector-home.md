@@ -54,6 +54,35 @@ fresh holding notice. If the watch ends, a reply is malformed or the store canno
 journal a generation, Plexus stops admitting and reopens the watch after three
 seconds.
 
+### Which computers ask for the lease
+
+Entorhinal gives an unheld role to the first computer that asks, so Plexus asks
+only while this computer has a GitHub credential it could use. Any one of these
+is enough:
+
+- The vault's `credential.list_scoped` lists an active `github_app:*` record
+  that an enabled handle uses, or one whose App metadata is valid. The App
+  doesn't have to be imported yet.
+- The credential of a live operator GitHub connection resolves.
+- `apikey:github` resolves, even before a connection uses it.
+
+A credential that isn't set up in Plexus yet counts because importing the first
+App and adding the first operator GitHub connection both need the role.
+
+A computer that doesn't qualify never opens the lease route. Health's
+`connectorHome` and `connector-home status` then report `candidate: false` with
+a `candidateReason`: `github_credentials_unavailable` when there is no such
+credential, or `github_credentials_unreadable` when the store or the vault gave
+no answer. Not being a candidate does not degrade health.
+
+Plexus checks again every 30 seconds, when a GitHub handle is imported,
+enabled, disabled or deleted, and when GitHub watching becomes ready or stops
+being ready. After a failed read it checks again after 3 seconds. While this
+computer holds the role, a failed read changes nothing, so a vault restart
+doesn't move the role. A definite answer that no credential is left stops new
+leased acts at once and closes the route. Calls already sent finish within the
+lease time they started with.
+
 An Entorhinal that answers `role.lease` with `unknown_method` or `unsupported`
 predates leases. Plexus then logs once and falls back, for the rest of the
 process, to the earlier admission rule: `role.read` read at boot and every 30
