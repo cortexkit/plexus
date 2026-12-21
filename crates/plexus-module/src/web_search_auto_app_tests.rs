@@ -410,9 +410,7 @@ fn an_imported_app_is_bound_only_when_policy_apply_is_enabled() {
     let store = f.state.store();
     let manifest = store.cached_manifest("github_rest").unwrap();
     let checked = check_github(&active.policy, &manifest.actions_baseline);
-    store
-        .apply_github_policy((&active, &checked), || true)
-        .unwrap();
+    store.apply_github_policy((&active, &checked)).unwrap();
     assert!(f
         .handle()
         .expect("policy target must be imported first")
@@ -420,9 +418,7 @@ fn an_imported_app_is_bound_only_when_policy_apply_is_enabled() {
         .is_empty());
     assert!(store.grants_held_by_agent(AGENT).unwrap().is_empty());
     store.set_github_policy_apply(true).unwrap();
-    store
-        .apply_github_policy((&active, &checked), || true)
-        .unwrap();
+    store.apply_github_policy((&active, &checked)).unwrap();
     assert_eq!(f.handle().unwrap().1, ["org/one", "org/two"]);
     assert!(!store.grants_held_by_agent(AGENT).unwrap().is_empty());
 }

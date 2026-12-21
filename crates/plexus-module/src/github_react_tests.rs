@@ -56,6 +56,7 @@ pub(super) fn runtime_with_actions(
         label,
         carrier,
         actions,
+        "conn-react",
         crate::consent_test_support::anonymous_handle_credentials(),
     );
     set_fixture_policy_tokens(&mut Arc::get_mut(&mut state).unwrap().runtime);
@@ -75,9 +76,10 @@ pub(super) fn runtime_with_actions_and_provider(
     label: &str,
     carrier: &str,
     actions: &[&str],
+    connection: &str,
     provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
-    runtime_with_carrier(label, carrier, actions, provider, false)
+    runtime_with_carrier(label, carrier, actions, provider, Some(connection))
 }
 
 fn runtime_with_carrier(
@@ -85,7 +87,7 @@ fn runtime_with_carrier(
     carrier: &str,
     actions: &[&str],
     provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
-    built_in_carrier: bool,
+    operator_connection: Option<&str>,
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
     let path = Scratch::database(&format!("github-react-{label}"));
     let store = Arc::new(
@@ -113,10 +115,10 @@ fn runtime_with_carrier(
     store
         .upsert_manifest(plexus_core::storage::CATALOG_PRINCIPAL, &ingested)
         .unwrap();
-    let (owner, connection) = if built_in_carrier {
-        ("direct", "github-handle-app-fixture")
-    } else {
-        ("operator", "conn-react")
+    let built_in_carrier = operator_connection.is_none();
+    let (owner, connection) = match operator_connection {
+        None => ("direct", "github-handle-app-fixture"),
+        Some(connection) => ("operator", connection),
     };
     store
         .insert_connection(owner, connection, "github_rest", "active", &json!({}))
@@ -449,7 +451,7 @@ async fn github_react_authorizes_the_agent_stamped_basal_flow_with_the_default_c
         "basal",
         &["add_reaction"],
         crate::consent_test_support::anonymous_handle_credentials(),
-        true,
+        None,
     );
     let reply: Value = serde_json::from_slice(
         &send(
@@ -779,7 +781,7 @@ async fn resident_bot_writes_without_the_connector_home_lease() {
         "basal",
         &["add_reaction"],
         crate::consent_test_support::anonymous_handle_credentials(),
-        true,
+        None,
     );
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
     let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());

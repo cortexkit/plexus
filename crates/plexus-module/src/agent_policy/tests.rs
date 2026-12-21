@@ -363,6 +363,7 @@ fn seeded_policy_follows_deployed_catalog_hash_without_a_vault_read() {
     );
 }
 
+/// Answers `role.read` with whether this computer holds `connector_home`.
 struct Claim(AtomicBool);
 
 impl crate::connector_home::RolePeer for Claim {
@@ -414,21 +415,11 @@ async fn boot_watch_and_backstop_reads_keep_store_rows_and_last_checked_policy()
 
     let initial = ready(1);
     let vault = Arc::new(Vault::new(initial.clone()));
-    let claim = Arc::new(Claim(AtomicBool::new(false)));
-    let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-    runtime.vault_peer = Some(vault.clone());
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::new(claim.clone()));
-    runtime.connector_home.refresh().unwrap();
+    Arc::get_mut(&mut state).unwrap().runtime.vault_peer = Some(vault.clone());
 
     let (stop, rx) = mpsc::channel(1);
     let wakes = Arc::new(Wakes::default());
     let worker = spawn(state.clone(), rx, wakes.clone());
-    tokio::time::sleep(Duration::from_millis(25)).await;
-    assert_eq!(vault.calls(), 0, "no read before connector home is held");
-    assert!(vault.watches.lock().unwrap().is_empty());
-
-    claim.0.store(true, Ordering::SeqCst);
-    state.runtime.connector_home.refresh().unwrap();
     until(|| !vault.watches.lock().unwrap().is_empty()).await;
     assert_eq!(
         vault.calls(),
@@ -466,19 +457,101 @@ async fn boot_watch_and_backstop_reads_keep_store_rows_and_last_checked_policy()
     assert_loaded(&state, 3, &newest);
     assert_eq!(vault.calls(), 4);
 
-    claim.0.store(false, Ordering::SeqCst);
-    state.runtime.connector_home.refresh().unwrap();
-    until(|| watch.is_closed()).await;
-    wakes.read.notify_one();
-    wakes.catalog.notify_one();
     stop.send(()).await.unwrap();
     worker.await.unwrap();
-    assert_eq!(vault.calls(), 4, "home loss stops reads and the watch");
+    assert!(watch.is_closed(), "stopping the worker releases the watch");
     assert_eq!(table_counts(&db), before);
     assert_eq!(
         store.github_repo_binding_generation().unwrap(),
         binding_generation
     );
+}
+
+/// A computer outside connector home may have no bot policy, or a vault too old
+/// to serve one. Reading there must not warn or degrade the module's health.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vault_without_a_policy_stays_quiet_and_healthy_outside_connector_home() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+
+    let unsupported = json!({"code":"unknown_method"});
+    let policy_mode = json!({"result":{"mode":"policy","generation":null,"bindings":null}});
+    for (label, reply, grants, expected) in [
+        ("none", no_policy(), policy_mode, &[][..]),
+        (
+            "absent",
+            unsupported.clone(),
+            unsupported,
+            &["vault does not serve agent policy"][..],
+        ),
+    ] {
+        let mut state = runtime(Arc::new(crate::test_support::open_memory_store(format!(
+            "policy-quiet-{label}"
+        ))));
+        let vault = Arc::new(Vault::new(reply));
+        *vault.grants_view.lock().unwrap() = Some(grants);
+        state.runtime.vault_peer = Some(vault.clone());
+        state.runtime.connector_home =
+            Arc::new(crate::connector_home::ConnectorHome::unavailable());
+        let state = Arc::new(state);
+        let reported = || {
+            let ModuleControlResponse::HealthCheck {
+                status,
+                detail,
+                summary,
+                ..
+            } = crate::background::connector_home_health(&state)
+            else {
+                panic!("expected a health report")
+            };
+            (status, detail, summary)
+        };
+        let before = reported();
+
+        let logs = Scratch::directory("policy-quiet-log");
+        let mut config = cortexkit_log::Config::in_dir("plexus", logs.path());
+        config.spec = Some("info".into());
+        let (layer, handle) = crate::bus::safe_log_layer(config).unwrap();
+        let subscriber =
+            tracing::Dispatch::new(tracing_subscriber::Registry::default().with(layer));
+        let (stop, rx) = mpsc::channel(1);
+        let wakes = Arc::new(Wakes::default());
+        let worker =
+            tokio::spawn(run(state.clone(), rx, wakes.clone()).with_subscriber(subscriber.clone()));
+        for reads in 1..=4 {
+            until(|| vault.calls() == reads).await;
+            wakes.read.notify_one();
+        }
+        until(|| vault.calls() == 5).await;
+        if label == "none" {
+            until(|| !vault.watches.lock().unwrap().is_empty()).await;
+        }
+        stop.send(()).await.unwrap();
+        worker.await.unwrap();
+        tracing::dispatcher::with_default(&subscriber, || {
+            for _ in 0..3 {
+                assert!(!recheck_catalog(&state));
+                update_apply(&state, true);
+            }
+        });
+
+        assert_eq!(health(&state)["state"], label);
+        assert_eq!(reported(), before, "{label}");
+        assert_eq!(
+            vault.watches.lock().unwrap().is_empty(),
+            label == "absent",
+            "only a vault that serves the policy is watched"
+        );
+        let text = std::fs::read_to_string(handle.path()).unwrap_or_default();
+        let messages: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("plexus.governance"))
+            .collect();
+        assert_eq!(messages.len(), expected.len(), "{label}: {text}");
+        for (line, expected) in messages.iter().zip(expected) {
+            assert!(line.ends_with(expected), "{label}: {line}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

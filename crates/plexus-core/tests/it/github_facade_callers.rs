@@ -471,7 +471,7 @@ fn policy_grant_replacement_fences_a_planned_bot_write() {
     f.store.set_github_policy_apply(true).unwrap();
     assert_eq!(
         f.store
-            .apply_github_policy((&active, &checked), || true)
+            .apply_github_policy((&active, &checked))
             .unwrap()
             .applied_version,
         Some(1)
