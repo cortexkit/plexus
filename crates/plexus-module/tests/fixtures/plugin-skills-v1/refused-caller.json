@@ -1,0 +1,17 @@
+{
+  "principal": {
+    "kind": "direct"
+  },
+  "reply": {
+    "error": {
+      "code": "plugin_access_service_required",
+      "message": "Plugin skills require a Classic Prefrontal service route"
+    }
+  },
+  "request": {
+    "method": "plugin_skills.list",
+    "params": {
+      "agent_id": "agent_0000000000000001"
+    }
+  }
+}
