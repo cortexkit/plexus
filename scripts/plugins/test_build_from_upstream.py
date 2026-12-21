@@ -122,6 +122,16 @@ class BuildFromUpstream(unittest.TestCase):
         self.run_builder(error="LICENSE: license is not allowed")
         self.assertFalse((self.package / "skills/example").exists())
 
+    def test_spdx_matches_regardless_of_case_and_writes_canonical_identifier(self):
+        self.cfg["license"] = "mIt"
+        self.put_vendor("plugin.json", json.dumps({"license": "Mit"}))
+        self.put_vendor("skills/example/SKILL.md", SKILL.replace("name: example\n", "name: example\nlicense: mit\n"))
+        self.pin()
+        self.run_builder()
+        self.assertEqual(json.loads((self.package / "upstream.json").read_bytes())["license"], "MIT")
+        self.assertFalse((self.package / "LICENSE-MIT").exists())
+        self.run_builder("--check")
+
     def test_reports_both_addresses_and_rejects_stale_exception(self):
         vendor_url = URL + "?source=vendor"
         self.put_vendor("mcp.json", self.mcp(vendor_url))
@@ -135,6 +145,118 @@ class BuildFromUpstream(unittest.TestCase):
         self.put_vendor("mcp.json", self.mcp(URL))
         self.pin()
         self.run_builder(error="MCP server address mismatch")
+
+    def test_templated_address_requires_an_exact_review(self):
+        template = "https://${DD_MCP_DOMAIN:-${user_config.mcp_domain}}/v1/mcp"
+        self.put_vendor("mcp.json", self.mcp(template))
+        self.pin()
+        self.run_builder(error="MCP server address mismatch")
+        self.cfg["server_url"] = {"use": URL, "vendor": template, "reason": "Keep the package's region."}
+        self.write_config()
+        self.run_builder()
+        self.assertEqual((self.package / "mcp.json").read_text(), self.mcp(URL))
+        put(self.package, "mcp.json", self.mcp(URL.removesuffix("/")))
+        self.run_builder(error="MCP server address mismatch")
+
+    def test_mcp_pointer_and_inline_map_take_precedence_over_convention(self):
+        self.put_vendor("mcp.json", self.mcp("https://other.example.test/"))
+        self.put_vendor("settings/servers.json", self.mcp(URL))
+        for value in ("./settings/servers.json", json.loads(self.mcp(URL))["mcpServers"]):
+            with self.subTest(value=value):
+                self.put_vendor("plugin.json", json.dumps({"mcpServers": value}))
+                self.pin()
+                self.run_builder()
+        self.put_vendor("plugin.json", json.dumps({"mcpServers": "./absent.json"}))
+        self.pin()
+        self.run_builder(error="missing upstream file: absent.json")
+
+    def test_agent_plugins_uses_dot_mcp_when_mcp_json_is_absent(self):
+        (self.vendor / "mcp.json").rename(self.vendor / ".mcp.json")
+        self.pin()
+        self.run_builder()
+
+    def test_empty_mcp_map_uses_vendor_convention(self):
+        self.put_vendor("plugin.json", json.dumps({"mcpServers": {}}))
+        self.pin()
+        self.run_builder()
+
+    def test_selects_exactly_one_matching_vendor_address(self):
+        def vendor_urls(*urls):
+            self.put_vendor("mcp.json", json.dumps({"mcpServers": {
+                str(index): {"url": url} for index, url in enumerate(urls)
+            }}))
+            self.pin()
+
+        other = "https://other.example.test/"
+        bare = URL.removesuffix("/")
+        vendor_urls(other, bare)
+        self.run_builder()
+        self.assertEqual((self.package / "mcp.json").read_text(), self.mcp(URL))
+        vendor_urls(other, URL + "not-root")
+        self.run_builder(error="MCP server address mismatch")
+        vendor_urls(other, bare, URL)
+        self.run_builder(error="more than one matching MCP server")
+        self.cfg["server_url"] = {"use": URL, "vendor": other, "reason": "Use the production endpoint."}
+        self.write_config()
+        self.run_builder()
+        vendor_urls(other, other, URL)
+        self.run_builder(error="more than one matching MCP server")
+
+    def test_discovers_and_records_marketplace_or_nested_subdirectory(self):
+        self.cfg["manifest"] = "claude"
+        (self.vendor / "plugin.json").unlink()
+        self.put_vendor("plugins/sample/.claude-plugin/plugin.json", "{}")
+        self.put_vendor("plugins/sample/.mcp.json", self.mcp(URL))
+        self.pin()
+        self.run_builder(error="missing claude manifest at plugin root .")
+        self.run_builder("--discover", "sample")
+        self.assertEqual(json.loads((self.package / "upstream.json").read_bytes())["subdirectory"], "plugins/sample")
+
+        source = "offerings/official"
+        self.put_vendor(f"{source}/.claude-plugin/plugin.json", "{}")
+        self.put_vendor(f"{source}/.mcp.json", self.mcp(URL))
+        self.put_vendor(".claude-plugin/marketplace.json", json.dumps({"plugins": [
+            {"name": "unrelated", "source": "./plugins/sample"},
+            {"name": "sample", "source": f"./{source}/"},
+        ]}))
+        self.pin()
+        self.run_builder("--discover", "--check", "sample", error="package drift at")
+        self.assertEqual(json.loads((self.package / "upstream.json").read_bytes())["subdirectory"], ".")
+        self.run_builder("--discover", "sample")
+        self.assertEqual(json.loads((self.package / "upstream.json").read_bytes())["subdirectory"], source)
+        self.run_builder("--check", "sample")
+
+    def test_discovery_refuses_unsafe_or_ambiguous_marketplace_source(self):
+        self.cfg["manifest"] = "claude"
+        (self.vendor / "plugin.json").unlink()
+        for sources, error in ((["../outside"], "invalid archive path"),
+                               (["./plugins/one", "./plugins/two"], "multiple marketplace entries")):
+            with self.subTest(sources=sources):
+                self.put_vendor(".claude-plugin/marketplace.json", json.dumps({"plugins": [
+                    {"name": "sample", "source": source} for source in sources
+                ]}))
+                self.pin()
+                self.run_builder("--discover", "sample", error=error)
+                self.assertEqual(json.loads((self.package / "upstream.json").read_bytes())["subdirectory"], ".")
+
+    def test_non_strict_marketplace_entry_is_the_manifest_at_its_pinned_source(self):
+        self.cfg["manifest"] = "claude"
+        (self.vendor / "plugin.json").unlink()
+        target = self.put_vendor(".claude-plugin/marketplace.json", json.dumps({"plugins": [
+            {"name": "sample", "source": "./", "strict": False, "skills": ["./skills/example"]},
+            {"name": "unrelated", "source": "./", "strict": False, "skills": ["./skills/not-selected"]},
+        ]}))
+        self.put_vendor("skills/not-selected/SKILL.md", SKILL)
+        self.pin()
+        self.run_builder("--discover", "sample")
+        self.run_builder("--check", "sample")
+        self.assertTrue((self.package / "skills/example/SKILL.md").is_file())
+        self.assertFalse((self.package / "skills/not-selected").exists())
+        market = json.loads(target.read_bytes())
+        market["plugins"][0]["source"] = "./plugins/sample"
+        target.write_text(json.dumps(market))
+        self.pin()
+        self.run_builder(error="missing claude manifest at plugin root .")
 
     def test_idempotence_and_check_mode(self):
         self.run_builder("--check", error="package drift")
@@ -153,12 +275,35 @@ class BuildFromUpstream(unittest.TestCase):
         self.run_builder("--check", error="skills/example/ref.txt")
         self.assertEqual(reference.read_bytes(), b"local drift")
 
-    def test_invalid_archive_member_is_refused_before_writing(self):
-        (self.vendor / "skills/example/link").symlink_to("ref.txt")
+    def test_copies_in_tree_symlink_targets_as_regular_files(self):
+        (self.vendor / "mcp.json").rename(self.vendor / "mcp-data.json")
+        (self.vendor / "mcp.json").symlink_to("mcp-data.json")
+        (self.vendor / "skills/example/ref.txt").chmod(0o755)
+        (self.vendor / "skills/example/link").symlink_to("../example/ref.txt")
+        (self.vendor / "skills/example/chain").symlink_to("link")
         self.pin()
-        self.run_builder(error="not a regular file: skills/example/link")
-        self.assertFalse((self.package / "skills/example").exists())
-        (self.vendor / "skills/example/link").unlink()
+        self.run_builder()
+        for name in ("link", "chain"):
+            link = self.package / "skills/example" / name
+            self.assertFalse(link.is_symlink())
+            self.assertEqual(link.read_bytes(), b"reference\r\n")
+            self.assertEqual(link.stat().st_mode & 0o111, 0)
+        self.run_builder("--check")
+
+    def test_refuses_symlinks_without_a_regular_target_inside_the_pinned_tree(self):
+        link = self.vendor / "skills/example/link"
+        for target, error in (("../../../source/LICENSE", "escapes the pinned tree"),
+                              (str(self.vendor / "LICENSE"), "not a relative file path"),
+                              ("..", "not a regular file"), ("ref.txt/", "not a directory"),
+                              ("missing/../ref.txt", "not a directory"), ("link", "cyclic symlink")):
+            with self.subTest(target=target):
+                link.symlink_to(target)
+                self.pin()
+                self.run_builder(error=error)
+                self.assertFalse((self.package / "skills/example").exists())
+                link.unlink()
+
+    def test_invalid_archive_member_is_refused_before_writing(self):
         self.put_vendor("skills/example/invalid path.txt", "not an archive path")
         self.pin()
         self.run_builder(error="invalid archive path: 'skills/example/invalid path.txt'")

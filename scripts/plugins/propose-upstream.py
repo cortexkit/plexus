@@ -116,7 +116,8 @@ def prepare(source, candidate, record, scratch):
     new_url = BUILDER.build(candidate, scratch, check=False)
     with tempfile.TemporaryDirectory(prefix="vendor-endpoint-", dir=scratch) as temporary:
         tree = BUILDER.VendorTree(Path(temporary), previous)
-        old_url, _ = BUILDER.vendor_endpoint(tree, previous, tree.manifest(previous["manifest"]))
+        manifest, path = tree.manifest(previous["manifest"], source.name)
+        old_url = BUILDER.compare_endpoint(tree, previous, manifest, path, before["mcp.json"][0])
     BUILDER.require(old_url == new_url, f"Vendor MCP server address changed from {old_url!r} to {new_url!r}")
     after = BUILDER.local_files(candidate)
     review_licenses(before, after, cfg["license"])

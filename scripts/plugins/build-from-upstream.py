@@ -21,6 +21,7 @@ MANIFESTS = {
     "claude": ".claude-plugin/plugin.json",
     "gemini": ".gemini-plugin/plugin.json",
 }
+MARKETPLACE = ".claude-plugin/marketplace.json"
 MAX_ARCHIVE = 10 * 1024 * 1024
 MAX_MEMBERS = 1000
 MAX_MANIFEST = 64 * 1024
@@ -39,6 +40,7 @@ LICENSE_TERMS = {
     "Unlicense": ("this is free and unencumbered software released into the public domain",),
     "CC0-1.0": ("creative commons", "cc0 1.0 universal", "waiver"),
 }
+SPDX_IDS = {name.lower(): name for name in LICENSE_TERMS}
 
 
 class BuildError(Exception):
@@ -96,6 +98,10 @@ def relative_path(path):
     return archive_path(path.removeprefix("./").removesuffix("/"))
 
 
+def spdx_id(value):
+    return SPDX_IDS.get(value.lower()) if isinstance(value, str) and value.isascii() else None
+
+
 def read_config(data):
     cfg = json_object(data, "upstream.json")
     required = {"schema", "repository", "subdirectory", "manifest", "commit", "ref", "license"}
@@ -114,8 +120,9 @@ def read_config(data):
         git(ROOT, "check-ref-format", f"refs/heads/{cfg['ref']}")
     if cfg["subdirectory"] != ".":
         archive_path(cfg["subdirectory"])
-    require(isinstance(cfg["license"], str) and cfg["license"] in LICENSE_TERMS,
-            f"upstream.json: license is not allowed: {cfg['license']!r}")
+    license_name = spdx_id(cfg["license"])
+    require(license_name is not None, f"upstream.json: license is not allowed: {cfg['license']!r}")
+    cfg["license"] = license_name
     if "skills" in cfg:
         require(isinstance(cfg["skills"], list) and all(isinstance(s, str) for s in cfg["skills"]),
                 "upstream.json: skills must be a list of plugin-relative folders")
@@ -154,26 +161,92 @@ class VendorTree:
         require(git(directory, "rev-parse", "FETCH_HEAD^{commit}").strip() == commit.encode(),
                 f"vendor did not return commit {commit}")
         self.entries = {}
-        for entry in git(directory, "ls-tree", "-rlz", commit).split(b"\0")[:-1]:
+        self.directories = {""}
+        for entry in git(directory, "ls-tree", "-rtlz", commit).split(b"\0")[:-1]:
             metadata, path = entry.split(b"\t", 1)
-            self.entries[path.decode("utf-8", "surrogateescape")] = GitEntry(*metadata.decode().split())
+            name = path.decode("utf-8", "surrogateescape")
+            obj = GitEntry(*metadata.decode().split())
+            if obj.kind == "tree":
+                self.directories.add(name)
+            else:
+                self.entries[name] = obj
         self.prefix = "" if cfg["subdirectory"] == "." else cfg["subdirectory"] + "/"
 
     def read(self, path, limit=MAX_ARCHIVE):
-        entry = self.entries.get(path)
+        resolved = self.resolve_file(path)
+        entry = self.entries[resolved]
+        require(int(entry.size) <= limit, f"upstream file exceeds {limit} bytes: {path}")
+        # Object bytes avoid checkout filters and newline conversion.
+        return git(self.directory, "cat-file", "blob", entry.oid)
+
+    def resolve_file(self, path):
+        resolved = path
+        seen = set()
+        while (entry := self.entries.get(resolved)) is not None and entry.mode == "120000":
+            require(resolved not in seen, f"upstream path has a cyclic symlink: {path}")
+            require(len(seen) < 40, f"upstream path has too many symlink hops: {path}")
+            seen.add(resolved)
+            require(entry.kind == "blob" and int(entry.size) <= 4096, f"invalid upstream symlink: {resolved}")
+            target = git(self.directory, "cat-file", "blob", entry.oid).decode("utf-8", "surrogateescape")
+            require(target and not target.startswith("/") and not any(c in target for c in "\0\\:"),
+                    f"upstream symlink target is not a relative file path: {resolved}")
+            parts = resolved.split("/")[:-1]
+            segments = target.split("/")
+            # A path such as missing/../file does not resolve through a real directory.
+            for index, part in enumerate(segments):
+                if part == "..":
+                    require(parts, f"upstream symlink escapes the pinned tree: {resolved}")
+                    parts.pop()
+                elif part not in {"", "."}:
+                    parts.append(part)
+                if index + 1 < len(segments):
+                    require("/".join(parts) in self.directories,
+                            f"upstream symlink traverses a path that is not a directory: {resolved}")
+            resolved = "/".join(parts)
+        require(resolved not in self.directories, f"upstream path is not a regular file: {path}")
+        entry = self.entries.get(resolved)
         if entry is None:
             raise BuildError(f"missing upstream file: {path}")
         require(entry.mode in {"100644", "100755"} and entry.kind == "blob",
                 f"upstream path is not a regular file: {path}")
-        require(int(entry.size) <= limit, f"upstream file exceeds {limit} bytes: {path}")
-        # Object bytes avoid checkout filters, symlink traversal and newline conversion.
-        return git(self.directory, "cat-file", "blob", entry.oid)
+        return resolved
 
-    def manifest(self, kind):
+    def marketplace_entry(self, name):
+        if MARKETPLACE not in self.entries:
+            return None, None
+        marketplace = json_object(self.read(MARKETPLACE, MAX_MANIFEST), MARKETPLACE)
+        plugins = marketplace.get("plugins")
+        require(isinstance(plugins, list) and all(isinstance(plugin, dict) for plugin in plugins),
+                f"{MARKETPLACE}: expected a plugins list")
+        matches = [plugin for plugin in plugins if plugin.get("name") == name]
+        require(len(matches) <= 1, f"{MARKETPLACE}: multiple marketplace entries named {name!r}")
+        if not matches:
+            return None, None
+        entry = matches[0]
+        source = entry.get("source")
+        return entry, "." if source in (".", "./") else relative_path(source)
+
+    def discover(self, name):
+        _, source = self.marketplace_entry(name)
+        if source is not None:
+            return source
+        nested = f"plugins/{name}"
+        if any(f"{nested}/{path}" in self.entries for path in MANIFESTS.values()):
+            return nested
+        return "."
+
+    def manifest(self, kind, name):
         for candidate, path in MANIFESTS.items():
-            if self.prefix + path in self.entries:
-                require(candidate == kind, f"expected {candidate} manifest before {kind}: {self.prefix}{path}")
-                return json_object(self.read(self.prefix + path, MAX_MANIFEST), path)
+            path = self.prefix + path
+            if path in self.entries:
+                require(candidate == kind, f"expected {candidate} manifest before {kind}: {path}")
+                return json_object(self.read(path, MAX_MANIFEST), path), path
+        if kind == "claude":
+            entry, source = self.marketplace_entry(name)
+            # Non-strict Claude entries can supply the manifest themselves, but
+            # only at the configured path; a moved source needs another review.
+            if entry is not None and source == (self.prefix.rstrip("/") or ".") and entry.get("strict") is False:
+                return entry, MARKETPLACE
         raise BuildError(f"missing {kind} manifest at plugin root {self.prefix or '.'}")
 
 
@@ -191,7 +264,7 @@ def license_id(data):
 
 def legal_files(tree, cfg, manifest):
     declared = manifest.get("license", cfg["license"])
-    require(declared == cfg["license"],
+    require(spdx_id(declared) == cfg["license"],
             f"vendor manifest license {declared!r} does not match pinned license {cfg['license']!r}")
     scopes = [tree.prefix.removesuffix("/"), *parents(tree.prefix.removesuffix("/")), ""]
     by_scope = {scope: [] for scope in scopes}
@@ -223,35 +296,42 @@ def endpoint(document, path):
     return server["url"]
 
 
-def vendor_endpoint(tree, cfg, manifest):
+def vendor_servers(tree, cfg, manifest, manifest_path):
     value = manifest.get("mcpServers")
-    if not isinstance(value, dict):
-        if value is None:
-            candidates = (["mcp.json"] if cfg["manifest"] == "agent-plugins" else [".mcp.json", "mcp.json"])
-            value = next((path for path in candidates if tree.prefix + path in tree.entries), candidates[0])
-        path = tree.prefix + relative_path(value)
-        mcp = json_object(tree.read(path, MAX_MANIFEST), path)
-    else:
-        path = tree.prefix + MANIFESTS[cfg["manifest"]]
-        mcp = {"mcpServers": value}
-    return endpoint(mcp, path), path
+    if isinstance(value, dict) and value:
+        return value, manifest_path
+    if value is None or value == {}:
+        candidates = ("mcp.json", ".mcp.json") if cfg["manifest"] == "agent-plugins" else (".mcp.json", "mcp.json")
+        value = next((path for path in candidates
+                      if tree.prefix + path in tree.entries or tree.prefix + path in tree.directories), candidates[0])
+    path = tree.prefix + relative_path(value)
+    mcp = json_object(tree.read(path, MAX_MANIFEST), path)
+    return mcp.get("mcpServers", mcp), path
 
 
-def compare_endpoint(tree, cfg, manifest, local_mcp):
+def root_slash(url):
+    # An absent HTTPS path sends '/' too. Do not rewrite the package URL:
+    # CortexKit looks up saved MCP sign-in by the exact address.
+    return url + "/" if re.fullmatch(r"https://[^/?#]+", url) else url
+
+
+def compare_endpoint(tree, cfg, manifest, manifest_path, local_mcp):
     plugin_url = endpoint(json_object(local_mcp, "mcp.json"), "mcp.json")
-    vendor_url, path = vendor_endpoint(tree, cfg, manifest)
+    servers, path = vendor_servers(tree, cfg, manifest, manifest_path)
+    require(isinstance(servers, dict) and all(isinstance(server, dict) for server in servers.values()),
+            f"{path}: expected an MCP server map")
+    urls = [server["url"] for server in servers.values() if https_url(server.get("url"))]
+    if len(servers) == 1:
+        require(urls, f"{path}: expected one HTTPS server URL")
     review = cfg.get("server_url")
     if review is None:
-        # An absent HTTPS path sends '/' too. Compare the root forms without rewriting
-        # our URL: CortexKit looks up the saved MCP sign-in by the exact address.
-        def root_slash(url):
-            return url + "/" if re.fullmatch(r"https://[^/?#]+", url) else url
-
-        matched = root_slash(plugin_url) == root_slash(vendor_url)
+        matches = [url for url in urls if root_slash(plugin_url) == root_slash(url)]
     else:
-        matched = (plugin_url, vendor_url) == (review["use"], review["vendor"])
-    require(matched, f"MCP server address mismatch: package {plugin_url!r}; vendor {vendor_url!r} ({path})")
-    return vendor_url
+        matches = [url for url in urls if (plugin_url, url) == (review["use"], review["vendor"])]
+    require(len(matches) <= 1, f"{path}: more than one matching MCP server for package {plugin_url!r}")
+    addresses = ", ".join(repr(url) for url in urls) or "(no HTTPS addresses)"
+    require(matches, f"MCP server address mismatch: package {plugin_url!r}; vendor {addresses} ({path})")
+    return matches[0]
 
 
 def selected_skills(tree, cfg, manifest):
@@ -300,8 +380,9 @@ def check_skill(path, data):
         value = license_field[1].strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
-        require(value in LICENSE_TERMS, f"{path}: skill license is not allowed: {value!r}")
-        return value
+        normalized = spdx_id(value)
+        require(normalized is not None, f"{path}: skill license is not allowed: {value!r}")
+        return normalized
     return None
 
 
@@ -382,9 +463,10 @@ def package_manifest(ck, files):
     return output
 
 
-def expected_package(directory, scratch):
+def expected_package(directory, scratch, discover=False):
     present = local_files(directory)
-    cfg = read_config(present["upstream.json"][0])
+    upstream = present["upstream.json"][0]
+    cfg = read_config(upstream)
     ck = json_object(present["ck.json"][0], "ck.json")
     guide = archive_path(ck["body"]["capability"]["guide"])
     require(re.fullmatch(r"skills/[^/]+/SKILL\.md", guide), "ck.json: invalid capability guide path")
@@ -395,8 +477,11 @@ def expected_package(directory, scratch):
         require(len(present[name][0]) <= MAX_MANIFEST, f"{name} exceeds {MAX_MANIFEST} bytes")
     with tempfile.TemporaryDirectory(prefix="vendor-plugin-", dir=scratch) as temporary:
         tree = VendorTree(Path(temporary), cfg)
-        manifest = tree.manifest(cfg["manifest"])
-        vendor_url = compare_endpoint(tree, cfg, manifest, present["mcp.json"][0])
+        if discover:
+            cfg["subdirectory"] = tree.discover(directory.name)
+            tree.prefix = "" if cfg["subdirectory"] == "." else cfg["subdirectory"] + "/"
+        manifest, manifest_path = tree.manifest(cfg["manifest"], directory.name)
+        vendor_url = compare_endpoint(tree, cfg, manifest, manifest_path, present["mcp.json"][0])
         vendor, executable, licenses = vendor_files(tree, cfg, manifest, guide_folder)
     licenses.add("MIT")  # The CortexKit overlay is MIT-licensed.
     package_license = ck.get("license")
@@ -411,12 +496,15 @@ def expected_package(directory, scratch):
              and (not path.startswith("skills/") or path.startswith(guide_folder + "/"))}
     for path, data in vendor.items():
         files[path] = (data, path in executable)
+    if cfg != json_object(upstream, "upstream.json"):
+        data = (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode()
+        files["upstream.json"] = (data, present["upstream.json"][1])
     files["ck.json"] = (package_manifest(ck, files), present["ck.json"][1])
     return present, files, vendor_url
 
 
-def build(directory, scratch, check):
-    present, expected, vendor_url = expected_package(directory, scratch)
+def build(directory, scratch, check, discover=False):
+    present, expected, vendor_url = expected_package(directory, scratch, discover)
     changed = sorted(path for path in present.keys() | expected.keys() if present.get(path) != expected.get(path))
     if check:
         require(not changed, f"package drift at {', '.join(changed)}; rerun the builder without --check")
@@ -444,9 +532,12 @@ def build(directory, scratch, check):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify the package without modifying it")
+    parser.add_argument("--discover", action="store_true", help="find and record the plugin root for named packages")
     parser.add_argument("plugins", nargs="*", help="plugin slugs (default: all with an upstream.json)")
     args = parser.parse_args(argv)
     packages = ROOT / "plugins"
+    if args.discover and not args.plugins:
+        parser.error("--discover requires explicit plugin slugs")
     names = args.plugins or sorted(p.parent.name for p in packages.glob("*/upstream.json"))
     if not names:
         parser.error("no upstream packages configured")
@@ -456,7 +547,7 @@ def main(argv=None):
     for name in names:
         try:
             require(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name), f"invalid plugin slug: {name!r}")
-            build(packages / name, scratch, args.check)
+            build(packages / name, scratch, args.check, args.discover)
         except (BuildError, OSError, KeyError, ValueError, TypeError) as error:
             print(f"{name}: {error}", file=sys.stderr)
             failed = True

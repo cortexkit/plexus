@@ -18,12 +18,21 @@ execute vendor scripts. Run its offline tests with
 | `manifest` | Manifest at the plugin root, in order of preference: `agent-plugins` (`plugin.json`), `codex` (`.codex-plugin/plugin.json`), `claude` (`.claude-plugin/plugin.json`), `gemini` (`.gemini-plugin/plugin.json`). |
 | `commit` | Full 40-digit lowercase Git commit SHA. Only this commit supplies files. |
 | `ref` | Branch name (e.g. `main`) or `latest-release`, for tracking future updates. It never substitutes for the pin during a build. |
-| `license` | SPDX identifier from the upstream plugin's LICENSE. Allowed: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `Unlicense`, `CC0-1.0`. |
+| `license` | SPDX identifier from the upstream plugin's LICENSE. Matching ignores case; generated metadata uses canonical spelling. Allowed: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `Unlicense`, `CC0-1.0`. |
 | `skills` | Optional list of plugin-relative folders, restricted to those selected by the vendor manifest. If omitted, use the whole vendor selection. The builder accepts a skill folder, a `SKILL.md` path, or a containing directory in the vendor manifest's `skills` field; when that field is absent it discovers the direct skill folders under `skills/`. |
 | `server_url` | Optional reviewed exception with `use` (exact address in our `mcp.json`), `vendor` (exact vendor address at the pin) and `reason`. If either address changes the build fails, even if the addresses now match. |
 
+For onboarding, `--discover <name>` looks for an entry named `<name>` in
+`.claude-plugin/marketplace.json`, then for a manifest under `plugins/<name>/`,
+then at the repository root. It records the resolved `subdirectory` in
+`upstream.json`; normal and nightly builds use that exact path. A Claude
+marketplace entry with `strict: false` supplies the manifest when it names the
+package, points at the configured path and has no separate plugin manifest.
+
 The build reads Git objects directly, so Git checkout filters do not change
-the files. It copies whole skill folders to `skills/<folder>/`, preserves the
+the files. A symlink must resolve to a regular file in the pinned tree; the
+builder copies that file's bytes instead of packaging a symlink. The build
+copies whole skill folders to `skills/<folder>/`, preserves the
 vendor LICENSE and NOTICE from the plugin root or its Git ancestors, and adds
 the [pinned SPDX text][spdx] as `LICENSE-<UPPERCASE-ID>` for any bundled skill that declares
 a different allowed SPDX licence. If in doubt about the scope or terms of a
@@ -37,9 +46,12 @@ provenance. Root LICENSE and NOTICE files, supplemental `LICENSE-<UPPERCASE-ID>`
 and all `skills/` folders except the designated guide folder are generated;
 rebuilding removes any stale generated files. Do not edit imported files.
 
-The builder checks the configured and vendor MCP addresses without changing
-either one. `https://host` and `https://host/` compare equal since they send the
-same root path. All other differences require an explicit `server_url` review.
+The builder reads a nonempty inline `mcpServers` map or a file named by the
+vendor manifest. Otherwise it looks for `mcp.json` or `.mcp.json` at the plugin
+root. Exactly one vendor address must match the package address; the builder
+does not rewrite either. `https://host` and `https://host/` compare equal since
+they send the same root path. A `server_url` review requires both addresses to
+match the recorded strings exactly.
 
 The preflight checks the archive's paths, regular file types, member count and
 size, reader limits for the manifest and guide, and skill count, front matter
