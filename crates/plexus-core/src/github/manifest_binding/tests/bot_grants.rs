@@ -20,7 +20,6 @@ fn one_tap_leaves_card_filing_to_the_vault_and_binds_from_the_view() {
                 bindings: vec![],
             },
             None,
-            || true,
         )
         .unwrap()
         .unwrap();
@@ -49,7 +48,7 @@ fn one_tap_leaves_card_filing_to_the_vault_and_binds_from_the_view() {
     assert!(!f.bound());
 
     f.store
-        .observe_github_bot_grants(&grants_view(&[REPO]), None, || true)
+        .observe_github_bot_grants(&grants_view(&[REPO]), None)
         .unwrap()
         .unwrap();
     assert!(f.bound());
@@ -94,7 +93,7 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
             {"service":"github","agent":"new-holder","identity":"github_app:new-bot","resources":["octo-owner/new-bot"]}
         ]}})).unwrap();
         store
-            .observe_github_bot_grants(&view, Some(&policy), || true)
+            .observe_github_bot_grants(&view, Some(&policy))
             .unwrap()
             .unwrap();
         assert!(store
@@ -103,7 +102,7 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
             .is_some());
         let before = store.github_repo_binding_generation().unwrap();
         store
-            .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy), || true)
+            .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy))
             .unwrap()
             .unwrap();
         assert_eq!(store.github_handle_for_repo(REPO).unwrap().is_some(), apply);
@@ -135,7 +134,7 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
 fn invalid_grants_view_does_not_replace_any_of_the_previous_bindings() {
     let store = store();
     store
-        .observe_github_bot_grants(&grants_view(&[REPO]), None, || true)
+        .observe_github_bot_grants(&grants_view(&[REPO]), None)
         .unwrap()
         .unwrap();
     let before = store.github_repo_binding_generation().unwrap();
@@ -144,7 +143,7 @@ fn invalid_grants_view_does_not_replace_any_of_the_previous_bindings() {
         {"service":"github","agent":"not-imported","identity":"github_app:unknown","resources":["octo-owner/other"]}
     ]}})).unwrap();
     let error = store
-        .observe_github_bot_grants(&bad, None, || true)
+        .observe_github_bot_grants(&bad, None)
         .unwrap()
         .unwrap_err();
     assert!(error.contains("handle_not_imported"), "{error}");

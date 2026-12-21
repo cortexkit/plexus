@@ -163,9 +163,7 @@ fn preview(store: &PlexusStore, policy: &(ActivePolicy, CheckedGitHub)) -> Apply
 }
 
 fn apply(store: &PlexusStore, policy: &(ActivePolicy, CheckedGitHub)) -> ApplyPlan {
-    store
-        .apply_github_policy((&policy.0, &policy.1), || true)
-        .unwrap()
+    store.apply_github_policy((&policy.0, &policy.1)).unwrap()
 }
 
 fn generations(store: &PlexusStore, handle: &str) -> (i64, i64) {
@@ -414,7 +412,7 @@ fn a_failed_second_agent_rolls_back_the_entire_sql_apply() {
         })
         .unwrap();
     let error = store
-        .apply_github_policy((&planned.0, &planned.1), || true)
+        .apply_github_policy((&planned.0, &planned.1))
         .unwrap_err();
     assert!(
         error.to_string().contains("injected policy failure"),

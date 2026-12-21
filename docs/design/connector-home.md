@@ -129,7 +129,7 @@ state, epoch and holder name where known, and `transmission: not_sent`:
 | `github_react`, `github_watch` | Bot reactions; watch reads and polls |
 | `github.handle.import`, `.probe`, `.bind` | Installation reads and credential resolution |
 | `plexus.admin.issue_ticket`, `.rebind_credential` | Vault credential proof |
-| GitHub App import, Fonso bot policy, manifest binding | Vault App import and the relay's App ID check, bot policy and grants, manifest binding passes |
+| GitHub App import, turning on automatic policy changes, manifest binding | Vault App import and the relay's App ID check, `plexus.admin.agent_policy.enable`, manifest binding passes |
 | Acts on operator GitHub connections (`conn-github-*`) and any unclassified connection | `invoke.call`, approval execution, `requests.deny`, `tool.withdraw`, health probes, write reconciliation read-backs and every vendor leg on them |
 
 ### Runs on every computer
@@ -145,6 +145,7 @@ their configured timeouts:
 | `web_search`, `github_code_search` | Backend, cache and rate-limiter admission, provider and public search |
 | Search provider connections | Vault-key auto-connect, `plexus.admin.add_web_search_provider`, search-card withdrawal retries |
 | Added MCP server discovery | Tool listing after an add or sign-in |
+| Fonso bot policy and bot grants | Reads and watches of this computer's vault, catalog rechecks, and applying the result to this computer's store |
 | Scheduler pass, per-connection tasks | Health probes, write reconciliation read-backs and waiting-approval retries on such connections |
 | Scheduler pass, local tasks | Event, search-card, ceremony, audit and reservation retention, the retired-Fonso sweep, store health, search-declaration reconcile, transport pool sweeps |
 | Bus outbox session | Event publishing, plugin-access notices, search route facts, Entorhinal change wakes, card settlements and grant revocations (read from this computer's own JetStream); plugin use reports to Agents and Projects |
