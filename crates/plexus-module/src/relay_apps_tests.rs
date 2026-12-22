@@ -185,6 +185,33 @@ async fn unknown_app_id_is_dropped_and_acked() {
     assert_drop(json!("99"), true, true, "relay_drop_unknown_app_id").await;
 }
 
+/// The App belongs to a Fonso on another computer, so this one has no handle
+/// for it, but it watches the repository for all of them.
+#[tokio::test]
+async fn an_unknown_apps_event_counts_for_a_watched_repository_without_a_bot_here() {
+    for (watched, stored) in [(true, 1), (false, 0)] {
+        let (scratch, store, _) = fixture("apps-other-computer");
+        if !watched {
+            sql(
+                &scratch,
+                "UPDATE trigger_subscriptions SET status='suspended'",
+            );
+        }
+        exchange(
+            store.clone(),
+            &Status::default(),
+            vec![app_hello(), app_event(1, json!("99"))],
+        )
+        .await;
+        assert_eq!(count(&scratch, "event_outbox"), stored, "watched {watched}");
+        assert_eq!(
+            counter(&scratch, "relay_drop_unknown_app_id"),
+            1 - stored,
+            "watched {watched}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn unbound_repository_is_dropped_and_acked() {
     assert_drop(

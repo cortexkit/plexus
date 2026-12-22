@@ -32,6 +32,10 @@ name. Polling resolves repository names to numeric ids with `get_repository`;
 a failed initial lookup can leave that cache row's id null. A webhook fills
 that unknown id from its verified payload, so the polled copy can derive the
 same key without overwriting a known identity.
+The `github-apps` source carries the webhooks of the Fonsos' own GitHub Apps. An
+App known here needs an enabled handle bound to the repository. An App without a
+handle here belongs to a Fonso on another computer; its events count when this
+computer watches the repository and has no bot of its own bound to it.
 Other refusals increment closed `relay_drop_*` counters in
 `event_outbox_counters`; they still advance the relay cursor and are acked.
 

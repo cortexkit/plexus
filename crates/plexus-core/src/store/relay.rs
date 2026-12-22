@@ -361,10 +361,27 @@ fn app_admission<I>(
         }
     }
     if usable {
-        Ok(Ok(repositories))
-    } else {
-        Ok(Err(reason))
+        return Ok(Ok(repositories));
     }
+    // A Fonso's App is known only on the computer where that Fonso lives, and
+    // another one may be watching GitHub. The relay delivers only this
+    // account's Apps, and watches are shared, so the watch vouches for the
+    // repository. A bot bound here still has the last word on its own.
+    if reason == DropReason::UnknownAppId {
+        if let Some(repository) = &repository {
+            let watched_for_another_computer = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions WHERE status='active'
+                    AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1))
+                 AND NOT EXISTS(SELECT 1 FROM github_repo_binding WHERE lower(repository)=lower(?1))",
+                [repository],
+                |row| row.get(0),
+            )?;
+            if watched_for_another_computer {
+                return Ok(Ok(Vec::new()));
+            }
+        }
+    }
+    Ok(Err(reason))
 }
 fn cursor(conn: &rusqlite::Connection, source: &str) -> rusqlite::Result<Option<Cursor>> {
     conn.query_row(
