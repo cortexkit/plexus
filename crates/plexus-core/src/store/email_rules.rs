@@ -269,9 +269,11 @@ pub(super) fn match_rules_on(
     if recipients.is_empty() {
         return Ok(TargetRuleMatches::Action(None));
     }
+    // An allow covers only the mail actions that existed when the person saved
+    // it. A block covers every mail action, also one that is enabled later.
     let rules = conn.prepare(&format!("SELECT {COLUMNS} FROM email_rules WHERE owner=?1
         AND connection_id=?2 AND agent_id=?3 AND credential_id=?4 AND account_id=?5 AND revoked_at_ms IS NULL
-        AND EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?6) ORDER BY rule_id"))?
+        AND (effect='block' OR EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?6)) ORDER BY rule_id"))?
         .query_map((owner, connection, agent, &account.credential_id, &account.account_id, action), read_rule)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     // One broader allow cannot hide a more specific block on a single Cc or Bcc.
@@ -525,4 +527,55 @@ pub(super) fn replay_revocation(
         target_rules::fence_reservations(tx, &owner, &connection)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mail_action_enabled_later_is_blocked_by_old_rules_but_never_allowed() {
+        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        let account = Account {
+            credential_id: "oauth:google-workspace".into(),
+            account_id: "account".into(),
+            address: "me@example.com".into(),
+        };
+        let recipients = [Target {
+            kind: TargetKind::Email,
+            value: "friend@example.org".into(),
+        }];
+        let first = |effect: &str, action: &str| {
+            store
+                .inner
+                .with_conn_fenced(|conn| {
+                    conn.execute_batch(
+                        "DELETE FROM email_rules;
+                         INSERT OR IGNORE INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                            VALUES ('direct','gmail','app','active',1,1);",
+                    )?;
+                    conn.execute(
+                        "INSERT INTO email_rules (owner,connection_id,agent_id,credential_id,account_id,address,
+                            actions_json,recipient_kind,recipient_value,effect,rule_id,created_at_ms)
+                         VALUES ('direct','gmail','agent',?1,?2,?3,'[\"send_message\"]','anyone',NULL,?4,'rule',1)",
+                        (&account.credential_id, &account.account_id, &account.address, effect),
+                    )?;
+                    let matched = match_rules_on(
+                        conn, "direct", "gmail", action, Some("agent"), &account, &recipients,
+                    )?;
+                    let TargetRuleMatches::Targets(winners) = matched else {
+                        panic!("mail rules match per recipient")
+                    };
+                    Ok(winners.into_iter().next().flatten().map(|winner| winner.effect))
+                })
+                .unwrap()
+        };
+        assert_eq!(first("allow", "send_message"), Some(RuleEffect::Allow));
+        assert_eq!(first("allow", "reply"), None);
+        assert_eq!(first("block", "send_message"), Some(RuleEffect::Deny));
+        assert_eq!(first("block", "reply"), Some(RuleEffect::Deny));
+    }
 }
