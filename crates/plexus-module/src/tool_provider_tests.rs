@@ -319,6 +319,7 @@ async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
             "plexus:github.read.bulk/v1",
             "tool-catalog-tools/v1",
             "tool-catalog-tools-omit/v1",
+            "tool-catalog-removed/v1",
             "tool-catalog-direct/v1",
             cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY,
             "plexus:github.action-digest/v1"
@@ -675,6 +676,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
         arguments.as_object().unwrap(),
         &snapshot,
         CatalogReader::Default,
+        None,
     )
     .unwrap();
     let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
@@ -1080,6 +1082,20 @@ async fn catalog_omit_wire_vectors_match_reply() {
 }
 
 #[test]
+fn catalog_removed_messages_fit_long_utf8_titles_on_one_line() {
+    let title = format!(" Zeta\u{2028}\u{007f}{}", "🦀".repeat(200));
+    let message = removed_tool_message(&title, "21 December 2000").unwrap();
+    assert!(message.starts_with("Zeta  🦀"));
+    assert!(message
+        .ends_with(" removed this tool on 21 December 2000. Read the plugin's current tool list."));
+    assert!(message.len() <= 300);
+    assert!(message.len() >= 297, "{message}");
+    assert!(message
+        .chars()
+        .all(|ch| !ch.is_control() && ch != '\u{2028}'));
+}
+
+#[test]
 fn catalog_omit_digest_only_matches_full_answer() {
     let mut arguments = json!({"preset":"head", "params":{"tools":[WEB_SEARCH_TOOL, "retired"], "tools_missing":"omit"}});
     let fetch =
@@ -1125,11 +1141,13 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
         let fetch = |params| {
             let arguments = json!({"preset":preset, "params":params});
             let args = arguments.as_object().unwrap();
-            if preset == "head" {
-                code_program_catalog_reply(args, &plugins, &|_| true)
+            let granted = |_: &str| true;
+            let reader = if preset == "head" {
+                CatalogReader::CodeProgram(&granted)
             } else {
-                flow_catalog_reply(args, &plugins, Some(&|_| true))
-            }
+                CatalogReader::FonsoFlow(&granted)
+            };
+            catalog_reply(args, &plugins, reader, None)
         };
         let legacy = fetch(json!({"tools":[name]})).unwrap_err();
         assert_eq!(legacy.detail.unwrap()["field"], "params.tools[0]");
@@ -1615,7 +1633,7 @@ async fn role_describe_route_lists_required_ops_and_is_cacheable() {
     assert_eq!(first.body, second.body);
     assert_eq!(
         format!("{:x}", Sha256::digest(&first.body)),
-        "379d50922534c39ea0f5b244a9e759d05f61e4bff97260a7dfc322c364009d9f",
+        "0c4a4e5c436fc4f282bfeadca6e02922d53be2bca567947f63ecfd31268d5ca3",
         "role.describe bytes changed"
     );
     let body = serde_json::from_slice(&first.body).unwrap();

@@ -10,6 +10,26 @@ use serde_json::{json, Value};
 /// use the library's MAX_MODEL_VISIBLE_BYTES and line limits instead.
 pub(super) const DATA_REPLY_LIMIT_BYTES: usize = 65_536;
 
+/// Keep the existing size budget for legacy replies: decoded strings count as
+/// text, while objects and all other JSON count as the whole compact canonical
+/// body. Measuring just model-facing `content` would omit data read by programs
+/// and would change where search replies are trimmed.
+pub(super) fn legacy_body_bytes(body: &Value) -> usize {
+    match body {
+        Value::String(text) => text.len(),
+        other => serde_jcs::to_vec(other)
+            .expect("a decoded JSON value has a canonical form")
+            .len(),
+    }
+}
+
+pub(super) fn legacy_body_lines(body: &Value) -> usize {
+    match body {
+        Value::String(text) => result::text_lines(text),
+        _ => 1,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) enum EffectiveFormat {
     Legacy,
@@ -19,7 +39,7 @@ pub(super) enum EffectiveFormat {
 impl EffectiveFormat {
     pub(super) fn model_visible_bytes(self, body: &Value) -> Option<usize> {
         match self {
-            Self::Legacy => Some(result::legacy_model_visible_bytes(body)),
+            Self::Legacy => Some(legacy_body_bytes(body)),
             Self::ToolResultV1 => {
                 let reply: ToolResult = serde_json::from_value(body.clone()).ok()?;
                 result::validate(&reply).ok()?;

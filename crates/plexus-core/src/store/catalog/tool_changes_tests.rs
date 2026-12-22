@@ -1,7 +1,7 @@
 //! What happens to tools, permissions and open approvals when the service
 //! behind a plugin changes its tool list.
 
-use super::ToolListChange;
+use super::{ToolListChange, REMOVALS_FOR_CONNECTIONS};
 use crate::catalog::CatalogReconciler;
 use crate::governance::{Denial, PolicyDenial};
 use crate::manifest::{ingest_value, AppManifest, TargetKind};
@@ -831,6 +831,42 @@ fn a_removed_tool_names_the_day_until_it_returns() {
     assert_eq!(removal(REMOVED + 30 * DAY).unwrap().day, "21 December 2026");
     service.lists(&[read("search"), read("other")]);
     assert_eq!(removal(REMOVED + DAY), None);
+}
+
+#[test]
+fn catalog_removed_history_uses_connection_indexes_and_only_lists_still_missing_tools() {
+    let service = Service::catalog_plugin(json!([]));
+    service.lists(&[read("keep"), read("older"), read("newer"), read("off")]);
+    service.choose("off", Some(true), None);
+    service.lists(&[read("keep"), read("newer")]);
+    service.lists(&[read("keep")]);
+    service.store().sql_for_test(|conn| {
+        conn.execute("UPDATE connection_tool_changes SET changed_at_ms=change_id * 86400000", [])?;
+        let query = format!("EXPLAIN QUERY PLAN {REMOVALS_FOR_CONNECTIONS}");
+        let mut stmt = conn.prepare(&query)?;
+        let plan = stmt.query_map((OWNER, "[]", 0, "utc"), |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        println!("{}", plan.join("\n"));
+        assert!(plan.iter().any(|step| step.contains("SEARCH c USING INDEX connection_tool_changes_newest (principal=? AND connection_id=?)")), "{plan:?}");
+        assert!(plan.iter().any(|step| step.starts_with("SEARCH catalog_actions USING INDEX")), "{plan:?}");
+        Ok(())
+    });
+    let removals = |eligible: &[&str]| {
+        service
+            .store()
+            .tool_removals_for_connections(OWNER, eligible, 0, "utc")
+            .unwrap()
+    };
+    let all = removals(&["neighbour", &service.connection]);
+    let names: Vec<_> = all.iter().map(|(_, action, _)| action.as_str()).collect();
+    assert_eq!(names, ["newer", "older"]);
+    assert!(all[0].2.at_ms > all[1].2.at_ms);
+    assert!(removals(&["neighbour"]).is_empty());
+
+    service.lists(&[read("keep"), read("newer")]);
+    let all = removals(&[&service.connection]);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].1, "older");
 }
 
 #[test]

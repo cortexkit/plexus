@@ -1962,7 +1962,7 @@ async fn events_get_preserves_reply_above_model_limit() {
     )
     .await;
     assert_eq!(reply["result"]["body"], body);
-    let size = cortexkit_role_tool_provider::result::legacy_model_visible_bytes(&reply);
+    let size = reply_guard::legacy_body_bytes(&reply);
     assert!(size > 51_200 && size <= 65_536, "reply size: {size}");
 }
 

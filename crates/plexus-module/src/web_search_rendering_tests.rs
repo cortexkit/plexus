@@ -1,21 +1,20 @@
-use super::with_call_tool_result;
+use super::{reply_guard, with_call_tool_result};
 use crate::manifest::WEB_SEARCH_TOOL;
 use serde_json::{json, Value};
 
 #[test]
 fn search_budgets_include_legacy_copies_and_count_lines_with_the_provider() {
     use cortexkit_role_tool_provider::result::{
-        legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
-        model_visible_lines, ToolResult,
+        model_visible_bytes, model_visible_lines, ToolResult,
     };
     let assert_fits = |reply: &Value| {
         let typed: ToolResult = serde_json::from_value(reply.clone()).unwrap();
         assert!(
-            legacy_model_visible_bytes(reply) <= 48 * 1024,
+            reply_guard::legacy_body_bytes(reply) <= 48 * 1024,
             "legacy bytes {}",
-            legacy_model_visible_bytes(reply)
+            reply_guard::legacy_body_bytes(reply)
         );
-        assert!(legacy_model_visible_lines(reply) <= 1900);
+        assert!(reply_guard::legacy_body_lines(reply) <= 1900);
         assert!(model_visible_bytes(&typed) <= 48 * 1024);
         assert!(
             model_visible_lines(&typed) <= 1900,

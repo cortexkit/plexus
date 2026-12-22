@@ -111,6 +111,15 @@ pub(super) async fn call_request(
     routes: &Arc<RouteBindings>,
     request: &Value,
 ) -> Value {
+    let frame = call_request_frame(state, routes, request).await;
+    serde_json::from_slice(&frame.body).unwrap()
+}
+
+pub(super) async fn call_request_frame(
+    state: &Arc<ModuleState>,
+    routes: &Arc<RouteBindings>,
+    request: &Value,
+) -> Frame {
     let frame = Frame::build(
         FrameType::Request,
         Flags::new(false, Priority::Interactive, false),
@@ -124,13 +133,12 @@ pub(super) async fn call_request(
     handle_tool_request(frame, &writer, state, routes)
         .await
         .unwrap();
-    let frame = crate::bounded::recv_within(
+    crate::bounded::recv_within(
         responses.recv(),
         std::time::Duration::from_secs(5),
         "tool call reply",
     )
-    .await;
-    serde_json::from_slice(&frame.body).unwrap()
+    .await
 }
 
 pub(super) async fn bound_call(

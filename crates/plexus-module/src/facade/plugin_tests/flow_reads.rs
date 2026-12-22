@@ -162,6 +162,44 @@ fn flow_catalog_request() -> Value {
     json!({"name":TOOL_CATALOG,"arguments":{"preset":"flow"}})
 }
 
+#[tokio::test]
+async fn catalog_removed_flow_notices_follow_read_labels_and_route() {
+    let (state, _) = mock_module();
+    let connection = install(&state, true);
+    let manifest = state.store().cached_manifest("ck__zeta").unwrap();
+    // Neither the write nor the read that the person switched off should appear.
+    state
+        .runtime
+        .reconciler
+        .reconcile(
+            OWNER,
+            &McpConnection::new(&connection, "https://example.test/mcp"),
+            &manifest,
+            &[discovered("get_issue", None, "Get one issue.", true)],
+        )
+        .unwrap();
+    state.runtime.plugin_tools.replace(state.store());
+    let mut request = flow_catalog_request();
+    request["arguments"]["params"] = json!({"removed":true});
+    for route in [
+        flow_route(&state, Some(AGENT), None).await,
+        unscoped_route(&state, "basal").await,
+    ] {
+        let reply = call_request(&state, &route, &request).await;
+        let removed = reply["removed"].as_array().unwrap();
+        assert_eq!(removed.len(), 1, "{reply}");
+        assert_eq!(removed[0]["name"], READ_TOOL);
+    }
+    for route in [
+        flow_route(&state, Some("agent-not-picked"), None).await,
+        flow_route(&state, None, None).await,
+        unscoped_route(&state, "prefrontal").await,
+    ] {
+        let reply = call_request(&state, &route, &request).await;
+        assert!(reply.get("removed").is_none(), "{reply}");
+    }
+}
+
 fn names(reply: &Value) -> Vec<String> {
     reply["tools"]
         .as_array()
