@@ -39,6 +39,9 @@ const PUBLISH_BATCH: u32 = 16;
 /// free their slots, within one delay of the store working again.
 const COMMIT_RETRY: Duration = Duration::from_secs(30);
 const MODULE: &str = "plexus";
+/// A refused event comes back every [`COMMIT_RETRY`], and a store that is down
+/// refuses all of them. One line per period names one of them.
+const REFUSED_LOG_PERIOD: Duration = Duration::from_secs(600);
 /// The store refused one event. Every other code from `commit` ends the round.
 const COMMIT_EVENT: &str = "commit_event";
 
@@ -253,13 +256,13 @@ pub(super) async fn consume(
     health: &HealthState,
     commit_retry: Duration,
 ) -> &'static str {
-    let mut commit_failing = false;
+    let mut refused_logged: Option<tokio::time::Instant> = None;
     while let Some(message) = messages.next().await {
         let Ok(message) = message else {
             return "receive_event";
         };
         match commit(db, &message).await {
-            Ok(CommitOutcome::Committed) => commit_failing = false,
+            Ok(CommitOutcome::Committed) => {}
             Ok(CommitOutcome::Rejected { key, code }) => {
                 if message
                     .double_ack_with(jetstream::AckKind::Term)
@@ -284,7 +287,8 @@ pub(super) async fn consume(
                 {
                     return "nak_event";
                 }
-                if !std::mem::replace(&mut commit_failing, true) {
+                if refused_logged.is_none_or(|logged| logged.elapsed() >= REFUSED_LOG_PERIOD) {
+                    refused_logged = Some(tokio::time::Instant::now());
                     plexus_core::diag!(warn bus: "GitHub hub event not stored ({code}): {}; it will be delivered again", rejection_id(&message, None));
                 }
                 continue;

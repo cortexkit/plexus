@@ -194,9 +194,10 @@ async fn a_store_error_retries_only_its_own_event_while_the_consumer_goes_on() {
             }
             assert!(peer.canonical_event_exists(&healthy).unwrap());
             assert!(!peer.canonical_event_exists(&refused).unwrap());
-            // The stored event between the first two refusals ended a streak.
+            // One line, however often the event is refused and whatever is
+            // stored in between.
             let log = std::fs::read_to_string(log.path()).unwrap();
-            assert_eq!(log.matches("commit_event").count(), 2, "{log}");
+            assert_eq!(log.matches("commit_event").count(), 1, "{log}");
             sqlite.execute_batch("DROP TRIGGER reject_for_test;").unwrap();
             loop {
                 let info = durable.info().await.unwrap();
