@@ -233,7 +233,11 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditCandidat
     let title: Option<String> = row.get(9)?;
     let manifest: Option<String> = row.get(17)?;
     let words = action_words(manifest.as_deref(), action.as_deref());
-    let action_label = label(title.as_deref(), action.as_deref(), "Unknown action");
+    let action_label = label(
+        crate::text::short_title(title.as_deref()),
+        action.as_deref(),
+        "Unknown action",
+    );
     // The short per-action title shares the Permissions verb phrase: the
     // manifest wording without its destination, or the catalog title.
     let short_title = action_short_title(

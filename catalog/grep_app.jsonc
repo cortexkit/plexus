@@ -11,7 +11,13 @@
   "auth": { "mode": "none" },
   "credential_bindings": [],
   "resource_filters": { "required": [], "optional": [], "write_enabling": [] },
-  "actions_baseline": [{ "name": "searchGitHub", "risk": "read" }],
+  "actions_baseline": [
+    {
+      "name": "searchGitHub",
+      "risk": "read",
+      "words": { "to": "search GitHub code", "does": "searches GitHub code" }
+    }
+  ],
   "defaults": {
     "ask_first_risk": ["write", "destructive"]
   },

@@ -27,6 +27,14 @@ fn json_text(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+/// The reply for a package from `plugins/`, with the version its sample was
+/// recorded at. Such a package can get a new version, for example for a logo,
+/// without any other change to its review.
+fn at_recorded_version(mut reply: Value) -> Value {
+    reply["result"]["facts"][0]["version"] = json!("1.0.0");
+    reply
+}
+
 fn review_json(mut reply: Value) -> String {
     // Agents and Projects removes `asks` from each fact before review and hashing.
     if let Some(facts) = reply

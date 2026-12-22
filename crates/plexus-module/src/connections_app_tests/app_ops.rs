@@ -662,6 +662,44 @@ fn decision(store: &PlexusStore, owner: &str, connection: &str, agent: &str, key
 }
 
 #[tokio::test]
+async fn a_description_kept_as_title_never_stands_in_for_an_actions_name() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    let schema = json!({"type":"object"});
+    rig.state
+        .store()
+        .upsert_catalog_action(&plexus_core::CatalogActionInput {
+            connection_id: SHARED.into(),
+            principal: "direct".into(),
+            name: "inspect".into(),
+            title: Some("Look at one item.\n\n**IMPORTANT:** pass its id.".into()),
+            schema_hash: plexus_core::jcs::jcs_sha256(&schema).unwrap(),
+            schema,
+            risk: "read".into(),
+            severity: "S2".into(),
+            ask_first: false,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+        })
+        .unwrap();
+    let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+    let row = list["policies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["action"] == "inspect")
+        .unwrap();
+    assert_eq!(row["action_label"], "inspect");
+    assert_eq!(row["title"], "Inspect");
+    assert_eq!(
+        row["label"],
+        "The connection setting allows calls to use “Test Mail” for inspect"
+    );
+}
+
+#[tokio::test]
 async fn apps_ignore_non_operator_data_even_when_connection_ids_collide() {
     let mut rig = Rig::new();
     let direct = bind_owner(&mut rig, local_bind(Some("alfonso-desktop"))).await;

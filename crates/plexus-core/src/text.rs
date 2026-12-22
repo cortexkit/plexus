@@ -39,6 +39,20 @@ pub fn prefix_within_chars(text: &str, max_chars: usize) -> (&str, bool) {
     }
 }
 
+/// Most characters a stored tool title may have and still count as a name.
+const SHORT_TITLE_CHARS: usize = 60;
+
+/// The stored title of a tool when it can stand where people expect its name:
+/// nonblank, one line and short. The catalog keeps the description of a tool
+/// that has no title in the same column, and a server can send any text as title.
+pub fn short_title(title: Option<&str>) -> Option<&str> {
+    title.map(str::trim).filter(|title| {
+        !title.is_empty()
+            && !title.contains(char::is_control)
+            && !prefix_within_chars(title, SHORT_TITLE_CHARS).1
+    })
+}
+
 /// A nonblank, single-line operator label. Strip characters that can split
 /// or reorder the line before measuring it in Unicode scalar values.
 pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {
@@ -74,6 +88,19 @@ pub(crate) fn shorten_label(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_description_is_no_short_title() {
+        for title in ["Search Notion", " Search Notion ", &"é".repeat(60)] {
+            assert_eq!(short_title(Some(title)), Some(title.trim()));
+        }
+        let description =
+            "Find real-world code examples from over a million public GitHub repositories.";
+        for title in [description, "Two\nlines", " ", "", &"é".repeat(61)] {
+            assert_eq!(short_title(Some(title)), None, "{title}");
+        }
+        assert_eq!(short_title(None), None);
+    }
 
     #[test]
     fn byte_prefix_never_splits_a_character() {

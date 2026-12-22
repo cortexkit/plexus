@@ -3281,12 +3281,7 @@ struct PreparedCredential {
 /// Keep the catalog's reviewed title, or turn an untitled action key into a
 /// readable label without changing the action name used for authorization.
 pub(crate) fn action_label<'a>(action: &'a CatalogAction, fallback: &'a str) -> Cow<'a, str> {
-    if let Some(title) = action
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-    {
+    if let Some(title) = crate::text::short_title(action.title.as_deref()) {
         return Cow::Borrowed(title);
     }
     let fallback = fallback.replace(['_', '.'], " ");

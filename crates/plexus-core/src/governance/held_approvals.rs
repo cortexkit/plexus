@@ -631,9 +631,9 @@ where
                     .catalog_action(&request.principal, &request.connection_id, &request.action)
                     .ok()
                     .flatten()
-                    .and_then(|action| action.title)
-                    .map(|title| title.trim().to_string())
-                    .filter(|title| !title.is_empty())
+                    .and_then(|action| {
+                        crate::text::short_title(action.title.as_deref()).map(str::to_string)
+                    })
                     .unwrap_or_else(|| request.action.clone());
                 Err(Denial::AccessPending {
                     elicitation_id: id.to_string(),

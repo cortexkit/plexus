@@ -1,5 +1,5 @@
 use super::{
-    check_without_fleet, review_json,
+    at_recorded_version, check_without_fleet, review_json,
     signed_folder::{Folders, SignedFolder},
     CHECK,
 };
@@ -613,7 +613,10 @@ async fn agent_plugins_review_samples_match_the_real_handler() {
         let folder = SignedFolder::from_dir(&dir);
         let reply = check(&folder).await;
         assert_eq!(reply["result"]["ok"], true, "{name}: {reply}");
-        let actual = review_json(reply);
+        let actual = review_json(match name {
+            "gmail" => at_recorded_version(reply),
+            _ => reply,
+        });
         let path = root.join(format!("{name}.json"));
         if regenerate {
             fs::create_dir_all(&root).unwrap();

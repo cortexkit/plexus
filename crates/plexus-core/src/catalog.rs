@@ -1168,6 +1168,9 @@ impl CatalogReconciler {
                 connection_id: connection_id.to_string(),
                 principal: principal.to_string(),
                 name: action.name.clone(),
+                // An untitled tool's description helps a caller that reads the
+                // list to choose a tool. Where people read a name, use
+                // `text::short_title`, which leaves a description out.
                 title: action.title.clone().or_else(|| action.description.clone()),
                 schema: action.input_schema.clone(),
                 schema_hash,

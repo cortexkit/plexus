@@ -1,5 +1,5 @@
 use super::{
-    json_text, linear, mcp_connector, review_json,
+    at_recorded_version, json_text, linear, mcp_connector, review_json,
     signed_folder::{Folders, SignedFolder},
     EmptyFleet,
 };
@@ -939,7 +939,7 @@ async fn compact_shipped_slack_first_install_labels_each_scope() {
         .as_str()
         .is_some_and(|label| !label.is_empty())));
     assert!(scopes.contains(&json!({"scope":"chat:write","label":"Send messages as you"})));
-    assert_sample("slack-first-install.json", &reply);
+    assert_sample("slack-first-install.json", &at_recorded_version(reply));
 }
 
 #[tokio::test]

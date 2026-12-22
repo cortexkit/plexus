@@ -1045,12 +1045,7 @@ fn policy_row<'a>(
 }
 
 fn action_title(action: &CatalogAction) -> &str {
-    action
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-        .unwrap_or(&action.name)
+    plexus_core::text::short_title(action.title.as_deref()).unwrap_or(&action.name)
 }
 
 fn rule_sort_key(row: &RuleRow) -> (&str, Option<(TargetKind, u8, &str)>, &str) {
