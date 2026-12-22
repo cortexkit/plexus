@@ -38,7 +38,6 @@ use tokio::sync::mpsc;
 
 use crate::composite_admin::{
     self, diagnostic, named_actions, prompt_label, prompt_list, refusal, Caller, Composite,
-    ConnectorHome,
 };
 use crate::{manifest, ModuleError, ModuleState, RouteBindings, RouteFrameContext};
 
@@ -107,9 +106,6 @@ pub(crate) async fn onboard(
     route_bindings: &Arc<RouteBindings>,
     principal: &str,
 ) -> Result<Value, ModuleError> {
-    // Planning lists the installation through the handle's vault record, as
-    // the manual import, probe and bind do, so even a preview needs the
-    // connector-home role.
     composite_admin::run(
         Caller {
             route,
@@ -118,7 +114,6 @@ pub(crate) async fn onboard(
             route_bindings,
             method: manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
         },
-        ConnectorHome::BeforePlanning,
         || crate::blocking_section(|| plan(state, principal, params)),
         |plan| apply(state, principal, plan),
     )
@@ -146,6 +141,11 @@ fn plan(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Result<Pla
         ));
     };
     let handle = handle.clone();
+    // Planning lists the installation through the handle's vault record, so
+    // even a preview runs only where the Fonso lives.
+    if let Some(refusal) = crate::bot_setup::refusal(state, &handle.agent_id) {
+        return Err(refusal);
+    }
     let id = handle.app_handle_id.clone();
     let actions = named_actions("actions", request.actions)?;
     let repositories = request
@@ -188,14 +188,8 @@ fn plan(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Result<Pla
         return Err(json!({"error":{"code":"installation_repositories_unavailable"}}));
     };
     // The one vault read: the import, the probe and the bind all reuse it.
-    let installation =
-        control::installation_repositories(&handle, reader.as_ref()).map_err(|code| {
-            if code == "connector_home_not_held" {
-                state.runtime.connector_home.effect_refusal()
-            } else {
-                control_refusal(&code, &id)
-            }
-        })?;
+    let installation = control::installation_repositories(&handle, reader.as_ref())
+        .map_err(|code| control_refusal(&code, &id))?;
     let imported_repositories = handle
         .grants
         .iter()
@@ -463,7 +457,11 @@ fn failure(stage: &str, response: &Value, completed: &[Value], warnings: &[Value
 /// use, in their order: import, probe, bind, then each grant. The import,
 /// probe and bind use the listing read while planning.
 fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
-    crate::blocking_section(|| apply_steps(state, principal, plan))
+    crate::blocking_section(|| {
+        // The Fonso can move away while the confirmation is open.
+        crate::bot_setup::refusal(state, &plan.handle.agent_id)
+            .unwrap_or_else(|| apply_steps(state, principal, plan))
+    })
 }
 
 fn apply_steps(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {

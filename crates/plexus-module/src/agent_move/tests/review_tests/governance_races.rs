@@ -357,13 +357,11 @@ async fn approve_and_deny_recheck_admin_after_the_residence_lookup() {
         let inflight = tokio::task::spawn_blocking({
             let id = id.clone();
             move || {
-                crate::connector_home::with_local_bot(|| {
-                    if approve {
-                        engine.approve_request("direct", &id, "direct").map(|_| ())
-                    } else {
-                        engine.deny_request("direct", &id, "direct").map(|_| ())
-                    }
-                })
+                if approve {
+                    engine.approve_request("direct", &id, "direct").map(|_| ())
+                } else {
+                    engine.deny_request("direct", &id, "direct").map(|_| ())
+                }
             }
         });
         at_barrier(entered).await;

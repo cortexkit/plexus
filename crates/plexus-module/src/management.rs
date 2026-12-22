@@ -55,7 +55,6 @@ pub(super) async fn handle_management_request(
             | manifest::GITHUB_BIND_OP
             | manifest::GITHUB_UNBIND_OP
             | plugin_access::GRANT
-            | connector_home::STATUS_OP
             | relay::STATUS_OP
     ) {
         // THE LAST SILENT GATE, and the one that actually bit: a consumer sent
@@ -153,18 +152,10 @@ pub(super) async fn handle_management_request(
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
     let principal_key = principal::principal_key(&principal);
-    // Bot setup elsewhere than connector home is separate from moving an existing bot.
-    if matches!(
-        method,
-        manifest::GITHUB_IMPORT_OP
-            | manifest::GITHUB_PROBE_OP
-            | manifest::GITHUB_BIND_OP
-            | manifest::ADMIN_REBIND_CREDENTIAL_OP
-            | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
-    ) {
-        if let Some(refusal) = state.runtime.connector_home.refusal() {
-            return send_tool_response(writer, version, channel, epoch, correlation, refusal).await;
-        }
+    let bot_setup_refusal =
+        || blocking_section(|| bot_setup::operation_refusal(state, method, params));
+    if let Some(refusal) = bot_setup_refusal() {
+        return send_tool_response(writer, version, channel, epoch, correlation, refusal).await;
     }
     let bulk_invoke_grant = method == manifest::GITHUB_GRANT_OP
         && params["all_handles"] == true
@@ -260,6 +251,10 @@ pub(super) async fn handle_management_request(
             return send_tool_response(writer, version, channel, epoch, correlation, response)
                 .await;
         }
+        // The Fonso can move away while the confirmation is open.
+        if let Some(refusal) = bot_setup_refusal() {
+            return send_tool_response(writer, version, channel, epoch, correlation, refusal).await;
+        }
     }
     let mut response = match method {
         manifest::ADMIN_AGENT_POLICY_PREVIEW_OP => {
@@ -274,9 +269,6 @@ pub(super) async fn handle_management_request(
             })
         }
         relay::STATUS_OP => json!({"result": state.health.relay.status()}),
-        connector_home::STATUS_OP => {
-            blocking_section(|| state.runtime.connector_home.live_status())
-        }
         manifest::GITHUB_IMPORT_OP => {
             let inventory = serde_json::from_value::<plexus_core::github::control::Inventory>(
                 params.get("inventory").cloned().unwrap_or(Value::Null),
@@ -463,9 +455,6 @@ pub(super) async fn handle_management_request(
         }
         _ => unreachable!("management operation was checked above"),
     };
-    if response.pointer("/error/code").and_then(Value::as_str) == Some("connector_home_not_held") {
-        response = state.runtime.connector_home.effect_refusal();
-    }
     if matches!(
         method,
         manifest::GITHUB_IMPORT_OP

@@ -775,7 +775,7 @@ async fn github_react_is_refused_in_codemode() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resident_bot_writes_without_the_connector_home_lease() {
+async fn resident_bot_writes_without_any_role() {
     let (mut state, transport, scratch) = runtime_with_carrier(
         "home",
         "basal",
@@ -784,12 +784,7 @@ async fn resident_bot_writes_without_the_connector_home_lease() {
         None,
     );
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-    let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    runtime.connector_home = home.clone();
-    runtime.engine = runtime
-        .engine
-        .clone()
-        .with_connector_home_guard(home.governance_guard(runtime.store.clone()));
+    runtime.without_a_role();
     for (tool, args) in [
         ("github_react", react("nonce-h", "eyes")),
         ("github", bot_request("nonce-bot", "eyes")),

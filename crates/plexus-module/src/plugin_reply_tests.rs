@@ -99,11 +99,9 @@ fn refusals_keep_the_facade_code_and_members() {
     assert_eq!(body["structuredContent"], denied["error"]);
     assert_eq!(body["content"][0]["text"], "consent_denied: consent_denied");
 
-    let home = denial_response(&plexus_core::Denial::ConnectorHomeNotHeld {
-        state: json!({"held": false}),
-    });
-    let body = tool_result(&home);
-    assert_eq!(body["errorCode"], "connector_home_not_held");
+    let expired = denial_response(&plexus_core::Denial::RequestDeadlineExceeded);
+    let body = tool_result(&expired);
+    assert_eq!(body["errorCode"], "request_deadline_exceeded");
     assert_eq!(body["structuredContent"]["transmission"], "not_sent");
 
     let pending =

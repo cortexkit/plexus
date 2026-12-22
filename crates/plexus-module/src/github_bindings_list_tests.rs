@@ -10,8 +10,7 @@ fn fixture() -> (
     Scratch,
 ) {
     let (mut state, store, transport, scratch) = crate::github_read_frame_tests::imported_runtime();
-    Arc::get_mut(&mut state).unwrap().runtime.connector_home =
-        Arc::new(connector_home::ConnectorHome::unavailable());
+    Arc::get_mut(&mut state).unwrap().runtime.without_a_role();
     let prototype = store.github_handle_for_repo("o/x").unwrap().unwrap();
     for (id, repositories, status) in [
         ("y", vec!["O/Z", "O/A"], "enabled"),
@@ -135,17 +134,8 @@ fn expected() -> Value {
 }
 
 #[tokio::test]
-async fn lists_sorted_enabled_granted_bindings_without_home_vendor_or_budget() {
+async fn lists_sorted_enabled_granted_bindings_without_role_vendor_or_budget() {
     let (state, _store, transport, scratch) = fixture();
-    assert!(!connector_home::tool_effect(
-        "github_read",
-        Some("github.bindings.list")
-    ));
-    assert!(connector_home::tool_effect(
-        "github_read",
-        Some("github.issue.get")
-    ));
-    assert!(connector_home::tool_effect("github_read", None));
     let reply = call(
         &state,
         "bindings-reader",

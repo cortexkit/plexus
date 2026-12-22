@@ -668,29 +668,29 @@ impl SessionFactory for TrackedSessions {
         Ok(session)
     }
 }
-struct Home(std::sync::atomic::AtomicBool);
-impl crate::connector_home::RolePeer for Home {
+struct Role(std::sync::atomic::AtomicBool);
+impl crate::role_lease::RolePeer for Role {
     fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
         Ok(
-            json!({"role":crate::connector_home::ROLE,"epoch":1,"known":true,"held_here":self.0.load(Ordering::SeqCst),"stale":false,"holder":null,"holder_name":null,"source":null}),
+            json!({"role":"watch.github","epoch":1,"known":true,"held_here":self.0.load(Ordering::SeqCst),"stale":false,"holder":null,"holder_name":null,"source":null}),
         )
     }
 }
 
-/// The shared session runs on every computer, so losing the connector home
+/// The shared session runs on every computer, so losing `watch.github`
 /// keeps it open: outbox rows, route facts, change-register wakes and the
 /// module-event reader keep working.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claim_loss_keeps_the_shared_session_and_all_its_paths() {
+async fn role_loss_keeps_the_shared_session_and_all_its_paths() {
     use futures_util::FutureExt;
     let _serial = LIVE.lock().await;
     let rig = LiveRig::start(true).await;
-    let (_scratch, store) = tests::test_store("live-claim-loss");
+    let (_scratch, store) = tests::test_store("live-role-loss");
     let peer = Arc::new(RegistryPeer(Mutex::new(vec![])));
-    let home = Arc::new(Home(std::sync::atomic::AtomicBool::new(true)));
+    let role = Arc::new(Role(std::sync::atomic::AtomicBool::new(true)));
     let mut runtime = crate::runtime_for_test(store.clone());
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::new(home.clone()));
-    runtime.connector_home.refresh().unwrap();
+    runtime.watch_github = Arc::new(crate::role_lease::RoleLease::new(role.clone()));
+    runtime.watch_github.refresh().unwrap();
     runtime.agent_registry = Arc::new(plexus_core::agent_registry::EntorhinalAgentRegistry::new(
         peer.clone(),
     ));
@@ -730,8 +730,8 @@ async fn claim_loss_keeps_the_shared_session_and_all_its_paths() {
         .await
         .unwrap();
     until(|| peer.0.lock().unwrap().len() == 1).await;
-    home.0.store(false, Ordering::SeqCst);
-    state.runtime.connector_home.refresh().unwrap();
+    role.0.store(false, Ordering::SeqCst);
+    state.runtime.watch_github.refresh().unwrap();
     let sub = tests::seed_connection_and_subscription(&store, "conn-1");
     let key = "f".repeat(64);
     tests::insert_test_event(

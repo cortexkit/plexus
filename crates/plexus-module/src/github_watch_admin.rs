@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use subc_protocol::Frame;
 use tokio::sync::mpsc;
 
-use crate::composite_admin::{self, prompt_list, refusal, Caller, Composite, ConnectorHome};
+use crate::composite_admin::{self, prompt_list, refusal, Caller, Composite};
 use crate::{
     blocking_section, manifest, ModuleError, ModuleState, RouteBindings, RouteFrameContext,
 };
@@ -41,7 +41,6 @@ pub(crate) async fn provision(
             route_bindings,
             method: manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
         },
-        ConnectorHome::NotNeeded,
         || blocking_section(|| plan(state, params)),
         |planned| blocking_section(|| apply(state, planned)),
     )

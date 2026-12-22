@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use plexus_core::{storage::fleet_watches::WatchEdit, PlexusStore};
 use serde_json::Value;
 
-use crate::{connector_home::ConnectorHome, ModuleState};
+use crate::{role_lease::RoleLease, ModuleState};
 
 pub(super) const BUCKET: &str = "plexus-watches";
 const STREAM: &str = "KV_plexus-watches";
@@ -96,7 +96,7 @@ pub(super) async fn put(
 pub(super) async fn drain(
     bucket: &kv::Store,
     store: &Arc<PlexusStore>,
-    watcher: &ConnectorHome,
+    watcher: &RoleLease,
 ) -> Result<bool, &'static str> {
     let db = store.clone();
     let edits = tokio::task::spawn_blocking(move || db.pending_fleet_watch_edits(BATCH))
@@ -313,7 +313,7 @@ pub(super) async fn sync_once(
     js: &jetstream::Context,
     box_id: &BoxId,
     store: &Arc<PlexusStore>,
-    watcher: &ConnectorHome,
+    watcher: &RoleLease,
     ready: &tokio::sync::watch::Sender<bool>,
     warned: &mut bool,
 ) -> Result<(), &'static str> {

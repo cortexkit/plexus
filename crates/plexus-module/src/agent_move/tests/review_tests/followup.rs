@@ -416,15 +416,13 @@ pub(super) fn bot_write_fixture(
         .set_policy("direct", CONNECTION, "add_reaction", effect, None)
         .unwrap();
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-    let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    runtime.connector_home = home.clone();
+    runtime.without_a_role();
     runtime.engine = runtime
         .engine
         .clone()
         .with_scope_reader(crate::consent_test_support::live_reader(
             crate::CallScope::from_stamp(&bot_stamp()),
         ))
-        .with_connector_home_guard(home.governance_guard(store.clone()))
         .with_github_agent_registry(runtime.agent_registry.clone());
     transport.set_response(plexus_core::MockResponse::Success(
         json!({"id":9,"content":"eyes"}),

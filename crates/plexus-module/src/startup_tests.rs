@@ -30,14 +30,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         "../tests/fixtures/role-lease-declarations-v1/catalog.json"
     ))
     .unwrap();
-    let mut declaration = vectors[0]["role_declarations"]["role-lease/v1"].clone();
-    declaration["roles"]
-        .as_array_mut()
-        .unwrap()
-        .insert(0, json!("connector_home"));
     assert_eq!(
         body["manifest"]["role_declarations"]["role-lease/v1"],
-        declaration
+        vectors[0]["role_declarations"]["role-lease/v1"]
     );
     assert_eq!(
         body["manifest"]["provides"],

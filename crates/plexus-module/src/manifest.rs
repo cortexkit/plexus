@@ -148,7 +148,7 @@ pub(crate) fn role_declarations(
     let mut declarations = plexus_core::web_search::routing::role_declarations(routes);
     declarations.insert(
         "role-lease/v1".into(),
-        serde_json::Map::from_iter([("roles".into(), json!(["connector_home", "watch.*"]))]),
+        serde_json::Map::from_iter([("roles".into(), json!(["watch.*"]))]),
     );
     declarations
 }
@@ -564,11 +564,6 @@ pub fn build_with_launch_nonce_source(
                     name: ADMIN_AGENT_POLICY_DISABLE_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
                     description: Some("Stop automatic Fonso policy changes without undoing applied authority; Direct only".into()),
-                },
-                ManagementOperation {
-                    name: crate::connector_home::STATUS_OP.to_string(),
-                    kind: ManagementOperationKind::Query,
-                    description: Some("Read the live connector home role and the local gate".into()),
                 },
                 ManagementOperation {
                     name: crate::relay::STATUS_OP.to_string(),

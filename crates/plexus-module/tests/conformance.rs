@@ -382,10 +382,9 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
         .iter()
         .any(|cap| cap == "scope-federated/v1"));
     let local = open_live_route(&mut direct).await;
-    wait_for_connector_home_held(&mut direct, local).await;
     // The revoke reader checks the empty durable before it starts pulling.
     // No other client pulls from this durable, so a waiting pull shows that
-    // Plexus finished its initial drain after taking the connector-home claim.
+    // Plexus finished its initial drain.
     timeout(Duration::from_secs(20), async {
         while revokes.info().await.unwrap().num_waiting == 0 {
             sleep(Duration::from_millis(10)).await;
@@ -2082,7 +2081,7 @@ fn assert_fixture_has_not_failed(entries: &[subc_control::SupervisorEntry], modu
 }
 
 /// The fixture modules every live daemon starts beside plexus, and that plexus
-/// calls: `entorhinal` answers its connector-home role reads and `claustrum` its
+/// calls: `entorhinal` answers its role reads and `claustrum` its
 /// credential reads.
 const FIXTURE_MODULE_IDS: [&str; 2] = ["entorhinal", "claustrum"];
 
@@ -2223,10 +2222,6 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
 }
 
 async fn open_live_route(stream: &mut TcpStream) -> (u16, u32) {
-    // Establish the fixture's held connector-home claim first. Until a read
-    // confirms it, every vendor-facing tool is refused as connector_home_not_held
-    // before its arguments are even validated.
-    let _ = open_management_route(stream).await;
     let frame = send_control_request(
         stream,
         15,
@@ -2288,7 +2283,7 @@ async fn open_management_route(stream: &mut TcpStream) -> (u16, u32) {
         "management route open failed: {}",
         String::from_utf8_lossy(&frame.body)
     );
-    let route = match serde_json::from_slice::<ClientControlResponse>(&frame.body)
+    match serde_json::from_slice::<ClientControlResponse>(&frame.body)
         .expect("management route open response")
     {
         ClientControlResponse::RouteOpen {
@@ -2297,71 +2292,41 @@ async fn open_management_route(stream: &mut TcpStream) -> (u16, u32) {
             ..
         } => (route_channel, route_epoch),
         response => panic!("expected route open response, got {response:?}"),
-    };
-    wait_for_connector_home_held(stream, route).await;
-    route
+    }
 }
 
-/// Wait until plexus reports the fixture's connector-home claim as held, over
-/// an open management `route`.
-///
-/// Plexus refuses every connector effect (a vendor call, a ticket, a consent
-/// card) as `connector_home_not_held` until it is admitted: it holds
-/// entorhinal's lease or, against an entorhinal without leases like this
-/// fixture's, a `role.read` says this machine holds the role. Plexus's
-/// connector-home gate starts every boot `unknown`. The role read can already say `held` while plexus is still
-/// switching to the role-read fallback, so this waits for the status reply's
-/// `admitted`, not only its `state`. Its own first read runs on a background task at startup, so a
-/// test that issues an effect straight after plexus registers races that
-/// read: on a Linux CI runner a ticket was refused 7 ms before the read
-/// landed. Every live test that issues an effect must therefore come through
-/// here first (`open_management_route` and `open_live_route` do).
-///
-/// The status operation performs a fresh read each time it is asked, so this
-/// does not wait for plexus's 30 s background reader. A read that cannot reach
-/// entorhinal leaves the state `unknown`, which is worth asking again; `not_held`
-/// is a real answer the fixture never gives, so it fails at once. The bound is
-/// elapsed time, for the reasons given on `wait_for_module_catalog`.
-async fn wait_for_connector_home_held(stream: &mut TcpStream, route: (u16, u32)) {
+/// Wait until plexus's health shows the `watch.github` role the Entorhinal
+/// double answers, and return that member. The double answers only a route
+/// attested as `reserved:plexus`, so this also proves plexus's own outbound
+/// route. Plexus reads the role on a background task at startup.
+async fn wait_for_watch_role_read(stream: &mut TcpStream) -> Value {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    let mut correlation = 17;
+    let mut correlation = 700;
     loop {
         let now = std::time::Instant::now();
-        // The role reader reconnects to Entorhinal on each request, then has a
-        // 3 s call timeout. Allow the rest of the overall bound rather than
-        // 5 s so a late status reply cannot remain unread on this connection.
-        let status = send_management_request_within(
-            stream,
-            route,
-            correlation,
-            plexus_module::connector_home::STATUS_OP,
-            json!({}),
-            deadline.saturating_duration_since(now),
-        )
-        .await;
-        let value: Value = serde_json::from_slice(&status.body).expect("connector-home status");
-        // A failed read puts the local connectorHome gate beside the error;
-        // a successful read nests the gate and raw role reply inside result.
-        let state = if value["result"].is_null() {
-            &value["connectorHome"]["state"]
-        } else {
-            &value["result"]["connectorHome"]["state"]
-        };
-        let admitted = if value["result"].is_null() {
-            &value["connectorHome"]["admitted"]
-        } else {
-            &value["result"]["connectorHome"]["admitted"]
-        };
-        match state.as_str() {
-            Some("held") if admitted == &json!(true) => return,
-            Some("held" | "unknown") => {}
-            _ => panic!("plexus reported the connector-home claim not held: {value}"),
-        }
         assert!(
-            std::time::Instant::now() < deadline,
-            "plexus did not report the connector-home claim held within 60s; last status: {value}"
+            now < deadline,
+            "plexus did not report the watch.github role within 60s"
         );
         correlation += 1;
+        let frame = send_control_request_within(
+            stream,
+            correlation,
+            ClientControlRequest::SupervisorHealthProbe {
+                module_id: MODULE_ID.to_string(),
+            },
+            deadline - now,
+        )
+        .await;
+        if let Ok(ClientControlResponse::SupervisorHealthProbe {
+            metrics: Some(metrics),
+            ..
+        }) = serde_json::from_slice(&frame.body)
+        {
+            if metrics["watchGithub"]["state"] == "held" {
+                return metrics["watchGithub"].clone();
+            }
+        }
         sleep(Duration::from_millis(10)).await;
     }
 }
@@ -2760,10 +2725,6 @@ async fn every_shipped_manifest_is_reachable_through_the_operator_ceremony() {
     let (mut daemon, connection) = start_live_daemon_with_catalog(catalog_directory).await;
     let mut client = connect_client(&connection).await;
     wait_for_module_catalog(&mut client).await;
-    // Ticket issuance is refused until a read confirms the connector-home
-    // claim. Opening the management route waits until a read confirms it, so
-    // the first ticket below can't race plexus's startup read.
-    open_management_route(&mut client).await;
     drop(client);
 
     let admin_binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
@@ -2891,9 +2852,6 @@ async fn descriptor_nonce_reaches_hello_provenance_and_a_later_vault_read() {
         Some(subc_protocol::manifest::LaunchNonceSource::Fd),
         "{build:?}"
     );
-    // The ticket below is a connector effect, refused until a read confirms
-    // the connector-home claim; opening the management route waits for that.
-    open_management_route(&mut client).await;
     drop(client);
 
     let admin_binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
@@ -3113,21 +3071,9 @@ async fn registration_channel_starts_plexus_and_claim_binds_outbound_role_route(
         start_live_daemon_with(conformance_catalog_dir(), NonceHandoff::RegistrationChannel).await;
     let mut client = connect_client(&connection).await;
     wait_for_module_catalog(&mut client).await;
-    let route = open_management_route(&mut client).await;
-    // The supervised Entorhinal double returns held_here only for an outbound
-    // route attested as reserved:plexus. Readiness alone cannot satisfy this.
-    let reply = send_management_request(
-        &mut client,
-        route,
-        98,
-        plexus_module::connector_home::STATUS_OP,
-        json!({}),
-    )
-    .await;
-    assert_eq!(reply.header.ty, FrameType::Response);
-    let body: Value = serde_json::from_slice(&reply.body).unwrap();
-    assert_eq!(body["result"]["role"]["held_here"], true, "{body}");
-    assert_eq!(body["result"]["connectorHome"]["state"], "held", "{body}");
+    // The supervised Entorhinal double answers only an outbound route attested
+    // as reserved:plexus. Readiness alone cannot satisfy this.
+    wait_for_watch_role_read(&mut client).await;
     daemon.stop();
 }
 
@@ -3306,12 +3252,8 @@ async fn vault_route_fixture() {
                 )
             )
         {
-            // Before it asks for the connector role, Plexus lists its
-            // credentials (`credential.list_scoped`) and then tries the
-            // operator's GitHub key, which this fixture does serve.
-            // Plexus reads four vault feeds in the background as soon as it
-            // holds the connector role: stored search keys
-            // (`auth.watch_scoped`), one-tap manifest versions
+            // Plexus reads four vault feeds in the background: stored keys and
+            // Apps (`auth.watch_scoped`, `credential.list_scoped`), one-tap manifest versions
             // (`manifest.watch`), the signed agent policy (`policy.active`,
             // then `policy.watch`), and the bot grants view
             // (`bot_grants.active`, then `bot_grants.watch`). Whether any request lands
@@ -3334,13 +3276,8 @@ async fn vault_route_fixture() {
             match bound.get(&(frame.header.channel, frame.header.epoch)) {
                 Some(Some(principal)) if *principal == plexus => {
                     if roles {
-                        // Service Connections reads its connector role and,
-                        // for GitHub watching, its `watch.github` role.
                         let role = request["params"]["role"].as_str().unwrap_or_default();
-                        assert!(
-                            matches!(role, "connector_home" | "watch.github"),
-                            "{request}"
-                        );
+                        assert_eq!(role, "watch.github", "{request}");
                         assert_eq!(
                             request["params"].as_object().map(|p| p.len()),
                             Some(1),
@@ -3386,36 +3323,18 @@ async fn vault_route_fixture() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn connector_home_live_management_route_attests_plexus_and_reads_role() {
+async fn health_shows_only_the_watch_role_and_the_retired_role_has_no_operations() {
     let (mut daemon, connection) = start_live_daemon().await;
     let mut client = connect_client(&connection).await;
     wait_for_module_catalog(&mut client).await;
+    let watch = wait_for_watch_role_read(&mut client).await;
+    assert_eq!(watch["holder_name"], "Test machine");
     let route = open_management_route(&mut client).await;
-    let status = send_management_request(
-        &mut client,
-        route,
-        101,
-        plexus_module::connector_home::STATUS_OP,
-        json!({}),
-    )
-    .await;
-    let status: Value = serde_json::from_slice(&status.body).unwrap();
-    assert_eq!(status["result"]["role"]["role"], "connector_home");
-    assert_eq!(status["result"]["role"]["holder_name"], "Test machine");
-    assert_eq!(status["result"]["connectorHome"]["state"], "held");
-    let removed = send_management_request(
-        &mut client,
-        route,
-        102,
-        "plexus.admin.connector_home.claim",
-        json!({}),
-    )
-    .await;
-    let removed: Value = serde_json::from_slice(&removed.body).unwrap();
-    assert_eq!(removed["error"]["code"], "unknown_method");
-    assert!(removed["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("connector_home.claim"));
+    for operation in ["status", "claim"] {
+        let method = format!("plexus.admin.connector_home.{operation}");
+        let reply = send_management_request(&mut client, route, 102, &method, json!({})).await;
+        let reply: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(reply["error"]["code"], "unknown_method", "{reply}");
+    }
     daemon.stop();
 }

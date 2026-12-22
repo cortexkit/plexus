@@ -1014,17 +1014,17 @@ fn searxng_instance_address_never_reaches_the_log() {
 }
 
 /// A search provider connection uses this computer's own vault key, so a
-/// computer without the connector home role still enrolls one: the preview
+/// computer without any role still enrolls one: the preview
 /// works and an applied add is confirmed and written as on the role's computer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_applied_add_without_the_connector_home_role_still_enrolls_the_provider() {
-    let fixture = fixture("add-provider-no-connector-home");
+async fn an_applied_add_without_a_role_still_enrolls_the_provider() {
+    let fixture = fixture("add-provider-no-role");
     seed_exa_callers(&fixture);
     let vendor = CountingVendor::start();
     let mut runtime = runtime_for_test(Arc::clone(&fixture.store));
     runtime.endpoint_override = Some(vendor.url.clone());
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    assert!(!runtime.connector_home.held());
+    runtime.without_a_role();
+    assert!(!runtime.watch_github.held());
     let state = Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,
@@ -1039,7 +1039,7 @@ async fn an_applied_add_without_the_connector_home_role_still_enrolls_the_provid
             &preview.reply["result"]["connection_id"]
         ),
         (&json!(true), &json!("conn-web-search-zai")),
-        "a preview works without the connector home role: {}",
+        "a preview works without a role: {}",
         preview.reply
     );
 
@@ -1050,11 +1050,6 @@ async fn an_applied_add_without_the_connector_home_role_still_enrolls_the_provid
         Ok(()),
     )
     .await;
-    assert_ne!(
-        applied.reply["error"]["code"], "connector_home_not_held",
-        "{}",
-        applied.reply
-    );
     assert!(
         !applied.prompts.is_empty(),
         "the applied add is confirmed as on the role's computer"
@@ -1069,6 +1064,6 @@ async fn an_applied_add_without_the_connector_home_role_still_enrolls_the_provid
     assert_ne!(
         snapshot(&fixture.path, true),
         before,
-        "the provider is written without the connector home role"
+        "the provider is written without a role"
     );
 }

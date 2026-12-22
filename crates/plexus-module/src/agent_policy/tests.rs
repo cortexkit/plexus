@@ -363,19 +363,6 @@ fn seeded_policy_follows_deployed_catalog_hash_without_a_vault_read() {
     );
 }
 
-/// Answers `role.read` with whether this computer holds `connector_home`.
-struct Claim(AtomicBool);
-
-impl crate::connector_home::RolePeer for Claim {
-    fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
-        Ok(json!({
-            "role":crate::connector_home::ROLE, "epoch":1, "known":true,
-            "held_here":self.0.load(Ordering::SeqCst), "stale":false,
-            "holder":null, "holder_name":null, "source":null,
-        }))
-    }
-}
-
 async fn until(predicate: impl Fn() -> bool) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !predicate() {
@@ -467,10 +454,9 @@ async fn boot_watch_and_backstop_reads_keep_store_rows_and_last_checked_policy()
     );
 }
 
-/// A computer outside connector home may have no bot policy, or a vault too old
-/// to serve one. Reading there must not warn or degrade the module's health.
+/// A computer may have no bot policy, or a vault too old to serve one. Reading there must not warn or degrade the module's health.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_vault_without_a_policy_stays_quiet_and_healthy_outside_connector_home() {
+async fn a_vault_without_a_policy_stays_quiet_and_healthy() {
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::prelude::*;
 
@@ -491,8 +477,6 @@ async fn a_vault_without_a_policy_stays_quiet_and_healthy_outside_connector_home
         let vault = Arc::new(Vault::new(reply));
         *vault.grants_view.lock().unwrap() = Some(grants);
         state.runtime.vault_peer = Some(vault.clone());
-        state.runtime.connector_home =
-            Arc::new(crate::connector_home::ConnectorHome::unavailable());
         let state = Arc::new(state);
         let reported = || {
             let ModuleControlResponse::HealthCheck {
@@ -500,7 +484,7 @@ async fn a_vault_without_a_policy_stays_quiet_and_healthy_outside_connector_home
                 detail,
                 summary,
                 ..
-            } = crate::background::connector_home_health(&state)
+            } = crate::background::health_report(&state)
             else {
                 panic!("expected a health report")
             };

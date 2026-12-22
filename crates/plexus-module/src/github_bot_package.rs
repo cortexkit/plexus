@@ -1,9 +1,14 @@
 //! Reconcile the Basal-owned flow instance for each linked GitHub bot.
+//!
+//! Every computer does this for its own Basal, whose store is separate from
+//! every other computer's. The instance runs only where the Fonso lives, and it
+//! moves with the Fonso, generation included. A computer the Fonso just moved
+//! to has no earlier decision, so its first generation can be lower than the
+//! one that arrived; Basal's answer says which generation to continue from.
 
 mod assets;
 mod worker;
 
-use crate::connector_home::ConnectorHome;
 use cortexkit_store::StoreError;
 use plexus_core::agent_registry::{AgentLookup, AgentRegistry, Residence};
 use plexus_core::diag;
@@ -25,6 +30,11 @@ pub(crate) use worker::{spawn, Runtime};
 
 const CALL_BOUND: Duration = Duration::from_secs(3);
 const HOUR: Duration = Duration::from_secs(3600);
+/// How many times one pass follows a newer generation Basal reports. Something
+/// else would have to keep raising it to reach this; the next pass continues.
+const STALE_FOLLOWS: u32 = 5;
+/// Basal's answer once the instance has moved away with its Fonso. Final here.
+const AGENT_MOVED: &str = "agent_moved";
 
 trait Peer: Sync {
     fn call(&self, op: &str, params: Value, timeout: Duration) -> Result<Value, ErrorBody>;
@@ -65,7 +75,7 @@ impl Refusal {
         matches!(
             code,
             "version_pending"
-                | "agent_moved"
+                | "agent_moving"
                 | "agent_archived"
                 | "generation_conflict"
                 | "generation_stale"
@@ -78,7 +88,6 @@ impl Refusal {
 enum Call {
     Applied,
     Refused(Refusal),
-    NotHome,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -92,9 +101,13 @@ struct Counts {
 impl Counts {
     fn include(&mut self, row: &DecisionRow) {
         match (row.acked, row.decision, row.last_code.as_deref()) {
-            (true, Decision::Ensure, _) => self.ensured += 1,
-            (true, Decision::Remove, _) => self.removed += 1,
-            (false, _, None | Some("version_pending" | "agent_moved" | "agent_archived")) => {
+            (true, Decision::Ensure, last_code) if last_code != Some(AGENT_MOVED) => {
+                self.ensured += 1;
+            }
+            // An instance that moved away is gone from here, whichever
+            // decision Basal answered.
+            (true, _, _) => self.removed += 1,
+            (false, _, None | Some("version_pending" | "agent_moving" | "agent_archived")) => {
                 self.pending += 1
             }
             (false, _, _) => self.failing += 1,
@@ -118,7 +131,7 @@ impl Progress {
                     self.reported_pending = true;
                 }
             }
-            "agent_moved" | "agent_archived" => {}
+            "agent_moving" | "agent_archived" => {}
             _ => {
                 let key = (agent.to_owned(), code.to_owned());
                 if let std::collections::hash_map::Entry::Vacant(entry) = self.warned.entry(key) {
@@ -133,7 +146,6 @@ impl Progress {
 struct Pass<'a> {
     store: &'a PlexusStore,
     registry: &'a dyn AgentRegistry,
-    home: &'a ConnectorHome,
     peer: &'a dyn Peer,
     progress: &'a mut Progress,
     registration_refusal: Option<Refusal>,
@@ -142,25 +154,24 @@ struct Pass<'a> {
 
 impl Pass<'_> {
     fn run(&mut self) -> Result<(Counts, bool), StoreError> {
-        if !self.home.held() {
-            return Ok((Counts::default(), false));
-        }
         self.progress.warned.retain(|_, at| at.elapsed() < HOUR);
         let linked = self.store.github_bot_package_linked_agents()?;
         let mut rows = self.store.github_bot_package_decisions()?;
         let candidates: BTreeSet<_> = linked.iter().chain(rows.keys()).cloned().collect();
         for agent in candidates {
-            if !self.home.held() {
-                break;
-            }
             let row = rows.get(&agent);
             let has_link = linked.contains(&agent);
-            if !has_link && row.is_none_or(|row| row.decision == Decision::Remove && row.acked) {
+            let moved_away =
+                row.is_some_and(|row| row.acked && row.last_code.as_deref() == Some(AGENT_MOVED));
+            if !has_link
+                && (moved_away
+                    || row.is_none_or(|row| row.decision == Decision::Remove && row.acked))
+            {
                 continue;
             }
             let Some(desired) = self.desired(&agent, has_link) else {
                 // A missing verdict is not a removal, even when a binding disappeared.
-                self.retry |= row.is_some_and(|row| {
+                self.retry |= row.map_or(has_link, |row| {
                     !row.acked && row.last_code.as_deref().is_none_or(Refusal::retryable_code)
                 });
                 continue;
@@ -169,7 +180,7 @@ impl Pass<'_> {
                 Decision::Ensure => assets::CURRENT.number,
                 Decision::Remove => {
                     let Some(row) = row else { continue };
-                    if row.decision == Decision::Remove && row.acked {
+                    if moved_away || (row.decision == Decision::Remove && row.acked) {
                         continue;
                     }
                     row.version
@@ -190,9 +201,6 @@ impl Pass<'_> {
                         acked: false,
                         last_code: None,
                     };
-                    if !self.home.held() {
-                        break;
-                    }
                     self.store.save_github_bot_package_decision(&agent, &row)?;
                     row
                 }
@@ -209,7 +217,7 @@ impl Pass<'_> {
 
     fn desired(&self, agent: &str, linked: bool) -> Option<Decision> {
         let status = self.registry.lookup(agent);
-        if matches!(status, AgentLookup::Unknown | AgentLookup::Unavailable) || !self.home.held() {
+        if matches!(status, AgentLookup::Unknown | AgentLookup::Unavailable) {
             return None;
         }
         match self.registry.residence(agent) {
@@ -219,20 +227,15 @@ impl Pass<'_> {
         }
     }
 
+    /// Whether the instance may run here now: Agents and Projects confirms
+    /// that the Fonso lives here, and no move has frozen its bot.
+    fn runs_here(&self, agent: &str) -> Result<bool, StoreError> {
+        Ok(self.store.github_bot_move_gate(agent)?.is_none()
+            && self.registry.residence(agent) == Residence::Local)
+    }
+
     fn call(&self, op: &str, params: Value) -> Call {
-        let started = Instant::now();
-        let Ok(permit) = self.home.begin_act() else {
-            return Call::NotHome;
-        };
-        let timeout = permit.as_ref().map_or(CALL_BOUND, |(_, remaining)| {
-            CALL_BOUND.min(remaining.saturating_sub(started.elapsed()))
-        });
-        if timeout.is_zero() {
-            return Call::NotHome;
-        }
-        let result = self.peer.call(op, params, timeout);
-        drop(permit);
-        match result {
+        match self.peer.call(op, params, CALL_BOUND) {
             Ok(reply) => Refusal::from_reply(reply).map_or(Call::Applied, Call::Refused),
             Err(error) => Call::Refused(Refusal {
                 code: error.code,
@@ -257,13 +260,12 @@ impl Pass<'_> {
         match &call {
             Call::Applied => self.progress.registered = true,
             Call::Refused(refusal) => self.registration_refusal = Some(refusal.clone()),
-            Call::NotHome => {}
         }
         call
     }
 
     fn apply(&mut self, agent: &str, row: &mut DecisionRow) -> Result<(), StoreError> {
-        let mut retried_stale = false;
+        let mut stale_follows = 0;
         let mut retried_conflict = false;
         let mut retried_not_found = false;
         loop {
@@ -275,7 +277,12 @@ impl Pass<'_> {
                             self.retry = true;
                             return self.record_refusal(agent, row, &refusal);
                         }
-                        Call::NotHome => return Ok(()),
+                    }
+                    // The instance must never run on two computers, so place
+                    // the Fonso again right before each send.
+                    if !self.runs_here(agent)? {
+                        self.retry = true;
+                        return Ok(());
                     }
                     self.call(
                         "flow.instance.ensure",
@@ -301,9 +308,15 @@ impl Pass<'_> {
                         row.decision.as_str(), row.version, row.generation);
                     return Ok(());
                 }
-                Call::NotHome => return Ok(()),
                 Call::Refused(refusal) => refusal,
             };
+            if refusal.code == AGENT_MOVED {
+                row.acked = true;
+                row.last_code = Some(refusal.code);
+                self.store.save_github_bot_package_decision(agent, row)?;
+                diag!(info governance: "GitHub bot package for {agent} moved away with its Fonso; nothing more to do here");
+                return Ok(());
+            }
             let new_generation = match refusal.code.as_str() {
                 "generation_stale" => refusal.detail["current"]
                     .as_i64()
@@ -329,10 +342,12 @@ impl Pass<'_> {
                     retried_conflict = true;
                     continue;
                 }
-                if !retried_stale {
-                    retried_stale = true;
+                stale_follows += 1;
+                if stale_follows < STALE_FOLLOWS {
                     continue;
                 }
+                self.retry = true;
+                return Ok(());
             }
             self.retry |= refusal.retryable();
             return self.record_refusal(agent, row, &refusal);

@@ -47,21 +47,6 @@ pub(crate) trait Composite {
     }
 }
 
-/// Where the connector-home role is checked. The role fences every effect
-/// that reaches a vendor with a stored credential, so the check runs before
-/// the first such effect, and always before the operator is asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConnectorHome {
-    /// Planning itself reads a vendor with a stored credential (a GitHub
-    /// installation listing), so even a preview needs the role, as the manual
-    /// import, probe and bind do.
-    BeforePlanning,
-    /// Only an applied run contacts a vendor or enrolls a credential.
-    BeforeApplying,
-    /// None of the manual steps needs the role, so the composite does not.
-    NotNeeded,
-}
-
 /// The management route a composite command was called on.
 pub(crate) struct Caller<'a> {
     pub route: RouteFrameContext,
@@ -79,27 +64,16 @@ pub(crate) struct Caller<'a> {
 /// its audit row and applies nothing.
 pub(crate) async fn run<P: Composite>(
     caller: Caller<'_>,
-    home: ConnectorHome,
     plan: impl FnOnce() -> Result<P, Value>,
     apply: impl FnOnce(&P) -> Value,
 ) -> Result<Value, ModuleError> {
     let state = caller.state;
-    if home == ConnectorHome::BeforePlanning {
-        if let Some(refusal) = state.runtime.connector_home.refusal() {
-            return Ok(refusal);
-        }
-    }
     let plan = match plan() {
         Ok(plan) => plan,
         Err(response) => return Ok(response),
     };
     if plan.dry_run() || plan.already_satisfied() {
         return Ok(json!({ "result": plan.preview() }));
-    }
-    if home == ConnectorHome::BeforeApplying {
-        if let Some(refusal) = state.runtime.connector_home.refusal() {
-            return Ok(refusal);
-        }
     }
     if operator_confirmation::should_prompt(state, true)
         || !blocking_section(|| plan.repeats_choice(state))

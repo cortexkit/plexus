@@ -22,7 +22,7 @@ fn shipped_sources_never_call_removed_claim_operations() {
     assert!(removed_peer_operations("peer.call(\"role.read\", params);").is_empty());
     let (root, files) = shipped_rust_sources();
     assert!(
-        files.contains(&root.join("crates/plexus-module/src/connector_home.rs")),
+        files.contains(&root.join("crates/plexus-module/src/role_lease.rs")),
         "scan must reach the actual reader"
     );
     let violations: Vec<_> = files

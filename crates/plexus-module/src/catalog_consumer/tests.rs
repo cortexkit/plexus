@@ -199,7 +199,7 @@ async fn published_blob_bytes_fit_the_request_and_reply_contract() {
     for sample in &records[..4] {
         let request = json_text(sample["request_bytes"].as_str().unwrap());
         let result =
-            crate::connector_home::role_reply(json_text(sample["reply_bytes"].as_str().unwrap()))
+            crate::role_lease::role_reply(json_text(sample["reply_bytes"].as_str().unwrap()))
                 .unwrap();
         assert_eq!(request["method"], "catalog.read_blob");
         assert_eq!(request["params"]["sha256"], first["params"]["sha256"]);

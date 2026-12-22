@@ -1,7 +1,7 @@
-use super::{role_reply, ConnectorHome, ROLE};
+use super::{role_reply, RoleLease, GITHUB_WATCH_ROLE};
 use crate::blocking_section;
 use futures_util::future::BoxFuture;
-use plexus_core::credentials::{CkcredRoutePeer, CredentialError, PermanentCredentialError};
+use plexus_core::credentials::{CredentialError, PermanentCredentialError};
 use plexus_core::PlexusStore;
 use serde_json::{json, Value};
 use std::{future, path::Path, sync::Arc, time::Duration};
@@ -49,36 +49,15 @@ enum Exit {
     Stopped,
     Ended(ErrorBody),
     Refused(ErrorBody),
-    Unsupported(ErrorBody),
 }
 
 // If the daemon stops the task before it can run its close path, dropping the
 // consumer releases the route and this guard still invalidates local admission.
-struct Disconnect<'a>(&'a ConnectorHome);
+struct Disconnect<'a>(&'a RoleLease);
 impl Drop for Disconnect<'_> {
     fn drop(&mut self) {
         self.0.gate.disconnect();
     }
-}
-
-/// Run the `connector_home` lease while this computer has a GitHub credential
-/// to serve it with.
-pub(crate) async fn run_connector_home(
-    home: Arc<ConnectorHome>,
-    store: Arc<PlexusStore>,
-    connection_file: &Path,
-    stop: mpsc::Receiver<()>,
-    credentials: Arc<dyn plexus_core::CredentialSource>,
-    vault: Option<Arc<dyn CkcredRoutePeer>>,
-    ready: Option<tokio::sync::watch::Receiver<bool>>,
-) {
-    let eligibility = Eligibility::ConnectorHome(HomeEligibility {
-        credentials,
-        vault,
-        ready,
-        unread: false,
-    });
-    run_role(home, store, connection_file, stop, eligibility).await;
 }
 
 fn github_keys_available(credentials: &dyn plexus_core::CredentialSource) -> Result<bool, Unread> {
@@ -98,7 +77,7 @@ fn github_keys_available(credentials: &dyn plexus_core::CredentialSource) -> Res
 }
 
 pub(crate) async fn run_github_watch(
-    role: Arc<ConnectorHome>,
+    role: Arc<RoleLease>,
     store: Arc<PlexusStore>,
     connection_file: &Path,
     stop: mpsc::Receiver<()>,
@@ -111,19 +90,21 @@ pub(crate) async fn run_github_watch(
         store,
         connection_file,
         stop,
-        Eligibility::GithubWatch(GithubEligibility {
+        Eligibility {
             credentials,
             ready,
             refused: Default::default(),
             overview,
             checked_structure: 0,
             unread: false,
-        }),
+        },
     )
     .await;
 }
 
-struct GithubEligibility {
+/// Which computers may take the role. A computer that isn't eligible doesn't
+/// open the lease route, so Entorhinal never gives it the role.
+struct Eligibility {
     credentials: Arc<dyn plexus_core::CredentialSource>,
     ready: tokio::sync::watch::Receiver<bool>,
     refused: std::collections::BTreeSet<String>,
@@ -132,7 +113,7 @@ struct GithubEligibility {
     unread: bool,
 }
 
-impl GithubEligibility {
+impl Eligibility {
     async fn check(&mut self, store: &Arc<PlexusStore>) -> Option<Ineligible> {
         let result = self.reason(store).await;
         self.unread = result.as_ref().is_some_and(|found| found.unread);
@@ -194,62 +175,34 @@ impl GithubEligibility {
             _ = tokio::time::sleep(wait) => {},
         }
     }
-}
 
-/// The operator's documented GitHub credential. It can be in the vault before
-/// any connection uses it.
-const OPERATOR_GITHUB: &str = "apikey:github";
-
-struct HomeEligibility {
-    credentials: Arc<dyn plexus_core::CredentialSource>,
-    vault: Option<Arc<dyn CkcredRoutePeer>>,
-    ready: Option<tokio::sync::watch::Receiver<bool>>,
-    /// The last check could not get an answer, so ask again soon.
-    unread: bool,
-}
-
-impl HomeEligibility {
-    async fn check(&mut self, store: &Arc<PlexusStore>) -> Option<Ineligible> {
-        let credentials = self.credentials.clone();
-        let vault = self.vault.clone();
-        let store = store.clone();
-        let found = tokio::task::spawn_blocking(move || {
-            github_credential_here(&store, credentials.as_ref(), vault.as_deref())
-        })
-        .await
-        .unwrap_or(Err(Unread));
-        self.unread = found.is_err();
-        match found {
-            Ok(true) => None,
-            Ok(false) => Some(Ineligible {
-                reason: "github_credentials_unavailable",
-                unread: false,
-            }),
-            Err(Unread) => Some(Ineligible {
-                reason: "github_credentials_unreadable",
-                unread: true,
-            }),
-        }
-    }
-
-    async fn next_check(&mut self, store: &PlexusStore) {
-        let wait = if self.unread { RETRY } else { CHECK_CANDIDATE };
-        let ready_closed = tokio::select! {
-            changed = async {
-                match &mut self.ready {
-                    Some(ready) => ready.changed().await,
-                    None => future::pending().await,
+    /// Wait until this computer must close its lease route.
+    async fn wait_until_ineligible(
+        &mut self,
+        role: &RoleLease,
+        store: &Arc<PlexusStore>,
+    ) -> &'static str {
+        let mut logged = false;
+        loop {
+            self.next_check().await;
+            match self.check(store).await {
+                None => logged = false,
+                // The vault restarts often. Moving the role each time would
+                // interrupt GitHub watching on a computer that can still do it.
+                Some(ineligible) if ineligible.unread && role.gate.granted() => {
+                    if !logged {
+                        plexus_core::diag!(warn wire: "{GITHUB_WATCH_ROLE} kept while its eligibility check fails ({})", ineligible.reason);
+                        logged = true;
+                    }
                 }
-            } => changed.is_err(),
-            _ = store.github_handles_changed() => false,
-            _ = tokio::time::sleep(wait) => false,
-        };
-        if ready_closed {
-            // A closed channel reports a change on every poll.
-            self.ready = None;
+                Some(ineligible) => return ineligible.reason,
+            }
         }
     }
 }
+
+/// The operator's documented GitHub credential.
+const OPERATOR_GITHUB: &str = "apikey:github";
 
 /// The store or the vault gave no usable answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -268,48 +221,6 @@ fn github_key_present(
             ),
         ) => Ok(false),
         Err(_) => Err(Unread),
-    }
-}
-
-/// Whether this computer has a GitHub credential that connector home could act
-/// with. A credential that is in the vault but not set up in Plexus yet counts:
-/// importing the first App and adding the first operator GitHub connection both
-/// need the role, so requiring them first would lock out a new installation.
-fn github_credential_here(
-    store: &PlexusStore,
-    credentials: &dyn plexus_core::CredentialSource,
-    vault: Option<&dyn CkcredRoutePeer>,
-) -> Result<bool, Unread> {
-    let mut identities = store.github_identities().map_err(|_| Unread)?;
-    let listed = vault
-        .and_then(|vault| vault.call("credential.list_scoped", json!({})).ok())
-        .and_then(|reply| reply.pointer("/result/credentials")?.as_array().cloned());
-    let mut unread = listed.is_none();
-    // The vault also lists retired records and ones that need a new sign-in.
-    let app_here = listed.iter().flatten().any(|row| {
-        row["state"] == "active"
-            && row["id"].as_str().is_some_and(|id| {
-                id.strip_prefix("github_app:").is_some_and(|slug| {
-                    identities.handles.contains(id)
-                        || crate::web_search_auto::listed_app_id(&row["github_app"], slug).is_some()
-                })
-            })
-    });
-    if app_here {
-        return Ok(true);
-    }
-    identities.connections.insert(OPERATOR_GITHUB.into());
-    for id in &identities.connections {
-        match github_key_present(credentials, id) {
-            Ok(true) => return Ok(true),
-            Ok(false) => {}
-            Err(Unread) => unread = true,
-        }
-    }
-    if unread {
-        Err(Unread)
-    } else {
-        Ok(false)
     }
 }
 
@@ -337,103 +248,50 @@ impl Ineligible {
     }
 }
 
-/// Which computers may take a role. A computer that isn't eligible doesn't open
-/// the lease route, so Entorhinal never gives it the role.
-enum Eligibility {
-    GithubWatch(GithubEligibility),
-    ConnectorHome(HomeEligibility),
-}
-
-impl Eligibility {
-    async fn check(&mut self, store: &Arc<PlexusStore>) -> Option<Ineligible> {
-        match self {
-            Self::GithubWatch(check) => check.check(store).await,
-            Self::ConnectorHome(check) => check.check(store).await,
-        }
-    }
-
-    async fn next_check(&mut self, store: &PlexusStore) {
-        match self {
-            Self::GithubWatch(check) => check.next_check().await,
-            Self::ConnectorHome(check) => check.next_check(store).await,
-        }
-    }
-
-    /// Wait until this computer must close its lease route.
-    async fn wait_until_ineligible(
-        &mut self,
-        home: &ConnectorHome,
-        store: &Arc<PlexusStore>,
-    ) -> &'static str {
-        let mut logged = false;
-        loop {
-            self.next_check(store).await;
-            match self.check(store).await {
-                None => logged = false,
-                // The vault restarts often. Moving the role each time would
-                // interrupt GitHub work on a computer that can still do it.
-                Some(ineligible) if ineligible.unread && home.gate.granted() => {
-                    if !logged {
-                        plexus_core::diag!(warn wire: "{} kept while its eligibility check fails ({})", home.role, ineligible.reason);
-                        logged = true;
-                    }
-                }
-                Some(ineligible) => return ineligible.reason,
-            }
-        }
-    }
-}
-
 async fn run_role(
-    home: Arc<ConnectorHome>,
+    role: Arc<RoleLease>,
     store: Arc<PlexusStore>,
     connection_file: &Path,
     mut stop: mpsc::Receiver<()>,
     mut eligibility: Eligibility,
 ) {
-    let _disconnect = Disconnect(&home);
+    let _disconnect = Disconnect(&role);
     let mut last_error = None;
     loop {
         let ineligible = tokio::select! {
             _ = stop.recv() => return,
             ineligible = eligibility.check(&store) => ineligible,
         };
-        *home.candidate_reason.lock().unwrap() = ineligible.as_ref().map(|found| found.reason);
+        *role.candidate_reason.lock().unwrap() = ineligible.as_ref().map(|found| found.reason);
         if ineligible.is_some() {
             tokio::select! {
                 _ = stop.recv() => return,
-                _ = eligibility.next_check(&store) => continue,
+                _ = eligibility.next_check() => continue,
             }
         }
         let exit = tokio::select! {
-            exit = open(&home, &store, connection_file, &mut stop) => exit,
-            reason = eligibility.wait_until_ineligible(&home, &store) => {
-                *home.candidate_reason.lock().unwrap() = Some(reason);
+            exit = open(&role, &store, connection_file, &mut stop) => exit,
+            reason = eligibility.wait_until_ineligible(&role, &store) => {
+                *role.candidate_reason.lock().unwrap() = Some(reason);
                 Exit::Ended(failure(reason, "this computer is not eligible for the role"))
             },
         };
         // Keep the last refusal while retrying. Only a new outcome replaces it;
         // opening a new route alone says nothing about whether it will be allowed.
-        home.snapshot.lock().unwrap().lease_refusal = match &exit {
-            Exit::Refused(error) | Exit::Unsupported(error) => Some(error.code.clone()),
+        role.snapshot.lock().unwrap().lease_refusal = match &exit {
+            Exit::Refused(error) => Some(error.code.clone()),
             Exit::Stopped | Exit::Ended(_) => None,
         };
-        home.gate.disconnect();
+        role.gate.disconnect();
         match exit {
             Exit::Stopped => return,
-            Exit::Unsupported(error) if home.role == ROLE => {
-                plexus_core::diag!(warn wire: "entorhinal does not support connector-home leases ({}); using role.read", error.code);
-                home.enable_legacy();
-                let _ = blocking_section(|| home.refresh());
-                return;
-            }
-            Exit::Unsupported(error) | Exit::Refused(error) | Exit::Ended(error)
+            Exit::Refused(error) | Exit::Ended(error)
                 if last_error.as_deref() != Some(error.code.as_str()) =>
             {
-                plexus_core::diag!(warn wire: "{} lease unavailable ({})", home.role, error.code);
+                plexus_core::diag!(warn wire: "{GITHUB_WATCH_ROLE} lease unavailable ({})", error.code);
                 last_error = Some(error.code);
             }
-            Exit::Unsupported(_) | Exit::Refused(_) | Exit::Ended(_) => {}
+            Exit::Refused(_) | Exit::Ended(_) => {}
         }
         tokio::select! {
             _ = stop.recv() => return,
@@ -443,7 +301,7 @@ async fn run_role(
 }
 
 async fn open(
-    home: &ConnectorHome,
+    role: &RoleLease,
     store: &PlexusStore,
     connection_file: &Path,
     stop: &mut mpsc::Receiver<()>,
@@ -470,7 +328,7 @@ async fn open(
     let result = match consumer
         .subscribe_route(
             &route,
-            request_bytes("role.lease", json!({"role": home.role})),
+            request_bytes("role.lease", json!({"role": GITHUB_WATCH_ROLE})),
             SubscribeOptions {
                 route_open_timeout: CALL_BOUND,
                 ..Default::default()
@@ -479,7 +337,7 @@ async fn open(
         .await
     {
         Ok(mut stream) => {
-            watch(home, store, &mut stream, stop, |method, params| {
+            watch(role, store, &mut stream, stop, |method, params| {
                 let options = options.clone();
                 let consumer = &consumer;
                 let route = &route;
@@ -498,7 +356,7 @@ async fn open(
         }
         Err(_) => Exit::Ended(unavailable()),
     };
-    home.gate.disconnect();
+    role.gate.disconnect();
     let _ = tokio::time::timeout(
         CALL_BOUND,
         consumer.close_handle(&route, Default::default()),
@@ -508,7 +366,7 @@ async fn open(
 }
 
 async fn watch<'a>(
-    home: &ConnectorHome,
+    role: &RoleLease,
     store: &PlexusStore,
     stream: &mut Subscription,
     stop: &mut mpsc::Receiver<()>,
@@ -521,10 +379,12 @@ async fn watch<'a>(
     let mut yielding = None;
     loop {
         if yielding.is_none() {
-            yielding = home
-                .gate
-                .wait_for_yield()
-                .map(|gen| call("role.lease.yield", json!({"role": home.role, "gen": gen})));
+            yielding = role.gate.wait_for_yield().map(|gen| {
+                call(
+                    "role.lease.yield",
+                    json!({"role": GITHUB_WATCH_ROLE, "gen": gen}),
+                )
+            });
         }
         tokio::select! {
             biased;
@@ -537,21 +397,21 @@ async fn watch<'a>(
                         // A malformed notice still gets an ack if its sequence is readable.
                         if let Some(seq) = serde_json::from_slice::<Value>(&payload).ok()
                             .and_then(|value| value.get("seq").and_then(Value::as_u64)) {
-                            home.gate.disconnect();
-                            let _ = call("role.lease.ack", json!({"role": home.role, "seq": seq})).await;
+                            role.gate.disconnect();
+                            let _ = call("role.lease.ack", json!({"role": GITHUB_WATCH_ROLE, "seq": seq})).await;
                         }
                         return Exit::Ended(malformed());
                     }
                 };
-                home.gate.receive(notice);
-                let mut ack = call("role.lease.ack", json!({"role": home.role, "seq": notice.seq}));
+                role.gate.receive(notice);
+                let mut ack = call("role.lease.ack", json!({"role": GITHUB_WATCH_ROLE, "seq": notice.seq}));
                 let reply = loop {
                     tokio::select! {
                         _ = stop.recv() => return Exit::Stopped,
                         reply = &mut ack => break reply,
                         yielded = yield_reply(&mut yielding) => {
                             yielding = None;
-                            home.gate.finish_yield(yielded);
+                            role.gate.finish_yield(yielded);
                         }
                     }
                 };
@@ -565,7 +425,7 @@ async fn watch<'a>(
                 }
                 last_seq = Some(notice.seq);
                 if highest != Some(notice.gen) {
-                    match blocking_section(|| store.observe_role_generation(home.role, notice.gen)) {
+                    match blocking_section(|| store.observe_role_generation(GITHUB_WATCH_ROLE, notice.gen)) {
                         Ok(true) => highest = Some(notice.gen),
                         Ok(false) => continue,
                         Err(_) => return Exit::Ended(failure("store_failure", "cannot journal role lease generation")),
@@ -573,15 +433,15 @@ async fn watch<'a>(
                 }
                 // Acknowledgement and the generation journal, not just receipt
                 // of a frame, establish the new lease decision.
-                let mut snapshot = home.snapshot.lock().unwrap();
-                home.gate.confirm(notice);
+                let mut snapshot = role.snapshot.lock().unwrap();
+                role.gate.confirm(notice);
                 snapshot.lease_refusal = None;
             }
             yielded = yield_reply(&mut yielding) => {
                 yielding = None;
-                home.gate.finish_yield(yielded);
+                role.gate.finish_yield(yielded);
             }
-            _ = home.gate.drained.notified() => {}
+            _ = role.gate.drained.notified() => {}
             _ = tick.tick() => {}
         }
     }
@@ -599,12 +459,12 @@ async fn yield_reply(pending: &mut Option<Reply<'_>>) -> Option<bool> {
 
 fn ended(end: SubscriptionEnd, got_notice: bool) -> Exit {
     match end {
-        SubscriptionEnd::Error(error) => lease_reply_error(error, got_notice),
+        SubscriptionEnd::Error(error) => lease_reply_error(error),
         // Some management handlers encode the refusal in a unary reply instead
         // of sending an Error frame. Never accept a unary success as a watch.
         SubscriptionEnd::Response(bytes) if !got_notice => {
             match serde_json::from_slice(&bytes).map(role_reply) {
-                Ok(Err(error)) => lease_reply_error(error, false),
+                Ok(Err(error)) => lease_reply_error(error),
                 _ => Exit::Ended(malformed()),
             }
         }
@@ -612,9 +472,8 @@ fn ended(end: SubscriptionEnd, got_notice: bool) -> Exit {
     }
 }
 
-fn lease_reply_error(error: ErrorBody, got_notice: bool) -> Exit {
+fn lease_reply_error(error: ErrorBody) -> Exit {
     match error.code.as_str() {
-        "unknown_method" | "unsupported" if !got_notice => Exit::Unsupported(error),
         // A route failure can arrive as an error frame without a target reply.
         "unavailable"
         | "timeout"

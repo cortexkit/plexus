@@ -2,8 +2,6 @@
 //! Obtains credentials from ck-bus, the NATS credential module, over subc,
 //! the module supervisor. Never logs credential material and drains the store's
 //! outbox markers to JetStream.
-//! Connector home is the claim in engram that this machine may contact outside
-//! services; Plexus blocks outward effects unless it holds the claim.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -957,8 +955,7 @@ pub(crate) fn spawn_outbox_drain(
                     // Share the session with route facts, the change watch, the
                     // module-event reader and revocations. The durable readers
                     // bind this computer's own JetStream, so they see every event
-                    // published here. Each wake's outside acts pass their own
-                    // connector-home check.
+                    // published here.
                     if let Some(client) = &active.client {
                         state.runtime.route_facts.bind(client);
                         // Startup can observe offers before this binding exists.

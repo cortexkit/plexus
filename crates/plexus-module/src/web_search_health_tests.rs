@@ -27,7 +27,7 @@ fn state_of(runtime: ModuleRuntime) -> ModuleState {
 /// answers a health check.
 fn web_search_health(state: &ModuleState) -> Value {
     refresh_store_health(state, &health_probe_principals(state));
-    let report = serde_json::to_value(connector_home_health(state)).unwrap();
+    let report = serde_json::to_value(health_report(state)).unwrap();
     report["metrics"]["webSearch"].clone()
 }
 
@@ -295,7 +295,7 @@ async fn a_provider_whose_only_connection_is_disabled_has_no_connection_present(
 async fn health_is_null_until_the_store_is_read() {
     let fixture = Fixture::new("health-unread");
     let state = state_of(fixture.runtime());
-    let before_refresh = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let before_refresh = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(before_refresh["metrics"]["webSearch"], Value::Null);
     assert!(web_search_health(&state)["providers"].is_array());
 }

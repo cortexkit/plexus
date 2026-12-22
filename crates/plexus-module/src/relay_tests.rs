@@ -14,11 +14,10 @@ include!("review_event_tests.rs");
 use crate::test_logging as diagnostic_logging;
 
 #[tokio::test]
-async fn both_relay_sources_stand_by_when_only_connector_home_is_held() {
+async fn both_relay_sources_stand_by_without_the_watch_role() {
     let (_scratch, store) = test_store("relay-independent-watch-gate");
     let mut runtime = crate::runtime_for_test(store);
-    assert!(runtime.connector_home.held());
-    runtime.watch_github = Arc::new(ConnectorHome::unavailable());
+    runtime.watch_github = Arc::new(RoleLease::unavailable());
     let state = Arc::new(ModuleState {
         runtime,
         health: Arc::new(crate::health::HealthState::new()),
@@ -115,7 +114,7 @@ async fn regression_silent_websocket_has_a_receive_deadline() {
     let (_scratch, store, _) = fixture("relay_silent_peer");
     let (socket, mut server) = memory_sockets().await;
     server.send(Message::Text(hello().into())).await.unwrap();
-    let home = Arc::new(ConnectorHome::test_admitted());
+    let home = Arc::new(RoleLease::test_admitted());
     let status = Status::default();
     let started = tokio::time::Instant::now();
     let failure = tokio::time::timeout(
@@ -132,7 +131,7 @@ async fn regression_silent_websocket_has_a_receive_deadline() {
 }
 
 #[test]
-fn regression_supersede_names_the_other_connector_home() {
+fn regression_supersede_names_the_other_computer() {
     let status = Status::default();
     status.superseded();
     assert!(status.degraded_message().unwrap().contains("another"));
@@ -176,7 +175,7 @@ async fn pongs_keep_connection_alive(real_delay: bool) {
         }
         server_socket.close(None).await.unwrap();
     });
-    let home = Arc::new(ConnectorHome::test_admitted());
+    let home = Arc::new(RoleLease::test_admitted());
     let started = tokio::time::Instant::now();
     assert_eq!(
         consume(socket, store, &Status::default(), &home).await,
@@ -251,7 +250,7 @@ async fn relay_wss_offers_hybrid_key_exchange_first() {
         "wss://{}/v1/relay/github/ws",
         listener.local_addr().unwrap()
     );
-    let home = Arc::new(ConnectorHome::test_admitted());
+    let home = Arc::new(RoleLease::test_admitted());
     let (result, ()) = tokio::join!(
         dial(&url, b"opaque-token", &home),
         plexus_core::tls::assert_hybrid_client_hello(listener)
@@ -276,7 +275,7 @@ async fn local_hello_store_failure_does_not_blame_relay_protocol() {
             "local store failure must not send protocol close 4400"
         );
     });
-    let home = Arc::new(ConnectorHome::test_admitted());
+    let home = Arc::new(RoleLease::test_admitted());
     let socket = bounded(dial(&url, b"opaque-token", &home)).await.unwrap();
     assert_eq!(
         bounded(consume(socket, store, &Status::default(), &home)).await,
@@ -483,7 +482,7 @@ async fn replay_using_status(
         }
         let _ = socket.close(None).await;
     });
-    let home = Arc::new(ConnectorHome::test_admitted());
+    let home = Arc::new(RoleLease::test_admitted());
     let socket = bounded(dial(&url, b"opaque-relay-token", &home))
         .await
         .unwrap();
@@ -1263,7 +1262,7 @@ async fn losing_home_after_relay_commit_closes_without_acknowledging() {
         held: true.into(),
         reads: 0.into(),
     });
-    let home = Arc::new(ConnectorHome::new(claim.clone()));
+    let home = Arc::new(RoleLease::new(claim.clone()));
     home.refresh().unwrap();
     let status = Status::default();
     let refresh = home.clone();
@@ -1508,7 +1507,7 @@ async fn revoked_4001_never_reports_vault_auth_failure_or_retries_same_bytes() {
             &url,
             store,
             task_credentials,
-            Arc::new(ConnectorHome::test_admitted()),
+            Arc::new(RoleLease::test_admitted()),
             &task_status,
             rx,
         )
@@ -1548,11 +1547,11 @@ struct Claim {
     held: std::sync::atomic::AtomicBool,
     reads: std::sync::atomic::AtomicUsize,
 }
-impl crate::connector_home::RolePeer for Claim {
+impl crate::role_lease::RolePeer for Claim {
     fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(
-            json!({"role":"connector_home","epoch":1,"known":true,"stale":false,"holder":null,"holder_name":null,"source":"cloud","held_here":self.held.load(std::sync::atomic::Ordering::SeqCst)}),
+            json!({"role":"watch.github","epoch":1,"known":true,"stale":false,"holder":null,"holder_name":null,"source":"cloud","held_here":self.held.load(std::sync::atomic::Ordering::SeqCst)}),
         )
     }
 }
@@ -1602,7 +1601,7 @@ async fn standby_relay_skips_credentials_and_warns_neither_source() {
 
     diagnostic_logging::init_child();
     let (_scratch, store, _) = relay_log_fixture("relay-standby-log");
-    let home = Arc::new(ConnectorHome::new(Arc::new(Claim {
+    let home = Arc::new(RoleLease::new(Arc::new(Claim {
         held: false.into(),
         reads: 0.into(),
     })));
@@ -1647,7 +1646,7 @@ async fn standby_relay_skips_credentials_and_warns_neither_source() {
 }
 
 #[tokio::test]
-async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
+async fn the_watch_role_is_checked_before_dial_and_again_on_superseded() {
     use std::sync::atomic::Ordering::SeqCst;
     struct RetryCredentials {
         source: StubCredentialSource,
@@ -1676,7 +1675,7 @@ async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
         held: false.into(),
         reads: 0.into(),
     });
-    let home = Arc::new(ConnectorHome::new(claim.clone()));
+    let home = Arc::new(RoleLease::new(claim.clone()));
     let listener = Arc::new(TcpListener::bind("127.0.0.1:0").await.unwrap());
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
     let initial_listener = listener.clone();
@@ -1689,7 +1688,7 @@ async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
     initial_server.abort();
     assert!(
         matches!(result, Err(Failure::NotHome)),
-        "connector home must fence dial before network contact"
+        "the role must fence dial before network contact"
     );
     assert_eq!(claim.reads.load(SeqCst), 1);
     claim.held.store(true, SeqCst);
@@ -1736,13 +1735,13 @@ async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
     .await;
     assert!(
         refreshed_before_retry && !*home_changes.borrow(),
-        "4009 must immediately recheck connector home"
+        "4009 must immediately recheck the role"
     );
     wait_state(&status, State::NotHome).await;
     assert_eq!(
         claim.reads.load(SeqCst),
         4,
-        "4009 must immediately recheck connector home"
+        "4009 must immediately recheck the role"
     );
     assert_eq!(status.degraded_message(), None);
     drop(stop);
@@ -1779,12 +1778,7 @@ async fn unknown_source_http_is_not_credential_rejection() {
         socket.write_all(format!("HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         socket.shutdown().await.unwrap();
     });
-    let result = bounded(dial(
-        &url,
-        b"secret",
-        &Arc::new(ConnectorHome::test_admitted()),
-    ))
-    .await;
+    let result = bounded(dial(&url, b"secret", &Arc::new(RoleLease::test_admitted()))).await;
     assert!(
         matches!(result, Err(Failure::SourceNotServed)),
         "unknown source must not be classified as a credential refusal"
@@ -1867,7 +1861,7 @@ async fn relay_4001_logs_one_redacted_rejection_transition() {
             &url,
             store,
             credentials,
-            Arc::new(ConnectorHome::test_admitted()),
+            Arc::new(RoleLease::test_admitted()),
             &task_status,
             rx,
         )
@@ -1938,7 +1932,7 @@ async fn relay_credential_never_appears_in_logs_even_with_transport_trace() {
     let socket = bounded(dial(
         &url,
         secret.as_bytes(),
-        &Arc::new(ConnectorHome::test_admitted()),
+        &Arc::new(RoleLease::test_admitted()),
     ))
     .await
     .unwrap();
@@ -1973,7 +1967,7 @@ async fn relay_credential_never_appears_in_logs_even_with_transport_trace() {
         bounded(dial(
             &url,
             secret.as_bytes(),
-            &Arc::new(ConnectorHome::test_admitted())
+            &Arc::new(RoleLease::test_admitted())
         ))
         .await,
         Err(Failure::Rejected(RejectionCause::Http401AtConnect))
@@ -2267,7 +2261,7 @@ async fn rejected_credential_is_reread_with_backoff_and_only_new_bytes_reconnect
             &url,
             store,
             provider,
-            Arc::new(ConnectorHome::test_admitted()),
+            Arc::new(RoleLease::test_admitted()),
             &task_status,
             rx,
         )
@@ -2344,7 +2338,7 @@ async fn rejected_credential_is_reread_with_backoff_and_only_new_bytes_reconnect
 async fn protocol_ping_is_sent_every_thirty_seconds() {
     let (_scratch, store, _) = fixture("relay-ping");
     let (socket, mut server) = memory_sockets().await;
-    let home = Arc::new(ConnectorHome::test_admitted());
+    let home = Arc::new(RoleLease::test_admitted());
     let status = Arc::new(Status::default());
     let task_status = status.clone();
     let task = tokio::spawn(async move { consume(socket, store, &task_status, &home).await });
@@ -2421,7 +2415,7 @@ async fn an_unserved_source_is_retried_after_the_recheck_interval() {
             Arc::new(StubCredentialSource::with_default_success(
                 b"secret".to_vec(),
             )),
-            Arc::new(ConnectorHome::test_admitted()),
+            Arc::new(RoleLease::test_admitted()),
             &task_status,
             rx,
         )
@@ -2464,7 +2458,7 @@ async fn a_legacy_role_read_wakes_the_standby_relay() {
         held: false.into(),
         reads: 0.into(),
     });
-    let home = Arc::new(ConnectorHome::new(claim.clone()));
+    let home = Arc::new(RoleLease::new(claim.clone()));
     home.refresh().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
@@ -3095,7 +3089,7 @@ async fn relay_polling_normal_disconnect_catches_up_once_and_reconnects_fresh() 
             Arc::new(StubCredentialSource::with_default_success(
                 b"secret".to_vec(),
             )),
-            Arc::new(ConnectorHome::test_admitted()),
+            Arc::new(RoleLease::test_admitted()),
             &task_status,
             rx,
         )
@@ -3238,11 +3232,11 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
         }
     }
     struct PreparedHome(tokio::sync::mpsc::UnboundedSender<()>);
-    impl crate::connector_home::RolePeer for PreparedHome {
+    impl crate::role_lease::RolePeer for PreparedHome {
         fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
             let _ = self.0.send(());
             Ok(
-                json!({"role":"connector_home","epoch":1,"known":true,"stale":false,
+                json!({"role":"watch.github","epoch":1,"known":true,"stale":false,
                 "holder":null,"holder_name":null,"source":"cloud","held_here":true}),
             )
         }
@@ -3266,8 +3260,8 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     let task_status = status.clone();
     let task_store = store.clone();
     let (ready, mut preparation) = tokio::sync::mpsc::unbounded_channel();
-    let home = Arc::new(ConnectorHome::new(Arc::new(PreparedHome(ready))));
-    // Refresh ConnectorHome and drain its initial readiness signal before
+    let home = Arc::new(RoleLease::new(Arc::new(PreparedHome(ready))));
+    // Refresh RoleLease and drain its initial readiness signal before
     // starting run, so that signal cannot satisfy a later pre-dial wait.
     home.refresh().unwrap();
     preparation.try_recv().unwrap();
@@ -3868,7 +3862,7 @@ async fn relay_drops_are_debug_and_hourly_summary_counts_committed_activity() {
         "ws://127.0.0.1:0",
         store,
         Arc::new(StubCredentialSource::with_default_success(b"test".to_vec())),
-        Arc::new(ConnectorHome::test_admitted()),
+        Arc::new(RoleLease::test_admitted()),
         &status,
         rx,
     );

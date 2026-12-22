@@ -52,7 +52,7 @@ impl Fleet for EntorhinalFleet<'_> {
             let reply = peer
                 .call_service(FLEET_IDENTITY, json!({}))
                 .map_err(|_| fleet_unavailable())?;
-            crate::connector_home::role_reply(reply).map_err(|_| fleet_unavailable())
+            crate::role_lease::role_reply(reply).map_err(|_| fleet_unavailable())
         })
         .await
         .map_err(|_| fleet_unavailable())?

@@ -228,17 +228,8 @@ async fn route_goodbye_removes_only_its_epoch() {
 }
 
 #[test]
-fn unknown_tools_require_connector_home() {
-    assert!(
-        connector_home::tool_effect("future_tool", None),
-        "unknown tools must fail closed"
-    );
-    assert!(!connector_home::tool_effect("events_get", None));
-}
-
-#[test]
 fn body_error_from_role_peer_is_not_a_success() {
-    let error = connector_home::role_reply(
+    let error = role_lease::role_reply(
         json!({"error":{"code":"claim_integrity_failed","message":"invalid evidence"}}),
     )
     .unwrap_err();
@@ -247,7 +238,7 @@ fn body_error_from_role_peer_is_not_a_success() {
         "role body errors must retain their refusal code"
     );
     assert_eq!(
-        connector_home::role_reply(json!({"result":{"epoch":9}})).unwrap(),
+        role_lease::role_reply(json!({"result":{"epoch":9}})).unwrap(),
         json!({"epoch":9})
     );
 }
@@ -257,7 +248,7 @@ fn health_report_reads_the_last_store_snapshot() {
     let state = state();
     *state.health.store_metrics.lock().unwrap() =
         json!({"outboxDepth":17,"effectiveCiCadenceS":300});
-    let report = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let report = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(
         report["metrics"]["outboxDepth"], 17,
         "control health must read the cache, not SQLite"

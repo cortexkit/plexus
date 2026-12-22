@@ -54,6 +54,13 @@ pub(crate) fn with_github_watch_leg<T>(
     call()
 }
 
+/// Run `call` as the GitHub watcher sends its polls, for tests of what the
+/// `watch.github` role gates.
+#[cfg(any(test, feature = "test-support"))]
+pub fn as_github_watch_leg_for_test<T>(connection_id: &str, call: impl FnOnce() -> T) -> T {
+    with_github_watch_leg(GithubWatchLeg::Watching, connection_id, call)
+}
+
 /// Fence each outbound leg after its local preparation and connection locks.
 /// The gate is asked with the leg's connection id. It admits a leg that needs
 /// no fleet role without a permit or a timeout clamp.

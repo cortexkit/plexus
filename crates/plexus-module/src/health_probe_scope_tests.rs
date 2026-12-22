@@ -440,15 +440,14 @@ async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
     );
 }
 
-/// Plugins and search providers use this computer's own sign-ins, so a
-/// computer without the connector home still probes (and counts) them, while
-/// a GitHub connection that needs the lease is neither probed nor counted.
+/// Every connection uses this computer's own sign-in, operator GitHub ones
+/// included, so a computer without any role probes and counts them all.
 #[test]
-fn without_the_connector_home_only_connections_that_need_no_lease_are_probed() {
+fn every_connection_is_probed_without_a_role() {
     use subc_protocol::session::ModuleControlResponse;
 
     let store = Arc::new(crate::test_support::open_memory_store(format!(
-        "probe-no-home-{}",
+        "probe-no-role-{}",
         std::process::id()
     )));
     let manifest_source = std::fs::read_to_string(
@@ -473,7 +472,7 @@ fn without_the_connector_home_only_connections_that_need_no_lease_are_probed() {
         )
         .expect("connection");
     let ticket = store
-        .create_binding_ticket("direct", "conn-rest", b"test:probe-no-home-handle")
+        .create_binding_ticket("direct", "conn-rest", b"test:probe-no-role-handle")
         .expect("binding ticket");
     store
         .connect_with_ticket("direct", &ticket.ticket_id)
@@ -487,12 +486,12 @@ fn without_the_connector_home_only_connections_that_need_no_lease_are_probed() {
         .expect("activate github connection");
 
     let mut runtime = runtime_for_test(Arc::clone(&store));
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    runtime.without_a_role();
     let state = ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,
     };
-    assert!(!state.runtime.connector_home.held());
+    assert!(!state.runtime.watch_github.held());
 
     run_health_probes(&state);
 
@@ -504,7 +503,7 @@ fn without_the_connector_home_only_connections_that_need_no_lease_are_probed() {
             .expect("metrics present")
             .get("connections")
             .and_then(serde_json::Value::as_u64),
-        Some(1),
-        "only the search provider connection is probed without the lease"
+        Some(2),
+        "the search provider's and the operator's GitHub connection"
     );
 }

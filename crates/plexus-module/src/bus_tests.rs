@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 fn current_health(state: &ModuleState) -> subc_protocol::session::ModuleControlResponse {
     state.health.stamp_heartbeat();
-    crate::connector_home_health(state)
+    crate::health_report(state)
 }
 
 async fn test_connection(url: String) -> (NatsConnection, AccountNames) {
@@ -737,10 +737,10 @@ async fn insert_test_event_commits_under_the_seeded_connection() {
 }
 
 struct Claim(std::sync::atomic::AtomicBool);
-impl crate::connector_home::RolePeer for Claim {
+impl crate::role_lease::RolePeer for Claim {
     fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
         Ok(
-            json!({"role":"connector_home","epoch":1,"known":true,"stale":false,"holder":null,"holder_name":null,"source":"cloud", "held_here":self.0.load(std::sync::atomic::Ordering::SeqCst)}),
+            json!({"role":"watch.github","epoch":1,"known":true,"stale":false,"holder":null,"holder_name":null,"source":"cloud", "held_here":self.0.load(std::sync::atomic::Ordering::SeqCst)}),
         )
     }
 }
@@ -748,7 +748,7 @@ impl crate::connector_home::RolePeer for Claim {
 struct FlipPublisher {
     inner: MockPublisher,
     claim: Arc<Claim>,
-    home: Arc<crate::connector_home::ConnectorHome>,
+    home: Arc<crate::role_lease::RoleLease>,
 }
 #[async_trait]
 impl EventPublisher for FlipPublisher {
@@ -770,7 +770,7 @@ impl EventPublisher for FlipPublisher {
 struct FixtureSessions {
     publisher: MockPublisher,
     claim: Arc<Claim>,
-    home: Arc<crate::connector_home::ConnectorHome>,
+    home: Arc<crate::role_lease::RoleLease>,
     flip_at_setup: bool,
     opened: Arc<tokio::sync::Notify>,
 }
@@ -802,10 +802,10 @@ impl SessionFactory for FixtureSessions {
 
 /// The outbox session runs on every computer: GitHub event rows exist only
 /// where polls and relays (which need the lease) wrote them, and the rest are
-/// this computer's own notices. Losing the connector home while the session
+/// this computer's own notices. Losing `watch.github` while the session
 /// opens, or after the first publish's ack, therefore publishes every row.
 #[tokio::test]
-async fn task_publishes_the_whole_outbox_when_the_connector_home_is_lost() {
+async fn task_publishes_the_whole_outbox_when_the_watch_role_is_lost() {
     for setup in [true, false] {
         let (_scratch, store) = test_store(if setup { "claim_setup" } else { "claim_batch" });
         let sub = seed_connection_and_subscription(&store, "conn-1");
@@ -820,10 +820,10 @@ async fn task_publishes_the_whole_outbox_when_the_connector_home_is_lost() {
             );
         }
         let claim = Arc::new(Claim(std::sync::atomic::AtomicBool::new(true)));
-        let home = Arc::new(crate::connector_home::ConnectorHome::new(claim.clone()));
+        let home = Arc::new(crate::role_lease::RoleLease::new(claim.clone()));
         home.refresh().unwrap();
         let mut runtime = crate::runtime_for_test(store.clone());
-        runtime.connector_home = home.clone();
+        runtime.watch_github = home.clone();
         let state = Arc::new(ModuleState {
             runtime,
             health: Arc::new(crate::health::HealthState::new()),
@@ -853,7 +853,7 @@ async fn task_publishes_the_whole_outbox_when_the_connector_home_is_lost() {
         assert_eq!(
             publisher.published.lock().unwrap().len(),
             3 * plexus_core::event_key::PUBLISHED_EVENT_VERSIONS.len(),
-            "losing the connector home must not fence the outbox"
+            "losing the role must not fence the outbox"
         );
         assert_eq!(store.drain_event_outbox(50).unwrap().len(), 0);
     }
@@ -1248,10 +1248,10 @@ async fn bus_state_signals_report_transport_loss_until_recovery_but_ignore_idle_
     assert_eq!(status(), HealthStatus::Ok);
 }
 
-/// A computer that does not hold the connector home still drains its outbox:
+/// A computer that does not hold `watch.github` still drains its outbox:
 /// an existing backlog is published without waiting for the role.
 #[tokio::test]
-async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
+async fn drain_publishes_an_existing_backlog_without_a_role() {
     let (_scratch, store) = test_store("drain-claim-gain");
     let sub = seed_connection_and_subscription(&store, "conn-1");
     insert_test_event(
@@ -1264,10 +1264,10 @@ async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
     );
     store.outbox_committed().await;
     let claim = Arc::new(Claim(std::sync::atomic::AtomicBool::new(false)));
-    let home = Arc::new(crate::connector_home::ConnectorHome::new(claim.clone()));
+    let home = Arc::new(crate::role_lease::RoleLease::new(claim.clone()));
     home.refresh().unwrap();
     let mut runtime = crate::runtime_for_test(store.clone());
-    runtime.connector_home = home.clone();
+    runtime.watch_github = home.clone();
     let state = Arc::new(ModuleState {
         runtime,
         health: Arc::new(crate::health::HealthState::new()),
@@ -1303,7 +1303,7 @@ async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
     assert!(!home.held());
     drop(shutdown);
     task.await.unwrap();
-    woke.expect("the drain must run without the connector home");
+    woke.expect("the drain must run without the role");
 }
 
 async fn wait_for_outbox_empty(store: &Arc<PlexusStore>, limit: usize) {

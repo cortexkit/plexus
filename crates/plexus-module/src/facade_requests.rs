@@ -65,12 +65,11 @@ pub(super) fn facade_requests_approve(call: &FacadeArguments<'_>) -> Result<Valu
         // transport and, for a request raised under a daemon scope, waits
         // on the daemon's scope.describe reply.
         blocking_section(|| {
-            match super::connector_home::with_local_bot(|| {
-                state
-                    .runtime
-                    .engine
-                    .approve_request(principal_key, request_id, principal_key)
-            }) {
+            match state
+                .runtime
+                .engine
+                .approve_request(principal_key, request_id, principal_key)
+            {
                 Ok(outcome) => dispatch_response(outcome),
                 Err(denial) => denial_response(&denial),
             }

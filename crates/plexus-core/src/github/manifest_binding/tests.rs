@@ -1463,6 +1463,38 @@ fn a_pending_proposal_of_a_fonso_elsewhere_does_not_hold_back_local_bots() {
     );
 }
 
+/// The App key is in the vaults of two computers, each with its own store and
+/// its own approvals. The person must get each card once.
+#[test]
+fn two_computers_with_the_same_app_key_file_each_card_once_across_a_move() {
+    let (mut old, mut new) = (Fixture::new(), Fixture::new());
+    let filed = |old: &Fixture, new: &Fixture| (old.cards.filed.get(), new.cards.filed.get());
+    let mut at = NOW;
+    let mut discover = |old: &mut Fixture, new: &mut Fixture| {
+        for computer in [old, new] {
+            computer.pass().discover(at).unwrap();
+        }
+        at += DISCOVERY_INTERVAL.as_millis() as i64;
+    };
+    new.lives_here.store(false, Ordering::SeqCst);
+    discover(&mut old, &mut new);
+    assert_eq!(filed(&old, &new), (1, 0), "before the move");
+
+    // A bot with an open card can't start moving, so the old computer has none.
+    let mut fresh = Fixture::new();
+    std::mem::swap(&mut old, &mut fresh);
+    for computer in [&old, &new] {
+        computer.lives_here.store(false, Ordering::SeqCst);
+    }
+    discover(&mut old, &mut new);
+    assert_eq!(filed(&old, &new), (0, 0), "while the bot moves");
+    assert_eq!(old.reader.calls.get() + new.reader.calls.get(), 0);
+
+    new.lives_here.store(true, Ordering::SeqCst);
+    discover(&mut old, &mut new);
+    assert_eq!(filed(&old, &new), (0, 1), "after the move");
+}
+
 #[test]
 fn a_move_during_listing_prevents_proposal_and_local_progress() {
     let mut f = Fixture::new();

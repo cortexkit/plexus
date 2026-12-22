@@ -1098,7 +1098,6 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             ADMIN_AGENT_POLICY_PREVIEW_OP,
             ADMIN_AGENT_POLICY_ENABLE_OP,
             ADMIN_AGENT_POLICY_DISABLE_OP,
-            crate::connector_home::STATUS_OP,
             crate::relay::STATUS_OP,
         ]
     );

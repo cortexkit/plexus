@@ -137,10 +137,9 @@ impl Reconciler {
         }
     }
 
-    /// Whether a re-list is due. App import retries count only on the
-    /// connector home, the one computer that imports Apps.
-    fn due(&self, now: i64, home: bool) -> bool {
-        (home && self.apps.due(now)) || self.retries.values().any(|(next, _)| *next <= now)
+    /// Whether a re-list is due.
+    fn due(&self, now: i64) -> bool {
+        self.apps.due(now) || self.retries.values().any(|(next, _)| *next <= now)
     }
 
     fn list_and_reconcile(
@@ -191,18 +190,14 @@ impl Reconciler {
         notice: bool,
         app_clock: &dyn Fn() -> i64,
     ) -> Result<(), cortexkit_store::StoreError> {
-        // GitHub App import and the relay's App ID check serve the fleet's
-        // GitHub watching and need the connector home. Search provider
-        // connections use this computer's own keys and are kept on every
-        // computer.
-        if state.runtime.connector_home.held() {
-            if let Some(ids) = listed_app_ids(reply) {
-                if let Err(error) = state.health.relay.observe_app_ids(state.store(), ids) {
-                    diag!(warn relay: "could not cross-check vault App IDs: {error}");
-                }
+        // Everything here uses this computer's own vault and store. The App
+        // import itself takes only Apps whose Fonso lives here.
+        if let Some(ids) = listed_app_ids(reply) {
+            if let Err(error) = state.health.relay.observe_app_ids(state.store(), ids) {
+                diag!(warn relay: "could not cross-check vault App IDs: {error}");
             }
-            self.apps.reconcile(state, reply, app_clock);
         }
+        self.apps.reconcile(state, reply, app_clock);
         let active = match active_keys(reply) {
             Ok(active) => active,
             Err(()) => {
@@ -321,7 +316,6 @@ fn spawn_with_reconnect_delay(
             if let Ok(mut watch) = watch {
                 let mut tick = tokio::time::interval(Duration::from_secs(1));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                let mut was_home = state.runtime.connector_home.held();
                 loop {
                     tokio::select! {
                         _ = stop.recv() => return,
@@ -329,20 +323,16 @@ fn spawn_with_reconnect_delay(
                             let Some(event) = event else { break };
                             if unknown_method(&event) { reconcile.unsupported(); break; }
                             if event["kind"] != "changed" { break; }
-                            // Both consumers use the same vault watch. Plugins
-                            // re-list their own scoped view even off connector-home.
+                            // Plugins share this vault watch and re-list their
+                            // own scoped view.
                             state.runtime.catalog_plugin_wakes.vault.notify_one();
                             blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), plexus_core::storage::now_ms(), true));
                         }
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
-                            let home = state.runtime.connector_home.held();
-                            // Gaining the connector home re-lists at once so
-                            // the GitHub App import catches up.
-                            if reconcile.due(now, home) || (home && !was_home) {
+                            if reconcile.due(now) {
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
                             }
-                            was_home = home;
                         }
                     }
                 }

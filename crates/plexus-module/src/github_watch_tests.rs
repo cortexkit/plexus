@@ -1239,13 +1239,9 @@ async fn wire_vectors_match_the_flow_handler() {
 
 fn non_holder() -> Fixture {
     let mut fixture = Fixture::new();
-    let runtime = &mut Arc::get_mut(&mut fixture.runtime).unwrap().runtime;
-    let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    runtime.engine = runtime
-        .engine
-        .clone()
-        .with_connector_home_guard(home.governance_guard(fixture.store.clone()));
-    runtime.connector_home = home.clone();
-    runtime.watch_github = home;
+    Arc::get_mut(&mut fixture.runtime)
+        .unwrap()
+        .runtime
+        .without_a_role();
     fixture
 }

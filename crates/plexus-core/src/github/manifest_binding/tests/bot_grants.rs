@@ -11,6 +11,8 @@ fn local(_: &str) -> BotResidence {
 }
 
 fn grants_view(repositories: &[&str]) -> ActiveBotGrants {
+    let mut repositories = repositories.to_vec();
+    repositories.sort_unstable();
     decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
         {"service":"github","agent":AGENT,"identity":format!("github_app:{SLUG}"),"resources":repositories}
     ]}})).unwrap()

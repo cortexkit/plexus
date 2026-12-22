@@ -105,12 +105,8 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     {
         return json!({"error": {"code": code, "message": code, "elicitation_id": elicitation_id}});
     }
-    if let plexus_core::Denial::ConnectorHomeNotHeld { state } = denial {
-        if state.pointer("/error/code").and_then(Value::as_str) == Some("request_deadline_exceeded")
-        {
-            return state.clone();
-        }
-        return json!({"error":{"code":"connector_home_not_held", "message":format!("connector home not held: {state}"),"connectorHome":state,"transmission":"not_sent"}});
+    if *denial == plexus_core::Denial::RequestDeadlineExceeded {
+        return plexus_core::governance::request_deadline_refusal();
     }
     let mut response = json!({
         "error": {

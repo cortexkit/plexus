@@ -1,15 +1,14 @@
 use super::*;
 use crate::test_fixtures::entorhinal_wire::{accept_route, recv, send, EPOCH, LIMIT};
 use crate::{
-    connector_home::{RolePeer, GITHUB_WATCH_ROLE},
     github_read_frame_tests::github_watch_tests::{ensure, Fixture},
+    role_lease::RolePeer,
 };
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::credentials::{
-    CkcredRouteError, ResolvedCredential, StubCredentialSource, TransientCredentialError,
+    ResolvedCredential, StubCredentialSource, TransientCredentialError,
 };
 use plexus_core::rest_api::RestConfig;
-use plexus_core::storage::github_store::GithubHandle;
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     CredentialSource, McpRemoteTransport, RestTransport, TransmissionState, Transport,
@@ -29,7 +28,7 @@ const CHANNEL: u16 = 33;
 const WAITING: &str = "Waiting for Agents and Projects to allow GitHub watching.";
 
 fn health(state: &crate::ModuleState) -> Value {
-    serde_json::to_value(crate::background::connector_home_health(state)).unwrap()
+    serde_json::to_value(crate::background::health_report(state)).unwrap()
 }
 
 async fn wait_until(message: &str, mut condition: impl FnMut() -> bool) {
@@ -57,10 +56,9 @@ async fn refuse_watch(rig: &mut Rig) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_refusal_is_healthy_and_retry_starts_polling_and_both_relays() {
     let mut watching = outside_watch_fixture().await;
-    let mut rig = Rig::for_role(100_000, GITHUB_WATCH_ROLE, Some(watching.store.clone())).await;
+    let mut rig = Rig::with_store(100_000, Some(watching.store.clone())).await;
     let runtime = &mut Arc::get_mut(&mut watching.runtime).unwrap().runtime;
-    runtime.connector_home = Arc::new(ConnectorHome::unavailable());
-    runtime.watch_github = rig.home.clone();
+    runtime.watch_github = rig.role.clone();
     runtime.fleet_watch_ready = Some(tokio::sync::watch::channel(true).0);
     let state = watching.runtime.clone();
     let github = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -94,7 +92,7 @@ async fn github_refusal_is_healthy_and_retry_starts_polling_and_both_relays() {
     assert_eq!(report["summary"], WAITING);
     assert_eq!(report["metrics"]["watchGithub"]["candidate"], true);
     assert_eq!(report["metrics"]["watchGithub"]["state"], "not_held");
-    assert!(rig.home.begin_act().is_err());
+    assert!(rig.role.begin_act().is_err());
     assert!(!watching
         .mock
         .requests()
@@ -103,8 +101,7 @@ async fn github_refusal_is_healthy_and_retry_starts_polling_and_both_relays() {
 
     // The lease client opens the second watch on its normal retry path; only
     // the Entorhinal double changes its answer.
-    (rig.socket, rig.stream_corr) =
-        accept_role_watch(&rig.listener, &rig.connection, GITHUB_WATCH_ROLE).await;
+    (rig.socket, rig.stream_corr) = accept_watch(&rig.listener, &rig.connection).await;
     assert_eq!(health(&state)["summary"], WAITING);
     rig.notice(body(&samples("holding")[0], 0)).await;
     rig.decision(true).await;
@@ -174,9 +171,9 @@ async fn outside_watch_fixture() -> Fixture {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_watch_without_a_reply_is_degraded_even_after_a_refusal() {
-    let mut rig = Rig::for_role(100_000, GITHUB_WATCH_ROLE, None).await;
+    let mut rig = Rig::with_store(100_000, None).await;
     let mut runtime = crate::runtime_for_test(rig.store.clone());
-    runtime.watch_github = rig.home.clone();
+    runtime.watch_github = rig.role.clone();
     let state = crate::ModuleState {
         runtime,
         health: Arc::new(crate::health::HealthState::new()),
@@ -186,15 +183,14 @@ async fn github_watch_without_a_reply_is_degraded_even_after_a_refusal() {
         health(&state)["summary"] == WAITING
     })
     .await;
-    (rig.socket, rig.stream_corr) =
-        accept_role_watch(&rig.listener, &rig.connection, GITHUB_WATCH_ROLE).await;
+    (rig.socket, rig.stream_corr) = accept_watch(&rig.listener, &rig.connection).await;
     rig.socket.shutdown().await.unwrap();
     wait_until("lost route degrades health", || {
         health(&state)["status"] == "degraded"
     })
     .await;
     let report = health(&state);
-    assert_eq!(report["detail"], "connector_home_not_held");
+    assert_eq!(report["detail"], "github_watch_not_held");
     assert!(report["metrics"]["watchGithub"]["code"].is_null());
     rig.finish().await;
 }
@@ -209,9 +205,9 @@ async fn github_watch_keeps_polls_admitted_through_two_failed_vault_reads() {
         .await;
     credential_read(&mut reads, OPERATOR_GITHUB).await;
     rig.hold().await;
-    let decisions = rig.home.decisions();
+    let decisions = rig.role.decisions();
     let runtime = &mut Arc::get_mut(&mut watching.runtime).unwrap().runtime;
-    runtime.watch_github = rig.home.clone();
+    runtime.watch_github = rig.role.clone();
     let engine = runtime.engine.clone();
 
     credentials.lock_vault();
@@ -233,9 +229,8 @@ async fn github_watch_keeps_polls_admitted_through_two_failed_vault_reads() {
     assert_eq!(watch["lease"]["holding"], true);
     assert_eq!(watch["state"], "held");
 
-    let role = rig.home.clone();
+    let role = rig.role.clone();
     let scheduler = plexus_core::Scheduler::new(engine, 86_400_000)
-        .with_connector_home_check(|| false)
         .with_github_watch_check(move || role.held())
         .with_fleet_watches();
     let polls = blocking_section(|| scheduler.run_pass(&["direct".into()], plexus_core::now_ms()));
@@ -266,9 +261,9 @@ async fn github_watch_gives_up_on_definite_credential_loss_even_when_another_key
     // The operator key gave no answer, but the relay key needs a new sign-in.
     credential_read(&mut reads, "relay:github").await;
     rig.decision(false).await;
-    assert!(rig.home.begin_act().is_err());
+    assert!(rig.role.begin_act().is_err());
     assert_eq!(
-        rig.home.health_status()["candidateReason"],
+        rig.role.health_status()["candidateReason"],
         "github_keys_unavailable"
     );
     timeout(LIMIT, async {
@@ -290,7 +285,7 @@ async fn github_watch_retries_an_initial_failed_read_without_opening_a_route() {
         _ = pending.listener.accept() => panic!("a failed read opened the lease route"),
         _ = credential_read(&mut reads, OPERATOR_GITHUB) => {},
     }
-    let watch = pending.home.health_status();
+    let watch = pending.role.health_status();
     assert_eq!(watch["candidate"], false);
     assert_eq!(watch["candidateReason"], "github_keys_unreadable");
     assert_eq!(watch["lease"]["holding"], false);
@@ -298,7 +293,7 @@ async fn github_watch_retries_an_initial_failed_read_without_opening_a_route() {
     credentials.unlock_vault();
     // With no readiness or store change, only the quick retry can open the route.
     let rig = pending.open().await;
-    assert_eq!(rig.home.health_status()["candidate"], true);
+    assert_eq!(rig.role.health_status()["candidate"], true);
     rig.finish().await;
 }
 
@@ -311,7 +306,7 @@ async fn github_watch_keeps_its_lease_through_a_failed_store_read() {
         .await;
     credential_read(&mut reads, OPERATOR_GITHUB).await;
     rig.hold().await;
-    let decisions = rig.home.decisions();
+    let decisions = rig.role.decisions();
 
     rusqlite::Connection::open(rig._scratch.join("store.db"))
         .unwrap()
@@ -329,8 +324,8 @@ async fn github_watch_keeps_its_lease_through_a_failed_store_read() {
         !decisions.has_changed().unwrap(),
         "a failed store read moved the role"
     );
-    assert!(rig.home.begin_act().is_ok());
-    assert_eq!(rig.home.health_status()["candidate"], true);
+    assert!(rig.role.begin_act().is_ok());
+    assert_eq!(rig.role.health_status()["candidate"], true);
     rig.finish().await;
 }
 
@@ -345,10 +340,11 @@ async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
         b"relay:github-apps",
         CredentialError::Permanent(PermanentCredentialError::NotFound),
     );
-    let store = rig.store.clone();
+    // A store without the connections and grants, unlike the one the rig holds.
+    let store = Arc::new(crate::test_support::open_memory_store("lease-eligibility"));
     let (stop, rx) = mpsc::channel(1);
     let (ready, watch_ready) = tokio::sync::watch::channel(false);
-    let role = Arc::new(ConnectorHome::github_watch(&path));
+    let role = Arc::new(RoleLease::production(&path));
     let task = tokio::spawn({
         let creds = creds.clone();
         let path = path.clone();
@@ -384,13 +380,13 @@ async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
     ready.send_replace(true);
     refuses("github_connection_unavailable").await;
     for (connection, _) in GITHUB_POLL_CONNECTIONS {
-        rig.store
+        store
             .insert_connection("direct", connection, "github", "active", &json!({}))
             .unwrap();
     }
     ready.send_replace(true);
     refuses("github_poll_grant_missing").await;
-    grant_github_polls(&rig.store);
+    grant_github_polls(&store);
     ready.send_replace(true);
     let mut socket = accept_route(&rig.listener, &rig.connection, CHANNEL).await;
     let watch = recv(&mut socket).await;
@@ -446,47 +442,12 @@ struct OldReader(AtomicUsize);
 impl RolePeer for OldReader {
     fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
         assert_eq!(method, "role.read");
-        assert_eq!(params, json!({"role": ROLE}));
+        assert_eq!(params, json!({"role": GITHUB_WATCH_ROLE}));
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(
-            json!({"role":ROLE,"epoch":1,"known":true,"held_here":true,"stale":false,
+            json!({"role":GITHUB_WATCH_ROLE,"epoch":1,"known":true,"held_here":true,"stale":false,
             "holder":"local","holder_name":"Here","source":"engram"}),
         )
-    }
-}
-
-/// The vault's credential listing, as the eligibility check reads it.
-struct Vault {
-    /// `None` stands for a vault that can't be reached.
-    listing: std::sync::Mutex<Option<Value>>,
-    calls: AtomicUsize,
-}
-
-impl Vault {
-    fn new(rows: Value) -> Arc<Self> {
-        Arc::new(Self {
-            listing: std::sync::Mutex::new(Some(rows)),
-            calls: AtomicUsize::new(0),
-        })
-    }
-
-    fn set(&self, rows: Option<Value>) {
-        *self.listing.lock().unwrap() = rows;
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-}
-
-impl CkcredRoutePeer for Vault {
-    fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
-        assert_eq!(method, "credential.list_scoped");
-        assert_eq!(params, json!({}));
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let rows = self.listing.lock().unwrap().clone();
-        rows.map(|rows| json!({"result":{"credentials":rows}}))
-            .ok_or(CkcredRouteError::Transport)
     }
 }
 
@@ -536,28 +497,11 @@ async fn credential_read(reads: &mut mpsc::UnboundedReceiver<String>, expected: 
     .unwrap_or_else(|_| panic!("expected a read of {expected} before the 30-second check"));
 }
 
-/// A source that holds no credential and answers so.
-pub(crate) fn no_credentials() -> Arc<StubCredentialSource> {
-    let source = StubCredentialSource::default();
-    source.set_default_response(plexus_core::credentials::StubCredentialResponse::Error(
-        CredentialError::Permanent(PermanentCredentialError::NotFound),
-    ));
-    Arc::new(source)
-}
-
-enum LeaseClient {
-    Home {
-        credentials: Arc<StubCredentialSource>,
-        vault: Option<Arc<dyn CkcredRoutePeer>>,
-    },
-    GithubWatch(Arc<WatchCredentials>),
-}
-
 /// A running lease client whose route the test hasn't accepted yet.
 pub(crate) struct Pending {
     scratch: Scratch,
     now: Arc<AtomicU64>,
-    pub(crate) home: Arc<ConnectorHome>,
+    pub(crate) role: Arc<RoleLease>,
     store: Arc<PlexusStore>,
     reader: Arc<OldReader>,
     listener: TcpListener,
@@ -570,7 +514,7 @@ pub(crate) struct Pending {
 pub(crate) struct Rig {
     _scratch: Scratch,
     now: Arc<AtomicU64>,
-    pub(crate) home: Arc<ConnectorHome>,
+    pub(crate) role: Arc<RoleLease>,
     store: Arc<PlexusStore>,
     reader: Arc<OldReader>,
     listener: TcpListener,
@@ -584,56 +528,33 @@ pub(crate) struct Rig {
 }
 
 async fn accept_watch(listener: &TcpListener, connection: &ConnectionInfo) -> (TcpStream, u64) {
-    accept_role_watch(listener, connection, ROLE).await
-}
-
-async fn accept_role_watch(
-    listener: &TcpListener,
-    connection: &ConnectionInfo,
-    role: &str,
-) -> (TcpStream, u64) {
     let mut socket = accept_route(listener, connection, CHANNEL).await;
     let watch = recv(&mut socket).await;
     assert_eq!(watch.header.ty, FrameType::Request);
     assert_eq!((watch.header.channel, watch.header.epoch), (CHANNEL, EPOCH));
     assert_eq!(
         watch.body,
-        request_bytes("role.lease", json!({"role":role}))
+        request_bytes("role.lease", json!({"role":GITHUB_WATCH_ROLE}))
     );
     (socket, watch.header.corr)
 }
 
 impl Pending {
-    pub(crate) async fn new(
-        now: u64,
-        role: &'static str,
-        store: Option<Arc<PlexusStore>>,
-        credentials: Arc<StubCredentialSource>,
-        vault: Option<Arc<dyn CkcredRoutePeer>>,
-    ) -> Self {
-        Self::spawn(now, role, store, LeaseClient::Home { credentials, vault }).await
-    }
-
     async fn for_github_watch(
         credentials: Arc<WatchCredentials>,
         store: Option<Arc<PlexusStore>>,
     ) -> Self {
-        Self::spawn(
-            100_000,
-            GITHUB_WATCH_ROLE,
-            store,
-            LeaseClient::GithubWatch(credentials),
-        )
-        .await
+        Self::spawn(100_000, store, credentials).await
     }
 
+    /// `store` defaults to one with every connection and poll grant the role
+    /// needs.
     async fn spawn(
         now: u64,
-        role: &'static str,
         store: Option<Arc<PlexusStore>>,
-        client: LeaseClient,
+        credentials: Arc<dyn CredentialSource>,
     ) -> Self {
-        let scratch = Scratch::directory("connector-home-lease");
+        let scratch = Scratch::directory("role-lease");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let connection = ConnectionInfo {
             schema: SCHEMA_VERSION,
@@ -649,7 +570,6 @@ impl Pending {
         };
         let path = scratch.join("connection.json");
         connection_file::write_atomic(&path, &connection).unwrap();
-        let watching = matches!(client, LeaseClient::GithubWatch(_));
         let store = store.unwrap_or_else(|| {
             let store = PlexusStore::open(&StorageDescriptor {
                 module_id: "plexus".into(),
@@ -660,53 +580,34 @@ impl Pending {
                 },
             })
             .unwrap();
-            if watching {
-                for (id, _) in GITHUB_POLL_CONNECTIONS {
-                    store
-                        .insert_connection("direct", id, "github", "active", &json!({}))
-                        .unwrap();
-                }
-                grant_github_polls(&store);
+            for (id, _) in GITHUB_POLL_CONNECTIONS {
+                store
+                    .insert_connection("direct", id, "github", "active", &json!({}))
+                    .unwrap();
             }
+            grant_github_polls(&store);
             Arc::new(store)
         });
         let now = Arc::new(AtomicU64::new(now));
         let clock = now.clone();
         let reader = Arc::new(OldReader::default());
-        let home = Arc::new(ConnectorHome {
-            role,
-            ..ConnectorHome::with_gate(reader.clone(), false, move || {
-                Some(clock.load(Ordering::SeqCst))
-            })
-        });
+        let role = Arc::new(RoleLease::with_gate(
+            reader.clone(),
+            false,
+            move || Some(clock.load(Ordering::SeqCst)),
+            None,
+        ));
         let (stop, rx) = mpsc::channel(1);
-        let task_home = home.clone();
+        let task_home = role.clone();
         let task_store = store.clone();
-        let (ready, ready_changes) = tokio::sync::watch::channel(watching);
+        let (ready, ready_changes) = tokio::sync::watch::channel(true);
         let task = tokio::spawn(async move {
-            match client {
-                LeaseClient::Home { credentials, vault } => {
-                    run_connector_home(
-                        task_home,
-                        task_store,
-                        &path,
-                        rx,
-                        credentials,
-                        vault,
-                        Some(ready_changes),
-                    )
-                    .await;
-                }
-                LeaseClient::GithubWatch(credentials) => {
-                    run_github_watch(task_home, task_store, &path, rx, credentials, ready_changes)
-                        .await;
-                }
-            }
+            run_github_watch(task_home, task_store, &path, rx, credentials, ready_changes).await;
         });
         Self {
             scratch,
             now,
-            home,
+            role,
             store,
             reader,
             listener,
@@ -718,12 +619,11 @@ impl Pending {
     }
 
     pub(crate) async fn open(self) -> Rig {
-        let (socket, stream_corr) =
-            accept_role_watch(&self.listener, &self.connection, self.home.role).await;
+        let (socket, stream_corr) = accept_watch(&self.listener, &self.connection).await;
         Rig {
             _scratch: self.scratch,
             now: self.now,
-            home: self.home,
+            role: self.role,
             store: self.store,
             reader: self.reader,
             listener: self.listener,
@@ -735,34 +635,19 @@ impl Pending {
             task: self.task,
         }
     }
-
-    /// Require this reason and no attempt to open the lease route.
-    async fn refuses(&self, reason: &str) {
-        wait_until(reason, || {
-            self.home.health_status()["candidateReason"] == reason
-        })
-        .await;
-        assert_eq!(self.home.health_status()["candidate"], false);
-        assert!(timeout(Duration::from_millis(75), self.listener.accept())
-            .await
-            .is_err());
-    }
 }
 
 impl Rig {
     async fn new(now: u64) -> Self {
-        Self::for_role(now, ROLE, None).await
+        Self::with_store(now, None).await
     }
 
-    async fn for_role(now: u64, role: &'static str, store: Option<Arc<PlexusStore>>) -> Self {
+    async fn with_store(now: u64, store: Option<Arc<PlexusStore>>) -> Self {
         // This source resolves every credential, so the computer stays eligible.
         let credentials = Arc::new(StubCredentialSource::with_default_success(
             b"fixture".to_vec(),
         ));
-        Pending::new(now, role, store, credentials, None)
-            .await
-            .open()
-            .await
+        Pending::spawn(now, store, credentials).await.open().await
     }
 
     /// Give this computer the role.
@@ -790,7 +675,7 @@ impl Rig {
         let seq = body["seq"].as_u64().unwrap();
         self.unary(&request_bytes(
             "role.lease.ack",
-            json!({"role":self.home.role,"seq":seq}),
+            json!({"role":GITHUB_WATCH_ROLE,"seq":seq}),
         ))
         .await
     }
@@ -862,7 +747,7 @@ impl Rig {
         let channel = CHANNEL + 1;
         let ack_body = request_bytes(
             "role.lease.ack",
-            json!({"role": ROLE, "seq": record["request"]["seq"]}),
+            json!({"role": GITHUB_WATCH_ROLE, "seq": record["request"]["seq"]}),
         );
         let target = RouteTarget::ManagementSurface {
             module_id: "entorhinal".into(),
@@ -911,18 +796,18 @@ impl Rig {
     }
 
     async fn decision(&self, held: bool) {
-        let mut updates = self.home.decisions();
+        let mut updates = self.role.decisions();
         timeout(LIMIT, updates.wait_for(|value| *value == held))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(self.home.held(), held);
+        assert_eq!(self.role.held(), held);
     }
 
     pub(crate) async fn finish(self) {
         drop(self.stop);
         timeout(LIMIT, self.task).await.unwrap().unwrap();
-        assert!(!self.home.held() || self.home.gate.legacy());
+        assert!(!self.role.held());
     }
 }
 
@@ -933,41 +818,47 @@ fn body(record: &Value, index: usize) -> &Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_requires_a_live_notice_and_remaining_transport_budget() {
     let mut rig = Rig::new(100_000).await;
-    let unchanged = br#"{"error":{"code":"connector_home_not_held","connectorHome":{"state":"unknown"},"message":"connector home not held: {\"state\":\"unknown\"}","transmission":"not_sent"}}"#;
+    let guard = rig.role.dispatch_guard();
+    let refused = |connection: &str| {
+        plexus_core::transport::as_github_watch_leg_for_test(connection, || guard(connection))
+            .map(|denial| denial.reason_code().to_owned())
+    };
     assert_eq!(
-        serde_json::to_vec(&rig.home.refusal().unwrap()).unwrap(),
-        unchanged
+        refused("conn-github").as_deref(),
+        Some("github_watch_not_held")
     );
-    rig.home.refresh().unwrap();
-    assert!(!rig.home.held(), "role.read only feeds diagnostics");
+    assert_eq!(guard("conn-github"), None, "only watch calls need the role");
+    rig.role.refresh().unwrap();
+    assert!(!rig.role.held(), "role.read only feeds diagnostics");
     rig.notice(body(&samples("holding")[0], 0)).await;
     rig.decision(true).await;
+    assert_eq!(refused("conn-github"), None);
     assert_eq!(
-        rig.home.health_status()["lease"],
+        rig.role.health_status()["lease"],
         json!({
             "holding":true, "gen":7, "deadline_in_ms":45_000, "handback":false, "yield_pending":false,
         })
     );
     rig.now.store(140_000, Ordering::SeqCst);
     assert_eq!(
-        rig.home.begin_act().unwrap().unwrap().1,
+        rig.role.begin_act().unwrap().unwrap().1,
         Duration::from_secs(5)
     );
     rig.now.store(140_001, Ordering::SeqCst);
-    assert!(rig.home.held());
-    assert!(rig.home.begin_act().is_err());
+    assert!(rig.role.held());
+    assert!(rig.role.begin_act().is_err());
 
     rig.now.store(144_999, Ordering::SeqCst);
-    assert!(rig.home.held());
-    let mut changes = rig.home.decisions();
+    assert!(rig.role.held());
+    let mut changes = rig.role.decisions();
     rig.now.store(145_000, Ordering::SeqCst);
-    assert!(rig.home.begin_act().is_err());
+    assert!(rig.role.begin_act().is_err());
     timeout(LIMIT, changes.wait_for(|holds| !*holds))
         .await
         .unwrap()
         .unwrap();
     assert!(
-        rig.home.refusal().is_some(),
+        !rig.role.held(),
         "a live connection cannot extend the deadline"
     );
     rig.finish().await;
@@ -981,10 +872,10 @@ async fn hub_first_take_admits_effects_only_after_acking_the_hold() {
     };
     let ack = samples("ack");
     let mut rig = Rig::new(100_000).await;
-    let decisions = rig.home.decisions();
-    assert!(rig.home.begin_act().is_err());
+    let decisions = rig.role.decisions();
+    assert!(rig.role.begin_act().is_err());
     // The live sample watches a dreamer role. Notice bodies carry no role
-    // name, so replay them unchanged on the rig's connector_home watch.
+    // name, so replay them unchanged on the rig's watch.github watch.
     for (notice, ack_record, held, gen) in [
         (pending, pending_ack, false, 0),
         (next_gen, next_gen_ack, false, 1),
@@ -999,23 +890,29 @@ async fn hub_first_take_admits_effects_only_after_acking_the_hold() {
         rig.now
             .store(notice["issued_at_ms"].as_u64().unwrap(), Ordering::SeqCst);
         let request = rig.send_notice_awaiting_ack(notice).await;
-        assert!(rig.home.begin_act().is_err(), "before ACK for {notice}");
+        assert!(rig.role.begin_act().is_err(), "before ACK for {notice}");
         assert!(!decisions.has_changed().unwrap(), "before ACK for {notice}");
         assert_eq!(ack_record["op"], "role.lease.ack");
         assert_eq!(ack_record["frames"][0]["type"], "Response");
         rig.reply(&request, FrameType::Response, body(ack_record, 0))
             .await;
         if !held {
-            assert!(rig.home.begin_act().is_err(), "pending notice {notice}");
+            assert!(rig.role.begin_act().is_err(), "pending notice {notice}");
         }
     }
     rig.decision(true).await;
-    let (permit, _) = rig.home.begin_act().unwrap().expect("live lease permit");
+    let (permit, _) = rig.role.begin_act().unwrap().expect("live lease permit");
     drop(permit);
     // A missing or zero journal entry would accept 0; a higher one would
     // reject 1. Neither probe changes the stored generation on success.
-    assert!(!rig.store.observe_connector_home_generation(0).unwrap());
-    assert!(rig.store.observe_connector_home_generation(1).unwrap());
+    assert!(!rig
+        .store
+        .observe_role_generation(GITHUB_WATCH_ROLE, 0)
+        .unwrap());
+    assert!(rig
+        .store
+        .observe_role_generation(GITHUB_WATCH_ROLE, 1)
+        .unwrap());
     rig.finish().await;
 }
 
@@ -1040,14 +937,17 @@ async fn hub_hold_loss_is_acked_and_stale_generation_is_refused() {
     rig.notice(&old).await;
     // A fresh valid generation with a higher sequence is processed after the
     // replay. The replay itself is not eligible even though it has time left.
-    let mut changes = rig.home.decisions();
+    let mut changes = rig.role.decisions();
     assert!(
         timeout(Duration::from_millis(100), changes.wait_for(|held| *held))
             .await
             .is_err()
     );
-    assert!(!rig.home.held());
-    assert!(!rig.store.observe_connector_home_generation(7).unwrap());
+    assert!(!rig.role.held());
+    assert!(!rig
+        .store
+        .observe_role_generation(GITHUB_WATCH_ROLE, 7)
+        .unwrap());
     let newer = samples("local-after-hub");
     rig.notice(body(&newer[0], 0)).await;
     rig.decision(true).await;
@@ -1061,17 +961,17 @@ async fn handback_waits_for_an_in_flight_leg_then_yields_on_the_watch_route() {
         let shared = samples("sharing-disabled");
         rig.notice(body(&shared[0], 0)).await;
         rig.decision(true).await;
-        let leg = rig.home.begin_act().unwrap();
+        let leg = rig.role.begin_act().unwrap();
 
         // Entorhinal recorded its handback sample on another module's role
         // (a `dreamer.*` role), at a different generation. Notices carry no
-        // role name, so the same body applies to `connector_home` once its
+        // role name, so the same body applies to `watch.github` once its
         // generation matches the lease this test holds.
         let mut handback = body(&samples("handback")[0], 0).clone();
         handback["gen"] = json!(1);
         rig.notice(&handback).await;
         rig.decision(false).await;
-        assert!(rig.home.begin_act().is_err());
+        assert!(rig.role.begin_act().is_err());
         let mut peek = [0];
         assert!(
             timeout(Duration::from_millis(50), rig.socket.peek(&mut peek))
@@ -1081,15 +981,15 @@ async fn handback_waits_for_an_in_flight_leg_then_yields_on_the_watch_route() {
         );
         drop(leg);
         let request = rig
-            .unary(br#"{"method":"role.lease.yield","params":{"gen":1,"role":"connector_home"}}"#)
+            .unary(br#"{"method":"role.lease.yield","params":{"gen":1,"role":"watch.github"}}"#)
             .await;
-        assert_eq!(rig.home.health_status()["lease"]["yield_pending"], true);
+        assert_eq!(rig.role.health_status()["lease"]["yield_pending"], true);
         let mut renewal = body(&shared[0], 1).clone();
         renewal["seq"] = json!(4);
         rig.now.store(120_000, Ordering::SeqCst);
         rig.notice(&renewal).await;
         assert!(
-            rig.home.begin_act().is_err(),
+            rig.role.begin_act().is_err(),
             "renewal cannot bypass an unsettled yield"
         );
         rig.reply(&request, FrameType::Response, body(&samples(file)[0], 0))
@@ -1099,7 +999,7 @@ async fn handback_waits_for_an_in_flight_leg_then_yields_on_the_watch_route() {
             replay["seq"] = json!(5);
             rig.notice(&replay).await;
             assert!(
-                rig.home.begin_act().is_err(),
+                rig.role.begin_act().is_err(),
                 "transferred generation must never resume"
             );
             renewal["seq"] = json!(6);
@@ -1112,21 +1012,20 @@ async fn handback_waits_for_an_in_flight_leg_then_yields_on_the_watch_route() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn lapse_and_stream_end_never_fall_back() {
+async fn lapse_and_stream_end_stop_admission() {
     let mut rig = Rig::new(100_000).await;
     let lapse = samples("lapsed");
     rig.notice(body(&lapse[0], 0)).await;
     rig.decision(true).await;
-    let mut changes = rig.home.decisions();
+    let mut changes = rig.role.decisions();
     rig.now.store(145_000, Ordering::SeqCst);
     timeout(LIMIT, changes.wait_for(|held| !*held))
         .await
         .unwrap()
         .unwrap();
-    assert!(!rig.home.held());
+    assert!(!rig.role.held());
     assert!(body(&lapse[0], 1).is_null());
     rig.terminal(FrameType::StreamEnd, vec![]).await;
-    assert!(!rig.home.gate.legacy());
     rig.finish().await;
 }
 
@@ -1143,16 +1042,16 @@ async fn late_ack_refusal_fences_and_reopens_the_watch() {
     holding["issued_at_ms"] = json!(now);
     rig.notice(&holding).await;
     rig.decision(true).await;
-    assert!(rig.home.begin_act().unwrap().is_some());
+    assert!(rig.role.begin_act().unwrap().is_some());
 
-    // Replay the ended-watch sample on connector_home; notice bodies don't name the role.
+    // Replay the ended-watch sample on watch.github; notice bodies don't name the role.
     assert_eq!(ended["frames"][0]["type"], "StreamData");
     assert_eq!(ended["frames"][1]["type"], "StreamEnd");
     assert_eq!(late_ack["op"], "role.lease.ack");
     assert_eq!(late_ack["request"]["seq"], pending["seq"]);
     let ack = rig.send_notice_awaiting_ack(pending).await;
     assert!(
-        rig.home.begin_act().is_err(),
+        rig.role.begin_act().is_err(),
         "non-holding notice must fence at once"
     );
     let refusal = body(late_ack, 0);
@@ -1163,7 +1062,7 @@ async fn late_ack_refusal_fences_and_reopens_the_watch() {
     rig.reply(&ack, FrameType::Error, refusal).await;
     rig.expect_route_close().await;
     assert!(
-        rig.home.begin_act().is_err(),
+        rig.role.begin_act().is_err(),
         "ack refusal must leave admission closed"
     );
 
@@ -1178,13 +1077,12 @@ async fn late_ack_refusal_fences_and_reopens_the_watch() {
     rig.refuse_ack_on_other_route(wrong_route_ack).await;
     rig.reply(&own_ack, FrameType::Response, body(&samples("ack")[0], 0))
         .await;
-    assert!(rig.home.begin_act().is_err());
-    assert!(!rig.home.gate.legacy());
+    assert!(rig.role.begin_act().is_err());
     rig.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_explicit_unsupported_watch_enables_legacy_reader() {
+async fn no_lease_refusal_lets_a_role_read_admit() {
     let mut refusals = samples("refusals")
         .into_iter()
         .map(|record| body(&record, 0).clone())
@@ -1195,8 +1093,8 @@ async fn only_explicit_unsupported_watch_enables_legacy_reader() {
     ]);
     for error in refusals {
         let mut rig = Rig::new(100_000).await;
-        rig.home.refresh().unwrap();
-        assert!(!rig.home.held());
+        rig.role.refresh().unwrap();
+        assert!(!rig.role.held());
         rig.terminal(FrameType::Error, serde_json::to_vec(&error).unwrap())
             .await;
         // The real client must release its route on each terminal outcome.
@@ -1206,16 +1104,9 @@ async fn only_explicit_unsupported_watch_enables_legacy_reader() {
             (goodbye.header.channel, goodbye.header.epoch),
             (CHANNEL, EPOCH)
         );
-        if matches!(
-            error["code"].as_str(),
-            Some("unknown_method" | "unsupported")
-        ) {
-            rig.decision(true).await;
-            assert_eq!(rig.reader.0.load(Ordering::SeqCst), 2);
-        } else {
-            assert!(!rig.home.held());
-            assert_eq!(rig.reader.0.load(Ordering::SeqCst), 1);
-        }
+        rig.role.refresh().unwrap();
+        assert!(!rig.role.held(), "{error}");
+        assert_eq!(rig.reader.0.load(Ordering::SeqCst), 2);
         rig.finish().await;
     }
 }
@@ -1231,12 +1122,11 @@ async fn not_holding_is_acked_and_wrong_route_ack_never_grants() {
     rig.terminal(FrameType::StreamData, serde_json::to_vec(&notice).unwrap())
         .await;
     let ack = rig
-        .unary(br#"{"method":"role.lease.ack","params":{"role":"connector_home","seq":3}}"#)
+        .unary(br#"{"method":"role.lease.ack","params":{"role":"watch.github","seq":3}}"#)
         .await;
     rig.reply(&ack, FrameType::Error, body(&samples("ack")[1], 0))
         .await;
-    assert!(!rig.home.held());
-    assert!(!rig.home.gate.legacy());
+    assert!(!rig.role.held());
     rig.finish().await;
 }
 
@@ -1247,9 +1137,9 @@ async fn insufficient_lease_refuses_at_real_rest_and_mcp_send_boundaries() {
     rig.decision(true).await;
     let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", vendor.local_addr().unwrap());
-    let rest = rest_reader(&rig.home, &rig.store, &endpoint);
+    let rest = rest_reader(&rig.role, &endpoint);
     let mcp = McpRemoteTransport::new(plexus_core::McpRemoteConfig::new(&endpoint))
-        .with_vendor_leg_gate(rig.home.vendor_gate(rig.store.clone(), rig.home.clone()));
+        .with_vendor_leg_gate(rig.role.vendor_gate());
 
     let endpoint_task = tokio::spawn(async move {
         let (mut socket, request) = vendor_request(&vendor).await;
@@ -1257,20 +1147,20 @@ async fn insufficient_lease_refuses_at_real_rest_and_mcp_send_boundaries() {
         socket.write_all(VENDOR_OK).await.unwrap();
     });
     rig.now.store(141_000, Ordering::SeqCst);
-    assert!(rig.home.held());
+    assert!(rig.role.held());
     for transport in [&rest as &dyn Transport, &mcp] {
-        let reply = blocking_section(|| dispatch_read(transport));
+        let reply = blocking_section(|| dispatch_watch_read(transport));
         assert_eq!(reply.transmission, TransmissionState::NotSent);
-        assert_eq!(reply.error_code.as_deref(), Some("connector_home_not_held"));
+        assert_eq!(reply.error_code.as_deref(), Some("github_watch_not_held"));
         assert_eq!(
             reply.error_message.as_deref(),
             Some(
-                r#"connector home not held: {"checkedAt":null,"code":null,"epoch":null,"holder_name":null,"source":null,"state":"not_held"}"#
+                r#"GitHub watch role not held: {"checkedAt":null,"code":null,"epoch":null,"holder_name":null,"source":null,"state":"not_held"}"#
             )
         );
     }
     rig.now.store(119_000, Ordering::SeqCst);
-    let reply = blocking_section(|| dispatch_read(&rest));
+    let reply = blocking_section(|| dispatch_watch_read(&rest));
     assert_eq!(reply.response, Some(json!({})));
     timeout(LIMIT, endpoint_task).await.unwrap().unwrap();
     rig.finish().await;
@@ -1285,8 +1175,7 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
 
     let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rest = rest_reader(
-        &rig.home,
-        &rig.store,
+        &rig.role,
         &format!("http://{}", vendor.local_addr().unwrap()),
     );
     let (seen, received) = tokio::sync::oneshot::channel();
@@ -1298,7 +1187,7 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
         tokio::time::sleep(Duration::from_secs(27)).await;
         let _ = socket.write_all(VENDOR_OK).await;
     });
-    let reply = blocking_section(|| dispatch_read(&rest));
+    let reply = blocking_section(|| dispatch_watch_read(&rest));
     assert_eq!(reply.error_code.as_deref(), Some("timeout"));
     assert_eq!(reply.response, None);
     timeout(LIMIT, received).await.unwrap().unwrap();
@@ -1308,33 +1197,35 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
 
 const VENDOR_OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
 
-/// A search provider uses this computer's own key, so its leg is sent after
-/// the lease has lapsed, with no permit to take.
+/// Every leg but a GitHub watch's uses this computer's own sign-in. It is sent
+/// after the lease has lapsed, and a lease about to end doesn't shorten it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_search_provider_leg_is_sent_without_the_lease() {
+async fn an_ordinary_github_leg_needs_no_lease_and_keeps_its_own_timeout() {
     let mut rig = Rig::new(100_000).await;
     rig.notice(body(&samples("holding")[0], 0)).await;
     rig.decision(true).await;
     rig.store
-        .create_connection("direct", "fixture", "exa_rest")
+        .create_connection("direct", "fixture", "github")
         .unwrap();
-    let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let rest = rest_reader(
-        &rig.home,
-        &rig.store,
-        &format!("http://{}", vendor.local_addr().unwrap()),
-    );
-    let endpoint_task = tokio::spawn(async move {
-        let (mut socket, request) = vendor_request(&vendor).await;
-        assert!(request.starts_with(b"GET /read "));
-        socket.write_all(VENDOR_OK).await.unwrap();
-    });
-    rig.now.store(146_000, Ordering::SeqCst);
-    assert!(!rig.home.held());
-    assert!(rig.home.begin_act().is_err());
-    let reply = blocking_section(|| dispatch_read(&rest));
-    assert_eq!(reply.response, Some(json!({})), "{reply:?}");
-    timeout(LIMIT, endpoint_task).await.unwrap().unwrap();
+    for (now, held) in [(140_000, true), (146_000, false)] {
+        rig.now.store(now, Ordering::SeqCst);
+        assert_eq!(rig.role.held(), held);
+        let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let rest = rest_reader(
+            &rig.role,
+            &format!("http://{}", vendor.local_addr().unwrap()),
+        );
+        let endpoint_task = tokio::spawn(async move {
+            let (mut socket, request) = vendor_request(&vendor).await;
+            assert!(request.starts_with(b"GET /read "));
+            // Longer than the five seconds left on the held lease.
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            let _ = socket.write_all(VENDOR_OK).await;
+        });
+        let reply = blocking_section(|| dispatch_read(&rest));
+        assert_eq!(reply.response, Some(json!({})), "{reply:?}");
+        timeout(LIMIT, endpoint_task).await.unwrap().unwrap();
+    }
     rig.finish().await;
 }
 
@@ -1347,11 +1238,7 @@ async fn vendor_request(vendor: &TcpListener) -> (TcpStream, Vec<u8>) {
     (socket, request)
 }
 
-fn rest_reader(
-    home: &Arc<ConnectorHome>,
-    store: &Arc<PlexusStore>,
-    endpoint: &str,
-) -> RestTransport {
+fn rest_reader(role: &Arc<RoleLease>, endpoint: &str) -> RestTransport {
     let mut config = RestConfig::new(endpoint);
     assert_eq!(config.request_timeout, Duration::from_secs(30));
     config.actions.insert(
@@ -1361,7 +1248,12 @@ fn rest_reader(
         }))
         .unwrap(),
     );
-    RestTransport::new(config).with_vendor_leg_gate(home.vendor_gate(store.clone(), home.clone()))
+    RestTransport::new(config).with_vendor_leg_gate(role.vendor_gate())
+}
+
+/// [`dispatch_read`] as a poll of the GitHub watcher sends it.
+fn dispatch_watch_read(transport: &dyn Transport) -> plexus_core::TransportResponse {
+    plexus_core::transport::as_github_watch_leg_for_test("fixture", || dispatch_read(transport))
 }
 
 fn dispatch_read(transport: &dyn Transport) -> plexus_core::TransportResponse {
@@ -1390,7 +1282,7 @@ async fn unsettled_yield_needs_another_fresh_notice() {
     handback["gen"] = json!(1);
     rig.notice(&handback).await;
     let request = rig
-        .unary(br#"{"method":"role.lease.yield","params":{"gen":1,"role":"connector_home"}}"#)
+        .unary(br#"{"method":"role.lease.yield","params":{"gen":1,"role":"watch.github"}}"#)
         .await;
     let mut renewal = body(&shared[0], 1).clone();
     renewal["seq"] = json!(4);
@@ -1402,13 +1294,13 @@ async fn unsettled_yield_needs_another_fresh_notice() {
         &json!({"code":"outcome_unknown","message":"yield unsettled"}),
     )
     .await;
-    let mut changes = rig.home.decisions();
+    let mut changes = rig.role.decisions();
     assert!(
         timeout(Duration::from_millis(100), changes.wait_for(|held| *held))
             .await
             .is_err()
     );
-    assert_eq!(rig.home.health_status()["lease"]["yield_pending"], true);
+    assert_eq!(rig.role.health_status()["lease"]["yield_pending"], true);
     renewal["seq"] = json!(5);
     rig.notice(&renewal).await;
     rig.decision(true).await;
@@ -1426,14 +1318,14 @@ async fn unsettled_yield_fences_an_earlier_renewal_in_both_reply_orders() {
         handback["gen"] = json!(1);
         rig.notice(&handback).await;
         let yielding = rig
-            .unary(br#"{"method":"role.lease.yield","params":{"gen":1,"role":"connector_home"}}"#)
+            .unary(br#"{"method":"role.lease.yield","params":{"gen":1,"role":"watch.github"}}"#)
             .await;
 
         rig.now.store(120_000, Ordering::SeqCst);
         let mut renewal = body(&shared[0], 1).clone();
         renewal["seq"] = json!(4);
         let ack = rig.send_notice_awaiting_ack(&renewal).await;
-        let mut progress = rig.home.gate.yield_progress();
+        let mut progress = rig.role.gate.yield_progress();
         assert!(progress.borrow().in_flight);
         let ack_reply = samples("ack")[0]["frames"][0]["body"].clone();
         if ack_first {
@@ -1467,176 +1359,13 @@ async fn unsettled_yield_fences_an_earlier_renewal_in_both_reply_orders() {
             .unwrap();
         }
         assert!(
-            !rig.home.held(),
+            !rig.role.held(),
             "earlier renewal admitted work (ack_first={ack_first})"
         );
-        assert_eq!(rig.home.health_status()["lease"]["yield_pending"], true);
+        assert_eq!(rig.role.health_status()["lease"]["yield_pending"], true);
         renewal["seq"] = json!(5);
         rig.notice(&renewal).await;
         rig.decision(true).await;
         rig.finish().await;
     }
-}
-
-const APP: &str = "github_app:bot";
-
-fn app_row(state: &str) -> Value {
-    json!({"id":APP, "state":state, "github_app":{"slug":"bot","app_id":"42"}})
-}
-
-fn handle(status: &str) -> GithubHandle {
-    GithubHandle {
-        app_handle_id: "bot".into(),
-        agent_id: "agent-bot".into(),
-        app_id: 42,
-        installation_id: None,
-        credential_reference: APP.into(),
-        credential_generation: 0,
-        status: status.into(),
-        proven_at: None,
-        connection_principal: "direct".into(),
-        connection_id: "github-handle-bot".into(),
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn connector_home_route_opens_only_once_this_computer_has_a_github_key() {
-    // A record without App metadata counts only for a handle that uses it.
-    let vault = Vault::new(json!([{"id":APP, "state":"active"}]));
-    let rig = Pending::new(1_000, ROLE, None, no_credentials(), Some(vault.clone())).await;
-    rig.refuses("github_credentials_unavailable").await;
-    let status = rig.home.live_status();
-    assert_eq!(status["result"]["connectorHome"]["candidate"], false);
-    assert_eq!(
-        status["result"]["connectorHome"]["candidateReason"],
-        "github_credentials_unavailable"
-    );
-
-    // Each handle change below is checked within the 5-second test limits,
-    // well before the 30-second periodic check.
-    rig.store
-        .insert_connection(
-            "direct",
-            "github-handle-bot",
-            "github_rest",
-            "active",
-            &json!({}),
-        )
-        .unwrap();
-    let before = vault.calls();
-    rig.store.put_github_handle(&handle("disabled")).unwrap();
-    wait_until("importing a handle checks again", || vault.calls() > before).await;
-    rig.refuses("github_credentials_unavailable").await;
-
-    rig.store.put_github_handle(&handle("enabled")).unwrap();
-    let mut rig = rig.open().await;
-    assert_eq!(rig.home.health_status()["candidate"], true);
-    assert!(rig.home.health_status()["candidateReason"].is_null());
-    rig.hold().await;
-
-    // Disabling the only handle this key serves is a definite loss.
-    rig.store.put_github_handle(&handle("disabled")).unwrap();
-    rig.decision(false).await;
-    wait_until("the reason is reported", || {
-        rig.home.health_status()["candidateReason"] == "github_credentials_unavailable"
-    })
-    .await;
-    rig.finish().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_held_connector_home_survives_a_vault_outage_but_not_a_missing_key() {
-    let vault = Vault::new(json!([app_row("active")]));
-    let mut rig = Pending::new(100_000, ROLE, None, no_credentials(), Some(vault.clone()))
-        .await
-        .open()
-        .await;
-    rig.hold().await;
-    let changes = rig.home.decisions();
-
-    vault.set(None);
-    // The second read starts only after the first failure was handled.
-    for _ in 0..2 {
-        let before = vault.calls();
-        rig.ready.send_replace(true);
-        wait_until("the vault is read again", || vault.calls() > before).await;
-    }
-    assert!(!changes.has_changed().unwrap(), "an outage moved the role");
-    assert!(rig.home.begin_act().is_ok());
-    assert_eq!(rig.home.health_status()["candidate"], true);
-
-    // A record that can no longer serve the App is the same as no record.
-    vault.set(Some(json!([app_row("retired")])));
-    rig.ready.send_replace(true);
-    rig.decision(false).await;
-    assert!(rig.home.begin_act().is_err());
-    let closed = timeout(LIMIT, async {
-        while let Ok(Some(_)) = read_frame(&mut rig.socket).await {}
-    });
-    closed.await.expect("the lease route closes");
-    wait_until("the reason is reported", || {
-        rig.home.health_status()["candidateReason"] == "github_credentials_unavailable"
-    })
-    .await;
-    rig.finish().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_vault_outage_before_the_role_is_held_keeps_the_route_closed() {
-    let vault = Vault::new(json!([app_row("active")]));
-    vault.set(None);
-    let rig = Pending::new(1_000, ROLE, None, no_credentials(), Some(vault.clone())).await;
-    rig.refuses("github_credentials_unreadable").await;
-    vault.set(Some(json!([app_row("active")])));
-    // No trigger: a failed read is retried on its own.
-    let rig = rig.open().await;
-    assert_eq!(rig.home.health_status()["candidate"], true);
-    rig.finish().await;
-}
-
-#[test]
-fn any_usable_github_credential_here_is_enough() {
-    let store = crate::test_support::open_memory_store("connector-home-credentials");
-    let nothing = Vault::new(json!([]));
-    let check = |credentials: &StubCredentialSource, vault: &Vault| {
-        github_credential_here(&store, credentials, Some(vault))
-    };
-    assert_eq!(check(&no_credentials(), &nothing), Ok(false));
-
-    // An App in the vault that was never imported.
-    let app = Vault::new(json!([app_row("active")]));
-    assert_eq!(check(&no_credentials(), &app), Ok(true));
-    for row in [
-        app_row("needs_reauth"),
-        json!({"id":APP, "state":"active"}),
-        json!({"id":APP, "state":"active", "github_app":{"slug":"other","app_id":"42"}}),
-        json!({"id":"apikey:brave", "state":"active"}),
-    ] {
-        assert_eq!(
-            check(&no_credentials(), &Vault::new(json!([row]))),
-            Ok(false),
-            "{row}"
-        );
-    }
-
-    // The operator's GitHub key, before any connection uses it.
-    let operator = no_credentials();
-    operator.set_success(OPERATOR_GITHUB.as_bytes(), b"fixture".to_vec(), None, 1);
-    assert_eq!(check(&operator, &nothing), Ok(true));
-
-    // A read that fails is never taken for a missing credential.
-    let locked = no_credentials();
-    locked.set_error(
-        OPERATOR_GITHUB.as_bytes(),
-        CredentialError::Transient(TransientCredentialError::VaultLocked),
-    );
-    assert_eq!(check(&locked, &nothing), Err(Unread));
-    nothing.set(None);
-    assert_eq!(check(&no_credentials(), &nothing), Err(Unread));
-    // One usable credential settles it even if another read failed.
-    assert_eq!(check(&operator, &nothing), Ok(true));
-    assert_eq!(
-        github_credential_here(&store, no_credentials().as_ref(), None),
-        Err(Unread)
-    );
 }

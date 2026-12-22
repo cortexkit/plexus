@@ -119,7 +119,7 @@ fn peer_reply(reply: Result<Vec<u8>, CallError>) -> Result<Value, ErrorBody> {
             "Entorhinal returned malformed JSON",
         )
     })?;
-    crate::connector_home::role_reply(reply)
+    crate::role_lease::role_reply(reply)
 }
 
 fn peer_error(code: &str, message: &str) -> ErrorBody {

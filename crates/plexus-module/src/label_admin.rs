@@ -9,7 +9,7 @@ use plexus_core::storage::labels::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::composite_admin::{self, prompt_label, refusal, Caller, Composite, ConnectorHome};
+use crate::composite_admin::{self, prompt_label, refusal, Caller, Composite};
 use crate::{ceremony, manifest, ModuleError, ModuleState};
 
 fn store_failure(error: &impl std::fmt::Display) -> Value {
@@ -227,14 +227,8 @@ pub(crate) async fn change(
     params: &Value,
 ) -> Result<Value, ModuleError> {
     let (state, method) = (caller.state, caller.method);
-    let home = if method == manifest::ADMIN_GRANT_LABEL_OP {
-        ConnectorHome::BeforeApplying
-    } else {
-        ConnectorHome::NotNeeded
-    };
     composite_admin::run(
         caller,
-        home,
         || label_plan(state, owner, method, params),
         |plan| match state.store().apply_label_change(&plan.plan) {
             Ok(Ok(grant_id)) => {
@@ -369,7 +363,6 @@ pub(crate) async fn issue_ticket(
     let state = caller.state;
     composite_admin::run(
         caller,
-        ConnectorHome::BeforeApplying,
         || ticket_plan(state, owner, params),
         |plan| ceremony::issue_ticket_with_labels(state, owner, params, Some(&plan.labels)),
     )

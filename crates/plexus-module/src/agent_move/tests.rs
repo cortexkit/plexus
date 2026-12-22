@@ -260,7 +260,7 @@ impl HandleCredentialProvider for CountingVault {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn residence_admits_reads_without_connector_home_and_refuses_a_remote_fonso() {
+async fn residence_admits_reads_without_a_role_and_refuses_a_remote_fonso() {
     use plexus_core::agent_registry::{AgentLookup, AgentRegistry, AgentResidence, BotResidence};
     struct Remote;
     impl AgentRegistry for Remote {
@@ -279,18 +279,15 @@ async fn residence_admits_reads_without_connector_home_and_refuses_a_remote_fons
     let vault = Arc::new(CountingVault::default());
     let (mut state, store, transport, _scratch) =
         imported_runtime_with_provider(&["github.repo.get"], vault.clone());
-    let home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-    runtime.connector_home = home.clone();
-    runtime.engine = runtime
-        .engine
-        .clone()
-        .with_connector_home_guard(home.governance_guard(store.clone()));
+    runtime.without_a_role();
     // The watch uses the same connection only inside its still-leased poll.
-    assert!(!home.admits(&store, "github-handle-app-x"));
-    assert_eq!(
-        store.vendor_connector_home_lease("github-handle-app-x"),
-        plexus_core::storage::ConnectorHomeLease::NotNeeded
+    let guard = runtime.watch_github.dispatch_guard();
+    let connection = "github-handle-app-x";
+    assert_eq!(guard(connection), None);
+    assert!(
+        plexus_core::transport::as_github_watch_leg_for_test(connection, || guard(connection))
+            .is_some()
     );
     transport.set_response(plexus_core::MockResponse::Success(
         json!({"status":200,"body":{"full_name":"o/x"},"next_page":null,"rate_limit":null}),

@@ -40,6 +40,7 @@ pub enum Residence {
 }
 
 /// A fresh location for deciding whether this computer can use a Fonso's bot.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BotResidence {
     Local,
     Remote(Option<AgentResidence>),
@@ -97,6 +98,7 @@ pub struct StubAgentRegistry {
     responses: Mutex<HashMap<String, AgentLookup>>,
     requests: Mutex<Vec<String>>,
     bots_are_local: bool,
+    bot_residences: Mutex<HashMap<String, BotResidence>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -107,6 +109,7 @@ impl Default for StubAgentRegistry {
             responses: Mutex::new(HashMap::new()),
             requests: Mutex::new(Vec::new()),
             bots_are_local: false,
+            bot_residences: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -116,6 +119,14 @@ impl StubAgentRegistry {
     pub fn with_local_bots(mut self) -> Self {
         self.bots_are_local = true;
         self
+    }
+
+    /// Place one Fonso, whatever `with_local_bots` says about the others.
+    pub fn set_bot_residence(&self, agent_id: impl Into<String>, residence: BotResidence) {
+        self.bot_residences
+            .lock()
+            .expect("agent registry residences lock")
+            .insert(agent_id.into(), residence);
     }
 
     pub fn with_default_response(response: AgentLookup) -> Self {
@@ -150,7 +161,15 @@ impl StubAgentRegistry {
 
 #[cfg(any(test, feature = "test-support"))]
 impl AgentRegistry for StubAgentRegistry {
-    fn bot_residence(&self, _: &str) -> BotResidence {
+    fn bot_residence(&self, agent_id: &str) -> BotResidence {
+        if let Some(residence) = self
+            .bot_residences
+            .lock()
+            .expect("agent registry residences lock")
+            .get(agent_id)
+        {
+            return residence.clone();
+        }
         if self.bots_are_local {
             BotResidence::Local
         } else {

@@ -20,7 +20,7 @@ use subc_protocol::Frame;
 use tokio::sync::mpsc;
 
 use crate::composite_admin::{
-    self, named_actions, named_principals, prompt_label, refusal, Caller, Composite, ConnectorHome,
+    self, named_actions, named_principals, prompt_label, refusal, Caller, Composite,
 };
 use crate::{ceremony, manifest, ModuleError, ModuleState, RouteBindings, RouteFrameContext};
 
@@ -72,8 +72,6 @@ pub(crate) async fn widen_and_grant(
     route_bindings: &Arc<RouteBindings>,
     principal: &str,
 ) -> Result<Value, ModuleError> {
-    // Neither widen-ceiling nor grant needs the connector-home role, since
-    // both only change the store; so neither does their combination.
     composite_admin::run(
         Caller {
             route,
@@ -82,7 +80,6 @@ pub(crate) async fn widen_and_grant(
             route_bindings,
             method: manifest::ADMIN_WIDEN_AND_GRANT_OP,
         },
-        ConnectorHome::NotNeeded,
         || plan(state, principal, params),
         |plan| apply(state, principal, plan),
     )
