@@ -1,8 +1,8 @@
 # Connector home
 
-Plexus runs the fleet's GitHub watching only while it holds Entorhinal's lease
-on the `connector_home` role, so that one computer polls GitHub, holds the
-webhook relays and acts as the GitHub bots, and nothing happens twice. Catalog
+Plexus uses Entorhinal's `watch.github` lease for fleet-wide GitHub polling and
+webhook relays, and the `connector_home` lease for acting as the GitHub bots.
+Each lease limits its work to one computer, so it isn't done twice. Catalog
 plugins, added MCP servers and search use each computer's own sign-ins and owe
 nothing to the fleet, so they run on every computer without the lease (see
 [Effect-path census](#effect-path-census)). Plexus opens one management route
@@ -82,6 +82,17 @@ computer holds the role, a failed read changes nothing, so a vault restart
 doesn't move the role. A definite answer that no credential is left stops new
 leased acts at once and closes the route. Calls already sent finish within the
 lease time they started with.
+
+The separate `watch.github` lease controls polling and both webhook relays. To
+ask for it, the computer needs a ready watch mirror, the GitHub and relay keys,
+and the connections and poll grants for the watches. A failed key or store read
+while the computer holds `watch.github` leaves its admission and health
+unchanged. Plexus warns once during consecutive failed checks and retries after
+three seconds instead of thirty. Without a grant of the lease, the same failed
+reads keep the route closed; `metrics.watchGithub` reports `candidate: false`
+with `github_keys_unreadable` or `watch_state_unreadable` as `candidateReason`.
+Definite losses, such as a removed key, required sign-in or missing poll grant,
+still close the lease route and stop admitting new work.
 
 An Entorhinal that answers `role.lease` with `unknown_method` or `unsupported`
 predates leases. Plexus then logs once and falls back, for the rest of the
