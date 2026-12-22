@@ -6692,3 +6692,15 @@ fn audit_commit_latency() {
         samples[samples.len() - 1]
     );
 }
+
+/// The release script reads the store's schema number from the source of the
+/// migration list, where a differently written entry would go unnoticed.
+#[test]
+fn the_release_script_finds_the_last_migration_version() {
+    let found = include_str!("migrations.rs")
+        .lines()
+        .filter_map(|line| line.strip_prefix("        version: ")?.strip_suffix(','))
+        .next_back()
+        .unwrap();
+    assert_eq!(found, MIGRATIONS.last().unwrap().version.to_string());
+}

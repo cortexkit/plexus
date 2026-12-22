@@ -118,12 +118,16 @@ class ReleaseAssetsTests(Scratch):
         page.parent.mkdir(parents=True)
         page_bytes = b"# Service Connections\n\nReviewed page.\n"
         page.write_bytes(page_bytes)
-        self.git("add", "catalog", "docs")
+        migrations = self.tmp / "crates" / "plexus-core" / "src" / "store" / "migrations.rs"
+        migrations.parent.mkdir(parents=True)
+        migrations.write_text("    Migration {\n        version: 8,\n    },\n    Migration {\n        version: 9,\n    },\n")
+        self.git("add", "catalog", "docs", "crates")
         self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "catalog")
         revision = self.git("rev-parse", "HEAD")
         (catalog / "first.jsonc").write_text("not committed")
         (catalog / "untracked.jsonc").write_text("not committed")
         page.write_text("not committed")
+        migrations.write_text("    Migration {\n        version: 10,\n    },\n")
 
         built = self.tmp / "built"
         built.mkdir()
@@ -166,7 +170,10 @@ class ReleaseAssetsTests(Scratch):
                         self.assertEqual({name: zip_file.read(name) for name in zip_file.namelist()}, manifests)
                 self.assertTrue(all(data == copies[0] for data in copies))
                 self.assertEqual({path.name for path in output.iterdir()}, expected)
-                manifest = {"binaries": {binary: {"reports": revision} for binary in BINARIES}}
+                manifest = {
+                    "binaries": {binary: {"reports": revision} for binary in BINARIES},
+                    "stores": {"store.db": 9},
+                }
                 if floor:
                     manifest["requires_core"] = floor
                 self.assertEqual(json.loads((output / "release-manifest.json").read_text()), manifest)

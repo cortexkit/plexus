@@ -22,6 +22,11 @@ NOTICES = "THIRD-PARTY-NOTICES.md"
 # The documentation site takes each module's page from its newest release.
 MODULE_PAGE_SOURCE = "docs/module/plexus.md"
 MODULE_PAGE = "module-plexus.md"
+# `ck upgrade` copies only the databases the release manifest names, and an undo
+# puts that copy back. Without this entry, undoing an update that moved the
+# schema would start a program that can't open the store.
+STORE = "store.db"
+MIGRATIONS_SOURCE = "crates/plexus-core/src/store/migrations.rs"
 TRIPLET = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 GLIBC_FLOOR = (2, 28)
 
@@ -193,6 +198,15 @@ def assemble_module_page(output, revision):
     (output / f"{MODULE_PAGE}.sha256").write_bytes(checksum(page))
 
 
+def store_schema(revision):
+    # A Rust test keeps this line format in step with the real migration list.
+    source = subprocess.check_output(["git", "show", f"{revision}:{MIGRATIONS_SOURCE}"], text=True)
+    versions = re.findall(r"^ {8}version: ([0-9]+),$", source, re.MULTILINE)
+    if not versions:
+        raise ValueError(f"{MIGRATIONS_SOURCE}: found no migration version")
+    return int(versions[-1])
+
+
 def assemble(args):
     validate_revision(args.revision)
     floor = core_floor(args.dry_run)
@@ -220,7 +234,10 @@ def assemble(args):
 
     assemble_catalog(args.output, args.revision, publish_targets)
     assemble_module_page(args.output, args.revision)
-    manifest: dict[str, object] = {"binaries": {binary: {"reports": args.revision} for binary in BINARIES}}
+    manifest: dict[str, object] = {
+        "binaries": {binary: {"reports": args.revision} for binary in BINARIES},
+        "stores": {STORE: store_schema(args.revision)},
+    }
     if floor is not None:
         manifest["requires_core"] = floor
     (args.output / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
