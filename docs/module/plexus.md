@@ -44,7 +44,7 @@ Each downloadable program ZIP includes `THIRD-PARTY-NOTICES.md`. The separate ca
 - **Changing standing permissions needs you.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks you to verify it's you on this computer. Revoking a grant, a standing rule, or plugin access from a terminal also needs you to verify it's you. The trusted desktop can confirm a revoke silently, and the Permissions page asks once, not again when Service Connections receives the request. Automatic cleanup does not ask.
 - **Reviewed actions only.** Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again. Some plugins from the catalog take their tool list from the service itself. When such a service adds or changes tools, your Fonsos can use them right away under the usual rules: tools that only read run, and tools that change data ask you first. If you had chosen "Always allow" for a tool that has since changed, it asks again. For a server you added yourself, new and changed tools wait for your approval.
 - **GitHub bots are fenced.** A bot posts only on its own Fonso's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions come from a policy you approved, and each request uses a key narrowed to that request.
-- **One computer talks to outside services.** If you have several computers, only the one holding the connector role sends requests to outside services, so nothing is posted twice.
+- **One computer watches GitHub.** If you have several computers, only the one holding the GitHub watching role polls GitHub and receives its events, so nothing is announced twice. Every computer uses its own connections. A Fonso's GitHub bot works, and is set up, on the computer where that Fonso lives.
 - **Audit history.** Every call records what was asked, what was decided and what was sent. Search queries that look like they contain a secret are recorded with that word replaced by `[redacted]`.
 - **What it stores:** its database, audit history and logs are in its data folder (`~/.local/share/cortexkit/plexus` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus` on Windows). On macOS and Linux these files are readable only by your user account. On Windows they rely on the protection of your user's data folder.
 - **Known limits:** an action set to "allow" runs without asking you. Grants have no expiry unless you set one. The probe sandbox has no network access, but it can read the services its probe declares.
@@ -83,7 +83,6 @@ Use `tap` (the default) to answer approval cards as usual, or `tap_and_id` to al
 
 Service Connections has no `ck` commands of its own. Its operator tool is `ck-plexus-admin`, installed beside it. Run `ck-plexus-admin --help` for the full list. The most used:
 
-- `ck-plexus-admin connector-home status`: whether this computer holds the connector role and is sending requests to outside services.
 - `ck-plexus-admin list-grants`: every grant, with its service and state.
 - `ck-plexus-admin agent-policy preview`: what the approved GitHub bot policy would change.
 - `ck-plexus-admin add-web-search-provider`, `add-write-connection`, `add-poll-connection`, `onboard-github-bot`: add something after you verify it's you once. Each previews by default.
@@ -93,8 +92,9 @@ Service Connections has no `ck` commands of its own. Its operator tool is `ck-pl
 
 `ck doctor` has no checks of its own for Service Connections, but it still checks that its program is installed and that it runs healthy. `ck health plexus` shows its current health.
 
-- **Fonsos get "connector home not held":** this computer doesn't hold the connector role, or it is passing the role to another computer. Run `ck-plexus-admin connector-home status`. Requests are refused without being sent, so they are safe to retry once the role is held. If the status shows `candidate: false`, this computer has no GitHub App key or GitHub API key to serve with (`github_credentials_unavailable`), or its vault couldn't be read (`github_credentials_unreadable`), so it doesn't ask for the role.
+- **Setting up a GitHub bot is refused:** a bot is set up on the computer where its Fonso lives. If the Fonso lives on another computer, run the command there. If the Fonso is moving, or the message says Agents and Projects can't say where the Fonso lives, nothing was changed and you can try again in a moment.
+- **Health says "Not watching GitHub yet":** no computer is confirmed to be watching GitHub. Run `ck roles take watch.github` on the computer that should. "Standing by" is normal: another computer watches GitHub.
 - **A GitHub bot request is refused with "credential unresolvable":** the vault refused the bot's key for that request. The Service Connections log names the bot, the repository and the vault's reason. A bot can't act on a repository its GitHub App isn't installed on.
 - **A search is refused with "rate limited" or "backend unavailable":** the provider is throttling or down, or AI Model Routing can't be reached. Retry after the time the reply gives.
-- **Health shows "degraded" just after a restart:** the first health checks run before the connector role is held. It clears within a minute.
+- **Health shows "degraded" just after a restart:** the first health checks run before this computer holds the GitHub watching role. It clears within a minute.
 - **Logs:** the `logs` folder inside the data folder: `~/.local/share/cortexkit/plexus/logs/` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus\logs\` on Windows.

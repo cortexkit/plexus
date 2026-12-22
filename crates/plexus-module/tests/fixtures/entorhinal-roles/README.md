@@ -10,19 +10,19 @@ its CI. The corpus also includes hub-mode samples.
 in Plexus, which now holds the `fb1ddc43` copy. To update the corpus, copy the
 files and manifest unchanged and record the new Entorhinal commit here.
 
-The tests in `src/connector_home_tests.rs` retarget the `never_read` reply in
-`records.json` to `connector_home` and verify that it does not admit effects.
+The tests in `src/role_lease_tests.rs` retarget the `never_read` reply in
+`records.json` to `watch.github` and verify that it does not admit effects.
 The other case is a refused `role.take` request from Plexus. The test fails
 on any case name it doesn't know.
 
 Both `read-hub.json` replies are retargeted from dreamer roles to
-`connector_home`. The tests check that a reply for another role cannot grant
-admission, that health records `source: "hub"`, and that stale replies do not
+`watch.github`, and `read-hub-peer-held.json` from `connector_home`. The tests
+check that a reply for another role cannot grant admission, that health records `source: "hub"`, and that stale replies do not
 replace a confirmed role state. `read-hub-peer-held.json` confirms standby
 health without granting admission. Plexus never calls `role.take`; the
 operator runs `ck roles take`.
 The `handback-requested.json` reply is tested as an unexpected answer to
 `role.read`: the reader rejects it, leaves admission unchanged, and keeps
 refusing effects until a fresh read confirms the hold. `fence-hub.json` is
-included to preserve the upstream corpus, not replayed by the connector-home
+included to preserve the upstream corpus, not replayed by the role
 reader.

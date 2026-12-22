@@ -256,7 +256,7 @@ fn a_second_request_after_the_answer_ends_the_call() {
 }
 
 #[test]
-fn the_answer_is_a_leg_the_connector_home_gate_can_refuse() {
+fn the_answer_is_a_leg_the_role_gate_can_refuse() {
     let legs = Arc::new(AtomicUsize::new(0));
     let counted = legs.clone();
     // Discovery and the first call are admitted; the role is lost before
@@ -265,7 +265,7 @@ fn the_answer_is_a_leg_the_connector_home_gate_can_refuse() {
         if counted.fetch_add(1, Ordering::SeqCst) < 2 {
             Ok(None)
         } else {
-            Err("this machine no longer holds the connector home".to_string())
+            Err("this computer no longer holds watch.github".to_string())
         }
     });
     let run = run(
@@ -279,7 +279,7 @@ fn the_answer_is_a_leg_the_connector_home_gate_can_refuse() {
     assert_eq!(run.response.transmission, TransmissionState::NotSent);
     assert_eq!(
         run.response.error_code.as_deref(),
-        Some("connector_home_not_held")
+        Some("github_watch_not_held")
     );
 }
 

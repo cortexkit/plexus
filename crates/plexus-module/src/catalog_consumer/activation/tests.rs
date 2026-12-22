@@ -726,10 +726,8 @@ async fn credential_fixture_for(signed: &Signed) -> (Scratch, ModuleState) {
     .unwrap();
     let mut runtime = crate::runtime_for_test(store);
     runtime.offline_added_discovery = true;
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
-        &scratch.with_extension("missing-connection.json"),
-    ));
-    assert!(!runtime.connector_home.held());
+    runtime.without_a_role();
+    assert!(!runtime.watch_github.held());
     let state = ModuleState {
         health: Arc::new(crate::health::HealthState::default()),
         runtime,
@@ -779,7 +777,7 @@ async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_accou
     };
     const EXACT: &str = "https://Docs.Example.test:443/MCP?team=dev";
     const ID: &str = "oauth:mcp:team-docs";
-    let (scratch, store) = fixture();
+    let (_scratch, store) = fixture();
     let manifest = AddedMcpManifest::new("Team docs", EXACT, McpAuth::Oauth).unwrap();
     let AddMcpOutcome::Added(applied) = store
         .add_mcp(
@@ -798,9 +796,7 @@ async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_accou
     let connection = &applied.changed_connections[0];
     let mut runtime = crate::runtime_for_test(store.clone());
     runtime.offline_added_discovery = true;
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
-        &scratch.with_extension("missing.json"),
-    ));
+    runtime.without_a_role();
     let state = ModuleState {
         health: Arc::new(crate::health::HealthState::default()),
         runtime,

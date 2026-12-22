@@ -898,8 +898,8 @@ impl WebSearchService {
                 audit.search.resolved(&connection, &action);
                 audit.search.new_attempt();
                 audit.chain.as_mut().unwrap().attempted = Some(identity);
-                // Local searches check connector-home ownership only here;
-                // federated searches already checked it before rate and cache.
+                // Local searches ask the dispatch guard only here; federated
+                // searches already asked it before rate and cache.
                 let request = if let Some(authority) = &audit.federated {
                     authority.bind(federated_request.unwrap_or(request))
                 } else {

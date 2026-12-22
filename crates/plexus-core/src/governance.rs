@@ -16,7 +16,7 @@ use reservation::{approval_scope_of, reservation_record};
 use std::{borrow::Cow, sync::Arc};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::consent_card::{
     execution_from_dispatch, ConsentCards, ParkedApproval, APPROVED_NOT_EXECUTED,
@@ -759,9 +759,13 @@ pub enum ResolverDenial {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Denial {
-    ConnectorHomeNotHeld {
+    /// This computer doesn't hold the `watch.github` role that the poll or
+    /// relay call needs.
+    GithubWatchNotHeld {
         state: Value,
     },
+    /// The caller's own deadline passed before the call was sent.
+    RequestDeadlineExceeded,
     Connection(ConnectionDenial),
     PluginToolUnavailable,
     AgentMove(crate::storage::github_store::agent_move::BotMoveGate),
@@ -894,7 +898,8 @@ impl Denial {
 
     pub(crate) fn static_reason_code(&self) -> &'static str {
         match self {
-            Self::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
+            Self::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
+            Self::RequestDeadlineExceeded => "request_deadline_exceeded",
             Self::PluginToolUnavailable => "plugin_tool_unavailable",
             Self::AgentMove(gate) => gate.code(),
             Self::AgentResidenceUnavailable => "stale_authority",
@@ -1004,7 +1009,8 @@ impl Denial {
             Self::StoreFailure
             | Self::FederatedLivenessUnavailable
             | Self::Resolver(ResolverDenial::StoreFailure)
-            | Self::ConnectorHomeNotHeld { .. }
+            | Self::GithubWatchNotHeld { .. }
+            | Self::RequestDeadlineExceeded
             | Self::PluginToolUnavailable
             | Self::AgentMove(crate::storage::github_store::agent_move::BotMoveGate::Moving)
             | Self::AgentResidenceUnavailable
@@ -1437,7 +1443,8 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::GrantRefusal(refusal) | Denial::PluginAgentGrantAbsent(refusal) => {
             return refusal.code().into()
         }
-        Denial::ConnectorHomeNotHeld { .. } => "connector_home_not_held",
+        Denial::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
+        Denial::RequestDeadlineExceeded => "request_deadline_exceeded",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
         Denial::AgentMove(gate) => return gate.code().into(),
         Denial::AgentResidenceUnavailable => return "stale_authority".into(),
@@ -1682,9 +1689,9 @@ where
     consent_cards: Option<Arc<ConsentCards>>,
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
-    /// Asked with the connection an act would use; answers the refusal state
-    /// when that act needs the connector-home lease this machine lacks.
-    connector_home_guard: Option<ConnectorHomeGuard>,
+    /// Asked with the connection an act would use; answers the denial when the
+    /// act must not start or be sent now.
+    dispatch_guard: Option<DispatchGuard>,
     github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
@@ -1713,9 +1720,26 @@ type SearchUsage<'a> = &'a dyn Fn(&TransportResponse) -> Option<crate::usage::Re
 /// `Err((code, message))` refuses the call as not sent with that code.
 pub type FreshnessCheck = Arc<dyn Fn(&Reservation) -> Result<(), (String, String)> + Send + Sync>;
 
-/// The connector-home recheck, asked with the connection id of the act.
-/// `Some(state)` refuses the act as `connector_home_not_held` with that state.
-pub type ConnectorHomeGuard = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
+/// A check outside this engine that every act passes before it is authorized
+/// and again before it is sent, asked with the act's connection id. It refuses
+/// a GitHub watch call on a computer that doesn't hold the `watch.github` role,
+/// and any call whose caller has already run out of time.
+pub type DispatchGuard = Arc<dyn Fn(&str) -> Option<Denial> + Send + Sync>;
+
+/// The code for a poll or relay call stopped because this computer doesn't
+/// hold the `watch.github` role.
+pub const GITHUB_WATCH_NOT_HELD: &str = "github_watch_not_held";
+
+/// Older builds recorded a role loss under this code. Rows that carry it stay
+/// in the store, so whatever reads a stored code accepts both.
+pub(crate) const LEGACY_ROLE_NOT_HELD: &str = "connector_home_not_held";
+
+/// The reply for a call whose own deadline passed before it was sent.
+pub fn request_deadline_refusal() -> Value {
+    json!({"error":{"code":"request_deadline_exceeded", "transmission":"not_sent", "message":REQUEST_DEADLINE_MESSAGE}})
+}
+
+const REQUEST_DEADLINE_MESSAGE: &str = "request deadline passed; recall the approved call to retry";
 
 /// Lets an executor yield scarce work capacity while the user decides. The
 /// after-wait callback runs before consent revalidation or vendor dispatch.
@@ -1743,7 +1767,7 @@ where
             consent_cards: self.consent_cards.clone(),
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
-            connector_home_guard: self.connector_home_guard.clone(),
+            dispatch_guard: self.dispatch_guard.clone(),
             github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
@@ -1772,7 +1796,7 @@ where
             consent_cards: None,
             safety_settings: Default::default(),
             consent_wait_hook: None,
-            connector_home_guard: None,
+            dispatch_guard: None,
             github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
@@ -1840,13 +1864,11 @@ where
         self
     }
 
-    /// Recheck connector ownership before reservations, approvals and dispatches.
-    /// This closes the window where ownership changes during a scheduler pass.
-    /// The guard is called with the act's connection id, so it can let acts
-    /// that need no connector-home lease through (see
-    /// [`PlexusStore::connector_home_lease`]).
-    pub fn with_connector_home_guard(mut self, guard: ConnectorHomeGuard) -> Self {
-        self.connector_home_guard = Some(guard);
+    /// Ask `guard` before reservations, approvals and dispatches, replacing any
+    /// earlier guard. Asking again before the send stops a call when the role
+    /// is lost, or the caller's time runs out, after it was authorized.
+    pub fn with_dispatch_guard(mut self, guard: DispatchGuard) -> Self {
+        self.dispatch_guard = Some(guard);
         self
     }
 
@@ -1919,16 +1941,15 @@ where
         }
     }
 
-    pub(crate) fn connector_home_denial(&self, connection_id: &str) -> Option<Denial> {
+    pub(crate) fn dispatch_guard_denial(&self, connection_id: &str) -> Option<Denial> {
         if crate::transport::github_watch_leg(connection_id)
             == Some(crate::transport::GithubWatchLeg::Bootstrap)
         {
             return None;
         }
-        self.connector_home_guard
+        self.dispatch_guard
             .as_ref()
             .and_then(|guard| guard(connection_id))
-            .map(|state| Denial::ConnectorHomeNotHeld { state })
     }
 
     /// Attach the consent-card filer: every call held for approval from now
@@ -2364,10 +2385,9 @@ where
             }
         }
         let claimed = if claimable {
-            // Only the machine that holds the connector-home role (the one
-            // computer allowed to act on vendors) may send. Credential
-            // preparation can outlast that hold, so check again before the
-            // claim consumes the approval.
+            // Credential preparation can outlast the caller's deadline, the
+            // Fonso's stay on this computer or the role a watch call needs, so
+            // check again before the claim consumes the approval.
             if let Some(outcome) = self.check_dispatch_fences(reservation, false) {
                 return outcome;
             }
@@ -2549,9 +2569,8 @@ where
                 .with_read_retryable(true);
         }
         // GitHub bot writes prepare their installation token after marking
-        // the write receipt, without consuming an approval. If this machine
-        // lost the connector-home role meanwhile, clear that mark and send
-        // nothing.
+        // the write receipt, without consuming an approval. If the call may no
+        // longer be sent, clear that mark and send nothing.
         if let Some(outcome) =
             self.check_dispatch_fences(reservation, reservation.receipt.is_some())
         {
@@ -2609,9 +2628,9 @@ where
                 tokens.record_leg();
             }
         }
-        let lost_connector_home = response.transmission == TransmissionState::NotSent
-            && response.error_code.as_deref() == Some("connector_home_not_held");
-        if lost_connector_home {
+        let lost_github_watch = response.transmission == TransmissionState::NotSent
+            && response.error_code.as_deref() == Some(GITHUB_WATCH_NOT_HELD);
+        if lost_github_watch {
             self.abandon_marked_transmit(reservation);
             self.abandon_unsent_reservation(reservation);
         }
@@ -2740,7 +2759,7 @@ where
             reservation_id: reservation.reservation_id.clone(),
             transmission: response.transmission,
             retryability: response.retryability,
-            read_retry_override: lost_connector_home.then_some(true),
+            read_retry_override: lost_github_watch.then_some(true),
             outcome,
         };
         self.maybe_report_decision_outcome(reservation, dispatch, terminal)
@@ -2757,7 +2776,7 @@ where
             .action_request(principal, request_id)
             .map_err(|_| Denial::StoreFailure)?
             .ok_or(Denial::Policy(PolicyDenial::ApprovalMissing))?;
-        if let Some(denial) = self.connector_home_denial(&request.connection_id) {
+        if let Some(denial) = self.dispatch_guard_denial(&request.connection_id) {
             return Err(denial);
         }
         if !self.request_admin(&request, decider)? {
@@ -2889,9 +2908,9 @@ where
                 );
                 continue;
             }
-            // A held approval on a connection that needs the connector home
-            // this machine lacks keeps waiting, without asking the daemon.
-            if self.connector_home_denial(&request.connection_id).is_some() {
+            // While the guard refuses the connection, the approval keeps
+            // waiting, without asking the daemon.
+            if self.dispatch_guard_denial(&request.connection_id).is_some() {
                 continue;
             }
             let decider = request.decider.clone().unwrap_or_else(|| principal.clone());
@@ -2919,7 +2938,7 @@ where
             }
             if let Err(denial) = self.dispatch_approved(request, &decider) {
                 if denial.clears_by_waiting() {
-                    // A passing condition (store, vault, connector home, ...)
+                    // A passing condition (store, vault, residence, ...)
                     // refused it, not its authority: keep it waiting so a
                     // later pass sends it, until its own expiry above.
                     eprintln!(warn governance:
@@ -3042,7 +3061,7 @@ where
         deadline: std::time::Instant,
     ) -> Result<DispatchOutcome, Denial> {
         request.requires_session_consent = true;
-        if let Some(denial) = self.connector_home_denial(&request.connection_id) {
+        if let Some(denial) = self.dispatch_guard_denial(&request.connection_id) {
             return Err(denial);
         }
         if request.federated_caller.is_some() {
@@ -3579,7 +3598,8 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::Severity(_) | Denial::NeedsDecisionPlane(_) => "severity",
         Denial::ResourceFilter(_) => "resource_filter",
         Denial::Credential(_) => "credential",
-        Denial::ConnectorHomeNotHeld { .. } => "connector_home",
+        Denial::GithubWatchNotHeld { .. } => "github_watch",
+        Denial::RequestDeadlineExceeded => "request_deadline",
         Denial::AgentMove(_) | Denial::AgentResidenceUnavailable => "agent_residence",
         Denial::StoreFailure => "store",
     }

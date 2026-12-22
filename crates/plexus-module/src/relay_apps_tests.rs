@@ -46,7 +46,7 @@ fn counter(scratch: &Scratch, name: &str) -> i64 {
 
 async fn exchange(store: Arc<PlexusStore>, status: &Status, frames: Vec<String>) {
     let (socket, mut peer) = memory_sockets().await;
-    let home = ConnectorHome::test_admitted();
+    let home = RoleLease::test_admitted();
     let send = async {
         for frame in frames {
             let value: Value = serde_json::from_str(&frame).unwrap();
@@ -393,7 +393,7 @@ async fn absent_apps_credential_never_dials_and_health_is_disabled() {
                 Some(&apps_url),
                 store,
                 provider,
-                Arc::new(ConnectorHome::test_admitted()),
+                Arc::new(RoleLease::test_admitted()),
                 &health.relay,
                 rx,
             )
@@ -468,7 +468,7 @@ async fn provisioned_apps_socket_uses_its_own_credential_and_rejection_backoff()
                 Some(&apps_url),
                 store,
                 provider,
-                Arc::new(ConnectorHome::test_admitted()),
+                Arc::new(RoleLease::test_admitted()),
                 &status,
                 rx,
             )

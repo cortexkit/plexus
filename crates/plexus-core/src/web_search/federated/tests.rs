@@ -426,19 +426,19 @@ fn search_policy_block_and_ask_first_refuse_without_cards_or_rate_charge() {
 }
 
 #[test]
-fn connector_home_refusal_cannot_serve_cache_or_spend_rate_tokens() {
+fn a_dispatch_guard_refusal_cannot_serve_cache_or_spend_rate_tokens() {
     for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
         let mut f = Fixture::new(tool);
         f.allow();
         f.cache();
         f.limits(1, 1);
         let live = f.engine.clone();
-        f.engine = f
-            .engine
-            .with_connector_home_guard(Arc::new(|_| Some(json!({"state":"unavailable"}))));
+        f.engine = f.engine.with_dispatch_guard(Arc::new(|_| {
+            Some(crate::governance::Denial::RequestDeadlineExceeded)
+        }));
         assert_eq!(
             f.search(&caller()).unwrap_err()["error"]["code"],
-            "connector_home_not_held"
+            "request_deadline_exceeded"
         );
         assert_eq!(*f.reader.calls.lock().unwrap(), 0);
         f.engine = live;

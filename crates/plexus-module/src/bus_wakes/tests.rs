@@ -284,81 +284,6 @@ async fn agents_wake_and_scheduler_share_one_retirement_resume_point() {
     let _ = task.await;
 }
 
-struct RolePeer {
-    calls: AtomicUsize,
-    reply: Mutex<Result<Value, subc_protocol::ErrorBody>>,
-}
-impl crate::connector_home::RolePeer for RolePeer {
-    fn call(&self, method: &str, params: Value) -> Result<Value, subc_protocol::ErrorBody> {
-        assert_eq!(method, "role.read");
-        assert_eq!(params, json!({"role":"connector_home"}));
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.reply.lock().unwrap().clone()
-    }
-}
-
-#[tokio::test]
-async fn connector_home_put_reads_role_and_never_trusts_marker_state() {
-    let (_scratch, state) = fixture();
-    let peer = Arc::new(RolePeer {
-        calls: AtomicUsize::new(0),
-        reply: Mutex::new(Ok(json!({
-            "role":"connector_home", "epoch":1, "holder":null, "holder_name":null, "source":null,
-            "known":true, "held_here":true, "stale":false
-        }))),
-    });
-    let mut runtime = crate::runtime_for_test(state.store().clone());
-    let home = Arc::new(crate::connector_home::ConnectorHome::new(peer.clone()));
-    runtime.connector_home = home.clone();
-    home.refresh().unwrap();
-    *peer.reply.lock().unwrap() = Err(subc_protocol::ErrorBody {
-        code: "unavailable".into(),
-        message: "offline".into(),
-        detail: None,
-    });
-    let state = Arc::new(ModuleState {
-        runtime,
-        health: Arc::new(crate::health::HealthState::new()),
-    });
-    let bus = InMemoryBus::new(InMemoryConfig::default());
-    bus.put(
-        "role.connector_home",
-        br#"{"epoch":998,"held_here":false}"#.to_vec(),
-    )
-    .await
-    .unwrap();
-    let mut watch = bus.watch("").await.unwrap();
-    let task = tokio::spawn(async move {
-        consume_changes(
-            &mut watch,
-            &state,
-            &mut OwnershipWake::default(),
-            &mut AgentWake::default(),
-        )
-        .await
-    });
-    until(|| peer.calls.load(Ordering::SeqCst) == 2).await;
-    bus.put(
-        "role.connector_home",
-        br#"{"epoch":999,"held_here":false,"state":"not_held"}"#.to_vec(),
-    )
-    .await
-    .unwrap();
-    until(|| peer.calls.load(Ordering::SeqCst) == 3).await;
-    assert!(
-        home.held(),
-        "a KV value changed holding without an authoritative answer"
-    );
-    bus.put("unrelated", vec![]).await.unwrap();
-    bus.delete("role.connector_home").await.unwrap();
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(peer.calls.load(Ordering::SeqCst), 3);
-    task.abort();
-    let _ = task.await;
-}
-
 #[tokio::test(start_paused = true)]
 async fn catalog_install_repeated_put_and_reopen_snapshot_only_wake_on_pair_change() {
     let (_scratch, state) = fixture();
@@ -519,7 +444,6 @@ async fn registry_snapshot_and_bursts_schedule_at_most_one_pass_per_ten_seconds(
     let (_scratch, state) = fixture();
     let peer = Peer::new(Err(PrefrontalRouteError::Transport));
     let mut runtime = crate::runtime_for_test(state.store().clone());
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
     assert!(runtime.watch_github.held());
     runtime.repository_registry = Some(Arc::new(
         plexus_core::repository_ownership::EntorhinalRepositoryRegistry::new(peer.clone()),
@@ -680,7 +604,6 @@ impl ChangesSource for InitiallyMissingBucket {
 #[tokio::test(start_paused = true)]
 async fn missing_bucket_keeps_task_alive_and_retries_with_bounded_backoff() {
     let (_scratch, state) = fixture();
-    let held_before = state.runtime.connector_home.held();
     let attempts = Arc::new(AtomicUsize::new(0));
     let task = tokio::spawn(run_change_watch(
         state.clone(),
@@ -691,7 +614,6 @@ async fn missing_bucket_keeps_task_alive_and_retries_with_bounded_backoff() {
     ));
     until(|| attempts.load(Ordering::SeqCst) == 1).await;
     assert!(!task.is_finished());
-    assert_eq!(state.runtime.connector_home.held(), held_before);
     tokio::time::advance(Duration::from_secs(2)).await;
     until(|| attempts.load(Ordering::SeqCst) == 2).await;
     assert!(!task.is_finished());
@@ -713,9 +635,9 @@ impl ChangesSource for ResettingChanges {
     async fn watch(&self) -> BusResult<Box<dyn RegisterWatch>> {
         let reset = self.reset.lock().unwrap().take();
         let keys: &[&str] = if reset.is_some() {
-            &["role.connector_home", "registry", "agents"]
+            &["role.watch.github", "registry", "agents"]
         } else {
-            &["role.connector_home"]
+            &["role.watch.github"]
         };
         self.attempts.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(ResettingWatch {
@@ -780,19 +702,11 @@ async fn bucket_reset_reopens_and_wakes_each_pass_once() {
         ),
     );
     let repositories = Peer::new(Err(PrefrontalRouteError::Transport));
-    let home = Arc::new(RolePeer {
-        calls: AtomicUsize::new(0),
-        reply: Mutex::new(Ok(json!({
-            "role":"connector_home", "epoch":1, "holder":null, "holder_name":null, "source":null,
-            "known":true, "held_here":true, "stale":false
-        }))),
-    });
     let mut runtime = crate::runtime_for_test(state.store().clone());
     runtime.agent_registry = agents.clone();
     runtime.repository_registry = Some(Arc::new(
         plexus_core::repository_ownership::EntorhinalRepositoryRegistry::new(repositories.clone()),
     ));
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::new(home.clone()));
     let state = Arc::new(ModuleState {
         runtime,
         health: Arc::new(crate::health::HealthState::new()),
@@ -809,14 +723,12 @@ async fn bucket_reset_reopens_and_wakes_each_pass_once() {
         },
     ));
     until(|| agents.requests().len() == 1 && repositories.calls.lock().unwrap().len() == 1).await;
-    assert_eq!(home.calls.load(Ordering::SeqCst), 1);
     reset.send(()).unwrap();
     until(|| first_dropped.load(Ordering::SeqCst)).await;
     tokio::time::advance(Duration::from_secs(1)).await;
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     tokio::time::advance(Duration::from_secs(1)).await;
-    until(|| home.calls.load(Ordering::SeqCst) >= 2).await;
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    until(|| attempts.load(Ordering::SeqCst) == 2).await;
 
     // The replacement snapshot only includes the role. Both sweeps must still run.
     tokio::time::advance(Duration::from_secs(8)).await;
@@ -828,7 +740,6 @@ async fn bucket_reset_reopens_and_wakes_each_pass_once() {
     tokio::time::advance(Duration::from_secs(60)).await;
     task.abort();
     let _ = task.await;
-    assert_eq!(home.calls.load(Ordering::SeqCst), 2);
     assert_eq!(repositories.calls.lock().unwrap().len(), 2);
     assert_eq!(agents.requests(), ["agent", "agent"]);
 }

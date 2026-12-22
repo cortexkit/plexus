@@ -26,14 +26,9 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         "../tests/fixtures/role-lease-declarations-v1/catalog.json"
     ))
     .unwrap();
-    let mut declaration = vectors[0]["role_declarations"]["role-lease/v1"].clone();
-    declaration["roles"]
-        .as_array_mut()
-        .unwrap()
-        .insert(0, json!("connector_home"));
     assert_eq!(
         body["manifest"]["role_declarations"]["role-lease/v1"],
-        declaration
+        vectors[0]["role_declarations"]["role-lease/v1"]
     );
     assert_eq!(
         body["manifest"]["provides"],
@@ -174,7 +169,7 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     let before_replaces = before_email.replacen(replaces_capability, "", 1);
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_replaces.as_bytes()),
-        "ea5a1ee2c52fdc51cf95f721df0cd1a1b6afba12a844635da8fc1d9f479a82ec",
+        "44f202c0854f4a044ab776772cc135ceacf84ef479e457e12a19070b34e788a9",
         "registration HELLO bytes without the replaces capability changed"
     );
     let mut before_tools = before_replaces;
@@ -239,27 +234,27 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
     }
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
-        "d5a54cf0e3560deacab62b2f03481c9a7f134d16f29759f98c8d9f3c65e60e7c",
+        "9280efc49988ee0a9eb5369833eb9a3db06d428cd9dc0f1f8867ac78ce6b02ff",
         "registration HELLO bytes after removing the documented compatibility additions changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_doctor.as_bytes()),
-        "919e88aa9e8d9027f7087b3fbd187154bd836a2015be1452a21bd6672f9ad552",
+        "feb146fac7ca4c45ae0d01a117a269ef426237db8c93edf5bb19c8f753021356",
         "registration HELLO bytes outside build provenance and the final doctor capability changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "331923b0721600d4836e60aaf4c2deab927feffb100ce342e32eefe9469f36ad",
+        "66598bf7b2ad88682aabbef9d63b2fe4451a821ca57a7e673ae81dff15155556",
         "registration HELLO bytes outside build provenance and the agent-data participant changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(before_skills.as_bytes()),
-        "13bb6ed3beed61293f86fa320b05c8852503424397cb4f1877449ae006de0190",
+        "a45352bc1600d6148aaa972aac96e1d65aa343c7cf7311c1e0e6335d64298743",
         "registration HELLO bytes outside build provenance and the plugin skills surface changed"
     );
     assert_eq!(
         plexus_core::jcs::sha256_hex(full.as_bytes()),
-        "b1a1aa5321ca610b625f5b9ab4b5716202bf159fcdbba997383036c088f2b48e",
+        "86dfb76a1dec01163d35bef51feaf9865a7c1564536c0c2a81b4ee4d029a7190",
         "registration HELLO bytes outside build provenance changed"
     );
 }

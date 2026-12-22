@@ -225,8 +225,8 @@ pub struct ModuleRuntime {
     pub(crate) offline_added_discovery: bool,
     pub(crate) plugin_tools: Arc<crate::tool_provider::PluginTools>,
     pub(crate) vault_peer: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
-    pub connector_home: Arc<crate::connector_home::ConnectorHome>,
-    pub(crate) watch_github: Arc<crate::connector_home::ConnectorHome>,
+    pub(crate) watch_github: Arc<crate::role_lease::RoleLease>,
+    pub(crate) bot_skips: crate::bot_setup::SkipLog,
     pub(crate) fleet_watch_ready: Option<tokio::sync::watch::Sender<bool>>,
     pub store: Arc<PlexusStore>,
     pub engine: FacadeEngine,
@@ -280,18 +280,24 @@ impl ModuleRuntime {
         self.federated_admission.set_for_test(enabled);
     }
 
+    /// Leave this computer without the `watch.github` role, with the guard
+    /// production uses, for tests of what works without any role.
+    #[cfg(test)]
+    pub(crate) fn without_a_role(&mut self) {
+        self.watch_github = Arc::new(crate::role_lease::RoleLease::unavailable());
+        self.engine = self
+            .engine
+            .clone()
+            .with_dispatch_guard(self.watch_github.dispatch_guard());
+    }
+
     /// Production composition: REST and remote MCP transports,
     /// and credentials supplied by the claustrum vault when its route is
     /// configured and reachable. Missing or unreachable credential routes fail
     /// closed; they never fall back to stubs.
     pub fn production(store: Arc<PlexusStore>, connection_file: &Path) -> Self {
-        let connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
-            connection_file,
-        ));
-        let watch_github = Arc::new(crate::connector_home::ConnectorHome::github_watch(
-            connection_file,
-        ));
-        let leg_gate = connector_home.vendor_gate(Arc::clone(&store), Arc::clone(&watch_github));
+        let watch_github = Arc::new(crate::role_lease::RoleLease::production(connection_file));
+        let leg_gate = watch_github.vendor_gate();
         let connect_diagnostics = plexus_core::VendorConnectDiagnostics::default();
         let mcp_transport = Arc::new(
             McpRemoteTransport::default()
@@ -328,9 +334,7 @@ impl ModuleRuntime {
                 local: Arc::clone(&local_mcp),
             }) as Arc<dyn Transport>,
         )
-        .with_connector_home_guard(
-            connector_home.watching_governance_guard(Arc::clone(&store), Arc::clone(&watch_github)),
-        )
+        .with_dispatch_guard(watch_github.dispatch_guard())
         .with_grant_revoke_gate(Arc::default())
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: Arc::clone(&store),
@@ -373,8 +377,8 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer,
             machine_id: None,
-            connector_home,
             watch_github,
+            bot_skips: Default::default(),
             fleet_watch_ready: Some(tokio::sync::watch::channel(false).0),
             store: Arc::clone(&store),
             engine,
@@ -455,8 +459,8 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
-            connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
-            watch_github: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
+            watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
+            bot_skips: Default::default(),
             fleet_watch_ready: None,
             store: Arc::clone(&store),
             engine,
@@ -536,8 +540,8 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
-            connector_home: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
-            watch_github: Arc::new(crate::connector_home::ConnectorHome::test_admitted()),
+            watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
+            bot_skips: Default::default(),
             fleet_watch_ready: None,
             store: Arc::clone(&store),
             engine,
@@ -1001,13 +1005,9 @@ mod github_facade_wiring_tests {
                 reconciliation: None,
             })
             .unwrap();
-        let mut runtime = ModuleRuntime::production(store, Path::new("/unavailable-route"));
-        // A production runtime starts with the connector-home claim unknown, which
-        // refuses every authorization before any other check. A guard that never
-        // refuses lets this test reach the check it is about: a bot write sent
-        // straight to `authorize` is refused unless it came through the GitHub
-        // bot-request entry point.
-        runtime.engine = runtime.engine.with_connector_home_guard(Arc::new(|_| None));
+        // A bot write sent straight to `authorize` is refused unless it came
+        // through the GitHub bot-request entry point.
+        let runtime = ModuleRuntime::production(store, Path::new("/unavailable-route"));
         let denied = runtime.engine.authorize(AuthorizationRequest::new(
             "direct",
             "github-connection",

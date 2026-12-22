@@ -1,6 +1,7 @@
-//! Connector-home-only discovery and manifest activation follow-up. Losing
-//! connector-home drops the vault manifest watch and fences installation reads, proposals, cards
-//! and repository binds until this computer holds the role again.
+//! Repository discovery and manifest activation follow-up for the bots whose
+//! Fonso lives on this computer. The vault manifest watch and the pass run on
+//! every computer; installation reads, proposals, cards and repository binds
+//! skip a bot whose Fonso lives elsewhere or can't be placed.
 
 use crate::{blocking_section, ModuleState};
 use plexus_core::github::manifest_binding::{
@@ -71,12 +72,6 @@ fn spawn_every(
                     }
                 }
             };
-            if !state.runtime.connector_home.held() {
-                watch = None;
-                last_discovery = None;
-                last_watch_attempt = None;
-                continue;
-            }
             blocking_section(|| {
                 let mode = state.store().github_bot_routing_mode();
                 if last_mode != Some(mode) {
@@ -92,14 +87,15 @@ fn spawn_every(
                 let Some(reader) = crate::github_control_reader(&state) else {
                     return;
                 };
-                let held = || state.runtime.connector_home.held();
+                let lives_here =
+                    |agent: &str| crate::bot_setup::admits(&state, "repository binding", agent);
                 let now = plexus_core::storage::now_ms();
                 let mut pass = ApprovalPass {
                     store: state.store(),
                     vault: peer.as_ref(),
                     cards: cards.map_or(&NoCards as &dyn BindingCards, |cards| cards),
                     reader: reader.as_ref(),
-                    held: &held,
+                    lives_here: &lives_here,
                     progress: &mut progress,
                 };
                 let result = if let Some(event) = event.filter(|_| mode == RoutingMode::Policy) {
@@ -119,7 +115,6 @@ fn spawn_every(
                 if mode == RoutingMode::Policy
                     && !progress.stopped()
                     && watch.is_none()
-                    && held()
                     && due(last_watch_attempt, now, Duration::from_secs(30))
                 {
                     last_watch_attempt = Some(now);
@@ -140,7 +135,7 @@ mod tests {
     use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer, CkcredWatch};
     use serde_json::{json, Value};
     use std::sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Mutex,
     };
     #[test]
@@ -172,14 +167,6 @@ mod tests {
         ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(plexus_core::credentials::InstallationRepositories::selected(["org/repo"]))
-        }
-    }
-    struct Claim(AtomicBool);
-    impl crate::connector_home::RolePeer for Claim {
-        fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
-            Ok(
-                json!({"role":crate::connector_home::ROLE,"epoch":1,"known":true,"held_here":self.0.load(Ordering::SeqCst),"stale":false,"holder":null,"holder_name":null,"source":null}),
-            )
         }
     }
     async fn until(predicate: impl Fn() -> bool) {
@@ -243,7 +230,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn worker_gates_watch_and_discovery_with_the_vault_disabled() {
+    async fn worker_reads_a_bot_only_while_its_fonso_lives_here() {
+        use plexus_core::agent_registry::{BotResidence, StubAgentRegistry};
         let store = Arc::new(crate::test_support::open_memory_store("manifest-worker"));
         store
             .put_github_handle(&plexus_core::storage::github_store::GithubHandle {
@@ -264,7 +252,8 @@ mod tests {
             watches: Mutex::new(vec![]),
         });
         let reader = Arc::new(Reader(AtomicUsize::new(0)));
-        let claim = Arc::new(Claim(AtomicBool::new(false)));
+        let registry = Arc::new(StubAgentRegistry::default().with_local_bots());
+        registry.set_bot_residence("test-agent", BotResidence::Unavailable);
         runtime.vault_peer = Some(peer.clone());
         runtime.github_control_reader = Some(reader.clone());
         runtime.github_handle_credentials =
@@ -272,26 +261,38 @@ mod tests {
         runtime.engine = runtime
             .engine
             .with_consent_cards(crate::consent_test_support::pending_cards());
-        runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::new(claim.clone()));
+        runtime.without_a_role();
+        runtime.agent_registry = registry.clone();
         let state = Arc::new(ModuleState {
             health: Arc::new(crate::health::HealthState::new()),
             runtime,
         });
         let (stop, receiver) = mpsc::channel(1);
+        let discovered = || {
+            let state = state.clone();
+            async move {
+                // Clear the wake throttle by restarting the worker instead of
+                // waiting for the next timed discovery.
+                let (stop, receiver) = mpsc::channel(1);
+                let task = spawn_every(state, receiver, Duration::from_millis(10));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                stop.send(()).await.unwrap();
+                task.await.unwrap();
+            }
+        };
+        for elsewhere in [
+            BotResidence::Unavailable,
+            BotResidence::Moving,
+            BotResidence::Remote(None),
+        ] {
+            registry.set_bot_residence("test-agent", elsewhere);
+            discovered().await;
+            assert_eq!(reader.0.load(Ordering::SeqCst), 0);
+        }
+        registry.set_bot_residence("test-agent", BotResidence::Local);
         let task = spawn_every(state.clone(), receiver, Duration::from_millis(10));
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        assert_eq!(reader.0.load(Ordering::SeqCst), 0);
-        assert!(peer.watches.lock().unwrap().is_empty());
-        claim.0.store(true, Ordering::SeqCst);
-        state.runtime.connector_home.refresh().unwrap();
-        until(|| reader.0.load(Ordering::SeqCst) == 1 && !peer.watches.lock().unwrap().is_empty())
-            .await;
-        let sender = peer.watches.lock().unwrap()[0].clone();
-        sender.send(json!({"kind":"changed","epoch":"abc","seq":1,"version":null,"manifest_sha256":null})).await.unwrap();
-        claim.0.store(false, Ordering::SeqCst);
-        state.runtime.connector_home.refresh().unwrap();
-        until(|| sender.is_closed()).await;
-        assert_eq!(reader.0.load(Ordering::SeqCst), 1);
+        until(|| reader.0.load(Ordering::SeqCst) == 1).await;
+        assert!(!peer.watches.lock().unwrap().is_empty());
         assert!(state.store().github_manifest_bindings().unwrap().is_empty());
         stop.send(()).await.unwrap();
         task.await.unwrap();

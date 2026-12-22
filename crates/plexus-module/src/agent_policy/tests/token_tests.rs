@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const REPO: &str = "org/repo";
 /// The id a handle import gives the connection of the bot `app-fixture`. A bot
-/// runs without `connector_home` only on a connection named this way.
+/// serves its Fonso only on a connection named this way.
 const IMPORTED_CONNECTION: &str = "github-handle-app-fixture";
 const IDENTITY: &str = "github_app:app-fixture";
 const FIXTURE: &str =
@@ -149,16 +149,12 @@ impl Fixture {
     }
 
     /// A bot on an imported handle's connection, with version 1 applied, on a
-    /// computer whose role and vendor guard come from `home`.
-    fn with_connector_home(home: Arc<crate::connector_home::ConnectorHome>) -> Self {
+    /// computer that holds no role.
+    fn without_a_role() -> Self {
         let active = ready_for(1, AGENT, IDENTITY, REPO);
         let mut fixture = Self::on_connection(IMPORTED_CONNECTION, true, active, &[], true);
         let runtime = &mut Arc::get_mut(&mut fixture.state).unwrap().runtime;
-        runtime.connector_home = home.clone();
-        runtime.engine = runtime
-            .engine
-            .clone()
-            .with_connector_home_guard(home.governance_guard(runtime.store.clone()));
+        runtime.without_a_role();
         fixture
     }
 
@@ -353,18 +349,17 @@ impl Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_computer_without_connector_home_loads_the_policy_and_serves_its_fonsos_bot() {
+async fn a_computer_without_a_role_loads_the_policy_and_serves_its_fonsos_bot() {
     // The store keeps version 1 applied, as after a move or a restart.
-    let f =
-        Fixture::with_connector_home(Arc::new(crate::connector_home::ConnectorHome::unavailable()));
+    let f = Fixture::without_a_role();
     *f.state.health.agent_policy.lock().unwrap() = Snapshot::default();
     f.vault.active.reply(ready_for(2, AGENT, IDENTITY, REPO));
 
     let (stop, worker) = f.start_worker().await;
-    assert!(!f.state.runtime.connector_home.held());
+    assert!(!f.state.runtime.watch_github.held());
     assert_loaded(&f.state, 2, &ready_for(2, AGENT, IDENTITY, REPO));
     assert_eq!(health(&f.state)["apply"]["applied_version"], 2);
-    let reply = f.write("without-connector-home", comment()).await;
+    let reply = f.write("without-a-role", comment()).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 2)]);
     assert_eq!(f.transport.requests().len(), 1);
@@ -373,58 +368,19 @@ async fn a_computer_without_connector_home_loads_the_policy_and_serves_its_fonso
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_policy_change_notice_applies_without_connector_home() {
-    let f =
-        Fixture::with_connector_home(Arc::new(crate::connector_home::ConnectorHome::unavailable()));
+async fn a_policy_change_notice_applies_without_a_role() {
+    let f = Fixture::without_a_role();
     let (stop, worker) = f.start_worker().await;
     let reads = f.vault.active.calls();
 
     f.publish_policy(2).await;
-    assert!(!f.state.runtime.connector_home.held());
+    assert!(!f.state.runtime.watch_github.held());
     assert_eq!(f.vault.active.calls(), reads + 1);
     let reply = f.write("after-notice", comment()).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 2)]);
     stop.send(()).await.unwrap();
     worker.await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn losing_or_gaining_connector_home_keeps_the_policy_and_its_watches() {
-    let claim = Arc::new(Claim(AtomicBool::new(true)));
-    let home = Arc::new(crate::connector_home::ConnectorHome::new(claim.clone()));
-    home.refresh().unwrap();
-    assert!(home.held());
-    let f = Fixture::with_connector_home(home.clone());
-    let (stop, worker) = f.start_worker().await;
-    let reads = f.vault.active.calls();
-
-    let mut version = 1;
-    for held in [false, true] {
-        claim.0.store(held, Ordering::SeqCst);
-        home.refresh().unwrap();
-        assert_eq!(home.held(), held);
-        let reply = f.write(&format!("before-notice-{held}"), comment()).await;
-        assert_eq!(reply["result"]["status"], "completed", "{reply}");
-        // The notice goes to the watch opened before the role changed.
-        version += 1;
-        f.publish_policy(version).await;
-        let reply = f.write(&format!("after-notice-{held}"), comment()).await;
-        assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    }
-    stop.send(()).await.unwrap();
-    worker.await.unwrap();
-    assert_eq!(
-        f.vault.active.calls(),
-        reads + 2,
-        "only the notices caused reads"
-    );
-    assert_eq!(f.vault.active.watches.lock().unwrap().len(), 1);
-    assert_eq!(f.vault.active.grants_watches.lock().unwrap().len(), 1);
-    assert_eq!(
-        f.vault.calls(),
-        [1, 2, 2, 3].map(|version| narrowed("add_issue_comment", version))
-    );
 }
 
 fn grants_view(generation: u64, repositories: &[&str]) -> Value {

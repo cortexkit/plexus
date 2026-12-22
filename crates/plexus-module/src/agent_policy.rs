@@ -1,6 +1,7 @@
 //! Read and check the signed policy, and reconcile eligible GitHub agents when enabled.
 
 use crate::{blocking_section, ModuleState};
+use plexus_core::agent_registry::BotResidence;
 use plexus_core::credentials::{CkcredRoutePeer, CkcredWatch};
 use plexus_core::diag;
 use plexus_core::github::agent_policy::bot_grants;
@@ -9,7 +10,7 @@ use plexus_core::github::agent_policy::{
     WatchNotice,
 };
 use plexus_core::manifest::AppManifest;
-use plexus_core::storage::github_bot_grants::RoutingMode;
+use plexus_core::storage::github_bot_grants::{BindingsKept, RoutingMode};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -95,6 +96,9 @@ pub(crate) struct Snapshot {
     apply_failed: bool,
     logged_conflicts: BTreeSet<String>,
     grants_apply_error: Option<String>,
+    /// The last vault view waits for Agents and Projects to say where a listed
+    /// Fonso lives.
+    residence_unknown: bool,
     token_legs: tokens::LegCounts,
     pub(crate) imports: ImportStatus,
 }
@@ -271,11 +275,6 @@ pub(crate) fn preview(state: &ModuleState) -> Result<ApplyPlan, Value> {
 }
 
 pub(crate) fn set_enabled(state: &ModuleState, enabled: bool) -> Value {
-    if enabled {
-        if let Some(refusal) = state.runtime.connector_home.refusal() {
-            return refusal;
-        }
-    }
     match state.store().set_github_policy_apply(enabled) {
         Ok(()) => {
             update_apply(state, false);
@@ -415,7 +414,7 @@ fn refresh(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> bool {
 }
 
 /// Read this computer's vault and apply the result to this computer's store.
-/// Fonsos can live on any computer, so the read doesn't need `connector_home`.
+/// Fonsos can live on any computer, so every computer does this for its own.
 fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool) {
     let reply = read_active(peer);
     let supported = !matches!(reply, Err(ReadFailure::Unsupported));
@@ -435,18 +434,31 @@ fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool
             .map(|checked| Arc::clone(&checked.active))
     };
     if let Ok(grants) = grants {
-        let error = match state
-            .store()
-            .observe_github_bot_grants(&grants, policy.as_ref().map(|active| &active.policy))
-        {
+        let error = match state.store().observe_github_bot_grants(
+            &grants,
+            policy.as_ref().map(|active| &active.policy),
+            &|agent| {
+                let residence = state.runtime.agent_registry.bot_residence(agent);
+                let skipped = match residence {
+                    BotResidence::Local => None,
+                    BotResidence::Unavailable => Some("its residence is unknown"),
+                    _ => Some("it lives elsewhere"),
+                };
+                crate::bot_setup::note(state, "binding from the vault", agent, skipped);
+                residence
+            },
+        ) {
             Ok(result) => result.err(),
-            Err(error) => Some(error.to_string()),
+            Err(error) => Some(BindingsKept::Refused(error.to_string())),
         };
+        let residence_unknown = matches!(error, Some(BindingsKept::ResidenceUnknown { .. }));
+        let error = error.map(|error| error.to_string());
         let mut snapshot = state
             .health
             .agent_policy
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        snapshot.residence_unknown = residence_unknown;
         if error != snapshot.grants_apply_error {
             if let Some(error) = &error {
                 diag!(warn governance: "could not reconcile vault bot grants: {error}");
@@ -458,14 +470,18 @@ fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool
     (supported, grants_supported)
 }
 
+/// The 30-second maintenance check. Returns whether to read the vault again:
+/// the stored catalog recovered, or the last view still waits for an answer
+/// from Agents and Projects.
 fn recheck_catalog(state: &ModuleState) -> bool {
     let catalog = read_catalog(state);
-    state
+    let mut snapshot = state
         .health
         .agent_policy
         .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .observe_catalog(catalog.as_ref())
+        .unwrap_or_else(|p| p.into_inner());
+    let recovered = snapshot.observe_catalog(catalog.as_ref());
+    recovered || snapshot.residence_unknown
 }
 
 pub(crate) fn spawn(

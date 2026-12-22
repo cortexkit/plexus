@@ -307,9 +307,7 @@ where
                     .with_read_retryable(denial.clears_by_waiting()),
             );
         }
-        let Some(Denial::ConnectorHomeNotHeld { state }) =
-            self.connector_home_denial(&reservation.connection_id)
-        else {
+        let Some(denial) = self.dispatch_guard_denial(&reservation.connection_id) else {
             // A reservation can outlive a claim handover while preparing its
             // credential. Do not send on a new session that has not drained.
             if reservation.relies_on_gated_grant && !self.standing_allows_ready() {
@@ -326,7 +324,14 @@ where
             self.abandon_marked_transmit(reservation);
         }
         self.abandon_unsent_reservation(reservation);
-        let code = "connector_home_not_held";
+        let code = denial.reason_code();
+        let message = match &denial {
+            Denial::GithubWatchNotHeld { state } => {
+                format!("GitHub watch role not held: {state}")
+            }
+            Denial::RequestDeadlineExceeded => REQUEST_DEADLINE_MESSAGE.into(),
+            _ => code.into(),
+        };
         self.audit_dispatch_denial(reservation, code);
         Some(
             self.maybe_report_decision_outcome(
@@ -334,7 +339,7 @@ where
                 DispatchOutcome::not_sent(
                     reservation,
                     code.into(),
-                    format!("connector home not held: {state}"),
+                    message,
                     Retryability::Terminal,
                 )
                 .with_read_retryable(true),

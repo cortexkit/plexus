@@ -72,7 +72,7 @@ const VENDOR_APPROVAL_REFUSAL_MESSAGE: &str = "the service asked for an approval
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpRemoteError {
     Configuration,
-    ConnectorHomeNotHeld(String),
+    GithubWatchNotHeld(String),
     Connection,
     PoisonedLock,
     Timeout,
@@ -104,7 +104,7 @@ impl fmt::Display for McpRemoteError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration => formatter.write_str("MCP transport configuration is invalid"),
-            Self::ConnectorHomeNotHeld(message) => formatter.write_str(message),
+            Self::GithubWatchNotHeld(message) => formatter.write_str(message),
             Self::Connection => formatter.write_str("MCP connection failed"),
             Self::PoisonedLock => formatter.write_str(POISONED_LOCK_MESSAGE),
             Self::Timeout => formatter.write_str("MCP request timed out"),
@@ -941,9 +941,7 @@ impl McpRemoteTransport {
         let leg = self
             .leg_gate
             .enter(&state.connection_id)
-            .map_err(|message| {
-                AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
-            })?;
+            .map_err(|message| AttemptError::Local(McpRemoteError::GithubWatchNotHeld(message)))?;
         let deadline = leg.deadline(deadline);
         let response = self.send_leg(builder, deadline, &config.endpoint)?;
         let responder = legacy.then_some(SseResponder {
@@ -997,9 +995,7 @@ impl McpRemoteTransport {
         let leg = self
             .leg_gate
             .enter(&state.connection_id)
-            .map_err(|message| {
-                AttemptError::Local(McpRemoteError::ConnectorHomeNotHeld(message))
-            })?;
+            .map_err(|message| AttemptError::Local(McpRemoteError::GithubWatchNotHeld(message)))?;
         let response = self.send_leg(
             notification_builder,
             leg.deadline(deadline),
@@ -1284,8 +1280,8 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
                 .unwrap_or_else(TransportResponse::unknown)
         }
         error => match error.into_remote() {
-            McpRemoteError::ConnectorHomeNotHeld(message) => {
-                TransportResponse::connector_home_refusal(message)
+            McpRemoteError::GithubWatchNotHeld(message) => {
+                TransportResponse::github_watch_refusal(message)
             }
             McpRemoteError::Timeout => TransportResponse::timeout("MCP"),
             McpRemoteError::Connection => TransportResponse::transient_not_sent(),

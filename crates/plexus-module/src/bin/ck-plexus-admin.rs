@@ -127,9 +127,8 @@ commands:
   label-add          add a label to a connection after you verify it's you (or --dry-run)
   label-remove       remove a connection label without asking you to verify it's you
   grant-label        grant a module named actions for a label after you verify it's you (or --dry-run)
-  connector-home status
   agent-policy <preview|enable|disable>
-                 read the live Entorhinal role and plexus gate
+                 read or switch automatic changes from signed Fonso policies
   import-store   offline cutover to a new store (no --subc required)
   issue-ticket   place a vault credential reference and issue a binding ticket
   rebind-credential replace a connection's credential reference (preview by default)
@@ -501,27 +500,16 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         .map(|index| {
             arguments.get(index).map(String::as_str).ok_or_else(|| {
                 Failure::usage(match command.as_str() {
-                    "connector-home" => "connector-home requires status",
                     "agent-policy" => "agent-policy requires preview, enable, or disable",
                     _ => "github-watch requires export or provision",
                 })
             })
         })
         .transpose()?;
-    if command == "connector-home" && subcommand == Some("claim") {
-        return Err(Failure::usage(
-            "connector-home claim was removed; use ck roles take connector_home",
-        ));
-    }
     if let Some(name) = subcommand {
         if !spec.subcommands.iter().any(|(known, _)| *known == name) {
-            let hint = if command == "connector-home" {
-                "; use ck roles take connector_home to take the role"
-            } else {
-                ""
-            };
             return Err(Failure::usage(format!(
-                "unknown {command} subcommand '{name}'{hint}"
+                "unknown {command} subcommand '{name}'"
             )));
         }
     }
@@ -602,7 +590,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     }
 
     let (method, params) = match command.as_str() {
-        "connector-home" => connector_home_request(subcommand.unwrap(), &flags)?,
         "agent-policy" => agent_policy_request(subcommand.unwrap())?,
         "github-watch" => github_watch_request(subcommand.unwrap(), &flags)?,
         "grant" => grant_request(&flags)?,
@@ -740,13 +727,6 @@ fn label_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), 
     ))
 }
 
-fn connector_home_request(command: &str, _flags: &Flags) -> Result<(&'static str, Value), Failure> {
-    match command {
-        "status" => Ok((plexus_module::connector_home::STATUS_OP, json!({}))),
-        other => Err(Failure::usage(format!("unknown connector-home subcommand '{other}'; use ck roles take connector_home to take the role"))),
-    }
-}
-
 /// Flags every online command accepts: the daemon connection file and the
 /// module to call.
 const COMMON_FLAGS: &[&str] = &["--subc", "--module"];
@@ -871,7 +851,6 @@ macro_rules! command {
 }
 
 const COMMANDS: &[CommandSpec] = &[
-    command!("connector-home", "Manage the connector home role", [], ["status" => "Read the live connector home role"]),
     command!("agent-policy", "Manage the Fonso policy gate", [], ["preview" => "Preview the Fonso policy gate", "enable" => "Enable the Fonso policy gate", "disable" => "Disable the Fonso policy gate"]),
     command!("github-watch", "Provision another computer for mirrored GitHub watches", ["--plan", "--apply"], ["export" => "Print a secret-free JSON plan", "provision" => "Preview or apply a GitHub watch plan"]),
     command!(
@@ -2490,7 +2469,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             println!("status:          {}", text(&result["status"]));
             println!("schema_hash:     {}", text(&result["schema_hash"]));
         }
-        "connector-home" | "agent-policy" => {
+        "agent-policy" => {
             println!(
                 "{}",
                 serde_json::to_string_pretty(result).unwrap_or_default()
@@ -2934,12 +2913,14 @@ mod tests {
     }
 
     #[test]
-    fn connector_home_accepts_common_flags_before_its_subcommand() {
-        let args = ["connector-home", "--subc", "/absent/daemon", "claim"].map(str::to_owned);
+    fn a_command_accepts_common_flags_before_its_subcommand() {
+        let args = ["agent-policy", "--subc", "/absent/daemon", "claim"].map(str::to_owned);
         let error = super::run(&args).unwrap_err();
         assert_eq!(error.code, super::EXIT_USAGE);
         assert!(
-            error.message.contains("claim was removed"),
+            error
+                .message
+                .contains("unknown agent-policy subcommand 'claim'"),
             "{}",
             error.message
         );
@@ -3045,7 +3026,9 @@ mod tests {
         let target_path = target.to_str().unwrap();
         let args = ["import-store", "--from", path, "--to", target_path].map(str::to_owned);
         let daemon_writer = PlexusStore::open(&descriptor).unwrap();
-        assert!(daemon_writer.observe_connector_home_generation(7).unwrap());
+        assert!(daemon_writer
+            .observe_role_generation("watch.github", 7)
+            .unwrap());
         let error = run(&args).unwrap_err();
         assert_eq!(error.code, EXIT_REFUSED);
         assert!(
@@ -3059,8 +3042,12 @@ mod tests {
         drop(daemon_writer);
         run(&args).unwrap_or_else(|error| panic!("offline store import: {}", error.message));
         let destination = PlexusStore::open(&plexus_store_descriptor(target_path)).unwrap();
-        assert!(!destination.observe_connector_home_generation(6).unwrap());
-        assert!(destination.observe_connector_home_generation(8).unwrap());
+        assert!(!destination
+            .observe_role_generation("watch.github", 6)
+            .unwrap());
+        assert!(destination
+            .observe_role_generation("watch.github", 8)
+            .unwrap());
     }
 
     fn flags(pairs: &[&str]) -> Flags {
@@ -3217,14 +3204,14 @@ mod tests {
         );
 
         let refused = run(&args(&[
-            "connector-home",
-            "status",
+            "agent-policy",
+            "preview",
             "--subc",
             "x",
             "--reson",
             "r",
         ]))
-        .expect_err("connector-home status must refuse an unknown flag");
+        .expect_err("agent-policy preview must refuse an unknown flag");
         assert!(refused.message.contains("--reson"), "{}", refused.message);
     }
 
@@ -4142,30 +4129,6 @@ mod tests {
         assert!(applied[0].starts_with("applied:"), "{applied:?}");
         assert_eq!(applied[3], "deleted catalog_actions: 20");
         assert!(applied[4].starts_with("kept: audit_journal"), "{applied:?}");
-    }
-}
-
-#[cfg(test)]
-mod connector_home_cli_tests {
-    use super::*;
-    #[test]
-    fn connector_home_claim_is_refused_by_name() {
-        for args in [
-            vec!["connector-home".into(), "claim".into()],
-            vec!["connector-home".into(), "claim".into(), "--apply".into()],
-        ] {
-            let error = run(&args).unwrap_err();
-            assert_eq!(error.code, EXIT_USAGE);
-            assert!(error.message.contains("connector-home claim"));
-            assert!(error.message.contains("ck roles take connector_home"));
-        }
-    }
-    #[test]
-    fn connector_home_status_reads_the_live_role() {
-        let (method, params) =
-            connector_home_request("status", &Flags::parse(&[]).unwrap()).unwrap();
-        assert_eq!(method, plexus_module::connector_home::STATUS_OP);
-        assert_eq!(params, json!({}));
     }
 }
 

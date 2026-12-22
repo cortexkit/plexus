@@ -307,14 +307,13 @@ async fn outage_retries_with_backoff_and_does_not_hold_up_the_grant_reply() {
 }
 
 /// Use reports go to this computer's own Agents and Projects about this
-/// computer's installs, so a computer without the connector home still
+/// computer's installs, so a computer without any role still
 /// syncs at startup and reports a new grant.
 #[tokio::test(start_paused = true)]
-async fn grant_and_startup_report_uses_without_connector_home() {
+async fn grant_and_startup_report_uses_without_a_role() {
     let mut state = fixture();
-    Arc::get_mut(&mut state).unwrap().runtime.connector_home =
-        Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    assert!(!state.runtime.connector_home.held());
+    Arc::get_mut(&mut state).unwrap().runtime.without_a_role();
+    assert!(!state.runtime.watch_github.held());
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
     let mut reporter = start_empty(&state).await;
     assert_eq!(

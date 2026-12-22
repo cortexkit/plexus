@@ -40,74 +40,44 @@ pub(crate) fn spawn(
 }
 
 pub(super) async fn run(state: &ModuleState, mut stop: mpsc::Receiver<()>, peer: &dyn Peer) {
-    let home = &state.runtime.connector_home;
     let runtime = &state.runtime.github_bot_package;
-    let mut ownership = home.decisions();
     let mut progress = Progress::default();
-    let mut was_home = false;
-    let mut due = false;
-    let mut next_hour = None;
-    let mut next_retry = None;
+    let mut next_hour = Instant::now() + HOUR;
 
     loop {
-        if !home.held() {
-            was_home = false;
-            next_hour = None;
-            next_retry = None;
-        } else {
-            if !was_home {
-                was_home = true;
-                due = true;
-                next_hour = Some(Instant::now() + HOUR);
+        // Coalesce wakes that preceded the snapshot. Changes during
+        // the pass leave a permit for the next snapshot.
+        let _ = std::pin::pin!(state.store().github_bot_binding_changed()).now_or_never();
+        let _ = std::pin::pin!(runtime.agents_changed.notified()).now_or_never();
+        let result = blocking_section(|| {
+            Pass {
+                store: state.store(),
+                registry: state.runtime.agent_registry.as_ref(),
+                peer,
+                progress: &mut progress,
+                registration_refusal: None,
+                retry: false,
             }
-            if due {
-                due = false;
-                // Coalesce wakes that preceded the snapshot. Changes during
-                // the pass leave a permit for the next snapshot.
-                let _ = std::pin::pin!(state.store().github_bot_binding_changed()).now_or_never();
-                let _ = std::pin::pin!(runtime.agents_changed.notified()).now_or_never();
-                let result = blocking_section(|| {
-                    Pass {
-                        store: state.store(),
-                        registry: state.runtime.agent_registry.as_ref(),
-                        home,
-                        peer,
-                        progress: &mut progress,
-                        registration_refusal: None,
-                        retry: false,
-                    }
-                    .run()
-                });
-                let retry = match result {
-                    Ok((counts, retry)) => {
-                        *runtime.counts.lock().unwrap() = counts;
-                        retry
-                    }
-                    Err(error) => {
-                        diag!(warn governance: "GitHub bot package store pass failed: {error}");
-                        true
-                    }
-                };
-                next_retry = retry.then(|| Instant::now() + RETRY);
+            .run()
+        });
+        let retry = match result {
+            Ok((counts, retry)) => {
+                *runtime.counts.lock().unwrap() = counts;
+                retry
             }
-        }
+            Err(error) => {
+                diag!(warn governance: "GitHub bot package store pass failed: {error}");
+                true
+            }
+        };
+        let next_retry = retry.then(|| Instant::now() + RETRY);
         tokio::select! {
             biased;
             _ = stop.recv() => return,
-            changed = ownership.changed() => {
-                if changed.is_err() { return; }
-                was_home = false;
-            },
-            _ = state.store().github_bot_binding_changed() => due = true,
-            _ = runtime.agents_changed.notified() => due = true,
-            _ = wait_until(next_hour) => {
-                due = true;
-                next_hour = Some(Instant::now() + HOUR);
-            },
-            _ = wait_until(next_retry) => {
-                due = true;
-                next_retry = None;
-            },
+            _ = state.store().github_bot_binding_changed() => {},
+            _ = runtime.agents_changed.notified() => {},
+            _ = sleep_until(next_hour) => next_hour = Instant::now() + HOUR,
+            _ = wait_until(next_retry) => {},
         }
     }
 }

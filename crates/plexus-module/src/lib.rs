@@ -66,6 +66,7 @@ use runtime_loop::*;
 pub use runtime_loop::{printed_manifest, run_entry, version_line};
 use tool_dispatch::*;
 
+mod bot_setup;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../plexus-core/tests/support/bounded.rs"]
 mod bounded;
@@ -76,9 +77,6 @@ pub mod ceremony;
 mod composite_admin;
 pub mod composition;
 mod connection_enrollment_admin;
-pub mod connector_home;
-#[cfg(test)]
-mod connector_home_tests;
 #[cfg(test)]
 mod consent_capacity_tests;
 #[cfg(test)]
@@ -104,6 +102,9 @@ pub mod relay;
 mod remaining_tool_guard;
 mod reply_guard;
 mod request_execution;
+pub mod role_lease;
+#[cfg(test)]
+mod role_lease_tests;
 pub mod scope_reader;
 mod search_declarations;
 pub mod smoke;

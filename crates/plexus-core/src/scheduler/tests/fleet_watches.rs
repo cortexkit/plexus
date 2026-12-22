@@ -43,7 +43,6 @@ fn non_holder_does_not_select_or_attempt_mirrored_watches_without_connections() 
         mirror(&store, id, kind, "active");
     }
     let scheduler = Scheduler::new(engine, 86_400_000)
-        .with_connector_home_check(|| true)
         .with_github_watch_check(|| false)
         .with_fleet_watches();
 
@@ -76,7 +75,6 @@ fn holder_records_local_refusals_at_cadence_without_suspending_mirrors() {
         mirror(&store, id, kind, "active");
     }
     let scheduler = Scheduler::new(engine, 86_400_000)
-        .with_connector_home_check(|| false)
         .with_github_watch_check(|| true)
         .with_fleet_watches();
 

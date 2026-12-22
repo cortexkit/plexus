@@ -115,7 +115,7 @@ pub(super) fn send(
     let method = reqwest::Method::GET;
     let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
-        Err(message) => return TransportResponse::connector_home_refusal(message),
+        Err(message) => return TransportResponse::github_watch_refusal(message),
     };
     let response =
         match with_request_deadline(client.get(&url).headers(headers), leg.deadline(deadline))

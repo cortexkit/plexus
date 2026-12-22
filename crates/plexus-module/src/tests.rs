@@ -79,7 +79,7 @@ async fn searxng_connect_stores_private_instance_and_allows_anonymous_or_named_b
     }
     store.set_web_search_order(&["searxng".into()]).unwrap();
     refresh_store_health(&state, &health_probe_principals(&state));
-    let health = serde_json::to_value(connector_home_health(&state))
+    let health = serde_json::to_value(health_report(&state))
         .unwrap()
         .to_string();
     assert!(health.contains("searxng"));

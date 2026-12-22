@@ -378,7 +378,7 @@ fn summary_validator_matches_daemon_boundaries() {
 
 #[tokio::test]
 async fn oversized_summary_is_refused_locally_without_sending_or_applying() {
-    use crate::composite_admin::{self, Caller, Composite, ConnectorHome};
+    use crate::composite_admin::{self, Caller, Composite};
     struct Oversized;
     impl Composite for Oversized {
         fn dry_run(&self) -> bool {
@@ -407,7 +407,6 @@ async fn oversized_summary_is_refused_locally_without_sending_or_applying() {
             route_bindings: &bindings,
             method: case.method,
         },
-        ConnectorHome::BeforeApplying,
         || Ok(Oversized),
         |_| {
             applied.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -635,17 +634,138 @@ async fn all_widening_ceremonies_write_only_after_confirmation() {
     assert_eq!(poll.snapshot(false), before);
 }
 
+/// The operator's own store and sign-ins are on this computer, and so is the
+/// Fonso whose bot is set up, so nothing here waits for a fleet role.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn agent_policy_enable_checks_connector_home_before_confirmation() {
-    let mut case = Case::new(manifest::ADMIN_AGENT_POLICY_ENABLE_OP);
+async fn operator_commands_work_on_a_computer_without_any_role() {
+    for method in WIDENING {
+        let mut case = Case::new(method);
+        Arc::get_mut(&mut case.state)
+            .unwrap()
+            .runtime
+            .without_a_role();
+        let case = case.with_preview().await;
+        let response = ceremony_with_peer(&case, Ok(()), true).await;
+        assert!(response.get("result").is_some(), "{method}: {response}");
+    }
+}
+
+fn place(case: &mut Case, residence: plexus_core::agent_registry::BotResidence) {
+    let registry = plexus_core::agent_registry::StubAgentRegistry::default();
+    registry.set_bot_residence("agent-confirm", residence);
     Arc::get_mut(&mut case.state)
         .unwrap()
         .runtime
-        .connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    let before = case.snapshot(true);
-    let refusal = ceremony_with_peer(&case, Ok(()), false).await;
-    assert_eq!(refusal["error"]["code"], "connector_home_not_held");
-    assert_eq!(case.snapshot(true), before);
+        .agent_registry = Arc::new(registry);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_setup_is_refused_before_confirming_unless_the_fonso_lives_here() {
+    use plexus_core::agent_registry::{AgentResidence, BotResidence};
+    let elsewhere = BotResidence::Remote(Some(AgentResidence {
+        holder_box: "other-box".into(),
+        epoch: 2,
+    }));
+    for method in [
+        manifest::GITHUB_IMPORT_OP,
+        manifest::GITHUB_PROBE_OP,
+        manifest::GITHUB_BIND_OP,
+        manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
+    ] {
+        for (residence, code, retryable, says) in [
+            (elsewhere.clone(), "agent_moved", false, "another computer"),
+            (
+                BotResidence::Archived(Some("archive-1".into())),
+                "agent_moved",
+                false,
+                "archived",
+            ),
+            (BotResidence::Moving, "agent_moving", true, "moving"),
+            (
+                BotResidence::Unavailable,
+                "stale_authority",
+                true,
+                "Agents and Projects",
+            ),
+        ] {
+            // A probe runs on the handle the bind case imports.
+            let mut case = if method == manifest::GITHUB_PROBE_OP {
+                let mut case = Case::new(manifest::GITHUB_BIND_OP);
+                case.method = method;
+                case.params = json!({"app_handle_id":HANDLE});
+                case
+            } else {
+                Case::new(method)
+            };
+            place(&mut case, residence);
+            let before = case.snapshot(true);
+            let reply = ceremony_with_peer(&case, Ok(()), false).await;
+            let error = &reply["error"];
+            assert_eq!(error["code"], code, "{method}: {reply}");
+            assert_eq!(error["retryable"], retryable, "{method}: {reply}");
+            assert_eq!(error["transmission"], "not_sent", "{method}: {reply}");
+            assert!(
+                error["message"].as_str().unwrap().contains(says),
+                "{method}: {reply}"
+            );
+            assert_eq!(case.snapshot(true), before, "{method}");
+        }
+    }
+}
+
+/// While a bot moves away, Agents and Projects can still place its Fonso
+/// here. This store's own record of the move refuses the setup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_setup_is_refused_for_a_frozen_or_released_bot() {
+    for method in [
+        manifest::GITHUB_IMPORT_OP,
+        manifest::GITHUB_BIND_OP,
+        manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
+    ] {
+        for (step, handle, code) in [
+            ("freezing", None, "agent_moving"),
+            ("exported", None, "agent_moving"),
+            ("released", Some(HANDLE), "agent_moved"),
+        ] {
+            let case = Case::new(method);
+            rusqlite::Connection::open(&case.path)
+                .unwrap()
+                .execute(
+                    "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs,app_handle_id)
+                     VALUES ('cut-1','agent-confirm','source',?1,'[]',?2)",
+                    (step, handle),
+                )
+                .unwrap();
+            let before = case.snapshot(true);
+            let reply = ceremony_with_peer(&case, Ok(()), false).await;
+            assert_eq!(reply["error"]["code"], code, "{method} {step}: {reply}");
+            assert_eq!(case.snapshot(true), before, "{method} {step}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fonso_leaving_while_the_confirmation_is_open_stops_the_setup() {
+    use plexus_core::agent_registry::{BotResidence, StubAgentRegistry};
+    for method in [
+        manifest::GITHUB_IMPORT_OP,
+        manifest::GITHUB_BIND_OP,
+        manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
+    ] {
+        let mut case = Case::new(method);
+        let registry = Arc::new(StubAgentRegistry::default().with_local_bots());
+        Arc::get_mut(&mut case.state)
+            .unwrap()
+            .runtime
+            .agent_registry = registry.clone();
+        let before = case.snapshot(false);
+        let reply = ceremony_with_peer_edit(&case, Ok(()), true, |_| {
+            registry.set_bot_residence("agent-confirm", BotResidence::Remote(None));
+        })
+        .await;
+        assert_eq!(reply["error"]["code"], "agent_moved", "{method}: {reply}");
+        assert_eq!(case.snapshot(false), before, "{method}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -765,18 +885,7 @@ async fn grant_label_refuses_stale_plan_before_and_after_the_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn grant_label_checks_connector_home_and_rejects_wildcards_before_prompting() {
-    let mut case = Case::new(manifest::ADMIN_GRANT_LABEL_OP)
-        .with_preview()
-        .await;
-    Arc::get_mut(&mut case.state)
-        .unwrap()
-        .runtime
-        .connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    assert_eq!(
-        ceremony_with_peer(&case, Ok(()), false).await["error"]["code"],
-        "connector_home_not_held"
-    );
+async fn grant_label_rejects_wildcards_before_prompting() {
     for (field, value) in [
         ("grantee_principal", json!("reserved:*")),
         ("actions", json!(["*"])),
@@ -934,10 +1043,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
         let response = ceremony_with_peer(&case, Err("operator_declined"), false).await;
         assert!(response.get("result").is_some(), "{method}: {response}");
     }
-    case.method = connector_home::STATUS_OP;
-    case.params = json!({});
-    let response = ceremony_with_peer(&case, Err("operator_declined"), false).await;
-    assert_eq!(response["error"]["code"], "unavailable");
     let mut case = Case::new(manifest::GITHUB_BIND_OP);
     for (method, params) in [
         (manifest::GITHUB_PROBE_OP, json!({"app_handle_id":HANDLE})),

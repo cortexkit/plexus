@@ -601,12 +601,12 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 break;
             }
             let expired = now_ms >= pending.expires_at_ms;
-            // A read-back is an outside act on the record's connection. One
-            // that needs the connector home this machine lacks waits, still
-            // pending and unchanged, for a later sweep.
+            // A read-back is an outside act on the record's connection. While
+            // the guard refuses that connection it waits, still pending and
+            // unchanged, for a later sweep.
             if !expired
                 && self
-                    .connector_home_denial(&pending.record.connection_id)
+                    .dispatch_guard_denial(&pending.record.connection_id)
                     .is_some()
             {
                 continue;

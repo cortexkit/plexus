@@ -1866,15 +1866,11 @@ impl PlexusStore {
         &self,
         row: &GithubImportRow,
         next_probe_at_ms: Option<i64>,
-        held: &dyn Fn() -> bool,
     ) -> Result<Result<bool, String>, StoreError> {
         self.import_github_handles_inner(
             std::slice::from_ref(row),
             false,
-            Some(AttestedImportGuard {
-                held,
-                next_probe_at_ms,
-            }),
+            Some(AttestedImport { next_probe_at_ms }),
         )
     }
 
@@ -1890,7 +1886,7 @@ impl PlexusStore {
         &self,
         rows: &[GithubImportRow],
         dry_run: bool,
-        attested: Option<AttestedImportGuard<'_>>,
+        attested: Option<AttestedImport>,
     ) -> Result<Result<bool, String>, StoreError> {
         let refusal = std::sync::Mutex::new(None::<String>);
         let result = self.inner.with_overview_write(|conn| {
@@ -1899,11 +1895,13 @@ impl PlexusStore {
                 *refusal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(code);
                 Err(rusqlite::Error::QueryReturnedNoRows)
             };
-            if attested.is_some_and(|source| !(source.held)()) {
-                return refuse("connector_home_not_held".into());
-            }
             let mut planned = std::collections::BTreeMap::new();
             for row in rows {
+                // The caller checked where the Fonso lives before this
+                // transaction. A move can freeze or release the bot since.
+                if let Some(gate) = agent_move::bot_move_gate(tx, &row.handle.agent_id)? {
+                    return refuse(gate.code().into());
+                }
                 if attested.is_some() {
                     let handle = &row.handle;
                     // Check identity again in the write transaction in case an
@@ -2029,9 +2027,6 @@ impl PlexusStore {
                         expires_at: None,
                     })?;
                 }
-            }
-            if attested.is_some_and(|source| !(source.held)()) {
-                return refuse("connector_home_not_held".into());
             }
             Ok(true)
         });
@@ -2967,8 +2962,7 @@ impl PlexusStore {
 }
 
 #[derive(Clone, Copy)]
-struct AttestedImportGuard<'a> {
-    held: &'a dyn Fn() -> bool,
+struct AttestedImport {
     next_probe_at_ms: Option<i64>,
 }
 

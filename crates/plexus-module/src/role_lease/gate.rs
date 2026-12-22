@@ -29,7 +29,9 @@ impl Notice {
 
 #[derive(Default)]
 struct State {
-    legacy: bool,
+    /// Only tests set this: `role.read` answers decide admission instead of
+    /// lease notices.
+    role_read_admits: bool,
     known: bool,
     notice: Option<Notice>,
     highest_received_seq: Option<u64>,
@@ -75,10 +77,13 @@ pub(super) struct YieldProgress {
 }
 
 impl Gate {
-    pub(super) fn new(legacy: bool, now: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Self {
+    pub(super) fn new(
+        role_read_admits: bool,
+        now: impl Fn() -> Option<u64> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             state: Mutex::new(State {
-                legacy,
+                role_read_admits,
                 ..State::default()
             }),
             now: Box::new(now),
@@ -123,17 +128,12 @@ impl Gate {
         self.decision.subscribe()
     }
 
-    pub(super) fn legacy(&self) -> bool {
-        self.state.lock().unwrap().legacy
+    pub(super) fn role_read_admits(&self) -> bool {
+        self.state.lock().unwrap().role_read_admits
     }
 
-    pub(super) fn enable_legacy(&self, held: bool) {
-        self.state.lock().unwrap().legacy = true;
-        self.legacy_decision(held);
-    }
-
-    pub(super) fn legacy_decision(&self, held: bool) {
-        if self.state.lock().unwrap().legacy {
+    pub(super) fn decide_by_role_read(&self, held: bool) {
+        if self.role_read_admits() {
             self.publish_decision(held);
         }
     }
@@ -141,7 +141,7 @@ impl Gate {
     pub(super) fn held(&self) -> bool {
         let state = self.state.lock().unwrap();
         let held = state.admission_window((self.now)()).is_some();
-        if !state.legacy {
+        if !state.role_read_admits {
             self.publish_decision(held);
         }
         held
@@ -225,7 +225,7 @@ impl Gate {
         state.yield_pending = false;
         state.yield_attempt = None;
         state.unsettled_yield_after = None;
-        if !state.legacy {
+        if !state.role_read_admits {
             self.publish(&state);
         }
     }

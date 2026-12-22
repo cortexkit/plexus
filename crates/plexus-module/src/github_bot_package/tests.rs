@@ -126,7 +126,6 @@ impl Peer for FakePeer<'_> {
 struct Rig {
     store: PlexusStore,
     registry: ThreadSafeRegistry,
-    home: ConnectorHome,
     progress: Progress,
 }
 
@@ -148,7 +147,6 @@ impl Rig {
                 status: AgentLookup::Known,
                 residence: Residence::Local,
             })),
-            home: ConnectorHome::test_admitted(),
             progress: Progress::default(),
         };
         rig.handle("enabled");
@@ -199,7 +197,6 @@ impl Rig {
         let result = Pass {
             store: &self.store,
             registry: &self.registry,
-            home: &self.home,
             peer: &peer,
             progress: &mut self.progress,
             registration_refusal: None,
@@ -284,31 +281,127 @@ fn archived_moved_and_retired_agents_are_not_ensured() {
     assert_eq!(rig.row().unwrap().decision, Decision::Remove);
 }
 
+/// A request with Basal's reply replaced by an error frame, for codes the
+/// recorded set has no exchange for.
+fn refused(mut expected: Expected, code: &str, detail: Option<Value>) -> Expected {
+    expected.reply = Reply::ErrorFrame(ErrorBody {
+        code: code.into(),
+        message: code.into(),
+        detail,
+    });
+    expected
+}
+
 #[test]
-fn basal_move_and_archive_refusals_wait_without_changing_generation() {
+fn moving_and_archived_refusals_wait_without_changing_generation() {
     let mut rig = Rig::new();
     rig.link();
-    for (reply, code, initial) in [
-        (MOVED, "agent_moved", true),
-        (ARCHIVED, "agent_archived", false),
+    let moving = refused(
+        ensure(1, ENSURED),
+        "agent_moving",
+        Some(json!({"retryable": true})),
+    );
+    for (expected, code) in [
+        (vec![register(REGISTERED_APPROVED), moving], "agent_moving"),
+        (vec![ensure(1, ARCHIVED)], "agent_archived"),
     ] {
-        let expected = initial
-            .then(|| register(REGISTERED_APPROVED))
-            .into_iter()
-            .chain([ensure(1, reply)]);
         let (counts, retry) = rig.pass(expected);
         assert_eq!(
             counts,
             Counts {
                 pending: 1,
                 ..Counts::default()
-            }
+            },
+            "{code} is not a failure"
         );
         assert!(retry);
         assert_eq!(rig.row().unwrap().last_code.as_deref(), Some(code));
         assert!(rig.progress.warned.is_empty());
     }
     rig.pass([ensure(1, ENSURED)]);
+}
+
+#[test]
+fn a_moved_copy_is_settled_after_one_ensure_or_remove() {
+    let settled = Counts {
+        removed: 1,
+        ..Counts::default()
+    };
+    let mut rig = Rig::new();
+    rig.link();
+    assert_eq!(
+        rig.pass([register(REGISTERED_APPROVED), ensure(1, MOVED)]),
+        (settled, false)
+    );
+    let row = rig.row().unwrap();
+    assert!(row.acked);
+    assert_eq!(row.last_code.as_deref(), Some("agent_moved"));
+    assert_eq!(rig.pass([]), (settled, false), "never sent again");
+    rig.location(Residence::Remote);
+    rig.pass([]);
+    rig.unlink();
+    rig.pass([]);
+    assert_eq!(rig.row().unwrap(), row);
+
+    let mut rig = Rig::new();
+    rig.link();
+    rig.pass([register(REGISTERED_APPROVED), ensure(1, ENSURED)]);
+    rig.location(Residence::Remote);
+    assert_eq!(
+        rig.pass([refused(remove(2, REMOVED), "agent_moved", None)]),
+        (settled, false)
+    );
+    assert_eq!(rig.pass([]), (settled, false));
+}
+
+#[test]
+fn a_copy_that_arrived_with_its_generation_is_taken_over() {
+    // The same version and generation: Basal answers with its recorded reply.
+    let mut rig = Rig::new();
+    rig.link();
+    rig.pass([register(REGISTERED_APPROVED), ensure(1, REPLAY)]);
+    assert!(rig.row().unwrap().acked);
+
+    // A higher generation: continue after it, and follow it if it rises again.
+    let mut rig = Rig::new();
+    rig.link();
+    let stale = |sent, current| {
+        refused(
+            ensure(sent, ENSURED),
+            "generation_stale",
+            Some(json!({"current": current})),
+        )
+    };
+    let (counts, retry) = rig.pass([
+        register(REGISTERED_APPROVED),
+        stale(1, 7),
+        stale(8, 8),
+        stale(9, 11),
+        ensure(12, ENSURED),
+    ]);
+    assert_eq!((counts.ensured, counts.failing, retry), (1, 0, false));
+    assert_eq!(rig.row().unwrap().generation, 12);
+    assert!(rig.progress.warned.is_empty());
+}
+
+#[test]
+fn a_crash_after_a_stale_answer_keeps_the_raised_generation() {
+    let mut rig = Rig::new();
+    rig.link();
+    let stale = refused(
+        ensure(1, ENSURED),
+        "generation_stale",
+        Some(json!({"current": 7})),
+    );
+    let mut crash = ensure(8, ENSURED);
+    crash.reply = Reply::Crash;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        rig.pass([register(REGISTERED_APPROVED), stale, crash])
+    }))
+    .unwrap_err();
+    assert_eq!(rig.row().unwrap().generation, 8);
+    rig.progress = Progress::default();
+    rig.pass([register(REGISTERED_APPROVED), ensure(8, ENSURED)]);
 }
 
 #[test]
@@ -442,13 +535,56 @@ fn registration_refusal_retries_without_ensuring_unregistered_version() {
     rig.pass([register(REGISTERED_APPROVED), ensure(1, ENSURED)]);
 }
 
+/// Registering files an approval card in Basal, so a computer without a bot to
+/// add never registers.
 #[test]
-fn no_decision_or_basal_call_without_connector_home() {
+fn the_package_is_registered_only_for_a_bot_whose_fonso_lives_here() {
     let mut rig = Rig::new();
-    rig.home = ConnectorHome::unavailable();
-    rig.link();
     rig.pass([]);
-    assert!(rig.row().is_none());
+    rig.link();
+    for elsewhere in [Residence::Remote, Residence::Archived, Residence::Unknown] {
+        rig.location(elsewhere);
+        rig.pass([]);
+        assert!(!rig.progress.registered, "{elsewhere:?}");
+        assert!(rig.row().is_none(), "{elsewhere:?}");
+    }
+    rig.location(Residence::Local);
+    rig.pass([register(REGISTERED_APPROVED), ensure(1, ENSURED)]);
+    assert!(rig.progress.registered);
+}
+
+#[test]
+fn a_fonso_leaving_during_registration_is_not_ensured_here() {
+    struct Leaves(std::sync::atomic::AtomicUsize);
+    impl AgentRegistry for Leaves {
+        fn lookup(&self, _: &str) -> AgentLookup {
+            AgentLookup::Known
+        }
+        fn residence(&self, _: &str) -> Residence {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Residence::Local,
+                _ => Residence::Remote,
+            }
+        }
+    }
+    let mut rig = Rig::new();
+    rig.link();
+    let peer = FakePeer {
+        store: &rig.store,
+        remaining: Mutex::new([register(REGISTERED_APPROVED)].into()),
+    };
+    let (_, retry) = Pass {
+        store: &rig.store,
+        registry: &Leaves(Default::default()),
+        peer: &peer,
+        progress: &mut rig.progress,
+        registration_refusal: None,
+        retry: false,
+    }
+    .run()
+    .unwrap();
+    assert!(retry);
+    assert!(peer.remaining.lock().unwrap().is_empty());
 }
 
 #[test]

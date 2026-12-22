@@ -11,6 +11,7 @@ use super::web_search_provider_admin_tests::{
     Outcome,
 };
 use super::*;
+use plexus_core::agent_registry::{BotResidence, StubAgentRegistry};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WRITE: &str = manifest::ADMIN_ADD_WRITE_CONNECTION_OP;
@@ -57,11 +58,11 @@ async fn call_with(
     .await
 }
 
-/// A state like [`state_with_endpoint`]'s without the connector-home role.
-fn homeless(store: &Arc<PlexusStore>, endpoint: Option<&str>) -> Arc<ModuleState> {
+/// A state like [`state_with_endpoint`]'s on a computer that holds no role.
+fn roleless(store: &Arc<PlexusStore>, endpoint: Option<&str>) -> Arc<ModuleState> {
     let mut runtime = runtime_for_test(Arc::clone(store));
     runtime.endpoint_override = endpoint.map(str::to_owned);
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    runtime.without_a_role();
     Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,
@@ -419,30 +420,17 @@ async fn a_failed_write_discovery_leaves_the_connection_and_a_rerun_finishes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_applied_write_connection_without_the_connector_home_role_is_refused_before_asking() {
-    let vendor = CountingVendor::start();
-    let fixture = write_fixture("write-no-home", None);
-    let state = homeless(&fixture.store, Some(&vendor.url));
-    let before = snapshot(&fixture.path, true);
-    let preview = call(&state, &fixture.path, WRITE, write_params(true)).await;
+async fn a_write_connection_is_added_without_any_role() {
+    let vendor = write_vendor();
+    let fixture = write_fixture("write-no-role", None);
+    let state = roleless(&fixture.store, Some(vendor.endpoint()));
+    let applied = call(&state, &fixture.path, WRITE, write_params(false)).await;
+    assert_eq!(applied.prompts.len(), 1);
     assert_eq!(
-        preview.reply["result"]["dry_run"], true,
+        applied.reply["result"]["applied"], true,
         "{}",
-        preview.reply
+        applied.reply
     );
-    let refused = call(&state, &fixture.path, WRITE, write_params(false)).await;
-    assert!(
-        refused.prompts.is_empty(),
-        "an applied write connection without the connector home role must not ask: {:?}",
-        refused.prompts
-    );
-    assert_eq!(
-        refused.reply["error"]["code"], "connector_home_not_held",
-        "{}",
-        refused.reply
-    );
-    assert_eq!(snapshot(&fixture.path, true), before);
-    assert_eq!(vendor.contacts(), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -627,22 +615,16 @@ async fn a_rerun_reuses_the_poll_connection_and_its_grants() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_applied_poll_connection_without_the_connector_home_role_is_refused_before_asking() {
-    let fixture = poll_fixture("poll-no-home", None);
-    let state = homeless(&fixture.store, None);
-    let before = snapshot(&fixture.path, true);
-    let refused = call(&state, &fixture.path, POLL, poll_params(false)).await;
-    assert!(
-        refused.prompts.is_empty(),
-        "an applied poll connection without the connector home role must not ask: {:?}",
-        refused.prompts
-    );
+async fn a_poll_connection_is_added_without_any_role() {
+    let fixture = poll_fixture("poll-no-role", None);
+    let state = roleless(&fixture.store, None);
+    let applied = call(&state, &fixture.path, POLL, poll_params(false)).await;
+    assert_eq!(applied.prompts.len(), 1);
     assert_eq!(
-        refused.reply["error"]["code"], "connector_home_not_held",
+        applied.reply["result"]["applied"], true,
         "{}",
-        refused.reply
+        applied.reply
     );
-    assert_eq!(snapshot(&fixture.path, true), before);
 }
 
 // ---------------------------------------------------------------------------
@@ -857,7 +839,7 @@ struct GithubFixture {
 fn github_state(
     store: &Arc<PlexusStore>,
     reads: &Arc<AtomicUsize>,
-    home: bool,
+    residence: BotResidence,
 ) -> Arc<ModuleState> {
     let mut runtime = runtime_for_test(Arc::clone(store));
     runtime.github_handle_credentials = Some(Arc::new(AnyHandleToken));
@@ -865,9 +847,10 @@ fn github_state(
         reads: Arc::clone(reads),
         repositories: &["org/one", "org/two"],
     }));
-    if !home {
-        runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
-    }
+    runtime.without_a_role();
+    let registry = StubAgentRegistry::default();
+    registry.set_bot_residence(AGENT, residence);
+    runtime.agent_registry = Arc::new(registry.with_local_bots());
     Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,
@@ -879,7 +862,7 @@ fn github_fixture(label: &str) -> GithubFixture {
     let store = Arc::new(crate::test_support::open_file_store(&path));
     install(&store, "github_rest");
     let reads = Arc::new(AtomicUsize::new(0));
-    let state = github_state(&store, &reads, true);
+    let state = github_state(&store, &reads, BotResidence::Local);
     GithubFixture {
         path,
         store,
@@ -1361,26 +1344,30 @@ async fn a_rerun_of_the_onboarding_reuses_the_handle_and_refuses_a_different_one
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_onboarding_without_the_connector_home_role_reads_and_asks_nothing() {
-    let fixture = github_fixture("onboard-no-home");
-    let state = github_state(&fixture.store, &fixture.reads, false);
+async fn an_onboarding_of_a_fonso_living_elsewhere_reads_and_asks_nothing() {
+    let fixture = github_fixture("onboard-elsewhere");
     let before = snapshot(&fixture.path, true);
-    for dry_run in [true, false] {
-        let refused = call(&state, &fixture.path, ONBOARD, onboard_params(dry_run)).await;
-        assert_eq!(
-            refused.reply["error"]["code"], "connector_home_not_held",
-            "an onboarding without the connector home role must be refused, even as a preview: {}",
-            refused.reply
-        );
-        assert!(
-            refused.prompts.is_empty(),
-            "an onboarding without the connector home role must not ask"
-        );
+    for (residence, code, retryable) in [
+        (BotResidence::Remote(None), "agent_moved", false),
+        (BotResidence::Moving, "agent_moving", true),
+        (BotResidence::Unavailable, "stale_authority", true),
+    ] {
+        let state = github_state(&fixture.store, &fixture.reads, residence);
+        for dry_run in [true, false] {
+            let refused = call(&state, &fixture.path, ONBOARD, onboard_params(dry_run)).await;
+            let error = &refused.reply["error"];
+            assert_eq!(error["code"], code, "{error}");
+            assert_eq!(error["retryable"], retryable, "{error}");
+            assert!(
+                refused.prompts.is_empty(),
+                "{code} must refuse before asking"
+            );
+        }
     }
     assert_eq!(
         fixture.reads.load(Ordering::SeqCst),
         0,
-        "an onboarding without the connector home role must not read GitHub"
+        "the other computer's bot must not be read here"
     );
     assert_eq!(snapshot(&fixture.path, true), before);
 }

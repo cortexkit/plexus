@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 
 use crate::composite_admin::{
     self, diagnostic, named_actions, named_principals, prompt_label, prompt_list, refusal, Caller,
-    Composite, ConnectorHome,
+    Composite,
 };
 use crate::{
     ceremony, manifest, FacadeArguments, ModuleError, ModuleState, RouteBindings, RouteFrameContext,
@@ -229,8 +229,8 @@ async fn serve(
     plan: impl FnOnce() -> Result<Plan, Value>,
 ) -> Result<Value, ModuleError> {
     // Planning reads the store only: no vault read, no ticket, no vendor
-    // request. Redeeming the ticket enrolls a stored credential and contacts
-    // the vendor, so an applied run needs the connector-home role.
+    // request. Only an applied run redeems the ticket, which enrolls a stored
+    // credential and contacts the vendor.
     composite_admin::run(
         Caller {
             route,
@@ -239,7 +239,6 @@ async fn serve(
             route_bindings,
             method: purpose.method(),
         },
-        ConnectorHome::BeforeApplying,
         plan,
         |plan| apply(state, principal, plan),
     )

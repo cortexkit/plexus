@@ -114,12 +114,20 @@ pub struct ApprovalPass<'a> {
     pub vault: &'a dyn CkcredRoutePeer,
     pub cards: &'a dyn BindingCards,
     pub reader: &'a dyn InstallationReader,
-    pub held: &'a dyn Fn() -> bool,
+    /// Whether Agents and Projects confirms that this Fonso lives on this
+    /// computer now, and no move has frozen its bot here. A bot whose Fonso
+    /// lives elsewhere, or can't be placed, is skipped, so that only one
+    /// computer reads its installation or files its cards.
+    pub lives_here: &'a dyn Fn(&str) -> bool,
     pub progress: &'a mut Progress,
 }
 
+/// The routing mode changed, or a definite vault refusal stopped the pass.
+const PASS_STOPPED: &str = "binding_pass_stopped";
+
 enum InstallationFailure {
-    ConnectorHome,
+    Stopped,
+    NotLocal,
     Store,
     Repository(String),
 }
@@ -127,7 +135,8 @@ enum InstallationFailure {
 impl InstallationFailure {
     fn code(&self) -> &str {
         match self {
-            Self::ConnectorHome => "connector_home_not_held",
+            Self::Stopped => PASS_STOPPED,
+            Self::NotLocal => crate::github::control::AGENT_NOT_LOCAL,
             Self::Store => "store_error",
             Self::Repository(code) => code,
         }
@@ -148,17 +157,23 @@ impl From<&str> for InstallationFailure {
 
 impl ApprovalPass<'_> {
     fn admitted(&self) -> bool {
-        (self.held)()
-            && match self.store.github_bot_routing_mode() {
-                RoutingMode::Policy => !self.progress.stopped,
-                RoutingMode::Fenced => false,
-                RoutingMode::Grants => true,
-            }
+        match self.store.github_bot_routing_mode() {
+            RoutingMode::Policy => !self.progress.stopped,
+            RoutingMode::Fenced => false,
+            RoutingMode::Grants => true,
+        }
     }
 
-    fn log_once(&mut self, key: String, message: &str) {
+    /// Log a bot's installation problem, or the problem of one of its
+    /// repositories, once per process.
+    fn log_once(&mut self, key: String, handle: &str, repository: Option<&str>, code: &str) {
         if self.progress.logged.insert(key) {
-            crate::diag!(warn governance: "manifest binding: {message}");
+            match repository {
+                Some(repository) => {
+                    crate::diag!(warn governance: "manifest binding: {code}: bot {handle}, repository {repository}")
+                }
+                None => crate::diag!(warn governance: "manifest binding: {code}: bot {handle}"),
+            }
         }
     }
 
@@ -192,6 +207,8 @@ impl ApprovalPass<'_> {
                             record.repository,
                             failure.code()
                         ),
+                        &record.app_handle_id,
+                        Some(&record.repository),
                         failure.code(),
                     );
                 }
@@ -232,7 +249,7 @@ impl ApprovalPass<'_> {
         params: Value,
     ) -> Result<T, Failure> {
         if !self.admitted() {
-            return Err(Failure::Transport("connector_home_not_held".into()));
+            return Err(Failure::Transport(PASS_STOPPED.into()));
         }
         let reply = self
             .vault
@@ -243,7 +260,7 @@ impl ApprovalPass<'_> {
 
     fn save(&self, record: &mut BindingRecord, event: Option<&str>) -> Result<(), String> {
         if !self.admitted() {
-            return Err("connector_home_not_held".into());
+            return Err(PASS_STOPPED.into());
         }
         if !self
             .store
@@ -365,7 +382,7 @@ impl ApprovalPass<'_> {
         now: i64,
     ) -> Result<Option<Vec<String>>, InstallationFailure> {
         if !self.admitted() {
-            return Err(InstallationFailure::ConnectorHome);
+            return Err(InstallationFailure::Stopped);
         }
         if !matches!(
             self.store
@@ -388,11 +405,20 @@ impl ApprovalPass<'_> {
                 }
             })?;
         if !self.admitted() {
-            return Err(InstallationFailure::ConnectorHome);
+            return Err(InstallationFailure::Stopped);
+        }
+        // The vault read can last long enough for the Fonso to move away.
+        if !(self.lives_here)(&handle.agent_id) {
+            return Err(InstallationFailure::NotLocal);
         }
         match listing.repository_selection.as_str() {
             "all" => {
-                self.log_once(format!("all:{}", handle.app_handle_id), "installation_all");
+                self.log_once(
+                    format!("all:{}", handle.app_handle_id),
+                    &handle.app_handle_id,
+                    None,
+                    "installation_all",
+                );
                 return Ok(None);
             }
             "selected" => {}
@@ -445,16 +471,41 @@ impl ApprovalPass<'_> {
             .store
             .github_manifest_handles()
             .map_err(|_| "store_error")?;
+        // An unanswered proposal of a bot that isn't set up here must not hold
+        // back this computer's own bots, so place those Fonsos too.
+        let proposed = self
+            .store
+            .github_manifest_bindings()
+            .map_err(|_| "store_error")?
+            .into_iter()
+            .filter(|r| r.present && matches!(r.state.as_str(), "pending" | "card_conflict"))
+            .map(|r| r.agent_id);
+        let elsewhere: BTreeSet<_> = handles
+            .iter()
+            .map(|handle| handle.agent_id.clone())
+            .chain(proposed)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|agent| !(self.lives_here)(agent))
+            .collect();
         for handle in handles {
             if !self.admitted() {
                 break;
             }
+            if elsewhere.contains(&handle.agent_id) {
+                continue;
+            }
             let installation = match self.installation(&handle, now) {
                 Ok(Some(repositories)) => repositories,
-                Ok(None) => continue,
+                Ok(None) | Err(InstallationFailure::NotLocal) => continue,
                 Err(error) => {
                     let code = error.code();
-                    self.log_once(format!("{}:{code}", handle.app_handle_id), code);
+                    self.log_once(
+                        format!("{}:{code}", handle.app_handle_id),
+                        &handle.app_handle_id,
+                        None,
+                        code,
+                    );
                     continue;
                 }
             };
@@ -481,11 +532,17 @@ impl ApprovalPass<'_> {
                     .github_manifest_repository_handle(&record.repository)
                     .map_err(|_| "store_error")?;
                 if let Some(owner) = owner {
-                    if owner != handle.app_handle_id && record.state != "terminal" {
-                        self.log_once(
-                            format!("other:{}:{}", handle.app_handle_id, record.repository),
-                            "repository_bound_elsewhere",
-                        );
+                    // An App may be installed on a repository that belongs to
+                    // another Fonso's bot. Nobody has to act on that.
+                    if owner != handle.app_handle_id
+                        && record.state != "terminal"
+                        && self.progress.logged.insert(format!(
+                            "other:{}:{}",
+                            handle.app_handle_id, record.repository
+                        ))
+                    {
+                        crate::diag!(info governance: "manifest binding: repository_bound_elsewhere: bot {}, repository {}, held by bot {owner}",
+                            handle.app_handle_id, record.repository);
                     }
                     continue;
                 }
@@ -525,6 +582,7 @@ impl ApprovalPass<'_> {
                     .into_iter()
                     .find(|r| {
                         r.present
+                            && !elsewhere.contains(&r.agent_id)
                             && match r.state.as_str() {
                                 "card_conflict" => true,
                                 "pending" => {
@@ -549,6 +607,7 @@ impl ApprovalPass<'_> {
                             .is_some_and(|id| !self.card_due(CardOp::File, id, now)))
                     || !available
                     || !self.admitted()
+                    || !(self.lives_here)(&handle.agent_id)
                 {
                     continue;
                 }
@@ -595,6 +654,7 @@ impl ApprovalPass<'_> {
                             && record.state != "card_conflict"
                             && self.admitted()
                             && self.store.github_bot_routing_mode() == RoutingMode::Policy
+                            && (self.lives_here)(&handle.agent_id)
                         {
                             let filed = self.cards.manifest_binding_card(CardRequest::File {
                                 handle: &handle,
@@ -629,6 +689,8 @@ impl ApprovalPass<'_> {
                                             "card-conflict:{}:{}",
                                             handle.app_handle_id, record.repository
                                         ),
+                                        &handle.app_handle_id,
+                                        Some(&record.repository),
                                         "elicitation_request_conflict",
                                     );
                                 }
@@ -670,10 +732,9 @@ impl ApprovalPass<'_> {
     }
 
     fn discover_grants(&mut self, now: i64) -> Result<(), String> {
-        let home = self.held;
         let store = self.store;
-        let held = || home() && store.github_bot_routing_mode() == RoutingMode::Grants;
-        if !held() {
+        let grants_mode = || store.github_bot_routing_mode() == RoutingMode::Grants;
+        if !grants_mode() {
             return Ok(());
         }
         for handle in self
@@ -681,15 +742,18 @@ impl ApprovalPass<'_> {
             .github_manifest_handles()
             .map_err(|_| "store_error")?
         {
+            if !(self.lives_here)(&handle.agent_id) {
+                continue;
+            }
             let installation = match self.installation(&handle, now) {
                 Ok(Some(repositories)) => repositories,
-                Ok(None) => continue,
+                Ok(None) | Err(InstallationFailure::NotLocal) => continue,
                 Err(error) => {
                     crate::diag!(warn governance: "manifest binding: {}", error.code());
                     continue;
                 }
             };
-            if !held() {
+            if !grants_mode() {
                 break;
             }
             self.store
@@ -705,7 +769,7 @@ impl ApprovalPass<'_> {
                 .filter(|s| !s.is_empty())
                 .ok_or("app_slug_missing")?;
             for repository in installation {
-                if !held() {
+                if !grants_mode() {
                     return Ok(());
                 }
                 if self
@@ -722,6 +786,9 @@ impl ApprovalPass<'_> {
                     .find(|r| r.app_handle_id == handle.app_handle_id && r.repository == repository)
                     .cloned()
                     .unwrap_or_else(|| BindingRecord::observed(&handle, &repository));
+                if !(self.lives_here)(&handle.agent_id) {
+                    break;
+                }
                 let reply = self
                     .vault
                     .manifest_call(
@@ -735,7 +802,7 @@ impl ApprovalPass<'_> {
                     )
                     .map_err(|_| Failure::Transport("vault_unavailable".into()))
                     .and_then(GrantsProposal::decode);
-                if !held() {
+                if !grants_mode() {
                     return Ok(());
                 }
                 let previous = record.clone();
@@ -929,7 +996,10 @@ impl ApprovalPass<'_> {
                     .zip(notice.version)
                     .is_some_and(|(proposed, stored)| proposed <= stored)
             {
-                if self.card_settlement(&mut record, now)? || record.card_approved {
+                if !(self.lives_here)(&record.agent_id)
+                    || self.card_settlement(&mut record, now)?
+                    || record.card_approved
+                {
                     continue;
                 }
                 self.withdraw_card(&mut record, now)?;
@@ -970,6 +1040,7 @@ impl ApprovalPass<'_> {
                 continue;
             }
             if record.state != "awaiting_active"
+                || !(self.lives_here)(&record.agent_id)
                 || self.card_settlement(&mut record, now)?
                 || policy_binds
             {
@@ -990,13 +1061,15 @@ impl ApprovalPass<'_> {
                 Ok(status) if status.ready_for(version, hash) => {
                     let installation = match self.installation(handle, now) {
                         Ok(Some(installation)) => installation,
-                        Ok(None) => continue,
+                        Ok(None) | Err(InstallationFailure::NotLocal) => continue,
                         Err(InstallationFailure::Repository(code)) if self.admitted() => {
                             self.log_once(
                                 format!(
                                     "ready-installation:{}:{}:{code}",
                                     record.app_handle_id, record.repository
                                 ),
+                                &record.app_handle_id,
+                                Some(&record.repository),
                                 &code,
                             );
                             continue;
@@ -1016,6 +1089,8 @@ impl ApprovalPass<'_> {
                                 "ready-bind:{}:{}:{code}",
                                 record.app_handle_id, record.repository
                             ),
+                            &record.app_handle_id,
+                            Some(&record.repository),
                             &code,
                         );
                     }

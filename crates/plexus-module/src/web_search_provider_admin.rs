@@ -31,7 +31,7 @@ use subc_protocol::Frame;
 use tokio::sync::mpsc;
 
 use crate::composite_admin::{
-    self, diagnostic, named_principals, prompt_label, refusal, Caller, Composite, ConnectorHome,
+    self, diagnostic, named_principals, prompt_label, refusal, Caller, Composite,
 };
 use crate::{ceremony, manifest, ModuleError, ModuleState, RouteBindings, RouteFrameContext};
 
@@ -118,9 +118,6 @@ pub(crate) async fn add(
             route_bindings,
             method: manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP,
         },
-        // A search provider connection uses this computer's own vault key,
-        // so adding one needs no connector-home lease.
-        ConnectorHome::NotNeeded,
         || plan(state, principal_key, params),
         |plan| apply(state, principal_key, plan),
     )
@@ -733,8 +730,6 @@ pub(crate) fn auto_plan_and_apply(
     credential_id: &str,
     before_apply: impl FnOnce(&str) -> Result<(), Value>,
 ) -> Result<(String, Value), Value> {
-    // Search providers use this computer's own vault keys, so connecting one
-    // needs no connector-home lease.
     let plan = plan_with_credential(
         state,
         principal,

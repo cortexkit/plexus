@@ -8,7 +8,7 @@ mod suffix;
 mod wire;
 
 pub use check::{check_github, CheckedGitHub, Unserved};
-pub use model::{AgentPolicy, MAX_POLICY_BYTES};
+pub use model::{AgentPolicy, Binding, MAX_POLICY_BYTES};
 pub(super) use model::{Class, Request};
 pub use plan::{AgentChange, ApplyPlan, PolicyConflict};
 pub use suffix::SuffixMatch;

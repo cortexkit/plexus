@@ -305,7 +305,6 @@ where
     stop: Arc<AtomicBool>,
     /// The vendor leg a poll of this scheduler is waiting on, if any.
     vendor_legs: crate::poller::VendorLegWatch,
-    connector_home: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     watch_github: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     fleet_watches: bool,
     resume_after: Mutex<Option<(String, String)>>,
@@ -336,8 +335,8 @@ pub struct PassReport {
 }
 
 /// The tasks one scheduler pass runs. Every task is classified by what it
-/// serves, so a computer without the connector-home lease still does its own
-/// work. GitHub watching has its own separate lease.
+/// serves, so a computer without the `watch.github` lease still does its own
+/// work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PassTask {
     RepositoryOwnership,
@@ -360,15 +359,12 @@ pub enum PassTaskLease {
     /// Serves the fleet's GitHub watching, so it runs only while this machine
     /// holds the `watch.github` lease.
     GithubWatching,
-    /// Reaps receipts left by bot work on the connector home.
-    ConnectorHome,
-    /// GitHub and other polls each wait for their own lease.
+    /// Polls of GitHub connections run only under the `watch.github` lease.
+    /// Every other poll uses this computer's own subscription and sign-in, and
+    /// runs on every computer.
     BySubscription,
-    /// Acts on stored connections. The governance engine's connector-home
-    /// guard decides each connection, so leased connections wait while the
-    /// rest proceed.
-    PerConnection,
-    /// Changes only this computer's own store, or revokes its own grants.
+    /// Uses only this computer's own store and sign-ins, so it runs on every
+    /// computer.
     Local,
 }
 
@@ -393,10 +389,11 @@ impl PassTask {
             PassTask::RepositoryOwnership | PassTask::OutsideWatchHousekeeping => {
                 PassTaskLease::GithubWatching
             }
-            PassTask::ReceiptSweep => PassTaskLease::ConnectorHome,
             PassTask::Polls => PassTaskLease::BySubscription,
-            PassTask::WriteReconciliation | PassTask::ApprovalRetry => PassTaskLease::PerConnection,
-            PassTask::EventRetention
+            PassTask::WriteReconciliation
+            | PassTask::ApprovalRetry
+            | PassTask::ReceiptSweep
+            | PassTask::EventRetention
             | PassTask::SearchCardRetention
             | PassTask::CeremonyRetention
             | PassTask::AuditRetention
@@ -452,7 +449,6 @@ where
             approval_retry_budget: WAITING_APPROVAL_RETRY_BUDGET,
             stop: Arc::new(AtomicBool::new(false)),
             vendor_legs: Default::default(),
-            connector_home: None,
             watch_github: None,
             fleet_watches: false,
             resume_after: Mutex::new(None),
@@ -491,15 +487,7 @@ where
         self.vendor_legs.clone()
     }
 
-    /// Tell the pass whether this machine holds the connector-home lease.
-    pub fn with_connector_home_check(
-        mut self,
-        held: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Self {
-        self.connector_home = Some(Arc::new(held));
-        self
-    }
-
+    /// Tell the pass whether this computer holds the `watch.github` lease.
     pub fn with_github_watch_check(
         mut self,
         held: impl Fn() -> bool + Send + Sync + 'static,
@@ -517,10 +505,6 @@ where
         self.stop.load(Ordering::Relaxed)
     }
 
-    fn holds_connector_home(&self) -> bool {
-        self.connector_home.as_ref().is_none_or(|held| held())
-    }
-
     fn watches_github(&self) -> bool {
         self.watch_github.as_ref().is_none_or(|held| held())
     }
@@ -536,11 +520,7 @@ where
         !self.stop_requested()
             && match task.lease() {
                 PassTaskLease::GithubWatching => self.watches_github(),
-                PassTaskLease::ConnectorHome => self.holds_connector_home(),
-                PassTaskLease::BySubscription => {
-                    self.watches_github() || self.holds_connector_home()
-                }
-                PassTaskLease::PerConnection | PassTaskLease::Local => true,
+                PassTaskLease::BySubscription | PassTaskLease::Local => true,
             }
     }
 
@@ -895,13 +875,7 @@ where
             if !self.may_run(PassTask::Polls) {
                 break;
             }
-            let admitted = || {
-                if github {
-                    self.watches_github()
-                } else {
-                    self.holds_connector_home()
-                }
-            };
+            let admitted = || !github || self.watches_github();
             if !admitted() {
                 continue;
             }
@@ -974,8 +948,8 @@ where
                     } else {
                         poll()
                     };
-                    let lost_home = matches!(&cycle, PollCycle::Deferred { reason }
-                        if reason == crate::poller::CONNECTOR_HOME_NOT_HELD);
+                    let lost_watch = matches!(&cycle, PollCycle::Deferred { reason }
+                        if reason == crate::poller::GITHUB_WATCH_NOT_HELD);
                     // A miss discovered by this poll releases the remaining
                     // watches from the slow floor in this same pass, without SQL.
                     if let Some(relay) = &self.relay_health {
@@ -987,7 +961,7 @@ where
                         subscription_id: subscription.subscription_id,
                         cycle,
                     });
-                    if lost_home {
+                    if lost_watch {
                         // The remaining polls can wait for the next pass.
                         break;
                     }
@@ -1665,6 +1639,16 @@ mod tests {
         vec!["direct".to_string()]
     }
 
+    /// Make the fixture's connection one the `watch.github` role covers.
+    fn make_connection_github(store: &PlexusStore) {
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE connections SET app_key='github' WHERE connection_id='connection'",
+                [],
+            )
+        });
+    }
+
     /// Read a subscription's stored state back from the store.
     fn stored(store: &PlexusStore, subscription_id: &str) -> TriggerSubscription {
         store
@@ -1674,13 +1658,16 @@ mod tests {
     }
 
     #[test]
-    fn connector_home_loss_defers_the_watch_and_ends_the_pass() {
+    fn github_watch_loss_defers_the_watch_and_ends_the_pass() {
         let (store, transport, engine) = scheduler_engine(json!({"items":[]}));
         let mut ids = [subscribe(&store, 30), subscribe(&store, 30)];
         ids.sort();
         let initial = stored(&store, &ids[0]);
-        let engine =
-            engine.with_connector_home_guard(Arc::new(|_| Some(json!({"state":"not_held"}))));
+        let engine = engine.with_dispatch_guard(Arc::new(|_| {
+            Some(crate::governance::Denial::GithubWatchNotHeld {
+                state: json!({"state":"not_held"}),
+            })
+        }));
         let scheduler = Scheduler::new(engine, 86_400_000);
 
         let report = scheduler.run_pass_report(&principals(), now_ms());
@@ -1688,7 +1675,7 @@ mod tests {
         let attempted = stored(&store, &ids[0]);
         assert_eq!(
             attempted.status, "active",
-            "loss of home must not suspend a watch"
+            "loss of the role must not suspend a watch"
         );
         assert_eq!(attempted.cursor_state, initial.cursor_state);
         assert!(store.list_events("direct", None, None).unwrap().is_empty());
@@ -1697,7 +1684,7 @@ mod tests {
         assert_eq!(
             report.outcomes[0].cycle,
             PollCycle::Deferred {
-                reason: "connector_home_not_held".into()
+                reason: "github_watch_not_held".into()
             }
         );
         assert!(stored(&store, &ids[1]).last_polled_at_ms.is_none());
@@ -1705,22 +1692,24 @@ mod tests {
     }
 
     #[test]
-    fn connector_home_suspension_can_be_resumed() {
+    fn a_role_loss_suspension_can_be_resumed_under_its_old_and_new_code() {
         let (store, _, _) = scheduler_engine(json!({"items":[]}));
-        let id = subscribe(&store, 30);
-        let initial = stored(&store, &id);
-        assert!(store
-            .suspend("direct", &id, "connector_home_not_held")
-            .unwrap());
+        // Rows stored by older builds carry the first code.
+        for code in ["connector_home_not_held", "github_watch_not_held"] {
+            let id = subscribe(&store, 30);
+            let initial = stored(&store, &id);
+            assert!(store.suspend("direct", &id, code).unwrap());
+            assert_eq!(stored(&store, &id).suspended_reason.as_deref(), Some(code));
 
-        let resumed = store
-            .resume("direct", &id)
-            .unwrap()
-            .expect("connector-home suspension is resumable");
+            let resumed = store
+                .resume("direct", &id)
+                .unwrap()
+                .unwrap_or_else(|refusal| panic!("{code} is resumable: {refusal:?}"));
 
-        assert_eq!(resumed.status, "active");
-        assert_eq!(resumed.cursor_state, initial.cursor_state);
-        assert!(resumed.suspended_reason.is_none());
+            assert_eq!(resumed.status, "active");
+            assert_eq!(resumed.cursor_state, initial.cursor_state);
+            assert!(resumed.suspended_reason.is_none());
+        }
     }
 
     #[test]
@@ -1811,16 +1800,17 @@ mod tests {
         );
     }
 
-    /// Without the connector-home lease the pass skips the GitHub-watching
+    /// Without the `watch.github` lease the pass skips the GitHub-watching
     /// tasks (a due watch is not polled and nothing is sent) while the local
     /// tasks still run.
     #[test]
     fn without_the_lease_the_pass_skips_polls_and_still_runs_local_tasks() {
         let (store, transport, engine) = scheduler_engine(json!({"items": []}));
         let id = subscribe(&store, 30);
+        make_connection_github(&store);
         let audit_retention_window_ms = DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY;
         let scheduler =
-            Scheduler::new(engine, audit_retention_window_ms).with_connector_home_check(|| false);
+            Scheduler::new(engine, audit_retention_window_ms).with_github_watch_check(|| false);
         let now = now_ms();
         store
             .append_audit_at_for_test("direct", now - audit_retention_window_ms - 1, "expired")
@@ -1837,12 +1827,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_poll_of_a_non_github_connection_runs_without_the_watch_lease() {
+        let (store, transport, engine) = scheduler_engine(json!({"items": []}));
+        let id = subscribe(&store, 30);
+        let scheduler = Scheduler::new(engine, 86_400_000).with_github_watch_check(|| false);
+
+        let report = scheduler.run_pass_report(&principals(), now_ms());
+
+        assert_eq!(report.poll_counts(), (1, 1), "{:?}", report.outcomes);
+        assert!(stored(&store, &id).last_polled_at_ms.is_some());
+        assert_eq!(transport.requests().len(), 1);
+    }
+
     /// Every task gate in the pass is reached, so a task cannot run outside
     /// the classification, and pin which tasks fall in each lease class.
     #[test]
     fn every_pass_task_is_asked_and_classified() {
         let (_store, _transport, engine) = scheduler_engine(json!({"items": []}));
-        let scheduler = Scheduler::new(engine, 86_400_000).with_connector_home_check(|| true);
+        let scheduler = Scheduler::new(engine, 86_400_000).with_github_watch_check(|| true);
         scheduler.run_pass_report(&principals(), now_ms());
         let asked: std::collections::BTreeSet<PassTask> = scheduler
             .tasks_asked
@@ -1866,43 +1869,39 @@ mod tests {
                 PassTask::OutsideWatchHousekeeping,
             ]
         );
-        assert_eq!(of(PassTaskLease::ConnectorHome), [PassTask::ReceiptSweep]);
         assert_eq!(of(PassTaskLease::BySubscription), [PassTask::Polls]);
-        assert_eq!(
-            of(PassTaskLease::PerConnection),
-            [PassTask::WriteReconciliation, PassTask::ApprovalRetry]
-        );
         assert_eq!(
             of(PassTaskLease::Local),
             [
+                PassTask::WriteReconciliation,
                 PassTask::EventRetention,
                 PassTask::SearchCardRetention,
                 PassTask::CeremonyRetention,
                 PassTask::AuditRetention,
+                PassTask::ReceiptSweep,
                 PassTask::ReservationRetention,
+                PassTask::ApprovalRetry,
                 PassTask::RetiredAgentSweep,
             ]
         );
     }
 
     #[test]
-    fn ownership_and_outside_housekeeping_follow_watch_lease_not_connector_home() {
+    fn only_ownership_and_outside_housekeeping_wait_for_the_watch_lease() {
         let (_, _, engine) = scheduler_engine(json!({"items": []}));
         let scheduler = Scheduler::new(
             engine.clone(),
             DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY,
         )
-        .with_connector_home_check(|| true)
         .with_github_watch_check(|| false);
         assert!(!scheduler.may_run(PassTask::RepositoryOwnership));
         assert!(!scheduler.may_run(PassTask::OutsideWatchHousekeeping));
         assert!(scheduler.may_run(PassTask::ReceiptSweep));
         let scheduler = Scheduler::new(engine, DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY)
-            .with_connector_home_check(|| false)
             .with_github_watch_check(|| true);
         assert!(scheduler.may_run(PassTask::RepositoryOwnership));
         assert!(scheduler.may_run(PassTask::OutsideWatchHousekeeping));
-        assert!(!scheduler.may_run(PassTask::ReceiptSweep));
+        assert!(scheduler.may_run(PassTask::ReceiptSweep));
     }
 
     #[test]

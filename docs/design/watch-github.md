@@ -1,0 +1,144 @@
+# One computer watches GitHub
+
+Plexus uses Entorhinal's `watch.github` lease to keep fleet-wide GitHub work on
+one computer, so it isn't done twice: trigger-subscription polls of GitHub
+connections, both webhook relays, outside-repository watches, the watch mirror
+and hub events, and repository-ownership reconciliation. It is the only role
+Plexus declares. Everything else runs on every computer (see
+[Work that needs no role](#work-that-needs-no-role)).
+
+Plexus opens one management route to the exact module id `entorhinal` as
+`reserved:plexus` and keeps a watch open on it:
+
+```
+{"method":"role.lease","params":{"role":"watch.github"}}
+```
+
+Each notice carries `seq`, `gen`, `holding`, `issued_at_ms` and
+`valid_for_ms`, plus `handback: true` when another computer asks for the role
+(a missing `handback` means false). Plexus acks every notice, `holding: false`
+included, with `role.lease.ack {role, seq}` on the same route; Entorhinal renews
+the holder's record only while it receives those acks. Notices arrive about
+every 20 seconds.
+
+The acting window ends at `issued_at_ms + valid_for_ms` on the OS boot clock
+Entorhinal uses: `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS and
+`GetTickCount64()` on Windows, in milliseconds. Plexus never uses wall time
+or Rust's `Instant`, which on macOS does not count sleep. A notice admits
+work only after Plexus has acked it and journaled its generation. The
+highest generation seen is kept in the store's `connector_home_generation`
+table, one row per role, so a restarted Plexus refuses to act under an older
+generation. The table's name and any row for a role Plexus no longer uses are
+left as they are, because removing them would need a store migration.
+
+A leg is one outgoing request (a REST or MCP request, an installation-token
+fetch, a relay connect). Right before a leg is sent, the gate asks whether it
+serves GitHub watching. A watching leg needs a holding lease with at least 5
+seconds left and takes a permit for its lifetime. Its timeout is then the
+smaller of its configured timeout (for example the 30-second REST timeout) and
+the time left on the lease, so no watching leg outlives the acting window. Any
+other leg goes out with neither a permit nor the shorter timeout. While renewals
+arrive, the window stays above about 25 seconds; it only runs down when renewals
+stop, which is when Plexus must stop watching. Waiting between polls is not a
+leg. The relay's established-socket controls (ack, ping, pong, close) aren't
+either. The relay socket is dropped as soon as the lease stops holding.
+
+Without the lease a watching call is refused with `github_watch_not_held` and
+nothing is sent. The poll is deferred: its subscription stays active and its
+cursor doesn't move. Core governance asks the same guard before reservation and
+dispatch, so a long scheduler pass can't keep polling after the lease stops
+holding. This is an admission fence, not cancellation of a call already sent.
+
+On `handback: true`, Plexus acks, starts no new watching leg, waits for in-flight
+permits to settle or for the deadline, then calls
+`role.lease.yield {role, gen}` on the watch's route. `yielded: true` stops
+service at once; `yielded: false` keeps the lease, and service resumes only on a
+fresh holding notice. If the watch ends, a reply is malformed or the store cannot
+journal a generation, Plexus stops admitting and reopens the watch after three
+seconds.
+
+## Which computers ask for the lease
+
+Entorhinal gives an unheld role to the first computer that asks, so Plexus asks
+only while this computer could do the work. It needs a ready watch mirror (its
+local copy of the watches every computer shares), the GitHub and relay keys, and
+the connections and poll grants for the watches. A connection counts while it is
+active or degraded: a later health probe can clear `degraded` without anyone
+acting, so one failed probe must not move the role. A connection that needs a new
+sign-in, is pending or revoked, or is missing makes the computer ineligible.
+[Provisioning](../rollout/github-watch-provisioning.md) sets those up on another
+computer. A computer that doesn't qualify never opens the lease route; health
+then reports `candidate: false` with a `candidateReason`.
+
+Plexus checks again every 30 seconds and when the watch mirror becomes ready or
+stops being ready. After a failed key or store read it checks again after 3
+seconds. While this computer holds the role, a failed read changes nothing, so a
+vault restart doesn't move the role; Plexus warns once during consecutive
+failures. Without the lease, a failed read keeps the route closed with
+`github_keys_unreadable` or `watch_state_unreadable` as the reason. Definite
+losses, such as a removed key, a required sign-in or a missing poll grant, close
+the lease route and stop new watching legs. Calls already sent finish within the
+lease time they started with.
+
+## Taking the role
+
+The operator moves the role with `ck roles take watch.github` on the computer
+that should watch GitHub. Plexus never takes it: Entorhinal's `role.take` is
+Direct-only, asks for Verify it's you, and refuses `reserved:plexus`.
+
+## Health
+
+Plexus reads `role.read` at boot and every 30 seconds, for health only; the
+answer never admits work. `metrics.watchGithub` includes the role's state (`held`,
+`not_held`, `unknown`, `integrity_failed`), epoch, source, `holder_name`,
+`held_elsewhere`, integrity `code`, `checkedAt`, `candidate`, `candidateReason`
+and `lease: {holding, gen, deadline_in_ms, handback, yield_pending}`. SUBC's
+placement scripts read `candidate`, `lease.holding` and `state`.
+
+When Entorhinal confirms that a peer holds a live lease, health is not degraded
+and reads "Standing by: <holder> watches GitHub." ("another computer" when the
+holder has no name). When this computer is a candidate and nobody is confirmed
+to hold the lease, health is degraded with `github_watch_not_held` and reads "Not
+watching GitHub yet: Agents and Projects hasn't given this computer the GitHub
+watching role." A computer that isn't a candidate is not degraded by this. State
+transitions are logged.
+
+## Work that needs no role
+
+| Work | Rule |
+| --- | --- |
+| Calls, approvals and health probes on operator GitHub connections (`conn-github-*`) | This computer's own store and sign-in; grants, policy and approval apply as for any connection |
+| `issue_ticket`, `add_write_connection`, `add_poll_connection`, `grant_label`, `rebind_credential`, `agent_policy.enable` and the other ceremonies | Same |
+| Loading, watching and applying the bot policy and bot grants | Same |
+| Catalog plugins, added MCP servers, `web_search`, `github_code_search` | Same |
+| Write reconciliation, waiting approvals, receipt sweeps, retention and polls of connections other than GitHub | Same |
+| A Fonso's GitHub bot work | Runs where the Fonso lives |
+| Setting up a Fonso's GitHub bot: `github.handle.import`, `.probe`, `.bind`, `onboard_github_bot`, the automatic import of vault-created Apps, repository cards and bindings | Runs where the Fonso lives |
+
+Where a Fonso lives comes from `AgentRegistry::bot_residence`, read fresh from
+Agents and Projects. Only `Local` admits, and this store's own record of a move
+must not have frozen or released the bot. App keys can be in the vaults of
+several computers; because a Fonso lives on one at a time, one computer sets up
+its bot and files its repository cards. While a Fonso is moving, neither does.
+
+A command a person runs refuses before it asks for Verify it's you: `agent_moved` when
+the Fonso lives elsewhere or its bot was archived, `agent_moving` (retryable)
+during a move, and `stale_authority` (retryable) when Agents and Projects can't
+answer. Import, bind and onboard check again after the confirmation. Background
+setup skips the bot, logs the first skip per bot, and tries again on its normal
+schedule.
+
+A vault grants view may list a bot whose Fonso lives elsewhere. Plexus leaves
+that bot out and applies the rest, in grants mode and after a return to policy
+mode. A listed bot whose Fonso lives here but has no enabled handle refuses the
+view, because its setup is incomplete. If the residence is unknown, the previous
+bindings stay and the next pass tries again.
+
+## Fixtures
+
+Entorhinal's published lease samples (tag `role-lease-v1.4`) are vendored byte
+for byte in `crates/plexus-module/tests/fixtures/role-lease-v1/`, and its
+`role.read` samples in `crates/plexus-module/tests/fixtures/entorhinal-roles/`.
+Some were recorded for the role `connector_home`; replies have the same shape
+for every role, so tests change only the name before they drive Plexus's reader
+and lease client with them.

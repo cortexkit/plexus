@@ -398,7 +398,6 @@ async fn session_wait_for_peer(client: &mut TcpStream, id: &str) {
 async fn session_connect_search_action(client: &mut TcpStream, app: &str) -> String {
     wait_for_module_catalog(client).await;
     let tools = open_live_route(client).await;
-    wait_for_connector_home_held(client, tools).await;
     let admin = open_management_route(client).await;
     let issued = federated_body(send_management_request(client, admin, 40, "plexus.admin.issue_ticket",
         json!({"app_key":app,"credential_id":EXA_CREDENTIAL,"risk_ceiling":"read","action_selectors":["search"]})).await);

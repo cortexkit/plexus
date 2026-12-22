@@ -13,6 +13,10 @@ use crate::storage::github_store::{
 };
 use crate::storage::PlexusStore;
 
+/// Why background bot setup stopped: the Fonso doesn't live on this computer,
+/// or Agents and Projects couldn't confirm that it does.
+pub const AGENT_NOT_LOCAL: &str = "agent_not_local";
+
 mod attested;
 pub(crate) use attested::VAULT_APP_IMPORT_ADDITIONAL_CARRIERS;
 pub use attested::{AttestedApp, AttestedImport, ExistingAttestedApp};
@@ -145,11 +149,7 @@ impl InstallationReader for VaultInstallationReader {
 fn resolve_repositories(
     reader: &dyn InstallationReader,
     handle: &InventoryHandle,
-    held: impl Fn() -> bool,
 ) -> Result<Vec<String>, String> {
-    if !held() {
-        return Err("connector_home_not_held".into());
-    }
     let listing = reader.repositories(&handle.credential_id)?;
     let mut repositories = BTreeSet::new();
     for InstallationRepository { full_name, .. } in listing.repositories {
@@ -346,7 +346,7 @@ pub fn import(
     dry_run: bool,
 ) -> Result<Value, String> {
     import_with(store, principal, inventory, dry_run, |item| {
-        resolve_repositories(reader, item, || true)
+        resolve_repositories(reader, item)
     })
 }
 
@@ -358,7 +358,7 @@ pub fn installation_repositories(
     handle: &InventoryHandle,
     reader: &dyn InstallationReader,
 ) -> Result<Vec<String>, String> {
-    resolve_repositories(reader, handle, || true)
+    resolve_repositories(reader, handle)
 }
 
 /// [`import`] with each handle's installation listing already read (see
@@ -733,7 +733,7 @@ pub fn bind(
         app_handle_id,
         repositories,
         dry_run,
-        |handle| resolve_repositories(reader, &installation_item(handle), || true),
+        |handle| resolve_repositories(reader, &installation_item(handle)),
     )
 }
 
@@ -923,7 +923,7 @@ pub fn probe(
     now: i64,
 ) -> Result<Value, String> {
     probe_with(store, principal, app_handle_id, now, |handle| {
-        resolve_repositories(reader, &installation_item(handle), || true)
+        resolve_repositories(reader, &installation_item(handle))
     })
 }
 

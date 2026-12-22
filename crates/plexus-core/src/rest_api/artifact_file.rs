@@ -88,7 +88,7 @@ pub(super) fn download(
     let storage = client.get(url.clone());
     let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
-        Err(message) => return TransportResponse::connector_home_refusal(message),
+        Err(message) => return TransportResponse::github_watch_refusal(message),
     };
     let response = match storage.timeout(leg.timeout(time)).send() {
         Ok(response) => response,

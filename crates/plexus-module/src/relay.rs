@@ -1,5 +1,5 @@
 //! GitHub's hosted webhook stream. Polling remains the reconciliation mechanism.
-use crate::{connector_home::ConnectorHome, ModuleState};
+use crate::{role_lease::RoleLease, ModuleState};
 use futures_util::{SinkExt, StreamExt};
 use plexus_core::{
     storage::relay::{
@@ -60,7 +60,7 @@ const CONNECT_BOUND: Duration = Duration::from_secs(30);
 const POLL_MISS_GRACE_MS: i64 = 120_000;
 const SUMMARY_PERIOD: Duration = Duration::from_secs(3600);
 const SUPERSEDED_MESSAGE: &str =
-    "The relay was superseded by another machine also acting as connector home.";
+    "The relay was superseded by another computer that also watches GitHub.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -89,7 +89,7 @@ impl State {
                 Some("Plexus lost its connection to the relay and is reconnecting.")
             }
             Self::NotHome => {
-                Some("Plexus is not the connector home; the relay is deliberately stopped.")
+                Some("This computer doesn't watch GitHub; the relay is deliberately stopped.")
             }
             Self::NoCredential => {
                 Some("Plexus has no relay credential for GitHub. Use Connect GitHub.")
@@ -784,12 +784,8 @@ fn local_store_failed<T>(
     }
 }
 
-async fn dial(url: &str, credential: &[u8], home: &Arc<ConnectorHome>) -> Result<Socket, Failure> {
-    let claim = Arc::clone(home);
-    tokio::task::spawn_blocking(move || claim.refresh_legacy())
-        .await
-        .map_err(|_| Failure::Reconnecting)?;
-    if !home.held() {
+async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<Socket, Failure> {
+    if !watcher.held() {
         return Err(Failure::NotHome);
     }
     let mut request = url
@@ -813,7 +809,7 @@ async fn dial(url: &str, credential: &[u8], home: &Arc<ConnectorHome>) -> Result
         false,
     );
     let started = tokio::time::Instant::now();
-    let leg = home.begin_act().map_err(|()| Failure::NotHome)?;
+    let leg = watcher.begin_act().map_err(|()| Failure::NotHome)?;
     let connect_timeout = leg.as_ref().map_or(CONNECT_BOUND, |(_, remaining)| {
         CONNECT_BOUND.min(remaining.saturating_sub(started.elapsed()))
     });
@@ -888,9 +884,9 @@ async fn consume<S: AsyncRead + AsyncWrite + Unpin>(
     socket: WebSocketStream<S>,
     store: Arc<PlexusStore>,
     status: &Status,
-    home: &ConnectorHome,
+    watcher: &RoleLease,
 ) -> Failure {
-    consume_source(Source::Github, socket, store, status, home, false).await
+    consume_source(Source::Github, socket, store, status, watcher, false).await
 }
 
 async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
@@ -898,14 +894,14 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
     mut socket: WebSocketStream<S>,
     store: Arc<PlexusStore>,
     status: &Status,
-    home: &ConnectorHome,
+    watcher: &RoleLease,
     fleet: bool,
 ) -> Failure {
     let mut stream = None;
     let mut next = 0;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_PERIOD, PING_PERIOD);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut claim = home.decisions();
+    let mut claim = watcher.decisions();
     let mut received_at = tokio::time::Instant::now();
     loop {
         let message = tokio::select! {
@@ -990,7 +986,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                                 source,
                                 stream.as_ref().unwrap(),
                                 seq,
-                                home,
+                                watcher,
                             )
                             .await
                             {
@@ -998,7 +994,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         }
                         // In fleet mode even a committed local frame needs a hub checkpoint before acknowledgement.
-                        let Ok(leg) = home.begin_act() else {
+                        let Ok(leg) = watcher.begin_act() else {
                             return Failure::NotHome;
                         };
                         let send = socket.send(Message::Text(
@@ -1043,11 +1039,11 @@ async fn await_checkpoint(
     source: Source,
     stream: &str,
     seq: u64,
-    home: &ConnectorHome,
+    watcher: &RoleLease,
 ) -> Result<(), Failure> {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if !home.held() {
+            if !watcher.held() {
                 return Err(Failure::NotHome);
             }
             let db = store.clone();
@@ -1072,9 +1068,9 @@ pub(super) async fn await_github_checkpoint_for_test(
     store: &Arc<PlexusStore>,
     stream: &str,
     seq: u64,
-    home: &ConnectorHome,
+    watcher: &RoleLease,
 ) -> bool {
-    await_checkpoint(store, Source::Github, stream, seq, home)
+    await_checkpoint(store, Source::Github, stream, seq, watcher)
         .await
         .is_ok()
 }
@@ -1132,11 +1128,11 @@ async fn run(
     url: &str,
     store: Arc<PlexusStore>,
     credentials: Arc<dyn CredentialSource>,
-    home: Arc<ConnectorHome>,
+    watcher: Arc<RoleLease>,
     status: &Status,
     stop: mpsc::Receiver<()>,
 ) {
-    run_sources(url, None, store, credentials, home, status, stop).await;
+    run_sources(url, None, store, credentials, watcher, status, stop).await;
 }
 
 async fn run_sources(
@@ -1144,7 +1140,7 @@ async fn run_sources(
     apps_url: Option<&str>,
     store: Arc<PlexusStore>,
     credentials: Arc<dyn CredentialSource>,
-    home: Arc<ConnectorHome>,
+    watcher: Arc<RoleLease>,
     status: &Status,
     stop: mpsc::Receiver<()>,
 ) {
@@ -1153,7 +1149,7 @@ async fn run_sources(
         apps_url,
         store,
         credentials,
-        home,
+        watcher,
         status,
         stop,
         false,
@@ -1167,7 +1163,7 @@ async fn run_sources_inner(
     apps_url: Option<&str>,
     store: Arc<PlexusStore>,
     credentials: Arc<dyn CredentialSource>,
-    home: Arc<ConnectorHome>,
+    watcher: Arc<RoleLease>,
     status: &Status,
     mut stop: mpsc::Receiver<()>,
     fleet: bool,
@@ -1177,7 +1173,7 @@ async fn run_sources_inner(
         github_url,
         store.clone(),
         credentials.clone(),
-        home.clone(),
+        watcher.clone(),
         status,
         fleet,
     );
@@ -1189,7 +1185,7 @@ async fn run_sources_inner(
                     url,
                     store.clone(),
                     credentials,
-                    home,
+                    watcher,
                     status,
                     fleet,
                 )
@@ -1234,7 +1230,7 @@ async fn run_connections(
     url: &str,
     store: Arc<PlexusStore>,
     credentials: Arc<dyn CredentialSource>,
-    home: Arc<ConnectorHome>,
+    watcher: Arc<RoleLease>,
     status: &Status,
     fleet: bool,
 ) {
@@ -1242,10 +1238,10 @@ async fn run_connections(
     let mut failures = 0u32;
     let mut delay = Duration::ZERO;
     let mut credential_recheck = INITIAL_CREDENTIAL_RECHECK;
-    let mut claim = home.decisions();
+    let mut claim = watcher.decisions();
     loop {
         tokio::select! { _ = claim.changed() => {}, _ = tokio::time::sleep(delay) => {} }
-        if !home.held() {
+        if !watcher.held() {
             if status.state(source) != State::NotHome {
                 status.transition(source, State::NotHome, None);
             }
@@ -1300,11 +1296,11 @@ async fn run_connections(
         }
         let failure = async {
             let socket =
-                tokio::time::timeout(CONNECT_BOUND, dial(url, credential.payload(), &home))
+                tokio::time::timeout(CONNECT_BOUND, dial(url, credential.payload(), &watcher))
                     .await
                     .map_err(|_| Failure::Reconnecting)??;
             Ok::<_, Failure>(
-                consume_source(source, socket, store.clone(), status, &home, fleet).await,
+                consume_source(source, socket, store.clone(), status, &watcher, fleet).await,
             )
         }
         .await
@@ -1329,10 +1325,8 @@ async fn run_connections(
             }
             Failure::Superseded => {
                 status.source_superseded(source);
-                let claim = home.clone();
-                let _ = tokio::task::spawn_blocking(move || claim.refresh_legacy()).await;
                 status.transition(source, State::Reconnecting, None);
-                if !home.held() {
+                if !watcher.held() {
                     delay = CREDENTIAL_RECHECK;
                 } else {
                     failures = failures.saturating_add(1);

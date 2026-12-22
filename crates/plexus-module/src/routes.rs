@@ -481,7 +481,7 @@ pub(super) async fn handle_control_request(
             // seconds to answer. A probe makes sequential blocking vendor calls
             // across every connection, so it runs on the scheduler task and this
             // path reports the last observed state instead.
-            connector_home_health(state)
+            health_report(state)
         }
     };
     let body = serde_json::to_vec(&body).map_err(ModuleError::Json)?;

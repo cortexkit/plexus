@@ -129,7 +129,6 @@ async fn enroll_provider(
     };
     wait_for_module_catalog(client).await;
     let tools = open_live_route(client).await;
-    wait_for_connector_home_held(client, tools).await;
     let admin = open_management_route(client).await;
     let issued = federated_body(
         send_management_request(

@@ -83,7 +83,7 @@ pub(super) fn api_redirect(
         .map_err(|_| Box::new(local_not_sent()))?;
     let leg = gate
         .enter(connection_id)
-        .map_err(|message| Box::new(TransportResponse::connector_home_refusal(message)))?;
+        .map_err(|message| Box::new(TransportResponse::github_watch_refusal(message)))?;
     let response = client
         .get(&prepared.url)
         .headers(headers)
@@ -227,7 +227,7 @@ pub(super) fn download(
     };
     let head_leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
-        Err(message) => return TransportResponse::connector_home_refusal(message),
+        Err(message) => return TransportResponse::github_watch_refusal(message),
     };
     let properties = match client
         .head(url.clone())
@@ -259,7 +259,7 @@ pub(super) fn download(
     }
     let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
-        Err(message) => return TransportResponse::connector_home_refusal(message),
+        Err(message) => return TransportResponse::github_watch_refusal(message),
     };
     let response = match storage.timeout(leg.timeout(time)).send() {
         Ok(response) => response,
@@ -387,7 +387,7 @@ fn download_range(
     // leaves the API origin.
     let leg = match gate.enter(&request.connection_id) {
         Ok(permit) => permit,
-        Err(message) => return TransportResponse::connector_home_refusal(message),
+        Err(message) => return TransportResponse::github_watch_refusal(message),
     };
     let response = match client
         .get(url.clone())

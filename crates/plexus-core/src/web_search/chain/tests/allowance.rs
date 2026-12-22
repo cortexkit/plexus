@@ -247,13 +247,14 @@ fn authorize_and_revalidate_denials_release_their_count() {
         super::super::super::tests::granted_exa_engine("allowance-authorize-denial");
     order(&engine, &["exa"]);
     engine.store().set_web_search_allowance("exa", 1).unwrap();
-    // The connector-home gate runs in authorize and again in revalidate. Let
+    // The dispatch guard runs in authorize and again in revalidate. Let
     // the first check pass, so the first search is refused at revalidation,
     // and every later check deny, so the second is refused at authorize.
     let checks = Arc::new(AtomicUsize::new(0));
     let observed = checks.clone();
-    let engine = engine.with_connector_home_guard(Arc::new(move |_| {
-        (observed.fetch_add(1, Ordering::SeqCst) > 0).then(|| json!({"state":"not held"}))
+    let engine = engine.with_dispatch_guard(Arc::new(move |_| {
+        (observed.fetch_add(1, Ordering::SeqCst) > 0)
+            .then_some(crate::governance::Denial::RequestDeadlineExceeded)
     }));
     let service = service();
     for query in ["revalidate denial", "authorize denial"] {

@@ -417,10 +417,10 @@ fn run_case(name: &str, tool: Tool) -> Option<[String; 2]> {
         "reply_unreadable" => fixture
             .transport
             .set_response(MockResponse::Success(json!({"unexpected": true}))),
-        "home_not_held" => {
-            fixture.engine = fixture
-                .engine
-                .with_connector_home_guard(Arc::new(|_| Some("not-held".into())));
+        "request_expired" => {
+            fixture.engine = fixture.engine.with_dispatch_guard(Arc::new(|_| {
+                Some(crate::governance::Denial::RequestDeadlineExceeded)
+            }));
         }
         "store_failure" => {
             let db = rusqlite::Connection::open(fixture.path.path()).unwrap();
@@ -457,7 +457,7 @@ const CASES: &[&str] = &[
     "outcome_unknown",
     "transient_not_sent",
     "reply_unreadable",
-    "home_not_held",
+    "request_expired",
     "store_failure",
 ];
 

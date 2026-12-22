@@ -48,11 +48,9 @@ fn offline_rig() -> (Scratch, Rig) {
     let mut rig = Rig::new();
     let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
     runtime.offline_added_discovery = true;
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::production(
-        &scratch.join("missing-connection.json"),
-    ));
+    runtime.without_a_role();
     runtime.vault_peer = Some(Arc::new(vault(vec![key_row()])));
-    assert!(!runtime.connector_home.held());
+    assert!(!runtime.watch_github.held());
     (scratch, rig)
 }
 

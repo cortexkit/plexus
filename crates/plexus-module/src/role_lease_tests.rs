@@ -1,5 +1,5 @@
 use super::*;
-use crate::connector_home::{ConnectorHome, RolePeer};
+use crate::role_lease::{RoleLease, RolePeer};
 use std::sync::Mutex;
 use subc_protocol::ErrorBody;
 
@@ -26,7 +26,7 @@ impl RolePeer for Double {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| Err(error("unavailable")))
-            .and_then(|reply| crate::connector_home::role_reply(json!({"result":reply})))
+            .and_then(|reply| crate::role_lease::role_reply(json!({"result":reply})))
     }
 }
 fn error(code: &str) -> ErrorBody {
@@ -40,11 +40,11 @@ fn held() -> Result<Value, ErrorBody> {
     Ok(role_answer(true, true, false))
 }
 fn role_answer(known: bool, held_here: bool, stale: bool) -> Value {
-    json!({"role":"connector_home", "epoch":7, "known":known, "held_here":held_here,
+    json!({"role":"watch.github", "epoch":7, "known":known, "held_here":held_here,
         "stale":stale, "holder":"device", "holder_name":"Other machine", "source":"cloud"})
 }
-fn fixture(home: Arc<ConnectorHome>) -> (Scratch, Arc<ModuleState>) {
-    let scratch = Scratch::database("connector-home");
+fn fixture(home: Arc<RoleLease>) -> (Scratch, Arc<ModuleState>) {
+    let scratch = Scratch::database("role-lease");
     let descriptor = StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: "test".into(),
@@ -54,11 +54,8 @@ fn fixture(home: Arc<ConnectorHome>) -> (Scratch, Arc<ModuleState>) {
         },
     };
     let mut runtime = runtime_for_test(Arc::new(PlexusStore::open(&descriptor).unwrap()));
-    runtime.connector_home = home.clone();
-    runtime.watch_github = home.clone();
-    runtime.engine = runtime
-        .engine
-        .with_connector_home_guard(home.governance_guard(Arc::clone(&runtime.store)));
+    runtime.engine = runtime.engine.with_dispatch_guard(home.dispatch_guard());
+    runtime.watch_github = home;
     (
         scratch,
         Arc::new(ModuleState {
@@ -67,157 +64,36 @@ fn fixture(home: Arc<ConnectorHome>) -> (Scratch, Arc<ModuleState>) {
         }),
     )
 }
-fn call_tool(state: &Arc<ModuleState>, name: &str, op: &str) -> Value {
-    let arguments = if name == "github_read" {
-        json!({"action":"github.actions.run.superseded","repository":"o/x","args":{"run_id":42}})
-    } else if name == "github_react" {
-        json!({"repository":"o/x","kind":"issue","target":{"number":42},"reaction":"eyes","request_nonce":"home"})
-    } else {
-        json!({"op":op})
-    };
-    call_tool_with(state, name, arguments)
-}
-fn call_tool_with(state: &Arc<ModuleState>, name: &str, arguments: Value) -> Value {
-    let object = json!({"name":name,"arguments":arguments});
-    let frame = Frame::build_with_version(
-        PROTOCOL_VERSION,
-        FrameType::Request,
-        wire::control_flags(),
-        2,
-        1,
-        8,
-        serde_json::to_vec(&object).unwrap(),
-    )
-    .unwrap();
-    let routes = Arc::new(RouteBindings::new());
-    routes.insert(2, 1, Principal::Direct).unwrap();
-    facade_tool_reply(&frame, object.as_object().unwrap(), state, &routes).unwrap()
-}
-#[test]
-fn unknown_refuses_every_leased_facade_effect_before_dispatch() {
-    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    // Calls that name no connection, request or ticket cannot be classified,
-    // so they need the lease.
-    for (name, op) in [
-        ("invoke", "call"),
-        ("github_read", ""),
-        ("requests", "approve"),
-        ("requests", "deny"),
-        ("connections", "connect"),
-        ("tool.withdraw", ""),
-    ] {
-        let reply = call_tool(&state, name, op);
-        assert_eq!(
-            reply["error"]["code"], "connector_home_not_held",
-            "{name}/{op}: {reply}"
-        );
-        assert_eq!(reply["error"]["transmission"], "not_sent");
-        assert_eq!(reply["error"]["connectorHome"]["state"], "unknown");
-    }
-    // Search uses this computer's own provider connections.
-    for (name, op) in [("web_search", "search"), ("github_code_search", "")] {
-        let reply = call_tool(&state, name, op);
-        assert_ne!(
-            reply["error"]["code"], "connector_home_not_held",
-            "{name}/{op}: {reply}"
-        );
-    }
-    assert_ne!(
-        call_tool(&state, "connections", "list")["error"]["code"],
-        "connector_home_not_held"
-    );
-    assert_ne!(
-        call_tool(&state, "github", "bindings.read")["error"]["code"],
-        "connector_home_not_held"
-    );
-}
-#[test]
-fn agent_binding_reads_do_not_require_connector_home() {
-    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    assert!(!connector_home::tool_effect(
-        "github",
-        Some("bindings.read_for_agent")
-    ));
-    let reply = call_tool(&state, "github", "bindings.read_for_agent");
-    assert_eq!(reply["error"]["code"], "invalid_request");
-    assert_eq!(reply["error"]["field"], "agent_id");
+
+/// The code that stops a GitHub watch call on this computer now, if any.
+fn watch_refusal(state: &ModuleState) -> Option<String> {
+    let guard = state.runtime.watch_github.dispatch_guard();
+    plexus_core::transport::as_github_watch_leg_for_test("conn-github", || guard("conn-github"))
+        .map(|denial| denial.reason_code().to_owned())
 }
 
 #[test]
-fn invoke_is_decided_by_the_connection_it_names() {
-    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    state
-        .store()
-        .create_connection("direct", "conn-github-prs", "github")
-        .unwrap();
-    state
-        .store()
-        .create_connection("direct", "conn-exa-rest", "exa_rest")
-        .unwrap();
-    let invoke = |connection: &str| {
-        call_tool_with(
-            &state,
-            "invoke",
-            json!({"op":"call","connection":connection,"action":"search","args":{}}),
-        )
-    };
-    // An operator GitHub connection and a connection nobody can classify both
-    // need the lease.
-    for connection in ["conn-github-prs", "conn-unknown"] {
-        let reply = invoke(connection);
-        assert_eq!(
-            reply["error"]["code"], "connector_home_not_held",
-            "{connection}: {reply}"
-        );
-        assert_eq!(reply["error"]["transmission"], "not_sent");
-    }
-    // A search provider's connection passes the connector-home check; the
-    // bare fixture call then fails for its own reasons, never for the lease.
-    let reply = invoke("conn-exa-rest");
-    assert_ne!(reply["error"]["code"], "connector_home_not_held", "{reply}");
-    assert!(reply["error"].is_object(), "{reply}");
-}
-
-#[test]
-fn bot_request_without_home_still_requires_a_delegating_scope() {
-    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    // Letting a bot serve on its own Fonso's computer does not authorize an
-    // unscoped caller or turn off the lease for a generic invoke.
-    let reply = call_tool(&state, "github", "bot_request");
+fn only_a_watch_call_is_refused_without_the_role() {
+    let (_scratch, state) = fixture(Arc::new(RoleLease::unavailable()));
     assert_eq!(
-        reply["result"]["refusal_code"], "delegating_scope_required",
-        "{reply}"
+        watch_refusal(&state).as_deref(),
+        Some("github_watch_not_held")
     );
-    assert_eq!(reply["result"]["retry_same_nonce"], json!(true));
-    let other = call_tool(&state, "invoke", "call");
-    assert_eq!(other["error"]["code"], "connector_home_not_held");
-    assert!(other["error"].get("retry_same_nonce").is_none());
-}
-#[test]
-fn held_admits_facade_dispatch_boundary() {
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![held()])));
-    home.refresh().unwrap();
-    let (_scratch, state) = fixture(home);
-    let reply = call_tool(&state, "invoke", "call");
-    assert_ne!(reply["error"]["code"], "connector_home_not_held");
-    assert_eq!(reply["error"]["code"], "invalid_request");
-}
-#[test]
-fn not_held_refusal_hides_topology_but_operator_status_keeps_it() {
-    let home = ConnectorHome::new(Double::new(vec![Ok(role_answer(true, false, false))]));
-    home.refresh().unwrap();
-    let reply = home.refusal().unwrap();
-    assert_eq!(reply["error"]["connectorHome"], json!({"state":"not_held"}));
-    assert!(!reply.to_string().contains("Other machine"));
-    assert!(!reply.to_string().contains("cloud"));
-    assert_eq!(home.status()["holder_name"], "Other machine");
-    assert_eq!(home.status()["epoch"], 7);
-    assert_eq!(reply["error"]["connectorHome"]["state"], "not_held");
+    let request =
+        || plexus_core::AuthorizationRequest::new("direct", "missing", "action", json!({}));
+    // An ordinary call reaches the engine's own checks on every computer.
+    let denial = state.runtime.engine.authorize(request()).unwrap_err();
+    assert_eq!(denial.reason_code(), "connection_not_found");
+    let denial = plexus_core::transport::as_github_watch_leg_for_test("missing", || {
+        state.runtime.engine.authorize(request())
+    })
+    .unwrap_err();
+    assert_eq!(denial.reason_code(), "github_watch_not_held");
 }
 
 #[test]
 fn claim_notifications_follow_confirmed_gain_and_loss_only() {
-    let home = ConnectorHome::new(Double::new(vec![
+    let home = RoleLease::new(Double::new(vec![
         held(),
         Err(error("unavailable")),
         Ok(role_answer(true, false, false)),
@@ -236,7 +112,7 @@ fn claim_notifications_follow_confirmed_gain_and_loss_only() {
 }
 #[test]
 fn unavailable_after_held_preserves_admission() {
-    let home = ConnectorHome::new(Double::new(vec![
+    let home = RoleLease::new(Double::new(vec![
         held(),
         Err(error("unavailable")),
         Err(error("key_unavailable")),
@@ -251,14 +127,14 @@ fn unavailable_after_held_preserves_admission() {
 }
 #[test]
 fn unavailable_at_boot_never_admits() {
-    let home = ConnectorHome::unavailable();
+    let home = RoleLease::unavailable();
     assert!(home.refresh().is_err());
     assert_eq!(home.status()["state"], "unknown");
-    assert!(home.refusal().is_some());
+    assert!(!home.held());
 }
 #[test]
 fn integrity_failure_revokes_held_admission() {
-    let home = ConnectorHome::new(Double::new(vec![
+    let home = RoleLease::new(Double::new(vec![
         held(),
         Err(error("claim_integrity_failed")),
     ]));
@@ -266,27 +142,27 @@ fn integrity_failure_revokes_held_admission() {
     assert!(home.refresh().is_err());
     assert_eq!(home.status()["state"], "integrity_failed");
     assert_eq!(home.status()["code"], "claim_integrity_failed");
-    assert!(home.refusal().is_some());
+    assert!(!home.held());
 }
 #[test]
 fn health_reports_unknown_degraded_and_held_state() {
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![held()])));
+    let home = Arc::new(RoleLease::new(Double::new(vec![held()])));
     let (_scratch, state) = fixture(home.clone());
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["detail"], "github_watch_not_held");
     assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
-    assert_eq!(value["metrics"]["connectorHome"]["state"], "unknown");
+    assert_eq!(value["metrics"]["watchGithub"]["state"], "unknown");
     home.refresh().unwrap();
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "ok");
     assert!(value["detail"].is_null());
     assert!(value["summary"].is_null());
-    assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
-    assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
-    assert_eq!(value["metrics"]["connectorHome"]["epoch"], 7);
-    assert_eq!(value["metrics"]["connectorHome"]["source"], "cloud");
-    assert!(value["metrics"]["connectorHome"]["checkedAt"].is_i64());
+    assert_eq!(value["metrics"]["watchGithub"]["state"], "held");
+    assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], false);
+    assert_eq!(value["metrics"]["watchGithub"]["epoch"], 7);
+    assert_eq!(value["metrics"]["watchGithub"]["source"], "cloud");
+    assert!(value["metrics"]["watchGithub"]["checkedAt"].is_i64());
 }
 
 #[test]
@@ -296,53 +172,53 @@ fn health_reports_not_watching_for_unknown_stale_and_integrity_failed_reads() {
         (Ok(role_answer(true, false, true)), "unknown"),
         (Err(error("claim_integrity_failed")), "integrity_failed"),
     ] {
-        let home = Arc::new(ConnectorHome::new(Double::new(vec![reply.clone()])));
+        let home = Arc::new(RoleLease::new(Double::new(vec![reply.clone()])));
         let (_scratch, state) = fixture(home.clone());
         assert_eq!(home.refresh().is_ok(), reply.is_ok());
-        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        let value = serde_json::to_value(health_report(&state)).unwrap();
         assert_eq!(value["status"], "degraded", "{reply:?}");
-        assert_eq!(value["detail"], "connector_home_not_held", "{reply:?}");
+        assert_eq!(value["detail"], "github_watch_not_held", "{reply:?}");
         assert_eq!(value["summary"], NOT_WATCHING_SUMMARY, "{reply:?}");
-        assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
+        assert_eq!(value["metrics"]["watchGithub"]["state"], expected_state);
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn health_reports_bus_outage_alongside_other_degraded_reasons() {
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![held()])));
+    let home = Arc::new(RoleLease::new(Double::new(vec![held()])));
     let (_scratch, state) = fixture(home);
     state.health.note_bus_connect_failed();
     state.health.record_publish_error("nats_publish_failed");
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
     assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     let detail = value["detail"].as_str().unwrap();
     assert!(detail.contains("bus_unreachable:"), "{detail}");
-    assert!(detail.contains("connector_home_not_held"), "{detail}");
+    assert!(detail.contains("github_watch_not_held"), "{detail}");
     assert!(
         detail.contains("event notice publishing is failing"),
         "{detail}"
     );
 
     state.health.note_bus_connected();
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
     assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
     assert_eq!(
         value["detail"],
-        "event notice publishing is failing; see lastPublishError; connector_home_not_held"
+        "event notice publishing is failing; see lastPublishError; github_watch_not_held"
     );
 }
 
 /// Report panic-recovery counts for the runtime's MCP and REST transports in
-/// `connector_home_health`. Expect zero for both because neither has panicked.
+/// `health_report`. Expect zero for both because neither has panicked.
 #[test]
 fn health_reports_the_runtime_transports_panic_recoveries() {
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![held()])));
+    let home = Arc::new(RoleLease::new(Double::new(vec![held()])));
     home.refresh().unwrap();
     let (_scratch, state) = fixture(home);
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(
         value["metrics"]["transportPanicRecoveries"],
         json!({"mcp": 0, "rest": 0}),
@@ -351,8 +227,8 @@ fn health_reports_the_runtime_transports_panic_recoveries() {
     assert_eq!(value["metrics"]["transportPanicRecoveryAgeMs"], Value::Null);
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unknown_still_runs_the_scheduler_pass() {
-    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
+async fn a_computer_without_the_role_still_runs_the_scheduler_pass() {
+    let (_scratch, state) = fixture(Arc::new(RoleLease::unavailable()));
     // Ten test ticks: the scheduler stamps a pass within one.
     const UNHELD_WAIT_MS: u64 = 10 * crate::test_support::TEST_SCHEDULER_TICK.as_millis() as u64;
     let (shutdown, stop) = mpsc::channel(1);
@@ -365,51 +241,6 @@ async fn unknown_still_runs_the_scheduler_pass() {
 }
 
 #[test]
-fn unknown_core_guard_refuses_reservations_on_unclassified_connections() {
-    let (_scratch, state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    let request = plexus_core::AuthorizationRequest::new("direct", "missing", "action", json!({}));
-    let denial = state.runtime.engine.authorize(request).unwrap_err();
-    assert_eq!(denial.reason_code(), "connector_home_not_held");
-    // Approval looks the request up first: a request that does not exist has
-    // no connection to act on, so nothing is classified or sent.
-    let denial = state
-        .runtime
-        .engine
-        .approve_request("direct", "missing", "direct")
-        .unwrap_err();
-    assert_eq!(denial.reason_code(), "approval_missing");
-}
-
-/// Require an explicit entry for every served tool in `TOOL_EFFECTS`, which
-/// decides whether a call requires this instance's lease to serve connectors.
-/// An omitted tool would bypass that check and could send vendor requests
-/// from an instance that does not hold the lease.
-#[test]
-fn every_advertised_tool_has_a_connector_home_decision() {
-    let manifest = manifest::build("plexus");
-    let mut served: Vec<&str> = manifest
-        .provides
-        .iter()
-        .flat_map(|role| match role {
-            subc_protocol::manifest::ProviderRole::ToolProvider { tools, .. } => {
-                tools.iter().map(|tool| tool.name.as_str()).collect()
-            }
-            _ => Vec::new(),
-        })
-        .collect();
-    served.push(manifest::WITHDRAW_TOOL);
-    assert!(served.len() >= 10, "advertised tools: {served:?}");
-    for name in served {
-        assert!(
-            crate::connector_home::TOOL_EFFECTS
-                .iter()
-                .any(|(tool, _, _)| *tool == name),
-            "tool {name} has no connector-home decision in TOOL_EFFECTS"
-        );
-    }
-}
-
-#[test]
 fn reader_requires_held_here_and_known() {
     for (known, held_here, expected) in [
         (true, false, "not_held"),
@@ -417,7 +248,7 @@ fn reader_requires_held_here_and_known() {
         (true, true, "held"),
     ] {
         let peer = Double::new(vec![Ok(role_answer(known, held_here, false))]);
-        let home = ConnectorHome::new(peer.clone());
+        let home = RoleLease::new(peer.clone());
         home.refresh().unwrap();
         assert_eq!(home.status()["state"], expected);
         assert_eq!(
@@ -427,7 +258,7 @@ fn reader_requires_held_here_and_known() {
         );
         assert_eq!(
             *peer.calls.lock().unwrap(),
-            vec![("role.read".into(), json!({"role":"connector_home"}))]
+            vec![("role.read".into(), json!({"role":"watch.github"}))]
         );
     }
 }
@@ -435,8 +266,8 @@ fn reader_requires_held_here_and_known() {
 #[test]
 fn reader_never_read_and_read_unheld() {
     for (known, stale, expected) in [(false, true, "unknown"), (true, false, "not_held")] {
-        let reply = json!({"epoch":0,"held_here":false,"holder":null,"holder_name":null,"known":known,"role":"connector_home","source":if known {json!("cloud")} else {Value::Null},"stale":stale});
-        let home = ConnectorHome::new(Double::new(vec![Ok(reply)]));
+        let reply = json!({"epoch":0,"held_here":false,"holder":null,"holder_name":null,"known":known,"role":"watch.github","source":if known {json!("cloud")} else {Value::Null},"stale":stale});
+        let home = RoleLease::new(Double::new(vec![Ok(reply)]));
         home.refresh().unwrap();
         assert!(!home.held());
         assert_eq!(home.status()["state"], expected);
@@ -449,7 +280,7 @@ fn reader_never_read_and_read_unheld() {
 
 #[test]
 fn reader_stale_never_replaces_a_confirmed_answer() {
-    let home = ConnectorHome::new(Double::new(vec![
+    let home = RoleLease::new(Double::new(vec![
         Ok(role_answer(true, true, true)),
         held(),
         Ok(role_answer(true, true, true)),
@@ -478,7 +309,7 @@ fn reader_integrity_stops_serving_until_verified_read() {
     for prior_hold in [true, false] {
         let mut replies = if prior_hold { vec![held()] } else { vec![] };
         replies.extend([
-            Err(crate::connector_home::role_reply(
+            Err(crate::role_lease::role_reply(
                 json!({"error":{"code":"claim_integrity_failed","message":"bad signature"}}),
             )
             .unwrap_err()),
@@ -486,20 +317,20 @@ fn reader_integrity_stops_serving_until_verified_read() {
             Ok(role_answer(true, true, true)),
             held(),
         ]);
-        let home = Arc::new(ConnectorHome::new(Double::new(replies)));
+        let home = Arc::new(RoleLease::new(Double::new(replies)));
         let (_scratch, state) = fixture(home.clone());
         if prior_hold {
             home.refresh().unwrap();
         }
         assert!(home.refresh().is_err());
         assert!(!home.held(), "integrity failure must revoke admission");
-        let health = serde_json::to_value(connector_home_health(&state)).unwrap();
+        let health = serde_json::to_value(health_report(&state)).unwrap();
         assert_eq!(
-            health["metrics"]["connectorHome"]["state"],
+            health["metrics"]["watchGithub"]["state"],
             "integrity_failed"
         );
         assert_eq!(
-            health["metrics"]["connectorHome"]["code"],
+            health["metrics"]["watchGithub"]["code"],
             "claim_integrity_failed"
         );
         assert!(home.refresh().is_err());
@@ -534,7 +365,7 @@ fn reader_malformed_is_never_a_new_hold() {
         malformed.push(wrong_type);
     }
     for bad in malformed {
-        let home = ConnectorHome::new(Double::new(vec![Ok(bad.clone()), held(), Ok(bad.clone())]));
+        let home = RoleLease::new(Double::new(vec![Ok(bad.clone()), held(), Ok(bad.clone())]));
         assert!(home.refresh().is_err(), "malformed reply admitted: {bad}");
         assert!(
             !home.held(),
@@ -552,12 +383,11 @@ fn reader_malformed_is_never_a_new_hold() {
 }
 
 #[test]
-fn reader_ignores_unknown_reply_fields_and_status_prints_reply() {
+fn reader_ignores_unknown_reply_fields() {
     let mut reply = role_answer(true, true, false);
     reply["future_field"] = json!({"ignored":true});
-    let home = ConnectorHome::new(Double::new(vec![Ok(reply.clone())]));
-    let status = home.live_status();
-    assert_eq!(status["result"]["role"], reply);
+    let home = RoleLease::new(Double::new(vec![Ok(reply.clone())]));
+    assert_eq!(home.refresh().unwrap(), reply);
     assert!(home.held());
 }
 
@@ -583,7 +413,7 @@ fn entorhinal_vector_cases(value: &Value) -> Vec<(String, Value, Result<Value, E
                 serde_json::from_str(record["reply_bytes"].as_str().expect("vector reply bytes"))
                     .expect("vector reply is JSON");
             let reply = match record["outcome"].as_str() {
-                Some("response") => crate::connector_home::role_reply(reply),
+                Some("response") => crate::role_lease::role_reply(reply),
                 Some("error") => Err(serde_json::from_value(reply).expect("vector error body")),
                 other => panic!("unknown vector outcome {other:?} in {name}"),
             };
@@ -605,43 +435,22 @@ fn peer_held_answer() -> Value {
         panic!("expected one Entorhinal peer-held role read");
     };
     assert_eq!(record["op"], "role.read");
-    assert_eq!(record["request"], json!({"role": connector_home::ROLE}));
-    connector_home::role_reply(record["reply"].clone()).unwrap()
+    // Entorhinal recorded this read for another fleet role. The reply has the
+    // same shape for every role, so only its name changes.
+    assert_eq!(record["request"], json!({"role": "connector_home"}));
+    github_watch_answer(role_lease::role_reply(record["reply"].clone()).unwrap())
 }
 
 fn github_watch_answer(mut answer: Value) -> Value {
-    answer["role"] = json!(connector_home::GITHUB_WATCH_ROLE);
+    answer["role"] = json!(role_lease::GITHUB_WATCH_ROLE);
     answer
 }
 
 #[test]
-fn watch_github_health_standby_is_ok_even_when_connector_home_is_held_here() {
-    let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::test_admitted()));
-    let mut role = github_watch_answer(peer_held_answer());
-    role["holder_name"] = json!("Studio Watcher");
-    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
-        Double::new(vec![Ok(role)]),
-        None,
-    ));
-    watcher.refresh().unwrap();
-    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-    assert_eq!(value["status"], "ok");
-    assert!(value["detail"].is_null());
-    assert_eq!(
-        value["summary"],
-        "Standing by: Studio Watcher watches GitHub."
-    );
-    assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
-    assert_eq!(value["metrics"]["watchGithub"]["candidate"], true);
-    assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], true);
-}
-
-#[test]
 fn watch_github_health_non_candidate_is_ok() {
-    let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::unavailable()));
-    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
-        Double::new(vec![Ok(github_watch_answer(peer_held_answer()))]),
+    let (_scratch, mut state) = fixture(Arc::new(RoleLease::unavailable()));
+    let watcher = Arc::new(RoleLease::for_test(
+        Double::new(vec![Ok(peer_held_answer())]),
         Some("github_keys_unavailable"),
     ));
     Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher.clone();
@@ -649,11 +458,14 @@ fn watch_github_health_non_candidate_is_ok() {
         if peer_held {
             watcher.refresh().unwrap();
         }
-        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        let value = serde_json::to_value(health_report(&state)).unwrap();
         assert_eq!(value["status"], "ok");
         assert!(value["summary"].is_null());
         assert!(value["detail"].is_null());
-        assert_eq!(value["metrics"]["connectorHome"]["state"], "unknown");
+        assert_eq!(
+            value["metrics"]["watchGithub"]["state"],
+            if peer_held { "not_held" } else { "unknown" }
+        );
         assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], peer_held);
         assert_eq!(value["metrics"]["watchGithub"]["candidate"], false);
         assert_eq!(
@@ -665,22 +477,17 @@ fn watch_github_health_non_candidate_is_ok() {
 
 #[test]
 fn watch_github_health_candidate_without_holder_is_degraded() {
-    let (_scratch, mut state) = fixture(Arc::new(ConnectorHome::test_admitted()));
     let mut role = github_watch_answer(role_answer(true, false, false));
     role["holder"] = Value::Null;
     role["holder_name"] = Value::Null;
     role["held_elsewhere"] = json!(false);
-    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
-        Double::new(vec![Ok(role)]),
-        None,
-    ));
+    let watcher = Arc::new(RoleLease::for_test(Double::new(vec![Ok(role)]), None));
     watcher.refresh().unwrap();
-    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let (_scratch, state) = fixture(watcher);
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["detail"], "github_watch_not_held");
     assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
-    assert_eq!(value["metrics"]["connectorHome"]["state"], "held");
     assert_eq!(value["metrics"]["watchGithub"]["candidate"], true);
     assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], false);
 }
@@ -690,22 +497,19 @@ fn health_reports_standby_with_anonymous_and_named_peer_holder() {
     let anonymous = peer_held_answer();
     let mut named = anonymous.clone();
     named["holder_name"] = json!("Studio Mac");
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![
-        Ok(anonymous),
-        Ok(named),
-    ])));
+    let home = Arc::new(RoleLease::new(Double::new(vec![Ok(anonymous), Ok(named)])));
     let (_scratch, state) = fixture(home.clone());
     for summary in [
         "Standing by: another computer watches GitHub.",
         "Standing by: Studio Mac watches GitHub.",
     ] {
         home.refresh().unwrap();
-        assert!(!home.held(), "standby must not admit connector effects");
-        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        assert!(!home.held(), "standby must not admit watching");
+        let value = serde_json::to_value(health_report(&state)).unwrap();
         assert_eq!(value["status"], "ok");
         assert!(value["detail"].is_null());
         assert_eq!(value["summary"], summary);
-        assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], true);
+        assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], true);
     }
 }
 
@@ -714,7 +518,7 @@ fn health_reports_not_watching_for_stale_peer_hold_even_after_standby() {
     let fresh = peer_held_answer();
     let mut stale = fresh.clone();
     stale["stale"] = json!(true);
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![
+    let home = Arc::new(RoleLease::new(Double::new(vec![
         Ok(stale.clone()),
         Ok(fresh),
         Ok(stale),
@@ -723,16 +527,16 @@ fn health_reports_not_watching_for_stale_peer_hold_even_after_standby() {
     for expected_state in ["unknown", "not_held"] {
         if expected_state == "not_held" {
             home.refresh().unwrap();
-            let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+            let value = serde_json::to_value(health_report(&state)).unwrap();
             assert_eq!(value["status"], "ok");
         }
         home.refresh().unwrap();
-        let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+        let value = serde_json::to_value(health_report(&state)).unwrap();
         assert_eq!(value["status"], "degraded");
-        assert_eq!(value["detail"], "connector_home_not_held");
+        assert_eq!(value["detail"], "github_watch_not_held");
         assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
-        assert_eq!(value["metrics"]["connectorHome"]["state"], expected_state);
-        assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
+        assert_eq!(value["metrics"]["watchGithub"]["state"], expected_state);
+        assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], false);
     }
 }
 
@@ -740,31 +544,29 @@ fn health_reports_not_watching_for_stale_peer_hold_even_after_standby() {
 fn health_reports_not_watching_for_a_legacy_reader_without_held_elsewhere() {
     let mut legacy = peer_held_answer();
     legacy.as_object_mut().unwrap().remove("held_elsewhere");
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![Ok(legacy)])));
+    let home = Arc::new(RoleLease::new(Double::new(vec![Ok(legacy)])));
     let (_scratch, state) = fixture(home.clone());
     home.refresh().unwrap();
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
-    assert_eq!(value["detail"], "connector_home_not_held");
+    assert_eq!(value["detail"], "github_watch_not_held");
     assert_eq!(value["summary"], NOT_WATCHING_SUMMARY);
-    assert_eq!(value["metrics"]["connectorHome"]["state"], "not_held");
-    assert_eq!(value["metrics"]["connectorHome"]["held_elsewhere"], false);
+    assert_eq!(value["metrics"]["watchGithub"]["state"], "not_held");
+    assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], false);
 }
 
 #[tokio::test(start_paused = true)]
 async fn health_reports_bus_outage_while_standing_by() {
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![
-        Ok(peer_held_answer()),
-    ])));
+    let home = Arc::new(RoleLease::new(Double::new(vec![Ok(peer_held_answer())])));
     let (_scratch, state) = fixture(home.clone());
     home.refresh().unwrap();
     state.health.note_bus_connect_failed();
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let value = serde_json::to_value(health_report(&state)).unwrap();
     assert_eq!(value["status"], "degraded");
     let detail = value["detail"].as_str().unwrap();
     assert!(detail.starts_with("bus_unreachable:"), "{detail}");
-    assert!(!detail.contains("connector_home_not_held"), "{detail}");
+    assert!(!detail.contains("github_watch_not_held"), "{detail}");
     assert_eq!(
         value["summary"],
         "Standing by: another computer watches GitHub."
@@ -776,7 +578,7 @@ fn reader_refuses_non_boolean_held_elsewhere() {
     for wrong_type in [Value::Null, json!("true"), json!(1), json!([]), json!({})] {
         let mut reply = peer_held_answer();
         reply["held_elsewhere"] = wrong_type;
-        let home = ConnectorHome::new(Double::new(vec![Ok(reply)]));
+        let home = RoleLease::new(Double::new(vec![Ok(reply)]));
         assert_eq!(home.refresh().unwrap_err().code, "peer_protocol_error");
         assert!(!home.held());
         assert_eq!(home.status()["state"], "unknown");
@@ -793,8 +595,8 @@ fn entorhinal_role_vectors_through_real_reader() {
                 assert_eq!(request["method"], "role.read");
                 let mut answer = reply.unwrap();
                 assert_eq!(answer["role"], request["params"]["role"]);
-                answer["role"] = json!(connector_home::ROLE);
-                let home = ConnectorHome::new(Double::new(vec![Ok(answer)]));
+                answer["role"] = json!(role_lease::GITHUB_WATCH_ROLE);
+                let home = RoleLease::new(Double::new(vec![Ok(answer)]));
                 home.refresh().unwrap();
                 assert_eq!(home.status()["state"], "unknown");
                 assert!(!home.held());
@@ -822,20 +624,20 @@ fn entorhinal_hub_reads_through_real_reader() {
     assert_eq!(records.len(), 2);
     for record in records {
         assert_eq!(record["op"], "role.read");
-        let mut not_held = connector_home::role_reply(record["reply"].clone()).unwrap();
+        let mut not_held = role_lease::role_reply(record["reply"].clone()).unwrap();
         assert_eq!(not_held["role"], record["request"]["role"]);
         let mut wrong_role = not_held.clone();
         wrong_role["held_here"] = json!(true);
-        let home = ConnectorHome::new(Double::new(vec![Ok(wrong_role)]));
+        let home = RoleLease::new(Double::new(vec![Ok(wrong_role)]));
         assert_eq!(home.refresh().unwrap_err().code, "peer_protocol_error");
         assert!(
             !home.held(),
             "a hold for another role must not admit effects"
         );
 
-        // The samples are for dreamer roles. Retarget to connector_home, then
+        // The samples are for dreamer roles. Retarget to watch.github, then
         // vary only held_here and stale to exercise the admission transitions.
-        not_held["role"] = json!(connector_home::ROLE);
+        not_held["role"] = json!(role_lease::GITHUB_WATCH_ROLE);
         let mut held = not_held.clone();
         held["held_here"] = json!(true);
         let mut stale_held = held.clone();
@@ -853,17 +655,20 @@ fn entorhinal_hub_reads_through_real_reader() {
             (not_held, "not_held", false, false),
         ];
         let peer = Double::new(steps.iter().map(|(reply, ..)| Ok(reply.clone())).collect());
-        let home = Arc::new(ConnectorHome::new(peer));
+        let home = Arc::new(RoleLease::new(peer));
         let (_scratch, state) = fixture(home.clone());
         for (reply, expected_state, may_serve, preserve_snapshot) in steps {
-            let before = home.health_status();
+            let watch_health = || {
+                serde_json::to_value(health_report(&state)).unwrap()["metrics"]["watchGithub"]
+                    .clone()
+            };
+            let before = watch_health();
             assert_eq!(home.refresh().unwrap(), reply);
             assert_eq!(home.held(), may_serve, "{reply}");
-            let health = serde_json::to_value(connector_home_health(&state)).unwrap();
-            let claim = &health["metrics"]["connectorHome"];
+            let claim = watch_health();
             assert_eq!(claim["state"], expected_state, "{reply}");
             if preserve_snapshot {
-                assert_eq!(claim, &before, "stale read changed the snapshot: {reply}");
+                assert_eq!(claim, before, "stale read changed the snapshot: {reply}");
             } else {
                 assert_eq!(claim["source"], "hub", "{reply}");
                 assert_eq!(claim["epoch"], reply["epoch"], "{reply}");
@@ -887,19 +692,20 @@ fn entorhinal_local_lease_reads_through_real_reader() {
             .unwrap_or_else(|| panic!("missing Entorhinal case {case}"));
         assert_eq!(record["outcome"], "response", "{case}");
         let bytes = record["reply_bytes"].as_str().unwrap();
-        connector_home::role_reply(serde_json::from_str(bytes).unwrap()).unwrap()
+        role_lease::role_reply(serde_json::from_str(bytes).unwrap()).unwrap()
     };
     for (case, expected_state, may_serve) in [
         ("held_read", "held", true),
         ("released_read", "not_held", false),
     ] {
-        let answer = reply(case);
-        let home = Arc::new(ConnectorHome::new(Double::new(vec![Ok(answer.clone())])));
+        // Recorded for another role; only the name differs.
+        let answer = github_watch_answer(reply(case));
+        let home = Arc::new(RoleLease::new(Double::new(vec![Ok(answer.clone())])));
         let (_scratch, state) = fixture(home.clone());
         assert_eq!(home.refresh().unwrap(), answer);
         assert_eq!(home.held(), may_serve, "{case}");
-        let health = serde_json::to_value(connector_home_health(&state)).unwrap();
-        let claim = &health["metrics"]["connectorHome"];
+        let health = serde_json::to_value(health_report(&state)).unwrap();
+        let claim = &health["metrics"]["watchGithub"];
         assert_eq!(claim["state"], expected_state, "{case}");
         assert_eq!(claim["source"], "local", "{case}");
         assert_eq!(claim["epoch"], 1, "{case}");
@@ -907,19 +713,19 @@ fn entorhinal_local_lease_reads_through_real_reader() {
             // The read still names this computer even after the lease ends.
             assert!(answer["holder"].is_string());
             assert_eq!(health["status"], "degraded");
-            assert_eq!(health["detail"], "connector_home_not_held");
+            assert_eq!(health["detail"], "github_watch_not_held");
             assert_eq!(health["summary"], NOT_WATCHING_SUMMARY);
         }
     }
     // A never-granted role answers for the role the request named, so the
     // sample carries a placeholder role. Plexus refuses a reply for any role but
-    // connector_home, and serves nothing on it once retargeted either.
+    // watch.github, and serves nothing on it once retargeted either.
     let never = reply("never_granted_read");
-    let home = ConnectorHome::new(Double::new(vec![Ok(never.clone())]));
+    let home = RoleLease::new(Double::new(vec![Ok(never.clone())]));
     assert_eq!(home.refresh().unwrap_err().code, "peer_protocol_error");
     let mut retargeted = never;
-    retargeted["role"] = json!(connector_home::ROLE);
-    let home = ConnectorHome::new(Double::new(vec![Ok(retargeted)]));
+    retargeted["role"] = json!(role_lease::GITHUB_WATCH_ROLE);
+    let home = RoleLease::new(Double::new(vec![Ok(retargeted)]));
     home.refresh().unwrap();
     assert!(!home.held());
     assert_eq!(home.status()["state"], "not_held");
@@ -933,7 +739,7 @@ fn entorhinal_handback_request_does_not_admit_effects() {
     assert_eq!(records.len(), 1);
     let record = &records[0];
     assert_eq!(record["op"], "role.take");
-    let handback = connector_home::role_reply(record["reply"].clone()).unwrap();
+    let handback = role_lease::role_reply(record["reply"].clone()).unwrap();
     assert_eq!(handback["handback_requested"], true);
     assert_eq!(handback["held_here"], false);
 
@@ -944,7 +750,7 @@ fn entorhinal_handback_request_does_not_admit_effects() {
         Ok(handback),
         held(),
     ]);
-    let home = Arc::new(ConnectorHome::new(peer.clone()));
+    let home = Arc::new(RoleLease::new(peer.clone()));
     let (_scratch, state) = fixture(home.clone());
     let decisions = home.decisions();
     home.refresh().unwrap();
@@ -954,61 +760,22 @@ fn entorhinal_handback_request_does_not_admit_effects() {
     assert_eq!(home.status(), before);
     assert!(!home.held());
     assert!(!decisions.has_changed().unwrap());
-    let reply = call_tool(&state, "invoke", "call");
-    assert_eq!(reply["error"]["code"], "connector_home_not_held");
-    assert_eq!(reply["error"]["transmission"], "not_sent");
+    assert_eq!(
+        watch_refusal(&state).as_deref(),
+        Some("github_watch_not_held")
+    );
 
     home.refresh().unwrap();
     assert!(decisions.has_changed().unwrap());
     assert!(*decisions.borrow());
     assert_eq!(
         *peer.calls.lock().unwrap(),
-        vec![("role.read".into(), json!({"role":connector_home::ROLE})); 3]
+        vec![
+            (
+                "role.read".into(),
+                json!({"role":role_lease::GITHUB_WATCH_ROLE})
+            );
+            3
+        ]
     );
-}
-
-#[test]
-fn a_computer_without_github_credentials_reports_why_it_does_not_ask_for_the_role() {
-    // Nothing has been checked yet, and no Entorhinal answers.
-    let home = Arc::new(ConnectorHome::production(std::path::Path::new(
-        "/absent-connection",
-    )));
-    let (_scratch, mut state) = fixture(home.clone());
-    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
-        Double::new(vec![]),
-        Some("github_keys_unavailable"),
-    ));
-    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-    let claim = &value["metrics"]["connectorHome"];
-    assert_eq!(claim["candidate"], false);
-    assert_eq!(claim["candidateReason"], "github_credentials_unreadable");
-    // Overall health follows GitHub watching alone.
-    assert_eq!(value["status"], "ok");
-    assert!(value["summary"].is_null());
-
-    let status = home.live_status();
-    assert_eq!(status["connectorHome"]["candidate"], false);
-    assert_eq!(
-        status["connectorHome"]["candidateReason"],
-        "github_credentials_unreadable"
-    );
-    // Fonsos see only the state, not why this computer can't serve.
-    assert!(!home.refusal().unwrap().to_string().contains("candidate"));
-}
-
-#[test]
-fn a_candidate_for_connector_home_has_no_reason() {
-    let home = Arc::new(ConnectorHome::new(Double::new(vec![held(), held()])));
-    home.refresh().unwrap();
-    let (_scratch, state) = fixture(home.clone());
-    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
-    let status = home.live_status();
-    for claim in [
-        &value["metrics"]["connectorHome"],
-        &status["result"]["connectorHome"],
-    ] {
-        assert_eq!(claim["candidate"], true);
-        assert!(claim["candidateReason"].is_null());
-    }
 }

@@ -43,7 +43,7 @@ pub(super) fn dispatched(result: governance::DispatchOutcome) -> Result<Value, F
                 "rate_limited"
                     | "throttled"
                     | "transport_transient"
-                    | "connector_home_not_held"
+                    | "github_watch_not_held"
                     | "stale_authority"
                     | "agent_moving"
                     | "store_error"

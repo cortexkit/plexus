@@ -195,7 +195,7 @@ one input request, a form-mode `elicitation/create` whose `requestedSchema`
 asks only for the declared property as a string enum offering `allow_once`. The
 answer is a new `tools/call` with a new id, the same name and arguments,
 `inputResponses`, and the server's `requestState` echoed when present. It is a
-new outgoing leg under the same connector-home gate and lease deadline. A call
+new outgoing leg through the same send gate. A call
 allowed by policy alone or a read that ran without a card carries no consent.
 A paired Gmail send must have an explicit Send answer; older paired standing
 grants do not count as consent.

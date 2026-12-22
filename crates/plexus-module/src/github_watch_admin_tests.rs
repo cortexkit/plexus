@@ -259,9 +259,7 @@ async fn exported_plan_provisions_a_running_candidate_and_reruns_without_writes(
     mirror(&target.store, expires);
     let scratch = plexus_core::test_scratch::Scratch::directory("watch-provision-no-peer");
     let absent_daemon = scratch.join("not-running.json");
-    let watcher = Arc::new(crate::connector_home::ConnectorHome::github_watch(
-        &absent_daemon,
-    ));
+    let watcher = Arc::new(crate::role_lease::RoleLease::production(&absent_daemon));
     Arc::get_mut(&mut target.state)
         .unwrap()
         .runtime
@@ -270,7 +268,7 @@ async fn exported_plan_provisions_a_running_candidate_and_reruns_without_writes(
     let (stop, stop_rx) = mpsc::channel(1);
     let store = target.store.clone();
     let task = tokio::spawn(async move {
-        crate::connector_home::client::run_github_watch(
+        crate::role_lease::client::run_github_watch(
             watcher,
             store,
             &absent_daemon,
@@ -282,8 +280,7 @@ async fn exported_plan_provisions_a_running_candidate_and_reruns_without_writes(
         )
         .await;
     });
-    let health =
-        || serde_json::to_value(crate::background::connector_home_health(&target.state)).unwrap();
+    let health = || serde_json::to_value(crate::background::health_report(&target.state)).unwrap();
     let wait = |expected: bool| async move {
         // The store's change must wake the ineligible candidate before its 30-second recheck.
         let bound = if expected {

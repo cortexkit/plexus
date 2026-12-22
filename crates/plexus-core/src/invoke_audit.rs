@@ -32,6 +32,9 @@ const INVOKE_GATES: &[&str] = &[
     "severity",
     "resource_filter",
     "credential",
+    "github_watch",
+    "request_deadline",
+    // Rows written by older builds name this gate for both of the above.
     "connector_home",
     "store",
 ];

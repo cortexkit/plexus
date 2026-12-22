@@ -125,7 +125,7 @@ fn store_error(error_from_store: cortexkit_store::StoreError) -> ErrorBody {
 }
 
 /// Uses go to this computer's own Agents and Projects, about this computer's
-/// installs, so they need no connector-home lease.
+/// installs, so every computer sends its own.
 async fn call(peer: &impl Peer, method: &'static str, params: Value) -> Result<Value, ErrorBody> {
     peer.call(method, params).await
 }

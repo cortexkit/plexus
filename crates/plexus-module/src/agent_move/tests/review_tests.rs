@@ -113,7 +113,7 @@ async fn activation_routes_the_first_resident_read_and_release_unregisters_the_s
         .set_github_policy_tokens(Arc::new(FixedHandleReadToken(
             plexus_core::ResolvedCredential::new(b"fixture".to_vec(), None, 1),
         )));
-    assert!(!runtime.connector_home.held());
+    assert!(!runtime.watch_github.held());
     assert!(!runtime.rest_transport.has_connection(CONNECTION));
     let state = Arc::new(crate::ModuleState {
         health: Arc::new(crate::health::HealthState::new()),

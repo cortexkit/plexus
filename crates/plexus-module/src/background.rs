@@ -1,6 +1,7 @@
 //! Background task lifetimes, subscription scheduling and cached connection health.
 
 use super::*;
+use plexus_core::governance::GITHUB_WATCH_NOT_HELD;
 
 /// How often the trigger scheduler wakes to look for due subscriptions.
 ///
@@ -70,29 +71,6 @@ pub(super) fn spawn_background_tasks(
     // is left to finish or abandoned; `commit_keyed_poll_success` is a single fenced
     // transaction, so an abandoned poll leaves the cursor unadvanced and the
     // events unwritten, which is the correct outcome.
-    let (lease_shutdown, lease_stop) = mpsc::channel::<()>(1);
-    let lease_home = state.runtime.connector_home.clone();
-    let lease_store = state.runtime.store.clone();
-    let lease_credentials = state.runtime.credential_source().clone();
-    let lease_vault = state.runtime.vault_peer.clone();
-    let lease_ready = state
-        .runtime
-        .fleet_watch_ready
-        .as_ref()
-        .map(|ready| ready.subscribe());
-    let lease_connection_file = connection_file.to_owned();
-    let lease_task = tokio::spawn(async move {
-        crate::connector_home::client::run_connector_home(
-            lease_home,
-            lease_store,
-            &lease_connection_file,
-            lease_stop,
-            lease_credentials,
-            lease_vault,
-            lease_ready,
-        )
-        .await;
-    });
     let (watch_lease_shutdown, watch_lease_stop) = mpsc::channel::<()>(1);
     let watch_state = Arc::clone(&state);
     let watch_connection_file = connection_file.to_owned();
@@ -100,7 +78,7 @@ pub(super) fn spawn_background_tasks(
         let Some(ready) = &watch_state.runtime.fleet_watch_ready else {
             return;
         };
-        crate::connector_home::client::run_github_watch(
+        crate::role_lease::client::run_github_watch(
             watch_state.runtime.watch_github.clone(),
             watch_state.runtime.store.clone(),
             &watch_connection_file,
@@ -126,15 +104,14 @@ pub(super) fn spawn_background_tasks(
                     // The refresh logs ownership transitions itself; a failed
                     // read keeps the last state by design. The failure is
                     // logged when its code changes (not every 30 seconds), so
-                    // a claim route that never answers is visible without
+                    // a role route that never answers is visible without
                     // flooding the log.
-                    let outcome = blocking_section(|| claim_state.runtime.connector_home.refresh());
-                    let _ = blocking_section(|| claim_state.runtime.watch_github.refresh());
+                    let outcome = blocking_section(|| claim_state.runtime.watch_github.refresh());
                     let code = outcome.as_ref().err().map(|error| error.code.clone());
                     if code != last_refresh_error {
                         match &outcome {
-                            Err(error) => eprintln!(warn wire: "connector home refresh failed ({}): {}", error.code, error.message),
-                            Ok(_) => eprintln!(info wire: "connector home refresh recovered"),
+                            Err(error) => eprintln!(warn wire: "GitHub watch role refresh failed ({}): {}", error.code, error.message),
+                            Ok(_) => eprintln!(info wire: "GitHub watch role refresh recovered"),
                         }
                         last_refresh_error = code;
                     }
@@ -215,7 +192,6 @@ pub(super) fn spawn_background_tasks(
 
     BackgroundTasks {
         shutdown: vec![
-            lease_shutdown,
             watch_lease_shutdown,
             claim_shutdown,
             scheduler_shutdown,
@@ -231,9 +207,8 @@ pub(super) fn spawn_background_tasks(
             bot_package_shutdown,
         ],
         tasks: vec![
-            ("connector-home lease", lease_task, TASK_SHUTDOWN_GRACE),
             ("watch.github lease", watch_lease_task, TASK_SHUTDOWN_GRACE),
-            ("connector-home refresh", claim_task, TASK_SHUTDOWN_GRACE),
+            ("role refresh", claim_task, TASK_SHUTDOWN_GRACE),
             (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
             ("GitHub hub events", hub_task, BUS_SHUTDOWN_GRACE),
@@ -254,7 +229,7 @@ pub(super) fn spawn_background_tasks(
     }
 }
 
-/// How long shutdown waits for the connector-home refresh, scheduler and
+/// How long shutdown waits for the role refresh, scheduler and
 /// scheduler tasks after signalling them. Their slowest step is one vendor or
 /// route call, each with its own timeout of a few seconds.
 const TASK_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -307,7 +282,7 @@ pub(super) async fn stop_task_watching(
     }
 }
 
-pub(super) fn connector_gate_transition(gate: &Value) -> (Value, Value, Value) {
+pub(super) fn watch_gate_transition(gate: &Value) -> (Value, Value, Value) {
     (
         gate["state"].clone(),
         gate["epoch"].clone(),
@@ -353,10 +328,6 @@ pub(super) fn spawn_watched_trigger_scheduler(
     let scheduler =
         plexus_core::Scheduler::new(state.runtime.engine.clone(), audit_retention.window_ms())
             .with_stop_flag(Arc::clone(&stopping))
-            .with_connector_home_check({
-                let home = state.runtime.connector_home.clone();
-                move || home.held()
-            })
             .with_github_watch_check({
                 let watcher = state.runtime.watch_github.clone();
                 let ready = state.runtime.fleet_watch_ready.clone();
@@ -422,15 +393,14 @@ pub(super) fn spawn_watched_trigger_scheduler(
                     // two clock reads and an atomic load, writing only on the
                     // rare tick that follows a wake.
                      let gate = state.runtime.watch_github.health_status();
-                    let transition = connector_gate_transition(&gate);
+                    let transition = watch_gate_transition(&gate);
                     if last_gate_state.as_ref() != Some(&transition) {
                          plexus_core::diag!(info scheduler: "watch.github scheduler gate: {gate}");
                         last_gate_state = Some(transition);
                     }
-                    // Every computer runs the pass. The scheduler itself skips
-                    // the GitHub-watching tasks while this machine lacks the
-                     // watch.github lease. Health probes keep their own
-                     // per-connection connector-home gate.
+                    // Every computer runs the pass and probes its own
+                    // connections. The scheduler itself skips the
+                    // GitHub-watching tasks without the watch.github lease.
                     state.health.note_host_suspension();
                     state.health.stamp_scheduler_pass();
                     // Poll for the same principals the health probes refresh:
@@ -592,7 +562,7 @@ impl PollPassDiagnostics {
 }
 
 /// Build the last observed health report without doing store or vendor IO.
-pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlResponse {
+pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
     let mut report = state
         .health
         .report_with_transports(Some(health::TransportPanicRecoveries {
@@ -606,9 +576,8 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
         metrics,
     } = &mut report
     {
-        let home = &state.runtime.connector_home;
         let watcher = &state.runtime.watch_github;
-        let crate::connector_home::RoleHealth {
+        let crate::role_lease::RoleHealth {
             status: mut watch_github,
             candidate,
             refused,
@@ -633,8 +602,11 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
                     *status = subc_protocol::session::HealthStatus::Degraded;
                 }
                 match detail {
-                    Some(detail) => detail.push_str("; connector_home_not_held"),
-                    None => *detail = Some("connector_home_not_held".into()),
+                    Some(detail) => {
+                        detail.push_str("; ");
+                        detail.push_str(GITHUB_WATCH_NOT_HELD);
+                    }
+                    None => *detail = Some(GITHUB_WATCH_NOT_HELD.into()),
                 }
                 *summary = Some(
                     "Not watching GitHub yet: Agents and Projects hasn't given this computer the GitHub watching role."
@@ -644,7 +616,6 @@ pub(super) fn connector_home_health(state: &ModuleState) -> ModuleControlRespons
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
-            metrics["connectorHome"] = home.health_status();
             metrics["watchGithub"] = watch_github;
             metrics["githubBotPackage"] = state.runtime.github_bot_package.health();
             let cached = state
@@ -815,16 +786,6 @@ pub(super) fn run_health_probes_for(
             // is neither probed nor logged here. No production path writes any
             // further status, so none is probed for recovery.
             if summary.status != "active" && summary.status != "degraded" {
-                continue;
-            }
-            // A probe's discovery is an outside act on the connection, so a
-            // connection that needs the connector home this machine lacks is
-            // neither probed nor counted.
-            if !state
-                .runtime
-                .connector_home
-                .admits(state.store(), &summary.connection_id)
-            {
                 continue;
             }
             if stop_requested() {

@@ -1,9 +1,9 @@
 use super::{BusFixture, Scratch, LIMIT, LIVE};
 use crate::{
-    connector_home::ConnectorHome,
     fleet_watches::{drain, mirror, put, sync_once, BUCKET},
     github_read_frame_tests::github_watch_tests::{ensure, iso_time, Fixture},
     hub_events::{commit, publish_pending, subscribe},
+    role_lease::RoleLease,
 };
 use async_nats::jetstream::{self, kv, stream};
 use cortexkit_bus_naming::federation::{hub_plexus_events_stream, BoxId};
@@ -33,7 +33,6 @@ fn box_id(n: u32) -> BoxId {
 
 fn run_polls(computer: &Fixture, watcher: bool, at: i64) -> Vec<plexus_core::PassOutcome> {
     let scheduler = Scheduler::new(computer.runtime.runtime.engine.clone(), DAY)
-        .with_connector_home_check(|| false)
         .with_github_watch_check(move || watcher)
         .with_fleet_watches();
     crate::blocking_section(|| scheduler.run_pass(&[OWNER.into()], at))
@@ -58,8 +57,8 @@ async fn standby_creation_cursor_handover_and_stale_cas_with_real_nats() {
         })
         .await
         .unwrap();
-    let holder = ConnectorHome::test_admitted();
-    let standby = ConnectorHome::unavailable();
+    let holder = RoleLease::test_admitted();
+    let standby = RoleLease::unavailable();
     let a = Fixture::new();
     let b = Fixture::new();
     let expiry = plexus_core::now_ms() + DAY;
@@ -170,8 +169,8 @@ async fn concurrent_outside_attachments_converge_without_overwriting_either() {
     let scratch = Scratch::directory("fleet-attachments-nats");
     let rig = BusFixture::start(scratch.join("nats")).await;
     let bucket = bucket(&rig.admin).await;
-    let holder = ConnectorHome::test_admitted();
-    let standby = ConnectorHome::unavailable();
+    let holder = RoleLease::test_admitted();
+    let standby = RoleLease::unavailable();
     let a = Fixture::new();
     let b = Fixture::new();
     let expiry = plexus_core::now_ms() + DAY;
@@ -221,8 +220,8 @@ async fn only_the_first_holder_seeds_legacy_watches() {
     let scratch = Scratch::directory("fleet-seed-nats");
     let rig = BusFixture::start(scratch.join("nats")).await;
     let bucket = bucket(&rig.admin).await;
-    let holder = ConnectorHome::test_admitted();
-    let standby = ConnectorHome::unavailable();
+    let holder = RoleLease::test_admitted();
+    let standby = RoleLease::unavailable();
     let a = Fixture::new();
     let b = Fixture::new();
     let expiry = plexus_core::now_ms() + DAY;
@@ -268,8 +267,8 @@ async fn relay_checkpoint_must_reach_nats_before_ack() {
     let scratch = Scratch::directory("fleet-relay-ack-nats");
     let rig = BusFixture::start(scratch.join("nats")).await;
     let bucket = bucket(&rig.admin).await;
-    let holder = ConnectorHome::test_admitted();
-    let standby = ConnectorHome::unavailable();
+    let holder = RoleLease::test_admitted();
+    let standby = RoleLease::unavailable();
     let computer = Fixture::new();
     computer
         .store
@@ -397,7 +396,7 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
     let disconnected = bucket(&rig.admin).await;
     rig.admin.delete_key_value(BUCKET).await.unwrap();
     let computer = Fixture::new();
-    let standby = ConnectorHome::unavailable();
+    let standby = RoleLease::unavailable();
     let connection = "conn-github-actions";
     computer
         .store
@@ -493,7 +492,7 @@ async fn oversized_ci_cursor_does_not_block_replication_and_recovers_on_a_fittin
     let bucket = bucket(&rig.admin).await;
     let a = Fixture::new();
     let b = Fixture::new();
-    let holder = ConnectorHome::test_admitted();
+    let holder = RoleLease::test_admitted();
     let now = plexus_core::now_ms();
     a.store
         .insert_grant(&plexus_core::GrantInput {

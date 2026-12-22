@@ -64,9 +64,6 @@ impl Reconciler {
         let mut health = ImportStatus::default();
         let mut next_retry = None;
         for (slug, candidate) in candidates {
-            if !state.runtime.connector_home.held() {
-                return;
-            }
             let outcome = match candidate {
                 Ok(app) => reconcile_app(state, &app, clock),
                 Err(reason) => {
@@ -90,18 +87,18 @@ impl Reconciler {
                         reason,
                     });
                 }
-                Outcome::NotHome => return,
+                Outcome::NotLocal(retry_at) => {
+                    next_retry = next_retry.into_iter().chain([retry_at]).min();
+                }
             }
         }
-        if state.runtime.connector_home.held() {
-            self.next_retry = next_retry;
-            state
-                .health
-                .agent_policy
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .imports = health;
-        }
+        self.next_retry = next_retry;
+        state
+            .health
+            .agent_policy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .imports = health;
     }
 
     fn log_once(&mut self, slug: &str, reason: &'static str) {
@@ -155,7 +152,8 @@ enum Outcome {
     Imported,
     Pending(&'static str, Option<i64>),
     Conflict(&'static str),
-    NotHome,
+    /// The Fonso doesn't live here, or can't be placed; look again later.
+    NotLocal(i64),
 }
 
 fn existing_outcome(existing: ExistingAttestedApp) -> Outcome {
@@ -182,25 +180,23 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
         Ok(None) => false,
         Err(_) => return retry("import_store_failed"),
     };
-    let held = || state.runtime.connector_home.held();
-    if !held() {
-        return Outcome::NotHome;
-    }
+    let lives_here = || crate::bot_setup::admits(state, "App import", app.agent);
+    let not_local = || Outcome::NotLocal(clock().saturating_add(MIN_RETRY_MS));
     match state.runtime.agent_registry.lookup(app.agent) {
         AgentLookup::Known => {}
         AgentLookup::Retired => return retry("agent_retired"),
         AgentLookup::Unknown => return retry("agent_unknown"),
         AgentLookup::Unavailable => return retry("agent_registry_unavailable"),
     }
-    if !held() {
-        return Outcome::NotHome;
+    if !lives_here() {
+        return not_local();
     }
     let Some(reader) = crate::github_control_reader(state) else {
         return retry("installation_repositories_unavailable");
     };
     if reprobe {
-        return match app.reprobe(state.store(), reader.as_ref(), clock(), &held) {
-            Ok(true) if held() => {
+        return match app.reprobe(state.store(), reader.as_ref(), clock(), &lives_here) {
+            Ok(true) => {
                 let connection_id = control::handle_connection_id(app.slug);
                 if !state.runtime.rest_transport.has_connection(&connection_id) {
                     crate::register_handle_connection_transports(state, OWNER, &[connection_id]);
@@ -208,16 +204,12 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
                 wake_binders(state);
                 Outcome::Imported
             }
-            Ok(true) => Outcome::NotHome,
             Ok(false) => current(),
             Err(_) => retry("import_store_failed"),
         };
     }
-    match app.import(state.store(), reader.as_ref(), clock(), &held) {
+    match app.import(state.store(), reader.as_ref(), clock(), &lives_here) {
         Ok(AttestedImport::Imported { proven }) => {
-            if !held() {
-                return Outcome::NotHome;
-            }
             crate::register_handle_connection_transports(
                 state,
                 OWNER,
@@ -232,7 +224,7 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
         }
         Ok(AttestedImport::AlreadyImported) => current(),
         Err(code) => match code.as_str() {
-            "connector_home_not_held" => Outcome::NotHome,
+            control::AGENT_NOT_LOCAL | "agent_moving" | "agent_moved" => not_local(),
             "handle_identity_conflict" => Outcome::Conflict("handle_identity_conflict"),
             "handle_import_conflict" => Outcome::Conflict("handle_import_conflict"),
             _ => retry("import_store_failed"),

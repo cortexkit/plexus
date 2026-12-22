@@ -1081,21 +1081,21 @@ async fn older_vault_watch_error_connects_nothing_and_never_lists() {
 }
 
 /// Search providers use this computer's own vault keys, so a computer without
-/// the connector home still connects a new key's provider and revokes the
-/// connection of a removed key.
+/// any role still connects a new key's provider and revokes the connection of
+/// a removed key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_connector_home_search_keys_still_connect_and_revoke() {
+async fn without_a_role_search_keys_still_connect_and_revoke() {
     let state = fixture(true);
     Reconciler::default()
         .reconcile(&state, &only("exa"), 0, true)
         .unwrap();
     let mut runtime = crate::runtime_for_test(state.runtime.store.clone());
-    runtime.connector_home = Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    runtime.without_a_role();
     let unheld = Arc::new(ModuleState {
         health: state.health.clone(),
         runtime,
     });
-    assert!(!unheld.runtime.connector_home.held());
+    assert!(!unheld.runtime.watch_github.held());
     let mut reconciler = Reconciler::default();
     reconciler
         .reconcile(&unheld, &json!({"result":{"credentials":[]}}), 1, true)

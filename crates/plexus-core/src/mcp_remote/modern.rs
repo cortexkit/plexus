@@ -154,7 +154,7 @@ impl McpRemoteTransport {
         );
         approval.record.record(VendorApprovalEvent::Answered);
         // The answer is a new outgoing leg: `modern_rpc` sends it through the
-        // same connector-home gate and lease deadline as the first. Its own
+        // same role gate and lease deadline as the first. Its own
         // `input_required` is never answered, so a vendor cannot make this loop.
         match self.modern_rpc(connection, state, config, answer, credential, input_schema) {
             Err(McpCallError::ServerInputRequired(_)) => {

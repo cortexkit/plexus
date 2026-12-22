@@ -196,7 +196,7 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
 }
 
 /// Watch Entorhinal's change register for this session: plugin installs,
-/// agent and registry changes, and connector-home changes.
+/// and agent and registry changes.
 pub(crate) fn spawn_session_watches(
     state: Arc<ModuleState>,
     client: Arc<BusClient>,
@@ -332,7 +332,7 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
             failures = 0;
             if watched_before {
                 // A replacement snapshot may omit marker keys. Fold it into
-                // one connector-home refresh and one wake for each sweep.
+                // one wake for each sweep.
                 if let WatchEvent::Snapshot { entries, .. } = watch.next().await? {
                     for entry in &entries {
                         wake_install(&state, entry);
@@ -340,7 +340,6 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
                 }
                 ownership.pending = true;
                 agents.pending = true;
-                refresh_home(&state).await;
             }
             watched_before = true;
             consume_changes(watch.as_mut(), &state, &mut ownership, &mut agents).await
@@ -429,7 +428,6 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
                 for entry in entries {
                     wake_install(state, &entry);
                     match entry.key.as_str() {
-                        "role.connector_home" => refresh_home(state).await,
                         "registry" => ownership.pending = true,
                         "agents" => {
                             agents.pending = true;
@@ -465,12 +463,6 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
             }
         }
     }
-}
-
-async fn refresh_home(state: &Arc<ModuleState>) {
-    let state = state.clone();
-    let _ =
-        tokio::task::spawn_blocking(move || state.runtime.connector_home.refresh_legacy()).await;
 }
 
 #[cfg(test)]

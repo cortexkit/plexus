@@ -1,5 +1,5 @@
 use super::*;
-use plexus_core::agent_registry::{AgentLookup, StubAgentRegistry};
+use plexus_core::agent_registry::{AgentLookup, BotResidence, StubAgentRegistry};
 use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::{
     agent_policy::{check_github, ActivePolicy},
@@ -67,7 +67,7 @@ impl Fixture {
         .unwrap();
         store.upsert_manifest("system", &manifest).unwrap();
         let mut runtime = crate::runtime_for_test(store);
-        let registry = Arc::new(StubAgentRegistry::with_default_response(lookup));
+        let registry = Arc::new(StubAgentRegistry::with_default_response(lookup).with_local_bots());
         let token = Arc::new(OwnToken::default());
         let reader = Arc::new(Installation(AtomicBool::new(prove)));
         runtime.agent_registry = registry.clone();
@@ -376,15 +376,50 @@ fn failed_installation_proof_leaves_handle_disabled() {
     assert_eq!(f.imports()["pending"][0]["slug"], SLUG);
 }
 
+/// The vaults of several computers can list the same App. Only the computer
+/// the Fonso lives on imports it, and a Fonso nobody can place is imported
+/// once Agents and Projects answers.
 #[test]
-fn listings_cannot_import_without_connector_home() {
+fn an_app_is_imported_only_where_its_fonso_lives() {
+    for elsewhere in [
+        BotResidence::Remote(None),
+        BotResidence::Archived(None),
+        BotResidence::Moving,
+        BotResidence::Unavailable,
+    ] {
+        let mut f = Fixture::new(AgentLookup::Known, true);
+        f.registry.set_bot_residence(AGENT, elsewhere.clone());
+        f.attest_at(0);
+        assert!(f.handle().is_none(), "{elsewhere:?}");
+        assert!(f.imports()["pending"].as_array().unwrap().is_empty());
+        assert!(!f.watcher.due(MIN_RETRY_MS - 1));
+        assert!(f.watcher.due(MIN_RETRY_MS), "looked at again on schedule");
+
+        f.registry.set_bot_residence(AGENT, BotResidence::Local);
+        f.attest_at(MIN_RETRY_MS);
+        assert_eq!(f.handle().unwrap().0.status, "enabled", "{elsewhere:?}");
+        assert_eq!(f.imports()["imported"], json!([SLUG]));
+    }
+}
+
+/// The Fonso leaves while the vault lists the installation.
+#[test]
+fn a_fonso_leaving_during_the_vault_read_is_not_imported() {
+    struct Leaves(Arc<StubAgentRegistry>);
+    impl InstallationReader for Leaves {
+        fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+            self.0.set_bot_residence(AGENT, BotResidence::Moving);
+            Ok(InstallationRepositories::selected(["org/one"]))
+        }
+    }
     let mut f = Fixture::new(AgentLookup::Known, true);
-    Arc::get_mut(&mut f.state).unwrap().runtime.connector_home =
-        Arc::new(crate::connector_home::ConnectorHome::unavailable());
+    let reader = Arc::new(Leaves(f.registry.clone()));
+    Arc::get_mut(&mut f.state)
+        .unwrap()
+        .runtime
+        .github_control_reader = Some(reader);
     f.attest();
     assert!(f.handle().is_none());
-    assert!(f.registry.requests().is_empty());
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -465,7 +500,7 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL - 1);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
-    assert!(f.watcher.due(FIRST_PROBE + PROBE_INTERVAL, true));
+    assert!(f.watcher.due(FIRST_PROBE + PROBE_INTERVAL));
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     let (handle, bindings) = f.handle().unwrap();
     assert_eq!(
@@ -518,7 +553,7 @@ fn revoking_the_connection_after_failed_proof_prevents_automatic_recovery() {
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
-    assert!(!f.watcher.due(i64::MAX, true));
+    assert!(!f.watcher.due(i64::MAX));
 }
 
 #[test]
@@ -546,56 +581,34 @@ fn a_manually_imported_disabled_handle_never_qualifies_for_reprobe() {
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
-    assert!(!f.watcher.due(i64::MAX, true));
+    assert!(!f.watcher.due(i64::MAX));
 }
 
-/// A new installation: the vault has an App, but Plexus has no handle and no
-/// operator GitHub connection yet.
+/// A new installation: the vault has an App, but Plexus has no handle, no
+/// operator GitHub connection and no fleet role.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_new_installation_takes_connector_home_and_imports_its_first_app() {
-    use crate::connector_home::{
-        client::tests::{no_credentials, Pending},
-        ROLE,
-    };
+async fn a_new_installation_imports_its_first_app_without_any_role() {
     let mut f = Fixture::new(AgentLookup::Known, true);
     let vault = Arc::new(MockVault {
         reply: Mutex::new(vault_case("github_app_attestation")),
         calls: AtomicUsize::new(0),
         watches: Mutex::default(),
     });
-    let store = f.state.runtime.store.clone();
-    assert_eq!(store.github_identities().unwrap(), Default::default());
-    let lease = Pending::new(
-        100_000,
-        ROLE,
-        Some(store),
-        no_credentials(),
-        Some(vault.clone()),
-    )
-    .await;
     let runtime = &mut Arc::get_mut(&mut f.state).unwrap().runtime;
-    runtime.connector_home = lease.home.clone();
+    runtime.without_a_role();
     runtime.vault_peer = Some(vault.clone());
-    let mut lease = lease.open().await;
 
     let (stop, receiver) = mpsc::channel(1);
     let task = spawn(f.state.clone(), receiver);
     until(|| !vault.watches.lock().unwrap().is_empty()).await;
     let watch = vault.watches.lock().unwrap()[0].clone();
     watch.send(vault_case("watch_opening")).await.unwrap();
-    // One listing decided eligibility; the second answers this notice, before
-    // the role is held.
-    until(|| vault.calls.load(Ordering::SeqCst) == 2).await;
-    assert!(f.handle().is_none());
-
-    lease.hold().await;
     until(|| {
         f.handle()
             .is_some_and(|(handle, _)| handle.status == "enabled")
     })
     .await;
+    assert!(!f.state.runtime.watch_github.held());
     stop.send(()).await.unwrap();
     task.await.unwrap();
-    assert!(lease.home.held());
-    lease.finish().await;
 }

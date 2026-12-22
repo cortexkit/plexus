@@ -115,13 +115,8 @@ pub(crate) fn denial_wire(denial: &Denial) -> Value {
             error["field"] = json!(crate::text::refusal_echo(field))
         }
         Denial::RecipientArgumentInvalid { pointer } => error["pointer"] = json!(pointer),
-        Denial::ConnectorHomeNotHeld { state } => {
-            if state.pointer("/error/code").and_then(Value::as_str)
-                == Some("request_deadline_exceeded")
-            {
-                return state.clone();
-            }
-            error = json!({"code":"connector_home_not_held", "message":format!("connector home not held: {state}"),"connectorHome":state,"transmission":"not_sent"});
+        Denial::RequestDeadlineExceeded => {
+            return crate::governance::request_deadline_refusal();
         }
         _ => {}
     }

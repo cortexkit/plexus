@@ -1,6 +1,7 @@
 //! Tool-frame dispatch, request execution and reply delivery.
 
 use super::*;
+use plexus_core::governance::request_deadline_refusal;
 
 fn is_web_search_frame(frame: &Frame) -> bool {
     #[derive(serde::Deserialize)]
@@ -441,12 +442,12 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         let request = serde_json::from_slice::<Value>(&frame.body).ok();
         let expired = match request.as_ref().and_then(Value::as_object) {
             Some(object) if is_bot_request_call(object) => {
-                with_bot_retry_flag(request_expired_reply())
+                with_bot_retry_flag(request_deadline_refusal())
             }
             Some(object) if is_event_get_call(object) => {
-                with_event_get_retryable(request_expired_reply())
+                with_event_get_retryable(request_deadline_refusal())
             }
-            _ => request_expired_reply(),
+            _ => request_deadline_refusal(),
         };
         let plugin_named = request
             .as_ref()
