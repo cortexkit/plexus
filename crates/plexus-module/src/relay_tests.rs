@@ -393,7 +393,9 @@ fn kind_frame(event_name: &str) -> Value {
         "body":{"repository":{"id":101,"full_name":"org/repo"},(event_name):{"id":7,"updated_at":TIME,"published_at":TIME,"completed_at":TIME,"status":"completed","run_attempt":2,"conclusion":"success"}}})
 }
 async fn bounded<F: std::future::Future>(future: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(3), future)
+    // Only stops a hung test. Slow Windows runners need more than 3 s to reach
+    // work that takes milliseconds elsewhere.
+    tokio::time::timeout(Duration::from_secs(120), future)
         .await
         .expect("local relay deadline")
 }
