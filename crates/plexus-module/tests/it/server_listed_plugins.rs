@@ -211,11 +211,14 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             .unwrap()
             .starts_with(&format!("---\nname: {folder}\n")));
         let files = ck["files"].as_array().unwrap();
-        if !dir.join("upstream.json").exists() {
-            assert_eq!(files.len(), 3);
+        let paths: BTreeSet<_> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+        let mut own = BTreeSet::from(["plugin.json", "mcp.json", guide]);
+        if dir.join("assets/icon.png").exists() {
+            own.insert("assets/icon.png");
         }
-        for path in ["plugin.json", "mcp.json", guide] {
-            assert!(files.iter().any(|f| f["path"] == path));
+        assert!(paths.is_superset(&own), "{}: {paths:?}", dir.display());
+        if !dir.join("upstream.json").exists() {
+            assert_eq!(paths, own, "{}", dir.display());
         }
         for file in files {
             let data = fs::read(dir.join(file["path"].as_str().unwrap())).unwrap();
