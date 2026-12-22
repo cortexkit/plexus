@@ -28,12 +28,17 @@ impl Registry {
             .unwrap()
             .insert((owner.into(), repo.into()), reply);
     }
-    /// The registry has this project, whatever it owns.
-    fn knows(&self, project: &str) {
-        self.projects.lock().unwrap()["projects"]
-            .as_array_mut()
-            .unwrap()
-            .push(project_without_remotes(project));
+    /// The registry lists this project, with a folder on this computer or not.
+    fn lists(&self, project: &str, folder_here: bool) {
+        let mut entry = project_without_remotes(project);
+        if !folder_here {
+            entry["roots"] = json!([]);
+            entry["rootRecords"] = json!([]);
+        }
+        let mut reply = self.projects.lock().unwrap();
+        let projects = reply["projects"].as_array_mut().unwrap();
+        projects.retain(|listed| listed["projectId"] != project);
+        projects.push(entry);
     }
     fn own(&self, owner: &str, repo: &str) {
         self.answer(
@@ -235,7 +240,7 @@ fn ambiguous_owner_clears_only_automatically_sourced_project_labels() {
     let (store, _, _) = fixture();
     watch(&store, "owner", "repo");
     let registry = Registry::empty();
-    registry.knows("project");
+    registry.lists("project", true);
     registry.answer("owner", "repo", RemoteResolution::Found("project".into()));
     reconcile(&store, &registry, crate::now_ms()).unwrap();
     registry.answer("owner", "repo", RemoteResolution::Ambiguous);
@@ -313,7 +318,7 @@ fn none_clears_only_entorhinal_and_reports_hand() {
         .set_subscription_project("direct", &hand.subscription_id, Some("manual"))
         .unwrap();
     let registry = Registry::empty();
-    registry.knows("project");
+    registry.lists("project", true);
     registry.answer("owner", "ento", RemoteResolution::Found("project".into()));
     registry.answer("owner", "hand", RemoteResolution::None);
     reconcile(&store, &registry, crate::now_ms()).unwrap();
@@ -330,10 +335,11 @@ fn none_clears_only_entorhinal_and_reports_hand() {
     assert_eq!(audit_count(&store), 2);
 }
 
-/// Watches are shared. After a handover the new watcher's registry doesn't
-/// have the other computers' projects, which says nothing about their labels.
+/// Watches are shared. After a handover the new watcher's registry lists the
+/// other computers' projects but has no folders of them, so its "nobody owns
+/// this repository" says nothing about their labels.
 #[test]
-fn a_label_naming_a_project_this_computer_does_not_know_stays() {
+fn a_label_naming_a_project_without_a_folder_here_stays() {
     for unowned in [RemoteResolution::None, RemoteResolution::Ambiguous] {
         let (store, _, _) = fixture();
         watch(&store, "owner", "repo");
@@ -343,17 +349,22 @@ fn a_label_naming_a_project_this_computer_does_not_know_stays() {
         let labelled = stamps(&store);
 
         let here = Registry::empty();
-        here.knows("ours");
+        here.lists("ours", true);
         here.answer("owner", "repo", unowned.clone());
-        assert_eq!(
-            reconcile(&store, &here, crate::now_ms()).unwrap().changed,
-            0
-        );
-        assert_eq!(stamps(&store), labelled, "{unowned:?}");
+        for listed in [false, true] {
+            if listed {
+                here.lists("theirs", false);
+            }
+            assert_eq!(
+                reconcile(&store, &here, crate::now_ms()).unwrap().changed,
+                0,
+                "{unowned:?}, listed {listed}"
+            );
+            assert_eq!(stamps(&store), labelled, "{unowned:?}, listed {listed}");
+        }
 
-        // Once this computer has the project, its answer about the repository
-        // counts.
-        here.knows("theirs");
+        // With a folder of the project here, this registry's answer counts.
+        here.lists("theirs", true);
         reconcile(&store, &here, crate::now_ms()).unwrap();
         assert_eq!(stamps(&store)[0].1, None, "{unowned:?}");
     }

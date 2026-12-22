@@ -672,10 +672,10 @@ mod tests {
         }
         fn enumerate(&self) -> Option<cortexkit_project_identity::EnumerateReply> {
             let projects = if self.owned {
-                json!([{"projectId":"P","name":"test","roots":[],"implicit":false,"refKind":"local",
+                json!([{"projectId":"P","name":"test","roots":["/test"],"implicit":false,"refKind":"local",
                     "rootRecords":[{"root":"/test","identity":"unbound","approval":{"state":"unapproved"},
                     "remotes":[{"name":"origin","owner":"owner","repo":"repo","owned":true}]}]},
-                    {"projectId":"Q","name":"test","roots":[],"implicit":false,"refKind":"local"}])
+                    {"projectId":"Q","name":"test","roots":["/other"],"implicit":false,"refKind":"local"}])
             } else {
                 json!([])
             };

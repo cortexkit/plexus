@@ -235,15 +235,16 @@ fn reconcile_with_budget(
             let target = match &resolution {
                 RemoteResolution::Found(project) => Some(Some(project.as_str())),
                 // Watches are shared between computers, and entorhinal answers
-                // only for the projects on this one. A label naming a project
-                // it doesn't know was set on another computer, so it stays.
+                // only for the folders on this one. A label naming a project
+                // without a folder here was set on another computer, so it
+                // stays.
                 RemoteResolution::None | RemoteResolution::Ambiguous
                     if watch.source.as_deref() == Some("entorhinal")
                         && enumerated
                             .get_or_insert_with(|| registry.enumerate())
                             .as_ref()
                             .zip(watch.project_id.as_deref())
-                            .is_some_and(|(reply, project)| knows_project(reply, project)) =>
+                            .is_some_and(|(reply, project)| has_folder_here(reply, project)) =>
                 {
                     Some(None)
                 }
@@ -356,11 +357,13 @@ fn reconcile_with_budget(
     Ok(report)
 }
 
-fn knows_project(reply: &EnumerateReply, project: &str) -> bool {
+/// The registry lists the account's projects on every computer, but gives roots
+/// only for the folders on this one.
+fn has_folder_here(reply: &EnumerateReply, project: &str) -> bool {
     reply
         .projects
         .iter()
-        .any(|known| known.project_id == project)
+        .any(|listed| listed.project_id == project && !listed.roots.is_empty())
 }
 
 fn owned_repositories(
