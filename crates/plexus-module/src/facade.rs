@@ -2262,7 +2262,7 @@ fn bot_cut_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
     }
 }
 
-fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
+pub(super) fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
     use plexus_core::{
         agent_registry::BotResidence, storage::github_store::agent_move::BotMoveGate,
     };

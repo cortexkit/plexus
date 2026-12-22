@@ -413,6 +413,21 @@ impl RoleLease {
         })
     }
 
+    /// Test helper that holds a real lease until `now` reaches `until_ms`.
+    #[cfg(test)]
+    pub(crate) fn test_leased(
+        now: impl Fn() -> Option<u64> + Send + Sync + 'static,
+        until_ms: u64,
+    ) -> Self {
+        let role = Self::with_gate(Arc::new(Unavailable), false, now, None);
+        let notice: gate::Notice = serde_json::from_value(json!({
+            "seq": 1, "gen": 1, "holding": true, "issued_at_ms": 0, "valid_for_ms": until_ms
+        }))
+        .unwrap();
+        role.gate.receive(notice);
+        role.gate.confirm(notice);
+        role
+    }
     /// Test helper that holds the role; production never calls it.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn test_admitted() -> Self {

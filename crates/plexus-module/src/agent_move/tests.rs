@@ -277,7 +277,7 @@ async fn residence_admits_reads_without_a_role_and_refuses_a_remote_fonso() {
     }
 
     let vault = Arc::new(CountingVault::default());
-    let (mut state, store, transport, _scratch) =
+    let (mut state, _, transport, _scratch) =
         imported_runtime_with_provider(&["github.repo.get"], vault.clone());
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
     runtime.without_a_role();

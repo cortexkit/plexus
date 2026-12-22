@@ -378,7 +378,7 @@ fn summary_validator_matches_daemon_boundaries() {
 
 #[tokio::test]
 async fn oversized_summary_is_refused_locally_without_sending_or_applying() {
-    use crate::composite_admin::{self, Caller, Composite, RoleLease};
+    use crate::composite_admin::{self, Caller, Composite};
     struct Oversized;
     impl Composite for Oversized {
         fn dry_run(&self) -> bool {
@@ -407,7 +407,6 @@ async fn oversized_summary_is_refused_locally_without_sending_or_applying() {
             route_bindings: &bindings,
             method: case.method,
         },
-        RoleLease::BeforeApplying,
         || Ok(Oversized),
         |_| {
             applied.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -892,9 +891,6 @@ async fn grant_label_refuses_stale_plan_before_and_after_the_prompt() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grant_label_rejects_wildcards_before_prompting() {
-    let mut case = Case::new(manifest::ADMIN_GRANT_LABEL_OP)
-        .with_preview()
-        .await;
     for (field, value) in [
         ("grantee_principal", json!("reserved:*")),
         ("actions", json!(["*"])),

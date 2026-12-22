@@ -164,9 +164,16 @@ impl ApprovalPass<'_> {
         }
     }
 
-    fn log_once(&mut self, key: String, message: &str) {
+    /// Log a bot's installation problem, or the problem of one of its
+    /// repositories, once per process.
+    fn log_once(&mut self, key: String, handle: &str, repository: Option<&str>, code: &str) {
         if self.progress.logged.insert(key) {
-            crate::diag!(warn governance: "manifest binding: {message}");
+            match repository {
+                Some(repository) => {
+                    crate::diag!(warn governance: "manifest binding: {code}: bot {handle}, repository {repository}")
+                }
+                None => crate::diag!(warn governance: "manifest binding: {code}: bot {handle}"),
+            }
         }
     }
 
@@ -200,6 +207,8 @@ impl ApprovalPass<'_> {
                             record.repository,
                             failure.code()
                         ),
+                        &record.app_handle_id,
+                        Some(&record.repository),
                         failure.code(),
                     );
                 }
@@ -404,7 +413,12 @@ impl ApprovalPass<'_> {
         }
         match listing.repository_selection.as_str() {
             "all" => {
-                self.log_once(format!("all:{}", handle.app_handle_id), "installation_all");
+                self.log_once(
+                    format!("all:{}", handle.app_handle_id),
+                    &handle.app_handle_id,
+                    None,
+                    "installation_all",
+                );
                 return Ok(None);
             }
             "selected" => {}
@@ -486,7 +500,12 @@ impl ApprovalPass<'_> {
                 Ok(None) | Err(InstallationFailure::NotLocal) => continue,
                 Err(error) => {
                     let code = error.code();
-                    self.log_once(format!("{}:{code}", handle.app_handle_id), code);
+                    self.log_once(
+                        format!("{}:{code}", handle.app_handle_id),
+                        &handle.app_handle_id,
+                        None,
+                        code,
+                    );
                     continue;
                 }
             };
@@ -513,11 +532,17 @@ impl ApprovalPass<'_> {
                     .github_manifest_repository_handle(&record.repository)
                     .map_err(|_| "store_error")?;
                 if let Some(owner) = owner {
-                    if owner != handle.app_handle_id && record.state != "terminal" {
-                        self.log_once(
-                            format!("other:{}:{}", handle.app_handle_id, record.repository),
-                            "repository_bound_elsewhere",
-                        );
+                    // An App may be installed on a repository that belongs to
+                    // another Fonso's bot. Nobody has to act on that.
+                    if owner != handle.app_handle_id
+                        && record.state != "terminal"
+                        && self.progress.logged.insert(format!(
+                            "other:{}:{}",
+                            handle.app_handle_id, record.repository
+                        ))
+                    {
+                        crate::diag!(info governance: "manifest binding: repository_bound_elsewhere: bot {}, repository {}, held by bot {owner}",
+                            handle.app_handle_id, record.repository);
                     }
                     continue;
                 }
@@ -664,6 +689,8 @@ impl ApprovalPass<'_> {
                                             "card-conflict:{}:{}",
                                             handle.app_handle_id, record.repository
                                         ),
+                                        &handle.app_handle_id,
+                                        Some(&record.repository),
                                         "elicitation_request_conflict",
                                     );
                                 }
@@ -1041,6 +1068,8 @@ impl ApprovalPass<'_> {
                                     "ready-installation:{}:{}:{code}",
                                     record.app_handle_id, record.repository
                                 ),
+                                &record.app_handle_id,
+                                Some(&record.repository),
                                 &code,
                             );
                             continue;
@@ -1060,6 +1089,8 @@ impl ApprovalPass<'_> {
                                 "ready-bind:{}:{}:{code}",
                                 record.app_handle_id, record.repository
                             ),
+                            &record.app_handle_id,
+                            Some(&record.repository),
                             &code,
                         );
                     }

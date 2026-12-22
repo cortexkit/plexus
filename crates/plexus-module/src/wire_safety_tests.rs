@@ -1012,8 +1012,8 @@ fn gate_transitions_include_the_reported_holder_name() {
     let before = json!({"state":"held","epoch":1,"holder_name":"before"});
     let after = json!({"state":"held","epoch":1,"holder_name":"after"});
     assert_ne!(
-        connector_gate_transition(&before),
-        connector_gate_transition(&after)
+        watch_gate_transition(&before),
+        watch_gate_transition(&after)
     );
 }
 

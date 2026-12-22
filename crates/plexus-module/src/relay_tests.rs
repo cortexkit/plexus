@@ -1258,10 +1258,7 @@ async fn losing_home_after_relay_commit_closes_without_acknowledging() {
     use std::sync::atomic::Ordering::SeqCst;
 
     let (scratch, store, _) = fixture("relay-commit-home-loss");
-    let claim = Arc::new(Claim {
-        held: true.into(),
-        reads: 0.into(),
-    });
+    let claim = Arc::new(Claim { held: true.into() });
     let home = Arc::new(RoleLease::new(claim.clone()));
     home.refresh().unwrap();
     let status = Status::default();
@@ -1545,11 +1542,9 @@ async fn revoked_4001_never_reports_vault_auth_failure_or_retries_same_bytes() {
 
 struct Claim {
     held: std::sync::atomic::AtomicBool,
-    reads: std::sync::atomic::AtomicUsize,
 }
 impl crate::role_lease::RolePeer for Claim {
     fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(
             json!({"role":"watch.github","epoch":1,"known":true,"stale":false,"holder":null,"holder_name":null,"source":"cloud","held_here":self.held.load(std::sync::atomic::Ordering::SeqCst)}),
         )
@@ -1601,10 +1596,7 @@ async fn standby_relay_skips_credentials_and_warns_neither_source() {
 
     diagnostic_logging::init_child();
     let (_scratch, store, _) = relay_log_fixture("relay-standby-log");
-    let home = Arc::new(RoleLease::new(Arc::new(Claim {
-        held: false.into(),
-        reads: 0.into(),
-    })));
+    let home = Arc::new(RoleLease::new(Arc::new(Claim { held: false.into() })));
     home.refresh().unwrap();
 
     for (index, source) in [Source::Github, Source::Apps].into_iter().enumerate() {
@@ -1647,66 +1639,46 @@ async fn standby_relay_skips_credentials_and_warns_neither_source() {
 
 #[tokio::test]
 async fn the_watch_role_is_checked_before_dial_and_again_on_superseded() {
-    use std::sync::atomic::Ordering::SeqCst;
-    struct RetryCredentials {
-        source: StubCredentialSource,
-        reads: std::sync::atomic::AtomicUsize,
-        retry_started: Arc<tokio::sync::Notify>,
-        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-    }
-    impl CredentialSource for RetryCredentials {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+    struct CountedCredentials(StubCredentialSource, Arc<AtomicUsize>);
+    impl CredentialSource for CountedCredentials {
         fn get_by_id(
             &self,
             id: &str,
         ) -> Result<plexus_core::ResolvedCredential, plexus_core::CredentialError> {
-            if self.reads.fetch_add(1, SeqCst) > 0 {
-                self.retry_started.notify_one();
-                let _ = self
-                    .release
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(crate::bounded::STORE_WORK_WAIT);
-            }
-            self.source.get_by_id(id)
+            self.1.fetch_add(1, SeqCst);
+            self.0.get_by_id(id)
         }
     }
+    const EXPIRY: u64 = 60_000;
     let (_scratch, store, _) = fixture("relay-home");
-    let claim = Arc::new(Claim {
-        held: false.into(),
-        reads: 0.into(),
-    });
-    let home = Arc::new(RoleLease::new(claim.clone()));
-    let listener = Arc::new(TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let clock = Arc::new(AtomicU64::new(EXPIRY));
+    let lease = |clock: Arc<AtomicU64>| {
+        Arc::new(RoleLease::test_leased(
+            move || Some(clock.load(SeqCst)),
+            EXPIRY,
+        ))
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
-    let initial_listener = listener.clone();
-    let initial_server = tokio::spawn(async move {
-        let (tcp, _) = initial_listener.accept().await.unwrap();
-        let mut socket = accept_async(tcp).await.unwrap();
-        let _ = socket.close(None).await;
-    });
-    let result = bounded(dial(&url, b"secret", &home)).await;
-    initial_server.abort();
+    let result = bounded(dial(&url, b"secret", &lease(clock.clone()))).await;
     assert!(
         matches!(result, Err(Failure::NotHome)),
+        "an expired lease must refuse the dial"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err(),
         "the role must fence dial before network contact"
     );
-    assert_eq!(claim.reads.load(SeqCst), 1);
-    claim.held.store(true, SeqCst);
-    // Publish admission before run subscribes, so an unread admission change
-    // cannot trigger a retry whose pre-dial refresh masks the 4009 recheck.
-    home.refresh().unwrap();
-    assert_eq!(claim.reads.load(SeqCst), 2);
-    let mut home_changes = home.decisions();
-    let retry_started = Arc::new(tokio::sync::Notify::new());
-    let (release_retry, wait_retry) = std::sync::mpsc::channel();
-    // If handling 4009 skips its immediate refresh, a retry while the cached
-    // claim is still held would reach this lookup before it can refresh in dial.
-    let credentials = Arc::new(RetryCredentials {
-        source: StubCredentialSource::with_default_success(b"secret".to_vec()),
-        reads: 0.into(),
-        retry_started: retry_started.clone(),
-        release: std::sync::Mutex::new(wait_retry),
-    });
+    clock.store(0, SeqCst);
+    let home = lease(clock.clone());
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let credentials = Arc::new(CountedCredentials(
+        StubCredentialSource::with_default_success(b"secret".to_vec()),
+        lookups.clone(),
+    ));
     let status = Arc::new(Status::default());
     let task_status = status.clone();
     let (stop, rx) = mpsc::channel(1);
@@ -1717,7 +1689,8 @@ async fn the_watch_role_is_checked_before_dial_and_again_on_superseded() {
     let mut socket = accept_async(tcp).await.unwrap();
     socket.send(Message::Text(hello().into())).await.unwrap();
     wait_state(&status, State::Connected).await;
-    claim.held.store(false, SeqCst);
+    // Nothing announces that a lease ran out, so only asking again shows it.
+    clock.store(EXPIRY, SeqCst);
     socket
         .send(Message::Close(Some(CloseFrame {
             code: CloseCode::Library(4009),
@@ -1725,27 +1698,14 @@ async fn the_watch_role_is_checked_before_dial_and_again_on_superseded() {
         })))
         .await
         .unwrap();
-    let refreshed_before_retry = bounded(async {
-        tokio::select! {
-            biased;
-            result = home_changes.changed() => { result.unwrap(); true }
-            _ = retry_started.notified() => false,
-        }
-    })
-    .await;
-    assert!(
-        refreshed_before_retry && !*home_changes.borrow(),
-        "4009 must immediately recheck the role"
-    );
     wait_state(&status, State::NotHome).await;
     assert_eq!(
-        claim.reads.load(SeqCst),
-        4,
-        "4009 must immediately recheck the role"
+        lookups.load(SeqCst),
+        1,
+        "4009 must recheck the role before preparing a reconnect"
     );
     assert_eq!(status.degraded_message(), None);
     drop(stop);
-    drop(release_retry);
     bounded(task).await.unwrap();
 }
 
@@ -2451,13 +2411,10 @@ async fn an_unserved_source_is_retried_after_the_recheck_interval() {
 }
 
 #[tokio::test]
-async fn a_legacy_role_read_wakes_the_standby_relay() {
+async fn gaining_the_role_wakes_the_standby_relay() {
     use std::sync::atomic::Ordering::SeqCst;
     let (_scratch, store, _) = fixture("relay-home-regained");
-    let claim = Arc::new(Claim {
-        held: false.into(),
-        reads: 0.into(),
-    });
+    let claim = Arc::new(Claim { held: false.into() });
     let home = Arc::new(RoleLease::new(claim.clone()));
     home.refresh().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2481,14 +2438,13 @@ async fn a_legacy_role_read_wakes_the_standby_relay() {
     });
     wait_state(&status, State::NotHome).await;
     claim.held.store(true, SeqCst);
-    // The module's claim task publishes this legacy role.read result in production.
     home.refresh().unwrap();
     let redialed = tokio::time::timeout(NOT_HOME_RECHECK / 2, listener.accept()).await;
     drop(stop);
     bounded(task).await.unwrap();
     assert!(
         redialed.is_ok(),
-        "the role.read decision must wake the relay before the retry timer"
+        "gaining the role must wake the relay before the retry timer"
     );
 }
 
@@ -3215,6 +3171,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     struct DelayedCredentials {
         reads: std::sync::atomic::AtomicUsize,
         retry_delay: Duration,
+        ready: tokio::sync::mpsc::UnboundedSender<()>,
     }
     impl CredentialSource for DelayedCredentials {
         fn get_by_id(
@@ -3224,21 +3181,12 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
             if self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
                 std::thread::sleep(self.retry_delay);
             }
+            let _ = self.ready.send(());
             Ok(plexus_core::ResolvedCredential::new(
                 b"secret".to_vec(),
                 None,
                 1,
             ))
-        }
-    }
-    struct PreparedHome(tokio::sync::mpsc::UnboundedSender<()>);
-    impl crate::role_lease::RolePeer for PreparedHome {
-        fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
-            let _ = self.0.send(());
-            Ok(
-                json!({"role":"watch.github","epoch":1,"known":true,"stale":false,
-                "holder":null,"holder_name":null,"source":"cloud","held_here":true}),
-            )
         }
     }
     async fn prepared(
@@ -3249,7 +3197,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
         crate::bounded::recv_within(
             ready.recv(),
             crate::bounded::STORE_WORK_WAIT,
-            &format!("{reason}: {phase} must reach the pre-dial home check"),
+            &format!("{reason}: {phase} must finish the lookup before the dial"),
         )
         .await;
     }
@@ -3260,11 +3208,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     let task_status = status.clone();
     let task_store = store.clone();
     let (ready, mut preparation) = tokio::sync::mpsc::unbounded_channel();
-    let home = Arc::new(RoleLease::new(Arc::new(PreparedHome(ready))));
-    // Refresh RoleLease and drain its initial readiness signal before
-    // starting run, so that signal cannot satisfy a later pre-dial wait.
-    home.refresh().unwrap();
-    preparation.try_recv().unwrap();
+    let home = Arc::new(RoleLease::test_admitted());
     let (stop, rx) = mpsc::channel(1);
     let task = tokio::spawn(async move {
         run(
@@ -3273,6 +3217,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
             Arc::new(DelayedCredentials {
                 reads: 0.into(),
                 retry_delay,
+                ready,
             }),
             home,
             &task_status,
@@ -3317,7 +3262,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     assert_eq!(status.polling_status()["mode"], "relay_slow");
     assert_eq!(due(&scratch), 0, "short disconnect must not queue catch-up");
     // A normal retry waits two seconds of backoff; the delayed-credential case
-    // adds another two seconds. Wait for the home check so neither consumes the
+    // adds another two seconds. Wait for the lookup so neither consumes the
     // unchanged three-second WebSocket observation deadline.
     prepared(&mut preparation, reason, "retry preparation").await;
     let (tcp, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())

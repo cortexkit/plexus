@@ -4,7 +4,7 @@ use plexus_core::{test_scratch::Scratch, PlexusStore};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use subc_protocol::session::ModuleControlResponse;
 

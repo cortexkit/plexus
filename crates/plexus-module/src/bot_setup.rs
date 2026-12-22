@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, sync::Mutex};
 
 use serde_json::{json, Value};
 
-use crate::{bot_residence_refusal, manifest, ModuleState};
+use crate::{facade::bot_residence_refusal, manifest, ModuleState};
 
 /// The refusal for a command that sets up the bot of a Fonso who doesn't live
 /// here, or can't be placed. Ask before the person verifies it's them, and

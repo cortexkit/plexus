@@ -785,10 +785,6 @@ fn local_store_failed<T>(
 }
 
 async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<Socket, Failure> {
-    let claim = Arc::clone(watcher);
-    tokio::task::spawn_blocking(move || claim.refresh_legacy())
-        .await
-        .map_err(|_| Failure::Reconnecting)?;
     if !watcher.held() {
         return Err(Failure::NotHome);
     }
@@ -1329,8 +1325,6 @@ async fn run_connections(
             }
             Failure::Superseded => {
                 status.source_superseded(source);
-                let claim = watcher.clone();
-                let _ = tokio::task::spawn_blocking(move || claim.refresh_legacy()).await;
                 status.transition(source, State::Reconnecting, None);
                 if !watcher.held() {
                     delay = CREDENTIAL_RECHECK;

@@ -777,7 +777,7 @@ async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_accou
     };
     const EXACT: &str = "https://Docs.Example.test:443/MCP?team=dev";
     const ID: &str = "oauth:mcp:team-docs";
-    let (scratch, store) = fixture();
+    let (_scratch, store) = fixture();
     let manifest = AddedMcpManifest::new("Team docs", EXACT, McpAuth::Oauth).unwrap();
     let AddMcpOutcome::Added(applied) = store
         .add_mcp(
