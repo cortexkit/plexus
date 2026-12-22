@@ -579,6 +579,10 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
                     Some(Ok(_)) => {
                         // The watch carries mode and generation but not bindings.
                         (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
+                        // What the vault refused before may be possible now.
+                        if state.store().github_bot_routing_mode() == RoutingMode::Grants {
+                            state.runtime.manifest_binding_wake.notify_one();
+                        }
                         if !subscribe { watch = None; }
                         if !subscribe_grants { grants_watch = None; }
                     }

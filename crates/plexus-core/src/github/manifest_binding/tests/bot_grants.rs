@@ -408,3 +408,22 @@ fn a_fonso_leaving_between_two_grants_proposals_stops_the_second() {
     assert_eq!(asked.get(), 4);
     assert_eq!(f.vault.proposals(), 1);
 }
+
+#[test]
+fn only_a_refusal_that_ends_by_itself_is_asked_again_soon() {
+    let mut f = grants_mode();
+    let filed = f.vault.reply.lock().unwrap().clone();
+    let refused = |code: &str, class: &str| json!({"result":{"error":{"code":code,"class":class}}});
+    for (reply, soon) in [
+        // A code that this version doesn't know counts by its class.
+        (refused("fleet_unnamed", "transient"), true),
+        (refused("holder_not_bound", "permanent"), false),
+        (json!({"code":"module_warming"}), true),
+        (json!({"code":"unknown_method"}), false),
+        (filed, false),
+    ] {
+        *f.vault.reply.lock().unwrap() = reply.clone();
+        f.discover();
+        assert_eq!(f.progress.ask_again_soon(), soon, "{reply}");
+    }
+}

@@ -11,8 +11,10 @@ use plexus_core::storage::github_bot_grants::RoutingMode;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
-/// How soon to discover again after Agents and Projects didn't answer.
-const UNANSWERED_RETRY: Duration = Duration::from_secs(60);
+/// How soon to discover again after Agents and Projects didn't answer, or the
+/// vault refused a proposal for now. The vault's wait doubles with each such
+/// pass until it reaches the regular interval.
+const FIRST_RETRY: Duration = Duration::from_secs(60);
 
 struct NoCards;
 
@@ -43,6 +45,7 @@ fn spawn_every(
         let mut last_mode = None;
         let mut watch: Option<plexus_core::credentials::CkcredWatch> = None;
         let mut last_discovery = None;
+        let mut refusal_retry = FIRST_RETRY;
         let mut last_watch_attempt = None;
         let mut last_bus_pass = None;
         let mut bus_pending = false;
@@ -81,6 +84,7 @@ fn spawn_every(
                     last_mode = Some(mode);
                     progress = Progress::default();
                     last_discovery = None;
+                    refusal_retry = FIRST_RETRY;
                     last_watch_attempt = None;
                     watch = None;
                 }
@@ -105,7 +109,17 @@ fn spawn_every(
                     pass.notice(event, now)
                 } else if due(last_discovery, now, DISCOVERY_INTERVAL) {
                     let result = pass.discover(now);
-                    last_discovery = Some(discovered_at(now, placements.unanswered()));
+                    let mut wait = DISCOVERY_INTERVAL;
+                    if placements.unanswered() {
+                        wait = FIRST_RETRY;
+                    }
+                    if progress.ask_again_soon() {
+                        wait = wait.min(refusal_retry);
+                        refusal_retry = (refusal_retry * 2).min(DISCOVERY_INTERVAL);
+                    } else {
+                        refusal_retry = FIRST_RETRY;
+                    }
+                    last_discovery = Some(discovered_at(now, wait));
                     result
                 } else {
                     pass.follow_ready(now)
@@ -129,14 +143,9 @@ fn spawn_every(
     })
 }
 
-/// The time to count the next discovery from. A pass that Agents and Projects
-/// left unanswered didn't look at every bot, so it is repeated soon.
-fn discovered_at(now: i64, unanswered: bool) -> i64 {
-    if unanswered {
-        now.saturating_sub((DISCOVERY_INTERVAL - UNANSWERED_RETRY).as_millis() as i64)
-    } else {
-        now
-    }
+/// The time to count the next discovery from, so that it is due after `wait`.
+fn discovered_at(now: i64, wait: Duration) -> i64 {
+    now.saturating_sub(DISCOVERY_INTERVAL.saturating_sub(wait).as_millis() as i64)
 }
 
 fn due(last: Option<i64>, now: i64, interval: Duration) -> bool {
@@ -157,8 +166,9 @@ mod tests {
         assert!(due(None, 0, DISCOVERY_INTERVAL));
         assert!(!due(Some(1), 900_000, DISCOVERY_INTERVAL));
         assert!(due(Some(1), 900_001, DISCOVERY_INTERVAL));
-        for (unanswered, wait) in [(false, 900_000), (true, 60_000)] {
-            let last = Some(discovered_at(1_000_000, unanswered));
+        for wait in [900_000, 60_000] {
+            let last = Some(discovered_at(1_000_000, Duration::from_millis(wait)));
+            let wait = wait as i64;
             assert!(!due(last, 1_000_000 + wait - 1, DISCOVERY_INTERVAL));
             assert!(due(last, 1_000_000 + wait, DISCOVERY_INTERVAL));
         }

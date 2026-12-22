@@ -79,6 +79,7 @@ pub struct Progress {
     // can trigger discovery before the regular timer, but cannot rush a retry.
     stopped_agents: BTreeMap<String, i64>,
     stopped: bool,
+    ask_again_soon: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,6 +107,12 @@ struct CardRetry {
 impl Progress {
     pub fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    /// Whether the last grants-mode discovery got a refusal that ends by
+    /// itself, so that the next one shouldn't wait for the regular interval.
+    pub fn ask_again_soon(&self) -> bool {
+        self.ask_again_soon
     }
 }
 
@@ -734,6 +741,7 @@ impl ApprovalPass<'_> {
     fn discover_grants(&mut self, now: i64) -> Result<(), String> {
         let store = self.store;
         let grants_mode = || store.github_bot_routing_mode() == RoutingMode::Grants;
+        self.progress.ask_again_soon = false;
         if !grants_mode() {
             return Ok(());
         }
@@ -813,6 +821,12 @@ impl ApprovalPass<'_> {
                 record.statement_b64url = None;
                 record.expires_at_ms = None;
                 record.card_approved = false;
+                self.progress.ask_again_soon |= match &reply {
+                    Ok(_) | Err(Failure::InvalidReply) => false,
+                    // By class, not by code: the vault may add codes.
+                    Err(Failure::Domain(refusal)) => refusal.class == "transient",
+                    Err(failure) => failure.remedy() == Remedy::Retry,
+                };
                 let event = match reply {
                     Ok(GrantsProposal::Pending {
                         proposal_id,
