@@ -272,7 +272,7 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
             Some(row) if row.known && !row.stale => {
                 if row.archived_on.is_some() {
                     Residence::Archived
-                } else if row.status == "held_here" {
+                } else if row.status == "held_here" || row.held_by_nobody_else() {
                     Residence::Local
                 } else if row.remote().is_some() {
                     Residence::Remote
@@ -321,6 +321,9 @@ fn decode_bot_residence(reply: &Value) -> BotResidence {
     let Some(row) = ResidenceRow::decode(reply).filter(|row| row.known && !row.stale) else {
         return BotResidence::Unavailable;
     };
+    if row.held_by_nobody_else() {
+        return BotResidence::Local;
+    }
     match row.status.as_str() {
         "held_here" => BotResidence::Local,
         "held_elsewhere" => row.remote().map_or(BotResidence::NotHere, |remote| {
@@ -351,7 +354,9 @@ struct ResidenceRow {
     known: bool,
     stale: bool,
     epoch: Option<u64>,
+    holder: Option<Value>,
     holder_box: Option<String>,
+    moving: Option<Value>,
     archived_on: Option<Value>,
     archive_id: Option<String>,
 }
@@ -362,6 +367,20 @@ impl ResidenceRow {
             return None;
         }
         serde_json::from_value(reply.get("result")?.clone()).ok()
+    }
+
+    /// Entorhinal's verified "unclaimed": this computer shares with no other, so
+    /// no other computer can hold the Fonso, and it lives here. The same status
+    /// is also the answer while the shared state isn't read yet; that one is
+    /// unknown or stale.
+    fn held_by_nobody_else(&self) -> bool {
+        self.status == "unclaimed"
+            && self.known
+            && !self.stale
+            && self.epoch == Some(0)
+            && self.holder.is_none()
+            && self.holder_box.is_none()
+            && self.moving.is_none()
     }
 
     fn remote(self) -> Option<AgentResidence> {
@@ -644,6 +663,52 @@ mod tests {
             let registry = EntorhinalAgentRegistry::new(Arc::new(Answers(answer)));
             assert_eq!(registry.try_lookup("agent-1"), looked_up);
             assert_eq!(registry.lookup("agent-1"), AgentLookup::Unavailable);
+        }
+    }
+
+    #[test]
+    fn a_verified_unclaimed_fonso_lives_on_a_computer_that_shares_with_no_other() {
+        use serde_json::json;
+
+        let recorded = |text: &str| -> Value {
+            serde_json::from_str::<Value>(text).unwrap()[0]["reply"].clone()
+        };
+        let sharing_off = recorded(include_str!(
+            "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where-sharing-off.json"
+        ));
+        let starting_up = recorded(include_str!(
+            "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where.json"
+        ));
+        assert_eq!(sharing_off["result"]["status"], "unclaimed");
+        assert_eq!(starting_up["result"]["status"], "unclaimed");
+
+        let peer = Arc::new(MockRoutePeer::default());
+        let registry = EntorhinalAgentRegistry::new(Arc::clone(&peer));
+        let place = |reply: Value| {
+            *peer.reply.lock().unwrap() = Ok(reply);
+            (
+                registry.bot_residence("agent-1"),
+                registry.residence("agent-1"),
+            )
+        };
+        assert_eq!(
+            place(sharing_off.clone()),
+            (BotResidence::Local, Residence::Local)
+        );
+        let unclear = (BotResidence::Unavailable, Residence::Unknown);
+        assert_eq!(place(starting_up), unclear);
+        for (field, value) in [
+            ("stale", json!(true)),
+            ("known", json!(false)),
+            ("epoch", json!(1)),
+            ("epoch", Value::Null),
+            ("holder", json!("0123456789abcdef0123456789abcdef")),
+            ("holder_box", json!("0123456789abcdef0123456789abcdef")),
+            ("moving", json!({"side":"source","step":"published"})),
+        ] {
+            let mut reply = sharing_off.clone();
+            reply["result"][field] = value.clone();
+            assert_eq!(place(reply), unclear, "{field}: {value}");
         }
     }
 

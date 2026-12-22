@@ -121,6 +121,11 @@ must agree. App keys can be in the vaults of several computers; because a Fonso
 lives on one at a time, one computer sets up its bot and files its repository
 cards.
 
+A computer that shares with no other gets the status `unclaimed`. When that answer
+is known, fresh, at epoch 0 and without a holder or an open move, no other computer
+can hold the Fonso, and it counts as `Local`. Any other `unclaimed` answer says
+nothing about where the Fonso lives.
+
 While a Fonso is moving, neither computer sets its bot up. The old one has frozen
 or released it. The new one keeps it staged until the move is activated or
 aborted, although Agents and Projects can already place the Fonso there: a row
