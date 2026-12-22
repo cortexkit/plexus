@@ -95,6 +95,7 @@ jobs:
         include:
           - target: darwin-arm64
             runner: macos-latest
+            rust_target: aarch64-apple-darwin
           - target: linux-x64
             runner: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
@@ -107,14 +108,16 @@ jobs:
             zigbuild_sha256: 5917d5416884cba0f23c2653016f7f2df2ec04e74eb6b259598fecc066f8c429
           - target: windows-x64
             runner: windows-latest
+            rust_target: x86_64-pc-windows-msvc
           - target: windows-arm64
             runner: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
     env:
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
       RELEASE_VERSION: ${{ needs.verify.outputs.version }}
-      LINUX_RUST_TARGET: ${{ matrix.rust_target }}
-      RELEASE_DIR: ${{ matrix.rust_target && format('target/{0}/release', matrix.rust_target) || 'target/release' }}
+      LINUX_RUST_TARGET: ${{ startsWith(matrix.target, 'linux-') && matrix.rust_target || '' }}
+      RELEASE_DIR: ${{ startsWith(matrix.target, 'linux-') && format('target/{0}/release', matrix.rust_target) || 'target/release' }}
     defaults:
       run:
         shell: bash
@@ -174,6 +177,14 @@ jobs:
         if: runner.os == 'Linux'
         run: python scripts/release/assets.py check-glibc "$RELEASE_DIR/ck-plexus" "$RELEASE_DIR/ck-plexus-admin"
 
+      - name: Generate third-party notices for both programs
+        uses: cortexkit/commons/.github/actions/third-party-notices@1ea438a063c3b98a566cbf6f8e8b99b2ae873d2e
+        with:
+          manifest-paths: crates/plexus-module/Cargo.toml
+          target: ${{ matrix.rust_target }}
+          program-name: Plexus
+          output: target/release-notices/THIRD-PARTY-NOTICES.md
+
       - name: Import Developer ID certificate
         if: runner.os == 'macOS'
         env:
@@ -195,7 +206,36 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           rm -f "$CERTIFICATE_PATH"
 
-      - name: Sign, package and notarize both macOS archives
+      - name: Sign both macOS executables
+        if: runner.os == 'macOS'
+        run: bash scripts/release/macos-sign-notarize.sh sign "$RELEASE_DIR" "$RELEASE_TARGET"
+
+      - name: Package both program ZIPs
+        run: |
+          for binary in ck-plexus ck-plexus-admin; do
+            python scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET" "$binary" \
+              target/release-notices/THIRD-PARTY-NOTICES.md
+          done
+
+      - name: Check third-party notices in the ck-plexus ZIP
+        uses: cortexkit/commons/.github/actions/third-party-notices@1ea438a063c3b98a566cbf6f8e8b99b2ae873d2e
+        with:
+          mode: check
+          manifest-paths: crates/plexus-module/Cargo.toml
+          target: ${{ matrix.rust_target }}
+          program-name: Plexus
+          archive: target/release-assets/ck-plexus-${{ matrix.target }}.zip
+
+      - name: Check third-party notices in the ck-plexus-admin ZIP
+        uses: cortexkit/commons/.github/actions/third-party-notices@1ea438a063c3b98a566cbf6f8e8b99b2ae873d2e
+        with:
+          mode: check
+          manifest-paths: crates/plexus-module/Cargo.toml
+          target: ${{ matrix.rust_target }}
+          program-name: Plexus
+          archive: target/release-assets/ck-plexus-admin-${{ matrix.target }}.zip
+
+      - name: Notarize both checked macOS archives
         if: runner.os == 'macOS'
         env:
           APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
@@ -207,7 +247,7 @@ jobs:
           umask 077
           printf '%s' "$APP_STORE_CONNECT_API_KEY" > "$APP_STORE_CONNECT_API_KEY_PATH"
           unset APP_STORE_CONNECT_API_KEY
-          bash scripts/release/macos-sign-notarize.sh target/release target/release-assets "$RELEASE_TARGET"
+          bash scripts/release/macos-sign-notarize.sh notarize target/release-assets "$RELEASE_TARGET"
 
       - name: Remove signing credentials
         if: always() && runner.os == 'macOS'
@@ -217,13 +257,6 @@ jobs:
           if [[ -f "$keychain" ]]; then
             security delete-keychain "$keychain"
           fi
-
-      - name: Package Linux and Windows archives
-        if: runner.os != 'macOS'
-        run: |
-          for binary in ck-plexus ck-plexus-admin; do
-            python scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET" "$binary"
-          done
 
       - name: Verify packaged imports and binaries, then checksum final ZIPs
         run: python scripts/release/assets.py verify-target target/release-assets "$RELEASE_TARGET" "$RELEASE_VERSION" "$RELEASE_REVISION"

@@ -12,6 +12,8 @@ from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_executab
 ASSETS = SCRIPTS / "release" / "assets.py"
 BINARIES = ("ck-plexus", "ck-plexus-admin")
 TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
+NOTICES = "THIRD-PARTY-NOTICES.md"
+NOTICE_BYTES = b"# Fixture notices\n\nExample library\r\n"
 VERSION = "0.1.0"
 REVISION = "a" * 40
 DIGEST = "b" * 64
@@ -76,6 +78,34 @@ class ReleaseAssetsTests(Scratch):
         self.assertEqual(path.with_suffix(".zip.sha256").read_text(), expected)
         return archive
 
+    def pack(self, output, target, binary):
+        notices = self.tmp / "generated.md"
+        notices.write_bytes(NOTICE_BYTES)
+        return self.invoke("pack", self.tmp, output, target, binary, notices)
+
+    def test_pack_includes_generated_notices_unchanged_in_all_program_archives(self):
+        output = self.tmp / "assets"
+        for target in TARGETS:
+            for binary in BINARIES:
+                with self.subTest(target=target, binary=binary):
+                    member = binary + (".exe" if target.startswith("windows-") else "")
+                    (self.tmp / member).write_bytes(b"program")
+                    packed = self.pack(output, target, binary)
+                    self.assertEqual(packed.returncode, 0, packed.stderr)
+                    with ZipFile(output / f"{binary}-{target}.zip") as archive:
+                        self.assertCountEqual(archive.namelist(), [member, NOTICES])
+                        self.assertEqual(archive.read(NOTICES), NOTICE_BYTES)
+
+    def test_verify_target_refuses_a_program_zip_missing_notices(self):
+        executable = write_executable(self.tmp / "ck-plexus", "#!/bin/sh\nexit 2\n")
+        path = self.tmp / "ck-plexus-linux-x64.zip"
+        with ZipFile(path, "w") as archive:
+            archive.write(executable, arcname="ck-plexus")
+        result = self.invoke("verify-target", self.tmp, "linux-x64", VERSION, REVISION)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"expected only nonempty ck-plexus and {NOTICES} at the ZIP root", result.stderr)
+        self.assertFalse(list(self.tmp.glob("*.sha256")))
+
     def test_assembly_copies_only_reviewed_catalog_bytes_to_each_included_target(self):
         self.git("init", "-q")
         catalog = self.tmp / "catalog"
@@ -104,6 +134,7 @@ class ReleaseAssetsTests(Scratch):
                 path = built / f"{binary}-{target}.zip"
                 with ZipFile(path, "w") as archive:
                     archive.write(executable, arcname=member)
+                    archive.writestr(NOTICES, NOTICE_BYTES)
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
 
@@ -250,7 +281,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
                         path = self.tmp / f"{binary}.exe"
                         imports = ("VCRUNTIME140.dll",) if binary == blocked else ("KERNEL32.dll",)
                         path.write_bytes(pe_fixture(direct=imports))
-                        packed = self.invoke("pack", self.tmp, built, target, binary)
+                        packed = self.pack(built, target, binary)
                         self.assertEqual(packed.returncode, 0, packed.stderr)
                         # The check must read the archive member, not the build output.
                         path.write_bytes(pe_fixture())
@@ -288,7 +319,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
                     *) exit 2 ;;
                 esac
             """)
-            packed = self.invoke("pack", self.tmp, output, target, binary)
+            packed = self.pack(output, target, binary)
             self.assertEqual(packed.returncode, 0, packed.stderr)
             (self.tmp / binary).unlink()
         return self.invoke("verify-target", output, target, VERSION, REVISION), output

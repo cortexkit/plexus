@@ -689,6 +689,8 @@ fi
 run_phase "cargo fmt (workspace members) -- --check" \
   cargo fmt "${FMT_MEMBERS[@]}" -- --check
 
+run_phase "embedded probe guest notices" python3 scripts/check-guest-notices.py
+
 [ "$mode" != --fast ] || exit 0
 
 # Test scripts/train*.sh, scripts/watch-ci.sh and staging verification against

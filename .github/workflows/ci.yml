@@ -277,3 +277,5 @@ jobs:
           targets: wasm32-wasip1
       - name: Rebuild and compare embedded guest
         run: bash scripts/build-probe-guest.sh --check
+      - name: Match guest notices to the WASI dependency graph
+        run: python3 scripts/check-guest-notices.py --resolved

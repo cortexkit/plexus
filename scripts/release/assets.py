@@ -18,6 +18,7 @@ from windows_imports import verify_windows_archive
 BINARIES = ("ck-plexus", "ck-plexus-admin")
 TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
 CATALOG = "ck-plexus-catalog"
+NOTICES = "THIRD-PARTY-NOTICES.md"
 # The documentation site takes each module's page from its newest release.
 MODULE_PAGE_SOURCE = "docs/module/plexus.md"
 MODULE_PAGE = "module-plexus.md"
@@ -35,9 +36,13 @@ def member_name(target, binary):
 
 def pack(args):
     name = member_name(args.target, args.binary)
+    notices = args.notices.read_bytes()
+    if not notices:
+        raise ValueError(f"{args.notices}: generated notices are empty")
     args.directory.mkdir(parents=True, exist_ok=True)
     with ZipFile(archive_path(args.directory, args.target, args.binary), "x", ZIP_DEFLATED) as archive:
         archive.write(args.source / name, arcname=name)
+        archive.writestr(NOTICES, notices)
 
 
 def checksum(archive):
@@ -51,13 +56,15 @@ def checksum(archive):
 def archive_member(archive, target, binary):
     expected = member_name(target, binary)
     entries = archive.infolist()
-    if len(entries) != 1 or entries[0].filename != expected or not entries[0].file_size:
-        raise ValueError(f"{archive.filename}: expected only a nonempty {expected} at the ZIP root")
+    files = {entry.filename: entry for entry in entries}
+    if len(entries) != 2 or files.keys() != {expected, NOTICES} or not all(entry.file_size for entry in entries):
+        raise ValueError(f"{archive.filename}: expected only nonempty {expected} and {NOTICES} at the ZIP root")
+    executable = files[expected]
     if not target.startswith("windows-"):
-        mode = entries[0].external_attr >> 16
+        mode = executable.external_attr >> 16
         if not stat.S_ISREG(mode) or not mode & stat.S_IXUSR:
             raise ValueError(f"{archive.filename}: {expected} must be a regular executable")
-    return entries[0]
+    return executable
 
 
 def probe(path, flag):
@@ -228,6 +235,7 @@ def main():
     packaging.add_argument("directory", type=Path)
     packaging.add_argument("target", choices=TARGETS)
     packaging.add_argument("binary", choices=BINARIES)
+    packaging.add_argument("notices", type=Path)
     verification = commands.add_parser("verify-target")
     verification.add_argument("directory", type=Path)
     verification.add_argument("target", choices=TARGETS)
