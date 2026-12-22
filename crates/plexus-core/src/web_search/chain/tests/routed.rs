@@ -452,12 +452,21 @@ fn local_search_carries_session_scope_on_select_and_report() {
 }
 
 #[test]
-fn allowance_left_offers_routes_with_searches_left_and_drops_spent_ones() {
+fn monthly_search_limit_offers_priced_routes_and_drops_exhausted_ones() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-allowance");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
     transport.set_response(hit());
     let router = router(&["tavily", "exa"]);
-    let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)));
+    let verdicts = Arc::new(Mutex::new(Vec::new()));
+    let captured = verdicts.clone();
+    let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+        .with_router(Arc::new(PricedRouter(router.clone())))
+        .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(false, Arc::new(move |bytes| {
+            let request: Value = serde_json::from_slice(bytes).unwrap();
+            assert_eq!(request["method"], "budget.verdict");
+            captured.lock().unwrap().push(request);
+            Some(br#"{"result":{"decision":"allow","hold_id":"example-hold","hold_expires_at_ms":1790000060000}}"#.to_vec())
+        })));
     engine
         .store()
         .set_web_search_allowance("tavily", 2)
@@ -466,10 +475,12 @@ fn allowance_left_offers_routes_with_searches_left_and_drops_spent_ones() {
         search(&service, &engine, "direct").unwrap().backend,
         "tavily"
     );
+    // A cap with searches left does not offer a free route. Only the Tracker's
+    // credits enter allowance_left, and a capped paid provider still pays.
     assert_eq!(
         router.params("route.select")[0],
         json!({
-            "allowance_left": [route("tavily")],
+            "allowance_left": [],
             "consumer": "plexus.web_search",
             "eligible_routes": [route("exa"), route("tavily")],
             "kind": "search",
@@ -477,7 +488,20 @@ fn allowance_left_offers_routes_with_searches_left_and_drops_spent_ones() {
             "requirements": {"iq": 75},
         })
     );
-    // The second search spends Tavily's allowance; from then on it is not
+    let reports = engine.store().pending_usage(10).unwrap();
+    assert_eq!(reports.len(), 1);
+    let report: Value = serde_json::from_str(&reports[0].params_json).unwrap();
+    assert_eq!(report["provider"], "tavily");
+    {
+        let verdicts = verdicts.lock().unwrap();
+        assert_eq!(verdicts.len(), 1);
+        assert_eq!(verdicts[0]["params"]["est_cost_nanos"], 10_000_000);
+        assert_eq!(
+            report["budget_request_id"],
+            verdicts[0]["params"]["request_id"]
+        );
+    }
+    // The second search reaches Tavily's monthly limit; from then on it is not
     // offered at all, so routing cannot choose it.
     service
         .search(
@@ -525,6 +549,103 @@ impl RoutingPeer for PricedRouter {
     }
 }
 
+#[test]
+fn spending_exempt_searches_skip_verdicts_but_hosted_keyed_searches_still_report() {
+    struct ZeroPrice(Arc<FakeRouter>);
+    impl RoutingPeer for ZeroPrice {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+            scope: Option<&CallScope>,
+            timeout: Duration,
+        ) -> Result<Value, routing::RoutingCallError> {
+            let mut reply = self.0.call(method, params, scope, timeout)?;
+            if method == "route.select" {
+                reply["result"]["price"] =
+                    json!({"basis":"metered","rates":{"request.per_request":{"rate":0}}});
+            }
+            Ok(reply)
+        }
+    }
+
+    for (case, provider, expects_report) in [
+        ("zero rate", "exa", true),
+        ("subscription", "exa", true),
+        ("legacy Tracker with no known price", "exa", true),
+        ("own server with key", "searxng", false),
+        ("fixed endpoint without key", "tavily", false),
+    ] {
+        let (engine, transport) =
+            super::super::super::tests::granted_exa_engine("covered-search-budget");
+        let store = engine.store();
+        let router = router(&[provider]);
+        let verdict_calls = Arc::new(AtomicUsize::new(0));
+        let calls = verdict_calls.clone();
+        let mut service = routed_service(&router, &Arc::new(AtomicI64::new(NOW))).with_budget_peer(
+            budget::CatalogBudgetPeer::stand_in_with_unpriced_for_test(
+                false,
+                case != "legacy Tracker with no known price",
+                Arc::new(move |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let exchange: Value = serde_json::from_slice(include_bytes!(
+                        "../../../../tests/fixtures/budget-unpriced-v1/refuse-at-limit.json"
+                    ))
+                    .unwrap();
+                    Some(serde_json::to_vec(&exchange["reply"]).unwrap())
+                }),
+            ),
+        );
+        match case {
+            "zero rate" => service = service.with_router(Arc::new(ZeroPrice(router.clone()))),
+            "legacy Tracker with no known price" => (),
+            "subscription" => service.replace_vault_charge_metadata([(
+                "test:exa".into(),
+                VaultChargeMetadata {
+                    basis: Some(crate::usage::ChargeBasis::SubscriptionIncluded),
+                    ..Default::default()
+                },
+            )]),
+            "own server with key" => {
+                add_connection(&engine, "private-search", provider, Some("direct"));
+                order(&engine, &[provider]);
+                service = service
+                    .with_stored_order_router_for_test()
+                    .with_chain_backend(Arc::new(SearxngRestBackend));
+            }
+            "fixed endpoint without key" => {
+                let mut manifest = crate::manifest::catalog_fixture("tavily_rest.jsonc");
+                manifest["auth"] = json!({"mode":"none"});
+                manifest["credential_bindings"] = json!([]);
+                store
+                    .upsert_manifest(
+                        crate::storage::CATALOG_PRINCIPAL,
+                        &crate::ingest_value(manifest).unwrap(),
+                    )
+                    .unwrap();
+                add_connection_with_key(&engine, "free-search", provider, Some("direct"), None);
+            }
+            _ => unreachable!(),
+        }
+        transport.set_response(MockResponse::Success(json!({"results":[]})));
+        assert_eq!(
+            search(&service, &engine, "direct")
+                .unwrap_or_else(|error| panic!("{case}: {error:?}"))
+                .backend,
+            provider
+        );
+        assert_eq!(transport.requests().len(), 1, "{case}");
+        assert_eq!(verdict_calls.load(Ordering::SeqCst), 0, "{case}");
+        let reports = store.pending_usage(10).unwrap();
+        assert_eq!(reports.len(), usize::from(expects_report), "{case}");
+        if let Some(report) = reports.first() {
+            let report: Value = serde_json::from_str(&report.params_json).unwrap();
+            assert_eq!(report["auth_selection"], "test:exa", "{case}");
+            assert!(report.get("budget_request_id").is_none(), "{case}");
+        }
+    }
+}
+
 fn monthly_credit_metadata() -> VaultChargeMetadata {
     VaultChargeMetadata {
         has_monthly_allowance: true,
@@ -542,8 +663,9 @@ fn tracker_credits_prefer_only_active_positive_balances_without_skipping_spend_c
     let captured = calls.clone();
     let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
         .with_router(Arc::new(PricedRouter(router.clone())))
-        .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+        .with_budget_peer(budget::CatalogBudgetPeer::stand_in_with_unpriced_for_test(
             false,
+            true,
             Arc::new(move |bytes| {
                 let request: Value = serde_json::from_slice(bytes).unwrap();
                 let mut calls = captured.lock().unwrap();
@@ -554,7 +676,7 @@ fn tracker_credits_prefer_only_active_positive_balances_without_skipping_spend_c
                             0 => keys.push(json!({"credential":"test:exa", "status":"active", "left":"0"})),
                             2 => keys.push(json!({"credential":"test:exa", "status":"none"})),
                             4 => keys.push(json!({"credential":"test:exa", "status":"future_status", "left":"4"})),
-                            6 => (), // A missing requested key is not preferred either.
+                            6 | 8 => (), // A missing requested key is not preferred either.
                             _ => unreachable!(),
                         }
                         json!({"result":{"month":"2026-01", "time_zone":"UTC", "keys":keys}})
@@ -595,10 +717,33 @@ fn tracker_credits_prefer_only_active_positive_balances_without_skipping_spend_c
         assert_eq!(calls[2 * index + 1]["method"], "budget.verdict");
         assert_eq!(calls[2 * index + 1]["params"]["est_cost_nanos"], 10_000_000);
     }
+    // Credits aren't an exemption from verdicts when routing omits the price either.
+    let service = service.with_router(router.clone());
+    assert_eq!(
+        service
+            .search(
+                &engine,
+                "direct",
+                json!({"query":"unpriced with Tracker credits"})
+                    .as_object()
+                    .unwrap()
+            )
+            .unwrap()
+            .backend,
+        "tavily"
+    );
+    assert_eq!(
+        router.params("route.select")[4]["allowance_left"],
+        json!([route("tavily")])
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 10);
+    assert_eq!(calls[9]["method"], "budget.verdict");
+    assert!(calls[9]["params"].get("est_cost_nanos").is_none());
 }
 
 #[test]
-fn tracker_credits_union_preserves_existing_request_bytes_when_tracker_does_not_answer() {
+fn only_tracker_credits_change_allowance_left() {
     let request = |mode: &str| {
         let (engine, transport) = super::super::super::tests::granted_exa_engine(mode);
         add_connection(&engine, "tavily", "tavily", Some("direct"));
@@ -617,7 +762,7 @@ fn tracker_credits_union_preserves_existing_request_bytes_when_tracker_does_not_
                 Arc::new(move |bytes| {
                     captured.fetch_add(1, Ordering::SeqCst);
                     let request: Value = serde_json::from_slice(bytes).unwrap();
-                    // Exa has a local provider allowance but no vault allowance.
+                    // Exa has a local search limit but no Tracker credits.
                     assert_eq!(
                         request,
                         json!({"method":"allowance.left", "params":{"credentials":["test:search"]}})
@@ -641,14 +786,15 @@ fn tracker_credits_union_preserves_existing_request_bytes_when_tracker_does_not_
         router.params("route.select").pop().unwrap()
     };
     let baseline = request("baseline");
-    assert_eq!(baseline["allowance_left"], json!([route("exa")]));
+    // The local limit keeps Exa eligible without putting it into allowance_left.
+    assert_eq!(baseline["allowance_left"], json!([]));
     assert_eq!(
         serde_json::to_vec(&request("outage")).unwrap(),
         serde_json::to_vec(&baseline).unwrap()
     );
     assert_eq!(
         request("available")["allowance_left"],
-        json!([route("exa"), route("tavily")])
+        json!([route("tavily")])
     );
 }
 

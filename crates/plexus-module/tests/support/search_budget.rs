@@ -406,11 +406,20 @@ async fn budget_peer(
     daemon: &LiveDaemonGuard,
     caller: Principal,
 ) -> Peer {
+    budget_peer_with_capabilities(connection, daemon, caller, &["budget/v1"]).await
+}
+
+async fn budget_peer_with_capabilities(
+    connection: &subc_transport::ConnectionInfo,
+    daemon: &LiveDaemonGuard,
+    caller: Principal,
+    capabilities: &[&str],
+) -> Peer {
     let (stream, _) = peer_registration(
         connection,
         daemon,
         "astrocyte",
-        &["budget/v1"],
+        capabilities,
         &["budget.verdict", "budget.release", "spend.event.ingest"],
     )
     .await;
@@ -553,6 +562,125 @@ async fn open_search_as(
 
 async fn wait_for_peer(client: &mut TcpStream, id: &str) {
     wait_for_peer_state(client, id, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unpriced_search_checks_only_a_capable_tracker_and_reports_the_same_budget_id() {
+    fn reply(bytes: &[u8]) -> Value {
+        serde_json::from_slice::<Value>(bytes).unwrap()["reply"]["result"].clone()
+    }
+    let refused = reply(include_bytes!(
+        "../../../plexus-core/tests/fixtures/budget-unpriced-v1/refuse-at-limit.json"
+    ));
+    let allowed = reply(include_bytes!(
+        "../../../plexus-core/tests/fixtures/budget-unpriced-v1/allow-with-hold.json"
+    ));
+    let vendor = StubRestServer::start(
+        vec![StubRestRoute::new(
+            "POST",
+            "/search",
+            200,
+            json!({"results":[{"url":"https://example.com","title":"Local fixture result"}]}),
+        )],
+        None,
+    )
+    .unwrap();
+    let catalog = Scratch::directory("unpriced-search-budget-catalog");
+    let exa = fs::read_to_string(shipped_catalog_dir().join("exa_rest.jsonc")).unwrap();
+    fs::write(
+        catalog.join("exa_rest.jsonc"),
+        exa.replace("https://api.exa.ai", vendor.endpoint()),
+    )
+    .unwrap();
+    let (daemon, connection) = start_live_daemon_with_fixtures(
+        catalog.path().to_path_buf(),
+        NonceHandoff::Legacy,
+        &["prefrontal", "striatum", "astrocyte"],
+    )
+    .await;
+    let (_caller, nonce) = peer_registration(&connection, &daemon, "prefrontal", &[], &[]).await;
+    let plexus = Principal::Reserved {
+        module_id: MODULE_ID.into(),
+    };
+    let router = routing_peer(&connection, &daemon, plexus.clone()).await;
+    let old_budget = budget_peer(&connection, &daemon, plexus.clone()).await;
+    old_budget.set_answer(Some(refused.clone()));
+    let mut operator = connect_client(&connection).await;
+    wait_for_peer(&mut operator, "striatum").await;
+    wait_for_peer(&mut operator, "astrocyte").await;
+    enroll_exa(&mut operator).await;
+    let mut route = open_search_as(&connection, Some(("prefrontal", &nonce))).await;
+
+    // A priced refusal establishes that the legacy owner is ready and at its limit.
+    let (body, _) = old_budget
+        .search_until_verdict(&mut route, "priced search")
+        .await;
+    assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+    assert_eq!(
+        old_budget.calls("budget.verdict")[0]["params"]["est_cost_nanos"],
+        10_000_000
+    );
+    router.set_answer(None);
+    let body = federated_body(search(&mut route, "unpriced with old Tracker").await);
+    assert!(body.get("result").is_some(), "{body}");
+    assert_eq!(old_budget.calls("budget.verdict").len(), 1);
+    drop(old_budget);
+    wait_for_peer_state(&mut operator, "astrocyte", false).await;
+
+    let budget = budget_peer_with_capabilities(
+        &connection,
+        &daemon,
+        plexus,
+        &["budget/v1", "budget-unpriced/v1"],
+    )
+    .await;
+    budget.set_answer(Some(refused));
+    let (body, _) = budget
+        .search_until_verdict(&mut route, "unpriced at the limit")
+        .await;
+    assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+    assert_eq!(body["error"]["transmission"], "not_sent");
+    assert!(!body["error"]["message"].as_str().unwrap().contains("$0"));
+
+    budget.set_answer(Some(allowed));
+    let body = federated_body(search(&mut route, "unpriced with room in the limit").await);
+    assert!(body.get("result").is_some(), "{body}");
+    let verdicts = budget.calls("budget.verdict");
+    assert_eq!(verdicts.len(), 2);
+    for verdict in &verdicts {
+        let params = &verdict["params"];
+        assert_eq!(params["kind"], "search");
+        assert!(params.get("est_cost_nanos").is_none());
+    }
+    let request_id = verdicts[1]["params"]["request_id"].as_str().unwrap();
+    let reference = request_id.strip_prefix("plexus:ws:").unwrap();
+    timeout(Duration::from_secs(8), async {
+        while !budget
+            .calls("spend.event.ingest")
+            .iter()
+            .any(|call| call["params"]["producer_ref"] == reference)
+        {
+            budget.usage_received.notified().await;
+        }
+    })
+    .await
+    .expect("usage for the sent unpriced search should reach the Tracker");
+    let mut expected = expected_usage(
+        reference,
+        "exa",
+        "search",
+        Value::Null,
+        Some(request_id),
+        Some("observed"),
+    );
+    let params = expected["params"].as_object_mut().unwrap();
+    params.remove("owner");
+    params["measurements"][1]["quantity_units"] = json!(1);
+    budget.assert_usage_frame(reference, expected, "unpriced-search.request.json");
+    assert!(
+        budget.calls("budget.release").is_empty(),
+        "the sent search reports usage rather than releasing its hold"
+    );
 }
 
 async fn wait_for_peer_state(client: &mut TcpStream, id: &str, running: bool) {
@@ -1188,6 +1316,26 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let body = federated_body(search(&mut head, "unpriced route").await);
     assert!(body.get("result").is_some(), "{body}");
     assert_eq!(budget.calls("budget.verdict").len(), count);
+    // The older owner never gets an unpriced verdict request, but the vendor
+    // call still used a key and must produce an ordinary usage report.
+    budget.wait_usage(initial_probes + 4).await;
+    let reports = budget.calls("spend.event.ingest");
+    assert_eq!(reports.len(), initial_probes + 4);
+    let reference = reports.last().unwrap()["params"]["producer_ref"]
+        .as_str()
+        .unwrap();
+    budget.assert_usage_frame(
+        reference,
+        expected_usage(
+            reference,
+            "exa",
+            "search",
+            json!({"agent_id":"example-head"}),
+            None,
+            Some("observed"),
+        ),
+        "unpriced-legacy-owner.request.json",
+    );
     router.set_answer(Some(serde_json::from_str(PRICE).unwrap()));
 
     assert_eq!(warning_count(OUTAGE), initial_outages);
@@ -1224,7 +1372,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     // as the one that was not there before the call. Wait for every earlier
     // search to report first, so a late search report cannot be mistaken
     // for it.
-    budget.wait_usage(initial_probes + 5).await;
+    budget.wait_usage(initial_probes + 6).await;
     let earlier = budget
         .calls("spend.event.ingest")
         .iter()
@@ -1233,7 +1381,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let invoked = federated_body(send_tool_request(&mut worker.0, worker.1, 200,
         manifest::INVOKE_TOOL, json!({"op":"call","connection":exa,"action":"search","args":{"query":"invoke usage fixture"}})).await);
     assert!(invoked.get("result").is_some(), "{invoked}");
-    budget.wait_usage(initial_probes + 6).await;
+    budget.wait_usage(initial_probes + 7).await;
     let invokes = budget.calls("spend.event.ingest");
     assert_eq!(invokes.len(), earlier.len() + 1);
     let invoke = invokes
@@ -1295,7 +1443,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     }
 
     // Let the four unchecked searches report before replacing the stand-in.
-    budget.wait_usage(initial_probes + 10).await;
+    budget.wait_usage(initial_probes + 11).await;
     let mut verdicts = budget.calls("budget.verdict");
     let absent_reads = warning_count(TRACKER_ABSENT);
     drop(budget);

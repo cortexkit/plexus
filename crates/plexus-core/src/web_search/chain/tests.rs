@@ -88,6 +88,16 @@ fn order(engine: &Engine, names: &[&str]) {
 }
 
 fn add_connection(engine: &Engine, id: &str, provider: &str, caller: Option<&str>) {
+    add_connection_with_key(engine, id, provider, caller, Some(b"test:search"));
+}
+
+fn add_connection_with_key(
+    engine: &Engine,
+    id: &str,
+    provider: &str,
+    caller: Option<&str>,
+    key: Option<&[u8]>,
+) {
     let store = engine.store();
     store
         .insert_connection(
@@ -117,8 +127,8 @@ fn add_connection(engine: &Engine, id: &str, provider: &str, caller: Option<&str
         .create_binding_ticket_with_instance(
             "direct",
             id,
-            "credential_reference",
-            b"test:search",
+            key.map_or(crate::NO_CREDENTIAL_REF_ROLE, |_| "credential_reference"),
+            key.unwrap_or_default(),
             instance.as_ref(),
         )
         .unwrap();

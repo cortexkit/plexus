@@ -24,6 +24,7 @@ pub(super) enum VerdictFailure {
     CatalogUnavailable,
     RouteNotReady,
     CardWaitUnsupported,
+    UnpricedUnsupported,
     RouteOpen(Option<String>),
     Timeout,
     Refusal { code: String, field: Option<String> },
@@ -40,6 +41,9 @@ impl fmt::Display for VerdictFailure {
             Self::RouteNotReady => f.write_str("budget route not ready"),
             Self::CardWaitUnsupported => {
                 f.write_str("budget owner no longer declares card waiting")
+            }
+            Self::UnpricedUnsupported => {
+                f.write_str("budget owner has not declared unpriced verdicts")
             }
             Self::RouteOpen(code) => {
                 f.write_str("route-open failure")?;
@@ -72,6 +76,7 @@ pub(super) struct Owner {
 pub(super) struct Discovery {
     pub(super) module: String,
     pub(super) card_wait: bool,
+    pub(super) unpriced: bool,
 }
 
 struct CatalogRoute {
@@ -92,6 +97,9 @@ pub(super) struct RouteCache {
     /// disconnect clears it. It only decides whether a missing owner is worth
     /// a warning, never whether to ask the Tracker.
     tracker_last_read: Option<bool>,
+    // The owner that advertised unpriced verdicts in the current snapshot.
+    // The priced path may still be using a route from the previous snapshot.
+    unpriced_owner: Option<String>,
     retire: Option<RouteHandle>,
 }
 
@@ -101,12 +109,24 @@ impl RouteCache {
             ready: Err(VerdictFailure::CatalogUnavailable),
             tracker_installed: None,
             tracker_last_read: None,
+            unpriced_owner: None,
             retire: None,
         }
     }
 
-    pub(super) fn owner(&self) -> Result<Owner, VerdictFailure> {
-        self.ready.clone()
+    pub(super) fn owner_for_call(&self, unpriced: bool) -> Result<Owner, VerdictFailure> {
+        if !unpriced {
+            return self.ready.clone();
+        }
+        let expected = self
+            .unpriced_owner
+            .as_deref()
+            .ok_or(VerdictFailure::UnpricedUnsupported)?;
+        let owner = self.ready.clone()?;
+        if owner.discovery.module != expected || !owner.discovery.unpriced {
+            return Err(VerdictFailure::RouteNotReady);
+        }
+        Ok(owner)
     }
 
     pub(super) fn tracker_absent(&self) -> bool {
@@ -126,12 +146,14 @@ impl RouteCache {
 
     pub(super) fn catalog_changed(&mut self) {
         self.tracker_installed = None;
+        self.unpriced_owner = None;
     }
 
     pub(super) fn disconnected(&mut self) {
         self.ready = Err(VerdictFailure::CatalogUnavailable);
         self.tracker_installed = None;
         self.tracker_last_read = None;
+        self.unpriced_owner = None;
     }
 
     pub(super) fn publish(&mut self, owner: Result<Owner, VerdictFailure>) {
@@ -186,8 +208,9 @@ impl WarmRoute {
         body: Vec<u8>,
         card_owner: Option<&str>,
         optional_timeout: Option<Duration>,
+        unpriced: bool,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
-        let owner = self.catalog.cache().owner()?;
+        let owner = self.catalog.cache().owner_for_call(unpriced)?;
         if let Some(expected) = card_owner {
             // A different budget owner cannot settle the card this owner filed.
             if expected != owner.discovery.module {
@@ -344,29 +367,44 @@ impl CatalogRoute {
             read_catalog_for_discovery(&self.consumer, &self.connection_file, REFRESH_BOUND)
                 .await
                 .ok()?;
-        // Installation comes from the snapshot, even if opening a route fails.
-        self.cache().catalog_read(catalog.tracker_installed);
-        // Live-daemon tests wait for this line before searching, since the
-        // daemon's own catalog can drop the Tracker before this route has
-        // read that change and stopped using the Tracker's closed route.
-        #[cfg(feature = "test-support")]
-        diag!(info web_search: "budget route read catalog generation {}: Spending Tracker installed={}", catalog.generation, catalog.tracker_installed);
         let owner = catalog_owner_entry(&catalog.modules, contract::CONTRACT)
-            .map(|(module, entry)| Discovery {
-                module: module.to_owned(),
-                card_wait: entry
+            .map(|(module, entry)| {
+                let provides = entry
                     .pointer("/capabilities/provides")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|provides| {
-                        provides.iter().any(|capability| {
-                            capability.as_str() == Some(contract::BUDGET_CARD_WAIT_CAPABILITY)
-                        })
-                    }),
+                    .and_then(serde_json::Value::as_array);
+                let supports = |capability| {
+                    provides.is_some_and(|values| {
+                        values
+                            .iter()
+                            .any(|value| value.as_str() == Some(capability))
+                    })
+                };
+                Discovery {
+                    module: module.to_owned(),
+                    card_wait: supports(contract::BUDGET_CARD_WAIT_CAPABILITY),
+                    unpriced: supports(contract::BUDGET_UNPRICED_CAPABILITY),
+                }
             })
             .map_err(|failure| match failure {
                 DiscoveryFailure::None => VerdictFailure::OwnerAbsent,
                 DiscoveryFailure::Ambiguous => VerdictFailure::OwnerAmbiguous,
             });
+        // Installation and capabilities come from the snapshot, even if
+        // opening a route fails.
+        {
+            let mut cache = self.cache();
+            cache.catalog_read(catalog.tracker_installed);
+            cache.unpriced_owner = owner
+                .as_ref()
+                .ok()
+                .filter(|owner| owner.unpriced)
+                .map(|owner| owner.module.clone());
+        }
+        // Live-daemon tests wait for this line before searching, since the
+        // daemon's own catalog can drop the Tracker before this route has
+        // read that change and stopped using the Tracker's closed route.
+        #[cfg(feature = "test-support")]
+        diag!(info web_search: "budget route read catalog generation {}: Spending Tracker installed={}", catalog.generation, catalog.tracker_installed);
         Some((catalog.generation, owner))
     }
 

@@ -151,7 +151,7 @@ commands:
   set-web-search-limit
                   set a web search backend's calls per minute
   set-web-search-order set the web search provider order
-  set-web-search-allowance set a web search provider allowance
+  set-web-search-allowance set a provider's monthly search limit
   add-web-search-provider
                  connect a web search provider and grant its callers after you
                  verify it's you once (preview by default)
@@ -338,9 +338,9 @@ set-web-search-order --clear [--apply]
 
 set-web-search-allowance <name> <count> [--apply]
 set-web-search-allowance <name> --clear [--apply]
-    Sets one provider's monthly allowance, an integer from 1 to 10,000,000.
-    --clear removes only that provider's allowance, retaining usage counts.
-    Allowances are stored without an order but apply only in an order.
+    Sets the maximum searches for one provider per month (1 to 10,000,000).
+    This limit does not make searches free or change their price.
+    --clear removes only that provider's limit, retaining usage counts.
     Without --apply, previews only. There is no clear-all.
 
 add-web-search-provider <name> [--grantee <principal>]... [--instance-url <url>]
@@ -4246,6 +4246,8 @@ mod web_search_chain_cli_tests {
 
     #[test]
     fn allowance_cli_requires_one_provider_and_count_or_clear_with_bounded_integer() {
+        assert!(USAGE.contains("Sets the maximum searches for one provider per month"));
+        assert!(USAGE.contains("This limit does not make searches free or change their price."));
         for count in ["1", "10000000"] {
             for apply in [false, true] {
                 let mut items = vec!["tavily", count];

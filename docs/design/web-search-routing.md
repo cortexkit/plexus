@@ -67,10 +67,11 @@ treated as "not seen yet" (retryable `backend_unavailable` with backend
 2. Every provider with a row and a backend is checked without contacting
    anyone: capability, the caller's grant and connection, connection and
    action status, policy, this process's cooldowns, and any operator-set
-   monthly allowance. A provider whose allowance is spent is left out; one
-   with searches left is also listed in `allowance_left`, which routing prices
-   at zero. Federated searches defer policy, status and cooldown to their
-   dispatch gates, as before.
+   monthly search limit. Once a provider reaches that limit, it is left out.
+   Having searches left under that limit does not affect price. Only the
+   Spending Tracker's free credits put a route in `allowance_left`, which
+   routing uses when comparing prices. Federated searches defer policy,
+   status and cooldown to their dispatch gates, as before.
 3. `route.select` is sent with `consumer`, `kind: "search"`,
    `privacy: "remote_allowed"`, `requirements: {iq: 75}` (the constant
    `SEARCH_DEMAND_IQ`; the contract defines no default level for a search
@@ -80,14 +81,26 @@ treated as "not seen yet" (retryable `backend_unavailable` with backend
    `eligible_routes` and `allowance_left`. The request bytes are checked
    against routing's recorded pairs in
    `crates/plexus-module/tests/fixtures/route-select-search-v1/`.
-4. Plexus dispatches the provider named by `engine`, with every gate it ran
-   before (deadline, allowance reservation, rate limits, authorization).
+4. Plexus dispatches the provider named by `engine`, after checking the
+   deadline, reserving any allowance, applying rate limits and authorizing the
+   call. Before sending a paid search, it asks the Spending Tracker with an
+   estimated price. If routing leaves the price out, Plexus asks without an
+   estimate, but only if the Tracker advertises `budget-unpriced/v1`. The
+   Tracker can then stop or ask the person about a search when the spending
+   limit is already reached. A zero rate, a key whose subscription covers the
+   search, a server the person configured for their own use, and a search with
+   no key do not need a spending check. Tracker credits don't skip the check;
+   the Tracker decides whether they cover the cost.
 5. An attempt that reached, or may have reached, the vendor is reported with
    `route.report` and `attempt_outcome`: `served`, `served_empty` (zero
    results, which ends the search), `quota`, `throttled` (with
    `retry_after_ms` only when the vendor named the wait), `credential` (HTTP
    401 only; a 403 is never a credential failure), `unavailable`, or
-   `rejected` (400/422, which also ends the search).
+   `rejected` (400/422, which also ends the search). Plexus also reports
+   usage when the Spending Tracker is installed for every attempted send on a
+   hosted provider with a key, whether or not the search has a price or a
+   spending hold. A search that didn't send, used no key, or went to the
+   person's own server isn't reported to the Tracker.
 6. A failed attempt is followed by a new select with the failed route removed,
    at most once per route first offered.
 
