@@ -1682,9 +1682,7 @@ mod tests {
     #[tokio::test]
     async fn a_release_only_watch_receives_its_release_webhook() {
         // Run SQLite on a blocking thread and check the saved wake only after
-        // commit completes. File-backed commits have taken about three seconds
-        // in parallel suites; ten seconds allows several store operations even
-        // at that latency, without charging their time to notification delivery.
+        // commit completes, so the two waits fail separately.
         let commit_wait = crate::bounded::HANG_GUARD;
         let wake_wait = crate::bounded::HANG_GUARD;
         let inserted = tokio::task::spawn_blocking(|| {

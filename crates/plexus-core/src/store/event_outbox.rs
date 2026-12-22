@@ -3185,9 +3185,7 @@ mod tests {
     #[tokio::test]
     async fn poll_commit_wakes_only_after_success_and_keeps_a_permit() {
         // Run SQLite on a blocking thread and check the saved wake only after
-        // commit completes. File-backed commits have taken about three seconds
-        // in parallel suites; ten seconds allows several store operations even
-        // at that latency, without charging their time to notification delivery.
+        // commit completes, so the two waits fail separately.
         let commit_wait = crate::bounded::HANG_GUARD;
         let wake_wait = crate::bounded::HANG_GUARD;
         let store = tokio::time::timeout(
