@@ -24,16 +24,14 @@ async fn both_relay_sources_stand_by_without_the_watch_role() {
     });
     let (stop, rx) = mpsc::channel(1);
     let task = spawn(state.clone(), rx);
+    // Polled: a state change wakes one waiter, and the relay task's own status
+    // loop is waiting too.
     bounded(async {
-        loop {
-            let changed = state.health.relay.1.notified();
-            if [Source::Github, Source::Apps]
-                .into_iter()
-                .all(|source| state.health.relay.state(source) == State::NotHome)
-            {
-                break;
-            }
-            changed.await;
+        while ![Source::Github, Source::Apps]
+            .into_iter()
+            .all(|source| state.health.relay.state(source) == State::NotHome)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
     .await;
