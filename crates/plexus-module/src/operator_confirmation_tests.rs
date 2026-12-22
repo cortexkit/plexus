@@ -512,7 +512,7 @@ async fn ceremony_with_peer_edit(
     let peer = async {
         let mut frame = recv_within(
             frames.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "ceremony or confirmation",
         )
         .await;
@@ -556,12 +556,7 @@ async fn ceremony_with_peer_edit(
             );
             while_confirming(&request);
             assert!(bindings.control_replies.complete(answer(&frame, decision)));
-            frame = recv_within(
-                frames.recv(),
-                std::time::Duration::from_secs(5),
-                "ceremony result",
-            )
-            .await;
+            frame = recv_within(frames.recv(), crate::bounded::HANG_GUARD, "ceremony result").await;
         }
         assert_eq!(
             frame.header.ty,
@@ -985,7 +980,7 @@ async fn confirmation_fails_closed_on_disconnect_malformed_reply_and_deadline() 
     let malformed_peer = async {
         let frame = recv_within(
             frames.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "confirmation request",
         )
         .await;
@@ -1018,13 +1013,13 @@ async fn confirmation_fails_closed_on_disconnect_malformed_reply_and_deadline() 
     let silent_peer = async {
         let frame = recv_within(
             frames.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "confirmation request",
         )
         .await;
         let cancel = recv_within(
             frames.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "confirmation withdrawal",
         )
         .await;

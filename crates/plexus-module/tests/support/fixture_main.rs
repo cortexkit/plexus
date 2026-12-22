@@ -1,5 +1,7 @@
 //! Subprocess entry point for supervised test peers. Not a release binary.
 
+mod bounded;
+
 use std::path::Path;
 use std::process::{self, Command};
 use std::time::{Duration, Instant};
@@ -25,7 +27,7 @@ fn main() {
             // The test daemon publishes its key before the fake confirmation
             // peer can write a connection file. Bound the startup wait.
             let connection = Path::new(&args[2]);
-            let end = Instant::now() + Duration::from_secs(30);
+            let end = Instant::now() + crate::bounded::HANG_GUARD;
             while !connection.is_file() {
                 assert!(Instant::now() < end, "confirmation file was not written");
                 std::thread::sleep(Duration::from_millis(10));

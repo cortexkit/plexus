@@ -828,7 +828,7 @@ impl CkcredRoutePeer for MockVault {
 }
 
 async fn until(predicate: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         while !predicate() {
             tokio::task::yield_now().await;
         }

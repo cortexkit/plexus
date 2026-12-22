@@ -559,7 +559,7 @@ fn revoke_during_each_held_describe_never_dispatches_or_serves_cache() {
                 self.release
                     .lock()
                     .unwrap()
-                    .recv_timeout(Duration::from_secs(5))
+                    .recv_timeout(crate::bounded::HANG_GUARD)
                     .unwrap();
             }
             Ok(description(ScopeStatus::Live, true, true))
@@ -594,14 +594,14 @@ fn revoke_during_each_held_describe_never_dispatches_or_serves_cache() {
             f.assert_no_cards();
             result
         });
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        entered_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
         let (deleted_tx, deleted_rx) = std::sync::mpsc::channel();
         let revoke = std::thread::spawn(move || {
             deleted_tx
                 .send(store.delete_federated_row(&id).unwrap())
                 .unwrap()
         });
-        let deleted = deleted_rx.recv_timeout(Duration::from_secs(5));
+        let deleted = deleted_rx.recv_timeout(crate::bounded::HANG_GUARD);
         release_tx.send(()).unwrap();
         revoke.join().unwrap();
         assert!(deleted.unwrap(), "describe held the writer fence");

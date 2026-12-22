@@ -284,7 +284,8 @@ fn applied_retention_reaches_the_running_schedulers_next_pass() {
         let window = AuditRetention::new(30 * AUDIT_MILLIS_PER_DAY);
         let (stop, rx) = mpsc::channel(1);
         let task = spawn_trigger_scheduler_every(
-            Duration::from_millis(10),
+            // The first pass is immediate; do not let a later tick prune the row.
+            crate::bounded::HANG_GUARD * 2,
             Arc::clone(&state),
             rx,
             window.clone(),
@@ -306,7 +307,7 @@ fn applied_retention_reaches_the_running_schedulers_next_pass() {
             pending_report: None,
         };
         live.apply(&delivered, Some(module_data)).unwrap();
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(crate::bounded::HANG_GUARD, async {
             loop {
                 let count = store.list_audit("direct").unwrap().len();
                 if count != 2 {

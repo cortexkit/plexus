@@ -61,7 +61,7 @@ async fn federated_control(stream: &mut TcpStream, correlation: u64, body: Value
     )
     .unwrap();
     write_frame(stream, &frame).await.unwrap();
-    let response = timeout(Duration::from_secs(10), read_frame(stream))
+    let response = timeout(crate::bounded::HANG_GUARD, read_frame(stream))
         .await
         .expect("federated control deadline")
         .unwrap()
@@ -109,7 +109,7 @@ async fn register_management_fixture(
     id: &str,
     edit_manifest: impl FnOnce(&mut subc_protocol::manifest::ModuleManifest),
 ) -> (TcpStream, String) {
-    let nonce = timeout(Duration::from_secs(10), async {
+    let nonce = timeout(crate::bounded::HANG_GUARD, async {
         loop {
             if let Ok(nonce) = fs::read_to_string(directory.join(format!("{id}.nonce"))) {
                 if !nonce.is_empty() {
@@ -120,7 +120,7 @@ async fn register_management_fixture(
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("supervised fixture {id} did not publish its nonce within 10s"));
+    .unwrap_or_else(|_| panic!("supervised fixture {id} did not publish its nonce"));
     let mut module = manifest::build(id);
     module
         .provides
@@ -141,7 +141,7 @@ async fn register_management_fixture(
     )
     .unwrap();
     write_frame(&mut stream, &frame).await.unwrap();
-    let ack = timeout(Duration::from_secs(10), read_frame(&mut stream))
+    let ack = timeout(crate::bounded::HANG_GUARD, read_frame(&mut stream))
         .await
         .expect("stand-in hello deadline")
         .unwrap()
@@ -170,7 +170,7 @@ impl CingulateStandIn {
         let state = Arc::new(std::sync::Mutex::new(FederatedRequester::default()));
         let shared = state.clone();
         let task = tokio::spawn(async move {
-            while let Some(frame) = timeout(Duration::from_secs(120), read_frame(&mut stream))
+            while let Some(frame) = timeout(crate::bounded::HANG_GUARD, read_frame(&mut stream))
                 .await
                 .expect("requester fixture lifetime")
                 .unwrap()
@@ -386,7 +386,7 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
     // The revoke reader checks the empty durable before it starts pulling.
     // No other client pulls from this durable, so a waiting pull shows that
     // Plexus finished its initial drain after taking the connector-home claim.
-    timeout(Duration::from_secs(20), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         while revokes.info().await.unwrap().num_waiting == 0 {
             sleep(Duration::from_millis(10)).await;
         }
@@ -874,7 +874,7 @@ async fn live_daemon_proves_hello_empty_connections_health_and_deny() {
     .expect("principal backstop response");
     let denial = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "principal denial frame",
     )
     .await;
@@ -1536,7 +1536,7 @@ async fn granted_reserved_principal_invokes_the_owners_rest_connection_through_t
     .expect("invoke through facade");
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "facade response",
     )
     .await;
@@ -1807,15 +1807,10 @@ enum NonceHandoff {
 /// How long the harness waits for the in-process daemon to publish its
 /// connection file after it is spawned.
 ///
-/// Spawn-to-file usually takes milliseconds, but its tail is long: the daemon
-/// writes the file with `write_atomic`, which fsyncs it, and on a busy disk
-/// that can take a second or more, while the readiness probe before it stays
-/// fast. A 5 s bound proved too tight on rare starts. 30 s leaves a wide
-/// margin over the slowest starts seen in ordinary runs. A daemon that gives
-/// up on startup is reported at once from its
-/// task's result (see `start_live_daemon_with`), so this bound only fires for
-/// a daemon that never publishes.
-const DAEMON_PUBLISH_BOUND: Duration = Duration::from_secs(30);
+/// The daemon fsyncs the connection file, which can stall on a busy disk.
+/// A startup failure is reported from the daemon task instead of waiting for
+/// the hang guard.
+const DAEMON_PUBLISH_BOUND: Duration = crate::bounded::HANG_GUARD;
 
 async fn start_live_daemon_with(
     catalog: PathBuf,
@@ -2013,7 +2008,7 @@ async fn send_control_request(
     correlation: u64,
     request: ClientControlRequest,
 ) -> Frame {
-    send_control_request_within(stream, correlation, request, Duration::from_secs(5)).await
+    send_control_request_within(stream, correlation, request, crate::bounded::HANG_GUARD).await
 }
 
 /// [`send_control_request`] with its own answer deadline. A missed deadline
@@ -2117,14 +2112,14 @@ const FIXTURE_MODULE_IDS: [&str; 2] = ["entorhinal", "claustrum"];
 /// costs nothing, while being tight costs false failures.
 async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlResponse {
     let started = std::time::Instant::now();
-    let deadline = started + Duration::from_secs(60);
+    let deadline = started + crate::bounded::HANG_GUARD;
     let mut correlation = 10;
     let mut plexus_entry = None;
     for module_id in std::iter::once(MODULE_ID).chain(FIXTURE_MODULE_IDS) {
         loop {
             assert!(
                 std::time::Instant::now() < deadline,
-                "{module_id} did not register within 60s: the module is not coming up"
+                "{module_id} did not register before the startup hang guard expired"
             );
             correlation += 1;
             let frame = send_control_request_within(
@@ -2133,7 +2128,7 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
                 ClientControlRequest::CatalogList {
                     module_id: Some(module_id.to_string()),
                 },
-                Duration::from_secs(5)
+                crate::bounded::HANG_GUARD
                     .min(deadline.saturating_duration_since(std::time::Instant::now())),
             )
             .await;
@@ -2154,7 +2149,7 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
             let entries = supervisor_entries(
                 stream,
                 correlation,
-                Duration::from_secs(5)
+                crate::bounded::HANG_GUARD
                     .min(deadline.saturating_duration_since(std::time::Instant::now())),
             )
             .await;
@@ -2168,12 +2163,11 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
         let now = std::time::Instant::now();
         assert!(
             now < deadline,
-            "plexus registered but did not answer a health probe within 60s"
+            "plexus registered but did not answer a health probe before the startup hang guard expired"
         );
         correlation += 1;
-        // Wait as long as the overall bound allows rather than the usual 5 s:
-        // the daemon itself answers within its own 5 s probe limit, and giving
-        // up early would leave its late answer unread on this connection.
+        // The daemon answers within its own 5 s probe limit. Giving up early
+        // would leave its late answer unread on this connection.
         let frame = send_control_request_within(
             stream,
             correlation,
@@ -2323,7 +2317,7 @@ async fn open_management_route(stream: &mut TcpStream) -> (u16, u32) {
 /// is a real answer the fixture never gives, so it fails at once. The bound is
 /// elapsed time, for the reasons given on `wait_for_module_catalog`.
 async fn wait_for_connector_home_held(stream: &mut TcpStream, route: (u16, u32)) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
     let mut correlation = 17;
     loop {
         let now = std::time::Instant::now();
@@ -2359,7 +2353,7 @@ async fn wait_for_connector_home_held(stream: &mut TcpStream, route: (u16, u32))
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "plexus did not report the connector-home claim held within 60s; last status: {value}"
+            "plexus did not report the connector-home claim held before the hang guard expired; last status: {value}"
         );
         correlation += 1;
         sleep(Duration::from_millis(10)).await;
@@ -2379,7 +2373,7 @@ async fn send_management_request(
         correlation,
         method,
         params,
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
     )
     .await
 }
@@ -2439,11 +2433,11 @@ async fn send_tool_request(
     write_frame(stream, &frame)
         .await
         .expect("write tool request");
-    timeout(Duration::from_secs(5), read_frame(stream))
+    timeout(crate::bounded::HANG_GUARD, read_frame(stream))
         .await
         .unwrap_or_else(|_| {
             panic!(
-                "tool response deadline: no answer within 5s to {name} op {op} (correlation {correlation}, route channel {channel} epoch {epoch})"
+                "tool response deadline: no answer to {name} op {op} (correlation {correlation}, route channel {channel} epoch {epoch})"
             )
         })
         .expect("read tool response")
@@ -2859,8 +2853,7 @@ async fn descriptor_nonce_reaches_hello_provenance_and_a_later_vault_read() {
     // pid>/exe`. This daemon runs inside the test process, so that file is
     // this test binary: a debug build, which on Linux embeds its debug info
     // (macOS leaves it in the object files), hashed by a `sha2` compiled without
-    // optimization, on a two-CPU CI runner. That takes longer than the five
-    // seconds `send_control_request` allows. On macOS the daemon compares file
+    // optimization, on a two-CPU CI runner. On macOS the daemon compares file
     // inode numbers instead and hashes nothing, which is why this passed
     // there. The daemon caches the digest, so only the first such request is
     // slow.
@@ -2947,7 +2940,7 @@ async fn windows_plexus_reads_the_nonce_pipe_and_registers_wrapped_peers() {
     // Plexus is launched directly (no way to get the nonce from a wrapper).
     // The two required peers can only register after the wrapper forwards their
     // nonces. The supervisor independently observes each pipe being consumed.
-    let entries = supervisor_entries(&mut client, 90, Duration::from_secs(5)).await;
+    let entries = supervisor_entries(&mut client, 90, crate::bounded::HANG_GUARD).await;
     for module_id in std::iter::once(MODULE_ID).chain(FIXTURE_MODULE_IDS) {
         let entry = entries
             .iter()
@@ -3044,7 +3037,7 @@ async fn imported_github_grant_lists_and_revokes_through_direct_management() {
         serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "expected reply",
             )
             .await
@@ -3206,7 +3199,7 @@ async fn vault_route_fixture() {
         return;
     };
     use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind, ProviderRole};
-    let connection = timeout(Duration::from_secs(5), async {
+    let connection = timeout(crate::bounded::HANG_GUARD, async {
         loop {
             if let Ok(connection) = connection_file::read(std::path::Path::new(&path)) {
                 break connection;

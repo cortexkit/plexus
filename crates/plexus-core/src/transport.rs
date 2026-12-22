@@ -567,7 +567,7 @@ impl MockHold {
 /// How long a held dispatch waits for its release before answering anyway, so
 /// a test that forgets to release fails on its assertions instead of hanging.
 #[cfg(any(test, feature = "test-support"))]
-const MOCK_HOLD_LIMIT: Duration = Duration::from_secs(30);
+const MOCK_HOLD_LIMIT: Duration = crate::bounded::HANG_GUARD;
 
 /// A per action/method queue of responses consumed in order across successive
 /// dispatches, used to model a transient failure followed by a success.

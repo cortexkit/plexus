@@ -23,7 +23,7 @@ async fn call_without_confirm(rig: &mut Rig, method: &str, params: Value) -> Fra
         .await;
     let reply = bounded::recv_within(
         rig.replies.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "app operation reply",
     )
     .await;

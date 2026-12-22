@@ -206,13 +206,9 @@ impl Fixture {
             .await
             .unwrap();
         serde_json::from_slice(
-            &recv_within(
-                replies.recv(),
-                std::time::Duration::from_secs(5),
-                "expected reply",
-            )
-            .await
-            .body,
+            &recv_within(replies.recv(), crate::bounded::HANG_GUARD, "expected reply")
+                .await
+                .body,
         )
         .unwrap()
     }

@@ -156,9 +156,8 @@ fn pr_ready_fixture_waits_for_credential_preparation_before_each_http_leg() {
             vec![pull(true), mutation(false, false)],
             move || {
                 if calls.fetch_add(1, Ordering::SeqCst) == delayed_leg {
-                    // Outlast the listener's ordinary wait to ensure that
-                    // it keeps listening during slow credential preparation.
-                    std::thread::sleep(crate::bounded::WAIT + Duration::from_millis(500));
+                    // Keep the listener idle during slow credential preparation.
+                    std::thread::sleep(Duration::from_millis(2500));
                 }
                 Ok(ready_token())
             },

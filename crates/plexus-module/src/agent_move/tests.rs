@@ -169,7 +169,7 @@ async fn participant_route_admits_only_the_unscoped_driver_and_uses_role_envelop
             .unwrap());
         let frame = crate::bounded::recv_within(
             reader.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "agent-data response",
         )
         .await;

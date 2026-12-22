@@ -3,7 +3,6 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use subc_protocol::session::{OperatorConfirmReply, OperatorConfirmRequest};
 use subc_protocol::{Frame, FrameType};
@@ -61,7 +60,7 @@ async fn forward(mut module: TcpStream, connection: ConnectionInfo, approvals: A
         &connection.key,
         &connection.daemon_id,
         &connection.daemon_ver,
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
     )
     .await
     .expect("authenticate module at fake confirmation peer");
@@ -69,7 +68,7 @@ async fn forward(mut module: TcpStream, connection: ConnectionInfo, approvals: A
     let mut daemon = TcpStream::connect((endpoint.host.as_str(), endpoint.port))
         .await
         .expect("connect confirmation peer to daemon");
-    authenticate_client(&mut daemon, &connection, Duration::from_secs(5))
+    authenticate_client(&mut daemon, &connection, crate::bounded::HANG_GUARD)
         .await
         .expect("authenticate confirmation peer at daemon");
     let (mut module_read, module_write) = module.into_split();

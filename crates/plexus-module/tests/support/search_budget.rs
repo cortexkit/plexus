@@ -213,7 +213,7 @@ impl Peer {
         route: &mut (TcpStream, (u16, u32)),
         query: &str,
     ) -> (Value, usize) {
-        timeout(Duration::from_secs(8), async {
+        timeout(crate::bounded::HANG_GUARD, async {
             // The daemon can list the Tracker before Service Connections gets
             // its own catalog update and finishes opening the budget route.
             self.bound.notified().await;
@@ -243,7 +243,7 @@ impl Peer {
     }
 
     async fn wait_usage(&self, count: usize) {
-        timeout(Duration::from_secs(8), async {
+        timeout(crate::bounded::HANG_GUARD, async {
             while self.calls("spend.event.ingest").len() < count {
                 self.usage_received.notified().await;
             }
@@ -654,7 +654,7 @@ async fn unpriced_search_checks_only_a_capable_tracker_and_reports_the_same_budg
     }
     let request_id = verdicts[1]["params"]["request_id"].as_str().unwrap();
     let reference = request_id.strip_prefix("plexus:ws:").unwrap();
-    timeout(Duration::from_secs(8), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         while !budget
             .calls("spend.event.ingest")
             .iter()
@@ -684,7 +684,7 @@ async fn unpriced_search_checks_only_a_capable_tracker_and_reports_the_same_budg
 }
 
 async fn wait_for_peer_state(client: &mut TcpStream, id: &str, running: bool) {
-    timeout(Duration::from_secs(5), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         loop {
             let reply = federated_control(client, 50, json!({"op":"catalog.list"})).await;
             let present = reply["modules"].as_array().unwrap().iter().any(|entry| {
@@ -872,7 +872,7 @@ async fn search_budget_verdict_controls_provider_key_reads() {
 
     budget.set_answer(Some(sample("verdict-refuse")));
     wire.disconnect();
-    timeout(Duration::from_secs(8), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         while wire.counts().2 < 2 {
             sleep(Duration::from_millis(10)).await;
         }
@@ -1075,7 +1075,7 @@ async fn wait_for_verdict(
     engine: &GovernanceEngine<CountingCredentials, MockTransport>,
     context: &str,
 ) {
-    timeout(Duration::from_secs(3), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         for n in 0.. {
             let args = json!({"query": format!("verdict {context} {n}")});
             if let Err(refusal) = service.search(engine, "direct", args.as_object().unwrap()) {
@@ -1452,7 +1452,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     // reads that change. Until then its budget route still holds the closed
     // route, and a search would rightly warn about an unavailable Tracker.
     // Search only once the route has read a snapshot without the Tracker.
-    timeout(Duration::from_secs(5), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         while warning_count(TRACKER_ABSENT) == absent_reads {
             sleep(Duration::from_millis(10)).await;
         }

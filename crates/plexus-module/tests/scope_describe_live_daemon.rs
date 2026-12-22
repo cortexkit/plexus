@@ -52,7 +52,7 @@ const READER: &str = "plexus-scope-reader";
 /// How long to wait for the `test-scope-owner` fixture to write its sync
 /// replies. Generous on purpose: the bound only has to catch a fixture that
 /// will never finish, and a tight one would fail on a loaded machine instead.
-const FIXTURE_DEADLINE: Duration = Duration::from_secs(60);
+const FIXTURE_DEADLINE: Duration = crate::bounded::HANG_GUARD;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn plexus_reads_live_ended_unknown_and_unsynced_scopes_from_a_real_daemon() {
@@ -284,7 +284,7 @@ impl ReaderModule {
         let writer_task = tokio::spawn(async move {
             while let Some(frame) = bounded::recv_option_within(
                 outbound.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "scope-describe outbound frame",
             )
             .await
@@ -441,7 +441,7 @@ async fn start_daemon() -> Daemon {
         .with_daemon_config_path(&daemon_config_path)
         .expect("load daemon config");
     let task = tokio::spawn(subc_daemon::bootstrap::run_with_config(config));
-    let connection = timeout(Duration::from_secs(30), async {
+    let connection = timeout(crate::bounded::HANG_GUARD, async {
         loop {
             if let Ok(connection) = connection_file::read(&connection_file_path) {
                 break connection;

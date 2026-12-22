@@ -2304,7 +2304,7 @@ fn a_retried_approval_on_the_wire_is_named_and_a_stop_starts_no_further_retry() 
     let legs = scheduler.vendor_leg_watch();
     let pass = std::thread::spawn(move || scheduler.run_pass(&[], now_ms()));
     assert!(
-        hold.wait_entered(std::time::Duration::from_secs(10)),
+        hold.wait_entered(bounded::HANG_GUARD),
         "the scheduler must retry an approval"
     );
     let leg = legs
@@ -2776,7 +2776,7 @@ fn a_concurrent_pair_with_one_approval_dispatches_exactly_once() {
         .into_iter()
         .map(|racer| {
             racer
-                .join_timeout(bounded::STORE_WORK_WAIT)
+                .join_timeout(bounded::HANG_GUARD)
                 .expect("racer completion")
         })
         .filter(|sent| *sent)

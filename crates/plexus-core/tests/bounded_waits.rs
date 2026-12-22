@@ -7,16 +7,26 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 #[test]
+fn the_default_worker_guard_allows_delayed_completion() {
+    let worker = bounded::Task::spawn(|| {
+        // Model a delayed worker without depending on runner load.
+        std::thread::sleep(Duration::from_millis(2500));
+        42
+    });
+    assert_eq!(worker.join().expect("delayed worker completes"), 42);
+}
+
+#[test]
 fn http_fixture_keeps_accepting_during_preparation_between_requests() {
     use std::io::{Read, Write};
     let (url, server) = http_server::FixedRequestServer::start(2, "slow preparation", |_, _| {
         "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
     });
     for _ in 0..2 {
-        std::thread::sleep(bounded::WAIT + Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(2500));
         let mut socket = std::net::TcpStream::connect(url.trim_start_matches("http://"))
             .expect("fixture must admit requests after preparation");
-        socket.set_read_timeout(Some(bounded::WAIT)).unwrap();
+        socket.set_read_timeout(Some(bounded::HANG_GUARD)).unwrap();
         socket
             .write_all(b"GET / HTTP/1.1\r\nHost: fixture\r\n\r\n")
             .unwrap();
@@ -47,7 +57,7 @@ fn killed_test_service_is_reaped_within_its_deadline() {
         .expect("start test service");
     let status = bounded::kill_and_wait_within(
         &mut child,
-        Duration::from_secs(2),
+        bounded::HANG_GUARD,
         "test service cleanup deadline",
     )
     .expect("killed test service must be reaped");
@@ -63,7 +73,7 @@ async fn assert_missing_reply_is_bounded(expected: &'static str) {
     let task = tokio::spawn(async move {
         bounded::recv_within(receiver.recv(), Duration::from_millis(50), expected).await;
     });
-    let failure = tokio::time::timeout(Duration::from_secs(1), task)
+    let failure = tokio::time::timeout(bounded::HANG_GUARD, task)
         .await
         .expect("bounded receive helper exceeded its watchdog")
         .expect_err("a receive with no reply must panic at its deadline");
@@ -112,7 +122,7 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
             );
         }))
     });
-    let result = worker.join_timeout(Duration::from_secs(5));
+    let result = worker.join_timeout(bounded::HANG_GUARD);
     let descendant = std::fs::read_to_string(&descendant_file).expect("descendant pid file");
     let group = std::fs::read_to_string(&group_file).expect("child group pid file");
     let cleanup = || {
@@ -120,7 +130,7 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
         cleanup.args(["-KILL", "--", &format!("-{}", group.trim())]);
         let _ = bounded::child_output_within(
             &mut cleanup,
-            Duration::from_secs(2),
+            bounded::HANG_GUARD,
             "clean up leaked child process group",
         );
     };
@@ -151,11 +161,11 @@ fn child_with_pipe_holding_descendant_is_killed_at_its_deadline() {
     // not its orphaned descendant, which ps can still see as runnable while
     // it exits. Observe termination within a separate bounded grace period;
     // do not send another signal until after recording a genuine leak.
-    let exit_deadline = Instant::now() + Duration::from_secs(2);
+    let exit_deadline = Instant::now() + bounded::HANG_GUARD;
     let (descendant_still_running, state) = loop {
         let output = bounded::child_output_within(
             &mut probe,
-            Duration::from_secs(2),
+            bounded::HANG_GUARD,
             "check descendant process state",
         )
         .expect("run process-state check");

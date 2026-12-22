@@ -36,7 +36,7 @@ async fn loopback() -> (
     Arc<tokio::sync::Notify>,
     tokio::task::JoinHandle<()>,
 ) {
-    loopback_with_deadlines(Duration::from_secs(3), Duration::from_secs(10)).await
+    loopback_with_deadlines(crate::bounded::HANG_GUARD, crate::bounded::HANG_GUARD).await
 }
 
 async fn loopback_with_deadlines(
@@ -839,14 +839,17 @@ async fn task_publishes_the_whole_outbox_when_the_connector_home_is_lost() {
         });
         let (shutdown, stop) = mpsc::channel(1);
         let task = spawn_outbox_drain(state, stop, factory);
-        tokio::time::timeout(Duration::from_secs(2), opened.notified())
+        tokio::time::timeout(crate::bounded::HANG_GUARD, opened.notified())
             .await
             .unwrap();
-        // Allow the drain to finish its batch after the claim is lost.
-        // The join timeout makes broken shutdown cancellation fail instead of hanging.
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        tokio::time::timeout(
+            crate::bounded::HANG_GUARD,
+            wait_for_outbox_empty(&store, 50),
+        )
+        .await
+        .expect("the drain finishes its batch after the claim is lost");
         drop(shutdown);
-        tokio::time::timeout(Duration::from_secs(2), task)
+        tokio::time::timeout(crate::bounded::HANG_GUARD, task)
             .await
             .unwrap()
             .unwrap();
@@ -886,11 +889,11 @@ async fn task_stop_cancels_connection_setup() {
     let (shutdown, stop) = mpsc::channel(1);
     let entered = Arc::new(tokio::sync::Notify::new());
     let task = spawn_outbox_drain(state, stop, Arc::new(Pending(entered.clone())));
-    tokio::time::timeout(Duration::from_secs(3), entered.notified())
+    tokio::time::timeout(crate::bounded::HANG_GUARD, entered.notified())
         .await
         .unwrap();
     drop(shutdown);
-    tokio::time::timeout(Duration::from_secs(1), task)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
         .unwrap()
         .unwrap();
@@ -962,10 +965,11 @@ impl SessionFactory for CountingSessions {
     }
 }
 
-// Check scheduling separately from durable marker commits: ordinary parallel
-// suites can delay a SQLite COMMIT for seconds even after the notice was sent.
-const OUTBOX_WAKE_DEADLINE: Duration = Duration::from_secs(3);
-const OUTBOX_DRAIN_DEADLINE: Duration = Duration::from_secs(20);
+// Startup and commit wakes must beat the outbox's 30-second fallback pass.
+const OUTBOX_WAKE_DEADLINE: Duration = Duration::from_secs(20);
+const OUTBOX_DRAIN_DEADLINE: Duration = crate::bounded::HANG_GUARD;
+// Paused-time recovery tests observe the next reconnect backoff, not a later retry.
+const OUTBOX_RETRY_OBSERVATION_BOUND: Duration = Duration::from_secs(20);
 
 #[tokio::test]
 async fn idle_reader_setup_failure_keeps_publisher_healthy() {
@@ -988,7 +992,7 @@ async fn idle_reader_setup_failure_keeps_publisher_healthy() {
     let factory = Arc::new(MissingReaderSession(std::sync::atomic::AtomicUsize::new(0)));
     let (shutdown, stop) = mpsc::channel(1);
     let task = spawn_outbox_drain(state.clone(), stop, factory.clone());
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         while factory.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
@@ -1083,7 +1087,7 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
     };
 
     assert_eq!(
-        tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+        tokio::time::timeout(OUTBOX_RETRY_OBSERVATION_BOUND, results.recv())
             .await
             .expect("initial connection attempt")
             .map(|(_, ready)| ready),
@@ -1105,7 +1109,7 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
     assert_eq!(store.drain_event_outbox(50).unwrap().len(), 1);
 
     factory.ready.store(true, Ordering::SeqCst);
-    while !tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+    while !tokio::time::timeout(OUTBOX_RETRY_OBSERVATION_BOUND, results.recv())
         .await
         .expect("drain attempted to reconnect")
         .expect("drain task is still running")
@@ -1138,7 +1142,7 @@ fn bus_health(
 async fn next_open_attempt(
     results: &mut mpsc::UnboundedReceiver<(tokio::time::Instant, bool)>,
 ) -> (tokio::time::Instant, bool) {
-    tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+    tokio::time::timeout(OUTBOX_RETRY_OBSERVATION_BOUND, results.recv())
         .await
         .expect("drain attempted to connect")
         .expect("drain task is still running")
@@ -1284,7 +1288,7 @@ async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
             entered: entered.clone(),
         }),
     );
-    tokio::time::timeout(OUTBOX_WAKE_DEADLINE, async {
+    let woke = tokio::time::timeout(OUTBOX_WAKE_DEADLINE, async {
         loop {
             let subc_protocol::session::ModuleControlResponse::HealthCheck { metrics, .. } =
                 state.health.report()
@@ -1296,14 +1300,17 @@ async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        entered.notified().await;
+        wait_for_outbox_empty(&store, 50).await;
     })
-    .await
-    .unwrap();
-    let woke = tokio::time::timeout(OUTBOX_WAKE_DEADLINE, entered.notified()).await;
+    .await;
     assert!(!home.held());
     drop(shutdown);
-    task.await.unwrap();
-    woke.expect("the drain must run without the connector home");
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
+        .await
+        .unwrap()
+        .unwrap();
+    woke.expect("the drain must run at startup without the connector home");
 }
 
 async fn wait_for_outbox_empty(store: &Arc<PlexusStore>, limit: usize) {
@@ -1344,7 +1351,7 @@ async fn task_waits_idle_then_publishes_committed_event_before_fallback() {
             entered: entered.clone(),
         }),
     );
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(OUTBOX_WAKE_DEADLINE, async {
         while state.health.last_publish_error().is_some() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -1373,7 +1380,7 @@ async fn task_waits_idle_then_publishes_committed_event_before_fallback() {
         None
     };
     drop(shutdown);
-    tokio::time::timeout(Duration::from_secs(2), task)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
         .unwrap()
         .unwrap();
@@ -1408,7 +1415,7 @@ async fn task_repeats_full_batches_without_waiting_for_another_wake() {
     }
     // Consume the coalesced insert permit so only the initial startup pass
     // and full-batch continuation can publish the fifty-first row.
-    tokio::time::timeout(Duration::from_secs(1), store.outbox_committed())
+    tokio::time::timeout(crate::bounded::HANG_GUARD, store.outbox_committed())
         .await
         .unwrap();
     let publisher = MockPublisher::default();
@@ -1427,9 +1434,9 @@ async fn task_repeats_full_batches_without_waiting_for_another_wake() {
         }),
     );
     let drained =
-        tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, wait_for_outbox_empty(&store, 100)).await;
+        tokio::time::timeout(OUTBOX_WAKE_DEADLINE, wait_for_outbox_empty(&store, 100)).await;
     drop(shutdown);
-    tokio::time::timeout(Duration::from_secs(2), task)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
         .unwrap()
         .unwrap();
@@ -1497,6 +1504,7 @@ async fn task_stop_cancels_real_ack_wait_and_leaves_marker_pending() {
         .expect("notice before stop deadline")
         .unwrap();
     drop(shutdown);
+    // Shutdown must cancel the publish rather than let the publisher's ACK timeout expire.
     tokio::time::timeout(Duration::from_secs(1), task)
         .await
         .expect("stop must cancel real ack wait")
@@ -1509,10 +1517,6 @@ async fn task_stop_cancels_real_ack_wait_and_leaves_marker_pending() {
         .is_none());
     server.abort();
 }
-
-// Start transport deadlines at publish entry, not at the preceding SQLite
-// read. A slow blocking-worker dispatch is not a slow NATS publication.
-const REAL_NATS_STEP_DEADLINE: Duration = Duration::from_secs(6);
 
 struct AckObservedPublisher {
     inner: NatsEventPublisher,
@@ -1565,7 +1569,7 @@ fn real_nats_adapter_tolerates_delayed_outbox_read_before_publish() {
         .unwrap();
     runtime.block_on(assert_real_nats_ack_ordering(
         "real_adapter_delayed_read",
-        REAL_NATS_STEP_DEADLINE + Duration::from_secs(1),
+        Duration::from_secs(7),
     ));
 }
 
@@ -1581,9 +1585,9 @@ async fn assert_real_nats_ack_ordering(name: &str, outbox_read_delay: Duration) 
         "owner/repo",
         &json!({}),
     );
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         let (url, _auth, mut received, ack, server) =
-            loopback_with_deadlines(REAL_NATS_STEP_DEADLINE, Duration::from_secs(30)).await;
+            loopback_with_deadlines(crate::bounded::HANG_GUARD, crate::bounded::HANG_GUARD).await;
         let (connection, account) = test_connection(url).await;
         let acked = Arc::new(tokio::sync::Notify::new());
         let started = Arc::new(tokio::sync::Notify::new());
@@ -1603,7 +1607,7 @@ async fn assert_real_nats_ack_ordering(name: &str, outbox_read_delay: Duration) 
                 started_tx.send(()).unwrap();
                 std::thread::sleep(outbox_read_delay);
             });
-            tokio::time::timeout(REAL_NATS_STEP_DEADLINE, started_rx)
+            tokio::time::timeout(crate::bounded::HANG_GUARD, started_rx)
                 .await
                 .expect("delayed outbox worker start deadline")
                 .unwrap();
@@ -1614,7 +1618,7 @@ async fn assert_real_nats_ack_ordering(name: &str, outbox_read_delay: Duration) 
         tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, started.notified())
             .await
             .expect("outbox preparation must reach the publisher");
-        tokio::time::timeout(REAL_NATS_STEP_DEADLINE, received.recv())
+        tokio::time::timeout(crate::bounded::HANG_GUARD, received.recv())
             .await
             .expect("real adapter must send notice")
             .expect("server observes HPUB");
@@ -1623,7 +1627,7 @@ async fn assert_real_nats_ack_ordering(name: &str, outbox_read_delay: Duration) 
         ack.notify_one();
         // Observe the transport receipt before waiting for SQLite's durable
         // stamp. Disk latency after an ack is not JetStream ack latency.
-        tokio::time::timeout(REAL_NATS_STEP_DEADLINE, acked.notified())
+        tokio::time::timeout(crate::bounded::HANG_GUARD, acked.notified())
             .await
             .expect("ack completion deadline");
         assert_eq!(
@@ -1636,7 +1640,7 @@ async fn assert_real_nats_ack_ordering(name: &str, outbox_read_delay: Duration) 
         );
         assert!(published_at(&store, &key).await.is_some());
         if let Some(worker) = delayed_worker {
-            tokio::time::timeout(REAL_NATS_STEP_DEADLINE, worker)
+            tokio::time::timeout(crate::bounded::HANG_GUARD, worker)
                 .await
                 .expect("delayed outbox worker completion deadline")
                 .unwrap();
@@ -2217,7 +2221,7 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
     );
     // Schema migration and fixture writes are not a JetStream exchange.
     // Start the transport watchdog only once the database is ready.
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
             let data = Scratch::directory("real-v2-nats-data");
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
@@ -2226,7 +2230,7 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
             impl Drop for Server {
                 fn drop(&mut self) {
                     if let Err(error) = crate::bounded::kill_and_wait_within(
-                        &mut self.0, Duration::from_secs(2), "real JetStream server cleanup deadline",
+                        &mut self.0, crate::bounded::HANG_GUARD, "real JetStream server cleanup deadline",
                     ) {
                         if std::thread::panicking() {
                             eprintln!(warn bus: "{error}");
@@ -2255,14 +2259,14 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
                     .expect("nats-server must be installed for the JetStream regression test"),
             );
             let url = format!("nats://127.0.0.1:{port}");
-            let client = tokio::time::timeout(Duration::from_secs(3), async {
+            let client = tokio::time::timeout(crate::bounded::HANG_GUARD, async {
                 loop {
                     if let Ok(client) = async_nats::connect(&url).await {
                         break client;
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-            }).await.expect("real JetStream server startup deadline: nats-server did not accept connections within 3 seconds");
+            }).await.expect("real JetStream server startup deadline: nats-server did not accept connections before the test hang guard expired");
             let (connection, account) = test_connection(url).await;
             let context = async_nats::jetstream::new(client);
             let mut stream = context

@@ -7,7 +7,7 @@ use tokio::{
     time::timeout,
 };
 
-pub(crate) const LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const LIMIT: Duration = crate::bounded::HANG_GUARD;
 pub(crate) const EPOCH: u32 = 7;
 
 pub(crate) async fn recv(socket: &mut TcpStream) -> Frame {

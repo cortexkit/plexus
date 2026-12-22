@@ -1574,7 +1574,7 @@ mod ckcred_wire_tests {
         assert_eq!(credential.record_version, 9);
         source.report_id_auth_failure(std::str::from_utf8(handle).unwrap(), 401);
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
         loop {
             if peer.calls.lock().expect("call log lock").len() >= 2 {
                 break;
@@ -1667,7 +1667,7 @@ mod ckcred_wire_tests {
             source.report_scoped_auth_failure("ckcred:fixture", 401);
             done.send(()).unwrap();
         });
-        let returned = finished.recv_timeout(std::time::Duration::from_millis(250));
+        let returned = finished.recv_timeout(crate::bounded::HANG_GUARD);
         *peer.held.lock().unwrap() = false;
         peer.released.notify_all();
         reporter.join().unwrap();
@@ -1698,7 +1698,7 @@ mod ckcred_wire_tests {
     }
 
     fn wait_for_reports(peer: &ReportPeer, count: usize) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
         while peer.threads.lock().expect("thread log lock").len() < count {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -1739,7 +1739,7 @@ mod ckcred_wire_tests {
             }
             let _ = done.send(());
         });
-        let returned = finished.recv_timeout(std::time::Duration::from_secs(5));
+        let returned = finished.recv_timeout(crate::bounded::HANG_GUARD);
         *peer.held.lock().expect("held lock") = false;
         peer.released.notify_all();
         assert!(returned.is_ok(), "reporting blocked the caller");
@@ -1748,7 +1748,7 @@ mod ckcred_wire_tests {
         // report was dropped.
         wait_for_reports(&peer, 1);
         drop(source);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
         while Arc::strong_count(&peer) > 1 {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -1814,7 +1814,7 @@ mod report_diagnostic_tests {
             source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 403);
             source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 401);
             source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 401);
-            rx.recv_timeout(std::time::Duration::from_secs(3))
+            rx.recv_timeout(crate::bounded::HANG_GUARD)
                 .expect("second report proves the first reporting-loop iteration finished");
             return;
         }

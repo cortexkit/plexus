@@ -1,4 +1,5 @@
 use super::*;
+use crate::bounded::HANG_GUARD as HANDOFF_WAIT;
 use crate::credentials::StubCredentialSource;
 use crate::federated::FederatedCaller;
 use crate::storage::{plexus_store_descriptor, CatalogActionInput};
@@ -7,11 +8,6 @@ use serde_json::json;
 use subc_protocol::scope::{FederatedAttributes, FederatedPeerClass};
 
 type Engine = GovernanceEngine<StubCredentialSource, MockTransport>;
-
-/// How long a test waits for a thread it holds at a hook, or for that hook to
-/// be released. A slow CI runner can take seconds between two steps of the
-/// test, so this is generous; it only stops a broken test from hanging.
-const HANDOFF_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[path = "governance_federated_standing_tests.rs"]
 mod standing;

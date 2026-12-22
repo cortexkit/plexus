@@ -175,7 +175,7 @@ impl SqliteStore {
         let (tickets, _) = self
             .writers
             .changed
-            .wait_timeout_while(tickets, std::time::Duration::from_secs(5), |tickets| {
+            .wait_timeout_while(tickets, crate::bounded::HANG_GUARD, |tickets| {
                 tickets.next.wrapping_sub(tickets.serving) < 2
             })
             .unwrap();

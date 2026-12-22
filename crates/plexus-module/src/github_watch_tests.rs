@@ -898,7 +898,7 @@ async fn a_public_recheck_on_the_wire_is_named_and_a_stop_starts_no_further_one(
     let legs = scheduler.vendor_leg_watch();
     let pass = std::thread::spawn(move || scheduler.run_pass(&[], plexus_core::now_ms()));
     assert!(
-        hold.wait_entered(std::time::Duration::from_secs(10)),
+        hold.wait_entered(crate::bounded::HANG_GUARD),
         "the scheduler must recheck a repository"
     );
     let leg = legs

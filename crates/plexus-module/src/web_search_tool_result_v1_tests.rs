@@ -239,7 +239,7 @@ async fn handler_body(
     .unwrap();
     let ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "web search fixture bind",
     )
     .await;
@@ -269,7 +269,7 @@ async fn handler_body(
     .unwrap();
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "web search fixture response",
     )
     .await;

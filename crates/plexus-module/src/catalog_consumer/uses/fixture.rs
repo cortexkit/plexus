@@ -75,6 +75,7 @@ impl Harness {
     }
 
     pub async fn next(&mut self, method: &str) -> Request {
+        // These tests use paused time: do not skip past longer retry backoffs.
         let request = tokio::time::timeout(Duration::from_secs(5), self.calls.recv())
             .await
             .unwrap_or_else(|_| panic!("reporter never called {method}"))

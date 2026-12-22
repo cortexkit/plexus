@@ -112,7 +112,7 @@ fn change_while_waiting<T: Pooled, R: Send>(
     std::thread::scope(|scope| {
         let call = engine.transport().while_busy(|waiting| {
             let call = scope.spawn(call);
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + crate::bounded::HANG_GUARD;
             while !waiting() {
                 assert!(
                     !call.is_finished(),

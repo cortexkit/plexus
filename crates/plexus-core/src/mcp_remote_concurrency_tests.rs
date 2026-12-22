@@ -11,7 +11,7 @@ use std::thread;
 /// failure being caught is waiting forever, and a generous bound costs nothing
 /// when the step proceeds at once; a tight one only turns a loaded host into a
 /// false "serialized" verdict.
-const MUST_PROGRESS: Duration = Duration::from_secs(5);
+const MUST_PROGRESS: Duration = crate::bounded::HANG_GUARD;
 
 fn vendor(
     arrived: mpsc::Sender<()>,
@@ -37,12 +37,10 @@ fn vendor(
                     .contains("mcp-session-id: vendor-session"));
                 arrived.send(()).unwrap();
                 if let Some(release) = &release {
-                    // Longer than every MUST_PROGRESS wait a red run spends
-                    // before releasing, and shorter than the client's 30 s
-                    // request timeout, so a serialized pool fails on its own
-                    // assertion rather than on this gate.
+                    // Fail if the test never releases the busy request; do not
+                    // send a reply that could be mistaken for an explicit release.
                     release
-                        .recv_timeout(Duration::from_secs(25))
+                        .recv_timeout(crate::bounded::HANG_GUARD)
                         .expect("release gated MCP RPC");
                 }
                 response(
@@ -87,7 +85,7 @@ impl BusyConnection {
         transport.register_config("busy", config);
         let call = dispatch(Arc::clone(&transport), "busy");
         requests
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(crate::bounded::HANG_GUARD)
             .expect("first vendor reached its gated tools/call");
         Self {
             transport,
@@ -99,7 +97,7 @@ impl BusyConnection {
 
     fn finish(self) {
         self.release.send(()).unwrap();
-        let result = self.call.join_timeout(Duration::from_secs(5)).unwrap();
+        let result = self.call.join_timeout(crate::bounded::HANG_GUARD).unwrap();
         assert!(
             result.response.is_some(),
             "first RPC must complete: {result:?}"
@@ -128,8 +126,8 @@ fn mcp_sweep_and_other_connection_dispatch_progress_during_a_busy_rpc() {
 
     // Always release and join the gated vendor before reporting a red control.
     busy.finish();
-    sweep.join_timeout(Duration::from_secs(5)).unwrap();
-    let result = other_call.join_timeout(Duration::from_secs(5)).unwrap();
+    sweep.join_timeout(crate::bounded::HANG_GUARD).unwrap();
+    let result = other_call.join_timeout(crate::bounded::HANG_GUARD).unwrap();
     other_vendor.join().unwrap();
     assert!(
         sweep_result.is_ok(),
@@ -192,8 +190,8 @@ fn mcp_reconnect_waits_only_for_its_own_busy_connection() {
     let other_started = requests.recv_timeout(MUST_PROGRESS);
 
     busy.finish();
-    reconnect.join_timeout(Duration::from_secs(5)).unwrap();
-    let result = other_call.join_timeout(Duration::from_secs(5)).unwrap();
+    reconnect.join_timeout(crate::bounded::HANG_GUARD).unwrap();
+    let result = other_call.join_timeout(crate::bounded::HANG_GUARD).unwrap();
     other_vendor.join().unwrap();
     assert!(
         reconnect_started,
@@ -212,7 +210,7 @@ fn mcp_reconnect_waits_only_for_its_own_busy_connection() {
         "second RPC must complete: {result:?}"
     );
     assert!(
-        reconnects.recv_timeout(crate::bounded::WAIT).is_ok(),
+        reconnects.recv_timeout(crate::bounded::HANG_GUARD).is_ok(),
         "reconnect must finish after its RPC is released"
     );
     let state = entry.lock().unwrap();

@@ -31,7 +31,7 @@ impl SilentVendor {
                 let _ = entered.send(connection_id);
                 // Nothing is ever sent on `release`; dropping it ends this
                 // wait at once, for this connection and every later one.
-                let _ = released.recv_timeout(std::time::Duration::from_secs(30));
+                let _ = released.recv_timeout(crate::bounded::HANG_GUARD);
                 drop(stream);
             }
         });
@@ -83,7 +83,7 @@ fn probed_state(connections: &[(&str, &str)]) -> Arc<ModuleState> {
 
 /// Wait on a blocking channel without holding up the runtime.
 async fn first_probe(entered: std::sync::mpsc::Receiver<&'static str>) -> &'static str {
-    tokio::task::spawn_blocking(move || entered.recv_timeout(std::time::Duration::from_secs(20)))
+    tokio::task::spawn_blocking(move || entered.recv_timeout(crate::bounded::HANG_GUARD))
         .await
         .expect("wait for a probe")
         .expect("the scheduler's health probe must reach a vendor")
@@ -187,7 +187,7 @@ async fn a_stopping_scheduler_starts_no_new_health_probe() {
     // connection at once instead of hanging on it.
     first.release();
     second.release();
-    tokio::time::timeout(std::time::Duration::from_secs(20), task)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
         .expect("the scheduler stops once the held probe returns")
         .expect("the scheduler task ends cleanly");

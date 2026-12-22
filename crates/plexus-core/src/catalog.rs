@@ -2451,7 +2451,7 @@ mod tests {
         barrier.wait();
         let results: Vec<_> = callers
             .into_iter()
-            .map(|caller| caller.join_timeout(Duration::from_secs(30)).unwrap())
+            .map(|caller| caller.join_timeout(crate::bounded::HANG_GUARD).unwrap())
             .collect();
         assert_eq!(
             results

@@ -1,7 +1,6 @@
 use super::*;
 use crate::test_fixtures::revoke_basal_github_bot_default;
 use plexus_core::{storage::github_store::GithubImportRow, test_scratch::Scratch, MockTransport};
-use std::time::Duration;
 
 fn fixture() -> (
     Arc<ModuleState>,
@@ -264,7 +263,7 @@ async fn example_replays_exact_request_and_reply_bytes() {
         .unwrap();
     let reply = recv_within(
         responses.recv(),
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "binding list example",
     )
     .await;

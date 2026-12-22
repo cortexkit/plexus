@@ -1390,7 +1390,7 @@ mod tests {
                 self.release
                     .lock()
                     .unwrap()
-                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .recv_timeout(crate::bounded::HANG_GUARD)
                     .expect("release the in-flight poll");
                 std::thread::sleep(std::time::Duration::from_millis(350));
                 crate::transport::TransportResponse::success(
@@ -1416,7 +1416,7 @@ mod tests {
         let task =
             crate::bounded::Task::spawn(move || scheduler.run_pass_report(&principals(), now_ms()));
         started
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(crate::bounded::HANG_GUARD)
             .expect("pass must enter a real poll before shutdown");
         stopping.store(true, Ordering::Relaxed);
         // Queue releases for later polls too, so removing the stop check runs

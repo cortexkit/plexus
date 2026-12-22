@@ -461,7 +461,6 @@ async fn governance_fences_generic_handle_reads_before_vault_and_after_mint() {
     use plexus_core::github::credential::test_support::ScriptedPolicyToken;
     use plexus_core::TransportOutcome;
     use std::sync::mpsc;
-    use std::time::Duration;
     struct Registry(AtomicBool);
     impl AgentRegistry for Registry {
         fn lookup(&self, _: &str) -> AgentLookup {
@@ -498,7 +497,7 @@ async fn governance_fences_generic_handle_reads_before_vault_and_after_mint() {
             resume
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(crate::bounded::HANG_GUARD)
                 .unwrap();
             Ok(plexus_core::ResolvedCredential::anonymous())
         }));
@@ -524,7 +523,7 @@ async fn governance_fences_generic_handle_reads_before_vault_and_after_mint() {
             )
         }
     });
-    tokio::task::spawn_blocking(move || minted.recv_timeout(Duration::from_secs(5)).unwrap())
+    tokio::task::spawn_blocking(move || minted.recv_timeout(crate::bounded::HANG_GUARD).unwrap())
         .await
         .unwrap();
     let peers = PeersFixture::default();

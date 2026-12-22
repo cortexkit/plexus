@@ -333,7 +333,7 @@ impl Fixture {
         serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "response frame",
             )
             .await
@@ -461,7 +461,7 @@ fn different_connection_facade_calls_progress_during_a_rest_pool_sweep() {
     };
     let (first_url, first_server) = test_http::FixedRequestServer::start(1, "first vendor", move |_, _| {
         first_arrived.blocking_send(()).unwrap();
-        first_release.recv_timeout(Duration::from_secs(60)).expect("release first vendor");
+        first_release.recv_timeout(crate::bounded::HANG_GUARD).expect("release first vendor");
         response()
     });
     let configure = |connection, url| {
@@ -501,7 +501,7 @@ fn different_connection_facade_calls_progress_during_a_rest_pool_sweep() {
     let (writer, mut responses) = mpsc::channel(2);
     handle_frame(frame(1, json!({"name": "web_search", "arguments": {"query": "slow vendor"}})),
         &writer, &state, &routes).await.unwrap();
-    recv_within(first_requests.recv(), Duration::from_secs(5), "first vendor request").await;
+    recv_within(first_requests.recv(), crate::bounded::HANG_GUARD, "first vendor request").await;
 
     // web_search refuses a search when the caller can reach more than one search
     // connection (backend_ambiguous). So the second connection is added only
@@ -519,10 +519,10 @@ fn different_connection_facade_calls_progress_during_a_rest_pool_sweep() {
     let sweep_worker = std::thread::spawn(move || {
         let _ = swept.send(sweep_rest.sweep_idle());
     });
-    let sweep_result = tokio::time::timeout(Duration::from_secs(5), &mut sweep).await;
+    let sweep_result = tokio::time::timeout(crate::bounded::HANG_GUARD, &mut sweep).await;
     let (second_url, second_server) = test_http::FixedRequestServer::start(1, "second vendor", move |_, _| {
         second_arrived.blocking_send(()).unwrap();
-        second_release.recv_timeout(Duration::from_secs(60)).expect("release second vendor");
+        second_release.recv_timeout(crate::bounded::HANG_GUARD).expect("release second vendor");
         response()
     });
     configure("conn-other", second_url);
@@ -531,7 +531,7 @@ fn different_connection_facade_calls_progress_during_a_rest_pool_sweep() {
     }})), &writer, &state, &routes).await.unwrap();
     // The first vendor stays gated throughout this wait. Extra headroom for the
     // second call's durable governance writes cannot hide pool serialization.
-    let second_started = tokio::time::timeout(Duration::from_secs(20), second_requests.recv()).await;
+    let second_started = tokio::time::timeout(crate::bounded::HANG_GUARD, second_requests.recv()).await;
 
     // Both calls should be at their vendors at once. If they were serialized,
     // the second would never start while the first is held, and joining with the
@@ -541,12 +541,12 @@ fn different_connection_facade_calls_progress_during_a_rest_pool_sweep() {
     let _ = release_second.send(());
     let mut valid_replies = true;
     for _ in 0..2 {
-        let reply = recv_within(responses.recv(), Duration::from_secs(20), "facade response").await;
+        let reply = recv_within(responses.recv(), crate::bounded::HANG_GUARD, "facade response").await;
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
         valid_replies &= body.get("result").is_some();
     }
     if sweep_result.is_err() {
-        recv_within(async { Some(sweep.await.unwrap()) }, Duration::from_secs(5), "pool sweep").await;
+        recv_within(async { Some(sweep.await.unwrap()) }, crate::bounded::HANG_GUARD, "pool sweep").await;
     }
     let (first_joined, second_joined) = blocking_section(|| {
         sweep_worker.join().unwrap();
@@ -1365,7 +1365,7 @@ impl Fixture {
         serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "response frame",
             )
             .await
@@ -3475,7 +3475,6 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
         test_support::{display_catalog, stub, Event},
         WEB_SEARCH_PIN,
     };
-    use std::time::Duration;
     use subc_protocol::{BindIdentity, RouteTarget};
 
     let fixture = Fixture::new("tool-display-worker");
@@ -3530,7 +3529,7 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
     )
     .await
     .unwrap();
-    let ack = recv_within(responses.recv(), Duration::from_secs(5), "worker bind").await;
+    let ack = recv_within(responses.recv(), crate::bounded::HANG_GUARD, "worker bind").await;
     assert_eq!(ack.header.ty, FrameType::Response);
     assert!(routes.binding(41, 1).unwrap().unwrap().reads_tool_result_v1);
 
@@ -3555,7 +3554,7 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
 
     let reply = recv_within(
         responses.recv(),
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "worker search reply",
     )
     .await;
@@ -3575,7 +3574,7 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
     assert!(matches!(
         recv_within(
             events.recv(),
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "display discovery for worker call"
         )
         .await,
@@ -3587,7 +3586,7 @@ async fn tool_display_records_a_successful_keyed_worker_search() {
         params,
     } = recv_within(
         events.recv(),
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "worker display.write",
     )
     .await
@@ -3610,7 +3609,7 @@ async fn tool_display_writes_the_query_before_search_dispatch() {
         test_support::{check_live_record, display_catalog, stub, Event},
         WEB_SEARCH_PIN,
     };
-    use std::{sync::Mutex, time::Duration};
+    use std::sync::Mutex;
 
     for (call_key, refusal) in [
         ("sample-web-running-success", false),
@@ -3633,7 +3632,7 @@ async fn tool_display_writes_the_query_before_search_dispatch() {
                 Arc::new(move || {
                     if let Some((entered, wait)) = gate.lock().unwrap().take() {
                         entered.blocking_send(()).unwrap();
-                        wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                        wait.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
                     }
                     NOW_MS
                 }),
@@ -3660,16 +3659,16 @@ async fn tool_display_writes_the_query_before_search_dispatch() {
                 .await
         });
 
-        recv_within(entry.recv(), Duration::from_secs(5), "search entry").await;
+        recv_within(entry.recv(), crate::bounded::HANG_GUARD, "search entry").await;
         assert!(matches!(
-            recv_within(events.recv(), Duration::from_secs(5), "start discovery").await,
+            recv_within(events.recv(), crate::bounded::HANG_GUARD, "start discovery").await,
             Event::Catalog
         ));
         let Event::Write {
             module_id,
             operation,
             params: start,
-        } = recv_within(events.recv(), Duration::from_secs(5), "start record").await
+        } = recv_within(events.recv(), crate::bounded::HANG_GUARD, "start record").await
         else {
             panic!("expected a start write before dispatch");
         };
@@ -3686,7 +3685,7 @@ async fn tool_display_writes_the_query_before_search_dispatch() {
         let reply = call.await.unwrap();
         assert_eq!(reply["isError"], refusal, "{reply}");
         let end = loop {
-            match recv_within(events.recv(), Duration::from_secs(5), "end record").await {
+            match recv_within(events.recv(), crate::bounded::HANG_GUARD, "end record").await {
                 Event::Write { params, .. } => break params,
                 Event::Finished => (),
                 other => panic!("unexpected display event: {other:?}"),
@@ -3724,20 +3723,10 @@ async fn capture_web_display_write(fixture: &Fixture, call_key: &str, arguments:
         )
         .await;
     assert!(matches!(
-        recv_within(
-            events.recv(),
-            std::time::Duration::from_secs(5),
-            "catalog read"
-        )
-        .await,
+        recv_within(events.recv(), crate::bounded::HANG_GUARD, "catalog read").await,
         Event::Catalog
     ));
-    let event = recv_within(
-        events.recv(),
-        std::time::Duration::from_secs(5),
-        "display write",
-    )
-    .await;
+    let event = recv_within(events.recv(), crate::bounded::HANG_GUARD, "display write").await;
     let Event::Write {
         module_id,
         operation,
@@ -3751,7 +3740,7 @@ async fn capture_web_display_write(fixture: &Fixture, call_key: &str, arguments:
     assert!(matches!(
         recv_within(
             events.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "write completion"
         )
         .await,

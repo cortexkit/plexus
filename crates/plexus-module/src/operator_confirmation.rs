@@ -441,7 +441,7 @@ pub(crate) async fn approving_test_peer(
     writer: &mpsc::Sender<Frame>,
     pending: &PendingControlReplies,
 ) {
-    while let Some(frame) = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+    while let Some(frame) = tokio::time::timeout(crate::bounded::HANG_GUARD, requests.recv())
         .await
         .expect("test peer request deadline")
     {

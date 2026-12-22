@@ -3,7 +3,6 @@ use crate::storage::{open_sqlite, MIGRATIONS};
 use cortexkit_store::StorageDescriptor;
 use cortexkit_store_types::{Isolation, StorageBackend};
 use std::sync::{mpsc, Arc, Barrier};
-use std::time::Duration;
 
 // These are exact UTC month boundaries, not durations approximating a month.
 const FEBRUARY: i64 = 1_706_745_600_000; // 2024-02-01T00:00:00Z
@@ -288,7 +287,7 @@ fn concurrent_reservations_cannot_overshoot_the_remaining_allowance() {
     let mut exhausted = 0;
     for _ in 0..8 {
         match rx
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(crate::bounded::HANG_GUARD)
             .expect("reservation worker deadline")
             .unwrap()
         {

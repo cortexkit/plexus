@@ -29,7 +29,7 @@ async fn describe_sends_one_request_and_reads_the_matching_reply() {
         async move {
             let request = crate::bounded::recv_within(
                 outbound.recv(),
-                Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "scope.describe request frame",
             )
             .await;
@@ -153,7 +153,7 @@ async fn describe_against(
     let responder = tokio::spawn(async move {
         let Some(request) = crate::bounded::recv_option_within(
             outbound.recv(),
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "scope.describe responder frame",
         )
         .await
@@ -299,7 +299,7 @@ fn a_full_send_queue_is_bounded_by_the_describe_deadline() {
         let _ = done.send(reader.describe("reserved:prefrontal", "head-1"));
     });
     let result = finished
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(crate::bounded::HANG_GUARD)
         .expect("a full send queue must not block the read past its deadline");
     assert_unanswered(result, "full send queue");
 }

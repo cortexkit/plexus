@@ -779,7 +779,7 @@ impl ElicitationRoute for Cards {
                     self.answer
                         .lock()
                         .unwrap()
-                        .recv_timeout(Duration::from_secs(5))
+                        .recv_timeout(crate::bounded::HANG_GUARD)
                         .map_err(|_| ElicitationCallError::NotSent)?
                 } else if operation == CONSENT_DETACH {
                     record["state"] = json!("pending");
@@ -891,7 +891,7 @@ async fn answer_held_plugin_call_on(
     let card = tokio::select! {
         card = &mut waiting_rx => card.unwrap(),
         reply = &mut held => panic!("the call replied before waiting on a card: {reply:?}"),
-        _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("no card filed for {tool}"),
+        _ = tokio::time::sleep(crate::bounded::HANG_GUARD) => panic!("no card filed for {tool}"),
     };
     assert_eq!(card["dedup_key"], format!("{PLUGIN_CARRIER}:fixture/held"));
     assert!(card["options"]

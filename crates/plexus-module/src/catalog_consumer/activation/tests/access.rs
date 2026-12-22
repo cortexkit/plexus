@@ -761,7 +761,6 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
     use crate::tool_provider::offer_watch;
     use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
     use std::sync::Mutex;
-    use std::time::Duration;
     use subc_protocol::call_mode::CallMode;
     use tokio::sync::mpsc;
 
@@ -864,7 +863,7 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
         if tool == "new_find" {
             probe().await;
         }
-        let notice = tokio::time::timeout(Duration::from_secs(5), notices.recv())
+        let notice = tokio::time::timeout(crate::bounded::HANG_GUARD, notices.recv())
             .await
             .unwrap_or_else(|_| panic!("no notice for {tool}"))
             .unwrap();
@@ -881,7 +880,7 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
         "{refused}"
     );
     drop(shutdown);
-    tokio::time::timeout(Duration::from_secs(5), task)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
         .expect("offer watch shutdown")
         .unwrap();
@@ -891,7 +890,6 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
 async fn startup_offer_notice_is_held_until_session_opens_without_warning() {
     use crate::tool_provider::offer_watch;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
     use tokio::sync::mpsc;
     use tracing_subscriber::prelude::*;
 
@@ -939,7 +937,7 @@ async fn startup_offer_notice_is_held_until_session_opens_without_warning() {
         }
     });
 
-    tokio::time::timeout(Duration::from_secs(2), attempted.notified())
+    tokio::time::timeout(crate::bounded::HANG_GUARD, attempted.notified())
         .await
         .expect("startup offer observation");
     assert!(
@@ -954,7 +952,7 @@ async fn startup_offer_notice_is_held_until_session_opens_without_warning() {
 
     session_open.store(true, Ordering::SeqCst);
     state.runtime.plugin_tools.wake_offer_watch();
-    let notice = tokio::time::timeout(Duration::from_secs(2), notices.recv())
+    let notice = tokio::time::timeout(crate::bounded::HANG_GUARD, notices.recv())
         .await
         .expect("held notice publishes when the session opens")
         .unwrap();
@@ -966,7 +964,7 @@ async fn startup_offer_notice_is_held_until_session_opens_without_warning() {
     );
 
     drop(shutdown);
-    tokio::time::timeout(Duration::from_secs(2), task)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
         .expect("offer watch shutdown")
         .unwrap();

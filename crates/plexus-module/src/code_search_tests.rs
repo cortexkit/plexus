@@ -129,7 +129,7 @@ impl Fixture {
         let reply: Value = serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "code search reply",
             )
             .await
@@ -593,12 +593,7 @@ async fn tool_display_skips_the_record_when_no_display_module_exists() {
         .await;
     assert_eq!(reply["isError"], false, "{reply}");
     assert!(matches!(
-        recv_within(
-            events.recv(),
-            std::time::Duration::from_secs(5),
-            "catalog read"
-        )
-        .await,
+        recv_within(events.recv(), crate::bounded::HANG_GUARD, "catalog read").await,
         Event::Catalog
     ));
     assert!(
@@ -624,7 +619,7 @@ async fn tool_display_slow_write_does_not_change_or_delay_code_search() {
     let mut runtime = fixture.runtime();
     runtime.display_peer = Some(peer);
     let answer = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
+        crate::bounded::HANG_GUARD,
         fixture.send_body(
             runtime,
             Principal::Direct,
@@ -638,20 +633,10 @@ async fn tool_display_slow_write_does_not_change_or_delay_code_search() {
     assert_eq!(reply, baseline);
 
     assert!(matches!(
-        recv_within(
-            events.recv(),
-            std::time::Duration::from_secs(5),
-            "catalog read"
-        )
-        .await,
+        recv_within(events.recv(), crate::bounded::HANG_GUARD, "catalog read").await,
         Event::Catalog
     ));
-    let write = recv_within(
-        events.recv(),
-        std::time::Duration::from_secs(5),
-        "display write",
-    )
-    .await;
+    let write = recv_within(events.recv(), crate::bounded::HANG_GUARD, "display write").await;
     let Event::Write {
         module_id,
         operation,
@@ -668,7 +653,7 @@ async fn tool_display_slow_write_does_not_change_or_delay_code_search() {
     assert!(matches!(
         recv_within(
             events.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "write completion"
         )
         .await,
@@ -691,20 +676,10 @@ async fn capture_code_display_write(fixture: &Fixture, call_key: &str, arguments
         )
         .await;
     assert!(matches!(
-        recv_within(
-            events.recv(),
-            std::time::Duration::from_secs(5),
-            "catalog read"
-        )
-        .await,
+        recv_within(events.recv(), crate::bounded::HANG_GUARD, "catalog read").await,
         Event::Catalog
     ));
-    let event = recv_within(
-        events.recv(),
-        std::time::Duration::from_secs(5),
-        "display write",
-    )
-    .await;
+    let event = recv_within(events.recv(), crate::bounded::HANG_GUARD, "display write").await;
     let Event::Write {
         module_id,
         operation,
@@ -718,7 +693,7 @@ async fn capture_code_display_write(fixture: &Fixture, call_key: &str, arguments
     assert!(matches!(
         recv_within(
             events.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "write completion"
         )
         .await,

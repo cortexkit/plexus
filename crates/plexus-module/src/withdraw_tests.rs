@@ -225,7 +225,7 @@ impl Fixture {
         serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "response frame",
             )
             .await

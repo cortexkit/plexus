@@ -88,7 +88,7 @@ fn search_returns_while_route_fact_publisher_is_stuck() {
         .unwrap();
     });
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(10))
+        rx.recv_timeout(crate::bounded::HANG_GUARD)
             .expect("search must not wait for publish"),
         (true, 2, 0)
     );
@@ -239,7 +239,7 @@ fn in_flight_describe_does_not_block_stale_reads_or_overrun_a_cold_wait() {
             self.release
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(3))
+                .recv_timeout(crate::bounded::HANG_GUARD)
                 .unwrap();
             Ok(json!({"result": FakeRouter::serving_search_describe()}))
         }
@@ -263,7 +263,7 @@ fn in_flight_describe_does_not_block_stale_reads_or_overrun_a_cold_wait() {
         };
         std::thread::scope(|threads| {
             let refresh = threads.spawn(|| service.routing_facts(&gated, Duration::from_secs(3)));
-            arrived.recv_timeout(Duration::from_secs(2)).unwrap();
+            arrived.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
             let (done, answer) = mpsc::channel();
             let service = &service;
             let gated = &gated;
@@ -271,7 +271,7 @@ fn in_flight_describe_does_not_block_stale_reads_or_overrun_a_cold_wait() {
                 let result = service.routing_facts(gated, Duration::from_millis(30));
                 let _ = done.send(result);
             });
-            let concurrent = answer.recv_timeout(Duration::from_secs(2));
+            let concurrent = answer.recv_timeout(crate::bounded::HANG_GUARD);
             release.send(()).unwrap();
             assert!(refresh.join().unwrap().is_ok());
             let concurrent = concurrent.expect("a concurrent search must not wait for the peer");

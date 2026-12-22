@@ -59,12 +59,7 @@ async fn bind(
     handle_control_request(frame, &writer, state, routes)
         .await
         .unwrap();
-    let response = recv_within(
-        responses.recv(),
-        std::time::Duration::from_secs(5),
-        "format bind",
-    )
-    .await;
+    let response = recv_within(responses.recv(), crate::bounded::HANG_GUARD, "format bind").await;
     assert_eq!(response.header.ty, FrameType::Response);
     response.body
 }
@@ -168,13 +163,9 @@ async fn same_principal_routes_are_independent_and_arguments_cannot_change_forma
                 .await
                 .unwrap();
             replies.push(
-                recv_within(
-                    responses.recv(),
-                    std::time::Duration::from_secs(5),
-                    "format call",
-                )
-                .await
-                .body,
+                recv_within(responses.recv(), crate::bounded::HANG_GUARD, "format call")
+                    .await
+                    .body,
             );
         }
         let (negotiated, legacy) = (&replies[replies.len() - 2], &replies[replies.len() - 1]);

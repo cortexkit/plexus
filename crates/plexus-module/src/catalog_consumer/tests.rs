@@ -294,7 +294,7 @@ impl Wire {
             .unwrap());
         let frame = crate::bounded::recv_within(
             reader.recv(),
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "plugin wire response",
         )
         .await;

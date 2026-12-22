@@ -129,7 +129,7 @@ fn held_body(index: usize) -> Value {
 async fn wait_until(label: &str, mut ready: impl FnMut() -> bool) {
     // Filling every consent slot includes serialized durable writes. This is a
     // fixture rendezvous, not the execution-capacity property checked below.
-    tokio::time::timeout(Duration::from_secs(60), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         while !ready() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -297,8 +297,12 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
             )
             .await
             .unwrap();
-            let reply =
-                recv_within(replies.recv(), Duration::from_secs(20), "seed pending card").await;
+            let reply = recv_within(
+                replies.recv(),
+                crate::bounded::HANG_GUARD,
+                "seed pending card",
+            )
+            .await;
             let body: Value = serde_json::from_slice(&reply.body).unwrap();
             assert_eq!(
                 body["structuredContent"]["code"], "access_pending",
@@ -350,7 +354,7 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
     for _ in 0..2 {
         let reply = recv_within(
             replies.recv(),
-            Duration::from_secs(20),
+            crate::bounded::HANG_GUARD,
             "unrelated work must complete while approvals wait",
         )
         .await;
@@ -379,7 +383,7 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
     })
     .await;
     let blocked = tokio::time::timeout(
-        Duration::from_secs(3),
+        crate::bounded::HANG_GUARD,
         routes
             .blocking
             .clone()
@@ -412,7 +416,7 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
     for _ in 0..PARKED {
         let reply = recv_within(
             replies.recv(),
-            Duration::from_secs(20),
+            crate::bounded::HANG_GUARD,
             "approved request reply",
         )
         .await;
@@ -503,9 +507,12 @@ async fn expired_consent_request_keeps_approval_without_dispatching() {
     .await;
     tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
     cards.approve_all();
-    let reply =
-        crate::bounded::recv_within(rx.recv(), Duration::from_secs(5), "expired consent reply")
-            .await;
+    let reply = crate::bounded::recv_within(
+        rx.recv(),
+        crate::bounded::HANG_GUARD,
+        "expired consent reply",
+    )
+    .await;
     let body: Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(body["error"]["code"], "request_deadline_exceeded", "{body}");
     assert_eq!(body["error"]["transmission"], "not_sent");
@@ -529,9 +536,12 @@ async fn expired_consent_request_keeps_approval_without_dispatching() {
     handle_tool_request(request(1, 2, held_body(999)), &writer, &state, &routes)
         .await
         .unwrap();
-    let reply =
-        crate::bounded::recv_within(rx.recv(), Duration::from_secs(5), "recalled approved reply")
-            .await;
+    let reply = crate::bounded::recv_within(
+        rx.recv(),
+        crate::bounded::HANG_GUARD,
+        "recalled approved reply",
+    )
+    .await;
     let body: Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(body["result"]["transmission"], "completed", "{body}");
     assert_eq!(fixture.transport.requests().len(), 1);
@@ -539,9 +549,12 @@ async fn expired_consent_request_keeps_approval_without_dispatching() {
     handle_tool_request(request(1, 3, held_body(999)), &writer, &state, &routes)
         .await
         .unwrap();
-    let reply =
-        crate::bounded::recv_within(rx.recv(), Duration::from_secs(5), "consumed approval reply")
-            .await;
+    let reply = crate::bounded::recv_within(
+        rx.recv(),
+        crate::bounded::HANG_GUARD,
+        "consumed approval reply",
+    )
+    .await;
     let body: Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(body["error"]["code"], "approval_consumed");
     assert_eq!(fixture.transport.requests().len(), 1);

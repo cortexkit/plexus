@@ -788,7 +788,7 @@ pub(crate) mod tests {
             .unwrap();
         recv_within(
             replies.recv(),
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "plugin access route bind",
         )
         .await
@@ -853,7 +853,7 @@ pub(crate) mod tests {
         async fn prompt(&mut self, operation: &str, summary: &str) -> Frame {
             let frame = recv_within(
                 self.replies.recv(),
-                Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "operator prompt",
             )
             .await;
@@ -893,7 +893,7 @@ pub(crate) mod tests {
         async fn reply(mut self) -> Value {
             let reply = recv_within(
                 self.replies.recv(),
-                Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "plugin access route reply",
             )
             .await;

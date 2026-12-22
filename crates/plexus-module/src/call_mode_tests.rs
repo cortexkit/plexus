@@ -91,7 +91,7 @@ pub(super) async fn bind_route_declaring(
         .unwrap();
     crate::bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "route.bind reply",
     )
     .await
@@ -135,7 +135,7 @@ pub(super) async fn call_request_frame(
         .unwrap();
     crate::bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "tool call reply",
     )
     .await
@@ -427,7 +427,7 @@ async fn grants_would_ask_still_works_on_the_flows_bound_route() {
         .unwrap();
     let frame = crate::bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "grants.would_ask reply",
     )
     .await;
