@@ -824,12 +824,9 @@ async fn cancel_ends_the_rate_limit_wait_which_holds_no_work_slot() {
     )
     .unwrap();
     assert_eq!(reply["errorCode"], "rate_limited", "{reply}");
-    assert!(
-        reply["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("try again in 30 seconds"),
-        "{reply}"
+    assert_eq!(
+        reply["content"][0]["text"],
+        "rate_limited: code search rate limit reached; try again in 30 seconds"
     );
     assert_eq!(
         f.transport.requests().len(),

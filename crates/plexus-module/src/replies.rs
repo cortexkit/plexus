@@ -728,8 +728,8 @@ pub(super) fn pretty_json(value: &Value) -> String {
 }
 
 /// One line naming a refusal: `code: message`, then the retry delay in whole
-/// seconds (rounded up) when the error states one, then the refused field
-/// when it names one. A model reading only this text can still tell that the
+/// seconds (rounded up) when the error states one that its message doesn't
+/// already say, then the refused field when it names one. A model reading only this text can still tell that the
 /// call failed, why, and when it may try again.
 pub(super) fn refusal_text(error: &Value) -> String {
     let code = error.get("code").and_then(Value::as_str).unwrap_or("error");
@@ -737,7 +737,12 @@ pub(super) fn refusal_text(error: &Value) -> String {
         Some(message) => format!("{code}: {message}"),
         None => code.to_string(),
     };
-    if let Some(retry_after_ms) = error.get("retry_after_ms").and_then(Value::as_u64) {
+    let message_names_the_delay = text.contains("; try again in ");
+    if let Some(retry_after_ms) = error
+        .get("retry_after_ms")
+        .and_then(Value::as_u64)
+        .filter(|_| !message_names_the_delay)
+    {
         text.push_str(&format!(
             " (retry after {} s)",
             retry_after_ms.div_ceil(1_000)
