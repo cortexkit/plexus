@@ -104,7 +104,7 @@ fn fixture_connection(store: &PlexusStore, connection: &str, actions: &[&str]) {
     for action in actions {
         let schema = json!({"type":"object","properties":{
             "owner":{"type":"string"},"repo":{"type":"string"},"since":{"type":"string"},
-            "orderBy":{"type":"string"},"direction":{"type":"string"},"perPage":{"type":"integer"},
+            "orderBy":{"type":"string"},"direction":{"type":"string"},"perPage":{"type":"integer"},"page":{"type":"integer"},
             "after":{"type":"string"},"sort":{"type":"string"},"state":{"type":"string"},
             "method":{"type":"string"},"issue_number":{"type":"integer"},"pullNumber":{"type":"integer"}
         },"required":["owner","repo"]});

@@ -129,7 +129,7 @@ fn fixture() -> (Arc<PlexusStore>, Engine, Arc<Github>) {
             connection_id: connection.into(), principal: "direct".into(), name: action.into(), title: None,
             schema: json!({"type":"object","properties":{
                 "owner":{"type":"string"},"repo":{"type":"string"},"since":{"type":"string"},
-                "orderBy":{"type":"string"},"direction":{"type":"string"},"perPage":{"type":"integer"},
+                "orderBy":{"type":"string"},"direction":{"type":"string"},"perPage":{"type":"integer"},"page":{"type":"integer"},
                 "after":{"type":"string"},"sort":{"type":"string"},"state":{"type":"string"},
                 "method":{"type":"string"},"issue_number":{"type":"integer"},"pullNumber":{"type":"integer"}},
                 "required":["owner","repo"]}),
