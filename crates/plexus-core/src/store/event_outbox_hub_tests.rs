@@ -1,10 +1,13 @@
 use super::{
     open_sqlite, pending_after_query, prunable_event_range_sql,
     tests::{commit, headers, input, store, subscription},
-    OutboxVersion, PlexusStore, MIGRATIONS,
+    CanonicalEvent, OutboxVersion, PlexusStore, MIGRATIONS,
+};
+use crate::event_key::{
+    GITHUB_ISSUE_CHANGED, GITHUB_PR_REVIEW_SUBMITTED, GITHUB_RELEASE_PUBLISHED,
 };
 use crate::poller::{UNACKED_MAX_AGE_MS, UNACKED_MAX_ROWS};
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 fn peer_retention_prunes_aged_and_excess_rows_but_protects_pending_notices() {
@@ -260,5 +263,229 @@ fn keyset_drain_pages_ties_strictly_and_uses_partial_searches() {
             "keyset drain must SEARCH the ordered partial index: {plan}"
         );
         assert!(!plan.contains("TEMP B-TREE"));
+    }
+}
+
+const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// Give `agent` the repository every event here is about, with the GitHub App
+/// `<agent>-app` as its bot.
+fn bind(store: &PlexusStore, agent: &str, status: &str) {
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute(
+                "INSERT INTO github_app_handle (app_handle_id,agent_id,app_id,
+                    credential_reference,status,connection_principal,connection_id)
+                 VALUES (?1,?1,1,'github_app:'||?1||'-app',?2,'direct','conn-'||?1)",
+                (agent, status),
+            )?;
+            conn.execute(
+                "INSERT INTO github_repo_binding(repository,app_handle_id)
+                 VALUES ('oWnEr/rEpO',?1)
+                 ON CONFLICT(repository) DO UPDATE SET app_handle_id=excluded.app_handle_id",
+                [agent],
+            )
+        })
+        .unwrap();
+}
+
+/// A computer that stores `payload` from GitHub itself, bound as `agent`.
+fn watcher(agent: Option<&str>, payload: &Value, event_name: &str) -> PlexusStore {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    if let Some(agent) = agent {
+        bind(&store, agent, "enabled");
+    }
+    let headers = headers("p");
+    let mut input = input(payload, KEY, &headers);
+    input.identity.as_mut().unwrap().event_name = event_name;
+    commit(&store, "a", &[input]);
+    store
+}
+
+fn stored(store: &PlexusStore) -> CanonicalEvent {
+    store.canonical_event_by_key(KEY).unwrap().unwrap()
+}
+
+fn is_agent_bot(event: &CanonicalEvent) -> Value {
+    let body: Value = serde_json::from_str(event.envelope_v2.as_ref().unwrap()).unwrap();
+    body["author_is_agent_bot"].clone()
+}
+
+/// Everything about an event that doesn't depend on which computer stored it.
+fn portable(store: &PlexusStore) -> impl PartialEq + std::fmt::Debug {
+    let event = stored(store);
+    (
+        (event.notice_agent, event.envelope_v2, event.digest_v2),
+        (event.body, event.digest, event.hub_omitted_bodies),
+    )
+}
+
+fn issue_by(login: &str, account_type: &str) -> Value {
+    // The title and the number past 2^53 change bytes if the envelope is
+    // written with another serializer than the one that built it.
+    json!({"number":9_007_199_254_740_993_u64,"title":"Lanterns \u{1F3EE} \"lit\"\n",
+        "user":{"login":login,"type":account_type}})
+}
+
+#[test]
+fn a_consumers_own_binding_addresses_the_notice_and_decides_author_ownership() {
+    for watching in [None, Some("other")] {
+        for (login, account_type, expected) in [
+            ("Reader-App[bot]", "Bot", true),
+            ("other-app[bot]", "Bot", false),
+            // Only the v1 body tells that this isn't a bot account.
+            ("reader-app[bot]", "User", false),
+        ] {
+            let case = format!("watched as {watching:?}, author {login} ({account_type})");
+            let payload = issue_by(login, account_type);
+            let watcher = watcher(watching, &payload, GITHUB_ISSUE_CHANGED);
+            assert_eq!(stored(&watcher).notice_agent.as_deref(), watching, "{case}");
+            let record = watcher.pending_hub_events(1).unwrap().remove(0);
+
+            let peer = store();
+            bind(&peer, "reader", "enabled");
+            peer.consume_hub_event(&record).unwrap();
+            let event = stored(&peer);
+            assert_eq!(event.notice_agent.as_deref(), Some("reader"), "{case}");
+            assert_eq!(is_agent_bot(&event), expected, "{case}");
+            assert_eq!(
+                event.digest_v2.unwrap(),
+                crate::jcs::sha256_hex(event.envelope_v2.unwrap().as_bytes()),
+                "{case}: the digest must cover the stored bytes"
+            );
+            for version in [1, 2] {
+                let notices = peer
+                    .drain_event_outbox_version_after(10, version, None)
+                    .unwrap();
+                assert_eq!(notices.len(), 1, "{case}");
+                assert_eq!(notices[0].0.notice_agent.as_deref(), Some("reader"));
+            }
+
+            let twin = self::watcher(Some("reader"), &payload, GITHUB_ISSUE_CHANGED);
+            assert_eq!(
+                portable(&peer),
+                portable(&twin),
+                "{case}: consuming must store what watching with this binding stores"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_consumer_without_an_enabled_binding_keeps_the_record_as_it_came() {
+    let payload = issue_by("watcher-app[bot]", "Bot");
+    for watching in [None, Some("watcher")] {
+        let watcher = watcher(watching, &payload, GITHUB_ISSUE_CHANGED);
+        let record = watcher.pending_hub_events(1).unwrap().remove(0);
+        for status in [None, Some("disabled")] {
+            let peer = store();
+            if let Some(status) = status {
+                bind(&peer, "reader", status);
+            }
+            peer.consume_hub_event(&record).unwrap();
+            assert_eq!(
+                portable(&peer),
+                portable(&watcher),
+                "watched as {watching:?}, local binding {status:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_kind_without_an_agent_header_ignores_the_consumers_binding() {
+    for event_name in [GITHUB_RELEASE_PUBLISHED, GITHUB_PR_REVIEW_SUBMITTED] {
+        let payload = issue_by("reader-app[bot]", "Bot");
+        let watcher = watcher(None, &payload, event_name);
+        let record = watcher.pending_hub_events(1).unwrap().remove(0);
+        let peer = store();
+        bind(&peer, "reader", "enabled");
+        peer.consume_hub_event(&record).unwrap();
+        assert_eq!(portable(&peer), portable(&watcher), "{event_name}");
+        assert_eq!(stored(&peer).notice_agent, None, "{event_name}");
+    }
+}
+
+#[test]
+fn consuming_an_event_this_computer_stored_changes_only_an_unpublished_notice() {
+    let payload = issue_by("reader-app[bot]", "Bot");
+    // The hub publisher may or may not have stamped the row before its own
+    // consumer receives the record.
+    for stamped in [false, true] {
+        let store = watcher(Some("reader"), &payload, GITHUB_ISSUE_CHANGED);
+        let record = store.pending_hub_events(1).unwrap().remove(0);
+        if stamped {
+            store.mark_hub_published(&[KEY.into()]).unwrap();
+        }
+        let before = stored(&store);
+        assert_eq!(is_agent_bot(&before), true);
+        store.consume_hub_event(&record).unwrap();
+        assert_eq!(stored(&store), before, "same binding, stamped {stamped}");
+
+        // The record can be delivered again after this computer accepted it.
+        bind(&store, "other", "enabled");
+        store.consume_hub_event(&record).unwrap();
+        assert_eq!(stored(&store), before, "accepted, stamped {stamped}");
+    }
+
+    for published in [None, Some(OutboxVersion::V1), Some(OutboxVersion::V2)] {
+        let store = watcher(Some("reader"), &payload, GITHUB_ISSUE_CHANGED);
+        let record = store.pending_hub_events(1).unwrap().remove(0);
+        if let Some(version) = published {
+            store.mark_events_published(&[KEY], version, 1).unwrap();
+        }
+        let before = stored(&store);
+        bind(&store, "other", "enabled");
+        store.consume_hub_event(&record).unwrap();
+        let after = stored(&store);
+        if published.is_some() {
+            assert_eq!(
+                after, before,
+                "a sent notice keeps its bytes: {published:?}"
+            );
+        } else {
+            assert_eq!(after.notice_agent.as_deref(), Some("other"));
+            assert_eq!(is_agent_bot(&after), false);
+            assert_eq!(
+                after.digest_v2.unwrap(),
+                crate::jcs::sha256_hex(after.envelope_v2.unwrap().as_bytes())
+            );
+        }
+    }
+}
+
+#[test]
+fn bodies_too_large_to_travel_leave_the_decision_to_the_login_in_v2() {
+    for (login, expected) in [
+        (json!("Reader-App[bot]"), true),
+        (json!("other-app[bot]"), false),
+        (json!("reader-app"), false),
+        // GitHub sends no user for a deleted account.
+        (json!(null), false),
+    ] {
+        let payload = json!({"number":7,"user":{"login":login,"type":"Bot"}});
+        let watcher = watcher(Some("other"), &payload, GITHUB_ISSUE_CHANGED);
+        let mut record = watcher.pending_hub_events(1).unwrap().remove(0);
+        record.omit_v1();
+        let peer = store();
+        bind(&peer, "reader", "enabled");
+        peer.consume_hub_event(&record).unwrap();
+        let event = stored(&peer);
+        assert_eq!(event.notice_agent.as_deref(), Some("reader"));
+        assert_eq!(is_agent_bot(&event), expected, "{login}");
+
+        record.omit_v2();
+        let peer = store();
+        bind(&peer, "reader", "enabled");
+        peer.consume_hub_event(&record).unwrap();
+        let event = stored(&peer);
+        assert_eq!(event.notice_agent.as_deref(), Some("reader"));
+        assert_eq!(event.envelope_v2, None);
+        assert_eq!(
+            event.digest_v2, record.digest_v2,
+            "without bytes here, the digest stays the watcher's"
+        );
     }
 }

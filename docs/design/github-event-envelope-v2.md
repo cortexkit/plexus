@@ -135,9 +135,15 @@ The first insert uses one repository binding lookup for both `agent` and
 `author_is_agent_bot`. The latter is true only when GitHub marks the item's
 author as `Bot` and the login matches the bound bot's login (ASCII case-insensitively,
 as for own-comment edits). Otherwise it is false for a bound repository. Older
-stored bodies lack the field and retain their original bytes and digest. Once
-stored, the labels and envelope never change when a binding changes or a publish
-is retried.
+stored bodies lack the field and retain their original bytes and digest.
+
+One computer watches GitHub for all of them, but a Fonso's bot is bound only on
+the computer where that Fonso lives. So each computer decides both values again
+when it takes the event from the shared stream: its own enabled binding for the
+repository wins, and without one the watching computer's values stay. The digest
+covers the bytes stored there, so the v2 body and digest of one event can differ
+between computers. The record on the stream doesn't change. From then on, the
+labels and envelope never change when a binding changes or a publish is retried.
 
 Pull requests additionally always contain `draft` and `merged` (boolean or null),
 and `head_ref` and `base_ref` (string or null), taken from the source when known.

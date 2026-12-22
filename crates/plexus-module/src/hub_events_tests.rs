@@ -109,7 +109,7 @@ async fn poison_deliveries_are_terminated_and_the_same_consumer_commits_a_newer_
         .await
         .unwrap();
     tokio::select! {
-        code = consume(messages, &peer, &health) => panic!("poison stopped the hub consumer: {code}"),
+        code = consume(messages, &peer, &health, Duration::from_secs(30)) => panic!("poison stopped the hub consumer: {code}"),
         result = tokio::time::timeout(LIMIT, async {
             loop {
                 let info = durable.info().await.unwrap();
@@ -132,51 +132,83 @@ async fn poison_deliveries_are_terminated_and_the_same_consumer_commits_a_newer_
     assert_eq!(received.envelope_v2, original.envelope_v2);
 }
 
+/// One event the store refuses must hold up neither the healthy events behind it
+/// nor the round it shares with the publisher and the watch sync.
 #[tokio::test]
-async fn a_store_error_leaves_the_delivery_unsettled_for_redelivery() {
+async fn a_store_error_retries_only_its_own_event_while_the_consumer_goes_on() {
+    use tracing_subscriber::prelude::*;
+
     let _serial = LIVE.lock().await;
     let scratch = Scratch::directory("hub-store-error-nats");
     let rig = BusFixture::start(scratch.join("nats")).await;
-    hub_stream(&rig.admin).await;
+    let hub = hub_stream(&rig.admin).await;
     let box_id = BoxId::parse("0123456789abcdef0123456789abcdef").unwrap();
-    let ack_wait = Duration::from_secs(2);
+    // Longer than the test may run: only the delayed negative acknowledgement
+    // can bring the refused event back in time.
+    let ack_wait = LIMIT * 4;
     let messages = subscribe(&rig.admin, &box_id, ack_wait).await.unwrap();
     let (_watch_scratch, watcher) = test_store("hub-store-error-watcher");
     let (peer_scratch, peer) = test_store("hub-store-error-peer");
     let sub = seed_connection_and_subscription(&watcher, "conn-github");
-    let key = "a".repeat(64);
-    poll(&watcher, &sub, &key, json!({"number":7}));
+    let refused = "a".repeat(64);
+    let healthy = "b".repeat(64);
 
     let sqlite = rusqlite::Connection::open(peer_scratch.path()).unwrap();
     sqlite
-        .execute_batch(
+        .execute_batch(&format!(
             "CREATE TRIGGER reject_for_test BEFORE INSERT ON trigger_events
-         BEGIN SELECT RAISE(ABORT, 'test store failure'); END;",
-        )
+             WHEN NEW.event_key='{refused}'
+             BEGIN SELECT RAISE(ABORT, 'test store failure'); END;"
+        ))
         .unwrap();
-    assert_eq!(publish_pending(&rig.admin, &watcher).await, Ok(1));
-    let health = HealthState::new();
-    assert_eq!(
-        tokio::time::timeout(LIMIT, consume(messages, &peer, &health))
-            .await
-            .unwrap(),
-        "commit_event"
-    );
-    assert_eq!(consumer_metric(&health)["rejected"], 0);
-    assert!(!peer.canonical_event_exists(&key).unwrap());
+    // Two publishes, so the stream order is certain: the refused event first.
+    for (number, key) in [(7, &refused), (8, &healthy)] {
+        poll(&watcher, &sub, key, json!({"number":number}));
+        assert_eq!(publish_pending(&rig.admin, &watcher).await, Ok(1));
+    }
 
-    sqlite
-        .execute_batch("DROP TRIGGER reject_for_test;")
+    let mut log_config = cortexkit_log::Config::in_dir("plexus", scratch.join("log"));
+    log_config.spec = Some("warn".into());
+    let (layer, log) = crate::bus::safe_log_layer(log_config).unwrap();
+    let _subscriber =
+        tracing::subscriber::set_default(tracing_subscriber::Registry::default().with(layer));
+
+    let health = HealthState::new();
+    let mut durable = hub
+        .get_consumer::<push::Config>(&format!("plexus-github-{box_id}"))
+        .await
         .unwrap();
-    let mut messages = subscribe(&rig.admin, &box_id, ack_wait).await.unwrap();
-    let retry = next(&mut messages).await;
-    assert_eq!(retry.info().unwrap().delivered, 2);
-    assert!(matches!(
-        commit(&peer, &retry).await.unwrap(),
-        crate::hub_events::CommitOutcome::Committed
-    ));
-    retry.double_ack().await.unwrap();
-    assert!(peer.canonical_event_exists(&key).unwrap());
+    tokio::select! {
+        code = consume(messages, &peer, &health, Duration::from_millis(200)) =>
+            panic!("one refused event stopped the hub consumer: {code}"),
+        result = tokio::time::timeout(LIMIT, async {
+            loop {
+                let info = durable.info().await.unwrap();
+                // Refused, stored, then refused again and again.
+                if info.delivered.consumer_sequence >= 6 {
+                    assert_eq!(info.ack_floor.stream_sequence, 0);
+                    assert_eq!(info.num_ack_pending, 1);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(peer.canonical_event_exists(&healthy).unwrap());
+            assert!(!peer.canonical_event_exists(&refused).unwrap());
+            // The stored event between the first two refusals ended a streak.
+            let log = std::fs::read_to_string(log.path()).unwrap();
+            assert_eq!(log.matches("commit_event").count(), 2, "{log}");
+            sqlite.execute_batch("DROP TRIGGER reject_for_test;").unwrap();
+            loop {
+                let info = durable.info().await.unwrap();
+                if info.ack_floor.stream_sequence == 2 && info.num_ack_pending == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }) => result.expect("the refused event must be delivered again and settled"),
+    }
+    assert!(peer.canonical_event_exists(&refused).unwrap());
+    assert_eq!(consumer_metric(&health)["rejected"], 0);
 }
 
 #[tokio::test]
@@ -285,7 +317,9 @@ async fn two_boxes_receive_same_bytes_and_redelivery_after_commit_does_not_repea
         notice.subject.as_str(),
         session.account.event_subject("plexus", KIND, 1).unwrap()
     );
-    assert_eq!(notice.headers.get("agent").unwrap().as_str(), "watcher");
+    // The peer's own binding decides who its notices are for, and the author is
+    // the watcher's bot, not the peer's.
+    assert_eq!(notice.headers.get("agent").unwrap().as_str(), "reader");
     assert_eq!(notice.headers.get("repo").unwrap().as_str(), REPO);
     assert_eq!(notice.headers.get("Nats-Msg-Id").unwrap().as_str(), key);
     assert_eq!(
@@ -294,7 +328,10 @@ async fn two_boxes_receive_same_bytes_and_redelivery_after_commit_does_not_repea
     );
     assert_eq!(
         get(&peer, "reader", &key, 2).await["result"]["body"],
-        frozen.envelope_v2.unwrap()
+        frozen.envelope_v2.unwrap().replace(
+            r#""author_is_agent_bot":true"#,
+            r#""author_is_agent_bot":false"#
+        )
     );
     assert_eq!(
         get(&peer, "watcher", &key, 1).await["error"]["code"],
