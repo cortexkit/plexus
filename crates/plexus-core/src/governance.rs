@@ -1687,6 +1687,9 @@ where
     /// Without one, only the operator can decide a held call, through the
     /// `requests` tool.
     consent_cards: Option<Arc<ConsentCards>>,
+    /// The daemon's machine id, supplied after HELLO. Local Gmail send cards
+    /// omit their app routing scope until this is known.
+    machine_id: Option<String>,
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
     /// Asked with the connection an act would use; answers the denial when the
@@ -1765,6 +1768,7 @@ where
             seams: self.seams.clone(),
             scope_reader: self.scope_reader.clone(),
             consent_cards: self.consent_cards.clone(),
+            machine_id: self.machine_id.clone(),
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             dispatch_guard: self.dispatch_guard.clone(),
@@ -1794,6 +1798,7 @@ where
             seams: None,
             scope_reader: None,
             consent_cards: None,
+            machine_id: None,
             safety_settings: Default::default(),
             consent_wait_hook: None,
             dispatch_guard: None,
@@ -1971,6 +1976,27 @@ where
 
     pub fn consent_card_client(&self) -> Option<&ConsentCards> {
         self.consent_cards.as_deref()
+    }
+
+    /// Supply the machine id from the daemon's HELLO reply. Local Gmail send
+    /// cards filed before it is known omit `scope` rather than blocking the send.
+    pub fn with_machine_id(mut self, machine_id: Option<String>) -> Self {
+        self.machine_id = machine_id;
+        self
+    }
+
+    fn local_email_scope<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> Option<crate::consent_card::email::EmailScope<'a>> {
+        let computer = self
+            .machine_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())?;
+        Some(crate::consent_card::email::EmailScope {
+            connection_id,
+            computer,
+        })
     }
 
     pub fn safety_settings(&self) -> &crate::safety_settings::SafetySettings {

@@ -339,6 +339,7 @@ impl PreparedCard {
                 expires_in_ms: context.expires_in_ms,
                 transient_preview: None,
                 email_preview: None,
+                email_scope: None,
             },
             input.prompt,
             Value::Array(choice_options(record.standing_choices_offered)),

@@ -96,6 +96,7 @@ struct Cards {
     choice: &'static str,
     filed: Mutex<Vec<Value>>,
     on_await: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    lose_next_preview: AtomicBool,
 }
 
 impl ElicitationRoute for Cards {
@@ -131,6 +132,11 @@ impl ElicitationRoute for Cards {
                 &plexus_core::jcs::canonicalize(&content).unwrap()
             ));
         }
+        if method == "consent.await" && self.lose_next_preview.swap(false, Ordering::Relaxed) {
+            reply["state"] = json!("withdrawn");
+            reply["withdrawn_reason"] = json!("preview_unavailable");
+            reply.as_object_mut().unwrap().remove("answered_choice_id");
+        }
         Ok(reply)
     }
 }
@@ -162,6 +168,10 @@ fn manifest() -> Value {
 
 impl Fixture {
     fn new(transient: bool, choice: &'static str) -> Self {
+        Self::new_with_computer(transient, choice, Some(COMPUTER))
+    }
+
+    fn new_with_computer(transient: bool, choice: &'static str, computer: Option<&str>) -> Self {
         let scratch = Scratch::database("email-send");
         let store = PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
             scratch.to_str().unwrap(),
@@ -223,16 +233,18 @@ impl Fixture {
             choice,
             filed: Mutex::default(),
             on_await: Mutex::default(),
+            lose_next_preview: false.into(),
         });
         let mut rig = Rig::with_store(store);
         let state = Arc::get_mut(&mut rig.state).unwrap();
-        state.runtime.machine_id = Some(COMPUTER.into());
+        state.runtime.machine_id = computer.map(str::to_owned);
         state.runtime.engine = GovernanceEngine::new(
             state.runtime.store.clone(),
             Arc::new(CkcredCredentialSource::new(vault.clone()))
                 as Arc<dyn plexus_core::credentials::CredentialSource>,
             transport.clone() as Arc<dyn plexus_core::Transport>,
         )
+        .with_machine_id(computer.map(str::to_owned))
         .with_scope_reader(crate::consent_test_support::live_reader(scope()))
         .with_consent_cards(Arc::new(ConsentCards::new(cards.clone())));
         Self {
@@ -348,6 +360,51 @@ fn request(action: &str, args: Value) -> AuthorizationRequest {
 fn args() -> Value {
     json!({"to":[TO], "cc":["sam@example.com"], "bcc":["lee@example.com"],
         "subject":"Status", "body":"First line.\nSecond line."})
+}
+
+fn expected_send_scope() -> Value {
+    json!({"operation":"gmail.send", "connection_id":CONNECTION, "computer":COMPUTER})
+}
+
+#[test]
+fn gmail_send_card_scope_requires_a_known_computer() {
+    for computer in [Some(COMPUTER), None, Some(" \t")] {
+        let f = Fixture::new_with_computer(true, "pending", computer);
+        assert!(matches!(
+            f.authorize(args()),
+            Err(Denial::ActionRequestCreated { .. })
+        ));
+        let filed = f.cards.filed.lock().unwrap();
+        assert_eq!(filed.len(), 1);
+        assert_send_card(&filed[0], true);
+        if computer.is_some_and(|id| !id.trim().is_empty()) {
+            assert_eq!(filed[0]["scope"], expected_send_scope());
+        } else {
+            assert!(filed[0].get("scope").is_none(), "{}", filed[0]);
+        }
+    }
+}
+
+#[test]
+fn gmail_send_card_scope_survives_lost_preview_refiling() {
+    let f = Fixture::new(true, "approve");
+    f.cards.lose_next_preview.store(true, Ordering::Relaxed);
+    let outcome = f
+        .engine()
+        .invoke_held(
+            request(ACTION, args()),
+            Instant::now() + Duration::from_secs(8),
+        )
+        .unwrap();
+    assert_eq!(outcome.transmission, plexus_core::TransmissionState::Sent);
+    let filed = f.cards.filed.lock().unwrap();
+    assert_eq!(filed.len(), 2);
+    for card in filed.iter() {
+        assert_eq!(card["scope"], expected_send_scope());
+    }
+    for member in ["dedup_key", "args_digest", "transient_preview", "scope"] {
+        assert_eq!(filed[0][member], filed[1][member], "{member}");
+    }
 }
 
 fn assert_send_card(card: &Value, transient: bool) {
@@ -1538,6 +1595,7 @@ async fn email_send_recordings() {
             );
             let mut card = case.cards.filed.lock().unwrap()[0].clone();
             assert_send_card(&card, true);
+            assert_eq!(card["scope"], expected_send_scope());
             card["expires_in_ms"] = json!(60_000);
             card["dedup_key"] = json!("req_mail_fixture");
             card["requester_ref"] = json!("req_mail_fixture");
@@ -1608,6 +1666,11 @@ async fn email_send_recordings() {
     let filed = f.cards.filed.lock().unwrap();
     for (name, card) in [("local", &filed[0]), ("paired", &filed[1])] {
         assert_send_card(card, true);
+        if name == "local" {
+            assert_eq!(card["scope"], expected_send_scope());
+        } else {
+            assert!(card.get("scope").is_none(), "{card}");
+        }
         assert_cingulate_contract(
             card,
             if name == "local" {

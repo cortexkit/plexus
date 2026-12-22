@@ -9,6 +9,8 @@ Service Connections (module id `plexus`) lets your Fonsos use outside services, 
 - **Outside services as tools.** Each connected service offers a reviewed list of actions. A Fonso can call only the actions you granted it.
 - **Events from GitHub.** Service Connections watches your repositories (through the CortexKit webhook relay, with polling as a backup) and publishes issue, pull request and CI events that Automations and Fonsos act on.
 - **Approvals for risky actions.** An action you set to "ask first" shows an approval card in the Alfonso apps before it runs.
+
+  A local Gmail send card includes an opaque `scope` naming `gmail.send`, the Service Connections connection id and this computer's daemon machine id so the apps can offer a standing mail rule. The scope contains no email content and is omitted for paired callers or when the machine id is unknown.
 - **Services for your other computers.** With your permission, Fonsos on another of your computers can use this computer's connected services.
 
 Agent Coordination, Model Runner, Third-Party Harnesses and Automations call it for their Fonsos. It uses the Credential Vault for credentials, Agents and Projects for which repositories belong to which Fonso, Approvals for approval cards, AI Model Routing for choosing search providers, and Automations for which projects an automation may reach.

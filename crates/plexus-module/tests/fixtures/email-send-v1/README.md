@@ -17,6 +17,23 @@ Plexus checks its Send-once filings against Cingulate's vendored
 `beca936614abbe66010c44e329e5c92a4a97173af29c52bea46b71e04ef1a55b`.
 The recorded requester digest covers `label` and `text`, not `complete`.
 
+With a known daemon machine id, a local send card has
+`scope: {"operation":"gmail.send","connection_id":"gmail-work","computer":"0123456789abcdef0123456789abcdef"}`.
+This tells the apps which Service Connections connection on which computer would
+send, so they can offer a standing mail rule. Approvals stores and serves the scope
+unchanged; it is routing context, not an identity check for the caller or sender,
+and contains no email address, subject or body. If the machine id is unknown, the
+card omits `scope` rather than carrying a partial value. A paired caller's card
+never has `scope`: `consent_request.paired` records that unchanged shape.
+
+The apps read addresses from the guaranteed prefix of the Send-once
+`transient_preview.text`: line 1 is `From: <address>`, followed by always-present
+`To: `, `Cc: ` and `Bcc: ` lines in that order, then `Subject: `, an empty line and
+the body. Multiple addresses are joined with `, `; an unused recipient line is
+empty after its label (for example, an unused line is exactly `Cc: `). In these
+Send-once cards the email itself appears only in `transient_preview`, which
+Approvals does not store.
+
 Plexus also compares the schema of its Gmail permission rows with Cingulate's
 vendored [`permissions-email-scope-v1`](../permissions-email-scope-v1/)
 samples (tag `permissions-email-scope-v1`, Cingulate commit `2fc225b`). The
