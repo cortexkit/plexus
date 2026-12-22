@@ -61,7 +61,7 @@ fn store() -> (Scratch, PlexusStore) {
             path: path.to_string_lossy().into_owned(),
         },
     };
-    let store = PlexusStore::open(&descriptor).expect("open store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("open store");
     (path, store)
 }
 

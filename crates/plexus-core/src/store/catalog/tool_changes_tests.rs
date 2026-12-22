@@ -81,7 +81,7 @@ struct Service {
 impl Service {
     fn open() -> (Arc<PlexusStore>, Scratch) {
         let scratch = Scratch::database("service-tool-changes");
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             scratch.path().to_str().unwrap(),
         ))
         .unwrap();

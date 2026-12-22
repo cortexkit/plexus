@@ -770,7 +770,7 @@ fn check_sha256sums() {
 async fn session_search_code_search_is_allowed() {
     let path = Scratch::database("session-search-code");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "session-search-code".into(),
             isolation: Isolation::Module,

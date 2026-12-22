@@ -2,7 +2,7 @@ use super::*;
 use crate::credentials::StubCredentialSource;
 use crate::governance::GovernanceEngine;
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
-use crate::storage::{CatalogActionInput, PlexusStore, CATALOG_PRINCIPAL};
+use crate::storage::{CatalogActionInput, CATALOG_PRINCIPAL};
 use crate::test_scratch::Scratch;
 use crate::transport::{MockResponse, MockTransport};
 use crate::web_search::{CacheKey, ExaRestBackend, WebSearchQuery, WebSearchService};
@@ -93,7 +93,7 @@ impl Fixture {
     fn new(tool: Tool) -> Self {
         let path = Scratch::database("federated-search");
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            crate::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "federated-search".into(),
                 isolation: Isolation::Module,

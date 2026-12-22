@@ -1544,7 +1544,7 @@ mod ckcred_wire_tests {
                 path: path.to_string_lossy().into_owned(),
             },
         };
-        let store = crate::PlexusStore::open(&descriptor).expect("report test store");
+        let store = crate::test_scratch::open_store(&descriptor).expect("report test store");
         store
             .insert_connection(
                 "direct",

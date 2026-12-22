@@ -1524,7 +1524,7 @@ mod tests {
         let descriptor =
             crate::storage::plexus_store_descriptor(scratch.path().to_string_lossy().into_owned());
         {
-            let store = PlexusStore::open(&descriptor).unwrap();
+            let store = crate::test_scratch::open_store(&descriptor).unwrap();
             old_row(&store, "ci_runs", 0, None);
             let event = store.pending_hub_events(1).unwrap().pop().unwrap();
             store.consume_hub_event(&event).unwrap();
@@ -2219,7 +2219,7 @@ mod tests {
 
     // File-backed like production, including for the ignored measurement.
     pub(super) fn store() -> PlexusStore {
-        PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
         .unwrap()
@@ -3359,7 +3359,7 @@ mod tests {
         let scratch = crate::test_scratch::Scratch::database("hourly-retention-scale");
         let descriptor =
             crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
-        let store = PlexusStore::open(&descriptor).unwrap();
+        let store = crate::test_scratch::open_store(&descriptor).unwrap();
         let now = now_ms();
         seed_idle_scale_store(&store, now);
         assert_eq!(count(&store, "trigger_subscriptions"), 200);
@@ -3569,7 +3569,7 @@ mod tests {
         let scratch = crate::test_scratch::Scratch::database("idle-housekeeping-scale");
         let descriptor =
             crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
-        let store = std::sync::Arc::new(PlexusStore::open(&descriptor).unwrap());
+        let store = std::sync::Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
         let now = now_ms();
         seed_idle_scale_store(&store, now);
         assert_eq!(count(&store, "trigger_subscriptions"), 200);

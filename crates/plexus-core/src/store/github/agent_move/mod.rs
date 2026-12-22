@@ -1141,7 +1141,10 @@ mod tests {
         for approved in [true, false] {
             let scratch = crate::test_scratch::Scratch::database("move-admin-decision");
             let store = Arc::new(
-                PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap(),
+                crate::test_scratch::open_store(&plexus_store_descriptor(
+                    scratch.to_str().unwrap(),
+                ))
+                .unwrap(),
             );
             store
                 .insert_connection("direct", CONNECTION, "github_rest", "active", &json!({}))

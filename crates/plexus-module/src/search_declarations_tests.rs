@@ -7,7 +7,7 @@ const NOW: i64 = 1_790_000_000_000;
 
 fn store(name: &str) -> (Arc<PlexusStore>, plexus_core::test_scratch::Scratch) {
     let scratch = plexus_core::test_scratch::Scratch::database(name);
-    let store = PlexusStore::open(&StorageDescriptor {
+    let store = plexus_core::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: name.into(),
         isolation: Isolation::Module,

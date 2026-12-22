@@ -717,7 +717,9 @@ impl CredentialSource for CountingCredentials {
 }
 
 fn search_store(path: &Path) -> PlexusStore {
-    let store = PlexusStore::open(&plexus_store_descriptor(path.to_string_lossy())).unwrap();
+    let store =
+        plexus_core::test_scratch::open_store(&plexus_store_descriptor(path.to_string_lossy()))
+            .unwrap();
     let exa = fs::read_to_string(shipped_catalog_dir().join("exa_rest.jsonc")).unwrap();
     let exa =
         ingest_value(serde_json::from_str(&subc_jsonc::jsonc_to_json(&exa).unwrap()).unwrap())

@@ -10,7 +10,7 @@ fn state() -> Arc<ModuleState> {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
     let store = Arc::new(
-        PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+        plexus_core::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: namespace,
             isolation: cortexkit_store_types::Isolation::Module,
@@ -442,7 +442,7 @@ async fn scope_describe_control_reply_bypasses_full_request_budget() {
 fn file_state(label: &str) -> (Scratch, Arc<ModuleState>) {
     let scratch = Scratch::database(label);
     let store = Arc::new(
-        PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+        plexus_core::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: scratch.to_string_lossy().into_owned(),
             isolation: cortexkit_store_types::Isolation::Module,
@@ -1088,7 +1088,7 @@ fn poisoned_health_snapshot_is_replaced_instead_of_frozen() {
 fn failed_ci_cadence_read_is_null_not_an_infinite_cadence() {
     let scratch = Scratch::database("failed-ci-cadence");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: "failed-ci-cadence".into(),
             isolation: cortexkit_store_types::Isolation::Module,

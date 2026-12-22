@@ -45,7 +45,7 @@ struct Guard {
 /// with the mail connection the rules apply to.
 fn guard() -> Guard {
     let scratch = Scratch::database("deny-revoke");
-    let store = Arc::new(PlexusStore::open(&descriptor(&scratch)).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor(&scratch)).unwrap());
     seed_mail(&store, "direct");
     let (mut state, _) = state_for(store.clone());
     // Email rule rows name the computer that sends the mail.

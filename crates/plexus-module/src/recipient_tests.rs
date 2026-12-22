@@ -99,7 +99,7 @@ impl Fixture {
     fn new(declared: bool) -> Self {
         let scratch = Scratch::database("recipient-gate");
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "recipients".into(),
                 isolation: cortexkit_store_types::Isolation::Module,

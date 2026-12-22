@@ -9,7 +9,7 @@ use plexus_core::scope::{CallScope, ScopeDescription, ScopeReadError, ScopeReade
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     jcs_sha256, AuthorizationRequest, CatalogActionInput, Denial, GovernanceEngine, GrantInput,
-    MockTransport, PlexusStore, StubCredentialSource, TransportOutcome,
+    MockTransport, StubCredentialSource, TransportOutcome,
 };
 use serde_json::json;
 
@@ -122,7 +122,7 @@ struct Fixture {
 /// decide requests.
 fn fixture(label: &str) -> Fixture {
     let path = Scratch::database(&format!("scope-approvals-{label}"));
-    let store = PlexusStore::open(&StorageDescriptor {
+    let store = plexus_core::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: format!("scope-approvals-{label}"),
         isolation: Isolation::Module,

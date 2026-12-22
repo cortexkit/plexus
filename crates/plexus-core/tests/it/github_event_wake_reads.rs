@@ -89,7 +89,7 @@ fn setup() -> (
             path: plexus_core::test_scratch::store_path(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
     store
         .upsert_manifest(CATALOG_PRINCIPAL, &manifest())
         .unwrap();

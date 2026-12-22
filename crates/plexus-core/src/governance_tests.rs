@@ -127,7 +127,7 @@ fn approved_agent_invoke_reports_original_owner_after_restart() {
         pending.request_id
     };
 
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
     let transport = Arc::new(MockTransport::default());
     transport.set_response(crate::transport::MockResponse::Success(
         serde_json::json!({"ok":true}),
@@ -2317,7 +2317,8 @@ fn hash_test_engine_at(path: &str) -> GovernanceEngine<StubCredentialSource, Moc
 fn hash_test_engine_for_descriptor(
     descriptor: &StorageDescriptor,
 ) -> GovernanceEngine<StubCredentialSource, MockTransport> {
-    let store = Arc::new(PlexusStore::open(descriptor).expect("open hash test store"));
+    let store =
+        Arc::new(crate::test_scratch::open_store(descriptor).expect("open hash test store"));
     store
         .insert_connection(
             "direct",

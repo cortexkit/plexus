@@ -485,7 +485,7 @@ fn handle() -> GithubHandle {
     }
 }
 fn store() -> PlexusStore {
-    let store = PlexusStore::open(&StorageDescriptor {
+    let store = crate::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: crate::storage::new_id("manifest-binding"),
         isolation: Isolation::Module,
@@ -1418,7 +1418,7 @@ fn process_restart_reopens_the_saved_proposal_without_refiling_its_card() {
         },
     };
     let mut f = Fixture::new();
-    f.store = PlexusStore::open(&descriptor).unwrap();
+    f.store = crate::test_scratch::open_store(&descriptor).unwrap();
     f.store
         .insert_connection(
             "direct",

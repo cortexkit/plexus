@@ -18,7 +18,9 @@ fn test_store(name: &str) -> (Scratch, Arc<PlexusStore>, PathBuf) {
             path: scratch.to_string_lossy().into_owned(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).expect("open test plexus store"));
+    let store = Arc::new(
+        plexus_core::test_scratch::open_store(&descriptor).expect("open test plexus store"),
+    );
     (scratch, store, path)
 }
 

@@ -13,7 +13,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let scratch = Scratch::database("module-search-permissions");
-        let store = PlexusStore::open(&StorageDescriptor {
+        let store = crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "module-search-permissions".into(),
             isolation: Isolation::Module,

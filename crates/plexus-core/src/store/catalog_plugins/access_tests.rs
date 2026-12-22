@@ -15,7 +15,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let path = Scratch::database("plugin-access");
-        let store = PlexusStore::open(&plexus_store_descriptor(path.to_str().unwrap())).unwrap();
+        let store =
+            crate::test_scratch::open_store(&plexus_store_descriptor(path.to_str().unwrap()))
+                .unwrap();
         Self { store, path }
     }
 

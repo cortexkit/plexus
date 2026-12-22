@@ -16,7 +16,7 @@ fn empty_schema() -> Connection {
 
 fn audit_store() -> PlexusStore {
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    PlexusStore::open(&descriptor).expect("open audit retention store")
+    crate::test_scratch::open_store(&descriptor).expect("open audit retention store")
 }
 
 fn instance_rule_manifest(store: &PlexusStore, key: &str, takes_instance_url: bool) {
@@ -257,7 +257,7 @@ fn searxng_migration_57_is_additive_across_forward_rollback_and_forward_again() 
 
 fn reservation_store() -> PlexusStore {
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    PlexusStore::open(&descriptor).expect("open reservation retention store")
+    crate::test_scratch::open_store(&descriptor).expect("open reservation retention store")
 }
 
 fn schema_table_names(connection: &Connection) -> rusqlite::Result<BTreeSet<String>> {
@@ -1569,7 +1569,7 @@ fn reserved_invalidation_refresh_preserves_nonmatching_and_terminal_rows() {
 #[test]
 fn both_catalog_reads_project_a_row_identically() {
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    let store = PlexusStore::open(&descriptor).expect("open store");
+    let store = crate::test_scratch::open_store(&descriptor).expect("open store");
     store
         .insert_connection(
             "direct",
@@ -1648,7 +1648,7 @@ fn catalog_action_with_no_stored_ask_first_fails_closed() {
     // default must fail closed: an unknown ask-first status asks, never
     // proceeds.
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    let store = PlexusStore::open(&descriptor).expect("open store");
+    let store = crate::test_scratch::open_store(&descriptor).expect("open store");
     let manifest =
         crate::ingest_value(crate::manifest::catalog_fixture("grep_app.jsonc")).expect("manifest");
     store
@@ -1913,7 +1913,7 @@ fn poll_and_probe_principals_unions_authoritative_owners_and_excludes_audit_only
 
 fn trigger_store(authority_kind: &str) -> PlexusStore {
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    let store = PlexusStore::open(&descriptor).expect("open trigger store");
+    let store = crate::test_scratch::open_store(&descriptor).expect("open trigger store");
     store
         .insert_connection(
             "direct",
@@ -2881,7 +2881,7 @@ fn migration_49_resolves_duplicate_policies_to_the_governing_row() {
 #[test]
 fn seeding_skips_unclassifiable_actions_and_gates_unknown_tiers() {
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    let store = PlexusStore::open(&descriptor).expect("open store");
+    let store = crate::test_scratch::open_store(&descriptor).expect("open store");
     store
         .insert_connection(
             "direct",
@@ -6083,7 +6083,7 @@ fn prune_failure_after_commit_does_not_fail_the_poll_cycle() {
     // the poll_engine helper in poller.rs but from this module so the
     // test can access `store.inner` to install the trigger.
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    let store = PlexusStore::open(&descriptor).expect("open store");
+    let store = crate::test_scratch::open_store(&descriptor).expect("open store");
     store
         .insert_connection(
             "direct",
@@ -6410,7 +6410,7 @@ fn probe_registration_refuses_an_action_outside_the_grant() {
     // wildcard that would make this test pass for the wrong reason.
     let store = {
         let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-        let store = PlexusStore::open(&descriptor).expect("open");
+        let store = crate::test_scratch::open_store(&descriptor).expect("open");
         store
             .insert_connection(
                 "direct",
@@ -6662,7 +6662,7 @@ fn random_ids_from_consecutive_calls_are_distinct() {
 #[ignore = "audit commit latency measurement"]
 fn audit_commit_latency() {
     let scratch = crate::test_scratch::Scratch::database("audit-commit-latency");
-    let store = PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+    let store = crate::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: "default".into(),
         isolation: cortexkit_store_types::Isolation::Module,

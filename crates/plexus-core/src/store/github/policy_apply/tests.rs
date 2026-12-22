@@ -32,7 +32,7 @@ const WRITES: &[&str] = &[
 ];
 
 fn open(path: &Path) -> PlexusStore {
-    PlexusStore::open(&StorageDescriptor {
+    crate::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: "policy-apply".into(),
         isolation: Isolation::Module,

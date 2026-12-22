@@ -9,7 +9,7 @@ use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     ingest_value, AuthorizationRequest, CatalogReconciler, ConsentCards, Denial,
     ElicitationCallError, ElicitationRoute, GovernanceEngine, GrantInput, IngestedManifest,
-    McpConnection, McpRemoteTransport, MockTransport, PlexusStore, ResolvedCredential, Risk,
+    McpConnection, McpRemoteTransport, MockTransport, ResolvedCredential, Risk,
     StubCredentialSource, AUTHORITY_INVOKE, CATALOG_PRINCIPAL,
 };
 use serde_json::{json, Value};
@@ -68,8 +68,10 @@ fn cards_for(vendor: &str, calls: Vec<(StubTool, Value)>) -> Vec<Value> {
     }
     let manifest = ingest_value(manifest).unwrap();
     let scratch = Scratch::database("shipped-target-cards");
-    let store =
-        Arc::new(PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap());
+    let store = Arc::new(
+        plexus_core::test_scratch::open_store(&plexus_store_descriptor(scratch.to_str().unwrap()))
+            .unwrap(),
+    );
     store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
     store
         .insert_connection("direct", "connection", vendor, "active", &json!({}))

@@ -23,7 +23,7 @@ impl Transport for PollTransport {
 
 fn poll_store() -> Arc<PlexusStore> {
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "rest-sweep-scheduler".into(),
             isolation: cortexkit_store_types::Isolation::Module,

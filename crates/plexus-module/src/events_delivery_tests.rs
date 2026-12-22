@@ -14,7 +14,7 @@ fn consume_authority_store(test_name: &str) -> Arc<PlexusStore> {
             path: plexus_core::test_scratch::store_path(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).expect("test store"));
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).expect("test store"));
     let manifest_source = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/github.jsonc"),
     )

@@ -855,12 +855,11 @@ fn g7_store_claims_one_approval_atomically_and_preserves_other_agents_approval()
 fn g7_approval_names_its_carrier_and_a_reused_nonce_gets_a_fresh_one() {
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
     use plexus_core::storage::github_store::GithubHandle;
-    use plexus_core::PlexusStore;
     use rusqlite::Connection;
     let carrier = plexus_core::github::PREFRONTAL_PRINCIPAL;
     let scratch = plexus_core::test_scratch::Scratch::database("facade-approval-reuse");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "facade-approval-reuse".into(),
             isolation: Isolation::Module,

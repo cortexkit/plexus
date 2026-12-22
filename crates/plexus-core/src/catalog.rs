@@ -2528,7 +2528,8 @@ mod tests {
                 path: path.to_string_lossy().into_owned(),
             },
         };
-        let store = Arc::new(PlexusStore::open(&descriptor).expect("catalog test store"));
+        let store =
+            Arc::new(crate::test_scratch::open_store(&descriptor).expect("catalog test store"));
         store
             .insert_connection(
                 "direct",
@@ -2907,7 +2908,9 @@ mod tests {
                 path: path.to_string_lossy().into_owned(),
             },
         };
-        let store = Arc::new(PlexusStore::open(&descriptor).expect("catalog rest test store"));
+        let store = Arc::new(
+            crate::test_scratch::open_store(&descriptor).expect("catalog rest test store"),
+        );
         store
             .insert_connection(
                 "direct",

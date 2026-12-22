@@ -14,7 +14,7 @@ fn fixture() -> (Scratch, PlexusStore, Connection) {
             path: scratch.to_string_lossy().into_owned(),
         },
     };
-    let store = PlexusStore::open(&descriptor).unwrap();
+    let store = crate::test_scratch::open_store(&descriptor).unwrap();
     let db = Connection::open(scratch.as_ref()).unwrap();
     (scratch, store, db)
 }

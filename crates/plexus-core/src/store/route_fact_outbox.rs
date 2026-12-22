@@ -100,7 +100,7 @@ mod tests {
     }
 
     fn store() -> PlexusStore {
-        PlexusStore::open(&descriptor()).unwrap()
+        crate::test_scratch::open_store(&descriptor()).unwrap()
     }
 
     #[test]

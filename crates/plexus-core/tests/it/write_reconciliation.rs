@@ -4,7 +4,7 @@ use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     AuthorizationRequest, CatalogActionInput, GovernanceEngine, GrantInput, MockResponse,
-    MockTransport, PlexusStore, PolicyInput, Scheduler, StubCredentialSource, TransportOutcome,
+    MockTransport, PolicyInput, Scheduler, StubCredentialSource, TransportOutcome,
 };
 use serde_json::{json, Value};
 
@@ -21,7 +21,7 @@ struct Fixture {
 
 fn fixture(class: bool) -> Fixture {
     let path = Scratch::database("write-recon");
-    let store = PlexusStore::open(&StorageDescriptor {
+    let store = plexus_core::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: path.to_string_lossy().into(),
         isolation: Isolation::Module,

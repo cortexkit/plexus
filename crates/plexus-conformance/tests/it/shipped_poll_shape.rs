@@ -58,7 +58,7 @@ fn seeded_engine(
             path: plexus_core::test_scratch::store_path(),
         },
     };
-    let store = plexus_core::PlexusStore::open(&descriptor).expect("test store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("test store");
 
     let ingested = plexus_conformance::drift::ingest_manifest(include_str!(
         "../../../../catalog/github.jsonc"

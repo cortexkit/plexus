@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn target_declaration_requires_a_reviewed_manifest_and_action() {
         let scratch = Scratch::database("target-declaration");
-        let store = PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+        let store = crate::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "target-declaration".into(),
             isolation: cortexkit_store_types::Isolation::Module,

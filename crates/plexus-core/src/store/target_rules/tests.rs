@@ -71,7 +71,7 @@ fn rule_schema_upgrades_once_and_leaves_existing_audit_append_only() {
 
 fn open() -> (Scratch, PlexusStore) {
     let scratch = Scratch::database("target-rules");
-    let store = PlexusStore::open(&plexus_store_descriptor(
+    let store = crate::test_scratch::open_store(&plexus_store_descriptor(
         scratch.to_string_lossy().into_owned(),
     ))
     .unwrap();

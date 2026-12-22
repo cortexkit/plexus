@@ -9,7 +9,8 @@ const CALLERS: [&str; 5] = [
 ];
 
 fn test_store() -> PlexusStore {
-    PlexusStore::open(&plexus_store_descriptor(crate::test_scratch::store_path())).unwrap()
+    crate::test_scratch::open_store(&plexus_store_descriptor(crate::test_scratch::store_path()))
+        .unwrap()
 }
 
 fn reviewed_connection(store: &PlexusStore, owner: &str, app: &str, id: &str, action: &str) {

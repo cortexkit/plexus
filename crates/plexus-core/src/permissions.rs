@@ -1564,7 +1564,7 @@ mod tests {
     #[ignore = "explicit audit timing measurement"]
     fn permission_list_and_revoke_at_542_grants() {
         let scratch = crate::test_scratch::Scratch::database("permissions-audit-timing");
-        let store = PlexusStore::open(&StorageDescriptor {
+        let store = crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "permissions-audit-timing".into(),
             isolation: Isolation::Module,
@@ -1638,7 +1638,7 @@ mod tests {
 
     #[test]
     fn a_capability_keeps_its_last_expiry_after_an_earlier_grant_expires() {
-        let store = PlexusStore::open(&StorageDescriptor {
+        let store = crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "permission-expiry".into(),
             isolation: Isolation::Module,
@@ -1776,7 +1776,7 @@ mod plugin_tests {
     }
 
     fn open(path: &Scratch) -> PlexusStore {
-        PlexusStore::open(&plexus_store_descriptor(path.to_str().unwrap())).unwrap()
+        crate::test_scratch::open_store(&plexus_store_descriptor(path.to_str().unwrap())).unwrap()
     }
 
     fn journal(path: &Scratch) -> Vec<String> {

@@ -655,7 +655,7 @@ impl Pending {
         let path = scratch.join("connection.json");
         connection_file::write_atomic(&path, &connection).unwrap();
         let store = store.unwrap_or_else(|| {
-            let store = PlexusStore::open(&StorageDescriptor {
+            let store = plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "lease-test".into(),
                 isolation: Isolation::Module,

@@ -22,7 +22,7 @@ fn admitted_reads_do_not_materialize_ordered_ledger_rows() {
 
 /// A fresh scratch-backed store with a test-specific namespace.
 fn store(namespace: &str) -> PlexusStore {
-    PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+    crate::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: namespace.into(),
         isolation: cortexkit_store_types::Isolation::Module,

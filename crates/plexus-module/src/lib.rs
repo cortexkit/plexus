@@ -239,7 +239,7 @@ pub async fn handle_control_request_for_test(
     let descriptor =
         plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
     let store = Arc::new(
-        PlexusStore::open(&descriptor)
+        plexus_core::test_scratch::open_store(&descriptor)
             .map_err(|error| ModuleError::Message(format!("open test plexus store: {error}")))?,
     );
     let state = Arc::new(ModuleState {

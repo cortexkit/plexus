@@ -458,7 +458,10 @@ async fn failed_refresh_and_credential_replacement_keep_the_last_listing() {
 async fn listing_survives_reopening_the_store_without_tool_rows() {
     let scratch = plexus_core::test_scratch::Scratch::database("empty-tool-listing");
     let descriptor = plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy());
-    let rig = signed_in_rig(Rig::with_store(PlexusStore::open(&descriptor).unwrap())).await;
+    let rig = signed_in_rig(Rig::with_store(
+        plexus_core::test_scratch::open_store(&descriptor).unwrap(),
+    ))
+    .await;
     accept_listing(&rig, &[]);
     drop(rig);
     let mut reopened = Rig::with_store(PlexusStore::open(&descriptor).unwrap());

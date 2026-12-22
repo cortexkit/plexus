@@ -324,7 +324,7 @@ impl Fixture {
         let mut descriptor =
             plexus_core::storage::plexus_store_descriptor(scratch.to_str().unwrap());
         descriptor.storage_namespace = "github-react-policy-token".into();
-        let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+        let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
         let mut runtime =
             crate::github_react_tests::bot_runtime(store, transport.clone(), provider, "aft");
         runtime.vault_peer = Some(vault.clone());

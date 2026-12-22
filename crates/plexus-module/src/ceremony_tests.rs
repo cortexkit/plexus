@@ -51,7 +51,8 @@ fn grant_test_state(label: &str) -> (Arc<ModuleState>, Arc<PlexusStore>) {
 fn grant_test_state_with_descriptor(
     descriptor: &StorageDescriptor,
 ) -> (Arc<ModuleState>, Arc<PlexusStore>) {
-    let store = Arc::new(PlexusStore::open(descriptor).expect("open grant test store"));
+    let store =
+        Arc::new(plexus_core::test_scratch::open_store(descriptor).expect("open grant test store"));
     let manifest = ingest_value(json!({
         "schema_version": 1,
         "key": "grant_expiry_test",

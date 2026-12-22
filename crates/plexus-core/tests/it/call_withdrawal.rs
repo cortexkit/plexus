@@ -84,7 +84,7 @@ fn not_resynced() -> ScopeDescription {
 }
 
 fn open_store(path: &Scratch, label: &str) -> PlexusStore {
-    PlexusStore::open(&StorageDescriptor {
+    plexus_core::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: format!("call-withdrawal-{label}"),
         isolation: Isolation::Module,

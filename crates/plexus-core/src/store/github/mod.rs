@@ -3027,7 +3027,10 @@ mod facade_seam_tests {
                 path: scratch.path().to_string_lossy().into_owned(),
             },
         };
-        (scratch, PlexusStore::open(&descriptor).unwrap())
+        (
+            scratch,
+            crate::test_scratch::open_store(&descriptor).unwrap(),
+        )
     }
 
     #[test]

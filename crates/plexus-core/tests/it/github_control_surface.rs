@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn store() -> PlexusStore {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let store = PlexusStore::open(&StorageDescriptor {
+    let store = plexus_core::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: format!(
             "github-control-{}-{}",

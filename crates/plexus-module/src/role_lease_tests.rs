@@ -53,7 +53,9 @@ fn fixture(home: Arc<RoleLease>) -> (Scratch, Arc<ModuleState>) {
             path: scratch.to_string_lossy().into_owned(),
         },
     };
-    let mut runtime = runtime_for_test(Arc::new(PlexusStore::open(&descriptor).unwrap()));
+    let mut runtime = runtime_for_test(Arc::new(
+        plexus_core::test_scratch::open_store(&descriptor).unwrap(),
+    ));
     runtime.engine = runtime.engine.with_dispatch_guard(home.dispatch_guard());
     runtime.watch_github = home;
     (

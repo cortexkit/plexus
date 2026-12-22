@@ -299,7 +299,10 @@ fn fixture() -> (Scratch, Arc<PlexusStore>) {
     let scratch = Scratch::database("catalog-plugin-activation");
     let descriptor =
         plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
-    (scratch, Arc::new(PlexusStore::open(&descriptor).unwrap()))
+    (
+        scratch,
+        Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap()),
+    )
 }
 
 fn generation(id: &str, state: &str, at: u64, pins: Vec<Value>) -> Value {

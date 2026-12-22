@@ -302,8 +302,10 @@ fn github_defaults_revoked_in_permissions_stay_revoked_after_restart_and_restore
 
 #[test]
 fn github_startup_never_widens_a_handle_ceiling_and_warns_once() {
-    let store =
-        PlexusStore::open(&plexus_store_descriptor(crate::test_scratch::store_path())).unwrap();
+    let store = crate::test_scratch::open_store(&plexus_store_descriptor(
+        crate::test_scratch::store_path(),
+    ))
+    .unwrap();
     existing_bot(&store, "read", &["github.issue.get", "add_reaction"]);
     let ceiling = || {
         store.inner.with_read(|conn| conn.query_row(

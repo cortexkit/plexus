@@ -163,7 +163,7 @@ impl Fixture {
         let scratch = plexus_core::test_scratch::Scratch::database("github-acceptance");
         let path = scratch.path().to_path_buf();
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "github-acceptance".into(),
                 isolation: Isolation::Module,

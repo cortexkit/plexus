@@ -462,7 +462,7 @@ mod resume_tests {
     /// A store with issue watches on `owner/a`, `owner/b` and `owner/c`.
     fn store_with_watches() -> PlexusStore {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let store = PlexusStore::open(&StorageDescriptor {
+        let store = crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: format!(
                 "ownership-resume-{}",

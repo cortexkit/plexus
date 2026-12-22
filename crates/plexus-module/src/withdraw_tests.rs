@@ -99,7 +99,7 @@ impl Fixture {
     pub(super) fn new(label: &str) -> Self {
         let path = Scratch::database(&format!("withdraw-{label}"));
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".to_string(),
                 storage_namespace: format!("withdraw-{label}"),
                 isolation: cortexkit_store_types::Isolation::Module,

@@ -123,7 +123,7 @@ mod tests {
     fn an_arriving_bot_is_neither_claimed_for_a_probe_nor_enabled_by_one() {
         for during_the_read in [false, true] {
             let scratch = crate::test_scratch::Scratch::database("attested-probe-move");
-            let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
                 scratch.to_str().unwrap(),
             ))
             .unwrap();
@@ -188,9 +188,9 @@ mod tests {
         ] {
             for readable in [true, false] {
                 let scratch = crate::test_scratch::Scratch::database("attested-import-move");
-                let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
-                    scratch.to_str().unwrap(),
-                ))
+                let store = crate::test_scratch::open_store(
+                    &crate::storage::plexus_store_descriptor(scratch.to_str().unwrap()),
+                )
                 .unwrap();
                 store.sql_for_test(|conn| {
                     conn.execute(
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn intentional_disable_removes_retry_eligibility_even_during_a_probe() {
         let scratch = crate::test_scratch::Scratch::database("attested-probe-disable");
-        let store = PlexusStore::open(&StorageDescriptor {
+        let store = crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "attested-probe-disable".into(),
             isolation: Isolation::Module,

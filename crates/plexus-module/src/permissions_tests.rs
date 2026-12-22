@@ -159,7 +159,7 @@ fn fixture() -> Fixture {
 
 fn fixture_with_bot_defaults() -> Fixture {
     let scratch = Scratch::database("permissions");
-    let store = Arc::new(PlexusStore::open(&descriptor(&scratch)).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor(&scratch)).unwrap());
     store
         .upsert_manifest(
             CATALOG_PRINCIPAL,

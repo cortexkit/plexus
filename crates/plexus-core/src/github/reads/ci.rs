@@ -91,7 +91,7 @@ mod tests {
         use std::sync::Arc;
         let scratch = crate::test_scratch::Scratch::database("ci-quota-reservation");
         let store = Arc::new(
-            PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+            crate::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "ci-quota-reservation".into(),
                 isolation: cortexkit_store_types::Isolation::Module,
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn quota_retry_uses_the_pollers_exact_expiry() {
-        let store = PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+        let store = crate::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "ci-read-quota".into(),
             isolation: cortexkit_store_types::Isolation::Module,

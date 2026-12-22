@@ -1444,7 +1444,7 @@ mod tests {
     }
 
     fn paired_item_relay_store() -> PlexusStore {
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
         .unwrap();
@@ -1661,7 +1661,7 @@ mod tests {
     /// every event it will send and discarding them all as already committed.
     #[test]
     fn a_relay_sequence_that_goes_backwards_resets_the_cursor() {
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
         .unwrap();
@@ -1703,7 +1703,7 @@ mod tests {
         let commit_wait = crate::bounded::HANG_GUARD;
         let wake_wait = crate::bounded::HANG_GUARD;
         let inserted = tokio::task::spawn_blocking(|| {
-            let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
                 crate::test_scratch::store_path(),
             ))
             .unwrap();
@@ -1824,7 +1824,7 @@ mod tests {
     }
 
     fn ci_relay_store() -> PlexusStore {
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
         .unwrap();
