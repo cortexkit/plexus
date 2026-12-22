@@ -487,6 +487,79 @@ async fn same_display_name_from_two_publishers_gets_distinct_fonso_offers() {
     }
 }
 
+/// "Update all" checks several plugins at once. Each gets its own fact, and
+/// nobody is asked which Fonsos may use them: one list can't belong to two
+/// plugins.
+#[tokio::test]
+async fn several_updates_in_one_check_get_a_fact_each_and_no_picks() {
+    struct OneFleet;
+    impl super::picks::Fleet for OneFleet {
+        async fn identity(&self) -> Result<Value, Refusal> {
+            Ok(json!({"agents":[{"agentId":AGENT,"displayName":"Ada"}]}))
+        }
+    }
+    let plugin = |slug: &str, version: &str, host: &str| {
+        SignedFolder::plugin(
+            &format!("@cortexkit/plugin-{slug}"),
+            version,
+            slug,
+            Some(SignedFolder::server(
+                &json!(format!("https://{host}/mcp")),
+                json!({"method":"oauth","oauth_profile":"mcp"}),
+                json!({}),
+            )),
+            |_| {},
+        )
+    };
+    let store = crate::test_support::open_memory_store("several-updates");
+    let old = [
+        plugin("alpha", "1.0.0", "alpha.example"),
+        plugin("beta", "1.0.0", "beta.example"),
+    ];
+    let same_server = plugin("beta", "1.0.1", "beta.example");
+    let new_server = plugin("beta", "1.0.1", "other.example");
+    let alpha = plugin("alpha", "1.0.1", "alpha.example");
+    apply_pins_for_test(
+        &store,
+        &Folders(&[&old[0], &old[1]]),
+        old.iter().map(|folder| folder.pin.clone()).collect(),
+    )
+    .await;
+    for (beta, keeps_access) in [(&same_server, true), (&new_server, false)] {
+        let mut pins = [alpha.pin.clone(), beta.pin.clone()];
+        for (pin, old) in pins.iter_mut().zip(&old) {
+            pin["replaces"] = old.pin.clone();
+        }
+        let peer = Folders(&[&alpha, beta, &old[0], &old[1]]);
+        let params = json!({"plan_id":"update-all","review":"compact/v2","packages":pins});
+        let reply = dispatch(CHECK, &params, &peer, &store, &OneFleet).await;
+        let result = &reply["result"];
+        assert_eq!(result["ok"], true, "{reply}");
+        let facts: Vec<_> = result["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fact| (fact["package"].as_str(), &fact["update"]["keeps_access"]))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (alpha.pin["name"].as_str(), &json!(true)),
+                (beta.pin["name"].as_str(), &json!(keeps_access)),
+            ]
+        );
+        assert_eq!(result.get("card_picks"), None, "{reply}");
+
+        // Alone, the same update offers the list.
+        let alone = json!({"plan_id":"alone","review":"compact/v2","packages":[pins[1]]});
+        let reply = dispatch(CHECK, &alone, &peer, &store, &OneFleet).await;
+        assert!(
+            reply["result"]["card_picks"]["sections"].is_array(),
+            "{reply}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn install_check_verifies_every_consumed_member_before_rendering() {
     let folder = SignedFolder::from_dir(&vectors().join("valid-linear"));
