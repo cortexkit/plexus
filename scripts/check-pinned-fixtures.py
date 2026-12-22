@@ -61,12 +61,19 @@ def verify_manifest(manifest):
     return checked
 
 
-def main():
-    root = Path(__file__).resolve().parents[1] / 'crates/plexus-module/tests/fixtures'
+def fixture_manifests(crates):
+    """Every SHA256SUMS under a crate's tests/fixtures, and the required ones."""
     # Require the known manifests even if a corpus is accidentally removed,
-    # and pick up new checksum corpora without changing the gate.
-    manifests = {root / corpus / 'SHA256SUMS' for corpus in CORPORA}
-    manifests.update(root.rglob('SHA256SUMS'))
+    # and pick up new checksum corpora in any crate without changing the gate.
+    module = crates / 'plexus-module/tests/fixtures'
+    manifests = {module / corpus / 'SHA256SUMS' for corpus in CORPORA}
+    for fixtures in crates.glob('*/tests/fixtures'):
+        manifests.update(fixtures.rglob('SHA256SUMS'))
+    return manifests
+
+
+def main():
+    manifests = fixture_manifests(Path(__file__).resolve().parents[1] / 'crates')
     try:
         checked = sum(verify_manifest(path) for path in sorted(manifests))
     except (OSError, ValueError) as error:

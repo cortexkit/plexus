@@ -282,6 +282,16 @@ class PinnedFixturesTests(Scratch):
         with self.assertRaisesRegex(ValueError, 'no copied fixture'):
             self.checker.verify_manifest(manifest)
 
+    def test_corpora_of_every_crate_are_checked_and_known_ones_are_required(self):
+        found = self.tmp / 'plexus-core/tests/fixtures/new-corpus/nested/SHA256SUMS'
+        found.parent.mkdir(parents=True)
+        found.write_text('')
+        manifests = self.checker.fixture_manifests(self.tmp)
+        self.assertIn(found, manifests)
+        required = self.tmp / 'plexus-module/tests/fixtures/permissions-v1/SHA256SUMS'
+        self.assertIn(required, manifests)
+        self.assertFalse(required.exists())
+
     def test_malformed_and_empty_manifests_refuse(self):
         manifest = self.tmp / 'SHA256SUMS'
         for content in ['', 'not a checksum\n']:
