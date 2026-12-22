@@ -147,6 +147,17 @@ impl Gate {
         held
     }
 
+    /// Whether the latest notice gives this computer the role, including while
+    /// its acknowledgement is in flight or a handback is settling.
+    pub(super) fn granted(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.notice.is_some_and(|notice| {
+            notice.holding
+                && state.transferred_gen.is_none_or(|gen| notice.gen > gen)
+                && (self.now)().is_some_and(|now| notice.remaining(now).is_some())
+        })
+    }
+
     pub(super) fn refusal_state(&self) -> &'static str {
         if self.state.lock().unwrap().known {
             "not_held"

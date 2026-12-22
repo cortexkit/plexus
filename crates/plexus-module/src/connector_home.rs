@@ -239,14 +239,18 @@ impl ConnectorHome {
         Self::new(Arc::new(Unavailable))
     }
     pub fn production(path: &std::path::Path) -> Self {
-        Self::with_gate(
-            Arc::new(EntorhinalPeer {
-                path: path.to_owned(),
-                connection: Mutex::new(None),
-            }),
-            false,
-            clock::milliseconds,
-        )
+        Self {
+            // Nothing has been checked yet, so this computer can't be a candidate.
+            candidate_reason: Mutex::new(Some("github_credentials_unreadable")),
+            ..Self::with_gate(
+                Arc::new(EntorhinalPeer {
+                    path: path.to_owned(),
+                    connection: Mutex::new(None),
+                }),
+                false,
+                clock::milliseconds,
+            )
+        }
     }
 
     pub(crate) fn github_watch(path: &std::path::Path) -> Self {
@@ -369,9 +373,9 @@ impl ConnectorHome {
         let mut status = snapshot.status();
         status["held_elsewhere"] = json!(snapshot.held_elsewhere);
         status["lease"] = self.gate.status();
+        status["candidate"] = json!(candidate);
+        status["candidateReason"] = json!(reason);
         if self.role == GITHUB_WATCH_ROLE {
-            status["candidate"] = json!(candidate);
-            status["candidateReason"] = json!(reason);
             if let Some(code) = &snapshot.lease_refusal {
                 status["state"] = json!("not_held");
                 status["code"] = json!(code);
@@ -487,12 +491,16 @@ impl ConnectorHome {
     /// and `admitted`: whether plexus would send an outside effect right now.
     /// The role read alone can say `held` while plexus still refuses (no lease
     /// notice acknowledged yet, or a lease that lapsed), so `admitted` is the
-    /// field that answers "is plexus acting".
+    /// field that answers "is plexus acting". `candidate` says whether this
+    /// computer asks for the lease at all, and `candidateReason` why it doesn't.
     pub fn live_status(&self) -> Value {
         let live = self.refresh();
         let mut status = self.status();
         status["lease"] = self.gate.status();
         status["admitted"] = json!(self.held());
+        let reason = *self.candidate_reason.lock().unwrap();
+        status["candidate"] = json!(reason.is_none());
+        status["candidateReason"] = json!(reason);
         match live {
             Ok(role) => json!({"result":{"role":role, "connectorHome":status}}),
             Err(error) => json!({"error":error,"connectorHome":status}),

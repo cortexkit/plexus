@@ -5,7 +5,9 @@ use crate::{
     github_read_frame_tests::github_watch_tests::{ensure, Fixture},
 };
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+use plexus_core::credentials::{CkcredRouteError, StubCredentialSource, TransientCredentialError};
 use plexus_core::rest_api::RestConfig;
+use plexus_core::storage::github_store::GithubHandle;
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     McpRemoteTransport, RestTransport, TransmissionState, Transport, TransportRequest,
@@ -190,9 +192,6 @@ async fn github_watch_without_a_reply_is_degraded_even_after_a_refusal() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
-    use plexus_core::credentials::{
-        CredentialError, PermanentCredentialError, StubCredentialSource,
-    };
     let rig = Rig::new(1_000).await;
     let path = rig._scratch.join("connection.json");
     let creds = Arc::new(StubCredentialSource::with_default_success(
@@ -307,16 +306,76 @@ impl RolePeer for OldReader {
     }
 }
 
-struct Rig {
+/// The vault's credential listing, as the eligibility check reads it.
+struct Vault {
+    /// `None` stands for a vault that can't be reached.
+    listing: std::sync::Mutex<Option<Value>>,
+    calls: AtomicUsize,
+}
+
+impl Vault {
+    fn new(rows: Value) -> Arc<Self> {
+        Arc::new(Self {
+            listing: std::sync::Mutex::new(Some(rows)),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn set(&self, rows: Option<Value>) {
+        *self.listing.lock().unwrap() = rows;
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl CkcredRoutePeer for Vault {
+    fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
+        assert_eq!(method, "credential.list_scoped");
+        assert_eq!(params, json!({}));
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let rows = self.listing.lock().unwrap().clone();
+        rows.map(|rows| json!({"result":{"credentials":rows}}))
+            .ok_or(CkcredRouteError::Transport)
+    }
+}
+
+/// A source that holds no credential and answers so.
+pub(crate) fn no_credentials() -> Arc<StubCredentialSource> {
+    let source = StubCredentialSource::default();
+    source.set_default_response(plexus_core::credentials::StubCredentialResponse::Error(
+        CredentialError::Permanent(PermanentCredentialError::NotFound),
+    ));
+    Arc::new(source)
+}
+
+/// A running lease client whose route the test hasn't accepted yet.
+pub(crate) struct Pending {
+    scratch: Scratch,
+    now: Arc<AtomicU64>,
+    pub(crate) home: Arc<ConnectorHome>,
+    store: Arc<PlexusStore>,
+    reader: Arc<OldReader>,
+    listener: TcpListener,
+    connection: ConnectionInfo,
+    ready: tokio::sync::watch::Sender<bool>,
+    stop: mpsc::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+pub(crate) struct Rig {
     _scratch: Scratch,
     now: Arc<AtomicU64>,
-    home: Arc<ConnectorHome>,
+    pub(crate) home: Arc<ConnectorHome>,
     store: Arc<PlexusStore>,
     reader: Arc<OldReader>,
     listener: TcpListener,
     connection: ConnectionInfo,
     socket: TcpStream,
     stream_corr: u64,
+    /// A trigger that makes the client check its eligibility again.
+    ready: tokio::sync::watch::Sender<bool>,
     stop: mpsc::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -341,12 +400,14 @@ async fn accept_role_watch(
     (socket, watch.header.corr)
 }
 
-impl Rig {
-    async fn new(now: u64) -> Self {
-        Self::for_role(now, ROLE, None).await
-    }
-
-    async fn for_role(now: u64, role: &'static str, store: Option<Arc<PlexusStore>>) -> Self {
+impl Pending {
+    pub(crate) async fn new(
+        now: u64,
+        role: &'static str,
+        store: Option<Arc<PlexusStore>>,
+        credentials: Arc<StubCredentialSource>,
+        vault: Option<Arc<dyn CkcredRoutePeer>>,
+    ) -> Self {
         let scratch = Scratch::directory("connector-home-lease");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let connection = ConnectionInfo {
@@ -388,21 +449,85 @@ impl Rig {
         let (stop, rx) = mpsc::channel(1);
         let task_home = home.clone();
         let task_store = store.clone();
-        let task = tokio::spawn(async move { run(task_home, task_store, &path, rx).await });
-        let (socket, stream_corr) = accept_role_watch(&listener, &connection, role).await;
+        let (ready, ready_changes) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async move {
+            run_connector_home(
+                task_home,
+                task_store,
+                &path,
+                rx,
+                credentials,
+                vault,
+                Some(ready_changes),
+            )
+            .await
+        });
         Self {
-            _scratch: scratch,
+            scratch,
             now,
             home,
             store,
             reader,
             listener,
             connection,
-            socket,
-            stream_corr,
+            ready,
             stop,
             task,
         }
+    }
+
+    pub(crate) async fn open(self) -> Rig {
+        let (socket, stream_corr) =
+            accept_role_watch(&self.listener, &self.connection, self.home.role).await;
+        Rig {
+            _scratch: self.scratch,
+            now: self.now,
+            home: self.home,
+            store: self.store,
+            reader: self.reader,
+            listener: self.listener,
+            connection: self.connection,
+            socket,
+            stream_corr,
+            ready: self.ready,
+            stop: self.stop,
+            task: self.task,
+        }
+    }
+
+    /// Require this reason and no attempt to open the lease route.
+    async fn refuses(&self, reason: &str) {
+        wait_until(reason, || {
+            self.home.health_status()["candidateReason"] == reason
+        })
+        .await;
+        assert_eq!(self.home.health_status()["candidate"], false);
+        assert!(timeout(Duration::from_millis(75), self.listener.accept())
+            .await
+            .is_err());
+    }
+}
+
+impl Rig {
+    async fn new(now: u64) -> Self {
+        Self::for_role(now, ROLE, None).await
+    }
+
+    async fn for_role(now: u64, role: &'static str, store: Option<Arc<PlexusStore>>) -> Self {
+        // This source resolves every credential, so the computer stays eligible.
+        let credentials = Arc::new(StubCredentialSource::with_default_success(
+            b"fixture".to_vec(),
+        ));
+        Pending::new(now, role, store, credentials, None)
+            .await
+            .open()
+            .await
+    }
+
+    /// Give this computer the role.
+    pub(crate) async fn hold(&mut self) {
+        self.notice(body(&samples("holding")[0], 0)).await;
+        self.decision(true).await;
     }
 
     async fn notice(&mut self, body: &Value) {
@@ -553,7 +678,7 @@ impl Rig {
         assert_eq!(self.home.held(), held);
     }
 
-    async fn finish(self) {
+    pub(crate) async fn finish(self) {
         drop(self.stop);
         timeout(LIMIT, self.task).await.unwrap().unwrap();
         assert!(!self.home.held() || self.home.gate.legacy());
@@ -1110,4 +1235,167 @@ async fn unsettled_yield_fences_an_earlier_renewal_in_both_reply_orders() {
         rig.decision(true).await;
         rig.finish().await;
     }
+}
+
+const APP: &str = "github_app:bot";
+
+fn app_row(state: &str) -> Value {
+    json!({"id":APP, "state":state, "github_app":{"slug":"bot","app_id":"42"}})
+}
+
+fn handle(status: &str) -> GithubHandle {
+    GithubHandle {
+        app_handle_id: "bot".into(),
+        agent_id: "agent-bot".into(),
+        app_id: 42,
+        installation_id: None,
+        credential_reference: APP.into(),
+        credential_generation: 0,
+        status: status.into(),
+        proven_at: None,
+        connection_principal: "direct".into(),
+        connection_id: "github-handle-bot".into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connector_home_route_opens_only_once_this_computer_has_a_github_key() {
+    // A record without App metadata counts only for a handle that uses it.
+    let vault = Vault::new(json!([{"id":APP, "state":"active"}]));
+    let rig = Pending::new(1_000, ROLE, None, no_credentials(), Some(vault.clone())).await;
+    rig.refuses("github_credentials_unavailable").await;
+    let status = rig.home.live_status();
+    assert_eq!(status["result"]["connectorHome"]["candidate"], false);
+    assert_eq!(
+        status["result"]["connectorHome"]["candidateReason"],
+        "github_credentials_unavailable"
+    );
+
+    // Each handle change below is checked within the 5-second test limits,
+    // well before the 30-second periodic check.
+    rig.store
+        .insert_connection(
+            "direct",
+            "github-handle-bot",
+            "github_rest",
+            "active",
+            &json!({}),
+        )
+        .unwrap();
+    let before = vault.calls();
+    rig.store.put_github_handle(&handle("disabled")).unwrap();
+    wait_until("importing a handle checks again", || vault.calls() > before).await;
+    rig.refuses("github_credentials_unavailable").await;
+
+    rig.store.put_github_handle(&handle("enabled")).unwrap();
+    let mut rig = rig.open().await;
+    assert_eq!(rig.home.health_status()["candidate"], true);
+    assert!(rig.home.health_status()["candidateReason"].is_null());
+    rig.hold().await;
+
+    // Disabling the only handle this key serves is a definite loss.
+    rig.store.put_github_handle(&handle("disabled")).unwrap();
+    rig.decision(false).await;
+    wait_until("the reason is reported", || {
+        rig.home.health_status()["candidateReason"] == "github_credentials_unavailable"
+    })
+    .await;
+    rig.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_connector_home_survives_a_vault_outage_but_not_a_missing_key() {
+    let vault = Vault::new(json!([app_row("active")]));
+    let mut rig = Pending::new(100_000, ROLE, None, no_credentials(), Some(vault.clone()))
+        .await
+        .open()
+        .await;
+    rig.hold().await;
+    let changes = rig.home.decisions();
+
+    vault.set(None);
+    // The second read starts only after the first failure was handled.
+    for _ in 0..2 {
+        let before = vault.calls();
+        rig.ready.send_replace(true);
+        wait_until("the vault is read again", || vault.calls() > before).await;
+    }
+    assert!(!changes.has_changed().unwrap(), "an outage moved the role");
+    assert!(rig.home.begin_act().is_ok());
+    assert_eq!(rig.home.health_status()["candidate"], true);
+
+    // A record that can no longer serve the App is the same as no record.
+    vault.set(Some(json!([app_row("retired")])));
+    rig.ready.send_replace(true);
+    rig.decision(false).await;
+    assert!(rig.home.begin_act().is_err());
+    let closed = timeout(LIMIT, async {
+        while let Ok(Some(_)) = read_frame(&mut rig.socket).await {}
+    });
+    closed.await.expect("the lease route closes");
+    wait_until("the reason is reported", || {
+        rig.home.health_status()["candidateReason"] == "github_credentials_unavailable"
+    })
+    .await;
+    rig.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vault_outage_before_the_role_is_held_keeps_the_route_closed() {
+    let vault = Vault::new(json!([app_row("active")]));
+    vault.set(None);
+    let rig = Pending::new(1_000, ROLE, None, no_credentials(), Some(vault.clone())).await;
+    rig.refuses("github_credentials_unreadable").await;
+    vault.set(Some(json!([app_row("active")])));
+    // No trigger: a failed read is retried on its own.
+    let rig = rig.open().await;
+    assert_eq!(rig.home.health_status()["candidate"], true);
+    rig.finish().await;
+}
+
+#[test]
+fn any_usable_github_credential_here_is_enough() {
+    let store = crate::test_support::open_memory_store("connector-home-credentials");
+    let nothing = Vault::new(json!([]));
+    let check = |credentials: &StubCredentialSource, vault: &Vault| {
+        github_credential_here(&store, credentials, Some(vault))
+    };
+    assert_eq!(check(&no_credentials(), &nothing), Ok(false));
+
+    // An App in the vault that was never imported.
+    let app = Vault::new(json!([app_row("active")]));
+    assert_eq!(check(&no_credentials(), &app), Ok(true));
+    for row in [
+        app_row("needs_reauth"),
+        json!({"id":APP, "state":"active"}),
+        json!({"id":APP, "state":"active", "github_app":{"slug":"other","app_id":"42"}}),
+        json!({"id":"apikey:brave", "state":"active"}),
+    ] {
+        assert_eq!(
+            check(&no_credentials(), &Vault::new(json!([row]))),
+            Ok(false),
+            "{row}"
+        );
+    }
+
+    // The operator's GitHub key, before any connection uses it.
+    let operator = no_credentials();
+    operator.set_success(OPERATOR_GITHUB.as_bytes(), b"fixture".to_vec(), None, 1);
+    assert_eq!(check(&operator, &nothing), Ok(true));
+
+    // A read that fails is never taken for a missing credential.
+    let locked = no_credentials();
+    locked.set_error(
+        OPERATOR_GITHUB.as_bytes(),
+        CredentialError::Transient(TransientCredentialError::VaultLocked),
+    );
+    assert_eq!(check(&locked, &nothing), Err(Unread));
+    nothing.set(None);
+    assert_eq!(check(&no_credentials(), &nothing), Err(Unread));
+    // One usable credential settles it even if another read failed.
+    assert_eq!(check(&operator, &nothing), Ok(true));
+    assert_eq!(
+        github_credential_here(&store, no_credentials().as_ref(), None),
+        Err(Unread)
+    );
 }
