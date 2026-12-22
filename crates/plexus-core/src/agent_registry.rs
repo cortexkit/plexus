@@ -21,6 +21,8 @@ pub const AGENT_RESOLVE_OPERATION: &str = "agent.resolve";
 
 const AGENT_WHERE_OPERATION: &str = "agent.where";
 
+const NODE_SELF_OPERATION: &str = "node.self";
+
 /// A confirmed, non-local residence. The box id names the computer and stays
 /// the same even when that computer's pairing keys are replaced, while the
 /// residence epoch changes on every move, including a move back to a box.
@@ -272,7 +274,9 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
             Some(row) if row.known && !row.stale => {
                 if row.archived_on.is_some() {
                     Residence::Archived
-                } else if row.status == "held_here" || row.held_by_nobody_else() {
+                } else if row.status == "held_here"
+                    || (row.unclaimed() && self.shares_with_no_other() == Ok(true))
+                {
                     Residence::Local
                 } else if row.remote().is_some() {
                     Residence::Remote
@@ -300,6 +304,11 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
                 return Ok(refused_residence(code.as_deref()));
             }
         };
+        if ResidenceRow::decode(&reply).is_some_and(|row| row.unclaimed())
+            && self.shares_with_no_other()?
+        {
+            return Ok(BotResidence::Local);
+        }
         Ok(decode_bot_residence(&reply))
     }
 }
@@ -321,9 +330,6 @@ fn decode_bot_residence(reply: &Value) -> BotResidence {
     let Some(row) = ResidenceRow::decode(reply).filter(|row| row.known && !row.stale) else {
         return BotResidence::Unavailable;
     };
-    if row.held_by_nobody_else() {
-        return BotResidence::Local;
-    }
     match row.status.as_str() {
         "held_here" => BotResidence::Local,
         "held_elsewhere" => row.remote().map_or(BotResidence::NotHere, |remote| {
@@ -345,6 +351,21 @@ impl<P: PrefrontalRoutePeer> EntorhinalAgentRegistry<P> {
             )
             .ok()?;
         ResidenceRow::decode(&reply)
+    }
+
+    /// Whether this computer keeps its Fonsos to itself, so that every Fonso it
+    /// knows lives here. Anything but Entorhinal's clear "disabled" is a no.
+    fn shares_with_no_other(&self) -> Result<bool, NoAnswer> {
+        match self
+            .peer
+            .call_answered(NODE_SELF_OPERATION, serde_json::json!({}))
+        {
+            Ok(reply) => {
+                Ok(reply.pointer("/result/sharing").and_then(Value::as_str) == Some("disabled"))
+            }
+            Err(AnswerFailure::NoAnswer) => Err(NoAnswer),
+            Err(AnswerFailure::Refused(_)) => Ok(false),
+        }
     }
 }
 
@@ -369,11 +390,11 @@ impl ResidenceRow {
         serde_json::from_value(reply.get("result")?.clone()).ok()
     }
 
-    /// Entorhinal's verified "unclaimed": this computer shares with no other, so
-    /// no other computer can hold the Fonso, and it lives here. The same status
-    /// is also the answer while the shared state isn't read yet; that one is
-    /// unknown or stale.
-    fn held_by_nobody_else(&self) -> bool {
+    /// Entorhinal's fresh "unclaimed": there is no record of where the Fonso
+    /// lives. Only on a computer that shares with no other does that mean "here".
+    /// With sharing on, every computer can get this answer for the same Fonso.
+    /// Before the shared state is read, the row is unknown or stale.
+    fn unclaimed(&self) -> bool {
         self.status == "unclaimed"
             && self.known
             && !self.stale
@@ -467,6 +488,7 @@ mod tests {
     struct MockRoutePeer {
         calls: Mutex<Vec<(String, Value)>>,
         reply: Mutex<Result<Value, PrefrontalRouteError>>,
+        node_self: Mutex<Result<Value, PrefrontalRouteError>>,
     }
 
     impl PrefrontalRoutePeer for MockRoutePeer {
@@ -475,6 +497,9 @@ mod tests {
                 .lock()
                 .expect("route calls lock")
                 .push((operation.to_string(), params));
+            if operation == NODE_SELF_OPERATION {
+                return self.node_self.lock().expect("node reply lock").clone();
+            }
             self.reply.lock().expect("route reply lock").clone()
         }
     }
@@ -484,6 +509,7 @@ mod tests {
             Self {
                 calls: Mutex::new(Vec::new()),
                 reply: Mutex::new(Ok(entorhinal_reply("agent-1", "live"))),
+                node_self: Mutex::new(Err(PrefrontalRouteError::Refused)),
             }
         }
     }
@@ -673,6 +699,13 @@ mod tests {
         let recorded = |text: &str| -> Value {
             serde_json::from_str::<Value>(text).unwrap()[0]["reply"].clone()
         };
+        // Entorhinal's recorded node.self: sharing off, then on.
+        let nodes: Value = serde_json::from_str(include_str!(
+            "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/node-self.json"
+        ))
+        .unwrap();
+        assert_eq!(nodes[0]["reply"]["result"]["sharing"], "disabled");
+        assert_eq!(nodes[1]["reply"]["result"]["sharing"], "enabled");
         let sharing_off = recorded(include_str!(
             "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where-sharing-off.json"
         ));
@@ -683,6 +716,7 @@ mod tests {
         assert_eq!(starting_up["result"]["status"], "unclaimed");
 
         let peer = Arc::new(MockRoutePeer::default());
+        *peer.node_self.lock().unwrap() = Ok(nodes[0]["reply"].clone());
         let registry = EntorhinalAgentRegistry::new(Arc::clone(&peer));
         let place = |reply: Value| {
             *peer.reply.lock().unwrap() = Ok(reply);
@@ -710,6 +744,19 @@ mod tests {
             reply["result"][field] = value.clone();
             assert_eq!(place(reply), unclear, "{field}: {value}");
         }
+
+        // The same answer about the Fonso says nothing on a computer that shares.
+        for node in [
+            Ok(nodes[1]["reply"].clone()),
+            Ok(json!({"result":{"sharing":"later"}})),
+            Ok(json!({"result":{}})),
+            Err(PrefrontalRouteError::Refused),
+        ] {
+            *peer.node_self.lock().unwrap() = node.clone();
+            assert_eq!(place(sharing_off.clone()), unclear, "{node:?}");
+        }
+        *peer.node_self.lock().unwrap() = Err(PrefrontalRouteError::NotSent);
+        assert_eq!(registry.try_bot_residence("agent-1"), Err(NoAnswer));
     }
 
     #[test]
