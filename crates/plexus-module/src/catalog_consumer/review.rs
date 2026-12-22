@@ -189,10 +189,65 @@ impl Connector<'_> {
     }
 }
 
+const SCRIPT_EXTENSIONS: [&str; 16] = [
+    "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "py", "js", "mjs", "cjs", "ts", "rb", "pl",
+    "php", "lua",
+];
+
+fn has_script_extension(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        SCRIPT_EXTENSIONS
+            .iter()
+            .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+    })
+}
+
+/// Name each skill with a listed script member. The cap keeps this warning
+/// bounded even when a package contains scripts in hundreds of skills.
+pub(super) fn script_warning(manifest: &Value) -> Option<String> {
+    let skills: BTreeSet<String> = manifest["files"]
+        .as_array()?
+        .iter()
+        .filter_map(|file| {
+            let path = file["path"].as_str()?;
+            let (folder, member) = path.strip_prefix("skills/")?.split_once('/')?;
+            (!folder.is_empty() && has_script_extension(member)).then_some(folder)
+        })
+        // Package names must not add control characters or directional overrides
+        // to a card, just like the connector title and host in the card heading.
+        .map(super::card_label)
+        .collect();
+    let list = |skills: &BTreeSet<String>, count: usize| {
+        skills
+            .iter()
+            .take(count)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match skills.len() {
+        0 => None,
+        1 => Some(format!(
+            "The skill \"{}\" includes script files. Nothing runs them by itself.",
+            list(&skills, 1)
+        )),
+        2..=8 => Some(format!(
+            "These skills include script files: {}. Nothing runs them by itself.",
+            list(&skills, skills.len())
+        )),
+        count => Some(format!(
+            "These skills include script files: {} and {} more. Nothing runs them by itself.",
+            list(&skills, 8),
+            count - 8
+        )),
+    }
+}
+
 pub(super) fn fact(
     package: &Package,
     connector: Option<&ReviewedConnector>,
     prior: Option<&Prior<'_>>,
+    script_warning: Option<&str>,
 ) -> Value {
     let connector = connector.map(Connector::from);
     let needs = connector.as_ref().and_then(Connector::sign_in);
@@ -200,13 +255,20 @@ pub(super) fn fact(
         let (update, no_new_asks) = update_for(prior, connector.as_ref());
         (update, no_new_asks && !prior.matches_pin(package))
     });
+    let mut warnings = connector
+        .as_ref()
+        .map(|connector| exception_warnings(connector.manifest))
+        .unwrap_or_default();
+    if let Some(warning) = script_warning {
+        warnings.push(warning.to_owned());
+    }
     let mut fact = json!({
         "package":package.name,
         "version":package.version(),
         "connector":connector.as_ref().map(Connector::fact),
         "needs":needs.into_iter().collect::<Vec<_>>(),
         "update":update,
-        "warnings":connector.as_ref().map(|connector| exception_warnings(connector.manifest)).unwrap_or_default(),
+        "warnings":warnings,
         "choices":[],
     });
     if no_new_asks {
@@ -500,6 +562,65 @@ mod tests {
         ))
         .unwrap()
         .manifest
+    }
+
+    fn script_manifest(paths: &[&str]) -> Value {
+        json!({"files":paths.iter().map(|path| json!({"path":path})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn script_warning_uses_the_singular_and_plural_text() {
+        assert_eq!(
+            script_warning(&script_manifest(&["skills/deploy/scripts/RUN.SH"])).as_deref(),
+            Some("The skill \"deploy\" includes script files. Nothing runs them by itself.")
+        );
+        assert_eq!(
+            script_warning(&script_manifest(&[
+                "skills/triage-issue/run.py",
+                "skills/deploy/run.sh",
+                "skills/deploy/also.runs.PS1",
+            ]))
+            .as_deref(),
+            Some("These skills include script files: deploy, triage-issue. Nothing runs them by itself.")
+        );
+    }
+
+    #[test]
+    fn script_warning_caps_a_long_sorted_list_at_eight_names() {
+        let paths = [
+            "skills/k/run.sh",
+            "skills/j/run.sh",
+            "skills/i/run.sh",
+            "skills/h/run.sh",
+            "skills/g/run.sh",
+            "skills/f/run.sh",
+            "skills/e/run.sh",
+            "skills/d/run.sh",
+            "skills/c/run.sh",
+            "skills/b/run.sh",
+            "skills/a/run.sh",
+        ];
+        assert_eq!(
+            script_warning(&script_manifest(&paths)).as_deref(),
+            Some("These skills include script files: a, b, c, d, e, f, g, h and 3 more. Nothing runs them by itself.")
+        );
+    }
+
+    #[test]
+    fn script_warning_ignores_other_files_and_sanitizes_display_names() {
+        assert_eq!(
+            script_warning(&script_manifest(&[
+                "scripts/run.py",
+                "skills/deploy/readme.md",
+                "skills/no-member.ts",
+                "assets/skill.js",
+            ])),
+            None
+        );
+        assert_eq!(
+            script_warning(&script_manifest(&["skills/bad\u{202e}/run.py"])).as_deref(),
+            Some("The skill \"bad�\" includes script files. Nothing runs them by itself.")
+        );
     }
 
     #[test]

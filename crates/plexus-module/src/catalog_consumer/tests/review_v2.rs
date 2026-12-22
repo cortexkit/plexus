@@ -115,6 +115,17 @@ impl SignedPackage {
             connector: Vec::new(),
         }
     }
+
+    fn with_files(mut self, paths: &[&str]) -> Self {
+        let mut members = self.folder.members.clone();
+        let ck: Value = serde_json::from_slice(&members.remove("ck.json").unwrap()).unwrap();
+        for path in paths {
+            members.insert((*path).to_owned(), b"test file\n".to_vec());
+        }
+        self.folder = SignedFolder::assemble(ck, members);
+        self.pin = self.folder.pin.clone();
+        self
+    }
 }
 
 struct PackagesPeer<'a>(&'a [&'a SignedPackage]);
@@ -175,7 +186,13 @@ fn assert_sample(name: &str, actual: &Value) {
         .join("tests/fixtures/plugin-review-v2")
         .join(name);
     let bytes = review_json(actual.clone());
-    assert_eq!(bytes, std::fs::read_to_string(path).unwrap(), "{name}");
+    if std::env::var("PLEXUS_REGENERATE_PLUGIN_REVIEW_V2_REPLIES").as_deref() == Ok("1") {
+        if !std::fs::read_to_string(&path).is_ok_and(|existing| existing == bytes) {
+            std::fs::write(path, bytes).unwrap();
+        }
+    } else {
+        assert_eq!(bytes, std::fs::read_to_string(path).unwrap(), "{name}");
+    }
 }
 
 fn only_fact(reply: &Value) -> &Value {
@@ -791,6 +808,150 @@ async fn compact_published_linear_install_pins_picks_and_mcp_resource() {
     assert_eq!(reply["result"]["needs"], needs);
     assert_eq!(fact["needs"], needs);
     assert_sample("published-linear-with-picks.json", &reply);
+}
+
+#[tokio::test]
+async fn connectorless_plugin_discloses_script_skills_in_the_fact_and_card() {
+    let name = "@cortexkit/plugin-skills-only";
+    let package = SignedPackage::without_connector(name, "1.0.0")
+        .with_files(&["skills/deploy/scripts/run.sh"]);
+    let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+    let warning = "The skill \"deploy\" includes script files. Nothing runs them by itself.";
+    let fact = only_fact(&reply);
+    assert_eq!(fact["connector"], Value::Null);
+    assert_eq!(fact["warnings"], json!([warning]));
+    assert_eq!(fact["needs"], json!([]));
+    assert_eq!(fact["update"], Value::Null);
+    assert_eq!(fact["choices"], json!([]));
+    assert_eq!(
+        reply["result"]["card_section"],
+        format!("Adds no service connection.\n{warning}")
+    );
+    let legacy = check(&memory_store(), &[&package], None).await;
+    assert_eq!(
+        legacy["result"]["card_section"],
+        format!("Adds no service connection.\n{warning}")
+    );
+    assert!(legacy["result"].get("facts").is_none());
+}
+
+#[tokio::test]
+async fn script_files_outside_skills_leave_the_review_bytes_unchanged() {
+    let name = "@cortexkit/plugin-skills-only";
+    let baseline = SignedPackage::without_connector(name, "1.0.0");
+    let outside = SignedPackage::without_connector(name, "1.0.0").with_files(&[
+        "scripts/run.py",
+        "skills/deploy/readme.md",
+        "assets/run.TS",
+    ]);
+    let expected = check(&memory_store(), &[&baseline], Some(json!("compact/v2"))).await;
+    let actual = check(&memory_store(), &[&outside], Some(json!("compact/v2"))).await;
+    assert_eq!(actual, expected);
+    assert_eq!(only_fact(&actual)["warnings"], json!([]));
+    assert_eq!(
+        review_json(actual),
+        include_str!("../../../tests/fixtures/plugin-review-v2/connectorless.json")
+    );
+}
+
+#[tokio::test]
+async fn update_names_all_script_skills_in_the_new_version_without_changing_access() {
+    let name = "@cortexkit/plugin-skills-only";
+    let old = SignedPackage::without_connector(name, "1.0.0").with_files(&["skills/deploy/run.sh"]);
+    let next = SignedPackage::without_connector(name, "2.0.0")
+        .with_files(&["skills/triage-issue/run.PY", "skills/deploy/run.sh"]);
+    let plain_old = SignedPackage::without_connector(name, "1.0.0");
+    let plain_next = SignedPackage::without_connector(name, "2.0.0");
+    let reply = dispatch(
+        CHECK,
+        &update_params(&old, &next),
+        &PackagesPeer(&[&next, &old]),
+        &memory_store(),
+        &EmptyFleet,
+    )
+    .await;
+    let baseline = dispatch(
+        CHECK,
+        &update_params(&plain_old, &plain_next),
+        &PackagesPeer(&[&plain_next, &plain_old]),
+        &memory_store(),
+        &EmptyFleet,
+    )
+    .await;
+    let warning =
+        "These skills include script files: deploy, triage-issue. Nothing runs them by itself.";
+    let mut fact = only_fact(&reply).clone();
+    assert_eq!(fact["warnings"], json!([warning]));
+    assert_eq!(fact["asks"], false);
+    assert_eq!(fact["update"]["from_version"], "1.0.0");
+    assert_eq!(fact["update"]["keeps_access"], true);
+    assert_eq!(fact["update"]["rows"], json!([]));
+    assert!(reply["result"]["card_section"]
+        .as_str()
+        .unwrap()
+        .ends_with(warning));
+    fact["warnings"] = json!([]);
+    assert_eq!(fact, *only_fact(&baseline));
+    assert_eq!(reply["result"]["needs"], baseline["result"]["needs"]);
+}
+
+#[tokio::test]
+async fn shipped_plugins_disclose_exactly_their_skills_with_scripts() {
+    let cases = [
+        (
+            "atlassian",
+            Some("These skills include script files: assess-release, atlassian-design, before-you-start, catch-up, decision-trace, dependency-map, generate-status-report, how-it-works. Nothing runs them by itself."),
+        ),
+        (
+            "cloudflare",
+            Some("The skill \"turnstile-spin\" includes script files. Nothing runs them by itself."),
+        ),
+        (
+            "datadog",
+            Some("The skill \"ddviz\" includes script files. Nothing runs them by itself."),
+        ),
+        (
+            "hugging-face",
+            Some("These skills include script files: hf-cloud-python-env-setup, hf-cloud-sagemaker-iam-preflight, hf-cloud-sagemaker-production-defaults, hf-cloud-serving-image-selection, huggingface-vision-trainer, train-sentence-transformers. Nothing runs them by itself."),
+        ),
+        ("linear", None),
+        ("notion", None),
+        (
+            "railway",
+            Some("The skill \"use-railway\" includes script files. Nothing runs them by itself."),
+        ),
+        (
+            "slack",
+            Some("The skill \"deploy-slack-app\" includes script files. Nothing runs them by itself."),
+        ),
+    ];
+    for (slug, expected) in cases {
+        let package = SignedPackage::shipped(slug);
+        let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
+        assert_eq!(reply["result"]["ok"], true, "{slug}: {reply}");
+        let fact = only_fact(&reply);
+        let warnings = fact["warnings"].as_array().unwrap();
+        let card = reply["result"]["card_section"].as_str().unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(
+                warnings.last().and_then(Value::as_str),
+                Some(expected),
+                "{slug}"
+            );
+            assert!(card.ends_with(expected), "{slug}: {card}");
+        } else {
+            assert!(
+                warnings.iter().all(|warning| {
+                    !warning
+                        .as_str()
+                        .unwrap()
+                        .contains("Nothing runs them by itself.")
+                }),
+                "{slug}: {warnings:?}"
+            );
+            assert!(!card.contains("Nothing runs them by itself."), "{slug}");
+        }
+    }
 }
 
 #[tokio::test]
