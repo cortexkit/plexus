@@ -184,6 +184,11 @@ fn offered(store: &PlexusStore, agent: &str) -> Value {
         .find(|install| install.package == PACKAGE)
         .unwrap();
     let mut body = event(agent, "granted");
+    body["cause"] = json!("tools_changed");
+    body["grant_instance"] = json!(store
+        .catalog_plugin_grant_instance(agent, PACKAGE)
+        .unwrap()
+        .unwrap());
     body["title"] = json!(install.capability_title.expect("stored title"));
     body["summary"] = json!(install.capability_summary.expect("stored summary"));
     assert_eq!(body["summary"], "Review issues.");
@@ -849,6 +854,7 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
             .collect::<Vec<_>>()
     };
 
+    let expected = offered(state.store(), A);
     probe().await;
     assert_eq!(names(), ["linear_old_find"]);
     let (notice_sink, mut notices) = mpsc::unbounded_channel();
@@ -857,7 +863,6 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
         let sent = notice_sink.send(crate::plugin_access::event_body(&change));
         std::future::ready(sent.map_err(|_| "test_notice_sink_closed"))
     });
-    let expected = offered(state.store(), A);
     for tool in ["old_find", "new_find"] {
         *listed.lock().unwrap() = tool;
         // The first notice reports the offer found at startup.
@@ -885,6 +890,63 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
         .await
         .expect("offer watch shutdown")
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upgrade_offered_tools_publish_tools_changed_with_the_new_instance() {
+    use crate::tool_provider::offer_watch::OfferWatch;
+
+    let old = Signed::server_listed(PACKAGE, "https://example.test/mcp");
+    let next = variant(&old, "1.1.0", |connector| {
+        // The plugin name appears in the default tool description but does not
+        // change its authority.
+        connector["name"] = json!("Linear issues");
+    });
+    let (state, _) = crate::facade::plugin_tests::mock_module();
+    let store = state.store();
+    let mut activation = Activation::default();
+    let events = Events::default();
+    let offer = stored_offer(store, &check(store, &[&old], &fleet()).await);
+    Peer::new("install", &[&old])
+        .card(Ok(approved(&offer.picks_digest, &[A])))
+        .apply(&mut activation, store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "granted")]);
+    status::observe(&state, &old, &["first"]);
+    let mut watch = OfferWatch::default();
+    watch.refresh(&state, async |_| Ok(())).await.unwrap();
+    let first = store
+        .catalog_plugin_grant_instance(A, PACKAGE)
+        .unwrap()
+        .unwrap();
+
+    Peer::new("upgrade", &[&next])
+        .apply(&mut activation, store, &events)
+        .await
+        .unwrap();
+    assert!(
+        events.take().is_empty(),
+        "reminting does not cause a grant transition"
+    );
+    let second = store
+        .catalog_plugin_grant_instance(A, PACKAGE)
+        .unwrap()
+        .unwrap();
+    assert_ne!(first, second);
+    status::observe(&state, &next, &["first"]);
+    let mut changes = Vec::new();
+    watch
+        .refresh(&state, |change| {
+            changes.push(change);
+            std::future::ready(Ok(()))
+        })
+        .await
+        .unwrap();
+    let [change]: [_; 1] = changes.try_into().unwrap();
+    assert_eq!(change.grant_instance, second);
+    assert_eq!(crate::plugin_access::event_body(&change), offered(store, A));
+    crate::bus::live_tests::pin_plugin_access_offer_change(&change).await;
 }
 
 #[tokio::test(flavor = "current_thread")]

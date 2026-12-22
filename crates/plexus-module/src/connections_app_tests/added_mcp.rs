@@ -626,12 +626,19 @@ async fn capture_access() -> Value {
         .unwrap()
         .into_iter()
         .collect();
+    let instance = rig
+        .state
+        .store()
+        .catalog_plugin_grant_instance(AGENT, PACKAGE)
+        .unwrap()
+        .unwrap();
     // An added server's notices name it as the person did.
-    let named = |state| {
+    let named = |state, cause| {
         json!({"agent_id":AGENT,"package":PACKAGE,"state":state,"title":"Team docs",
-            "summary":"Provides tools from an MCP server added by the operator."})
+            "summary":"Provides tools from an MCP server added by the operator.",
+            "cause":cause,"grant_instance":instance})
     };
-    assert_eq!(*events.lock().unwrap(), [named("granted")]);
+    assert_eq!(*events.lock().unwrap(), [named("granted", "granted")]);
 
     let store = rig.state.store().clone();
     store
@@ -654,9 +661,12 @@ async fn capture_access() -> Value {
             .count(),
         2
     );
-    let events = events.lock().unwrap();
-    assert_eq!(events[1], named("none"));
+    let mut events = events.lock().unwrap();
+    assert_eq!(events[1], named("none", "revoked"));
     assert_eq!(events.len(), 2);
+    for event in events.iter_mut() {
+        event["grant_instance"] = json!("<grant-instance>");
+    }
     json!({"list":list,"plugin_access_changed":[
         {"version":1,"headers":headers,"body":events[0]},
         {"version":1,"headers":headers,"body":events[1]}

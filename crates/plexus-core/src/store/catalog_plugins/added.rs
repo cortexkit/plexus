@@ -562,7 +562,7 @@ impl PlexusStore {
             let names = labels_on_conn(conn, [&local.package])?;
             Ok(AddLocalMcpOutcome::Added(CatalogPluginApply {
                 changed_connections: vec![id],
-                pair_changes: pair_changes(&BTreeSet::new(), &after, &names),
+                pair_changes: pair_changes(&PairInstances::new(), &after, &names),
                 skill_agents: BTreeSet::new(),
             }))
         })
@@ -637,7 +637,7 @@ impl PlexusStore {
             let names = labels_on_conn(conn, [&local.package])?;
             Ok(AddMcpOutcome::Added(CatalogPluginApply {
                 changed_connections: vec![id],
-                pair_changes: pair_changes(&BTreeSet::new(), &after, &names),
+                pair_changes: pair_changes(&PairInstances::new(), &after, &names),
                 skill_agents: BTreeSet::new(),
             }))
         })
@@ -696,7 +696,7 @@ impl PlexusStore {
             )?;
             Ok(Some(CatalogPluginApply {
                 changed_connections: vec![id.clone()],
-                pair_changes: pair_changes(&before, &BTreeSet::new(), &labels([&current])),
+                pair_changes: pair_changes(&before, &PairInstances::new(), &labels([&current])),
                 skill_agents: BTreeSet::new(),
             }))
         })

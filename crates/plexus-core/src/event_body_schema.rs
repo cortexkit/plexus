@@ -26,6 +26,14 @@ pub fn for_event(name: &str, version: u8) -> Option<Value> {
             ])
             .allow([
                 (
+                    "cause",
+                    json!({"type":"string", "enum":["granted", "revoked", "tools_changed"], "description":"Why the notice was published. Absent on older notices."}),
+                ),
+                (
+                    "grant_instance",
+                    field("string", "Opaque equality marker for the live grant instance, or the withdrawn instance when state is none. Absent on older notices."),
+                ),
+                (
                     "title",
                     field("string", "The plugin's display name, or the name the operator gave an added MCP server. Absent when the install has none stored."),
                 ),
@@ -640,6 +648,21 @@ pub(crate) mod tests {
                 println!("{} v{version}: {bytes} bytes", event.name);
             }
         }
+    }
+
+    #[test]
+    fn plugin_access_schema_accepts_older_bodies_and_checks_notice_cause() {
+        let validator = validator(PLUGIN_ACCESS_CHANGED, 1);
+        let mut body = json!({"agent_id":"a", "package":"@catalog/plugin", "state":"granted"});
+        validator.validate(&body).unwrap();
+        body["grant_instance"] = json!("opaque");
+        body["cause"] = json!("tools_changed");
+        validator.validate(&body).unwrap();
+        body["cause"] = json!("upgrade");
+        assert!(validator.validate(&body).is_err());
+        body["cause"] = json!("granted");
+        body["grant_instance"] = json!(42);
+        assert!(validator.validate(&body).is_err());
     }
 
     #[test]

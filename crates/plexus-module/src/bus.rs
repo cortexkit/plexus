@@ -1089,4 +1089,4 @@ pub mod tests;
 
 #[cfg(test)]
 #[path = "bus_live_tests.rs"]
-mod live_tests;
+pub(crate) mod live_tests;
