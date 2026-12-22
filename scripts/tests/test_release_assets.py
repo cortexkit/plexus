@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import shutil
 import struct
 import sys
+from pathlib import Path
 from zipfile import ZipFile
 
 from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_executable
@@ -309,7 +311,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
                       result.stderr)
         self.assertFalse(list(self.tmp.glob("*.sha256")))
 
-    def verify_archives(self, target, *, result=42, admin_version=VERSION):
+    def verify_archives(self, target, *, result=42, admin_version=VERSION, extra=""):
         output = self.tmp / "assets"
         for binary in BINARIES:
             version = VERSION if binary == "ck-plexus" else admin_version
@@ -325,6 +327,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
                     --smoke-probe) {smoke} ;;
                     *) exit 2 ;;
                 esac
+                # {extra}
             """)
             packed = self.pack(output, target, binary)
             self.assertEqual(packed.returncode, 0, packed.stderr)
@@ -350,3 +353,12 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertIn("ck-plexus-admin-linux-x64.zip: unexpected --version", verified.stderr)
         self.assert_checksum(output / "ck-plexus-linux-x64.zip")
         self.assertFalse((output / "ck-plexus-admin-linux-x64.zip.sha256").exists())
+
+    def test_a_program_naming_a_folder_of_the_build_computer_is_refused(self):
+        for folder in (Path.home() / ".cargo/registry/src/crate/lib.rs", SCRIPTS.parent / "target/out/settings.rs"):
+            with self.subTest(folder=folder):
+                shutil.rmtree(self.tmp / "assets", ignore_errors=True)
+                verified, output = self.verify_archives("linux-x64", extra=folder)
+                self.assertEqual(verified.returncode, 1, verified.stdout)
+                self.assertIn(f"names a build folder: {folder}", verified.stderr)
+                self.assertFalse(list(output.glob("*.sha256")))

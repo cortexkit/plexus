@@ -172,6 +172,9 @@ jobs:
             # Cargo takes these environment flags instead of the MSVC target
             # rustflags in .cargo/config.toml, which select the static CRT.
             unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+            # MSVC puts the full names of C files into the programs, and Rust's
+            # renaming doesn't reach those. This folder names no account.
+            export CARGO_HOME='C:\cargo'
             bash scripts/release-build.sh --build-only
           else
             bash scripts/release-build.sh "$LINUX_RUST_TARGET"

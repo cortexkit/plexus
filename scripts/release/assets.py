@@ -29,6 +29,7 @@ STORE = "store.db"
 MIGRATIONS_SOURCE = "crates/plexus-core/src/store/migrations.rs"
 TRIPLET = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 GLIBC_FLOOR = (2, 28)
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def archive_path(directory, target, name):
@@ -99,6 +100,22 @@ def check_glibc(args):
         raise ValueError(f"glibc requirement exceeds GLIBC_{floor}: {', '.join(incompatible)}")
 
 
+def check_build_folders(executable):
+    """Refuse a program that names the folders of the computer that built it.
+
+    This runs on the build computer, so its own folders are the ones to find.
+    """
+    content = executable.read_bytes()
+    # Windows compilers write either separator and any case.
+    lowered = content.lower()
+    for folder in (Path.home(), ROOT):
+        for spelling in {str(folder), folder.as_posix()}:
+            at = lowered.find(spelling.lower().encode())
+            if at >= 0:
+                name = re.match(rb"[\x20-\x7e]*", content[at:at + 200])[0].decode()
+                raise ValueError(f"{executable.name} names a build folder: {name}")
+
+
 def verify_target(args):
     validate_revision(args.revision)
     # Check both Windows ZIPs before executing either binary or writing a checksum.
@@ -115,6 +132,7 @@ def verify_target(args):
             with archive.open(member) as source, executable.open("xb") as destination:
                 shutil.copyfileobj(source, destination)
             executable.chmod(0o755)
+            check_build_folders(executable)
             version = probe(executable, "--version")
             reported = re.fullmatch(rf"{binary} (\S+) \(commit {args.revision}, lock [0-9a-f]{{64}}\)", version)
             if not reported or reported[1] != args.version:

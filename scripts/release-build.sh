@@ -34,8 +34,21 @@ case "${1:-}" in
     ;;
   *) echo "unsupported Linux release target: $1" >&2; exit 1 ;;
 esac
+
+# File names compiled into the programs keep the crate and its path, but not
+# the folders of the computer that built them.
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+checkout="$PWD"
+if command -v cygpath >/dev/null 2>&1; then
+  cargo_home="$(cygpath -w "$cargo_home")"
+  checkout="$(cygpath -w "$checkout")"
+fi
+# Cargo adds these to the flags .cargo/config.toml gives a target; RUSTFLAGS
+# would replace them.
+remap="target.\"cfg(all())\".rustflags=['--remap-path-prefix=$cargo_home=/cargo', '--remap-path-prefix=$checkout=/plexus']"
+
 # Cargo embeds the checked-in plexus-probe-guest.wasm used by the sandbox smoke test.
-cargo "${build[@]}" -p plexus-module --bin ck-plexus --bin ck-plexus-admin
+cargo "${build[@]}" --config "$remap" -p plexus-module --bin ck-plexus --bin ck-plexus-admin
 
 after_rev=$(git rev-parse HEAD)
 dirty=$(git status --porcelain)
