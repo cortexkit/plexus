@@ -44,9 +44,7 @@ impl Peer {
         };
         let (calls, _) = self
             .changed
-            .wait_timeout_while(calls, std::time::Duration::from_secs(5), |calls| {
-                !has_401(calls)
-            })
+            .wait_timeout_while(calls, crate::bounded::HANG_GUARD, |calls| !has_401(calls))
             .unwrap();
         assert!(
             has_401(&calls),
@@ -310,7 +308,7 @@ fn scoped_read_decodes_the_vault_byte_array_and_refuses_an_access_token_string()
 #[test]
 fn slow_vault_handle_does_not_block_another_handle() {
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     struct SlowPeer {
         entered: mpsc::Sender<()>,
         release: Mutex<mpsc::Receiver<()>>,
@@ -325,7 +323,7 @@ fn slow_vault_handle_does_not_block_another_handle() {
                 self.release
                     .lock()
                     .unwrap()
-                    .recv_timeout(Duration::from_secs(30))
+                    .recv_timeout(crate::bounded::HANG_GUARD)
                     .unwrap();
             }
             Ok(vault_reply(id, &first_token()))
@@ -342,7 +340,7 @@ fn slow_vault_handle_does_not_block_another_handle() {
     ));
     let slow = preparer.clone();
     let slow = std::thread::spawn(move || slow.prepare("slow", 1, "github_app:slow"));
-    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    entered_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
     let fast = preparer.clone();
     let (done_tx, done_rx) = mpsc::channel();
     let start = Instant::now();
@@ -353,7 +351,7 @@ fn slow_vault_handle_does_not_block_another_handle() {
     });
     // The slow handle stays blocked until released below, so a fast reply that
     // never comes is the failure; a generous wait costs nothing when it passes.
-    let result = done_rx.recv_timeout(Duration::from_secs(10));
+    let result = done_rx.recv_timeout(crate::bounded::HANG_GUARD);
     let elapsed = start.elapsed();
     release_tx.send(()).unwrap();
     slow.join().unwrap().unwrap();

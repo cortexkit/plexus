@@ -77,7 +77,7 @@ async fn a_health_check_reports_without_probing_recoverable_connections() {
 
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "health response frame",
     )
     .await;

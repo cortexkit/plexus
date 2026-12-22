@@ -264,7 +264,7 @@ async fn a_reserved_consumer_sees_granted_events_only_through_the_wire() {
     // naming the real cause.
     let bind_ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bind response",
     )
     .await;
@@ -298,7 +298,7 @@ async fn a_reserved_consumer_sees_granted_events_only_through_the_wire() {
     // ARM 1: no grant yet.
     list(writer.clone(), Arc::clone(&state), Arc::clone(&bindings)).await;
     let body: Value = serde_json::from_slice(
-        &recv_within(responses.recv(), std::time::Duration::from_secs(5), "resp")
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "resp")
             .await
             .body,
     )
@@ -325,7 +325,7 @@ async fn a_reserved_consumer_sees_granted_events_only_through_the_wire() {
 
     list(writer.clone(), Arc::clone(&state), Arc::clone(&bindings)).await;
     let body: Value = serde_json::from_slice(
-        &recv_within(responses.recv(), std::time::Duration::from_secs(5), "resp")
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "resp")
             .await
             .body,
     )
@@ -510,12 +510,7 @@ async fn a_consumer_ack_respects_the_same_action_selectors_as_its_read() {
     .await
     .expect("ack request succeeds");
 
-    let response = recv_within(
-        responses.recv(),
-        std::time::Duration::from_secs(5),
-        "ack response",
-    )
-    .await;
+    let response = recv_within(responses.recv(), crate::bounded::HANG_GUARD, "ack response").await;
     let body: Value = serde_json::from_slice(&response.body).expect("ack response body");
     assert_eq!(
         body["result"]["acked"], 1,
@@ -707,7 +702,7 @@ async fn a_stored_event_is_delivered_through_the_tool_surface() {
     .expect("bind succeeds");
     let _bind_ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bind response",
     )
     .await;
@@ -738,7 +733,7 @@ async fn a_stored_event_is_delivered_through_the_tool_surface() {
 
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "events response",
     )
     .await;
@@ -806,12 +801,8 @@ async fn a_stored_event_is_delivered_through_the_tool_surface() {
     .await
     .expect("ack request succeeds");
 
-    let ack_response = recv_within(
-        responses.recv(),
-        std::time::Duration::from_secs(5),
-        "ack response",
-    )
-    .await;
+    let ack_response =
+        recv_within(responses.recv(), crate::bounded::HANG_GUARD, "ack response").await;
     let ack_body: Value = serde_json::from_slice(&ack_response.body).expect("ack response body");
     assert_eq!(
         ack_body["result"]["acked"], 1,
@@ -852,7 +843,7 @@ async fn a_stored_event_is_delivered_through_the_tool_surface() {
     .expect("unknown ack request succeeds");
     let unknown_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "unknown ack response",
     )
     .await;
@@ -896,7 +887,7 @@ async fn a_stored_event_is_delivered_through_the_tool_surface() {
     .expect("repeat ack request succeeds");
     let repeat_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "repeat ack response",
     )
     .await;
@@ -933,7 +924,7 @@ async fn a_stored_event_is_delivered_through_the_tool_surface() {
 
     let after = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "second list response",
     )
     .await;

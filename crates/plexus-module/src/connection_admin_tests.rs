@@ -113,7 +113,7 @@ async fn configure_and_revoke_take_effect_on_the_named_connection() {
     .expect("bind succeeds");
     let _bind_ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bind response",
     )
     .await;
@@ -161,7 +161,7 @@ async fn configure_and_revoke_take_effect_on_the_named_connection() {
     .expect("configure request succeeds");
     let configure_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "configure response",
     )
     .await;
@@ -192,7 +192,7 @@ async fn configure_and_revoke_take_effect_on_the_named_connection() {
     .expect("revoke request succeeds");
     let revoke_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "revoke response",
     )
     .await;

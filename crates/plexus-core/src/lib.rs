@@ -176,7 +176,7 @@ pub mod actor_attribution;
 pub mod agent_registry;
 pub mod agent_retirement;
 pub mod backoff;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../tests/support/bounded.rs"]
 pub(crate) mod bounded;
 // One copy of the diagnostic-child helpers for every in-crate test module.

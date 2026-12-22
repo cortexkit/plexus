@@ -25,8 +25,7 @@ fn request(action: &str, args: Value) -> TransportRequest {
 fn operation(value: Value) -> HttpOperation {
     serde_json::from_value(value).unwrap()
 }
-/// Not `FixedRequestServer`: these bounds tests hold a three-second accept
-/// deadline and two-second socket timeouts, tighter than the shared fixture's.
+/// Accept one request and keep the raw HTTP framing available to the test.
 fn server(
     handler: impl FnOnce(String) -> String + Send + 'static,
 ) -> (String, std::thread::JoinHandle<()>) {
@@ -34,11 +33,11 @@ fn server(
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let worker = std::thread::spawn(move || {
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + crate::bounded::HANG_GUARD;
         loop {
             match listener.accept() {
                 Ok((mut socket, _)) => {
-                    crate::test_http::configure_blocking_io(&socket, Duration::from_secs(2))
+                    crate::test_http::configure_blocking_io(&socket, crate::bounded::HANG_GUARD)
                         .expect("configure bounds test socket");
                     let wire = crate::test_http::read_mock_request(&mut socket, "bounds").unwrap();
                     let response = handler(wire);
@@ -192,19 +191,18 @@ fn throttle_statuses_without_auth_poisoning() {
     }
 }
 
-/// Not `FixedRequestServer`: the reply is written in timed slices, under the
-/// same tighter accept and socket deadlines as `server`.
+/// Write the reply in timed slices so the client sees progress before expiry.
 fn trickle(mcp: bool) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let worker = std::thread::spawn(move || {
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + crate::bounded::HANG_GUARD;
         let mut index = 0;
         loop {
             match listener.accept() {
                 Ok((mut socket, _)) => {
-                    crate::test_http::configure_blocking_io(&socket, Duration::from_secs(2))
+                    crate::test_http::configure_blocking_io(&socket, crate::bounded::HANG_GUARD)
                         .expect("configure trickle test socket");
                     let wire = crate::test_http::read_mock_request(&mut socket, "trickle").unwrap();
                     if mcp && index < 3 {

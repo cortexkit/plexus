@@ -117,7 +117,7 @@ async fn invoke(
     serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "stamp response",
         )
         .await
@@ -252,7 +252,7 @@ async fn bot_request_module_entry_dispatches_through_governed_transport() {
     let reply: Value = serde_json::from_slice(
         &recv_within(
             response.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "expected reply",
         )
         .await
@@ -303,7 +303,7 @@ async fn bot_request_module_entry_dispatches_through_governed_transport() {
         let response = String::from_utf8(
             recv_within(
                 response.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "expected reply",
             )
             .await

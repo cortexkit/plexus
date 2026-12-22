@@ -8,7 +8,6 @@ use crate::storage::web_search_store::WebSearchLimits;
 use crate::transport::{MockResponse, TransportRequest, TransportResponse};
 use std::sync::atomic::AtomicI64;
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
 
 /// 2026-10-01T00:00:00Z, the first instant of the month after `NOW`.
 const OCTOBER: i64 = 1_790_812_800_000;
@@ -349,7 +348,7 @@ impl Transport for GateTransport {
             let (finished, signal) = &*self.finished;
             let guard = finished.lock().unwrap();
             let _ = signal
-                .wait_timeout_while(guard, Duration::from_secs(5), |done| *done == 0)
+                .wait_timeout_while(guard, crate::bounded::HANG_GUARD, |done| *done == 0)
                 .unwrap();
         }
         TransportResponse::success(json!({"results":[]}))

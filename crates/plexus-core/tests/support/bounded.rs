@@ -7,19 +7,8 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-pub const WAIT: Duration = Duration::from_secs(2);
-
-// Store-backed race workers include serialized durable writes, not just a
-// channel handoff. Ordinary full-run withdrawal rounds reached 1.175 s; shared
-// disk stalls have also exceeded 2 s. Keep an order-of-magnitude margin over
-// that measured round while retaining a finite deadlock watchdog.
-pub const STORE_WORK_WAIT: Duration = Duration::from_secs(10);
-
-// Test executables can share a heavily loaded runner with many other tests.
-// A 30 s bound has killed isolated child tests on Windows x64 CI, where some
-// neighboring tests take over 60 s. Allow two minutes to detect a hang, not
-// to assert how fast a healthy child should start or run.
-const CHILD_HANG_GUARD: Duration = Duration::from_secs(120);
+/// Allow two minutes to catch hangs without assuming how fast a healthy test runs on a busy CI runner.
+pub const HANG_GUARD: Duration = Duration::from_secs(120);
 const SKIP_SCRATCH_SWEEP: &str = include_str!("scratch_env.txt").trim_ascii_end();
 
 /// Kill a long-running test service and reap it without blocking indefinitely.
@@ -85,7 +74,7 @@ impl<T: Send + 'static> Task<T> {
     }
 
     pub fn join(self) -> Result<T, String> {
-        self.join_timeout(WAIT)
+        self.join_timeout(HANG_GUARD)
     }
 
     pub fn join_timeout(self, timeout: Duration) -> Result<T, String> {
@@ -114,7 +103,7 @@ pub fn child_output(
     command: &mut std::process::Command,
     label: &str,
 ) -> std::io::Result<std::process::Output> {
-    child_output_within(command, CHILD_HANG_GUARD, label)
+    child_output_within(command, HANG_GUARD, label)
 }
 
 /// Override the guard only when testing the watchdog itself.

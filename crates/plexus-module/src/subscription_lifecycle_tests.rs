@@ -123,7 +123,7 @@ async fn subscribe_resume_and_unsubscribe_take_effect_through_the_tool_surface()
     .expect("bind succeeds");
     let _bind_ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bind response",
     )
     .await;
@@ -164,7 +164,7 @@ async fn subscribe_resume_and_unsubscribe_take_effect_through_the_tool_surface()
     .expect("subscribe request succeeds");
     let subscribe_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "subscribe response",
     )
     .await;
@@ -228,7 +228,7 @@ async fn subscribe_resume_and_unsubscribe_take_effect_through_the_tool_surface()
     .expect("resume request succeeds");
     let _resume_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "resume response",
     )
     .await;
@@ -277,7 +277,7 @@ async fn subscribe_resume_and_unsubscribe_take_effect_through_the_tool_surface()
     .expect("list request succeeds");
     let list_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "list response",
     )
     .await;
@@ -333,7 +333,7 @@ async fn subscribe_resume_and_unsubscribe_take_effect_through_the_tool_surface()
     .expect("seeded subscribe request succeeds");
     let seeded_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "seeded subscribe response",
     )
     .await;
@@ -375,7 +375,7 @@ async fn subscribe_resume_and_unsubscribe_take_effect_through_the_tool_surface()
     .expect("unsubscribe request succeeds");
     let unsubscribe_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "unsubscribe response",
     )
     .await;
@@ -536,7 +536,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     .expect("bind succeeds");
     let bind_ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bind response",
     )
     .await;
@@ -601,7 +601,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let body: Value = serde_json::from_slice(
-        &recv_within(responses.recv(), std::time::Duration::from_secs(5), "resp")
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "resp")
             .await
             .body,
     )
@@ -624,7 +624,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
         let body: Value = serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "invalid project response",
             )
             .await
@@ -648,13 +648,9 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let body: Value = serde_json::from_slice(
-        &recv_within(
-            responses.recv(),
-            std::time::Duration::from_secs(5),
-            "omitted resp",
-        )
-        .await
-        .body,
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "omitted resp")
+            .await
+            .body,
     )
     .expect("body");
     assert_eq!(
@@ -681,13 +677,9 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let cleared: Value = serde_json::from_slice(
-        &recv_within(
-            responses.recv(),
-            std::time::Duration::from_secs(5),
-            "clear resp",
-        )
-        .await
-        .body,
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "clear resp")
+            .await
+            .body,
     )
     .expect("body");
     assert!(
@@ -714,7 +706,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let set: Value = serde_json::from_slice(
-        &recv_within(responses.recv(), std::time::Duration::from_secs(5), "set")
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "set")
             .await
             .body,
     )
@@ -735,7 +727,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let body: Value = serde_json::from_slice(
-        &recv_within(responses.recv(), std::time::Duration::from_secs(5), "resp")
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "resp")
             .await
             .body,
     )
@@ -760,7 +752,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let body: Value = serde_json::from_slice(
-        &recv_within(responses.recv(), std::time::Duration::from_secs(5), "resp")
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "resp")
             .await
             .body,
     )
@@ -783,7 +775,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "missing response",
         )
         .await
@@ -815,7 +807,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "delivery response",
         )
         .await
@@ -851,7 +843,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "owner list response",
         )
         .await
@@ -880,7 +872,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "both spellings response",
         )
         .await
@@ -917,7 +909,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "foreign response",
         )
         .await
@@ -957,7 +949,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
         let body: Value = serde_json::from_slice(
             &recv_within(
                 responses.recv(),
-                std::time::Duration::from_secs(5),
+                crate::bounded::HANG_GUARD,
                 "registry refusal response",
             )
             .await
@@ -995,7 +987,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "delivery clear response",
         )
         .await
@@ -1019,7 +1011,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "cleared list response",
         )
         .await
@@ -1048,13 +1040,9 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     )
     .await;
     let body: Value = serde_json::from_slice(
-        &recv_within(
-            responses.recv(),
-            std::time::Duration::from_secs(5),
-            "actor resp",
-        )
-        .await
-        .body,
+        &recv_within(responses.recv(), crate::bounded::HANG_GUARD, "actor resp")
+            .await
+            .body,
     )
     .expect("actor body");
     assert!(
@@ -1088,7 +1076,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let body: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "actor omitted resp",
         )
         .await
@@ -1120,7 +1108,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
     let cleared: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "actor clear resp",
         )
         .await

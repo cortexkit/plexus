@@ -368,9 +368,7 @@ mod tests {
             std::thread::spawn(move || run_and_report(&store, registry.as_ref(), &resume))
         };
         let first = spawn();
-        entering
-            .recv_timeout(std::time::Duration::from_secs(3))
-            .unwrap();
+        entering.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
         let second = spawn();
         let overlapped = entering
             .recv_timeout(std::time::Duration::from_millis(50))

@@ -543,7 +543,7 @@ async fn ack_blocked_fences_a_locally_applied_upgrade_until_status_is_read() {
     assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
 
     tokio::time::timeout(
-        Duration::from_secs(1),
+        crate::bounded::HANG_GUARD,
         state.runtime.catalog_plugin_wakes.install.notified(),
     )
     .await

@@ -1479,7 +1479,7 @@ async fn send_request(principal: subc_protocol::Principal, request: Value) -> su
         .unwrap();
     let response = crate::bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "catalog response",
     )
     .await;

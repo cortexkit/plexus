@@ -288,7 +288,7 @@ impl SessionPeer {
     }
 
     async fn wait_usage(&self, count: usize) {
-        timeout(Duration::from_secs(8), async {
+        timeout(crate::bounded::HANG_GUARD, async {
             while self.calls("spend.event.ingest").len() < count {
                 sleep(Duration::from_millis(10)).await;
             }
@@ -377,7 +377,7 @@ async fn session_search(route: &mut (TcpStream, (u16, u32)), query: &str) -> Fra
 }
 
 async fn session_wait_for_peer(client: &mut TcpStream, id: &str) {
-    timeout(Duration::from_secs(5), async {
+    timeout(crate::bounded::HANG_GUARD, async {
         loop {
             let reply = federated_control(client, 50, json!({"op":"catalog.list"})).await;
             let present = reply["modules"].as_array().unwrap().iter().any(|entry| {
@@ -887,7 +887,7 @@ async fn session_search_code_search_is_allowed() {
     let reply: Value = serde_json::from_slice(
         &recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "code search reply",
         )
         .await

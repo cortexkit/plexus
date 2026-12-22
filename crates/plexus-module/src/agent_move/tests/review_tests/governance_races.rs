@@ -36,7 +36,11 @@ impl Pause {
 
     fn block(&self) {
         self.entered.send(()).unwrap();
-        self.resume.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        self.resume
+            .lock()
+            .unwrap()
+            .recv_timeout(crate::bounded::HANG_GUARD)
+            .unwrap();
     }
 }
 
@@ -59,7 +63,7 @@ impl AgentRegistry for PausedResidence {
 }
 
 async fn at_barrier(entered: mpsc::Receiver<()>) {
-    tokio::task::spawn_blocking(move || entered.recv_timeout(TIMEOUT).unwrap())
+    tokio::task::spawn_blocking(move || entered.recv_timeout(crate::bounded::HANG_GUARD).unwrap())
         .await
         .unwrap();
 }

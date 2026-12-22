@@ -594,7 +594,7 @@ fn simultaneous_nonce_claims_have_exactly_one_owner() {
         .into_iter()
         .map(|worker| {
             worker
-                .join_timeout(crate::bounded::STORE_WORK_WAIT)
+                .join_timeout(crate::bounded::HANG_GUARD)
                 .expect("claim worker completion")
         })
         .collect();

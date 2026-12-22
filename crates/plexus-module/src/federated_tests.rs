@@ -79,7 +79,7 @@ async fn bind(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, body: Value
         .unwrap();
     bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "federated bind reply",
     )
     .await
@@ -118,7 +118,7 @@ async fn assert_bind_denied(body: Value, enabled: bool) {
         .unwrap();
     let expected = bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "expected bind denial",
     )
     .await;
@@ -144,7 +144,7 @@ async fn call(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, body: Value
     assert!(handle_frame(frame, &writer, state, routes).await.unwrap());
     bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(10),
+        crate::bounded::HANG_GUARD,
         "federated frame reply",
     )
     .await

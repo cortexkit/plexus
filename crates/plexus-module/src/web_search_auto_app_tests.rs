@@ -477,13 +477,13 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     assert_eq!(f.imports()["imported"], json!([SLUG]));
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
     tokio::time::timeout(
-        Duration::from_secs(1),
+        crate::bounded::HANG_GUARD,
         f.state.health.agent_policy_wake.notified(),
     )
     .await
     .expect("recovery wakes policy apply");
     tokio::time::timeout(
-        Duration::from_secs(1),
+        crate::bounded::HANG_GUARD,
         f.state.runtime.manifest_binding_wake.notified(),
     )
     .await

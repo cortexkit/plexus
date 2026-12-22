@@ -1399,7 +1399,7 @@ mod tests {
         );
         let canonical = store.drain_event_outbox(10).unwrap();
         assert_eq!(canonical.len(), 1);
-        tokio::time::timeout(std::time::Duration::from_secs(1), store.outbox_committed())
+        tokio::time::timeout(crate::bounded::HANG_GUARD, store.outbox_committed())
             .await
             .unwrap();
         assert!(tokio::time::timeout(
@@ -1685,8 +1685,8 @@ mod tests {
         // commit completes. File-backed commits have taken about three seconds
         // in parallel suites; ten seconds allows several store operations even
         // at that latency, without charging their time to notification delivery.
-        let commit_wait = std::time::Duration::from_secs(10);
-        let wake_wait = std::time::Duration::from_secs(3);
+        let commit_wait = crate::bounded::HANG_GUARD;
+        let wake_wait = crate::bounded::HANG_GUARD;
         let inserted = tokio::task::spawn_blocking(|| {
             let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
                 crate::test_scratch::store_path(),

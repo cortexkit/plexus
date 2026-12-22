@@ -3188,8 +3188,8 @@ mod tests {
         // commit completes. File-backed commits have taken about three seconds
         // in parallel suites; ten seconds allows several store operations even
         // at that latency, without charging their time to notification delivery.
-        let commit_wait = std::time::Duration::from_secs(10);
-        let wake_wait = std::time::Duration::from_secs(3);
+        let commit_wait = crate::bounded::HANG_GUARD;
+        let wake_wait = crate::bounded::HANG_GUARD;
         let store = tokio::time::timeout(
             commit_wait,
             tokio::task::spawn_blocking(|| {

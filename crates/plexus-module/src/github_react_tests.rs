@@ -289,7 +289,7 @@ pub(super) async fn send_github_request(
         .unwrap();
     recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "github_react reply",
     )
     .await

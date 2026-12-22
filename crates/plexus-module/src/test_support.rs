@@ -164,7 +164,7 @@ pub(crate) const TEST_SCHEDULER_TICK: std::time::Duration = std::time::Duration:
 
 /// Generous on purpose: it only has to catch a scheduler that never runs, and
 /// a tight bound would fail on a loaded machine instead.
-const SCHEDULER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+const SCHEDULER_WAIT: std::time::Duration = crate::bounded::HANG_GUARD;
 
 /// The real scheduler task, ticking every `TEST_SCHEDULER_TICK`.
 pub(crate) fn spawn_test_scheduler(
@@ -409,7 +409,7 @@ pub(crate) async fn send_tool_call(
         .expect("tool request is handled");
     let reply = crate::bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "tool call reply",
     )
     .await;

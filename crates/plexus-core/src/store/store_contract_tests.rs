@@ -436,13 +436,11 @@ fn measure_writer_fence_read_contention() {
         writer.inner.with_conn_fenced(|conn| {
         conn.execute("INSERT INTO connections(connection_id,principal,app_key,status,resource_filters,created_at_ms,updated_at_ms) VALUES ('pending','owner','fixture','pending','{}',0,0)",[])?;
         held_tx.send(()).unwrap();
-        release_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        release_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
         Ok(())
     }).unwrap()
     });
-    held_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
+    held_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
     let read_store = store.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -452,11 +450,8 @@ fn measure_writer_fence_read_contention() {
     });
     let during = done_rx.recv_timeout(std::time::Duration::from_millis(200));
     release_tx.send(()).unwrap();
-    let (elapsed, rows) = during.unwrap_or_else(|_| {
-        done_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-    });
+    let (elapsed, rows) =
+        during.unwrap_or_else(|_| done_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap());
     writer.join().unwrap();
     reader.join().unwrap();
     // The fenced write the reader contended with must have committed.
@@ -1732,16 +1727,12 @@ fn wal_reader_progresses_while_writer_is_fenced() {
             .inner
             .with_conn_fenced(|_| {
                 held_tx.send(()).unwrap();
-                release_rx
-                    .recv_timeout(std::time::Duration::from_secs(5))
-                    .unwrap();
+                release_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
                 Ok(())
             })
             .unwrap()
     });
-    held_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
+    held_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
     let reader = store.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {

@@ -31,7 +31,7 @@ use tokio::time::{sleep, timeout};
 
 const CARRIER: &str = "reserved:broca";
 const ACTION: &str = "post_message";
-const FIXTURE_LIMIT: Duration = Duration::from_secs(60);
+const FIXTURE_LIMIT: Duration = crate::bounded::HANG_GUARD;
 /// Each daemon boot re-executes this test binary three times. Concurrent
 /// boots contend for the machine enough that a daemon can drop a client
 /// connection mid-request (tests/conformance.rs serializes its daemons for the
@@ -198,7 +198,7 @@ async fn cingulate_module_fixture() {
     let mut stream = TcpStream::connect((endpoint.host.as_str(), endpoint.port))
         .await
         .unwrap();
-    authenticate_client(&mut stream, &info, Duration::from_secs(5))
+    authenticate_client(&mut stream, &info, crate::bounded::HANG_GUARD)
         .await
         .unwrap();
     let nonce = subc_client_rs::launch_nonce()

@@ -18,7 +18,6 @@ use plexus_core::storage::github_store::{
 };
 use plexus_core::{GrantInput, MockTransport, CATALOG_PRINCIPAL};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 use subc_protocol::{
     scope::{ScopeAttributes, ScopeKind, ScopeStamp},
     BindIdentity, RouteTarget,
@@ -305,7 +304,12 @@ async fn route_call_answering(
     handle_control_request(bind, &writer, state, &routes)
         .await
         .unwrap();
-    let ack = recv_within(responses.recv(), Duration::from_secs(5), "route.bind reply").await;
+    let ack = recv_within(
+        responses.recv(),
+        crate::bounded::HANG_GUARD,
+        "route.bind reply",
+    )
+    .await;
     assert_eq!(
         ack.header.ty,
         FrameType::Response,
@@ -326,7 +330,7 @@ async fn route_call_answering(
         let mut prompts = Vec::new();
         loop {
             let reply: Frame =
-                recv_within(responses.recv(), Duration::from_secs(5), "route reply").await;
+                recv_within(responses.recv(), crate::bounded::HANG_GUARD, "route reply").await;
             if reply.header.channel != 0 {
                 break (reply, prompts);
             }

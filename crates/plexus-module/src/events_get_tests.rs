@@ -598,7 +598,7 @@ fn get_frame(body: Vec<u8>) -> Frame {
 async fn get_response(responses: &mut mpsc::Receiver<Frame>) -> Value {
     let frame = crate::bounded::recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "events_get refusal",
     )
     .await;

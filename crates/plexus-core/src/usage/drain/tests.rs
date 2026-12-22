@@ -160,7 +160,7 @@ fn idle_scheduler_ticks_do_not_read_the_store_and_insert_wakes_it() {
     peer.running.store(true, Ordering::Relaxed);
     enqueue(&store, "wake");
     runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(1), drain.ready())
+        tokio::time::timeout(crate::bounded::HANG_GUARD, drain.ready())
             .await
             .unwrap();
         drain.drain(|| 123);

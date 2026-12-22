@@ -307,7 +307,7 @@ async fn terminal_bot_approvals_move_as_replayable_refusals_without_requests_row
 async fn prepare_during_the_final_residence_lookup_still_fences_the_minted_read() {
     use plexus_core::agent_registry::{AgentLookup, AgentRegistry, BotResidence};
     use plexus_core::github::credential::test_support::ScriptedPolicyToken;
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
 
     struct PausedResidence {
         minted: Arc<AtomicBool>,
@@ -325,7 +325,7 @@ async fn prepare_during_the_final_residence_lookup_still_fences_the_minted_read(
                 self.resume
                     .lock()
                     .unwrap()
-                    .recv_timeout(Duration::from_secs(5))
+                    .recv_timeout(crate::bounded::HANG_GUARD)
                     .unwrap();
             }
             BotResidence::Local
@@ -353,9 +353,11 @@ async fn prepare_during_the_final_residence_lookup_still_fences_the_minted_read(
     let reservation = engine.authorize(generic_handle_read()).unwrap();
     let inflight =
         tokio::task::spawn_blocking(move || engine.revalidate_and_dispatch(&reservation));
-    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)).unwrap())
-        .await
-        .unwrap();
+    tokio::task::spawn_blocking(move || {
+        entered_rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap()
+    })
+    .await
+    .unwrap();
     let _: PrepareReply =
         accepted(&store, &PeersFixture::default(), Op::Prepare, &scope_cut()).await;
     resume.send(()).unwrap();

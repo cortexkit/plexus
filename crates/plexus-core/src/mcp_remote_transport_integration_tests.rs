@@ -15,7 +15,7 @@ const SLOW_HOST_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a stub holds an answer the test has not released yet. Longer
 /// than `SLOW_HOST_REQUEST_TIMEOUT`, so the client's timeout always fires
 /// first; it only ends the hold if the client never gives up.
-const HELD_RESPONSE_BOUND: Duration = Duration::from_secs(10);
+const HELD_RESPONSE_BOUND: Duration = crate::bounded::HANG_GUARD;
 
 #[test]
 fn mcp_lookup_reserves_lease_before_releasing_the_pool_map() {
@@ -81,7 +81,7 @@ fn mcp_lookup_reserves_lease_before_releasing_the_pool_map() {
             }
         });
         let borrowed = paused
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(crate::bounded::HANG_GUARD)
             .expect("caller paused after pool lookup");
         // Sweep in the exact lookup-to-entry-lock gap, without sleeps. The
         // caller must already own a lease even though it has not sent yet.
@@ -283,7 +283,7 @@ fn sse_matching_answer_finishes_without_waiting_for_stream_eof() {
             // Hold the stream open, with no terminating chunk, until the
             // client has its answer: a client that waited for end of
             // stream would hit its request timeout first.
-            let _ = wait.recv_timeout(Duration::from_secs(3));
+            let _ = wait.recv_timeout(crate::bounded::HANG_GUARD);
         },
     );
     let mut cfg = config(format!("{base}/mcp"));
@@ -482,7 +482,7 @@ fn debug_mcp_transport_does_not_wait_for_its_entries_lock() {
     let worker_transport = Arc::clone(&transport);
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = thread::spawn(move || tx.send(format!("{worker_transport:?}")).unwrap());
-    let formatted = rx.recv_timeout(Duration::from_millis(250));
+    let formatted = rx.recv_timeout(crate::bounded::HANG_GUARD);
     drop(lock);
     worker.join().unwrap();
     assert!(formatted.is_ok(), "Debug must not wait for the pool lock");
@@ -761,7 +761,7 @@ fn request_timeout_is_outcome_unknown_and_is_not_retried() {
     let result = transport.dispatch(request("timeout", "read_tool"), &credential);
     let _ = release.send(());
     reads
-        .recv_timeout(crate::bounded::WAIT)
+        .recv_timeout(crate::bounded::HANG_GUARD)
         .expect("the vendor read the whole tool call");
     assert_eq!(result.transmission, TransmissionState::OutcomeUnknown);
     assert_eq!(result.retryability, Retryability::Terminal);

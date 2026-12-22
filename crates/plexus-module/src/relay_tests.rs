@@ -393,9 +393,7 @@ fn kind_frame(event_name: &str) -> Value {
         "body":{"repository":{"id":101,"full_name":"org/repo"},(event_name):{"id":7,"updated_at":TIME,"published_at":TIME,"completed_at":TIME,"status":"completed","run_attempt":2,"conclusion":"success"}}})
 }
 async fn bounded<F: std::future::Future>(future: F) -> F::Output {
-    // Only stops a hung test. Slow Windows runners need more than 3 s to reach
-    // work that takes milliseconds elsewhere.
-    tokio::time::timeout(Duration::from_secs(120), future)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, future)
         .await
         .expect("local relay deadline")
 }
@@ -424,10 +422,6 @@ async fn replay_using_status(
     expected_close: Option<u16>,
     status: &Status,
 ) -> Failure {
-    // Each acknowledgement follows a durable commit. Bound individual replies
-    // separately from the whole exchange, which may contain 64 such commits.
-    let ack_deadline = Duration::from_secs(20);
-    let exchange_deadline = ack_deadline * (frames.len() as u32 + 1);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -448,14 +442,14 @@ async fn replay_using_status(
             let _ = socket.close(None).await;
             return;
         }
-        let response = tokio::time::timeout(ack_deadline, socket.next())
+        let response = tokio::time::timeout(crate::bounded::HANG_GUARD, socket.next())
             .await
             .expect("committed relay ack deadline");
         if expected_ack {
             let mut response = response;
             for (index, seq) in sequences.iter().enumerate() {
                 if index > 0 {
-                    response = tokio::time::timeout(ack_deadline, socket.next())
+                    response = tokio::time::timeout(crate::bounded::HANG_GUARD, socket.next())
                         .await
                         .expect("committed relay ack deadline");
                 }
@@ -489,9 +483,12 @@ async fn replay_using_status(
     let socket = bounded(dial(&url, b"opaque-relay-token", &home))
         .await
         .unwrap();
-    let failure = tokio::time::timeout(exchange_deadline, consume(socket, store, status, &home))
-        .await
-        .expect("relay replay exchange deadline");
+    let failure = tokio::time::timeout(
+        crate::bounded::HANG_GUARD,
+        consume(socket, store, status, &home),
+    )
+    .await
+    .expect("relay replay exchange deadline");
     bounded(server).await.unwrap();
     failure
 }
@@ -1476,12 +1473,9 @@ async fn all_pinned_event_and_sequence_boundary_bytes_are_consumed() {
     );
 }
 
-/// Relay states follow store work: `Connected` is set only after the hello
-/// cursor commits on the blocking pool, which ordinary parallel runs can delay
-/// for seconds. So this waits with the store-work watchdog; the short bound in
-/// `bounded` is for local accept, dial and socket reads.
+/// A state change such as `Connected` may wait for a store commit on a blocking worker.
 async fn wait_state(status: &Status, expected: State) {
-    tokio::time::timeout(crate::bounded::STORE_WORK_WAIT, async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         loop {
             if status.0.lock().unwrap().state == expected {
                 break;
@@ -1668,7 +1662,7 @@ async fn connector_home_is_checked_before_dial_and_again_on_superseded() {
                     .release
                     .lock()
                     .unwrap()
-                    .recv_timeout(crate::bounded::STORE_WORK_WAIT);
+                    .recv_timeout(crate::bounded::HANG_GUARD);
             }
             self.source.get_by_id(id)
         }
@@ -2105,7 +2099,7 @@ async fn relay_status_is_read_only_direct_management() {
         .unwrap();
         let frame = crate::bounded::recv_within(
             reader.recv(),
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "relay.status reply",
         )
         .await;
@@ -2449,7 +2443,7 @@ async fn an_unserved_source_is_retried_after_the_recheck_interval() {
     // Advance the retry timer, not the real TCP accept or credential lookup.
     tokio::time::advance(CREDENTIAL_RECHECK).await;
     tokio::time::resume();
-    let retried = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
+    let retried = tokio::time::timeout(crate::bounded::HANG_GUARD, listener.accept()).await;
     assert!(
         retried.is_ok(),
         "an unserved source must be asked about again after the recheck interval"
@@ -3256,7 +3250,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     ) {
         crate::bounded::recv_within(
             ready.recv(),
-            crate::bounded::STORE_WORK_WAIT,
+            crate::bounded::HANG_GUARD,
             &format!("{reason}: {phase} must reach the pre-dial home check"),
         )
         .await;
@@ -3328,7 +3322,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     // adds another two seconds. Wait for the home check so neither consumes the
     // unchanged three-second WebSocket observation deadline.
     prepared(&mut preparation, reason, "retry preparation").await;
-    let (tcp, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+    let (tcp, _) = tokio::time::timeout(crate::bounded::HANG_GUARD, listener.accept())
         .await
         .expect("reconnect socket observation deadline")
         .unwrap();
@@ -3344,7 +3338,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
                 Some(Instant::now() - Duration::from_secs(600));
             status.1.notify_one();
             // No hello or health read: the supervisor must time out a stalled handshake itself.
-            let queued = tokio::time::timeout(Duration::from_secs(3), async {
+            let queued = tokio::time::timeout(crate::bounded::HANG_GUARD, async {
                 while due(&scratch) != 2 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }

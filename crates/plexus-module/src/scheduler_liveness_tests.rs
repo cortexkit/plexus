@@ -222,7 +222,7 @@ async fn the_spawned_scheduler_holds_a_liveness_guard() {
 
     // Wait, with a generous bound, for the task to reach its loop and
     // construct the guard; a fixed short sleep assumed it is polled at once.
-    let alive = crate::test_support::eventually(std::time::Duration::from_secs(20), || {
+    let alive = crate::test_support::eventually(crate::bounded::HANG_GUARD, || {
         health.stamp_heartbeat();
         match health.report() {
             subc_protocol::session::ModuleControlResponse::HealthCheck { metrics, .. } => metrics

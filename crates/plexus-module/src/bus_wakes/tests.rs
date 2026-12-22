@@ -643,7 +643,7 @@ async fn registry_wake_and_scheduler_share_one_ownership_resume_point() {
     let scheduler = crate::spawn_trigger_scheduler(state, receiver, 604_800_000);
     until(|| peer.calls.lock().unwrap().len() >= 2).await;
     stop.send(()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(3), scheduler)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, scheduler)
         .await
         .unwrap()
         .unwrap();

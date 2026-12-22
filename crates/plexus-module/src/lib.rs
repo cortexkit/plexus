@@ -66,7 +66,7 @@ use runtime_loop::*;
 pub use runtime_loop::{printed_manifest, run_entry, version_line};
 use tool_dispatch::*;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../plexus-core/tests/support/bounded.rs"]
 mod bounded;
 pub mod bus;

@@ -95,7 +95,7 @@ async fn forward(mut client: TcpStream, connection: &ConnectionInfo, controls: &
         &connection.key,
         &connection.daemon_id,
         &connection.daemon_ver,
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
     )
     .await
     .unwrap();
