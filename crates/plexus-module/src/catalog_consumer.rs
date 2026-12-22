@@ -156,12 +156,16 @@ struct Check {
 struct Accepts {
     /// The pick section may carry a plain-text `note` under its label.
     picks_note: bool,
+    /// The pick section may name the options that start ticked.
+    picks_preselected: bool,
 }
 
 fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Accepts, D::Error> {
     let features = Vec::<String>::deserialize(deserializer)?;
+    let accepts = |name: &str| features.iter().any(|feature| feature == name);
     Ok(Accepts {
-        picks_note: features.iter().any(|feature| feature == "picks.note"),
+        picks_note: accepts("picks.note"),
+        picks_preselected: accepts("picks.preselected"),
     })
 }
 
@@ -250,10 +254,10 @@ async fn dispatch(
     // Entorhinal has 20 seconds for the whole call; leave time for the response.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(19);
     let compact = params.get("review").and_then(Value::as_str) == Some("compact/v2");
-    // Only the compact review reads a pick section note; the consent card
-    // refuses one whatever the request lists.
-    let picks_note = compact && accepts.picks_note;
-    check_packages(&packages, deadline, peer, store, fleet, compact, picks_note).await
+    // Only the compact review reads these pick section members; the consent
+    // card refuses them whatever the request lists.
+    let accepts = if compact { accepts } else { Accepts::default() };
+    check_packages(&packages, deadline, peer, store, fleet, compact, accepts).await
 }
 
 fn finish_check<'a>(
@@ -291,7 +295,7 @@ async fn check_packages(
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
     compact: bool,
-    picks_note: bool,
+    accepts: Accepts,
 ) -> Value {
     let installed = blocking_section(|| {
         let records = store
@@ -305,7 +309,7 @@ async fn check_packages(
         Err(error) => return finish_check(Err(error), packages.iter(), compact),
     };
     let reply = review_packages(
-        packages, installed, deadline, peer, store, fleet, compact, picks_note,
+        packages, installed, deadline, peer, store, fleet, compact, accepts,
     )
     .await;
     finish_check(
@@ -329,7 +333,7 @@ async fn review_packages(
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
     compact: bool,
-    picks_note: bool,
+    accepts: Accepts,
 ) -> Result<Value, Refusal> {
     let mut sections = Vec::new();
     let mut needs = Vec::new();
@@ -458,7 +462,7 @@ async fn review_packages(
         if let [(package, connector, prior)] = &candidates[..] {
             match tokio::time::timeout_at(
                 deadline,
-                picks::offer(package, connector, *prior, store, fleet, picks_note),
+                picks::offer(package, connector, *prior, store, fleet, accepts),
             )
             .await
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))

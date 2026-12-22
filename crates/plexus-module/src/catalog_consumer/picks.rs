@@ -1,4 +1,4 @@
-use super::{blobs::CatalogPeer, Package, Refusal, ReviewedConnector};
+use super::{blobs::CatalogPeer, Accepts, Package, Refusal, ReviewedConnector};
 use crate::blocking_section;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use plexus_core::jcs::{canonicalize, sha256_hex};
@@ -268,7 +268,7 @@ pub(super) async fn offer(
     prior: Option<&Install>,
     store: &PlexusStore,
     fleet: &impl Fleet,
-    picks_note: bool,
+    accepts: Accepts,
 ) -> Result<Option<Offer>, Refusal> {
     let FleetIdentity { mut agents } = decode_fleet(fleet.identity().await?)?;
     if agents.is_empty() {
@@ -291,9 +291,18 @@ pub(super) async fn offer(
         Some((scope, _)) if scope != "cortexkit" => format!("{title} (@{scope})"),
         _ => title.clone(),
     };
+    let mut ticked = BTreeSet::new();
     let (label, note) = if let Some(prior) = prior {
         let old = blocking_section(|| store.cached_manifest(&prior.key))
             .map_err(super::claims::store_read_failure)?;
+        // The pairs the store reports as granted and compares before and after
+        // the update.
+        let holders: BTreeSet<String> = blocking_section(|| store.granted_catalog_plugin_pairs())
+            .map_err(super::claims::store_read_failure)?
+            .into_iter()
+            .filter(|(package, _)| *package == prior.package)
+            .map(|(_, agent)| agent)
+            .collect();
         if preserves_plugin_authority(
             &old,
             &connector.manifest.manifest,
@@ -303,15 +312,7 @@ pub(super) async fn offer(
             &connector.scopes,
         ) {
             // This update keeps every current grant, so offer only the Fonsos
-            // without access. These are the pairs the store reports as granted
-            // and compares before and after the update.
-            let holders: BTreeSet<String> =
-                blocking_section(|| store.granted_catalog_plugin_pairs())
-                    .map_err(super::claims::store_read_failure)?
-                    .into_iter()
-                    .filter(|(package, _)| *package == prior.package)
-                    .map(|(_, agent)| agent)
-                    .collect();
+            // without access.
             agents.retain(|agent| !holders.contains(&agent.id));
             option_ids.retain(|id| !holders.contains(id));
             if agents.is_empty() {
@@ -321,12 +322,16 @@ pub(super) async fn offer(
             let question = format!("Give more Fonsos access to {title}?");
             // A build that reads section notes shows the reassurance under the
             // question; older builds get both sentences in the label.
-            if picks_note {
+            if accepts.picks_note {
                 (question, Some(KEEPS_ACCESS))
             } else {
                 (format!("{question} {KEEPS_ACCESS}"), None)
             }
         } else {
+            // The person picks again, starting from the Fonsos that have access.
+            if accepts.picks_preselected {
+                ticked = holders;
+            }
             (
                 format!("Which Fonsos may use {title} after this update? Access ends for anyone not picked."),
                 None,
@@ -344,7 +349,18 @@ pub(super) async fn offer(
         // The note is held to the label's text rules and length cap.
         section["note"] = json!(pick_label(note));
     }
-    // The note is part of the section, so the picks digest covers it.
+    // In the order of the options, and only Fonsos that can still be picked.
+    let preselected: Vec<Value> = section["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|option| option["id"].clone())
+        .filter(|id| id.as_str().is_some_and(|id| ticked.contains(id)))
+        .collect();
+    if !preselected.is_empty() {
+        section["preselected"] = json!(preselected);
+    }
+    // The section holds both members, so the picks digest covers them.
     let card_picks = json!({"sections":[section]});
     let digest = sha256_hex(&canonicalize(&card_picks).map_err(|_| fleet_unavailable())?);
     let saved = blocking_section(|| {

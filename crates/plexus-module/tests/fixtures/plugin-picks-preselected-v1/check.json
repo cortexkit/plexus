@@ -1,0 +1,279 @@
+[
+  {
+    "case": "one_of_three",
+    "reply": {
+      "result": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "alfonsos",
+              "kind": "alfonso",
+              "label": "Which Fonsos may use Linear after this update? Access ends for anyone not picked.",
+              "max": 3,
+              "min": 0,
+              "options": [
+                {
+                  "id": "agent_0000000000000002",
+                  "label": "Ada (agent_0000000000000002)"
+                },
+                {
+                  "id": "agent_0000000000000001",
+                  "label": "Ada (served-workspace)"
+                },
+                {
+                  "id": "agent_0000000000000003",
+                  "label": "Sam"
+                }
+              ],
+              "preselected": [
+                "agent_0000000000000002"
+              ]
+            }
+          ]
+        },
+        "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "facts": [
+          {
+            "choices": [],
+            "connector": {
+              "name": "Linear",
+              "tools": "from_server",
+              "url": "https://new.example.test/mcp"
+            },
+            "needs": [],
+            "package": "@cortexkit/plugin-linear",
+            "update": {
+              "from_version": "1.0.0",
+              "keeps_access": false,
+              "rows": [
+                {
+                  "after": "https://new.example.test/mcp",
+                  "before": "https://mcp.linear.app/mcp",
+                  "change": "changed",
+                  "label": "url"
+                }
+              ]
+            },
+            "version": "2.0.0",
+            "warnings": [
+              "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+            ]
+          }
+        ],
+        "ok": true,
+        "picks_digest": "c3e8a7c8f3cf62ea06f9ed4f2b3a770a984b1e06b4aedcdf066226cf31b9413b"
+      }
+    },
+    "request": {
+      "method": "catalog_consumer.check",
+      "params": {
+        "accepts": [
+          "picks.note",
+          "picks.preselected"
+        ],
+        "packages": [
+          {
+            "archive_sha256": "d497352daa803547d6e7f1393723437b4926e482ad72cf426e3ced00db9f5540",
+            "kind": "plugin",
+            "manifest_sha256": "72b0b5c8fb35785025c83561c3ec9cd2cab94d53aff0e8728a01ac5238991be9",
+            "name": "@cortexkit/plugin-linear",
+            "replaces": {
+              "archive_sha256": "29cca717321be463505946a61a4aa776afa2bb6d1f7fd5c9358ff8541b734d96",
+              "kind": "plugin",
+              "manifest_sha256": "6f520a926a88538d8d5fd957039f67c53038f2397ec844bf1469dbeb17b8af19",
+              "name": "@cortexkit/plugin-linear",
+              "version": "1.0.0"
+            },
+            "version": "2.0.0"
+          }
+        ],
+        "plan_id": "plan-preselected",
+        "review": "compact/v2"
+      }
+    }
+  },
+  {
+    "case": "all_three",
+    "reply": {
+      "result": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "alfonsos",
+              "kind": "alfonso",
+              "label": "Which Fonsos may use Linear after this update? Access ends for anyone not picked.",
+              "max": 3,
+              "min": 0,
+              "options": [
+                {
+                  "id": "agent_0000000000000002",
+                  "label": "Ada (agent_0000000000000002)"
+                },
+                {
+                  "id": "agent_0000000000000001",
+                  "label": "Ada (served-workspace)"
+                },
+                {
+                  "id": "agent_0000000000000003",
+                  "label": "Sam"
+                }
+              ],
+              "preselected": [
+                "agent_0000000000000002",
+                "agent_0000000000000001",
+                "agent_0000000000000003"
+              ]
+            }
+          ]
+        },
+        "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "facts": [
+          {
+            "choices": [],
+            "connector": {
+              "name": "Linear",
+              "tools": "from_server",
+              "url": "https://new.example.test/mcp"
+            },
+            "needs": [],
+            "package": "@cortexkit/plugin-linear",
+            "update": {
+              "from_version": "1.0.0",
+              "keeps_access": false,
+              "rows": [
+                {
+                  "after": "https://new.example.test/mcp",
+                  "before": "https://mcp.linear.app/mcp",
+                  "change": "changed",
+                  "label": "url"
+                }
+              ]
+            },
+            "version": "2.0.0",
+            "warnings": [
+              "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+            ]
+          }
+        ],
+        "ok": true,
+        "picks_digest": "eabcb640161777e658412b56dcc892224ef7f7800b50526cbb446a32b7848077"
+      }
+    },
+    "request": {
+      "method": "catalog_consumer.check",
+      "params": {
+        "accepts": [
+          "picks.note",
+          "picks.preselected"
+        ],
+        "packages": [
+          {
+            "archive_sha256": "d497352daa803547d6e7f1393723437b4926e482ad72cf426e3ced00db9f5540",
+            "kind": "plugin",
+            "manifest_sha256": "72b0b5c8fb35785025c83561c3ec9cd2cab94d53aff0e8728a01ac5238991be9",
+            "name": "@cortexkit/plugin-linear",
+            "replaces": {
+              "archive_sha256": "29cca717321be463505946a61a4aa776afa2bb6d1f7fd5c9358ff8541b734d96",
+              "kind": "plugin",
+              "manifest_sha256": "6f520a926a88538d8d5fd957039f67c53038f2397ec844bf1469dbeb17b8af19",
+              "name": "@cortexkit/plugin-linear",
+              "version": "1.0.0"
+            },
+            "version": "2.0.0"
+          }
+        ],
+        "plan_id": "plan-preselected",
+        "review": "compact/v2"
+      }
+    }
+  },
+  {
+    "case": "not_accepted",
+    "reply": {
+      "result": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "alfonsos",
+              "kind": "alfonso",
+              "label": "Which Fonsos may use Linear after this update? Access ends for anyone not picked.",
+              "max": 3,
+              "min": 0,
+              "options": [
+                {
+                  "id": "agent_0000000000000002",
+                  "label": "Ada (agent_0000000000000002)"
+                },
+                {
+                  "id": "agent_0000000000000001",
+                  "label": "Ada (served-workspace)"
+                },
+                {
+                  "id": "agent_0000000000000003",
+                  "label": "Sam"
+                }
+              ]
+            }
+          ]
+        },
+        "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "facts": [
+          {
+            "choices": [],
+            "connector": {
+              "name": "Linear",
+              "tools": "from_server",
+              "url": "https://new.example.test/mcp"
+            },
+            "needs": [],
+            "package": "@cortexkit/plugin-linear",
+            "update": {
+              "from_version": "1.0.0",
+              "keeps_access": false,
+              "rows": [
+                {
+                  "after": "https://new.example.test/mcp",
+                  "before": "https://mcp.linear.app/mcp",
+                  "change": "changed",
+                  "label": "url"
+                }
+              ]
+            },
+            "version": "2.0.0",
+            "warnings": [
+              "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+            ]
+          }
+        ],
+        "ok": true,
+        "picks_digest": "775cc04a18f8de91eb000f80881017e202d1d2a96532e37024fc6b303e826876"
+      }
+    },
+    "request": {
+      "method": "catalog_consumer.check",
+      "params": {
+        "accepts": [
+          "picks.note"
+        ],
+        "packages": [
+          {
+            "archive_sha256": "d497352daa803547d6e7f1393723437b4926e482ad72cf426e3ced00db9f5540",
+            "kind": "plugin",
+            "manifest_sha256": "72b0b5c8fb35785025c83561c3ec9cd2cab94d53aff0e8728a01ac5238991be9",
+            "name": "@cortexkit/plugin-linear",
+            "replaces": {
+              "archive_sha256": "29cca717321be463505946a61a4aa776afa2bb6d1f7fd5c9358ff8541b734d96",
+              "kind": "plugin",
+              "manifest_sha256": "6f520a926a88538d8d5fd957039f67c53038f2397ec844bf1469dbeb17b8af19",
+              "name": "@cortexkit/plugin-linear",
+              "version": "1.0.0"
+            },
+            "version": "2.0.0"
+          }
+        ],
+        "plan_id": "plan-preselected",
+        "review": "compact/v2"
+      }
+    }
+  }
+]

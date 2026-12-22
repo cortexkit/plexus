@@ -420,6 +420,10 @@ struct NoteUpdate {
 }
 
 async fn note_update(name: &str) -> NoteUpdate {
+    note_update_with(name, &[B]).await
+}
+
+async fn note_update_with(name: &str, picked: &[&str]) -> NoteUpdate {
     let store = crate::test_support::open_memory_store(name);
     let fleet = FleetReply(Ok(json!({"agents":[
         {"agentId":A,"displayName":"Ada"},
@@ -430,11 +434,11 @@ async fn note_update(name: &str) -> NoteUpdate {
     let offer = stored_offer(&store, &check(&store, &[&v1], &fleet).await);
     let events = Events::default();
     Peer::new("install", &[&v1])
-        .card(Ok(approved(&offer.picks_digest, &[B])))
+        .card(Ok(approved(&offer.picks_digest, picked)))
         .apply(&mut Activation::default(), &store, &events)
         .await
         .unwrap();
-    assert_eq!(events.take().len(), 1);
+    assert_eq!(events.take().len(), picked.len());
     NoteUpdate {
         store,
         v1,
@@ -568,6 +572,143 @@ async fn first_install_and_revoking_sections_never_carry_a_note() {
         "{reply}"
     );
     assert!(only_section(&reply).get("note").is_none(), "{reply}");
+}
+
+#[tokio::test]
+async fn revoking_update_names_the_fonsos_with_access_when_the_check_accepts_it() {
+    let accepts = json!({"accepts":["picks.preselected"],"review":"compact/v2"});
+    // A 2.x package moves to another server address, which ends every grant.
+    let revoking = Signed::new(PACKAGE, "2.0.0", AuthMode::None);
+    for (name, picked, expected) in [
+        ("revoking-preselects-one", &[B][..], json!([B])),
+        // The ids follow the options, not the order of the grants.
+        ("revoking-preselects-all", &[B, A][..], json!([A, B])),
+    ] {
+        let update = note_update_with(name, picked).await;
+        let reply = check_with(&update.store, &[&revoking], &update.fleet, accepts.clone()).await;
+        let section = only_section(&reply);
+        assert_eq!(section["preselected"], expected, "{reply}");
+        assert_eq!(section["options"].as_array().unwrap().len(), 2, "{reply}");
+        let offer = stored_offer(&update.store, &reply);
+        assert_eq!(offer.option_ids, [A.into(), B.into()].into());
+        assert_eq!(
+            offer.picks_digest,
+            plexus_core::jcs::sha256_hex(
+                &plexus_core::jcs::canonicalize(&reply["result"]["card_picks"]).unwrap()
+            )
+        );
+    }
+}
+
+/// Records the request Agents and Projects sends for an update that ends
+/// access, and Plexus's reply to it, for the readers of `preselected`.
+#[tokio::test]
+async fn preselected_samples_are_recorded() {
+    const SAM: &str = "agent_0000000000000003";
+    let next = Signed::new(PACKAGE, "2.0.0", AuthMode::None);
+    let mut samples = Vec::new();
+    for (case, picked, features) in [
+        (
+            "one_of_three",
+            &[B][..],
+            &["picks.note", "picks.preselected"][..],
+        ),
+        (
+            "all_three",
+            &[SAM, B, A][..],
+            &["picks.note", "picks.preselected"][..],
+        ),
+        ("not_accepted", &[B][..], &["picks.note"][..]),
+    ] {
+        let store = crate::test_support::open_memory_store(format!("preselected-{case}"));
+        let v1 = Signed::new(PACKAGE, "1.0.0", AuthMode::None);
+        let offer = stored_offer(&store, &check(&store, &[&v1], &fleet()).await);
+        Peer::new("install", &[&v1])
+            .card(Ok(approved(&offer.picks_digest, picked)))
+            .apply(&mut Activation::default(), &store, &Events::default())
+            .await
+            .unwrap();
+        let mut package = next.pin.clone();
+        package["replaces"] = v1.pin.clone();
+        let params = json!({"plan_id":"plan-preselected","packages":[package],
+            "accepts":features,"review":"compact/v2"});
+        let pins = [&next, &v1];
+        let peer = Peer::new("check", &pins);
+        let reply = dispatch(CHECK, &params, &peer, &store, &fleet()).await;
+        assert_eq!(
+            only_fact(&reply)["update"]["keeps_access"],
+            false,
+            "{reply}"
+        );
+        let section = only_section(&reply);
+        assert_eq!(section["max"], 3, "{reply}");
+        let named = section
+            .get("preselected")
+            .map_or(0, |ids| ids.as_array().unwrap().len());
+        assert_eq!(
+            named,
+            if case == "not_accepted" {
+                0
+            } else {
+                picked.len()
+            },
+            "{reply}"
+        );
+        samples.push(json!({"case":case,"request":{"method":CHECK,"params":params},"reply":reply}));
+    }
+    assert_fixture_in("plugin-picks-preselected-v1", "check.json", json!(samples));
+}
+
+#[tokio::test]
+async fn no_other_check_names_options_to_start_ticked() {
+    let accepts = json!({"accepts":["picks.preselected"],"review":"compact/v2"});
+    let update = note_update("no-preselected").await;
+    let revoking = Signed::new(PACKAGE, "2.0.0", AuthMode::None);
+    let only_ada = FleetReply(Ok(json!({"agents":[{"agentId":A,"displayName":"Ada"}]})));
+    let fresh = crate::test_support::open_memory_store("no-preselected-install");
+    for (why, store, signed, fleet, members) in [
+        (
+            "not accepted",
+            &update.store,
+            &revoking,
+            &update.fleet,
+            json!({"accepts":["picks.note"],"review":"compact/v2"}),
+        ),
+        (
+            "the consent card",
+            &update.store,
+            &revoking,
+            &update.fleet,
+            json!({"accepts":["picks.preselected"]}),
+        ),
+        (
+            "the update keeps access",
+            &update.store,
+            &update.v2,
+            &update.fleet,
+            accepts.clone(),
+        ),
+        (
+            "the Fonso with access is gone",
+            &update.store,
+            &revoking,
+            &only_ada,
+            accepts.clone(),
+        ),
+        (
+            "a first install",
+            &fresh,
+            &update.v1,
+            &update.fleet,
+            accepts,
+        ),
+    ] {
+        let reply = check_with(store, &[signed], fleet, members).await;
+        assert!(
+            only_section(&reply).get("preselected").is_none(),
+            "{why}: {reply}"
+        );
+    }
 }
 
 #[tokio::test]
