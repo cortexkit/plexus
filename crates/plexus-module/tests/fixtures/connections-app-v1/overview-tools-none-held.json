@@ -1,0 +1,19 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "app_key": "sample_server",
+      "connection_id": "server-demo",
+      "credential": null,
+      "name": "Linear",
+      "owner": "direct",
+      "state": "active",
+      "tools": {
+        "held": 0,
+        "usable": 135
+      }
+    }
+  ],
+  "digest": "sha256:51f5dfcb8ac651ac2d063088d20cffb07f49519a6fb62bc666812f0c5484259e",
+  "search": []
+}

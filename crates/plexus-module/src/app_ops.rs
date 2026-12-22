@@ -335,9 +335,10 @@ impl Request {
         summary: &str,
     ) -> Result<bool, ErrorBody> {
         let len = summary.chars().count();
-        let (outcome, result) = if len > 200 {
+        let max = operator_confirmation::MAX_SUMMARY_CHARS;
+        let (outcome, result) = if len > max {
             let error = check_unavailable(&format!(
-                "the Verify it's you summary is {len} characters; the computer accepts at most 200"
+                "the Verify it's you summary is {len} characters; the computer accepts at most {max}"
             ));
             ("operator_confirmation_unavailable", Err(error))
         } else {

@@ -19,7 +19,11 @@
       "plugin": "@local/plugin-acme-files",
       "server": "acme-files",
       "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
-      "state": "active"
+      "state": "active",
+      "tools": {
+        "held": 0,
+        "usable": 2
+      }
     },
     {
       "args": [
@@ -34,6 +38,6 @@
       "state": "not_added"
     }
   ],
-  "digest": "sha256:43a4f94212e377bcb414ef53b728b91d5097cf6244af94e63545b143e6174893",
+  "digest": "sha256:377fbcd1aab0c3ff27d7b5064092a047e5ba4013b4f46042bbce5ba0f253da2d",
   "search": []
 }

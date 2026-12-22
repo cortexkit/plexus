@@ -200,6 +200,7 @@ async fn record(before: Value, signed_in: Value, tools_list: Value) -> Value {
     let bound = row(&bound_overview["body"]);
     assert_eq!(bound["state"], "active");
     assert_eq!(bound["credential"], CREDENTIAL);
+    assert!(bound.get("tools").is_none());
     assert_eq!(
         bound_tools["reply"]["body"],
         json!({"listing":"pending","tools":[]})
@@ -325,9 +326,14 @@ async fn capture_listing() -> Value {
     );
     let mut without_digest = overview["body"].clone();
     without_digest["digest"] = before["digest"].clone();
+    assert_eq!(row(&without_digest)["tools"], json!({"usable":0,"held":0}));
+    without_digest["connections"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("tools");
     assert_eq!(
         without_digest, before,
-        "only the listing should move the watch digest"
+        "accepting an empty listing adds counts and changes the digest, but nothing else"
     );
     assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 
@@ -361,6 +367,7 @@ async fn capture_listing() -> Value {
     );
     let failed_overview = failed_rig.call(OVERVIEW, json!({})).await;
     assert_eq!(row(&body(&failed_overview))["state"], "degraded");
+    assert!(row(&body(&failed_overview)).get("tools").is_none());
 
     json!({
         "empty_success": {"before":pending,"watch":watch_request,"frame":frame,"overview":overview,"tools":listed},

@@ -18,6 +18,13 @@ struct Server {
 
 impl Server {
     fn new(store: &Arc<PlexusStore>) -> Self {
+        let server = Self::pending(store, "Demo Service", json!([]));
+        server.refresh(None);
+        server.refresh(Some(false));
+        server
+    }
+
+    fn pending(store: &Arc<PlexusStore>, name: &str, baseline: Value) -> Self {
         let mut value = serde_json::to_value(
             test_support::test_mcp_manifest(
                 "sample_server",
@@ -27,8 +34,9 @@ impl Server {
             .manifest,
         )
         .unwrap();
+        value["name"] = json!(name);
         value["tools"] = json!("from_server");
-        value["actions_baseline"] = json!([]);
+        value["actions_baseline"] = baseline;
         value["resource_filters"]["write_enabling"] = json!([]);
         let ingested = plexus_core::ingest_value(value).unwrap();
         store
@@ -37,20 +45,21 @@ impl Server {
         store
             .insert_connection("direct", ID, "sample_server", "active", &json!({}))
             .unwrap();
-        let server = Self {
+        Self {
             manifest: ingested.manifest,
             reconciler: CatalogReconciler::new(
                 store.clone(),
                 Arc::new(McpRemoteTransport::default()),
                 Default::default(),
             ),
-        };
-        server.refresh(None);
-        server.refresh(Some(false));
-        server
+        }
     }
 
     fn refresh(&self, external: Option<bool>) {
+        self.refresh_with_extra(external, None);
+    }
+
+    fn refresh_with_extra(&self, external: Option<bool>, extra: Option<DiscoveredAction>) {
         let tool = |name: &str, title: &str, annotations| DiscoveredAction {
             name: name.into(),
             title: Some(title.into()),
@@ -76,19 +85,353 @@ impl Server {
                 ),
             ));
         }
+        tools.extend(extra);
+        self.list(&tools);
+    }
+
+    fn list(&self, tools: &[DiscoveredAction]) {
         self.reconciler
             .reconcile(
                 "direct",
                 &McpConnection::new(ID, URL),
                 &self.manifest,
-                &tools,
+                tools,
             )
             .unwrap();
     }
 }
 
+fn tool(name: &str, annotations: Value) -> DiscoveredAction {
+    DiscoveredAction {
+        name: name.into(),
+        title: None,
+        description: None,
+        input_schema: json!({"type":"object"}),
+        annotations: annotations.as_object().cloned(),
+        output_schema: None,
+    }
+}
+
+async fn approve_params(rig: &mut Rig, select: impl Fn(&Value) -> bool) -> Value {
+    let listed = rig.call(LIST, json!({"connection_id":ID})).await;
+    assert_eq!(listed.header.ty, FrameType::Response);
+    let tools: Vec<_> = body(&listed)["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| select(row))
+        .map(|row| json!({"name":row["name"],"revision":row["revision"]}))
+        .collect();
+    json!({"connection_id":ID,"tools":tools})
+}
+
+fn overview_row(overview: &Value) -> &Value {
+    overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["connection_id"] == ID)
+        .unwrap()
+}
+
+fn many_tools(rig: &Rig) -> (Server, Vec<DiscoveredAction>) {
+    let server = Server::pending(rig.state.store(), "Linear", json!([]));
+    let read = json!({"readOnlyHint":true});
+    server.list(&[tool("retired", read.clone())]);
+    let tools: Vec<_> = (0..135)
+        .map(|i| {
+            tool(
+                &format!("tool_{i:03}"),
+                if i < 44 {
+                    read.clone()
+                } else {
+                    json!({"destructiveHint":true})
+                },
+            )
+        })
+        .collect();
+    server.list(&tools);
+    (server, tools)
+}
+
 fn sample(method: &str, params: Value, frame: &Frame) -> Value {
     json!({"request":{"method":method,"params":params},"reply":sample_frame(frame)})
+}
+
+pub(super) async fn capture_many_tools() -> [(&'static str, Value); 3] {
+    let mut rig = Rig::new();
+    let (_server, _tools) = many_tools(&rig);
+    rig.bind(Some("alfonso-desktop")).await;
+    let updated = rig
+        .call(
+            SET,
+            json!({"connection_id":ID,"tool":"tool_043","label":"destructive"}),
+        )
+        .await;
+    assert_eq!(updated.header.ty, FrameType::Response);
+    let held = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(overview_row(&held)["tools"], json!({"usable":0,"held":135}));
+    let params = approve_params(&mut rig, |row| row["status"] == "held").await;
+    assert_eq!(params["tools"].as_array().unwrap().len(), 135);
+    let (id, check, wire) = begin_check(&mut rig, APPROVE, params.clone()).await;
+    assert_eq!(
+        wire["summary"],
+        "Approve 135 tools on Linear: 43 read only, 92 destructive"
+    );
+    let approved = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(
+        approved.header.ty,
+        FrameType::Response,
+        "{}",
+        body(&approved)
+    );
+    let names: Vec<_> = (0..135).map(|i| format!("tool_{i:03}")).collect();
+    assert_eq!(body(&approved), json!({"outcome":"approved","tools":names}));
+    assert!(matches!(
+        rig.replies.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    let none_held = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(
+        overview_row(&none_held)["tools"],
+        json!({"usable":135,"held":0})
+    );
+    let mut approval = sample(APPROVE, params, &approved);
+    approval["confirm"] = sample_frame(&check);
+    [
+        ("overview-tools-held.json", held),
+        ("overview-tools-none-held.json", none_held),
+        ("tools-approve-many.json", approval),
+    ]
+}
+
+#[tokio::test]
+async fn approval_of_135_tools_uses_one_counted_confirmation() {
+    capture_many_tools().await;
+}
+
+#[tokio::test]
+async fn a_revision_change_in_the_middle_of_batch_approval_approves_nothing() {
+    let mut rig = Rig::new();
+    let (server, mut tools) = many_tools(&rig);
+    rig.bind(Some("alfonso-desktop")).await;
+    let params = approve_params(&mut rig, |row| row["status"] == "held").await;
+    let unchanged = params["tools"].as_array().unwrap().clone();
+    assert_eq!(unchanged[67]["name"], "tool_067");
+    let (id, check, _) = begin_check(&mut rig, APPROVE, params).await;
+    tools[67].input_schema = json!({"type":"object","properties":{"id":{"type":"string"}}});
+    server.list(&tools);
+    let reply = answer_check(&mut rig, id, &check, None).await;
+    refused(&reply, "tool_revision_changed");
+    assert_eq!(body(&reply)["detail"]["tool"], "tool_067");
+    let after = approve_params(&mut rig, |row| row["status"] == "held").await;
+    let after = after["tools"].as_array().unwrap();
+    assert_eq!(after.len(), 135);
+    assert_ne!(after[67]["revision"], unchanged[67]["revision"]);
+    assert_eq!(&after[..67], &unchanged[..67]);
+    assert_eq!(&after[68..], &unchanged[68..]);
+}
+
+#[tokio::test]
+async fn a_short_approval_names_the_connection_as_the_overview_does() {
+    let mut rig = Rig::new();
+    let _server = Server::new(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(overview_row(&overview)["name"], "Demo Service");
+    let params = approve_params(&mut rig, |row| row["status"] == "held").await;
+    let (id, check, wire) = begin_check(&mut rig, APPROVE, params).await;
+    assert_eq!(
+        wire["summary"],
+        "Approve tools \"remove\" on \"Demo Service\""
+    );
+    assert_eq!(
+        answer_check(&mut rig, id, &check, None).await.header.ty,
+        FrameType::Response
+    );
+}
+
+#[tokio::test]
+async fn approval_shortens_and_cleans_a_long_connection_name() {
+    let mut rig = Rig::new();
+    let name = format!("\u{200b}Linear\u{2060}\t{}", "é".repeat(220));
+    let server = Server::pending(rig.state.store(), &name, json!([]));
+    server.refresh(None);
+    server.refresh(Some(false));
+    rig.bind(Some("alfonso-desktop")).await;
+    let params = approve_params(&mut rig, |row| row["status"] == "held").await;
+    let (id, check, wire) = begin_check(&mut rig, APPROVE, params).await;
+    let summary = wire["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("Approve 1 tool on Linear  é"),
+        "{summary}"
+    );
+    assert!(summary.ends_with("…: 1 destructive"), "{summary}");
+    assert_eq!(summary.chars().count(), 200);
+    assert!(!summary.contains(['\u{200b}', '\u{2060}', '\t']));
+    assert_eq!(
+        answer_check(&mut rig, id, &check, None).await.header.ty,
+        FrameType::Response
+    );
+}
+
+#[tokio::test]
+async fn the_approval_limit_is_checked_before_lookup_or_confirmation() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    for (count, refusal) in [(1024, "unknown_connection"), (1025, "invalid_request")] {
+        let frame = rig.call(APPROVE, json!({
+            "connection_id":"missing", "tools":vec![json!({"name":"x","revision":"x".repeat(64)});count],
+        })).await;
+        refused(&frame, refusal);
+        if count == 1025 {
+            assert_eq!(
+                body(&frame)["message"],
+                "tools must list at most 1024 tools"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn overview_counts_match_the_usable_and_approvable_tools_on_all_app_routes() {
+    let mut rig = Rig::new();
+    let server = Server::pending(
+        rig.state.store(),
+        "Demo Service",
+        json!([
+            {"name":"notify", "risk":"write", "use_server_risk":true,
+             "targets":[{"pointer":"/recipients/0", "kind":"email"}],
+             "words":{"to":"notify", "does":"notifies"}}
+        ]),
+    );
+    rig.bind(Some("alfonso-desktop")).await;
+    assert!(overview_row(&body(&rig.call(OVERVIEW, json!({})).await))
+        .get("tools")
+        .is_none());
+
+    let read = |name| tool(name, json!({"readOnlyHint":true}));
+    server.list(&[read("active"), read("off"), read("removed")]);
+    server.list(&[
+        read("active"),
+        read("off"),
+        read("held"),
+        read("off_held"),
+        read("get_connection_string"),
+        read("notify"),
+    ]);
+    for name in ["off", "off_held"] {
+        let changed = rig
+            .call(SET, json!({"connection_id":ID,"tool":name,"off":true}))
+            .await;
+        assert_eq!(changed.header.ty, FrameType::Response);
+    }
+    let listed = body(&rig.call(LIST, json!({"connection_id":ID})).await);
+    let listed = listed["tools"].as_array().unwrap();
+    let row = |name| listed.iter().find(|row| row["name"] == name).unwrap();
+    assert_eq!(row("active")["status"], "active");
+    assert_eq!(row("off")["status"], "off");
+    assert_eq!(row("held")["status"], "held");
+    assert_eq!(row("off_held")["status"], "off");
+    assert_eq!(row("off_held")["held_reason"], "new_tool_requires_approval");
+    assert_eq!(row("get_connection_string")["status"], "held");
+    assert_eq!(
+        row("get_connection_string")["held_reason"],
+        "credential_returning_tool"
+    );
+    assert_eq!(row("notify")["status"], "held");
+    assert_eq!(
+        row("notify")["held_reason"],
+        "recipient_schema_requires_review"
+    );
+    assert!(!listed.iter().any(|row| row["name"] == "removed"));
+    let removed = rig
+        .state
+        .store()
+        .catalog_action("direct", ID, "removed")
+        .unwrap()
+        .unwrap();
+    assert_eq!(removed.status, "disabled");
+    let approvable = listed
+        .iter()
+        .filter(|row| {
+            row["status"] == "held"
+                && !matches!(
+                    row["held_reason"].as_str(),
+                    Some("credential_returning_tool" | "recipient_schema_requires_review")
+                )
+        })
+        .count();
+    assert_eq!(approvable, 1);
+    for bind in [
+        local_bind(Some("alfonso-desktop")),
+        phone_bind(None),
+        paired_bind("fed-app", "app"),
+    ] {
+        assert_eq!(rig.bind_wire(bind).await.header.ty, FrameType::Response);
+        let overview = body(&rig.call(OVERVIEW, json!({})).await);
+        assert_eq!(
+            overview_row(&overview)["tools"],
+            json!({"usable":1,"held":approvable})
+        );
+    }
+
+    assert!(rig.state.store().revoke_connection("direct", ID).unwrap());
+    let revoked = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(overview_row(&revoked)["state"], "revoked");
+    assert!(overview_row(&revoked).get("tools").is_none());
+}
+
+#[tokio::test]
+async fn watch_wakes_after_approval_and_a_new_held_tool() {
+    let mut rig = Rig::new();
+    let server = Server::new(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    let initial = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(
+        overview_row(&initial)["tools"],
+        json!({"usable":1,"held":1})
+    );
+    let params = approve_params(&mut rig, |row| row["status"] == "held").await;
+    let revisions = serde_json::from_value::<Vec<_>>(params["tools"].clone()).unwrap();
+    let watch = rig
+        .request(
+            17,
+            3,
+            json!({"method":WATCH,"params":{"digest":initial["digest"]}}),
+        )
+        .await;
+    rig.state
+        .store()
+        .approve_server_tools("direct", ID, &revisions)
+        .unwrap()
+        .unwrap();
+    let approved = watch_overview(&mut rig, watch, &initial["digest"]).await;
+    assert_eq!(
+        overview_row(&approved)["tools"],
+        json!({"usable":2,"held":0})
+    );
+
+    // This discovery adds a new held tool without changing the usable count.
+    server.refresh_with_extra(
+        Some(false),
+        Some(tool("extra", json!({"readOnlyHint":true}))),
+    );
+    let discovered = watch_overview(&mut rig, watch, &approved["digest"]).await;
+    assert_eq!(
+        overview_row(&discovered)["tools"],
+        json!({"usable":2,"held":1})
+    );
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
+}
+
+async fn watch_overview(rig: &mut Rig, watch: u64, previous: &Value) -> Value {
+    let update = rig.frame(watch).await;
+    assert_eq!(update.header.ty, FrameType::StreamData);
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_ne!(&overview["digest"], previous);
+    assert_eq!(body(&update), json!({"digest":overview["digest"]}));
+    overview
 }
 
 pub(super) async fn capture() -> Vec<(&'static str, Value)> {

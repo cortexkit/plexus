@@ -35,7 +35,7 @@
     },
     "frame": {
       "body": {
-        "digest": "sha256:f4da2f51a35664e1d09e9d9f780edbe8dc3e127b2a5947e0e0c6858fcad7d34c"
+        "digest": "sha256:9f39e888679b53eaf91556e7ed6b2fa4114a6ad27ec644a35727c2b1859a4b44"
       },
       "type": "StreamData"
     },
@@ -53,10 +53,14 @@
             "owner": "direct",
             "plugin": "@cortexkit/plugin-demo-mcp",
             "state": "active",
+            "tools": {
+              "held": 0,
+              "usable": 0
+            },
             "url": "https://mcp.example.test/mcp"
           }
         ],
-        "digest": "sha256:f4da2f51a35664e1d09e9d9f780edbe8dc3e127b2a5947e0e0c6858fcad7d34c",
+        "digest": "sha256:9f39e888679b53eaf91556e7ed6b2fa4114a6ad27ec644a35727c2b1859a4b44",
         "search": []
       },
       "type": "Response"
