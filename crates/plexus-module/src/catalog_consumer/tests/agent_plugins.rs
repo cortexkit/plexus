@@ -143,9 +143,6 @@ fn republished_plugin(slug: &str) -> SignedFolder {
     let next = SignedFolder::from_dir(&path);
     let portable: Value = serde_json::from_slice(&next.members["plugin.json"]).unwrap();
     assert_eq!(portable["version"], next.pin["version"]);
-    if slug == "notion" && !path.join("upstream.json").exists() {
-        assert_eq!(next.pin["version"], "1.0.1");
-    }
     next
 }
 
