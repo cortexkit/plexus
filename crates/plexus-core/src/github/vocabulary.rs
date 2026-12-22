@@ -354,6 +354,44 @@ mod tests {
     }
 
     #[test]
+    fn reads_select_the_kind_that_the_gh_shim_selects() {
+        use crate::github::agent_policy::SuffixMatch;
+        let samples: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/github-read-selection-v1.3/github-read-selection-v1.3.json"
+        ))
+        .unwrap();
+        let rules = rules();
+        assert_eq!(samples["vocabulary_sha256"], rules.policy_sha256);
+        let repository = samples["repository"].as_str().unwrap();
+        let (owner, repo) = repository.split_once('/').unwrap();
+        let cases = samples["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 67);
+        for case in cases {
+            // The repository itself has its own catalog action; only the paths
+            // below it are matched.
+            if case["path"] == "" {
+                assert_eq!(case["expected"], "github.repo.get");
+                continue;
+            }
+            let args = json!({"owner":owner,"repo":repo,"path":case["path"],"query":case["query"]});
+            let selected = match rules.policy.match_repo_get_suffix(repository, &args) {
+                SuffixMatch::Unique(kind) => kind,
+                SuffixMatch::None => "refused",
+                SuffixMatch::Ambiguous => "ambiguous",
+            };
+            // The shim never sends an encoded colon. Plexus also serves callers
+            // that encode a label or a file name, and decodes it once.
+            let encoded_colon = case["path"].as_str().unwrap().contains("%3A");
+            let expected = if encoded_colon {
+                "github.repo.read_other"
+            } else {
+                case["expected"].as_str().unwrap()
+            };
+            assert_eq!(selected, expected, "{} {}", case["path"], case["query"]);
+        }
+    }
+
+    #[test]
     fn carried_versions_validate_their_own_kind_sets() {
         let next_digest = "f".repeat(64);
         let next = Vocabulary {
