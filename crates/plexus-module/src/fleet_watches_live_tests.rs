@@ -595,3 +595,88 @@ async fn oversized_ci_cursor_does_not_block_replication_and_recovers_on_a_fittin
         () = replicate => panic!("fleet replication stopped"),
     }
 }
+
+/// The hub sends a change once and unacknowledged, so one can be lost while the
+/// link to the hub comes back. Nothing else may ever be written after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_lost_on_its_way_ends_the_mirror() {
+    const CHECK: Duration = Duration::from_millis(100);
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-watches-lost-change");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let bucket = bucket(&rig.admin).await;
+    let standby = RoleLease::unavailable();
+    let (writer, reader) = (Fixture::new(), Fixture::new());
+    writer
+        .store
+        .insert_grant(&plexus_core::GrantInput {
+            grant_id: "ci-poll".into(),
+            principal: OWNER.into(),
+            connection_id: "conn-github-actions".into(),
+            grantee_principal: OWNER.into(),
+            authority_kind: "poll".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["list_workflow_runs".into()],
+            expires_at: None,
+        })
+        .unwrap();
+    let watch = async |repo: &str| {
+        writer
+            .store
+            .subscribe_with_cursor_state(
+                OWNER,
+                "conn-github-actions",
+                "list_workflow_runs",
+                60,
+                &json!({}),
+                &json!({"owner":"fleet","repo":repo}),
+            )
+            .unwrap()
+            .unwrap();
+        while drain(&bucket, &writer.store, &standby).await.unwrap() {}
+    };
+    let known = || {
+        reader
+            .store
+            .list_subscriptions(OWNER, None, None)
+            .unwrap()
+            .len()
+    };
+    let id = box_id(41);
+    watch("repo-1").await;
+    let mut mirrored = mirror(&rig.admin, &id, &reader.store).await.unwrap();
+    assert_eq!(known(), 1);
+
+    // Complete deliveries never end it, however often they are checked.
+    let mut applied = 0;
+    let quiet = tokio::time::timeout(CHECK * 10, async {
+        let follow = mirrored.follow(&reader.store, CHECK, || applied += 1);
+        tokio::join!(follow, watch("repo-2"))
+    })
+    .await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    assert!(applied > 0);
+
+    // The last change gets lost, so only the hub's count can show it.
+    watch("repo-3").await;
+    let mut lost = 0;
+    while let Ok(message) = tokio::time::timeout(CHECK * 5, mirrored.messages.next()).await {
+        message.unwrap().unwrap();
+        lost += 1;
+    }
+    assert!(lost > 0);
+    let missing = known();
+    let end = tokio::time::timeout(LIMIT, mirrored.follow(&reader.store, CHECK, || {})).await;
+    assert_eq!(end, Ok("watch_update_lost"));
+
+    // With a later change the gap in the sequence shows it at once.
+    let mut mirrored = mirror(&rig.admin, &id, &reader.store).await.unwrap();
+    assert!(known() > missing, "a new mirror brings the lost watch");
+    watch("repo-4").await;
+    mirrored.messages.next().await.unwrap().unwrap();
+    watch("repo-5").await;
+    let end = tokio::time::timeout(LIMIT, mirrored.follow(&reader.store, DELIVERY_NEVER, || {}));
+    assert_eq!(end.await, Ok("watch_update_lost"));
+}
+
+const DELIVERY_NEVER: Duration = Duration::from_secs(3600);

@@ -15,6 +15,7 @@ const STREAM: &str = "KV_plexus-watches";
 const BATCH: u32 = 16;
 const MAX_VALUE: usize = 64 * 1024;
 const RETRY: Duration = Duration::from_secs(30);
+const DELIVERY_CHECK: Duration = Duration::from_secs(60);
 
 fn definition(edit: &WatchEdit) -> Result<(String, Option<usize>), &'static str> {
     let mut next: Value = serde_json::from_str(&edit.body).map_err(|_| "encode_watch")?;
@@ -193,11 +194,71 @@ fn warn_local_only(key: &str, size: usize, code: &str) {
     plexus_core::diag!(warn bus: "GitHub fleet watch {key} stays local-only ({size} bytes, {code}); a later change can retry replication");
 }
 
+/// This computer's copy of the shared watches, kept current by a push consumer.
+///
+/// The hub sends every change once and unacknowledged. One sent while this
+/// computer's link to the hub is just coming back can be lost, although the
+/// consumer lives on. A lost change to a watch that rarely changes would leave
+/// the copy wrong for days, so [`Mirror::follow`] looks for one in two ways and
+/// ends when it finds it. The next mirror starts from a fresh snapshot.
+pub(super) struct Mirror {
+    /// The bucket held no watches when the mirror started.
+    pub(super) was_empty: bool,
+    consumer: consumer::PushConsumer,
+    pub(super) messages: consumer::push::Messages,
+    /// Consumer sequence of the newest change that arrived.
+    arrived: u64,
+}
+
+const CHANGE_LOST: &str = "watch_update_lost";
+
+impl Mirror {
+    /// Applies the next change and returns how many are waiting behind it.
+    async fn apply_next(&mut self, store: &Arc<PlexusStore>) -> Result<u64, &'static str> {
+        let message = self.messages.next().await;
+        apply(store, message, &mut self.arrived).await
+    }
+
+    /// Applies changes until the subscription ends or a change was lost.
+    pub(super) async fn follow(
+        &mut self,
+        store: &Arc<PlexusStore>,
+        check_every: Duration,
+        mut applied: impl FnMut(),
+    ) -> &'static str {
+        // The count may include a change that is still on its way, so it is
+        // compared only at the next check.
+        let mut sent_before = 0;
+        let mut check = tokio::time::interval(check_every);
+        loop {
+            // Dropping a `next()` that isn't ready loses nothing.
+            let message = tokio::select! {
+                biased;
+                message = self.messages.next() => message,
+                _ = check.tick() => {
+                    if self.arrived < sent_before {
+                        return CHANGE_LOST;
+                    }
+                    match self.consumer.info().await {
+                        Ok(info) => sent_before = info.delivered.consumer_sequence,
+                        Err(_) => return "watch_consumer_info",
+                    }
+                    continue;
+                }
+            };
+            if let Err(code) = apply(store, message, &mut self.arrived).await {
+                return code;
+            }
+            applied();
+        }
+    }
+}
+
 pub(super) async fn mirror(
     js: &jetstream::Context,
     box_id: &BoxId,
     store: &Arc<PlexusStore>,
-) -> Result<(bool, consumer::push::Messages), &'static str> {
+) -> Result<Mirror, &'static str> {
     let stream = js
         .get_stream(STREAM)
         .await
@@ -219,18 +280,25 @@ pub(super) async fn mirror(
         })
         .await
         .map_err(|_| "open_watch_consumer")?;
-    let empty = consumer
+    let was_empty = consumer
         .info()
         .await
         .map_err(|_| "watch_consumer_info")?
         .num_pending
         == 0;
-    let mut messages = consumer
+    let messages = consumer
         .messages()
         .await
         .map_err(|_| "subscribe_watch_consumer")?;
+    let mut mirror = Mirror {
+        was_empty,
+        consumer,
+        messages,
+        arrived: 0,
+    };
     loop {
-        if consumer
+        if mirror
+            .consumer
             .info()
             .await
             .map_err(|_| "watch_consumer_info")?
@@ -240,24 +308,21 @@ pub(super) async fn mirror(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if !empty {
-        loop {
-            if apply(store, messages.next().await).await? == 0 {
-                break;
-            }
-        }
+    if !was_empty {
+        while mirror.apply_next(store).await? != 0 {}
         let db = store.clone();
         tokio::task::spawn_blocking(move || db.discard_unshared_legacy_watches())
             .await
             .map_err(|_| "watch_snapshot_finish_join")?
             .map_err(|_| "watch_snapshot_finish")?;
     }
-    Ok((empty, messages))
+    Ok(mirror)
 }
 
 async fn apply(
     store: &Arc<PlexusStore>,
     message: Option<Result<jetstream::Message, consumer::push::MessagesError>>,
+    arrived: &mut u64,
 ) -> Result<u64, &'static str> {
     let message = message
         .ok_or("watch_subscription_closed")?
@@ -269,6 +334,10 @@ async fn apply(
     let info = message.info().map_err(|_| "watch_update_metadata")?;
     let revision = info.stream_sequence;
     let pending = info.pending;
+    if info.consumer_sequence != *arrived + 1 {
+        return Err(CHANGE_LOST);
+    }
+    *arrived = info.consumer_sequence;
     let body = String::from_utf8(message.payload.to_vec()).map_err(|_| "decode_watch_update")?;
     let db = store.clone();
     tokio::task::spawn_blocking(move || db.observe_fleet_watch(&key, revision, &body))
@@ -322,15 +391,27 @@ pub(super) async fn sync_once(
         .get_key_value(BUCKET)
         .await
         .map_err(|_| "open_watch_bucket")?;
-    let (was_empty, mut messages) =
+    let snapshot = || async {
         tokio::time::timeout(Duration::from_secs(30), mirror(js, box_id, store))
             .await
-            .map_err(|_| "watch_snapshot_timeout")??;
-    let empty = std::sync::atomic::AtomicBool::new(was_empty);
+            .map_err(|_| "watch_snapshot_timeout")?
+    };
+    let mut mirror = snapshot().await?;
+    let empty = std::sync::atomic::AtomicBool::new(mirror.was_empty);
     let consume = async {
         loop {
-            apply(store, messages.next().await).await?;
-            empty.store(false, std::sync::atomic::Ordering::Relaxed);
+            let ended = mirror
+                .follow(store, DELIVERY_CHECK, || {
+                    empty.store(false, std::sync::atomic::Ordering::Relaxed)
+                })
+                .await;
+            if ended != CHANGE_LOST {
+                return Err(ended);
+            }
+            // The link works, so this computer stays ready to watch GitHub
+            // while it reads the watches again.
+            plexus_core::diag!(warn bus: "a change to the shared GitHub watches was lost on its way; reading them all again");
+            mirror = snapshot().await?;
         }
     };
     let publish = async {
