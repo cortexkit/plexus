@@ -128,10 +128,10 @@
     "source_sha256": "82bff259eb346bc1f2aee558d0d6cc08b83ef2b3246a93a8c281ba97f7935270"
   },
   "monday": {
-    "note": "monday.com's official Google Play icon. The press kit contains wordmarks and the pinned plugin icon is 192×192.",
-    "sha256": "b6975aaabc276ba1fb8f2dce2825f68878ef512d33fc2347a08e0532dec3d80c",
-    "source": "https://play-lh.googleusercontent.com/dGVQ2DTcpBemRcNkFR_ZdWHNEeJItaohuR_MVAou5Ah5W7g_x4vMBoSbGoRPkDLveQNO-PBZ8u323d1q9dLTzw=w512-h512",
-    "source_sha256": "8b37a4050abb145f7f04fbc0426b43b6abc7fc07ae5a5b3d01785d69cb71b38b"
+    "note": "The mark from monday.com's own plugin repository, on a transparent background. Its app-store icon has a white square behind it.",
+    "sha256": "198d4ecc6fcb33bf18e1da84b215d69f902b32ff907ad813b65a1bfa55b7f635",
+    "source": "https://raw.githubusercontent.com/mondaycom/mcp/c3034ec0ad1cd5c90f5863535543ad955bacbb2b/assets/logo.svg",
+    "source_sha256": "b9f6c653091c78d3ea7f09446f0983799ebd2fdefd6f60780091e1ffc6f2b87a"
   },
   "neon": {
     "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
@@ -162,9 +162,10 @@
     }
   },
   "posthog": {
-    "sha256": "0c6197b7be719e0c6715076df8665d2a72a7d7b6a52e40981a4074f20848ad4f",
-    "source": "https://raw.githubusercontent.com/PostHog/ai-plugin/6e7d8999b73719043ec56d9c066e7093b9a55861/assets/posthog-logomark-square-on-white.svg",
-    "source_sha256": "1c4e52808e871ed5faaeb3414c6dc385eafa6820be1c238ea3d049eb87d0bfb7"
+    "note": "PostHog's rounded tile. The untiled mark has a black part that disappears on dark backgrounds.",
+    "sha256": "161c1504caba1f8f6176bc9a3164ddf4d79e69c6e85f78a84d911e0ec2b58f24",
+    "source": "https://raw.githubusercontent.com/PostHog/ai-plugin/6e7d8999b73719043ec56d9c066e7093b9a55861/assets/posthog-logomark-antigravity.svg",
+    "source_sha256": "c001e52a8f1a66b8526d1824fbce9fe511dc1684d7ec52c73f8b892874700c69"
   },
   "railway": {
     "sha256": "50a82281846494911ce7f0cbde32d7cb4e3ab4f2e5b1fef4ff2df5b08bb9c38d",
