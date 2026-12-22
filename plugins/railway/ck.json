@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-railway",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Railway",
   "summary": "Manage Railway projects and deployments.",
@@ -19,8 +19,8 @@
     },
     {
       "path": "assets/icon.png",
-      "sha256": "50a82281846494911ce7f0cbde32d7cb4e3ab4f2e5b1fef4ff2df5b08bb9c38d",
-      "bytes": 16324
+      "sha256": "d88163df31aa8c9fee0566b754b6ccab768f8e93a0696699be975d6fb43fdeb9",
+      "bytes": 31448
     },
     {
       "path": "mcp.json",
@@ -29,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "619ba5e9b730dea647ae76b7af9c39decf6a3330082a4e10766e36a66e2ff582",
+      "sha256": "361f101b46e397e8abafeb950f4826bb972783cdd4d5d4c22e27560ff6d62cc3",
       "bytes": 230
     },
     {

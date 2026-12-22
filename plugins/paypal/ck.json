@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-paypal",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "PayPal",
   "summary": "Manage PayPal invoices and look up payments.",
@@ -19,8 +19,8 @@
     },
     {
       "path": "assets/icon.png",
-      "sha256": "114c3d84ef0dc42172421c795d686dc0a06697e517e0da50127d833c9e093b27",
-      "bytes": 8158
+      "sha256": "a792e387d011f61ba4f28304fb89ebd5126d727a2be686eff20560e4eed3d078",
+      "bytes": 7420
     },
     {
       "path": "mcp.json",
@@ -29,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "91a93958a68fbdb6ea4b7f52046bb2bb95202b6bd1cd6dcfe48730b2b4c41926",
+      "sha256": "4975501de01f72092802047b2bbc9278d3bf4d8004cde4b302d2f537ddfc16a2",
       "bytes": 247
     },
     {

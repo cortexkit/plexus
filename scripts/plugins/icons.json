@@ -153,8 +153,8 @@
     "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
   },
   "paypal": {
-    "note": "The logo the vendor ships in its own plugin.",
-    "sha256": "114c3d84ef0dc42172421c795d686dc0a06697e517e0da50127d833c9e093b27",
+    "note": "The logo the vendor ships in its own plugin, flattened on white: its last pixel column is transparent.",
+    "sha256": "a792e387d011f61ba4f28304fb89ebd5126d727a2be686eff20560e4eed3d078",
     "source": "https://raw.githubusercontent.com/paypal/AI-Toolkit/89ac03f4f7fe27a45163ebeae44a61899735cdd4/assets/Avatars-Square-PayPal-RGB.svg",
     "source_sha256": "d1446cb495c57b528ec652faed428227b88f55346a51de0aae8648440d769e75"
   },
@@ -165,9 +165,10 @@
     "source_sha256": "c001e52a8f1a66b8526d1824fbce9fe511dc1684d7ec52c73f8b892874700c69"
   },
   "railway": {
-    "sha256": "50a82281846494911ce7f0cbde32d7cb4e3ab4f2e5b1fef4ff2df5b08bb9c38d",
+    "sha256": "d88163df31aa8c9fee0566b754b6ccab768f8e93a0696699be975d6fb43fdeb9",
     "source": "https://raw.githubusercontent.com/railwayapp/railway-skills/a4064f24f16d856f74d4183abacb876533776c82/plugins/railway/assets/logo.svg",
-    "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6"
+    "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
+    "note": "Cropped to the tile, without the source's empty margin."
   },
   "sanity": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -203,8 +204,8 @@
     "source_sha256": "4c98567d3c74ff2b9d256d97a9dc04284c19d5b5c3894701a0a19b467b2a1830"
   },
   "vercel": {
-    "note": "Vercel's black tile, 460 px, centred with a transparent margin; the untiled black mark disappears on dark.",
-    "sha256": "2aa302bb59c807264e729ce5ca24c56ea42fc202d4afe4fe202a49f5e7d86e70",
+    "note": "Vercel's avatar (white triangle on a black tile) drawn at 512 px; the untiled black mark disappears on dark.",
+    "sha256": "4379e7fd2b6000bfd3fc10563036d9908aadd16596804a2e242760de884ac6e7",
     "source": "https://avatars.githubusercontent.com/u/14985020?s=460&v=4",
     "source_sha256": "b6b2a5a1d17838a1b706ce3022176ff89bf4306b7c6e1fed9808edee6b78d501"
   },
