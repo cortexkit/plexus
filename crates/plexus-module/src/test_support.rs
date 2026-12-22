@@ -1,5 +1,21 @@
 //! Fixtures shared by this crate's unit tests.
 
+/// Keeps a test's own subscriber from missing events.
+///
+/// With only one subscriber registered, tracing asks the current thread whether
+/// anybody wants an event it meets for the first time, and keeps the answer for
+/// the whole process. A test on another thread, which has no subscriber, then
+/// silences that event for the test that is watching for it. A second
+/// registered subscriber makes tracing ask all of them. This one is nobody's
+/// default and wants nothing itself.
+pub(crate) fn hear_events_first_met_on_other_threads() {
+    use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt};
+    static SECOND: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+        tracing::Dispatch::new(tracing_subscriber::registry().with(LevelFilter::OFF))
+    });
+    std::sync::LazyLock::force(&SECOND);
+}
+
 /// An `http://127.0.0.1:<port><path>` URL on which nothing listens.
 ///
 /// For tests that need a transport to try a vendor and fail at once. A closed

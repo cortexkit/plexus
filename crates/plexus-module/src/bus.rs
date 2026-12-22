@@ -61,6 +61,8 @@ pub(crate) fn safe_log_layer(
         .ceiling("tokio_tungstenite", cortexkit_log::LevelFilter::OFF)
         .ceiling("async_nats", cortexkit_log::LevelFilter::WARN)
         .ceiling("async_nats::connector", cortexkit_log::LevelFilter::OFF);
+    #[cfg(test)]
+    crate::test_support::hear_events_first_met_on_other_threads();
     let (layer, handle) = cortexkit_log::layer(config)?;
     Ok((layer.with_crates(crates), handle))
 }

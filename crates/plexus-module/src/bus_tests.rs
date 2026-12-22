@@ -171,6 +171,26 @@ fn module_log_under(spec: &str) -> String {
     text
 }
 
+/// Other tests run in this process, and any of them can be the first to reach
+/// an event that this one watches for.
+#[test]
+fn an_event_first_met_on_another_thread_still_reaches_the_log() {
+    fn emit(message: &str) {
+        eprintln!(warn relay: "{message}");
+    }
+    let scratch = Scratch::database("first-met-elsewhere");
+    let logs = scratch.path().with_extension("logs");
+    let (layer, handle) = safe_log_layer(cortexkit_log::Config::in_dir("plexus", &logs)).unwrap();
+    tracing::subscriber::with_default(tracing_subscriber::Registry::default().with(layer), || {
+        std::thread::spawn(|| emit("elsewhere")).join().unwrap();
+        emit("here");
+    });
+    let text = std::fs::read_to_string(handle.path()).unwrap();
+    std::fs::remove_dir_all(logs).unwrap();
+    assert!(text.contains("here"), "{text:?}");
+    assert!(!text.contains("elsewhere"), "{text:?}");
+}
+
 #[test]
 fn own_crate_info_keeps_plexus_component_names() {
     let scratch = Scratch::database("own-crate-labels");
