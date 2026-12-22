@@ -676,13 +676,26 @@ fn rate_limited_code_search_keeps_its_answer_until_the_bucket_refills() {
 }
 
 /// A paired computer's search waits out a vendor rate limit only if its route
-/// declared that it can hold a reply, and the retry runs on the same consent.
+/// declared that it can hold a reply and the call is not a flow's. The retry
+/// runs on the same one-time consent.
 #[test]
-fn a_rate_limited_code_search_retries_on_one_consent_when_the_route_holds_replies() {
+fn a_paired_code_search_waits_for_the_rate_limit_only_when_its_caller_can() {
     use crate::code_search::{CodeSearchCall, CodeSearchService, ThrottleWait, ACTION};
     use std::sync::atomic::{AtomicU64, Ordering};
-    for (declared, sent) in [(true, 2), (false, 1)] {
+    for (asked, declared, flow, sent) in [
+        (true, true, false, 2),
+        (false, true, false, 2),
+        (false, false, false, 1),
+        (false, true, true, 1),
+    ] {
         let (mut f, requester) = setup(Tool::Code);
+        let mut attributes = caller().attributes;
+        let claim = json!({"kind":"flow","flow_id":"f","flow_version":1,
+            "flow_code_hash":"hash","flow_install_id":"i"});
+        if flow {
+            attributes.remote_claim = Some(serde_json::from_value(claim.clone()).unwrap());
+        }
+        let caller = FederatedCaller::from_attributes(attributes).unwrap();
         let waited_ms = Arc::new(AtomicU64::new(0));
         let (start, read, add) = (Instant::now(), waited_ms.clone(), waited_ms.clone());
         f.code = CodeSearchService::with_clock(Arc::new(|| NOW)).with_wait_clock_for_test(
@@ -691,8 +704,19 @@ fn a_rate_limited_code_search_retries_on_one_consent_when_the_route_holds_replie
                 add.fetch_add(delay.as_millis() as u64, Ordering::SeqCst);
             }),
         );
-        pending(&f, &requester, &args());
-        requester.answer(0, "answered", Some("allow_once"));
+        if asked {
+            pending(&f, &requester, &args());
+            requester.answer(0, "answered", Some("allow_once"));
+        } else {
+            let row = f.allow();
+            if flow {
+                f.db.execute(
+                    "UPDATE federated_rows SET selector='exact_claim', claim_kind='flow', canonical_claim_identity=?1, claim_json=?2 WHERE id=?3",
+                    (&caller.claim.canonical_claim_identity, claim.to_string(), row),
+                )
+                .unwrap();
+            }
+        }
         f.engine.transport().set_response_sequence_for_method(
             ACTION,
             "",
@@ -711,7 +735,7 @@ fn a_rate_limited_code_search_retries_on_one_consent_when_the_route_holds_replie
                 principal: "reserved:callosum",
                 scope: Some(&scope()),
                 relay_origin: None,
-                federated: Some(&caller()),
+                federated: Some(&caller),
                 federated_wait: Some((declared, start + Duration::from_secs(110))),
                 throttle_wait: Some(ThrottleWait {
                     deadline: start + Duration::from_secs(110),
@@ -719,12 +743,11 @@ fn a_rate_limited_code_search_retries_on_one_consent_when_the_route_holds_replie
                 }),
             },
         );
-        assert_eq!(result.is_ok(), declared, "{result:?}");
+        assert_eq!(result.is_ok(), sent == 2, "{result:?}");
         assert_eq!(f.engine.transport().requests().len(), sent);
-        assert_eq!(
-            waited_ms.load(Ordering::SeqCst),
-            if declared { 30_000 } else { 0 }
-        );
-        assert_eq!(state(&f, 0), "consumed");
+        assert_eq!(waited_ms.load(Ordering::SeqCst), 30_000 * (sent as u64 - 1));
+        if asked {
+            assert_eq!(state(&f, 0), "consumed");
+        }
     }
 }

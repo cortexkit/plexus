@@ -363,12 +363,15 @@ impl CodeSearchService {
             let agent = resolve_call_agent(scope);
             let now = (self.clock)();
             let is_flow = scope.is_some_and(|scope| scope.flow_id.is_some());
-            // Automations stops waiting for a flow's call after 30 seconds, and
-            // a paired computer that did not declare held replies may also stop
-            // early, so neither is made to wait.
+            // Automations stops waiting for a flow's call after 30 seconds, on
+            // this computer or a paired one, and a paired computer that did not
+            // declare held replies may also stop early. None of them waits.
             let mut throttle_wait = throttle_wait.filter(|_| {
                 !is_flow
-                    && (federated.is_none() || federated_wait.is_some_and(|(declared, _)| declared))
+                    && federated.is_none_or(|caller| {
+                        caller.claim.claim_kind != "flow"
+                            && federated_wait.is_some_and(|(declared, _)| declared)
+                    })
             });
             // Find the granted connection first: the rate buckets are shared
             // (the global grep.app bucket serves every caller), so a caller
