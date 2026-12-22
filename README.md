@@ -122,11 +122,14 @@ workflow to the oldest public core that accepts plexus's registration before
 tagging. A manual workflow run rehearses the lane without publishing a release
 and can run before the core floor is set.
 
-The workflow signs the macOS binaries with Developer ID and notarizes their
-ZIPs. Each published target gets both binary ZIPs and a catalog ZIP with the
-reviewed manifests from the same commit. The catalog ZIP bytes are identical
-across targets; each ZIP has its own SHA-256 sidecar. The workflow verifies the
-files downloaded from a draft release before publishing it.
+Each target gets two program ZIPs with a generated `THIRD-PARTY-NOTICES.md`
+at the root. The workflow checks both against the release dependency graph
+before notarization, checksums or upload, including in rehearsals. On macOS,
+it signs the executables with Developer ID before packaging and notarizes the
+checked ZIPs. The separate catalog ZIP contains only reviewed manifests from
+the same commit and is byte-identical across targets. Each ZIP has its own
+SHA-256 checksum file. The workflow verifies files downloaded from a draft
+release before publishing it.
 
 ## Running against a local subconscious daemon
 
@@ -231,8 +234,10 @@ target the maintainer's own installation and are not that recipe.
 - [docs/design/](docs/design/): design notes and the contracts plexus serves.
 - [CONTRIBUTING.md](CONTRIBUTING.md): the issue-first workflow and the checks to run.
 - [SECURITY.md](SECURITY.md): private vulnerability reporting and the threat model.
-- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): embedded components, license
-  elections and vendored test material.
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): source-tree license choices
+  and vendored test material.
+- [licenses/components.json](licenses/components.json): inputs to release
+  notices for embedded components outside the main Cargo graph.
 
 ## Contributing
 
@@ -242,6 +247,7 @@ reasoning and what makes an issue easy to say yes to.
 
 ## License
 
-plexus is licensed under the [MIT License](LICENSE). Embedded components,
-dependencies and copied test material keep their own licenses; see
+plexus is licensed under the [MIT License](LICENSE). For dependencies and
+embedded components, see the generated notices in each program ZIP. For
+license choices and copied test material, see the source tree's
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -18,6 +18,13 @@ the pinned WASI SDK 24.0 archive, then passes the extracted SDK to
 to a previously downloaded release archive; the same checksum is verified.
 Review and commit guest source and the rebuilt module together.
 
+When the guest's dependencies or toolchain change, update its entries in
+[`licenses/components.json`](../../../licenses/components.json) and their
+license texts. `python3 scripts/check-guest-notices.py` checks the locked crate
+versions offline from the repository root. CI also runs that check with
+`--resolved` to confirm which crates reach the `wasm32-wasip1` build, excluding
+build dependencies, development dependencies and host-side procedural macros.
+
 CI runs `bash scripts/build-probe-guest.sh --check` on Ubuntu. This uses the same
 compiler, locked dependencies, SDK and path mappings, then compares the rebuilt
 bytes without overwriting the checked-in asset. An unavailable target, compiler

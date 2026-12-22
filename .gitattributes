@@ -1,2 +1,5 @@
 # Tests and release checks compare exact bytes; preserve blobs on every checkout.
 * -text
+
+# Upstream license texts can contain CRLF or trailing spaces; retain them as published.
+licenses/*.txt -whitespace

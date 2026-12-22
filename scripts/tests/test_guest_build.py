@@ -1,9 +1,47 @@
 """Exercise the offline guest rebuild plumbing without a compiler or SDK download."""
 import json
 import shutil
+import sys
 import tarfile
 
-from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, run, write_executable
+from test_scripts import REPO, SCRIPTS, SYSTEM_PATH, Scratch, run, write_executable
+
+
+class GuestNoticesTests(Scratch):
+    def test_locked_guest_crates_match_components_and_drift_is_refused(self):
+        script = self.tmp / "scripts/check-guest-notices.py"
+        script.parent.mkdir()
+        shutil.copy2(SCRIPTS / script.name, script)
+        lock_path = "crates/plexus-probe/guest/Cargo.lock"
+        lock = self.tmp / lock_path
+        lock.parent.mkdir(parents=True)
+        shutil.copy2(REPO / lock_path, lock)
+        components_path = "licenses/components.json"
+        components = self.tmp / components_path
+        components.parent.mkdir()
+        shutil.copy2(REPO / components_path, components)
+
+        command = [sys.executable, script]
+        accepted = run(command)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("locked probe guest crates", accepted.stdout)
+
+        entries = json.loads(components.read_text())
+        itoa = next(c for c in entries if c["name"] == "probe guest crate: itoa")
+        version = itoa["version"]
+        itoa["version"] = "0.0.0"
+        components.write_text(json.dumps(entries))
+        stale = run(command)
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn(f"missing: itoa {version}; unexpected: itoa 0.0.0", stale.stderr)
+
+        itoa["version"] = version
+        components.write_text(json.dumps(entries))
+        with lock.open("a") as changed_lock:
+            changed_lock.write('\n[[package]]\nname = "unlisted-guest-crate"\nversion = "1.2.3"\n')
+        unlisted = run(command)
+        self.assertEqual(unlisted.returncode, 1)
+        self.assertIn("missing: unlisted-guest-crate 1.2.3", unlisted.stderr)
 
 
 class GuestBuildTests(Scratch):
