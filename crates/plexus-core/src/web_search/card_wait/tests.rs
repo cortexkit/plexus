@@ -2,7 +2,9 @@ use super::*;
 use crate::credentials::ResolvedCredential;
 use crate::transport::{MockResponse, TransportRequest, TransportResponse};
 use crate::web_search::{
-    providers, routing, tests::granted_exa_engine, ExaRestBackend, WebSearchBackend,
+    providers, routing,
+    tests::{granted_exa_engine, granted_exa_engine_with_path},
+    ExaRestBackend, WebSearchBackend,
 };
 use crate::{MockTransport, StubCredentialSource};
 use serde_json::json;
@@ -90,9 +92,13 @@ fn ready_priced_search(store: &PlexusStore) {
             attempt_outcomes: false,
             route_fact_stream: false,
         },
-        card: budget::PricedCard {
+        card: budget::SpendingCard {
             owner: OWNER.into(),
-            request: contract::VerdictRequest::new(REQUEST, contract::Kind::Search, 500),
+            request: budget::SearchVerdictRequest::Priced(contract::VerdictRequest::new(
+                REQUEST,
+                contract::Kind::Search,
+                500,
+            )),
             limit: serde_json::from_value(json!({
                 "scope": "overall", "period": "day", "limit_nanos": 1000,
                 "spent_nanos": 800, "resets_at_ms": EXPIRES + 100_000,
@@ -101,7 +107,13 @@ fn ready_priced_search(store: &PlexusStore) {
             card_id: "budget-expiry-test".into(),
         },
     };
-    ready_card(store, &serde_json::to_string(&search).unwrap());
+    let mut payload = serde_json::to_value(search).unwrap();
+    // The version that only checked priced searches stored these params
+    // directly, without a variant tag or another request envelope.
+    payload["card"]["request"] = json!({
+        "request_id": REQUEST, "kind": "search", "est_cost_nanos": 500,
+    });
+    ready_card(store, &payload.to_string());
 }
 
 fn allow_reply() -> Vec<u8> {
@@ -109,6 +121,127 @@ fn allow_reply() -> Vec<u8> {
         "decision": "allow", "hold_id": "expiry-hold", "hold_expires_at_ms": EXPIRES + 100_000,
     }}))
     .unwrap()
+}
+
+#[test]
+fn unpriced_search_parks_and_resumes_after_reopening_the_store() {
+    const STORE_NAMESPACE: &str = "unpriced-search-restart";
+    let (engine, transport, path) = granted_exa_engine_with_path(STORE_NAMESPACE);
+    let wall = Arc::new(AtomicI64::new(EXPIRES));
+    let mono = Instant::now();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let attribution = budget::Attribution {
+        agent_id: Some("agent-search".into()),
+        project_id: Some("project-search".into()),
+    };
+    let call = || SearchCall {
+        principal: "direct",
+        scope: None,
+        relay_origin: None,
+        federated: None,
+        federated_wait: None,
+        budget_attribution: Some(&attribution),
+        deadline: mono
+            + super::super::WEB_SEARCH_ATTEMPT_BOUND
+            + DISPATCH_MARGIN
+            + Duration::from_secs(1),
+        wait_for_spending_card: true,
+        cancellation: None,
+        defer_handoff: false,
+    };
+    let service = |reply: &'static [u8]| {
+        let captured = calls.clone();
+        let time = wall.clone();
+        let elapsed = wall.clone();
+        let sleep = wall.clone();
+        WebSearchService::with_clock(
+            Arc::new(ExaRestBackend),
+            Arc::new(move || time.load(Ordering::SeqCst)),
+        )
+        .with_stored_order_router_for_test()
+        .with_budget_peer(budget::CatalogBudgetPeer::stand_in_with_unpriced_for_test(
+            true,
+            true,
+            Arc::new(move |bytes| {
+                captured.lock().unwrap().push(frame(bytes));
+                Some(serde_json::to_vec(&frame(reply)["reply"]).unwrap())
+            }),
+        ))
+        .with_card_wait_clock_for_test(
+            Arc::new(move || {
+                mono + Duration::from_millis((elapsed.load(Ordering::SeqCst) - EXPIRES) as u64)
+            }),
+            Arc::new(move |duration| {
+                sleep.fetch_add(duration.as_millis() as i64, Ordering::SeqCst);
+            }),
+        )
+    };
+
+    let initial = service(include_bytes!(
+        "../../../tests/fixtures/budget-unpriced-v1/pending-at-limit.json"
+    ));
+    let args = json!({"query": "public library hours"});
+    let refusal = initial
+        .search_call(&engine, args.as_object().unwrap(), call(), |_| {})
+        .unwrap_err();
+    assert!(!refusal.to_wire()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("$0"));
+    let WebSearchRefusal::SpendApprovalPending(detail) = refusal else {
+        panic!("a paid search without a price should park when the Tracker asks for approval");
+    };
+    assert!(transport.requests().is_empty());
+    drop(initial);
+    drop(engine);
+
+    let mut descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
+    descriptor.storage_namespace = STORE_NAMESPACE.into();
+    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let resumed = service(include_bytes!(
+        "../../../tests/fixtures/budget-unpriced-v1/allow-with-hold.json"
+    ));
+    resumed.recover_spending_cards(&store).unwrap();
+    let engine = GovernanceEngine::new(
+        store.clone(),
+        Arc::new(StubCredentialSource::with_default_success(
+            b"test-credential".to_vec(),
+        )),
+        transport.clone(),
+    );
+    transport.set_response(MockResponse::Success(json!({"results":[]})));
+    wall.fetch_add(POLL_MS, Ordering::SeqCst);
+    let args = json!({"resume_id": detail.resume_id});
+    assert_eq!(
+        resumed
+            .search(&engine, "direct", args.as_object().unwrap())
+            .unwrap()
+            .backend,
+        "exa"
+    );
+    assert_eq!(transport.requests().len(), 1);
+    assert_eq!(
+        resumed
+            .search(&engine, "direct", args.as_object().unwrap())
+            .unwrap_err(),
+        WebSearchRefusal::ResumeUnavailable
+    );
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], calls[1]);
+    assert_eq!(calls[1]["method"], contract::VERDICT);
+    let params = &calls[1]["params"];
+    assert_eq!(params["agent_id"], "agent-search");
+    assert_eq!(params["project_id"], "project-search");
+    assert!(params.get("est_cost_nanos").is_none());
+    let rows = store.pending_usage(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    let report: Value = serde_json::from_str(&rows[0].params_json).unwrap();
+    assert_eq!(report["budget_request_id"], params["request_id"]);
+    assert_eq!(
+        report["owner"],
+        json!({"agent_id":"agent-search", "project_id":"project-search"})
+    );
 }
 
 #[test]
@@ -277,6 +410,7 @@ fn assert_expiry_releases_hold(expire_during_reply: bool) {
             match request["method"].as_str().unwrap() {
                 contract::VERDICT => {
                     assert_eq!(request["params"]["request_id"], REQUEST);
+                    assert_eq!(request["params"]["est_cost_nanos"], 500);
                     allowed.store(true, Ordering::SeqCst);
                     if expire_during_reply {
                         now.store(EXPIRES, Ordering::SeqCst);

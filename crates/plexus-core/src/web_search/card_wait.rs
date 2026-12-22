@@ -1,4 +1,4 @@
-//! Settle one priced request without retaining vendor-dispatch authority.
+//! Settle one spending approval without retaining vendor-dispatch authority.
 
 use super::{
     budget, CallAudit, WebSearchQuery, WebSearchRefusal, WebSearchResponse, WebSearchService,
@@ -123,7 +123,7 @@ pub(super) struct StoredSearch {
     pub prices_results: bool,
     pub decision_id: String,
     pub routing_facts: super::routing::DescribeFacts,
-    pub card: budget::PricedCard,
+    pub card: budget::SpendingCard,
 }
 
 pub(super) fn caller_key(audit: &CallAudit) -> String {
@@ -188,7 +188,7 @@ pub(super) fn dispatch_fits(deadline: Instant, now: Instant) -> bool {
     deadline.saturating_duration_since(now) >= super::WEB_SEARCH_ATTEMPT_BOUND
 }
 
-fn spend_limit_reached(card: &budget::PricedCard) -> WebSearchRefusal {
+fn spend_limit_reached(card: &budget::SpendingCard) -> WebSearchRefusal {
     let mut detail = contract::SpendLimitReached::new(card.limit.clone());
     detail.card_id = Some(card.card_id.clone());
     WebSearchRefusal::SpendLimitReached {
@@ -210,7 +210,7 @@ impl ClaimedSearch {
         refusal: WebSearchRefusal,
         handed_out: bool,
     ) -> WebSearchRefusal {
-        let payload = serde_json::to_string(&self.search).expect("priced search is JSON");
+        let payload = serde_json::to_string(&self.search).expect("stored search is JSON");
         match store.keep_search_card(&self.resume_id, &payload, self.next_check_at_ms, handed_out) {
             Ok(true) => refusal,
             Ok(false) => WebSearchRefusal::ResumeUnavailable,
@@ -248,7 +248,7 @@ impl ClaimedSearch {
     fn withdraw(&self, store: &PlexusStore, peer: Option<&budget::CatalogBudgetPeer>, now_ms: i64) {
         self.queue_withdrawal(store, now_ms.saturating_add(30_000));
         let card = &self.search.card;
-        if peer.is_some_and(|peer| peer.withdraw(&card.owner, &card.request.request_id)) {
+        if peer.is_some_and(|peer| peer.withdraw(&card.owner, card.request.request_id())) {
             self.forget(store);
         }
     }
@@ -341,9 +341,9 @@ impl WebSearchService {
         let row = WaitingSearchRow {
             resume_id,
             caller: caller_key(audit),
-            payload: serde_json::to_string(&search).expect("priced search is JSON"),
+            payload: serde_json::to_string(&search).expect("stored search is JSON"),
             budget_owner: search.card.owner.clone(),
-            request_id: search.card.request.request_id.clone(),
+            request_id: search.card.request.request_id().to_owned(),
             first_pending_at_ms: now_ms,
             expires_at_ms: now_ms.saturating_add(CARD_LIFETIME_MS),
             next_check_at_ms: now_ms.saturating_add(POLL_MS),

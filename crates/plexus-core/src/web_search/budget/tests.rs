@@ -66,7 +66,7 @@ fn capable_owner_pending_vectors_retain_the_budget_card_id() {
         );
         let Ok(super::Check::Pending(card)) = peer.check(
             "attempt",
-            500,
+            Some(500),
             None,
             true,
             crate::usage::ChargeBasis::MeteredApi,
@@ -266,13 +266,71 @@ fn allowed_without_hold(peer: &CatalogBudgetPeer) -> bool {
     matches!(
         peer.check(
             "attempt",
-            1,
+            Some(1),
             None,
             false,
             crate::usage::ChargeBasis::MeteredApi
         ),
         Ok(super::Check::Allow(None))
     )
+}
+
+#[test]
+fn unpriced_requests_and_replies_match_the_recorded_tracker_exchange() {
+    fn sample(bytes: &[u8]) -> serde_json::Value {
+        serde_json::from_slice(bytes).unwrap()
+    }
+    let allow = sample(include_bytes!(
+        "../../../tests/fixtures/budget-unpriced-v1/allow-with-hold.json"
+    ));
+    let repeat = sample(include_bytes!(
+        "../../../tests/fixtures/budget-unpriced-v1/allow-repeat.json"
+    ));
+    let refuse = sample(include_bytes!(
+        "../../../tests/fixtures/budget-unpriced-v1/refuse-at-limit.json"
+    ));
+    let pending = sample(include_bytes!(
+        "../../../tests/fixtures/budget-unpriced-v1/pending-at-limit.json"
+    ));
+
+    let request = super::SearchVerdictRequest::new(
+        "example-lookup".into(),
+        contract::Kind::Embedding,
+        None,
+        Some(&super::Attribution {
+            agent_id: None,
+            project_id: Some("pj-example".into()),
+        }),
+    );
+    for (exchange, expected_decision) in [
+        (allow, "allow"),
+        (repeat, "allow"),
+        (refuse, "refuse"),
+        (pending, "pending"),
+    ] {
+        let expected_request = exchange["request"].clone();
+        let reply = serde_json::to_vec(&exchange["reply"]).unwrap();
+        let peer = CatalogBudgetPeer::stand_in_with_unpriced_for_test(
+            true,
+            true,
+            Arc::new(move |bytes| {
+                assert_eq!(sample(bytes), expected_request);
+                Some(reply.clone())
+            }),
+        );
+        let (_, decision) = peer.call_verdict(&request, None, true).unwrap();
+        match (decision, expected_decision) {
+            (Decision::Allow(Some(hold_id)), "allow") => assert_eq!(hold_id, "example-hold"),
+            (Decision::Refuse(Some(detail)), "refuse") => {
+                assert_eq!(json!(detail)["limit"], exchange["reply"]["result"]["limit"]);
+            }
+            (Decision::Pending { limit, card_id }, "pending") => {
+                assert_eq!(json!(limit), exchange["reply"]["result"]["limit"]);
+                assert_eq!(card_id, "example-card");
+            }
+            (decision, _) => panic!("expected {expected_decision}, got {decision:?}"),
+        }
+    }
 }
 
 #[test]

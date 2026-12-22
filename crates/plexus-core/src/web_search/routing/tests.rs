@@ -20,13 +20,13 @@ fn result_rate_presence_distinguishes_unpriced_from_explicit_zero() {
             panic!("expected a selection");
         };
         assert_eq!(selection.prices_results(), priced);
-        assert_eq!(selection.estimate_nanos(false, 5), Ok(Some(estimate)));
+        assert_eq!(selection.estimate_nanos(5), Ok(Some(estimate)));
     }
 }
 
 #[test]
-fn budget_estimate_uses_routings_metered_price_unless_allowance_covers_it() {
-    let estimate = |price: Option<Value>, covered, max_results| {
+fn budget_estimate_uses_routings_metered_price() {
+    let estimate = |price: Option<Value>, max_results| {
         let mut answer =
             json!({"decision_id":"dec_1", "engine":{"provider":"exa", "model":"search"}});
         if let Some(price) = price {
@@ -36,20 +36,16 @@ fn budget_estimate_uses_routings_metered_price_unless_allowance_covers_it() {
         else {
             panic!("expected a selection");
         };
-        selection.estimate_nanos(covered, max_results)
+        selection.estimate_nanos(max_results)
     };
     let metered = json!({"basis":"metered", "rates":{
         "request.per_request":{"rate":0.01},
         "output.per_result":{"rate":0.001}
     }});
+    assert_eq!(estimate(Some(metered), 5), Ok(Some(15_000_000)));
+    assert_eq!(estimate(None, 5), Ok(None));
     assert_eq!(
-        estimate(Some(metered.clone()), false, 5),
-        Ok(Some(15_000_000))
-    );
-    assert_eq!(estimate(Some(metered), true, 5), Ok(None));
-    assert_eq!(estimate(None, false, 5), Ok(None));
-    assert_eq!(
-        estimate(Some(json!({"basis":"subscription_equivalent"})), false, 5),
+        estimate(Some(json!({"basis":"subscription_equivalent"})), 5),
         Ok(None)
     );
     assert_eq!(
@@ -57,11 +53,32 @@ fn budget_estimate_uses_routings_metered_price_unless_allowance_covers_it() {
             Some(json!({"basis":"metered", "rates":{
                 "request.per_request":{"rate":0.0000000001}
             }})),
-            false,
             5
         ),
         Ok(Some(1))
     );
+}
+
+#[test]
+fn only_an_absent_price_member_can_trigger_an_unpriced_budget_verdict() {
+    let mut answer = json!({
+        "decision_id":"dec_1", "engine":{"provider":"exa", "model":"search"}
+    });
+    for (price, omitted) in [
+        (None, true),
+        (Some(Value::Null), false),
+        (Some(json!({"basis":"subscription_equivalent"})), false),
+    ] {
+        if let Some(price) = price {
+            answer["price"] = price;
+        }
+        let SelectOutcome::Selected(selection) = read_select_reply(Ok(json!({"result":answer})))
+        else {
+            panic!("expected a selection");
+        };
+        assert_eq!(selection.omits_price(), omitted);
+        assert_eq!(selection.estimate_nanos(5), Ok(None));
+    }
 }
 
 #[test]

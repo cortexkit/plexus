@@ -99,7 +99,14 @@ struct MeteredSearch<'a> {
     budget_request_id: Option<&'a str>,
 }
 
-fn dispatch_paid<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+fn reports_search_usage(store: &PlexusStore, reservation: &Reservation) -> bool {
+    reservation.uses_credential()
+        && !store
+            .manifest_takes_instance_url(&reservation.app_key)
+            .unwrap_or(false)
+}
+
+fn dispatch_with_usage<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     reservation: &Reservation,
     metering: MeteredSearch<'_>,
@@ -576,13 +583,10 @@ impl WebSearchService {
                 else {
                     return Err(SkipReason::Unavailable);
                 };
-                // A provider with an operator-set allowance is offered only
-                // while that allowance has searches left this month, so
-                // routing can never pick a provider plexus would have to pay
-                // past its allowance. The count itself is still reserved at
-                // dispatch, in the same transaction as before.
-                let allowance_left = match engine.store().web_search_allowance(name) {
-                    Ok(None) => false,
+                // A monthly limit caps this provider's searches, not their price.
+                // The count is reserved in a transaction just before dispatch.
+                match engine.store().web_search_allowance(name) {
+                    Ok(None) => (),
                     Ok(Some(allowance)) => {
                         let used = engine
                             .store()
@@ -598,13 +602,12 @@ impl WebSearchService {
                         if used >= allowance {
                             return Err(SkipReason::Allowance);
                         }
-                        true
                     }
                     Err(error) => {
                         eprintln!(error web_search: "web_search allowance unreadable for {name}: {error}");
                         return Err(SkipReason::Unavailable);
                     }
-                };
+                }
                 Ok(Candidate {
                     name: name.clone(),
                     provider,
@@ -614,7 +617,6 @@ impl WebSearchService {
                     connection,
                     action,
                     prepared,
-                    allowance_left,
                 })
             })();
             match checked {
@@ -687,12 +689,10 @@ impl WebSearchService {
             // another selection. Only the routing hint uses Tracker credits.
             let tracker_allowance_routes = tracker_allowance_routes
                 .get_or_insert_with(|| self.routes_with_tracker_credits(engine.store(), &eligible));
-            let allowance_left = eligible
+            let allowance_left = tracker_allowance_routes
                 .iter()
-                .filter(|candidate| {
-                    candidate.allowance_left || tracker_allowance_routes.contains(&candidate.route)
-                })
-                .map(|candidate| candidate.route.clone())
+                .filter(|route| routes.contains(route))
+                .cloned()
                 .collect::<Vec<_>>();
             let selection = match routing::read_select_reply(peer.call(
                 "route.select",
@@ -737,7 +737,6 @@ impl WebSearchService {
                 connection,
                 action,
                 prepared,
-                allowance_left,
             } = eligible.remove(index);
             let name = &name;
             let mut report = None::<routing::AttemptStatus>;
@@ -914,19 +913,18 @@ impl WebSearchService {
                 audit.search.request_id = Some(reservation.request_id.clone());
                 // Authorization pins the vault reference without reading the key.
                 // Check spending for that reference before dispatch reads it.
-                let charge_basis = self.charge_basis(&reservation.credential_fingerprint);
-                let mut paid = false;
+                let report_usage = reports_search_usage(engine.store(), &reservation);
                 let budget_hold = match selection
-                    .estimate_nanos(allowance_left, prepared.query.max_results)
+                    .estimate_nanos(prepared.query.max_results)
                     .and_then(|estimate| {
-                        paid = estimate.is_some();
-                        match (estimate, &self.budget_peer) {
-                            (Some(nanos), Some(budget)) => budget.check(
+                        let needs_verdict = estimate.is_some() || selection.omits_price();
+                        match &self.budget_peer {
+                            Some(budget) if needs_verdict && report_usage => budget.check(
                                 &reservation.request_id,
-                                nanos,
+                                estimate,
                                 audit.budget_attribution.as_ref(),
                                 audit.wait_for_spending_card,
-                                charge_basis,
+                                self.charge_basis(&reservation.credential_fingerprint),
                             ),
                             _ => Ok(budget::Check::Allow(None)),
                         }
@@ -941,8 +939,8 @@ impl WebSearchService {
                         );
                         audit.search.transmission = Some(dispatched.transmission);
                         drop(hold);
-                        // This card prices one provider. Even an approved search
-                        // that later fails cannot fall back to another price.
+                        // The card covers only this provider. Even an approved
+                        // search that later fails cannot fall back to another one.
                         terminal_search = Some(self.park_new_search(
                             engine,
                             audit,
@@ -974,8 +972,8 @@ impl WebSearchService {
                         return Err(SkipReason::Unavailable);
                     }
                 };
-                let dispatched = if paid {
-                    dispatch_paid(
+                let dispatched = if report_usage {
+                    dispatch_with_usage(
                         engine,
                         &reservation,
                         MeteredSearch {
@@ -1294,23 +1292,24 @@ impl WebSearchService {
                 );
                 return Ok(ReviewedDispatch::Expired);
             }
-            let attribution = budget::Attribution {
-                agent_id: budget_request.agent_id.clone(),
-                project_id: budget_request.project_id.clone(),
+            let attribution = budget_request.attribution();
+            let dispatched = if reports_search_usage(engine.store(), &reservation) {
+                dispatch_with_usage(
+                    engine,
+                    &reservation,
+                    MeteredSearch {
+                        backend: backend.as_ref(),
+                        budget: self.budget_peer.as_ref(),
+                        route: &stored.route,
+                        prices_results: stored.prices_results,
+                        occurred_at_ms: self.now_ms(),
+                        attribution: Some(&attribution),
+                        budget_request_id: budget_hold.as_ref().map(|hold| hold.request_id()),
+                    },
+                )
+            } else {
+                engine.revalidate_and_dispatch(&reservation)
             };
-            let dispatched = dispatch_paid(
-                engine,
-                &reservation,
-                MeteredSearch {
-                    backend: backend.as_ref(),
-                    budget: self.budget_peer.as_ref(),
-                    route: &stored.route,
-                    prices_results: stored.prices_results,
-                    occurred_at_ms: self.now_ms(),
-                    attribution: Some(&attribution),
-                    budget_request_id: Some(&budget_request.request_id),
-                },
-            );
             transmission = dispatched.transmission;
             audit.search.transmission = Some(transmission);
             let classified = outcome::classify(
@@ -1561,7 +1560,6 @@ struct Candidate {
     connection: ConnectionRecord,
     action: CatalogAction,
     prepared: capability::PreparedSearch,
-    allowance_left: bool,
 }
 
 #[cfg(test)]

@@ -1143,6 +1143,12 @@ pub struct Reservation {
     pub consent: crate::transport::DispatchConsent,
 }
 
+impl Reservation {
+    pub(crate) fn uses_credential(&self) -> bool {
+        self.credential_fingerprint != anonymous_credential_fingerprint()
+    }
+}
+
 impl AuditRecord {
     /// An audit row about a reservation, with the fields every such row records
     /// the same way: owner, caller, agent, connection, app key, action and

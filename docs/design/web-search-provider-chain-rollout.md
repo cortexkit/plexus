@@ -447,10 +447,12 @@ dead credential; resolve them before accepting this provider. Keep the one-name
 order until each provider passes; do not clear an exhausted allowance merely
 to hide a failing probe.
 
-## 6. Allowances and final order (pending: run at deploy)
+## 6. Monthly search limits and final order (pending: run at deploy)
 
-Allowances are optional. Choose a reviewed monthly count (1–10,000,000) for
-each provider to cap; unset means no Plexus monthly cap. Preview before apply.
+Monthly search limits are optional. Choose a monthly maximum
+(1–10,000,000) for each provider to cap; unset means no Plexus monthly cap.
+This setting stops searches after the count is reached. It doesn't make any
+searches free or change their price. Preview before apply.
 This example caps Exa at 2 only to show exact syntax; substitute the approved
 production count before executing. Do not reset existing usage during rollout.
 
@@ -473,7 +475,7 @@ provider serves, or `web_search_unavailable` lists each provider and its reason
 without vendor prose/instance addresses. Do not induce live quota failures to
 retest the offline failover matrix.
 
-To remove one allowance (not all providers' allowances), preview/apply exactly:
+To remove one provider's monthly search limit, preview and apply exactly:
 
 ```sh
 "$ADMIN" set-web-search-allowance exa --clear --subc "$SUBC"
@@ -481,8 +483,8 @@ To remove one allowance (not all providers' allowances), preview/apply exactly:
 ```
 
 **Pass:** only Exa's limit becomes null; the current UTC month's usage remains.
-Allowances can be stored with no order but are not consulted in compatibility
-mode. Record the intended final value, not both mutually exclusive choices.
+The limit applies regardless of which provider routing prefers. Record the
+intended final value, not both mutually exclusive choices.
 
 ## 7. Disable or roll back (pending: run at deploy)
 

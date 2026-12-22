@@ -38,6 +38,7 @@ enum Endpoint {
     #[cfg(any(test, feature = "test-support"))]
     StandIn {
         card_wait: bool,
+        unpriced: bool,
         respond: BudgetStandIn,
     },
     /// A catalog route's cache with no connection behind it, so tests can
@@ -68,8 +69,21 @@ impl CatalogBudgetPeer {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn stand_in_for_test(card_wait: bool, respond: BudgetStandIn) -> Self {
+        Self::stand_in_with_unpriced_for_test(card_wait, false, respond)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stand_in_with_unpriced_for_test(
+        card_wait: bool,
+        unpriced: bool,
+        respond: BudgetStandIn,
+    ) -> Self {
         Self {
-            endpoint: Endpoint::StandIn { card_wait, respond },
+            endpoint: Endpoint::StandIn {
+                card_wait,
+                unpriced,
+                respond,
+            },
             outage: AtomicBool::default(),
             allowance_outage: AtomicBool::default(),
             unknown_limits: Mutex::default(),
@@ -108,7 +122,7 @@ impl CatalogBudgetPeer {
         let credits = if self.tracker_absent() {
             None
         } else {
-            self.call_with_bound(request, None, Some(ALLOWANCE_TIMEOUT))
+            self.call(request, None, Some(ALLOWANCE_TIMEOUT), false)
                 .ok()
                 .and_then(|(_, reply)| decode_allowance_left_reply(&reply))
         };
@@ -132,7 +146,7 @@ impl CatalogBudgetPeer {
     pub(super) fn check(
         &self,
         attempt_id: &str,
-        est_cost_nanos: u64,
+        est_cost_nanos: Option<u64>,
         attribution: Option<&Attribution>,
         wait_for_spending_card: bool,
         charge_basis: crate::usage::ChargeBasis,
@@ -141,17 +155,15 @@ impl CatalogBudgetPeer {
         {
             return Ok(Check::Allow(None));
         }
-        let mut request = contract::VerdictRequest::new(
+        let request = SearchVerdictRequest::new(
             format!("plexus:ws:{attempt_id}"),
             contract::Kind::Search,
             est_cost_nanos,
+            attribution,
         );
-        if let Some(attribution) = attribution {
-            request.agent_id.clone_from(&attribution.agent_id);
-            request.project_id.clone_from(&attribution.project_id);
-        }
         let (owner, decision) = match self.call_verdict(&request, None, wait_for_spending_card) {
             Ok(verdict) => verdict,
+            Err(VerdictFailure::UnpricedUnsupported) => return Ok(Check::Allow(None)),
             Err(why) => {
                 // While a new catalog generation is being read, the route still
                 // holds the owner lookup from the previous read. If that read
@@ -169,11 +181,13 @@ impl CatalogBudgetPeer {
             diag!(info web_search: "Spending Tracker recovered; paid web searches are receiving spend verdicts again");
         }
         match decision {
-            Decision::Allow(hold_id) => {
-                Ok(Check::Allow(self.hold(owner.module, &request, hold_id)))
-            }
+            Decision::Allow(hold_id) => Ok(Check::Allow(self.hold(
+                owner.module,
+                request.request_id(),
+                hold_id,
+            ))),
             Decision::Refuse(detail) => Err(WebSearchRefusal::SpendLimitReached { detail }),
-            Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(PricedCard {
+            Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(SpendingCard {
                 owner: owner.module,
                 request,
                 limit,
@@ -182,12 +196,12 @@ impl CatalogBudgetPeer {
         }
     }
 
-    pub(super) fn recheck(&self, card: &PricedCard) -> Result<Check<'_>, RecheckFailure> {
+    pub(super) fn recheck(&self, card: &SpendingCard) -> Result<Check<'_>, RecheckFailure> {
         let (owner, decision) = self.call_verdict(&card.request, Some(&card.owner), true)?;
         match decision {
             Decision::Allow(hold_id) => Ok(Check::Allow(self.hold(
                 owner.module,
-                &card.request,
+                card.request.request_id(),
                 hold_id,
             ))),
             Decision::Refuse(detail) => Err(RecheckFailure::Refused(detail)),
@@ -195,7 +209,7 @@ impl CatalogBudgetPeer {
             Decision::Pending { card_id, .. } if card_id != card.card_id => {
                 Err(RecheckFailure::Refused(None))
             }
-            Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(PricedCard {
+            Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(SpendingCard {
                 limit,
                 card_id,
                 ..card.clone()
@@ -208,7 +222,7 @@ impl CatalogBudgetPeer {
             contract::WITHDRAW,
             &contract::WithdrawRequest::new(request_id),
         );
-        self.call(body, Some(owner))
+        self.call(body, Some(owner), None, false)
             .is_ok_and(|(_, reply)| contract::decode_withdraw_reply(&reply).is_ok())
     }
 
@@ -216,20 +230,22 @@ impl CatalogBudgetPeer {
         &self,
         body: Vec<u8>,
         card_owner: Option<&str>,
-    ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
-        self.call_with_bound(body, card_owner, None)
-    }
-
-    fn call_with_bound(
-        &self,
-        body: Vec<u8>,
-        card_owner: Option<&str>,
         optional_timeout: Option<Duration>,
+        unpriced: bool,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
         match &self.endpoint {
-            Endpoint::Catalog { warm, .. } => warm.call(body, card_owner, optional_timeout),
+            Endpoint::Catalog { warm, .. } => {
+                warm.call(body, card_owner, optional_timeout, unpriced)
+            }
             #[cfg(any(test, feature = "test-support"))]
-            Endpoint::StandIn { card_wait, respond } => {
+            Endpoint::StandIn {
+                card_wait,
+                unpriced: supported,
+                respond,
+            } => {
+                if unpriced && !supported {
+                    return Err(VerdictFailure::UnpricedUnsupported);
+                }
                 if card_owner.is_some() && !*card_wait {
                     return Err(VerdictFailure::CardWaitUnsupported);
                 }
@@ -238,6 +254,7 @@ impl CatalogBudgetPeer {
                     Discovery {
                         module: "tracker".into(),
                         card_wait: *card_wait,
+                        unpriced: *supported,
                     },
                     reply,
                 ))
@@ -245,7 +262,7 @@ impl CatalogBudgetPeer {
             #[cfg(test)]
             Endpoint::Cached { cache, calls } => {
                 calls.fetch_add(1, Ordering::Relaxed);
-                cache.lock().unwrap().owner()?;
+                cache.lock().unwrap().owner_for_call(unpriced)?;
                 // This test endpoint has no connection, so even a cached owner
                 // cannot answer.
                 Err(VerdictFailure::Transport)
@@ -253,28 +270,27 @@ impl CatalogBudgetPeer {
         }
     }
 
-    fn hold(
-        &self,
-        owner: String,
-        request: &contract::VerdictRequest,
-        hold_id: Option<String>,
-    ) -> Option<Hold<'_>> {
+    fn hold(&self, owner: String, request_id: &str, hold_id: Option<String>) -> Option<Hold<'_>> {
         hold_id.map(|hold_id| Hold {
             peer: self,
             owner,
-            request_id: request.request_id.clone(),
+            request_id: request_id.to_owned(),
             hold_id,
         })
     }
 
     fn call_verdict(
         &self,
-        request: &contract::VerdictRequest,
+        request: &SearchVerdictRequest,
         card_owner: Option<&str>,
         read_pending: bool,
     ) -> Result<(Discovery, Decision), VerdictFailure> {
-        let (owner, reply) =
-            self.call(route::request_body(contract::VERDICT, request), card_owner)?;
+        let (owner, reply) = self.call(
+            route::request_body(contract::VERDICT, request),
+            card_owner,
+            None,
+            matches!(request, SearchVerdictRequest::Unpriced(_)),
+        )?;
         let verdict = contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)?;
         let decision = decision_from_verdict(verdict, owner.card_wait && read_pending, card_owner.is_some(), |field, value| {
             let first = self
@@ -334,15 +350,80 @@ fn decode_allowance_left_reply(body: &[u8]) -> Option<HashSet<String>> {
 
 pub(super) enum Check<'a> {
     Allow(Option<Hold<'a>>),
-    Pending(Box<PricedCard>),
+    Pending(Box<SpendingCard>),
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(super) struct PricedCard {
+pub(super) struct SpendingCard {
     pub(super) owner: String,
-    pub(super) request: contract::VerdictRequest,
+    pub(super) request: SearchVerdictRequest,
     pub(super) limit: contract::SpendLimit,
     pub(super) card_id: String,
+}
+
+/// Store the same params we send to the Tracker. Parked searches from before
+/// unpriced checks already store a plain verdict request object here.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(untagged)]
+pub(super) enum SearchVerdictRequest {
+    Priced(contract::VerdictRequest),
+    Unpriced(contract::UnpricedVerdictRequest),
+}
+
+impl SearchVerdictRequest {
+    fn new(
+        request_id: String,
+        kind: contract::Kind,
+        est_cost_nanos: Option<u64>,
+        attribution: Option<&Attribution>,
+    ) -> Self {
+        let Attribution {
+            agent_id,
+            project_id,
+        } = attribution.cloned().unwrap_or_default();
+        if let Some(nanos) = est_cost_nanos {
+            let mut request = contract::VerdictRequest::new(request_id, kind, nanos);
+            request.agent_id = agent_id;
+            request.project_id = project_id;
+            Self::Priced(request)
+        } else {
+            let mut request = contract::UnpricedVerdictRequest::new(request_id, kind);
+            request.agent_id = agent_id;
+            request.project_id = project_id;
+            Self::Unpriced(request)
+        }
+    }
+
+    pub(super) fn request_id(&self) -> &str {
+        match self {
+            Self::Priced(request) => &request.request_id,
+            Self::Unpriced(request) => &request.request_id,
+        }
+    }
+
+    pub(super) fn attribution(&self) -> Attribution {
+        let (agent_id, project_id) = match self {
+            Self::Priced(request) => (&request.agent_id, &request.project_id),
+            Self::Unpriced(request) => (&request.agent_id, &request.project_id),
+        };
+        Attribution {
+            agent_id: agent_id.clone(),
+            project_id: project_id.clone(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SearchVerdictRequest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let params = serde_json::Value::deserialize(deserializer)?;
+        match contract::decode_verdict_ask(&params).map_err(|error| {
+            serde::de::Error::custom(format!("invalid budget field {}", error.field))
+        })? {
+            contract::VerdictAsk::Priced(request) => Ok(Self::Priced(request)),
+            contract::VerdictAsk::Unpriced(request) => Ok(Self::Unpriced(request)),
+            _ => Err(serde::de::Error::custom("unsupported budget request")),
+        }
+    }
 }
 
 pub(super) enum RecheckFailure {

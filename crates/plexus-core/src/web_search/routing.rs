@@ -204,6 +204,7 @@ pub struct Selection {
     pub decision_id: String,
     pub route: RouteRef,
     price: Option<SearchPrice>,
+    has_price_member: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +214,10 @@ struct SearchPrice {
 }
 
 impl Selection {
+    pub(super) fn omits_price(&self) -> bool {
+        !self.has_price_member
+    }
+
     pub(super) fn prices_results(&self) -> bool {
         self.price
             .as_ref()
@@ -221,13 +226,11 @@ impl Selection {
 
     pub(super) fn estimate_nanos(
         &self,
-        allowance_left: bool,
         max_results: u8,
     ) -> Result<Option<u64>, super::WebSearchRefusal> {
-        // Plexus offers a route in allowance_left when its operator-set monthly
-        // allowance still covers this search. Routing compares it at zero cost
-        // but returns its catalog list price. A pick without a price is unpriced.
-        let Some(price) = self.price.as_ref().filter(|_| !allowance_left) else {
+        // Routing returns list prices even when the Tracker says a key has
+        // credits left. Only the Tracker decides whether credits cover the cost.
+        let Some(price) = self.price.as_ref() else {
             return Ok(None);
         };
         let per_request = price.per_request.as_f64().unwrap_or_default();
@@ -309,6 +312,7 @@ pub fn read_select_reply(reply: Result<Value, RoutingCallError>) -> SelectOutcom
                 decision_id,
                 route: RouteRef { provider, model },
                 price: search_price(answer),
+                has_price_member: answer.get("price").is_some(),
             })
         }
         _ => SelectOutcome::Unavailable("route.select answer is malformed".into()),
