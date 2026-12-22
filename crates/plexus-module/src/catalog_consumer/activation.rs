@@ -492,6 +492,7 @@ async fn apply(
         )
         .await
         .map_err(|error| plugin_error(&package.name, error))?
+        .connector
         {
             let manifest = super::parse_plugin_manifest(&bytes, package, Some(&pin.version))
                 .map_err(|error| plugin_error(&package.name, error))?;

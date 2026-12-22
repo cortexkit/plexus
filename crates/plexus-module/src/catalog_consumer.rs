@@ -380,8 +380,8 @@ async fn review_packages(
         } else {
             None
         };
-        let connector = match result.unwrap_or_else(|| Err(check_timeout())) {
-            Ok(connector) => connector,
+        let reviewed = match result.unwrap_or_else(|| Err(check_timeout())) {
+            Ok(reviewed) => reviewed,
             // The exact installed pin was reviewed when it was installed. A package
             // published in a format this build no longer reads stays usable, and is
             // left out of the review instead of refusing every other package.
@@ -400,7 +400,11 @@ async fn review_packages(
                 continue;
             }
         };
-        if let Some(connector) = &connector {
+        let ReviewedPackage {
+            connector,
+            script_warning,
+        } = reviewed;
+        let mut section = if let Some(connector) = &connector {
             let manifest = &connector.manifest.manifest;
             if let Err(error) = claims.claim(
                 &package.name,
@@ -414,10 +418,15 @@ async fn review_packages(
             if let Some(need) = need {
                 needs.push(need);
             }
-            sections.push(connector.card.clone());
+            connector.card.clone()
         } else {
-            sections.push("Adds no service connection.".into());
+            "Adds no service connection.".into()
+        };
+        if let Some(warning) = script_warning.as_deref() {
+            section.push('\n');
+            section.push_str(warning);
         }
+        sections.push(section);
         if compact {
             let prior = if let Some(install) = install {
                 Some(review::Prior::Installed(
@@ -428,7 +437,12 @@ async fn review_packages(
             } else {
                 prior
             };
-            facts.push(review::fact(package, connector.as_ref(), prior.as_ref()));
+            facts.push(review::fact(
+                package,
+                connector.as_ref(),
+                prior.as_ref(),
+                script_warning.as_deref(),
+            ));
         }
         if let Some(connector) = connector
             .filter(|_| !install.is_some_and(|row| row.manifest_sha256 == package.manifest_sha256))
@@ -501,7 +515,7 @@ async fn check_present(
         )
         .await
         .map_err(|_| check_timeout())??;
-        if reviewed.is_none() {
+        if reviewed.connector.is_none() {
             return Ok(());
         }
     }
@@ -531,7 +545,7 @@ async fn review_replaced<'a>(
         return Ok(None);
     }
 
-    let connector = tokio::time::timeout_at(deadline, async {
+    let reviewed = tokio::time::timeout_at(deadline, async {
         let bytes = blobs::archived_manifest(replaces, peer).await?;
         review_package_bytes(
             replaces,
@@ -555,7 +569,7 @@ async fn review_replaced<'a>(
     })?;
     Ok(Some(review::Prior::Replaced(
         replaces,
-        connector.map(Box::new),
+        reviewed.connector.map(Box::new),
     )))
 }
 
@@ -566,6 +580,11 @@ fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, 
             "could not read the loaded connector keys",
         )
     })
+}
+
+struct ReviewedPackage {
+    connector: Option<ReviewedConnector>,
+    script_warning: Option<String>,
 }
 
 struct ReviewedConnector {
@@ -592,7 +611,7 @@ async fn review_package(
     peer: &impl blobs::CatalogPeer,
     key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
     version: Option<&str>,
-) -> Result<Option<ReviewedConnector>, Refusal> {
+) -> Result<ReviewedPackage, Refusal> {
     refuse_local_scope(&package.name)?;
     let bytes = blobs::manifest(package, peer).await?;
     review_package_bytes(package, peer, key_is_taken, version, &bytes).await
@@ -623,7 +642,7 @@ async fn review_package_bytes(
     key_is_taken: impl FnOnce(&str) -> Result<bool, Refusal> + Send,
     version: Option<&str>,
     bytes: &[u8],
-) -> Result<Option<ReviewedConnector>, Refusal> {
+) -> Result<ReviewedPackage, Refusal> {
     let manifest = parse_plugin_manifest(bytes, package, version)?;
     if !blobs::valid_digest(&package.archive_sha256) {
         return Err(body::invalid(
@@ -641,8 +660,12 @@ async fn review_package_bytes(
         plugin.path,
     )?;
     agent_plugin::check_manifest(&metadata, slug, &manifest)?;
+    let script_warning = review::script_warning(&manifest);
     let Some((mcp, capability)) = server else {
-        return Ok(None);
+        return Ok(ReviewedPackage {
+            connector: None,
+            script_warning,
+        });
     };
     let mcp = agent_plugin::document(&read_plugin_document(package, &mcp, peer).await?, mcp.path)?;
     let key = connector_key(&package.name)
@@ -664,20 +687,23 @@ async fn review_package_bytes(
         .map_err(|_| body::invalid("body.capability.guide", "expected UTF-8 text"))?;
     let mut card = render_card(&manifest.manifest)?;
     review::append_card_scopes(&mut card, oauth_profile, &scopes);
-    Ok(Some(ReviewedConnector {
-        manifest,
-        key_provider: key_provider.map(str::to_owned),
-        scopes,
-        card,
-        capability: PluginCapability {
-            tag: capability.tag.into(),
-            title: capability.title.into(),
-            summary: capability.summary.into(),
-            guide,
-        },
-        // Tool names are assigned by discovery, not reserved by policy overrides.
-        tool_names: BTreeSet::new(),
-    }))
+    Ok(ReviewedPackage {
+        connector: Some(ReviewedConnector {
+            manifest,
+            key_provider: key_provider.map(str::to_owned),
+            scopes,
+            card,
+            capability: PluginCapability {
+                tag: capability.tag.into(),
+                title: capability.title.into(),
+                summary: capability.summary.into(),
+                guide,
+            },
+            // Tool names are assigned by discovery, not reserved by policy overrides.
+            tool_names: BTreeSet::new(),
+        }),
+        script_warning,
+    })
 }
 
 async fn read_plugin_document(

@@ -354,6 +354,7 @@ async fn cloudflare_reviewed_reads_override_server_labels() {
     let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
         .await
         .unwrap()
+        .connector
         .unwrap();
     let manifest = &reviewed.manifest.manifest;
     let store = Arc::new(crate::test_support::open_memory_store(
@@ -432,6 +433,7 @@ async fn partial_exceptions_translate_and_leave_the_risk_label_to_the_server() {
     let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
         .await
         .unwrap()
+        .connector
         .unwrap();
     let manifest = reviewed.manifest.manifest;
     assert_eq!(manifest.tools, Some(Tools::FromServer));
@@ -570,6 +572,7 @@ async fn email_tool_overrides_translate_to_the_installed_manifest() {
     let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
         .await
         .unwrap()
+        .connector
         .unwrap();
     let baseline = |name| {
         reviewed

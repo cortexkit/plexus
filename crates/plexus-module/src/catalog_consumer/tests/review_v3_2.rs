@@ -306,6 +306,7 @@ async fn agent_plugin_connectors_use_fixed_tier_and_defaults() {
         let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
             .await
             .unwrap()
+            .connector
             .unwrap();
         let manifest = &reviewed.manifest.manifest;
         assert_eq!(manifest.tier, Tier::S2);

@@ -24,7 +24,8 @@ and guide bytes; no connector code is run.
 - `same-provider-resources.json`: two plugins on provider `mcp`, in request
   order, with distinct resources.
 - `slack-first-install.json`: a first install check for `plugins/slack/`, with
-  a provider-only `needs` entry (`slack`) and labels for the requested Slack scopes.
+  a provider-only `needs` entry (`slack`), labels for the requested Slack scopes,
+  and a warning that the `deploy-slack-app` skill includes script files.
 - `scopes-*.json`: a Google Workspace first install and updates that widen,
   narrow, or drop its scopes, including when the update drops the connector.
 - `update-keeps-access.json`: an update where existing Fonsos keep access,
