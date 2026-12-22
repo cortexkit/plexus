@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-attio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Attio",
   "summary": "Find and update people, companies, and deals in Attio.",
@@ -24,7 +24,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "21dafbb0d11081bac49bb9b242cd293ca2c6828f1bef42257fe7b498fe817c9d",
+      "sha256": "1d30f5079e2cd89ea07a7b00088e667a0d54f36cb6931e50d4031002d0cf885a",
       "bytes": 240
     },
     {

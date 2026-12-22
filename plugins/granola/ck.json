@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-granola",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Granola",
   "summary": "Find and read Granola meeting notes and transcripts.",
@@ -24,7 +24,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "ec264d883991333ed26fd62cf6cd178c9027973fdae346af33ce9b3e190d876b",
+      "sha256": "8053f9ccdce09ccc7b66583536b224ff7a786660dd514d3a9ae536e43b243562",
       "bytes": 242
     },
     {

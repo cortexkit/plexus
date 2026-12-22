@@ -1,9 +1,9 @@
 {
   "airtable": {
-    "none": {
-      "link": "https://www.airtable.com/company/trademark-guidelines",
-      "reason": "Airtable permits factual reference but requires clear trademark-owner attribution. This package cannot carry that attribution in the Catalog UI."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "d2509a0d798cbde422f1c89ebf61c80f462b240a1a9f96b871f0d6637422fdc8",
+    "source": "https://raw.githubusercontent.com/Airtable/skills/812ee67f1fd3d76fb45ff8df40afaa0448602ba8/plugins/airtable/assets/icon.svg",
+    "source_sha256": "1875d18bf33291f53d2c78e9e9485551ab45d998a5cef8ad25c966f518e57d45"
   },
   "amplitude": {
     "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
@@ -11,10 +11,10 @@
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
   },
   "atlassian": {
-    "none": {
-      "link": "https://www.atlassian.com/legal/trademark",
-      "reason": "Atlassian distinguishes general identification from partner logo use and requires written approval for other logo uses; unapproved redistribution is not covered clearly."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "637d6dfa5282beb54f21d0a195fa7e46f3e02e4002dfeafa6424284e075498d4",
+    "source": "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/e7b96a35085bcfcf1f7e62368b2069caee492fa4/assets/logo.svg",
+    "source_sha256": "0ab515fcad8b2a4104871a672211ac7bc9bcec0236808918fb29b0f322fcf4f5"
   },
   "attio": {
     "note": "Archive member: attio-logo-pack/png/attio-app-icon-dark.png. Tiled app icon from Attio's brand kit; the untiled logomark is weak on dark backgrounds.",
@@ -23,10 +23,10 @@
     "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
   },
   "canva": {
-    "none": {
-      "link": "https://public.canva.site/canva-trademark-policy",
-      "reason": "Canva requires express written authorization for trademark uses not permitted by its policy; a catalog logo grant was not verified."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "f9b294f13f7706bf3311dda960936d923102929963016e27baed998b6dc06060",
+    "source": "https://raw.githubusercontent.com/canva-sdks/canva-skills/ffc3ebd735436f53bd6c5bf2e4cb2dc188b613cf/plugins/canva/assets/logo-canva.svg",
+    "source_sha256": "49512b474d4df654125019c73231f171215ff6e4a3ae86e6fa47ce73d0e2b4b1"
   },
   "clickup": {
     "sha256": "5f3d063a98c63f25edd776e316f27e902bbcd5b453443a06a259f83b046ffea8",
@@ -34,10 +34,10 @@
     "source_sha256": "a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017"
   },
   "cloudflare": {
-    "none": {
-      "link": "https://www.cloudflare.com/trademark/",
-      "reason": "Cloudflare requires written permission for logo use other than its specified customer Web Badges."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290",
+    "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
+    "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
   "datadog": {
     "none": {
@@ -156,10 +156,10 @@
     }
   },
   "paypal": {
-    "none": {
-      "link": "https://www.paypal.com/us/legalhub/paypal/useragreement-full",
-      "reason": "PayPal requires prior written consent for use of its logos outside its stated exceptions, which concern PayPal payment services."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "114c3d84ef0dc42172421c795d686dc0a06697e517e0da50127d833c9e093b27",
+    "source": "https://raw.githubusercontent.com/paypal/AI-Toolkit/89ac03f4f7fe27a45163ebeae44a61899735cdd4/assets/Avatars-Square-PayPal-RGB.svg",
+    "source_sha256": "d1446cb495c57b528ec652faed428227b88f55346a51de0aae8648440d769e75"
   },
   "posthog": {
     "note": "PostHog's rounded tile. The untiled mark has a black part that disappears on dark backgrounds.",
@@ -173,10 +173,10 @@
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6"
   },
   "sanity": {
-    "none": {
-      "link": "https://www.sanity.io/legal",
-      "reason": "Sanity's subscriber terms require prior written consent for use of its marks. No separate catalog permission was verified."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "0e97ec12075aa0b86ee7fdcea5f108df3794ce68fa687f2a515f579142cace93",
+    "source": "https://raw.githubusercontent.com/sanity-io/agent-toolkit/28fe93318e5017f51b8e867afd8236745be93db5/assets/logo.svg",
+    "source_sha256": "6c906e695bfcf004f7fee0b1d7388967da4a7c6a2c2f7935dac2576d04887c4c"
   },
   "sentry": {
     "note": "Rendered with the background color stated in the SVG itself; the smaller untiled variant disappears on dark backgrounds.",
@@ -191,10 +191,10 @@
     }
   },
   "stripe": {
-    "none": {
-      "link": "https://stripe.com/marks/legal",
-      "reason": "Stripe limits use to what its terms expressly permit and asks for contact for uses other than noting one is a Stripe User; redistribution in a catalog is not expressly permitted."
-    }
+    "note": "The logo the vendor ships in its own plugin.",
+    "sha256": "9d51666392aa912c9d250e627c16cf762fa0b2b7bf4b76e1d54e5c3aafb73a8f",
+    "source": "https://images.stripeassets.com/fzn2n1nzq965/2phuvRabuaCNWJGPHi7EFY/c74b44260751b74905cf417e5886d757/parallelogram.svg?q=80&w=1082",
+    "source_sha256": "7253e3eb4657773723a696a1f4ad9c8f62794191b9f09c1359db74a51d2d3ae5"
   },
   "supabase": {
     "sha256": "d645aa9f649d13cd12b19c1d9c864f0163ad5331da202a68b90d9272a4430278",

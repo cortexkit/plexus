@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-wix",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Wix",
   "summary": "Look up Wix documentation and manage site data.",
@@ -24,7 +24,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "2d313d6ac1062ef57edcdaf33f13a01d7c72d792435c9c7244c6d285c5da7987",
+      "sha256": "ce2b6208a458dd44275e57ccb0b6d2bf2018cf7b62731bf1982efa3b910c3480",
       "bytes": 229
     },
     {

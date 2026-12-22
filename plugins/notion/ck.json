@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-notion",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Notion",
   "summary": "Read and edit Notion pages and databases.",
@@ -24,7 +24,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "ca9d2de259cd6c59a022cf22117084be4a7cae5e2f435d3f8672f3150281cbe3",
+      "sha256": "c9b7f8b43714fa89890f4a33f7549081e94959e06226247d55e19533e8c5dadb",
       "bytes": 229
     },
     {

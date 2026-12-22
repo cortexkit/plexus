@@ -3,6 +3,6 @@
   "name": "attio",
   "displayName": "Attio",
   "description": "Find and update people, companies, and deals in Attio.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

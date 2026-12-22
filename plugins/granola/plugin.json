@@ -3,6 +3,6 @@
   "name": "granola",
   "displayName": "Granola",
   "description": "Find and read Granola meeting notes and transcripts.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }
