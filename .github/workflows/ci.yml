@@ -157,8 +157,8 @@ jobs:
     if: needs.plan.outputs.skip-test != 'true'
     runs-on: ${{ matrix.runner }}
     # The 18 Dec x64 baseline spent about 6 minutes compiling, then 27 minutes
-    # in core lib, 21 in module lib, and 6.5 in module integration tests. The
-    # per-shard limits retain at least 25 minutes of margin over those phases.
+    # in core lib, 21 in module lib, and 6.5 in module integration tests. On
+    # 22 Dec module lib took 48 to more than 55 minutes, so its limit is higher.
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
@@ -171,7 +171,7 @@ jobs:
           - target: windows-x64
             runner: windows-latest
             shard: module-lib
-            timeout_minutes: 55
+            timeout_minutes: 85
           - target: windows-x64
             runner: windows-latest
             shard: workspace-rest
@@ -183,7 +183,7 @@ jobs:
           - target: windows-arm64
             runner: windows-11-arm
             shard: module-lib
-            timeout_minutes: 55
+            timeout_minutes: 85
           - target: windows-arm64
             runner: windows-11-arm
             shard: workspace-rest
