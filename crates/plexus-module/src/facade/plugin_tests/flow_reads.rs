@@ -667,12 +667,23 @@ fn a_timed_out_read_is_safe_to_repeat() {
     let (state, transport) = mock_module();
     install(&state, false);
     let hold = transport.hold_action("list_issues");
-    let started = Instant::now();
-    let reply = call_with_budget(
-        &state,
-        RequestBudget::until(Instant::now() + Duration::from_millis(300)),
-    );
-    assert!(started.elapsed() < Duration::from_secs(5), "{reply}");
+    // The deadline has to pass while the vendor call is held. A busy machine
+    // may need longer than the first budget just to get that far. Nothing was
+    // sent then, so the read can be repeated with more time.
+    let mut budget = Duration::from_millis(300);
+    let reply = loop {
+        let started = Instant::now();
+        let reply = call_with_budget(&state, RequestBudget::until(started + budget));
+        assert!(
+            started.elapsed() < budget + Duration::from_secs(5),
+            "{reply}"
+        );
+        if plugin_error(&reply, "request_deadline_exceeded")["transmission"] != "not_sent" {
+            break reply;
+        }
+        assert!(budget < Duration::from_secs(20), "{reply}");
+        budget *= 4;
+    };
     assert!(hold.wait_entered(Duration::ZERO), "{reply}");
     // Let the held read finish, and the next one answer without waiting.
     hold.release(2);
