@@ -42,7 +42,9 @@ fn entry(adapter: &Value) -> LocalServerEntry {
 
 fn open(label: &str) -> (Scratch, Arc<PlexusStore>) {
     let scratch = Scratch::database(label);
-    let store = PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+    let store =
+        crate::test_scratch::open_store(&plexus_store_descriptor(scratch.to_str().unwrap()))
+            .unwrap();
     (scratch, Arc::new(store))
 }
 

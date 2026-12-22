@@ -395,7 +395,7 @@ mod tests {
                 path: scratch.path().to_string_lossy().into_owned(),
             },
         };
-        let store = PlexusStore::open(&descriptor).expect("open store");
+        let store = crate::test_scratch::open_store(&descriptor).expect("open store");
         (scratch, store)
     }
 

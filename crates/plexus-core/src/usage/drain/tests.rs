@@ -61,7 +61,7 @@ fn enqueue(store: &PlexusStore, id: &str) {
 fn restart_and_owner_recovery_preserve_exact_payload_for_redelivery() {
     let path = Scratch::database("usage-restart");
     let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
-    let open = || Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let open = || Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
     let peer = Arc::new(StandIn::default());
     {
         let store = open();
@@ -98,7 +98,7 @@ fn restart_and_owner_recovery_preserve_exact_payload_for_redelivery() {
 fn a_silent_tracker_is_asked_once_per_pass_and_no_report_blocks_the_others() {
     let path = Scratch::database("usage-silent");
     let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
     let peer = Arc::new(StandIn::default());
     peer.running.store(true, Ordering::Relaxed);
     peer.silent.store(true, Ordering::Relaxed);
@@ -126,7 +126,7 @@ fn a_silent_tracker_is_asked_once_per_pass_and_no_report_blocks_the_others() {
 fn refused_row_retries_independently_and_quarantine_is_terminal() {
     let path = Scratch::database("usage-refusals");
     let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
     let peer = Arc::new(StandIn::default());
     peer.running.store(true, Ordering::Relaxed);
     for id in ["refused", "conflict", "accepted"] {
@@ -158,7 +158,7 @@ fn refused_row_retries_independently_and_quarantine_is_terminal() {
 fn idle_scheduler_ticks_do_not_read_the_store_and_insert_wakes_it() {
     let path = Scratch::database("usage-idle");
     let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
     let peer = Arc::new(StandIn::default());
     let mut drain = UsageDrain::with_peer(store.clone(), peer.clone());
     let runtime = tokio::runtime::Builder::new_current_thread()

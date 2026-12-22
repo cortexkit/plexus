@@ -6,7 +6,7 @@ const STAMP_ACTION: &str = "github.issue.get";
 fn seeded_runtime(label: &str) -> (ModuleRuntime, Arc<PlexusStore>, Arc<MockTransport>, Scratch) {
     let path = Scratch::database(&format!("stamp-{label}"));
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".to_string(),
             storage_namespace: label.to_string(),
             isolation: cortexkit_store_types::Isolation::Module,
@@ -136,7 +136,7 @@ async fn bot_request_module_entry_dispatches_through_governed_transport() {
     use rusqlite::{params, Connection};
     let path = Scratch::database("module-facade-dispatch");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "module-facade-dispatch".into(),
             isolation: cortexkit_store_types::Isolation::Module,

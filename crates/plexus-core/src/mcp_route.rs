@@ -1102,9 +1102,8 @@ mod tests {
         assert!(bounded.len() <= 4096);
     }
     use crate::{
-        ingest_value, jcs_sha256, CatalogActionInput, GovernanceEngine, GrantInput, PlexusStore,
-        PollCycle, Poller, StubCredentialSource, TriggerSubscription, AUTHORITY_POLL,
-        CATALOG_PRINCIPAL,
+        ingest_value, jcs_sha256, CatalogActionInput, GovernanceEngine, GrantInput, PollCycle,
+        Poller, StubCredentialSource, TriggerSubscription, AUTHORITY_POLL, CATALOG_PRINCIPAL,
     };
 
     type RoutePoller = Poller<StubCredentialSource, McpRouteTransport<StubAdapter>>;
@@ -1588,7 +1587,7 @@ mod tests {
                 path: path.to_string_lossy().into_owned(),
             },
         };
-        let store = PlexusStore::open(&descriptor).expect("open test store");
+        let store = crate::test_scratch::open_store(&descriptor).expect("open test store");
         let principal = "direct";
         let connection_id = "route-connection";
         let action = "read_feed";

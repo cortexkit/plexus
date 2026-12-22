@@ -508,7 +508,7 @@ mod tests {
     fn tool_counts_seek_actions_and_choices_by_connection() {
         let scratch = crate::test_scratch::Scratch::database("overview-tool-counts");
         let descriptor = super::super::plexus_store_descriptor(scratch.to_string_lossy());
-        let store = PlexusStore::open(&descriptor).unwrap();
+        let store = crate::test_scratch::open_store(&descriptor).unwrap();
         let plan = store
             .inner
             .with_read(|conn| {

@@ -289,7 +289,7 @@ fn governed_engine(
 ) -> crate::GovernanceEngine<crate::StubCredentialSource, RestTransport> {
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
     let store = Arc::new(
-        crate::PlexusStore::open(&StorageDescriptor {
+        crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: format!("artifact-tests-{}", crate::storage::new_id("store")),
             isolation: Isolation::Module,

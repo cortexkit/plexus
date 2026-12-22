@@ -4,7 +4,8 @@ const OWNER: &str = "direct";
 const MODULE: &str = "reserved:basal";
 
 fn test_store() -> PlexusStore {
-    PlexusStore::open(&plexus_store_descriptor(crate::test_scratch::store_path())).unwrap()
+    crate::test_scratch::open_store(&plexus_store_descriptor(crate::test_scratch::store_path()))
+        .unwrap()
 }
 
 fn connection(store: &PlexusStore, owner: &str, id: &str) {

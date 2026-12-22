@@ -566,7 +566,7 @@ pub(crate) fn open_test_store(path: &Path) -> Arc<PlexusStore> {
             path: path.to_string_lossy().into_owned(),
         },
     };
-    Arc::new(PlexusStore::open(&descriptor).expect("open test plexus store"))
+    Arc::new(plexus_core::test_scratch::open_store(&descriptor).expect("open test plexus store"))
 }
 
 pub fn seed_connection_and_subscription(store: &PlexusStore, conn_id: &str) -> String {

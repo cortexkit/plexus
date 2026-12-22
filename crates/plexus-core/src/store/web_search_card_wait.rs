@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn expiry_preserves_a_live_claim_until_restart_recovery() {
         let path = crate::test_scratch::Scratch::database("search-card-live-claim");
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             path.to_string_lossy(),
         ))
         .unwrap();

@@ -735,7 +735,9 @@ mod tests {
     #[test]
     fn failed_add_rolls_back_the_manifest_connection_and_grants() {
         let scratch = Scratch::database("added-mcp-rollback");
-        let store = PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+        let store =
+            crate::test_scratch::open_store(&plexus_store_descriptor(scratch.to_str().unwrap()))
+                .unwrap();
         store.sql_for_test(|conn| {
             conn.execute_batch(
                 "CREATE TRIGGER reject_added_audit BEFORE INSERT ON audit_journal
@@ -759,7 +761,9 @@ mod tests {
         };
 
         let scratch = Scratch::database("added-mcp-delete");
-        let store = PlexusStore::open(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+        let store =
+            crate::test_scratch::open_store(&plexus_store_descriptor(scratch.to_str().unwrap()))
+                .unwrap();
         let AddMcpOutcome::Added(applied) =
             add(&store, "https://docs.example.test/MCP", &["ada"]).unwrap()
         else {

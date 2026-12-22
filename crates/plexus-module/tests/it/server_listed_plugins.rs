@@ -1,8 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cortexkit_role_tool_provider::plugin_capability_tag;
-use plexus_core::{
-    jcs::sha256_hex, storage::plexus_store_descriptor, test_scratch::store_path, PlexusStore,
-};
+use plexus_core::{jcs::sha256_hex, storage::plexus_store_descriptor, test_scratch::store_path};
 use plexus_module::catalog_consumer_test_support;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::PathBuf};
@@ -344,7 +342,8 @@ async fn check_package_review(
             "archive_sha256": archive_sha256,
         }],
     });
-    let store = PlexusStore::open(&plexus_store_descriptor(store_path())).unwrap();
+    let store =
+        plexus_core::test_scratch::open_store(&plexus_store_descriptor(store_path())).unwrap();
     let reply = catalog_consumer_test_support::check(&params, &store, |method, request| {
         let index = match method {
             "catalog.read_blob" => {

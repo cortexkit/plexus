@@ -987,7 +987,7 @@ mod github_facade_wiring_tests {
                 path: scratch.path().to_string_lossy().into_owned(),
             },
         };
-        let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+        let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
         store
             .insert_connection(
                 "direct",
@@ -1040,7 +1040,7 @@ mod web_search_composition_tests {
     fn production_composition_registers_every_backend_in_the_name_table_registry() {
         let scratch = plexus_core::test_scratch::Scratch::database("module-web-search-composition");
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "module-web-search-composition".into(),
                 isolation: Isolation::Module,

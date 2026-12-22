@@ -942,7 +942,7 @@ fn poll_store_with_shape(poll_shape: Value) -> (Arc<PlexusStore>, StubCredential
             path: crate::test_scratch::store_path(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).expect("open poll store"));
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).expect("open poll store"));
     store
         .insert_connection(
             "direct",
@@ -1478,7 +1478,8 @@ fn ordered_poll_engine(
             path: crate::test_scratch::store_path(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).expect("open ordered poll store"));
+    let store =
+        Arc::new(crate::test_scratch::open_store(&descriptor).expect("open ordered poll store"));
     store
         .insert_connection(
             "direct",

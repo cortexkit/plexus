@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn overflow_drops_oldest_and_clears_the_episode_after_delivery() {
         let path = crate::test_scratch::Scratch::database("usage-overflow");
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             path.to_string_lossy(),
         ))
         .unwrap();
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn usage_and_dispatch_outcome_commit_or_roll_back_together() {
         let path = crate::test_scratch::Scratch::database("usage-atomic");
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             path.to_string_lossy(),
         ))
         .unwrap();

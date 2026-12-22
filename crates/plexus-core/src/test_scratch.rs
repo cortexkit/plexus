@@ -21,11 +21,17 @@
 //! to drop anything.
 
 use std::fs;
+use std::io::Write;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Once, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use cortexkit_store_types::{StorageBackend, StorageDescriptor};
+
+use crate::PlexusStore;
+use cortexkit_store::StoreError;
 
 const SKIP_SCRATCH_SWEEP: &str = include_str!("../tests/support/scratch_env.txt").trim_ascii_end();
 
@@ -101,7 +107,9 @@ fn sanitize(label: &str) -> String {
     }
 }
 
-/// Give each test store an independent, empty file-backed database.
+/// A path of its own for each test store, at which no file exists yet.
+///
+/// Most tests open it with [`open_store`].
 ///
 /// The process retains the parent scratch directory because stores and their
 /// descriptors may outlive the thread that creates them. A later run's scratch
@@ -117,6 +125,70 @@ pub fn store_path() -> String {
         .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
     fs::create_dir(&directory).expect("create private test store directory");
     directory.join("store.db").to_string_lossy().into_owned()
+}
+
+/// Open a store for a test that only needs one to work with.
+///
+/// Use this in place of [`PlexusStore::open`] for a test's first open. If
+/// `descriptor` names a database file that does not exist yet, the file starts
+/// as a copy of an already migrated, empty store, so the open has no migrations
+/// to apply. Applying the whole chain to a new file takes hundreds of
+/// milliseconds, because each migration commits and is flushed to disk on its
+/// own, and a suite that pays it in every test spends most of its time there.
+/// A database file that already exists is opened as it is.
+///
+/// Call [`PlexusStore::open`] directly in a test about migrations, creating a
+/// store, ownership, or restoring or importing a database, and wherever the
+/// test itself put the file in place.
+pub fn open_store(descriptor: &StorageDescriptor) -> Result<PlexusStore, StoreError> {
+    if let StorageBackend::Sqlite { path } = &descriptor.backend {
+        // `create_new` makes the existence check and the creation one step, so
+        // this can never overwrite a store.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut file) => file
+                .write_all(migrated_store())
+                .expect("copy the migrated store"),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("create test store {path}: {error}"),
+        }
+    }
+    PlexusStore::open(descriptor)
+}
+
+/// The database file of a store that has every migration and no data, built
+/// once per process.
+///
+/// The bytes are kept in memory rather than copied from a file each time, so
+/// parallel tests share no open file and the sweep cannot remove the original
+/// during a long run.
+fn migrated_store() -> &'static [u8] {
+    static MIGRATED: OnceLock<Vec<u8>> = OnceLock::new();
+    MIGRATED.get_or_init(|| {
+        let scratch = Scratch::database("migrated-store");
+        let path = scratch.to_str().expect("UTF-8 scratch path");
+        drop(
+            PlexusStore::open(&crate::storage::plexus_store_descriptor(path))
+                .expect("migrate the store that test stores are copied from"),
+        );
+        // This store recorded its owner and its writer's epoch. Without those
+        // two rows a copy records its own, the way a new store does: the owner
+        // at its first open, and the epoch at its first write.
+        let conn = rusqlite::Connection::open(path).expect("reopen the migrated store");
+        conn.execute_batch("DELETE FROM cortexkit_owner; DELETE FROM cortexkit_fence;")
+            .expect("clear the owner and the writer epoch");
+        // Move everything into the main file and close it: only that one file
+        // is copied.
+        let busy: i64 = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .expect("checkpoint the migrated store");
+        assert_eq!(busy, 0, "the migrated store's log was not checkpointed");
+        conn.close().expect("close the migrated store");
+        fs::read(&scratch).expect("read the migrated store")
+    })
 }
 
 /// A scratch path under [`root`], whose directory is removed when this value
@@ -421,6 +493,91 @@ mod tests {
                 "lease should be beside the database"
             );
         }
+    }
+
+    /// Everything in a closed store's database: each schema entry, then each
+    /// table's rows, leaving out only when each migration was applied.
+    fn database_contents(path: &str) -> Vec<String> {
+        use rusqlite::types::Value;
+
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let rows = |sql: &str| -> Vec<Vec<Value>> {
+            let mut statement = conn.prepare(sql).unwrap();
+            let columns = statement.column_count();
+            statement
+                .query_map([], |row| (0..columns).map(|i| row.get(i)).collect())
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let schema = rows("SELECT type, name, tbl_name, sql FROM sqlite_schema");
+        let mut contents: Vec<String> = schema.iter().map(|row| format!("{row:?}")).collect();
+        for entry in &schema {
+            let (Value::Text(kind), Value::Text(name)) = (&entry[0], &entry[1]) else {
+                panic!("schema entry without a type and a name: {entry:?}");
+            };
+            if kind == "table" {
+                let columns = match name.as_str() {
+                    "cortexkit_schema_version" => "namespace, version",
+                    _ => "*",
+                };
+                let table = rows(&format!("SELECT {columns} FROM \"{name}\""));
+                contents.push(format!("{name}: {table:?}"));
+            }
+        }
+        contents
+    }
+
+    #[test]
+    fn a_copied_store_equals_one_that_ran_every_migration() {
+        let descriptor = |path: &str| StorageDescriptor {
+            storage_namespace: "copied-store".into(),
+            ..crate::storage::plexus_store_descriptor(path)
+        };
+        let (migrated, copied) = (store_path(), store_path());
+        for store in [
+            PlexusStore::open(&descriptor(&migrated)).unwrap(),
+            open_store(&descriptor(&copied)).unwrap(),
+        ] {
+            // The last step of migrating a new store is a write, and a write
+            // records its writer's epoch. A copy skips that step, so it has an
+            // epoch to compare only after a write of its own.
+            store.sql_for_test(|_| Ok(()));
+        }
+        let migrated = database_contents(&migrated);
+        assert!(
+            migrated
+                .iter()
+                .any(|line| line.starts_with("cortexkit_owner: ") && line.contains("copied-store")),
+            "the comparison covers the recorded owner"
+        );
+        assert_eq!(migrated, database_contents(&copied));
+    }
+
+    #[test]
+    fn opening_a_test_store_again_keeps_its_rows() {
+        let descriptor = crate::storage::plexus_store_descriptor(store_path());
+        let count = |store: &PlexusStore| {
+            store.sql_for_test(|conn| {
+                conn.query_row("SELECT count(*) FROM connections", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
+        };
+        let store = open_store(&descriptor).unwrap();
+        store
+            .insert_connection(
+                "direct",
+                "conn",
+                "github",
+                "pending",
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        drop(store);
+        assert_eq!(count(&open_store(&descriptor).unwrap()), 1);
+        let other = crate::storage::plexus_store_descriptor(store_path());
+        assert_eq!(count(&open_store(&other).unwrap()), 0);
     }
 
     #[test]

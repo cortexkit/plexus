@@ -1890,7 +1890,7 @@ mod tests {
         fn new() -> Self {
             let path = Scratch::database("ci-runs");
             let store = Arc::new(
-                PlexusStore::open(&StorageDescriptor {
+                crate::test_scratch::open_store(&StorageDescriptor {
                     module_id: "plexus".into(),
                     storage_namespace: path.to_string_lossy().into_owned(),
                     isolation: Isolation::Module,

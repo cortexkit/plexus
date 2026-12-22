@@ -941,7 +941,8 @@ fn full_http_catalog_governance_path_quarantines_schema_drift() {
             path: path.to_string_lossy().into_owned(),
         },
     };
-    let store = std::sync::Arc::new(crate::PlexusStore::open(&descriptor).expect("e2e store"));
+    let store =
+        std::sync::Arc::new(crate::test_scratch::open_store(&descriptor).expect("e2e store"));
     store
         .insert_connection(
             "direct",

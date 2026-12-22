@@ -18,7 +18,7 @@ use plexus_core::scope::{CallScope, ScopeDescription, ScopeReadError, ScopeReade
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     AuthorizationRequest, CatalogActionInput, ConsentCards, Denial, GovernanceEngine, GrantInput,
-    MockTransport, PlexusStore, StubCredentialSource, SubcPrefrontalRoutePeer, TransmissionState,
+    MockTransport, StubCredentialSource, SubcPrefrontalRoutePeer, TransmissionState,
 };
 use plexus_module::{manifest, wire};
 use serde_json::{json, Value};
@@ -548,7 +548,7 @@ impl Fixture {
         };
         let database = Scratch::database("consent-held-call");
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "consent".into(),
                 isolation: Isolation::Module,

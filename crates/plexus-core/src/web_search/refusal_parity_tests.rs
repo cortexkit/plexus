@@ -144,7 +144,7 @@ impl Fixture {
     fn new(name: &str) -> Self {
         let path = Scratch::database(name);
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            crate::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: name.into(),
                 isolation: Isolation::Module,

@@ -436,7 +436,7 @@ pub(crate) use crate::test_fixtures::open_file_store;
 
 /// A migrated store in a fresh private scratch directory.
 pub(crate) fn open_memory_store(_label: impl Into<String>) -> plexus_core::PlexusStore {
-    plexus_core::PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+    plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
         plexus_core::test_scratch::store_path(),
     ))
     .expect("open the scratch test store")

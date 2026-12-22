@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn quiet_reconciliation_tick_takes_one_read_and_no_fenced_calls() {
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            crate::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "quiet-reconciliation-tick".into(),
                 isolation: cortexkit_store_types::Isolation::Module,

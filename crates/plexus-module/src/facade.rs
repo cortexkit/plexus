@@ -1733,7 +1733,7 @@ pub(crate) mod plugin_tests {
     fn catalog_keeps_legacy_plugin_tools_without_invalid_guides() {
         let scratch = Scratch::database("plugin-tools-legacy-guides");
         let store = Arc::new(
-            PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+            plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
                 scratch.path().to_str().unwrap(),
             ))
             .unwrap(),
@@ -2016,7 +2016,7 @@ pub(crate) mod plugin_tests {
     fn raw_invoke_does_not_send_while_the_plugin_is_awaiting_recovery() {
         let scratch = Scratch::database("plugin-tools-recovery");
         let store = Arc::new(
-            PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+            plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
                 scratch.path().to_str().unwrap(),
             ))
             .unwrap(),

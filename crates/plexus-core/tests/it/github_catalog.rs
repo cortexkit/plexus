@@ -31,7 +31,7 @@ fn store() -> Arc<PlexusStore> {
             path: plexus_core::test_scratch::store_path(),
         },
     };
-    Arc::new(PlexusStore::open(&descriptor).expect("open catalog store"))
+    Arc::new(plexus_core::test_scratch::open_store(&descriptor).expect("open catalog store"))
 }
 
 fn installed_catalog() -> (Arc<PlexusStore>, plexus_core::IngestedManifest) {

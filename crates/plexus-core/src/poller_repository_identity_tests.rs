@@ -62,7 +62,7 @@ fn descriptor(path: &Scratch) -> StorageDescriptor {
 impl Fixture {
     fn new(actions: bool) -> Self {
         let path = Scratch::database("poll-repository-identity");
-        let store = Arc::new(PlexusStore::open(&descriptor(&path)).unwrap());
+        let store = Arc::new(crate::test_scratch::open_store(&descriptor(&path)).unwrap());
         for source in [
             include_str!("../../../catalog/github.jsonc"),
             include_str!("../../../catalog/github_actions.jsonc"),

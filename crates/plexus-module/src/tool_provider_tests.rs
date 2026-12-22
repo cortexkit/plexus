@@ -1452,7 +1452,7 @@ async fn send_request(principal: subc_protocol::Principal, request: Value) -> su
     use subc_protocol::{Flags, Frame, FrameType, Priority, PROTOCOL_VERSION};
     let scratch = plexus_core::test_scratch::Scratch::database("tool-provider-route");
     let store = Arc::new(
-        plexus_core::PlexusStore::open(&cortexkit_store_types::StorageDescriptor {
+        plexus_core::test_scratch::open_store(&cortexkit_store_types::StorageDescriptor {
             module_id: "plexus".to_owned(),
             storage_namespace: "test".to_owned(),
             isolation: cortexkit_store_types::Isolation::Module,

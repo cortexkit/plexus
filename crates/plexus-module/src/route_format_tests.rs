@@ -5,7 +5,7 @@ use subc_protocol::{BindIdentity, RouteTarget};
 fn state() -> (Arc<ModuleState>, Scratch) {
     let scratch = Scratch::database("route-format");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: "test".into(),
             isolation: cortexkit_store_types::Isolation::Module,

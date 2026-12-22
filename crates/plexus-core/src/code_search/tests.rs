@@ -63,7 +63,7 @@ impl Fixture {
     fn new() -> Self {
         let path = Scratch::database("code-search");
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            crate::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".into(),
                 storage_namespace: "code-search".into(),
                 isolation: Isolation::Module,

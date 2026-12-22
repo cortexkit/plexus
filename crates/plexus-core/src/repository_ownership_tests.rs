@@ -108,7 +108,7 @@ type Engine = GovernanceEngine<StubCredentialSource, Github>;
 fn fixture() -> (Arc<PlexusStore>, Engine, Arc<Github>) {
     static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: format!(
                 "ownership-tests-{}",

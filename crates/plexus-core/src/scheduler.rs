@@ -1532,7 +1532,8 @@ mod tests {
                 path: crate::test_scratch::store_path(),
             },
         };
-        let store = Arc::new(PlexusStore::open(&descriptor).expect("open scheduler store"));
+        let store =
+            Arc::new(crate::test_scratch::open_store(&descriptor).expect("open scheduler store"));
         store
             .insert_connection(
                 "direct",

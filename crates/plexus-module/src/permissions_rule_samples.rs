@@ -17,7 +17,7 @@ impl catalog_consumer::Fleet for NamedFleet {
 #[tokio::test]
 async fn permissions_list_rule_samples() {
     let scratch = Scratch::database("permissions-rule-samples");
-    let store = Arc::new(PlexusStore::open(&descriptor(&scratch)).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor(&scratch)).unwrap());
     let (state, _) = state_for(store.clone());
     seed_mail(&store, "direct");
     let owner = "direct";

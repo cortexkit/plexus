@@ -160,7 +160,7 @@ impl Fixture {
     fn new(label: &str) -> Self {
         let path = Scratch::database(&format!("web-search-{label}"));
         let store = Arc::new(
-            PlexusStore::open(&StorageDescriptor {
+            plexus_core::test_scratch::open_store(&StorageDescriptor {
                 module_id: "plexus".to_string(),
                 storage_namespace: format!("web-search-{label}"),
                 isolation: cortexkit_store_types::Isolation::Module,

@@ -16,6 +16,6 @@ pub fn open(label: &str) -> (Scratch, PlexusStore) {
     let path = Scratch::database(label);
     let descriptor =
         plexus_core::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
-    let store = PlexusStore::open(&descriptor).expect("open test store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("open test store");
     (path, store)
 }

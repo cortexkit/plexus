@@ -179,7 +179,7 @@ pub(super) async fn bound_state_call(
 fn state() -> (Arc<ModuleState>, Scratch) {
     let scratch = Scratch::database("call-modes");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: "test".into(),
             isolation: cortexkit_store_types::Isolation::Module,

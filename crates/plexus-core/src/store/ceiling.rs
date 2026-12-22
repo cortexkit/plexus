@@ -220,7 +220,7 @@ mod tests {
     use serde_json::json;
 
     fn fixture() -> PlexusStore {
-        let store = PlexusStore::open(&StorageDescriptor {
+        let store = crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: new_id("widen-ceiling"),
             isolation: cortexkit_store_types::Isolation::Module,

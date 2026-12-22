@@ -203,9 +203,9 @@ impl Fixture {
 
     fn new_with_computer(transient: bool, choice: &'static str, computer: Option<&str>) -> Self {
         let scratch = Scratch::database("email-send");
-        let store = PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
-            scratch.to_str().unwrap(),
-        ))
+        let store = plexus_core::test_scratch::open_store(
+            &plexus_core::storage::plexus_store_descriptor(scratch.to_str().unwrap()),
+        )
         .unwrap();
         store
             .upsert_manifest("system", &plexus_core::ingest_value(manifest()).unwrap())

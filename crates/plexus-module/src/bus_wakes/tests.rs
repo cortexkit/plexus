@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 fn fixture() -> (plexus_core::test_scratch::Scratch, Arc<ModuleState>) {
     let scratch = plexus_core::test_scratch::Scratch::database("bus-wakes");
     let store = Arc::new(
-        PlexusStore::open(&cortexkit_store::StorageDescriptor {
+        plexus_core::test_scratch::open_store(&cortexkit_store::StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "bus-wakes".into(),
             isolation: cortexkit_store_types::Isolation::Module,

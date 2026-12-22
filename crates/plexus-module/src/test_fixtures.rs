@@ -229,7 +229,7 @@ pub(super) fn anonymous_handle_credentials(
 /// path, the way most fixtures open theirs.
 pub(crate) fn open_file_store(path: &Path) -> PlexusStore {
     let location = path.to_string_lossy().into_owned();
-    plexus_core::PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(location))
+    plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(location))
         .expect("open the test store file")
 }
 #[cfg(test)]

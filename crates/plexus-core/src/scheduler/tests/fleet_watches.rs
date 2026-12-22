@@ -8,7 +8,7 @@ fn empty_store_engine() -> (
     GovernanceEngine<StubCredentialSource, MockTransport>,
 ) {
     let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
     let transport = Arc::new(MockTransport::default());
     let engine = GovernanceEngine::new(
         Arc::clone(&store),

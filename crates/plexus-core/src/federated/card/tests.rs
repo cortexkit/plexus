@@ -67,7 +67,7 @@ fn context<'a>(caller: &'a FederatedCaller, scope: &'a CallScope) -> Context<'a>
 }
 
 fn store() -> PlexusStore {
-    PlexusStore::open(&StorageDescriptor {
+    crate::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: "federated-card-body".into(),
         isolation: Isolation::Module,

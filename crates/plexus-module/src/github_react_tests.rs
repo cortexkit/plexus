@@ -91,7 +91,7 @@ fn runtime_with_carrier(
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
     let path = Scratch::database(&format!("github-react-{label}"));
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: format!("github-react-{label}"),
             isolation: cortexkit_store_types::Isolation::Module,

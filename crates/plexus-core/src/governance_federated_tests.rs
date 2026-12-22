@@ -17,7 +17,7 @@ mod cards;
 
 fn fixture() -> (Engine, rusqlite::Connection) {
     let path = crate::test_scratch::store_path();
-    let store = Arc::new(PlexusStore::open(&plexus_store_descriptor(&path)).unwrap());
+    let store = Arc::new(crate::test_scratch::open_store(&plexus_store_descriptor(&path)).unwrap());
     super::tests::install_system_manifest(&store, "mock", "S1");
     store
         .insert_connection("direct", "connection", "mock", "active", &json!({}))

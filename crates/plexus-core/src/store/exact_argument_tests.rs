@@ -6,7 +6,7 @@ use serde_json::json;
 
 #[test]
 fn action_request_reuse_distinguishes_large_integers() {
-    let store = PlexusStore::open(&StorageDescriptor {
+    let store = crate::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: "exact-arguments".into(),
         isolation: Isolation::Module,

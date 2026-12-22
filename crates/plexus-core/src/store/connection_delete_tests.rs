@@ -564,7 +564,7 @@ fn a_purged_store_with_a_grant_journal_opens_cleanly_and_recreates_nothing() {
 /// rows, writes one audit row naming it, and leaves the sibling untouched.
 #[test]
 fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
-    let store = PlexusStore::open(&memory_descriptor("delete-connection")).unwrap();
+    let store = crate::test_scratch::open_store(&memory_descriptor("delete-connection")).unwrap();
     store
         .inner
         .with_conn(|conn| {

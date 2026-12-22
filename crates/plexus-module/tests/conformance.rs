@@ -1402,7 +1402,7 @@ async fn granted_reserved_principal_invokes_the_owners_rest_connection_through_t
     );
     let path = Scratch::database("module-cross-principal");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: MODULE_ID.to_string(),
             storage_namespace: format!("cross-principal-{unique}"),
             isolation: Isolation::Module,
@@ -2937,7 +2937,7 @@ async fn imported_github_grant_lists_and_revokes_through_direct_management() {
             path: scratch.path().to_str().unwrap().into(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
     let source = include_str!("../../../catalog/github_rest.jsonc");
     let reviewed: Value =
         serde_json::from_str(&subc_jsonc::jsonc_to_json(source).unwrap()).unwrap();

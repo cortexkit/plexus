@@ -25,7 +25,7 @@ fn descriptor() -> StorageDescriptor {
 }
 
 fn store() -> PlexusStore {
-    PlexusStore::open(&descriptor()).unwrap()
+    crate::test_scratch::open_store(&descriptor()).unwrap()
 }
 
 fn names(names: &[&str]) -> Vec<String> {

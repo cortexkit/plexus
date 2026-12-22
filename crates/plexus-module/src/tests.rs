@@ -185,7 +185,7 @@ async fn searxng_instance_catalog_and_ceremony_follow_the_reviewed_manifest() {
 async fn undecodable_control_bind_refuses_only_that_request_and_loop_survives() {
     let scratch = Scratch::database("control-decode-loop");
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: "test".into(),
             isolation: cortexkit_store_types::Isolation::Module,
@@ -2471,7 +2471,7 @@ fn the_boot_ingest_retires_a_withdrawn_manifest() {
             path: directory.join("store.db").to_string_lossy().into_owned(),
         },
     };
-    let store = PlexusStore::open(&descriptor).expect("test store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("test store");
 
     ingest_catalog_from(&store, &directory).expect("first ingest");
     let before: Vec<String> = store
@@ -2557,7 +2557,7 @@ fn catalog_rows_across_a_deploy(
                 .into_owned(),
         },
     };
-    let store = PlexusStore::open(&descriptor).expect("test store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("test store");
     let manifests =
         |directory: &Path| -> std::collections::BTreeMap<String, plexus_core::AppManifest> {
             catalog_paths(directory)
@@ -2648,7 +2648,7 @@ fn review_thread_pr_number_query_changes_no_reviewed_schema_or_status() {
     std::fs::write(before.join("github_rest.jsonc"), earlier_source).unwrap();
     std::fs::write(after.join("github_rest.jsonc"), deployed_source).unwrap();
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.to_string(),
             storage_namespace: "thread-query-catalog".into(),
             isolation: cortexkit_store_types::Isolation::Module,
@@ -2900,7 +2900,7 @@ fn an_empty_catalog_directory_refuses_the_boot_and_retires_nothing() {
             path: directory.join("store.db").to_string_lossy().into_owned(),
         },
     };
-    let store = PlexusStore::open(&descriptor).expect("test store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("test store");
     ingest_catalog_from(&store, &directory).expect("first ingest");
 
     // Reject an existing directory with no manifests, such as one selected
@@ -2948,7 +2948,7 @@ fn the_boot_ingest_pins_reviewed_schemas_on_placeholder_handle_rows() {
             path: path.to_string_lossy().into_owned(),
         },
     };
-    let store = PlexusStore::open(&descriptor).expect("test store");
+    let store = plexus_core::test_scratch::open_store(&descriptor).expect("test store");
     let connection = "github-handle-app-fixture";
     store
         .insert_connection("direct", connection, "github_rest", "active", &json!({}))
@@ -3010,7 +3010,7 @@ async fn untrusted_bind_is_default_denied() {
             path: scratch.to_string_lossy().into_owned(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).expect("test store"));
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).expect("test store"));
     let state = Arc::new(ModuleState {
         health,
         runtime: runtime_for_test(store),
@@ -3156,7 +3156,7 @@ async fn review_action_is_management_only_and_requires_a_direct_principal() {
 async fn widen_ceiling_is_management_only_and_requires_a_direct_principal() {
     let (writer, mut responses) = mpsc::channel(4);
     let store = Arc::new(
-        PlexusStore::open(&StorageDescriptor {
+        plexus_core::test_scratch::open_store(&StorageDescriptor {
             module_id: DEFAULT_MODULE_ID.into(),
             storage_namespace: "widen-ceiling-gate".into(),
             isolation: cortexkit_store_types::Isolation::Module,
@@ -3330,7 +3330,7 @@ fn handle_poll_grant_unknown_handle_has_a_bare_code_and_detail() {
             path: plexus_core::test_scratch::store_path(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
     let state = ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime: runtime_for_test(store),
@@ -3356,7 +3356,7 @@ async fn handle_unbind_is_direct_only_and_needs_no_credentials() {
             path: plexus_core::test_scratch::store_path(),
         },
     };
-    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
     let state = Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime: runtime_for_test(store),

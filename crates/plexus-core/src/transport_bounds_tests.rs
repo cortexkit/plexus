@@ -306,7 +306,7 @@ fn parameter_placement_does_not_quarantine_an_active_catalog_action() {
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
     let scratch = crate::test_scratch::Scratch::database("transport-schema-placement");
     let store = Arc::new(
-        crate::PlexusStore::open(&StorageDescriptor {
+        crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: "transport-placement-test".into(),
             isolation: Isolation::Module,

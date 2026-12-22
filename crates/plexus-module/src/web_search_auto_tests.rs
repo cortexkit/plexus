@@ -860,7 +860,7 @@ impl RoutingPeer for PricedExa {
 async fn paid_search_checks_the_basis_from_the_latest_vault_listing_without_reporting_it() {
     let db = Scratch::database("search-charge-basis");
     let store = Arc::new(
-        PlexusStore::open(&plexus_core::storage::plexus_store_descriptor(
+        plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
             db.path().to_string_lossy(),
         ))
         .unwrap(),

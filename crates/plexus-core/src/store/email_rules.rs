@@ -621,7 +621,7 @@ mod tests {
 
     #[test]
     fn a_mail_action_enabled_later_is_blocked_by_old_rules_but_never_allowed() {
-        let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             crate::test_scratch::store_path(),
         ))
         .unwrap();
