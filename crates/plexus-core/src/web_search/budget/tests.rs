@@ -243,7 +243,7 @@ fn cached_peer(cache: super::route::RouteCache) -> CatalogBudgetPeer {
             calls: Default::default(),
         },
         outage: Default::default(),
-        allowance_outage: Default::default(),
+        credits: super::Credits::new(super::credits::FRESH_FOR),
         unknown_limits: Default::default(),
     }
 }

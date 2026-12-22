@@ -13,12 +13,13 @@ use crate::github_identity::SubcPrefrontalRoutePeer;
 use crate::transport::TransmissionState;
 
 const TIMEOUT: Duration = Duration::from_millis(300);
-const ALLOWANCE_TIMEOUT: Duration = Duration::from_millis(30);
 const ALLOWANCE_LEFT: &str = "allowance.left";
 
+mod credits;
 mod route;
 #[cfg(test)]
 mod tests;
+use credits::{Answered, Credits};
 use route::{Discovery, VerdictFailure, WarmRoute};
 
 pub use crate::usage::Attribution;
@@ -26,7 +27,7 @@ pub use crate::usage::Attribution;
 pub struct CatalogBudgetPeer {
     endpoint: Endpoint,
     outage: AtomicBool,
-    allowance_outage: AtomicBool,
+    credits: Arc<Credits>,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
 }
 
@@ -62,7 +63,7 @@ impl CatalogBudgetPeer {
                 route,
             },
             outage: AtomicBool::new(false),
-            allowance_outage: AtomicBool::new(false),
+            credits: Credits::new(credits::FRESH_FOR),
             unknown_limits: Mutex::default(),
         }
     }
@@ -85,7 +86,9 @@ impl CatalogBudgetPeer {
                 respond,
             },
             outage: AtomicBool::default(),
-            allowance_outage: AtomicBool::default(),
+            // A stand-in is asked for every search, so that a test can change
+            // its answer between two of them.
+            credits: Credits::new(Duration::ZERO),
             unknown_limits: Mutex::default(),
         }
     }
@@ -110,36 +113,32 @@ impl CatalogBudgetPeer {
         }
     }
 
+    /// Which of `credentials` have free searches left this month.
     pub(super) fn credits_left(&self, credentials: BTreeSet<&str>) -> HashSet<String> {
         if credentials.is_empty() {
             return HashSet::new();
         }
-        let credentials: Vec<_> = credentials.into_iter().take(64).collect();
+        let credentials: Vec<String> = credentials
+            .into_iter()
+            .take(64)
+            .map(str::to_owned)
+            .collect();
         let request = route::request_body(
             ALLOWANCE_LEFT,
             &serde_json::json!({"credentials": credentials}),
         );
-        let credits = if self.tracker_absent() {
-            None
-        } else {
-            self.call(request, None, Some(ALLOWANCE_TIMEOUT), false)
-                .ok()
-                .and_then(|(_, reply)| decode_allowance_left_reply(&reply))
-        };
-        match credits {
-            Some(mut credits) => {
-                if self.allowance_outage.swap(false, Ordering::Relaxed) {
-                    diag!(info web_search: "Spending Tracker recovered; web searches are receiving allowance balances again");
-                }
-                credits.retain(|id| credentials.binary_search(&id.as_str()).is_ok());
-                credits
-            }
-            None => {
-                if !self.allowance_outage.swap(true, Ordering::Relaxed) {
-                    diag!(warn web_search: "Spending Tracker allowance balances unavailable; web searches are routing without them");
-                }
-                HashSet::new()
-            }
+        self.credits
+            .left(credentials, |answered| self.ask(request, answered))
+    }
+
+    /// Send a question whose answer nothing waits for here.
+    fn ask(&self, body: Vec<u8>, answered: Answered) {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.ask(body, credits::ASK_TIMEOUT, answered),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { respond, .. } => answered(respond(&body)),
+            #[cfg(test)]
+            Endpoint::Cached { .. } => answered(None),
         }
     }
 
@@ -222,7 +221,7 @@ impl CatalogBudgetPeer {
             contract::WITHDRAW,
             &contract::WithdrawRequest::new(request_id),
         );
-        self.call(body, Some(owner), None, false)
+        self.call(body, Some(owner), false)
             .is_ok_and(|(_, reply)| contract::decode_withdraw_reply(&reply).is_ok())
     }
 
@@ -230,13 +229,10 @@ impl CatalogBudgetPeer {
         &self,
         body: Vec<u8>,
         card_owner: Option<&str>,
-        optional_timeout: Option<Duration>,
         unpriced: bool,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
         match &self.endpoint {
-            Endpoint::Catalog { warm, .. } => {
-                warm.call(body, card_owner, optional_timeout, unpriced)
-            }
+            Endpoint::Catalog { warm, .. } => warm.call(body, card_owner, unpriced),
             #[cfg(any(test, feature = "test-support"))]
             Endpoint::StandIn {
                 card_wait,
@@ -288,7 +284,6 @@ impl CatalogBudgetPeer {
         let (owner, reply) = self.call(
             route::request_body(contract::VERDICT, request),
             card_owner,
-            None,
             matches!(request, SearchVerdictRequest::Unpriced(_)),
         )?;
         let verdict = contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)?;

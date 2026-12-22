@@ -12,6 +12,7 @@ use tokio::{runtime::Handle, sync::Notify, task::JoinHandle, time};
 use crate::github_identity::{read_catalog_for_discovery, SubcPrefrontalRoutePeer};
 use crate::web_search::routing::{catalog_owner_entry, DiscoveryFailure};
 
+use super::credits::Answered;
 use super::TIMEOUT;
 
 const REFRESH_BOUND: Duration = Duration::from_secs(2);
@@ -207,7 +208,6 @@ impl WarmRoute {
         &self,
         body: Vec<u8>,
         card_owner: Option<&str>,
-        optional_timeout: Option<Duration>,
         unpriced: bool,
     ) -> Result<(Discovery, Vec<u8>), VerdictFailure> {
         let owner = self.catalog.cache().owner_for_call(unpriced)?;
@@ -224,7 +224,6 @@ impl WarmRoute {
         let handle = owner.handle;
         let catalog = self.catalog.clone();
         let (send, receive) = mpsc::sync_channel(1);
-        let timeout = optional_timeout.unwrap_or(TIMEOUT);
         runtime.spawn(async move {
             let started = time::Instant::now();
             // Let the client enforce the deadline so it can also send Cancel
@@ -235,34 +234,45 @@ impl WarmRoute {
                     &handle,
                     body,
                     CallOptions {
-                        timeout,
+                        timeout: TIMEOUT,
                         ..Default::default()
                     },
                 )
                 .await;
             let result = match answer {
                 Ok(reply) => Ok(reply),
-                Err(error) => Err(catalog.request_failure(
-                    handle,
-                    error,
-                    started.elapsed() >= timeout,
-                    optional_timeout.is_none(),
-                )),
+                Err(error) => {
+                    Err(catalog.request_failure(handle, error, started.elapsed() >= TIMEOUT, true))
+                }
             };
             let _ = send.send(result);
         });
-        // The optional read's deadline includes waiting for the runtime to
-        // schedule the request, not just the time the client waits for a reply.
-        let reply = match optional_timeout {
-            Some(timeout) => {
-                wait_for_reply(|| receive.recv_timeout(timeout)).map_err(|error| match error {
-                    mpsc::RecvTimeoutError::Timeout => VerdictFailure::Timeout,
-                    mpsc::RecvTimeoutError::Disconnected => VerdictFailure::Transport,
-                })
-            }
-            None => wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport),
-        }??;
+        let reply = wait_for_reply(|| receive.recv()).map_err(|_| VerdictFailure::Transport)??;
         Ok((owner.discovery, reply))
+    }
+
+    /// Send a question without waiting. `answered` runs once, with nothing if
+    /// the Tracker is absent or doesn't answer within `timeout`.
+    pub(super) fn ask(&self, body: Vec<u8>, timeout: Duration, answered: Answered) {
+        let (Ok(owner), Some(runtime)) = (
+            self.catalog.cache().owner_for_call(false),
+            self.runtime.as_ref(),
+        ) else {
+            return answered(None);
+        };
+        let catalog = self.catalog.clone();
+        runtime.spawn(async move {
+            let options = CallOptions {
+                timeout,
+                ..Default::default()
+            };
+            let reply = catalog
+                .consumer
+                .request(&owner.handle, body, options)
+                .await
+                .map_err(|error| catalog.request_failure(owner.handle, error, false, false));
+            answered(reply.ok());
+        });
     }
 }
 
@@ -499,7 +509,7 @@ fn signal_ready(ready: &mut Option<mpsc::SyncSender<()>>) {
     }
 }
 
-fn wait_for_reply<T>(wait: impl FnOnce() -> T) -> T {
+pub(super) fn wait_for_reply<T>(wait: impl FnOnce() -> T) -> T {
     match Handle::try_current() {
         Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
             tokio::task::block_in_place(wait)
