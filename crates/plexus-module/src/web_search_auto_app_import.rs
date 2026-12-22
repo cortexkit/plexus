@@ -139,7 +139,8 @@ fn parse<'a>(
         .as_str()
         .filter(|agent| {
             agent.strip_prefix("agent_").is_some_and(|hex| {
-                hex.len() == 16
+                // The first Fonsos have ids of 8 digits, all later ones 16.
+                matches!(hex.len(), 8 | 16)
                     && hex
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

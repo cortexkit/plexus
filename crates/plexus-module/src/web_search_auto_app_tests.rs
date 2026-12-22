@@ -270,6 +270,7 @@ fn hand_added_and_invalid_apps_do_not_reach_the_registry_or_import() {
         ("slug", json!("not-attested-vector")),
         ("app_id", json!("042")),
         ("agent", json!("agent_0123456789ABCDEF")),
+        ("agent", json!("agent_0123456789")),
     ] {
         let mut reply = vault_case("github_app_attestation");
         reply["result"]["credentials"][0]["github_app"][field] = value;
@@ -278,6 +279,18 @@ fn hand_added_and_invalid_apps_do_not_reach_the_registry_or_import() {
     }
     assert!(f.registry.requests().is_empty());
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_app_of_a_fonso_with_a_short_id_is_imported() {
+    let short = "agent_01234567";
+    let mut f = Fixture::new(AgentLookup::Unknown, true);
+    f.registry.set_response(short, AgentLookup::Known);
+    let mut reply = vault_case("github_app_attestation");
+    reply["result"]["credentials"][0]["github_app"]["agent"] = json!(short);
+    f.reconcile(&reply);
+    assert!(f.handle().is_some());
+    assert_eq!(f.registry.requests(), [short]);
 }
 
 #[test]
