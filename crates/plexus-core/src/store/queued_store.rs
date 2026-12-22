@@ -13,8 +13,6 @@ pub(super) struct SqliteStore {
     pub(super) overview_changes: tokio::sync::watch::Sender<super::OverviewChanges>,
     fleet_work_queued: Arc<AtomicBool>,
     pub(super) fleet_work: tokio::sync::Notify,
-    handles_queued: Arc<AtomicBool>,
-    pub(super) handles_changed: tokio::sync::Notify,
     pub(super) local_only_watches: AtomicUsize,
 }
 
@@ -25,8 +23,6 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
         fleet_work_queued: Default::default(),
         fleet_work: Default::default(),
-        handles_queued: Default::default(),
-        handles_changed: Default::default(),
         local_only_watches: Default::default(),
     })
 }
@@ -62,9 +58,6 @@ impl SqliteStore {
         if self.fleet_work_queued.swap(false, Ordering::Relaxed) && result.is_ok() {
             self.fleet_work.notify_one();
         }
-        if self.handles_queued.swap(false, Ordering::Relaxed) && result.is_ok() {
-            self.handles_changed.notify_one();
-        }
         result.map(after)
     }
 
@@ -72,17 +65,12 @@ impl SqliteStore {
     /// by persistent SQLite triggers. Signal only after the writer commits.
     pub(super) fn watch_committed_changes(&self) -> Result<(), StoreError> {
         let queued = self.fleet_work_queued.clone();
-        let handles_queued = self.handles_queued.clone();
         // The function and TEMP triggers belong only to the writer connection.
         // Registering them doesn't need a fence on the persistent database.
         self.sqlite.with_conn(|conn| {
             conn.create_scalar_function(
                 "plexus_note_fleet_work", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8,
                 move |_| { queued.store(true, Ordering::Relaxed); Ok(0) },
-            )?;
-            conn.create_scalar_function(
-                "plexus_note_github_handle", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8,
-                move |_| { handles_queued.store(true, Ordering::Relaxed); Ok(0) },
             )?;
             conn.execute_batch(
                 "CREATE TEMP TRIGGER plexus_watch_edit_queued AFTER INSERT ON main.fleet_watch_edits
@@ -93,13 +81,7 @@ impl SqliteStore {
                     WHEN OLD.hub_phase=0 AND NEW.hub_phase<>0
                       AND EXISTS (SELECT 1 FROM fleet_watch_cursors)
                       AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE hub_phase=0)
-                    BEGIN SELECT plexus_note_fleet_work(); END;
-                 CREATE TEMP TRIGGER plexus_github_handle_added AFTER INSERT ON main.github_app_handle
-                    BEGIN SELECT plexus_note_github_handle(); END;
-                 CREATE TEMP TRIGGER plexus_github_handle_changed AFTER UPDATE OF status,credential_reference ON main.github_app_handle
-                    BEGIN SELECT plexus_note_github_handle(); END;
-                 CREATE TEMP TRIGGER plexus_github_handle_removed AFTER DELETE ON main.github_app_handle
-                    BEGIN SELECT plexus_note_github_handle(); END;",
+                    BEGIN SELECT plexus_note_fleet_work(); END;",
             )?;
             Ok(())
         })?;

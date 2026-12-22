@@ -340,14 +340,12 @@ fn local_audit_keeps_federated_identity_columns_null() {
 }
 
 #[test]
-fn connector_home_refuses_before_consent() {
+fn the_dispatch_guard_refuses_before_consent() {
     let (engine, db) = fixture();
-    let engine = engine.with_connector_home_guard(Arc::new(|_| {
-        Some(json!({"error":{"code":"connector_home_not_held","message":"not home"}}))
-    }));
+    let engine = engine.with_dispatch_guard(Arc::new(|_| Some(Denial::RequestDeadlineExceeded)));
     assert_eq!(
         engine.authorize(request(None)).unwrap_err().reason_code(),
-        "connector_home_not_held"
+        "request_deadline_exceeded"
     );
     assert_no_consent_or_dispatch(&engine, &db);
 }

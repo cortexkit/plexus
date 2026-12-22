@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const GITHUB_APP: &str = "github_app:";
 
+pub(crate) const BOUND_TO_ANOTHER_HANDLE: &str = "repository_bound_to_another_handle";
+
 #[derive(Default)]
 pub(crate) struct StoreView {
     pub enabled: bool,
@@ -296,7 +298,7 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
                 Some(*id) != row.handle.as_ref() && !matches!(source, Source::Rollback(_))
             }) {
                 conflict(
-                    "repository_bound_to_another_handle",
+                    BOUND_TO_ANOTHER_HANDLE,
                     Some(repo.clone()),
                     Some(other.clone()),
                 );

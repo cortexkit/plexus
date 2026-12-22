@@ -452,14 +452,16 @@ fn all_rate_limited_returns_smallest_retry() {
 }
 
 #[test]
-fn unheld_connector_home_is_authorize_unavailable_without_dispatch() {
+fn a_dispatch_guard_refusal_is_authorize_unavailable_without_dispatch() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-home");
     order(&engine, &["exa"]);
     let checks = Arc::new(AtomicUsize::new(0));
     let observed = checks.clone();
-    let engine = engine.with_connector_home_guard(Arc::new(move |_| {
+    let engine = engine.with_dispatch_guard(Arc::new(move |_| {
         observed.fetch_add(1, Ordering::SeqCst);
-        Some(json!({"secret":"not held"}))
+        Some(Denial::GithubWatchNotHeld {
+            state: json!({"secret":"not held"}),
+        })
     }));
     let refusal = search(&service(), &engine, "direct").unwrap_err();
     assert_eq!(refusal, unavailable(&[("exa", SkipReason::Unavailable)]));
@@ -471,7 +473,7 @@ fn unheld_connector_home_is_authorize_unavailable_without_dispatch() {
     assert_eq!(
         checks.load(Ordering::SeqCst),
         1,
-        "home gate must run once inside authorize"
+        "the guard must run once inside authorize"
     );
 }
 
@@ -519,11 +521,12 @@ fn authorize_denial_reasons_follow_legacy_mapping() {
             SkipReason::Quarantined,
         ),
         (
-            Denial::ConnectorHomeNotHeld {
+            Denial::GithubWatchNotHeld {
                 state: json!({"secret":"redacted"}),
             },
             SkipReason::Unavailable,
         ),
+        (Denial::RequestDeadlineExceeded, SkipReason::Unavailable),
     ] {
         assert_eq!(
             SkipReason::for_refusal(&service.refusal_for_denial("direct", &denial)),

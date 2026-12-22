@@ -78,10 +78,10 @@ reply_unreadable Web reply | {"error":{"code":"web_search_unavailable","detail":
 reply_unreadable Web audit | direct | direct | exa | exa_rest | search | read | S1 | allow | web_search_unavailable | failed | {"served_by":null,"skipped":[{"provider":"exa","reason":"unavailable"}]} | pub fn with_capacity | - | - | request_id
 reply_unreadable Code reply | {"error":{"code":"backend_unavailable","message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
 reply_unreadable Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | allow | backend_unavailable | failed | {} | pub fn with_capacity | - | - | request_id
-home_not_held Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"unavailable"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
-home_not_held Web audit | direct | direct | exa | exa_rest | search | read | S1 | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"unavailable"}]} | pub fn with_capacity | - | - | -
-home_not_held Code reply | {"error":{"code":"backend_unavailable","message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
-home_not_held Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | deny | backend_unavailable | not_sent | {} | pub fn with_capacity | - | - | -
+request_expired Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"unavailable"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
+request_expired Web audit | direct | direct | exa | exa_rest | search | read | S1 | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"unavailable"}]} | pub fn with_capacity | - | - | -
+request_expired Code reply | {"error":{"code":"backend_unavailable","message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
+request_expired Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | deny | backend_unavailable | not_sent | {} | pub fn with_capacity | - | - | -
 store_failure Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"unavailable"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
 store_failure Web audit | direct | direct | - | - | - | - | - | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"unavailable"}]} | pub fn with_capacity | - | - | -
 store_failure Code reply | {"error":{"code":"backend_unavailable","message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}

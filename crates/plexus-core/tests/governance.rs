@@ -3564,29 +3564,31 @@ fn dispatch_staleness_refuses_distinct_large_integers() {
     assert!(engine.transport().requests().is_empty());
 }
 
-/// When this instance turns out not to hold the connector home at dispatch,
-/// nothing is sent, and the refusal is final for that reservation: it is
-/// recorded in the audit journal and the reservation can never be claimed
-/// later, by this engine or another that does hold the home.
+/// When the dispatch guard refuses at dispatch (here this computer lost the
+/// `watch.github` role), nothing is sent, and the refusal is final for that
+/// reservation: it is recorded in the audit journal and the reservation can
+/// never be claimed later, by this engine or one whose guard admits it.
 #[test]
-fn a_connector_home_trip_at_dispatch_abandons_and_audits_the_reservation() {
-    let (_path, engine) = seed("connector-home-trip");
+fn a_role_loss_at_dispatch_abandons_and_audits_the_reservation() {
+    let (_path, engine) = seed("role-loss-at-dispatch");
     let reservation = engine
         .authorize(write_request())
         .expect("an allowed write reserves");
-    let guarded = engine
-        .clone()
-        .with_connector_home_guard(Arc::new(|_| Some(json!({"holder": "elsewhere"}))));
+    let guarded = engine.clone().with_dispatch_guard(Arc::new(|_| {
+        Some(Denial::GithubWatchNotHeld {
+            state: json!({"holder": "elsewhere"}),
+        })
+    }));
     let outcome = guarded.revalidate_and_dispatch(&reservation);
     assert!(
-        matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "connector_home_not_held"),
+        matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "github_watch_not_held"),
         "{outcome:?}"
     );
     let audit = engine.store().list_audit("direct").expect("audit");
     assert!(
         audit
             .iter()
-            .any(|row| row.reason_code == "connector_home_not_held"
+            .any(|row| row.reason_code == "github_watch_not_held"
                 && row.outcome.as_deref() == Some("not_sent")),
         "the refusal is audited: {audit:?}"
     );
@@ -3599,7 +3601,7 @@ fn a_connector_home_trip_at_dispatch_abandons_and_audits_the_reservation() {
 }
 
 #[test]
-fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
+fn role_loss_during_vault_read_keeps_approval_unconsumed() {
     use std::sync::atomic::AtomicBool;
 
     struct LoseHome(Arc<AtomicBool>);
@@ -3620,8 +3622,10 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
         Arc::new(LoseHome(held.clone())),
         Arc::clone(seed_engine.transport()),
     )
-    .with_connector_home_guard(Arc::new(move |_| {
-        (!held.load(Ordering::SeqCst)).then(|| json!({"state":"not_held"}))
+    .with_dispatch_guard(Arc::new(move |_| {
+        (!held.load(Ordering::SeqCst)).then(|| Denial::GithubWatchNotHeld {
+            state: json!({"state":"not_held"}),
+        })
     }));
     let reservation = engine
         .authorize(AuthorizationRequest::new("direct", "conn-1", action, args).approved_from(&id))
@@ -3630,7 +3634,7 @@ fn connector_home_loss_during_vault_read_keeps_approval_unconsumed() {
     let outcome = engine.revalidate_and_dispatch(&reservation);
 
     assert!(
-        matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "connector_home_not_held"),
+        matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "github_watch_not_held"),
         "{outcome:?}"
     );
     assert!(engine.transport().requests().is_empty());

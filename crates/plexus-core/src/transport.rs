@@ -55,8 +55,8 @@ pub(crate) fn with_github_watch_leg<T>(
 }
 
 /// Fence each outbound leg after its local preparation and connection locks.
-/// The gate is asked with the leg's connection id, so it can admit acts that
-/// need no connector-home lease without a permit or a timeout clamp.
+/// The gate is asked with the leg's connection id. It admits a leg that needs
+/// no fleet role without a permit or a timeout clamp.
 /// Dropping the returned permit tells the lease holder the leg has settled.
 #[derive(Clone, Default)]
 pub struct VendorLegGate(Option<Arc<AdmitLeg>>);
@@ -307,8 +307,8 @@ pub struct TransportResponse {
 }
 
 impl TransportResponse {
-    pub(crate) fn connector_home_refusal(message: String) -> Self {
-        let mut refusal = Self::vendor_error("connector_home_not_held").not_sent();
+    pub(crate) fn github_watch_refusal(message: String) -> Self {
+        let mut refusal = Self::vendor_error(crate::governance::GITHUB_WATCH_NOT_HELD).not_sent();
         refusal.error_message = Some(message);
         refusal
     }

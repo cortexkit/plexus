@@ -642,8 +642,8 @@ fn a_passing_failure_keeps_a_held_approval_waiting_until_it_clears() {
 }
 
 /// A held approval whose re-authorization is refused for a passing reason
-/// (here this instance does not hold the connector home) stays waiting rather
-/// than being retired, and runs once an instance that does hold it retries.
+/// (here the dispatch guard reports a lost role) stays waiting rather than
+/// being retired, and runs once an engine whose guard admits it retries.
 #[test]
 fn a_passing_refusal_at_reauthorization_keeps_a_held_approval_waiting() {
     let fixture = fixture("passing-refusal");
@@ -654,16 +654,17 @@ fn a_passing_refusal_at_reauthorization_keeps_a_held_approval_waiting() {
         .approve_request("direct", &request_id, "direct")
         .expect("decided");
     fixture.reader.answer(Ok(live(scope(true))));
-    let elsewhere = fixture
-        .engine
-        .clone()
-        .with_connector_home_guard(Arc::new(|_| Some(json!({"holder": "another instance"}))));
+    let elsewhere = fixture.engine.clone().with_dispatch_guard(Arc::new(|_| {
+        Some(plexus_core::Denial::GithubWatchNotHeld {
+            state: json!({"holder": "another instance"}),
+        })
+    }));
     assert_eq!(elsewhere.retry_waiting_approvals(16), 1);
     let held = fixture.request(&request_id);
     assert_eq!(
         (held.status.as_str(), held.scope_outcome.as_deref()),
         ("approved", Some("approved_waiting")),
-        "a connector-home refusal must not retire the approval"
+        "a guard refusal must not retire the approval"
     );
     assert_eq!(fixture.sent(), 0);
 

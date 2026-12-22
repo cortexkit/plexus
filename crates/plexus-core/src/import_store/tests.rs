@@ -174,7 +174,7 @@ fn waiting_searches_do_not_survive_store_copy() {
 }
 
 #[test]
-fn connector_home_generation_survives_store_cutover() {
+fn role_generation_survives_store_cutover() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
     source.migrate("plexus", MIGRATIONS).unwrap();
@@ -207,22 +207,24 @@ fn connector_home_generation_survives_store_cutover() {
 }
 
 #[test]
-fn connector_home_generation_refuses_regression_after_reopen() {
+fn role_generation_refuses_regression_after_reopen() {
     let f = Fixture::new();
     let descriptor = descriptor(&f.from).unwrap();
     let store = crate::storage::PlexusStore::open(&descriptor).unwrap();
     assert!(store
-        .observe_connector_home_generation(u64::MAX - 1)
+        .observe_role_generation("watch.github", u64::MAX - 1)
         .unwrap());
     drop(store);
     let store = crate::storage::PlexusStore::open(&descriptor).unwrap();
-    assert!(!store.observe_connector_home_generation(0).unwrap());
+    assert!(!store.observe_role_generation("watch.github", 0).unwrap());
     assert!(store
-        .observe_connector_home_generation(u64::MAX - 1)
+        .observe_role_generation("watch.github", u64::MAX - 1)
         .unwrap());
-    assert!(store.observe_connector_home_generation(u64::MAX).unwrap());
+    assert!(store
+        .observe_role_generation("watch.github", u64::MAX)
+        .unwrap());
     assert!(!store
-        .observe_connector_home_generation(u64::MAX - 1)
+        .observe_role_generation("watch.github", u64::MAX - 1)
         .unwrap());
 }
 

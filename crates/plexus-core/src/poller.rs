@@ -1434,7 +1434,7 @@ pub(crate) fn strategy_for(
     }
 }
 
-pub(crate) const CONNECTOR_HOME_NOT_HELD: &str = "connector_home_not_held";
+pub(crate) use crate::governance::GITHUB_WATCH_NOT_HELD;
 /// Deferral reason for a poll that held back a vendor leg because its
 /// scheduler is stopping.
 pub(crate) const SCHEDULER_STOPPING: &str = "scheduler_stopping";
@@ -1446,8 +1446,8 @@ pub enum PollCycle {
     /// The vendor read completed and its events were committed atomically with
     /// the cursor advance.
     Completed { inserted: usize, duplicates: usize },
-    /// Quota, the pass budget, or this machine losing the connector-home role
-    /// (only that machine may poll vendors) stopped the poll without advancing
+    /// Quota, the pass budget, or this computer losing the `watch.github` role
+    /// (only its holder polls GitHub) stopped the poll without advancing
     /// its cursor or growing its failure streak. The watch stays due.
     Deferred { reason: String },
     /// The vendor returned a definitive failure (5xx, timeout, throttle). The
@@ -2737,18 +2737,16 @@ where
                     code: failure.code(),
                 }
             }
-            GovernedReadFailure::Denied(Denial::ConnectorHomeNotHeld { .. }) => {
-                PollCycle::Deferred {
-                    reason: CONNECTOR_HOME_NOT_HELD.into(),
-                }
-            }
+            GovernedReadFailure::Denied(Denial::GithubWatchNotHeld { .. }) => PollCycle::Deferred {
+                reason: GITHUB_WATCH_NOT_HELD.into(),
+            },
             GovernedReadFailure::Denied(ref denial) => {
                 self.suspend(principal, subscription_id, denial.reason_code())
             }
             GovernedReadFailure::NotSent { ref code, .. }
                 if matches!(
                     code.as_str(),
-                    "poll_pass_budget" | CONNECTOR_HOME_NOT_HELD | SCHEDULER_STOPPING
+                    "poll_pass_budget" | GITHUB_WATCH_NOT_HELD | SCHEDULER_STOPPING
                 ) =>
             {
                 PollCycle::Deferred {

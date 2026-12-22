@@ -1,6 +1,6 @@
 use super::{
     aft_import_selectors, import_handle, invoke_selectors, resolve_repositories,
-    InstallationReader, InventoryHandle, WRITES,
+    InstallationReader, InventoryHandle, AGENT_NOT_LOCAL, WRITES,
 };
 use crate::github::credential::app_reference;
 use crate::storage::{github_store::GithubImportRow, PlexusStore};
@@ -72,16 +72,26 @@ impl AttestedApp<'_> {
     /// repositories through the vault proves the App installation is usable.
     /// There are no bound repositories to check yet. Commit that proof with
     /// the handle so policy apply cannot use a handle whose probe failed.
+    ///
+    /// `lives_here` asks Agents and Projects whether the Fonso lives on this
+    /// computer. It is asked before the vault read and again after it, because
+    /// that read can last long enough for the Fonso to move away.
     pub fn import(
         &self,
         store: &PlexusStore,
         reader: &dyn InstallationReader,
         now: i64,
-        held: &dyn Fn() -> bool,
+        lives_here: &dyn Fn() -> bool,
     ) -> Result<AttestedImport, String> {
+        if !lives_here() {
+            return Err(AGENT_NOT_LOCAL.into());
+        }
         let item = self.inventory_handle();
         let mut handle = import_handle(&item);
-        let proven = resolve_repositories(reader, &item, held).is_ok();
+        let proven = resolve_repositories(reader, &item).is_ok();
+        if !lives_here() {
+            return Err(AGENT_NOT_LOCAL.into());
+        }
         if proven {
             handle.status = "enabled".into();
             handle.proven_at = Some(now);
@@ -98,7 +108,6 @@ impl AttestedApp<'_> {
                     policies: Vec::new(),
                 },
                 (!proven).then(|| now.saturating_add(REPROBE_INTERVAL_MS)),
-                held,
             )
             .map_err(|_| "import_store_failed")??;
         if created {
@@ -114,18 +123,21 @@ impl AttestedApp<'_> {
         store: &PlexusStore,
         reader: &dyn InstallationReader,
         now: i64,
-        held: &dyn Fn() -> bool,
+        lives_here: &dyn Fn() -> bool,
     ) -> Result<bool, cortexkit_store::StoreError> {
+        if !lives_here() {
+            return Ok(false);
+        }
         let item = self.inventory_handle();
         let handle = import_handle(&item);
         let next = now.saturating_add(REPROBE_INTERVAL_MS);
-        let Some(claim) = store.claim_attested_probe(&handle, now, next, held)? else {
+        let Some(claim) = store.claim_attested_probe(&handle, now, next)? else {
             return Ok(false);
         };
-        if resolve_repositories(reader, &item, held).is_err() {
+        if resolve_repositories(reader, &item).is_err() || !lives_here() {
             return Ok(false);
         }
-        store.complete_attested_probe(&handle, claim, now, held)
+        store.complete_attested_probe(&handle, claim, now)
     }
 
     fn inventory_handle(&self) -> InventoryHandle {

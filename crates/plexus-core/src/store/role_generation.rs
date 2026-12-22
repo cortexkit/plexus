@@ -1,6 +1,7 @@
-use super::*;
+//! Highest lease generation seen for each fleet role, `watch.github` among
+//! them. The table is named after a role that no longer exists.
 
-const ROLE: &str = "connector_home";
+use super::*;
 
 fn highest(conn: &rusqlite::Connection, role: &str) -> rusqlite::Result<Option<u64>> {
     conn.query_row(
@@ -20,13 +21,9 @@ fn highest(conn: &rusqlite::Connection, role: &str) -> rusqlite::Result<Option<u
 }
 
 impl PlexusStore {
-    /// Compare and advance the connector-home fence without losing a wire u64
-    /// to SQLite's signed integer range. A failed fence never grants admission.
-    pub fn observe_connector_home_generation(&self, generation: u64) -> Result<bool, StoreError> {
-        self.observe_role_generation(ROLE, generation)
-    }
-
-    /// Each role has an independent generation fence.
+    /// Compare and advance one role's generation fence without losing a wire
+    /// u64 to SQLite's signed integer range. A failed fence never grants
+    /// admission, and each role has its own.
     pub fn observe_role_generation(&self, role: &str, generation: u64) -> Result<bool, StoreError> {
         let accepted = self.inner.with_conn_fenced(|conn| {
             if let Some(previous) = highest(conn, role)? {

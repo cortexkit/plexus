@@ -1,4 +1,4 @@
-//! Durable decisions owned by the connector-home GitHub bot reconciler.
+//! Durable decisions owned by the GitHub bot reconciler.
 
 use super::{now_ms, PlexusStore, StoreError};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};

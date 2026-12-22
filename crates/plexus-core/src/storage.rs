@@ -171,17 +171,14 @@ pub use types_store::*;
 
 #[path = "store/connections.rs"]
 mod connections_store;
-#[path = "store/connector_home_generation.rs"]
-mod connector_home_generation;
-#[path = "store/connector_home_lease.rs"]
-mod connector_home_lease;
+#[path = "store/role_generation.rs"]
+mod role_generation;
 use connections_store::{
     connection_admin_grant_on_conn, encode_reference_binding, revoke_connection_on_conn,
 };
 #[cfg(test)]
 use connections_store::{decode_connection_binding, CONNECTION_KEYED_TABLES};
 pub(crate) use connections_store::{is_reference_binding, removed_binding_error};
-pub use connector_home_lease::{search_app_key, ConnectorHomeLease, GithubIdentities};
 
 #[path = "store/ceremony.rs"]
 mod ceremony_store;

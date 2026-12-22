@@ -23,10 +23,9 @@ impl PlexusStore {
         handle: &GithubHandle,
         now: i64,
         next_probe_at_ms: i64,
-        held: &dyn Fn() -> bool,
     ) -> Result<Option<ProbeClaim>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            if !held() {
+            if super::agent_move::bot_move_gate(conn, &handle.agent_id)?.is_some() {
                 return Ok(None);
             }
             let claim = conn.query_row(
@@ -45,9 +44,6 @@ impl PlexusStore {
                     "UPDATE github_attested_probe SET next_probe_at_ms=?2 WHERE app_handle_id=?1",
                     params![handle.app_handle_id, next_probe_at_ms],
                 )?;
-                if !held() {
-                    return Err(rusqlite::Error::InvalidQuery);
-                }
             }
             Ok(claim)
         })
@@ -60,10 +56,9 @@ impl PlexusStore {
         handle: &GithubHandle,
         claim: ProbeClaim,
         proven_at: i64,
-        held: &dyn Fn() -> bool,
     ) -> Result<bool, StoreError> {
         let wrote = self.inner.with_overview_write(|conn| {
-            if !held() {
+            if super::agent_move::bot_move_gate(conn, &handle.agent_id)?.is_some() {
                 return Ok(false);
             }
             let wrote = conn.execute(
@@ -78,9 +73,6 @@ impl PlexusStore {
             )? != 0;
             if wrote {
                 conn.execute("DELETE FROM github_attested_probe WHERE app_handle_id=?1", [&handle.app_handle_id])?;
-                if !held() {
-                    return Err(rusqlite::Error::InvalidQuery);
-                }
             }
             Ok(wrote)
         })?;
@@ -152,7 +144,7 @@ mod tests {
 
         seed_pending();
         let claim = store
-            .claim_attested_probe(&handle, 1, 901, &|| true)
+            .claim_attested_probe(&handle, 1, 901)
             .unwrap()
             .unwrap();
         // An operator may disable a handle before its first successful proof.
@@ -166,11 +158,9 @@ mod tests {
             })
             .unwrap();
         assert_no_marker(&store);
-        assert!(!store
-            .complete_attested_probe(&handle, claim, 2, &|| true)
-            .unwrap());
+        assert!(!store.complete_attested_probe(&handle, claim, 2).unwrap());
         assert!(store
-            .claim_attested_probe(&handle, 1_000, 1_900, &|| true)
+            .claim_attested_probe(&handle, 1_000, 1_900)
             .unwrap()
             .is_none());
         assert_eq!(
@@ -207,13 +197,11 @@ mod tests {
         seed_pending();
         assert!(store.take_github_bot_binding_wake());
         let claim = store
-            .claim_attested_probe(&handle, 1, 901, &|| true)
+            .claim_attested_probe(&handle, 1, 901)
             .unwrap()
             .unwrap();
         assert!(!store.take_github_bot_binding_wake());
-        assert!(store
-            .complete_attested_probe(&handle, claim, 2, &|| true)
-            .unwrap());
+        assert!(store.complete_attested_probe(&handle, claim, 2).unwrap());
         assert!(
             store.take_github_bot_binding_wake(),
             "an enabled handle must wake the reconciler"

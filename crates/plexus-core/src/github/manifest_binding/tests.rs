@@ -439,7 +439,7 @@ struct Reader {
     calls: Cell<usize>,
     snapshots: std::cell::RefCell<Vec<InstallationRepositories>>,
     fail_handle: std::cell::RefCell<Option<String>>,
-    drop_home: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    move_away: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 impl Reader {
     fn new() -> Self {
@@ -447,7 +447,7 @@ impl Reader {
             calls: Cell::new(0),
             snapshots: std::cell::RefCell::new(vec![listing(&[REPO])]),
             fail_handle: Default::default(),
-            drop_home: Default::default(),
+            move_away: Default::default(),
         }
     }
 }
@@ -457,8 +457,8 @@ impl InstallationReader for Reader {
         if self.fail_handle.borrow().as_deref() == Some(credential_id) {
             return Err("installation_repositories_github_unavailable".into());
         }
-        if let Some(home) = self.drop_home.borrow().as_ref() {
-            home.store(false, Ordering::SeqCst);
+        if let Some(here) = self.move_away.borrow().as_ref() {
+            here.store(false, Ordering::SeqCst);
         }
         self.snapshots
             .borrow()
@@ -511,21 +511,28 @@ struct Fixture {
     vault: Vault,
     cards: Cards,
     reader: Reader,
-    held: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    gate: Box<dyn Fn() -> bool>,
+    lives_here: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Fonsos that Agents and Projects places on another computer.
+    elsewhere: std::rc::Rc<std::cell::RefCell<BTreeSet<String>>>,
+    gate: Box<dyn Fn(&str) -> bool>,
     progress: Progress,
 }
 impl Fixture {
     fn new() -> Self {
-        let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let gate = held.clone();
+        let lives_here = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gate = lives_here.clone();
+        let elsewhere = std::rc::Rc::new(std::cell::RefCell::new(BTreeSet::<String>::new()));
+        let remote = elsewhere.clone();
         Self {
             store: store(),
             vault: Vault::new(),
             cards: Cards::new(),
             reader: Reader::new(),
-            held,
-            gate: Box::new(move || gate.load(Ordering::SeqCst)),
+            lives_here,
+            elsewhere,
+            gate: Box::new(move |agent| {
+                gate.load(Ordering::SeqCst) && !remote.borrow().contains(agent)
+            }),
             progress: Progress::default(),
         }
     }
@@ -535,7 +542,7 @@ impl Fixture {
             vault: &self.vault,
             cards: &self.cards,
             reader: &self.reader,
-            held: self.gate.as_ref(),
+            lives_here: self.gate.as_ref(),
             progress: &mut self.progress,
         }
     }
@@ -1064,14 +1071,14 @@ fn installation_listing_does_not_prepare_an_app_credential() {
     let vault = std::sync::Arc::new(Vault::new());
     let reader = crate::github::control::VaultInstallationReader::new(vault.clone());
     let cards = Cards::new();
-    let held = || true;
+    let lives_here = |_: &str| true;
     let mut progress = Progress::default();
     ApprovalPass {
         store: &store,
         vault: vault.as_ref(),
         cards: &cards,
         reader: &reader,
-        held: &held,
+        lives_here: &lives_here,
         progress: &mut progress,
     }
     .discover(NOW)
@@ -1100,16 +1107,16 @@ fn unavailable_card_kind_sends_no_propose_request() {
 }
 
 #[test]
-fn connector_home_fences_every_effect_and_disabled_is_dormant() {
+fn a_fonso_living_elsewhere_has_no_effects_here_and_disabled_is_dormant() {
     let mut f = Fixture::new();
-    f.held.store(false, Ordering::SeqCst);
+    f.lives_here.store(false, Ordering::SeqCst);
     f.discover();
     f.notice();
     f.pass().follow_ready(NOW).unwrap();
     assert_eq!(f.reader.calls.get(), 0);
     assert!(f.vault.calls.lock().unwrap().is_empty());
     assert!(f.store.github_manifest_bindings().unwrap().is_empty());
-    f.held.store(true, Ordering::SeqCst);
+    f.lives_here.store(true, Ordering::SeqCst);
     *f.vault.reply.lock().unwrap() = sample("refusal.one_tap_disabled");
     f.discover();
     f.discover();
@@ -1434,9 +1441,32 @@ fn process_restart_reopens_the_saved_proposal_without_refiling_its_card() {
 }
 
 #[test]
-fn claim_loss_during_listing_prevents_proposal_and_local_progress() {
+fn a_pending_proposal_of_a_fonso_elsewhere_does_not_hold_back_local_bots() {
     let mut f = Fixture::new();
-    *f.reader.drop_home.borrow_mut() = Some(f.held.clone());
+    let earlier = f.add_earlier_handle();
+    let mut stale = BindingRecord::observed(&earlier, "org/elsewhere");
+    stale.state = "pending".into();
+    assert!(f.store.save_github_manifest_binding(&stale, None).unwrap());
+    *f.reader.fail_handle.borrow_mut() = Some(earlier.credential_reference.clone());
+
+    f.discover();
+    assert_eq!(f.cards.filed.get(), 0, "one unanswered proposal at a time");
+
+    f.elsewhere.borrow_mut().insert(earlier.agent_id.clone());
+    let reads = f.reader.calls.get();
+    f.discover();
+    assert_eq!(f.cards.filed.get(), 1, "the local bot's card is filed");
+    assert_eq!(
+        f.reader.calls.get(),
+        reads + 1,
+        "only the local bot is read"
+    );
+}
+
+#[test]
+fn a_move_during_listing_prevents_proposal_and_local_progress() {
+    let mut f = Fixture::new();
+    *f.reader.move_away.borrow_mut() = Some(f.lives_here.clone());
     f.discover();
     assert_eq!(f.reader.calls.get(), 1);
     assert_eq!(f.vault.proposals(), 0);

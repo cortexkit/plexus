@@ -754,7 +754,7 @@ impl RestTransport {
             .unwrap_or_else(Instant::now);
         let leg = match self.leg_gate.enter(&request.connection_id) {
             Ok(permit) => permit,
-            Err(message) => return TransportResponse::connector_home_refusal(message),
+            Err(message) => return TransportResponse::github_watch_refusal(message),
         };
         let target = if config.private_endpoint {
             ConnectTarget::PrivateConnection(&request.connection_id)

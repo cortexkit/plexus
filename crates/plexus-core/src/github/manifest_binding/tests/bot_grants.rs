@@ -1,8 +1,14 @@
 use super::*;
+use crate::agent_registry::BotResidence;
 use crate::github::agent_policy::{
     bot_grants::{decode_active, ActiveBotGrants},
     AgentPolicy,
 };
+use crate::storage::github_bot_grants::{BindingsKept, RoutingMode};
+
+fn local(_: &str) -> BotResidence {
+    BotResidence::Local
+}
 
 fn grants_view(repositories: &[&str]) -> ActiveBotGrants {
     decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
@@ -20,6 +26,7 @@ fn one_tap_leaves_card_filing_to_the_vault_and_binds_from_the_view() {
                 bindings: vec![],
             },
             None,
+            &local,
         )
         .unwrap()
         .unwrap();
@@ -48,7 +55,7 @@ fn one_tap_leaves_card_filing_to_the_vault_and_binds_from_the_view() {
     assert!(!f.bound());
 
     f.store
-        .observe_github_bot_grants(&grants_view(&[REPO]), None)
+        .observe_github_bot_grants(&grants_view(&[REPO]), None, &local)
         .unwrap()
         .unwrap();
     assert!(f.bound());
@@ -93,7 +100,7 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
             {"service":"github","agent":"new-holder","identity":"github_app:new-bot","resources":["octo-owner/new-bot"]}
         ]}})).unwrap();
         store
-            .observe_github_bot_grants(&view, Some(&policy))
+            .observe_github_bot_grants(&view, Some(&policy), &local)
             .unwrap()
             .unwrap();
         assert!(store
@@ -102,7 +109,7 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
             .is_some());
         let before = store.github_repo_binding_generation().unwrap();
         store
-            .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy))
+            .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy), &local)
             .unwrap()
             .unwrap();
         assert_eq!(store.github_handle_for_repo(REPO).unwrap().is_some(), apply);
@@ -134,7 +141,7 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
 fn invalid_grants_view_does_not_replace_any_of_the_previous_bindings() {
     let store = store();
     store
-        .observe_github_bot_grants(&grants_view(&[REPO]), None)
+        .observe_github_bot_grants(&grants_view(&[REPO]), None, &local)
         .unwrap()
         .unwrap();
     let before = store.github_repo_binding_generation().unwrap();
@@ -143,9 +150,10 @@ fn invalid_grants_view_does_not_replace_any_of_the_previous_bindings() {
         {"service":"github","agent":"not-imported","identity":"github_app:unknown","resources":["octo-owner/other"]}
     ]}})).unwrap();
     let error = store
-        .observe_github_bot_grants(&bad, None)
+        .observe_github_bot_grants(&bad, None, &local)
         .unwrap()
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("handle_not_imported"), "{error}");
     assert_eq!(store.github_repo_binding_generation().unwrap(), before);
     assert!(store.github_handle_for_repo(REPO).unwrap().is_some());
@@ -153,4 +161,158 @@ fn invalid_grants_view_does_not_replace_any_of_the_previous_bindings() {
         .github_handle_for_repo("octo-owner/alternate")
         .unwrap()
         .is_none());
+}
+
+const ELSEWHERE_REPO: &str = "octo-owner/elsewhere";
+
+/// The bot in the store plus one that isn't imported here.
+fn bindings_with_an_unimported_bot(repository: &str) -> Value {
+    json!([
+        {"service":"github","agent":AGENT,"identity":format!("github_app:{SLUG}"),"resources":[repository]},
+        {"service":"github","agent":"agent-elsewhere","identity":"github_app:elsewhere","resources":[ELSEWHERE_REPO]}
+    ])
+}
+
+fn view_with_an_unimported_bot(repository: &str) -> ActiveBotGrants {
+    decode_active(json!({"result":{"mode":"grants","generation":2,
+        "bindings":bindings_with_an_unimported_bot(repository)}}))
+    .unwrap()
+}
+
+fn bound_here(store: &PlexusStore, repository: &str) -> bool {
+    store.github_handle_for_repo(repository).unwrap().is_some()
+}
+
+#[test]
+fn a_listed_bot_living_elsewhere_does_not_stop_the_other_bindings() {
+    for residence in [
+        || BotResidence::Remote(None),
+        || BotResidence::Archived(None),
+        || BotResidence::Moving,
+    ] {
+        let store = store();
+        store
+            .observe_github_bot_grants(&grants_view(&[REPO, ELSEWHERE_REPO]), None, &local)
+            .unwrap()
+            .unwrap();
+
+        let asked = RefCell::new(Vec::new());
+        store
+            .observe_github_bot_grants(
+                &view_with_an_unimported_bot("octo-owner/alternate"),
+                None,
+                &|agent| {
+                    asked.borrow_mut().push(agent.to_owned());
+                    residence()
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(*asked.borrow(), ["agent-elsewhere"]);
+        assert!(bound_here(&store, "octo-owner/alternate"));
+        assert!(!bound_here(&store, REPO));
+        assert!(
+            !bound_here(&store, ELSEWHERE_REPO),
+            "the repository went to the bot on the other computer"
+        );
+    }
+}
+
+#[test]
+fn an_imported_but_disabled_bot_living_elsewhere_is_skipped_too() {
+    let store = store();
+    let mut released = handle();
+    released.app_handle_id = "elsewhere".into();
+    released.agent_id = "agent-elsewhere".into();
+    released.credential_reference = "github_app:elsewhere".into();
+    released.connection_id = "released-connection".into();
+    released.status = "disabled".into();
+    store
+        .insert_connection(
+            "direct",
+            &released.connection_id,
+            "github_rest",
+            "active",
+            &json!({}),
+        )
+        .unwrap();
+    store.put_github_handle(&released).unwrap();
+    let view = view_with_an_unimported_bot(REPO);
+    assert!(store
+        .observe_github_bot_grants(&view, None, &local)
+        .unwrap()
+        .unwrap_err()
+        .to_string()
+        .contains("handle_disabled"));
+    store
+        .observe_github_bot_grants(&view, None, &|_| BotResidence::Remote(None))
+        .unwrap()
+        .unwrap();
+    assert!(bound_here(&store, REPO));
+}
+
+#[test]
+fn unknown_residence_keeps_the_previous_bindings_until_it_is_answered() {
+    let store = store();
+    store
+        .observe_github_bot_grants(&grants_view(&[REPO]), None, &local)
+        .unwrap()
+        .unwrap();
+    let before = store.github_repo_binding_generation().unwrap();
+    let view = view_with_an_unimported_bot("octo-owner/alternate");
+    assert_eq!(
+        store
+            .observe_github_bot_grants(&view, None, &|_| BotResidence::Unavailable)
+            .unwrap(),
+        Err(BindingsKept::ResidenceUnknown {
+            agent: "agent-elsewhere".into()
+        })
+    );
+    assert_eq!(store.github_repo_binding_generation().unwrap(), before);
+    assert!(bound_here(&store, REPO));
+    assert_eq!(store.github_bot_routing_mode(), RoutingMode::Grants);
+
+    store
+        .observe_github_bot_grants(&view, None, &|_| BotResidence::Remote(None))
+        .unwrap()
+        .unwrap();
+    assert!(bound_here(&store, "octo-owner/alternate"));
+}
+
+#[test]
+fn a_return_to_policy_mode_skips_a_bot_living_elsewhere() {
+    let policy = AgentPolicy::parse(
+        &json!({"schema":"ck-agent-policy/v1","version":1,"issued_at_unix_secs":1,
+            "root_key_id":"56fae12f77164627","rule_sets":{},
+            "bindings":bindings_with_an_unimported_bot(REPO)})
+        .to_string(),
+    )
+    .unwrap();
+    let store = store();
+    store.set_github_policy_apply(true).unwrap();
+    store
+        .observe_github_bot_grants(&grants_view(&["octo-owner/grants-only"]), None, &local)
+        .unwrap()
+        .unwrap();
+
+    let back = |residence: &dyn Fn(&str) -> BotResidence| {
+        store
+            .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy), residence)
+            .unwrap()
+    };
+    assert!(matches!(
+        back(&|_| BotResidence::Unavailable),
+        Err(BindingsKept::ResidenceUnknown { .. })
+    ));
+    assert!(bound_here(&store, "octo-owner/grants-only"));
+    assert_eq!(store.github_bot_routing_mode(), RoutingMode::Fenced);
+    assert!(matches!(back(&local), Err(BindingsKept::Refused(_))));
+
+    back(&|_| BotResidence::Remote(None)).unwrap();
+    assert_eq!(store.github_bot_routing_mode(), RoutingMode::Policy);
+    assert!(bound_here(&store, REPO));
+    assert!(!bound_here(&store, "octo-owner/grants-only"));
+    // With policy mode restored, nothing asks where a Fonso lives.
+    back(&|_| panic!("policy mode doesn't rebuild bindings")).unwrap();
 }

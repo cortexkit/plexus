@@ -176,7 +176,7 @@ fn pr_ready_fixture_waits_for_credential_preparation_before_each_http_leg() {
 }
 
 #[test]
-fn connector_home_loss_during_bot_token_preparation_skips_the_write_leg() {
+fn a_guard_refusal_during_bot_token_preparation_skips_the_write_leg() {
     let calls = Arc::new(AtomicUsize::new(0));
     let mints = calls.clone();
     let mut run = ReadyRun::with_token(
@@ -187,12 +187,9 @@ fn connector_home_loss_during_bot_token_preparation_skips_the_write_leg() {
             Ok(ready_token())
         },
     );
-    run.engine = run
-        .engine
-        .clone()
-        .with_connector_home_guard(Arc::new(move |_| {
-            (calls.load(Ordering::SeqCst) >= 2).then(|| json!({"state":"not_held"}))
-        }));
+    run.engine = run.engine.clone().with_dispatch_guard(Arc::new(move |_| {
+        (calls.load(Ordering::SeqCst) >= 2).then_some(plexus_core::Denial::RequestDeadlineExceeded)
+    }));
 
     let reply = run.call_raw(&request(false), "lose-home");
 

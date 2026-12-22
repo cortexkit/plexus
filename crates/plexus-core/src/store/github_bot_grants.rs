@@ -5,10 +5,11 @@ use super::{
     github_store::{policy_apply, rewrite_filters},
     PlexusStore, StoreError,
 };
+use crate::agent_registry::BotResidence;
 use crate::github::agent_policy::{
     bot_grants::ActiveBotGrants,
     plan::{self, Source, StoreView},
-    AgentPolicy,
+    AgentPolicy, Binding,
 };
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,36 @@ pub enum RoutingMode {
     Policy,
     Fenced,
     Grants,
+}
+
+/// Why a vault view left this computer's repository bindings unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BindingsKept {
+    /// Agents and Projects couldn't say whether a listed bot that isn't set up
+    /// here should be. The view is still good, so read it again soon.
+    ResidenceUnknown { agent: String },
+    /// The view itself, or a bot that lives here, isn't ready.
+    Refused(String),
+}
+
+impl std::fmt::Display for BindingsKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ResidenceUnknown { agent } => write!(
+                f,
+                "agent {agent:?} has no usable bot here and Agents and Projects can't say where it lives"
+            ),
+            Self::Refused(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// Where the Fonso of a listed bot lives, asked only for a bot with no enabled
+/// handle here.
+enum Home {
+    Here,
+    Elsewhere,
+    Unknown,
 }
 
 pub(super) fn last_seen_grants(conn: &Connection) -> rusqlite::Result<bool> {
@@ -37,11 +68,19 @@ impl PlexusStore {
             .unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Apply the vault's current bindings to this computer's store.
+    ///
+    /// The vault can list a bot whose Fonso lives on another computer. Such a
+    /// bot isn't set up here, and it doesn't stop the others from updating.
+    /// `residence` answers where the Fonso of a listed bot without an enabled
+    /// handle lives now. It is asked before any store lock is taken.
     pub fn observe_github_bot_grants(
         &self,
         active: &ActiveBotGrants,
         policy: Option<&AgentPolicy>,
-    ) -> Result<Result<(), String>, StoreError> {
+        residence: &dyn Fn(&str) -> BotResidence,
+    ) -> Result<Result<(), BindingsKept>, StoreError> {
+        let homes = self.homes_of_unusable_bots(active, policy, residence)?;
         let mut routing = self
             .github_bot_routing
             .write()
@@ -57,7 +96,8 @@ impl PlexusStore {
                 } => {
                     record_mode(conn, "grants", Some(epoch_to_sql(*generation)))?;
                     let before = policy_apply::read_view(conn)?;
-                    let (applied, changed) = reconcile(conn, Source::Grants(bindings), &before)?;
+                    let (applied, changed) =
+                        reconcile(conn, Source::Grants(bindings), &before, &homes)?;
                     if applied.is_ok() {
                         super::github_manifest_binding::close_grants_bound(conn)?;
                     }
@@ -72,7 +112,9 @@ impl PlexusStore {
                             return Ok((
                                 (
                                     RoutingMode::Fenced,
-                                    Err("waiting for signed policy after vault rollback".into()),
+                                    Err(BindingsKept::Refused(
+                                        "waiting for signed policy after vault rollback".into(),
+                                    )),
                                     false,
                                 ),
                                 false,
@@ -82,7 +124,7 @@ impl PlexusStore {
                         // A rollback can return the policy version already applied before
                         // the switch. Rebase bindings without replaying its grant changes.
                         let (applied, rebased) =
-                            reconcile(conn, Source::Rollback(&policy.bindings), &before)?;
+                            reconcile(conn, Source::Rollback(&policy.bindings), &before, &homes)?;
                         if let Err(error) = applied {
                             return Ok(((RoutingMode::Fenced, Err(error), false), false));
                         }
@@ -101,6 +143,49 @@ impl PlexusStore {
         }
         Ok(applied)
     }
+
+    fn homes_of_unusable_bots(
+        &self,
+        active: &ActiveBotGrants,
+        policy: Option<&AgentPolicy>,
+        residence: &dyn Fn(&str) -> BotResidence,
+    ) -> Result<BTreeMap<String, Home>, StoreError> {
+        let listed: &[Binding] = match (active, policy) {
+            (ActiveBotGrants::Grants { bindings, .. }, _) => bindings,
+            (ActiveBotGrants::Policy, Some(policy)) => &policy.bindings,
+            (ActiveBotGrants::Policy, None) => &[],
+        };
+        let unusable = self.inner.with_read(|conn| {
+            // Policy mode rebuilds bindings only on the way back from grants.
+            if matches!(active, ActiveBotGrants::Policy) && !last_seen_grants(conn)? {
+                return Ok(BTreeSet::new());
+            }
+            let mut enabled = conn.prepare(
+                "SELECT EXISTS(SELECT 1 FROM github_app_handle
+                  WHERE credential_reference=?1 AND status='enabled')",
+            )?;
+            let mut unusable = BTreeSet::new();
+            for binding in listed {
+                if !enabled.query_row([&binding.identity], |row| row.get(0))? {
+                    unusable.insert(binding.agent.as_str());
+                }
+            }
+            Ok(unusable)
+        })?;
+        Ok(unusable
+            .into_iter()
+            .map(|agent| {
+                let home = match residence(agent) {
+                    BotResidence::Local => Home::Here,
+                    BotResidence::Remote(_) | BotResidence::Archived(_) | BotResidence::Moving => {
+                        Home::Elsewhere
+                    }
+                    BotResidence::Unavailable => Home::Unknown,
+                };
+                (agent.to_owned(), home)
+            })
+            .collect())
+    }
 }
 
 fn record_mode(conn: &Connection, mode: &str, generation: Option<i64>) -> rusqlite::Result<()> {
@@ -117,18 +202,40 @@ fn reconcile(
     conn: &Connection,
     source: Source<'_>,
     before: &StoreView,
-) -> rusqlite::Result<(Result<(), String>, bool)> {
+    homes: &BTreeMap<String, Home>,
+) -> rusqlite::Result<(Result<(), BindingsKept>, bool)> {
     let plan = plan::derive(source, before, super::now_ms());
     let mut desired = BTreeMap::new();
     for row in plan.agents {
-        if row.held.is_some() || !row.conflicts.is_empty() {
+        let home = match row.held {
+            // A handle disabled after its Fonso was looked up has no answer.
+            Some(_) => homes.get(&row.agent).unwrap_or(&Home::Unknown),
+            None => &Home::Here,
+        };
+        // A repository this view hands to a bot elsewhere can still be bound
+        // to a local bot. That binding goes, because the view no longer lists
+        // it under the local bot. Any other conflict makes the view unusable.
+        let refused = row.conflicts.iter().any(|conflict| {
+            matches!(home, Home::Here) || conflict.reason != plan::BOUND_TO_ANOTHER_HANDLE
+        });
+        if refused || (row.held.is_some() && matches!(home, Home::Here)) {
             return Ok((
-                Err(format!(
+                Err(BindingsKept::Refused(format!(
                     "agent {:?}: {:?} {:?}",
                     row.agent, row.held, row.conflicts
-                )),
+                ))),
                 false,
             ));
+        }
+        match home {
+            Home::Here => {}
+            Home::Elsewhere => continue,
+            Home::Unknown => {
+                return Ok((
+                    Err(BindingsKept::ResidenceUnknown { agent: row.agent }),
+                    false,
+                ));
+            }
         }
         let Some(handle) = row.handle else { continue };
         desired.extend(
