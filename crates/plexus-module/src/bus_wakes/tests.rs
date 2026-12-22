@@ -149,7 +149,9 @@ async fn agents_snapshot_and_bursts_run_one_full_sweep_per_sixty_seconds() {
     until(|| registry.requests().len() == 2).await;
     assert_eq!(registry.requests(), ["agent-a", "agent-z"]);
     // A change of agents can bring home the Fonso of an App the import skipped.
-    app_import_wake.notified().await;
+    tokio::time::timeout(crate::bounded::HANG_GUARD, app_import_wake.notified())
+        .await
+        .expect("a change of agents wakes the App import");
     for generation in 2..20 {
         bus.put(
             "agents",

@@ -147,8 +147,9 @@ the others.
 
 A vault grants view may list a bot that isn't set up on this computer. Plexus
 leaves a bot out when its Fonso lives elsewhere, was deleted or is unknown to
-Agents and Projects, and applies the rest, in grants mode and after a return to
-policy mode. A bot that is moving keeps the bindings it has. A listed bot whose
+Agents and Projects, and applies the rest. That holds in grants mode, where the
+vault's list decides the bindings, and when the vault returns to policy mode, where
+the signed bot policy does. A bot that is moving keeps the bindings it has. A listed bot whose
 Fonso lives here but has no enabled handle refuses the view, because its setup is
 incomplete. If Agents and Projects can't say where the Fonso lives, the previous
 bindings stay and the next pass tries again.

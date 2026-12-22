@@ -160,6 +160,58 @@ mod tests {
         }
     }
 
+    /// The caller found the Fonso here and then the move arrived or began. An
+    /// installation that can't be read must not leave a disabled handle either.
+    #[test]
+    fn an_import_that_passed_its_checks_still_stops_at_a_move() {
+        use crate::credentials::InstallationRepositories;
+        use crate::github::control::{AttestedApp, InstallationReader};
+        struct Installation(bool);
+        impl InstallationReader for Installation {
+            fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+                if self.0 {
+                    Ok(InstallationRepositories::selected(["org/one"]))
+                } else {
+                    Err("installation_repositories_github_unavailable".into())
+                }
+            }
+        }
+        let app = AttestedApp {
+            slug: "arriving",
+            agent: "agent-arriving",
+            app_id: 42,
+        };
+        for (side, step, handle, code) in [
+            ("receiver", "imported", None, "agent_moving"),
+            ("source", "prepared", None, "agent_moving"),
+            ("source", "released", Some("arriving"), "agent_moved"),
+        ] {
+            for readable in [true, false] {
+                let scratch = crate::test_scratch::Scratch::database("attested-import-move");
+                let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+                    scratch.to_str().unwrap(),
+                ))
+                .unwrap();
+                store.sql_for_test(|conn| {
+                    conn.execute(
+                        "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs,app_handle_id)
+                         VALUES ('cut-1','agent-arriving',?1,?2,'[]',?3)",
+                        params![side, step, handle],
+                    )
+                });
+                let refused = app
+                    .import(&store, &Installation(readable), 1, &|| true)
+                    .err()
+                    .expect("a move stops the import");
+                assert_eq!(refused, code, "{step}");
+                assert!(store
+                    .github_handle_and_bindings("arriving")
+                    .unwrap()
+                    .is_none());
+            }
+        }
+    }
+
     #[test]
     fn intentional_disable_removes_retry_eligibility_even_during_a_probe() {
         let scratch = crate::test_scratch::Scratch::database("attested-probe-disable");
