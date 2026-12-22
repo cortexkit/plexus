@@ -313,6 +313,13 @@ impl TransportResponse {
         refusal
     }
 
+    /// Nothing was sent, because the caller's [`BeforeSend`] check stopped the
+    /// call. The caller already holds the refusal its check decided and answers
+    /// with that one.
+    pub(crate) fn refused_before_send() -> Self {
+        Self::vendor_error("aborted_stale_authorization").not_sent()
+    }
+
     /// Return the provider HTTP status encoded by an auth rejection without
     /// exposing any vendor response body. Without a reviewed credential signal,
     /// treat HTTP 403 as a permission refusal; it does not establish that the
@@ -419,9 +426,37 @@ impl TransportResponse {
     }
 }
 
+/// The caller's last look at whether a call may still go out. Answers `false`
+/// to stop it; the caller keeps its own record of why.
+pub type BeforeSend<'a> = dyn FnMut() -> bool + 'a;
+
 /// Transport implementations receive a resolved credential only for the
 /// duration of the call. Implementations must not retain it.
 pub trait Transport: Send + Sync {
+    /// Dispatch only if `before_send` allows it, and send nothing otherwise.
+    /// `github_facade` selects [`Self::dispatch_github_facade`].
+    ///
+    /// A call can wait a long time for an earlier call on the same connection,
+    /// and the authority it was admitted on can end meanwhile. A transport that
+    /// makes calls wait must therefore ask `before_send` once, after every such
+    /// wait and before the first byte leaves for the vendor. The default suits
+    /// transports that do not wait.
+    fn dispatch_after_check(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+        github_facade: bool,
+        before_send: &mut BeforeSend<'_>,
+    ) -> TransportResponse {
+        if !before_send() {
+            TransportResponse::refused_before_send()
+        } else if github_facade {
+            self.dispatch_github_facade(request, credential)
+        } else {
+            self.dispatch(request, credential)
+        }
+    }
+
     /// Facade-only dispatch; non-REST transports retain their ordinary behavior.
     fn dispatch_github_facade(
         &self,

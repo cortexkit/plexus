@@ -73,13 +73,23 @@ pub(super) fn spawn_background_tasks(
     let (lease_shutdown, lease_stop) = mpsc::channel::<()>(1);
     let lease_home = state.runtime.connector_home.clone();
     let lease_store = state.runtime.store.clone();
+    let lease_credentials = state.runtime.credential_source().clone();
+    let lease_vault = state.runtime.vault_peer.clone();
+    let lease_ready = state
+        .runtime
+        .fleet_watch_ready
+        .as_ref()
+        .map(|ready| ready.subscribe());
     let lease_connection_file = connection_file.to_owned();
     let lease_task = tokio::spawn(async move {
-        crate::connector_home::client::run(
+        crate::connector_home::client::run_connector_home(
             lease_home,
             lease_store,
             &lease_connection_file,
             lease_stop,
+            lease_credentials,
+            lease_vault,
+            lease_ready,
         )
         .await;
     });
@@ -133,16 +143,16 @@ pub(super) fn spawn_background_tasks(
                     if let Err(error) = blocking_section(|| claim_state.runtime.web_search.retry_spending_withdrawals(claim_state.store())) {
                         plexus_core::diag!(warn wire: "could not retry search card withdrawals: {error}");
                     }
-                    // The Fonso bot policy is GitHub bot work for the fleet.
-                    if claim_state.runtime.connector_home.held() {
-                        if last_policy_backstop.elapsed() >= agent_policy::BACKSTOP_INTERVAL {
-                            last_policy_backstop = tokio::time::Instant::now();
-                            policy_maintenance.read.notify_one();
-                        } else {
-                            // The 15-minute policy.active read also checks the
-                            // catalog, so skip a separate lookup on that pass.
-                            policy_maintenance.catalog.notify_one();
-                        }
+                    // A Fonso's bot runs on the computer where the Fonso
+                    // lives, so every computer keeps its bot policy current,
+                    // with or without the lease.
+                    if last_policy_backstop.elapsed() >= agent_policy::BACKSTOP_INTERVAL {
+                        last_policy_backstop = tokio::time::Instant::now();
+                        policy_maintenance.read.notify_one();
+                    } else {
+                        // The 15-minute policy.active read also checks the
+                        // catalog, so skip a separate lookup on that pass.
+                        policy_maintenance.catalog.notify_one();
                     }
                 }
             }

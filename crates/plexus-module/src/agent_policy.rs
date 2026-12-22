@@ -316,13 +316,9 @@ fn update_apply(state: &ModuleState, apply: bool) {
                     && current
                     && plan.enabled
                     && plan.has_eligible_agents()
-                    && state.runtime.connector_home.held()
             }) {
                 attempted = true;
-                match state
-                    .store()
-                    .apply_github_policy(checked, || state.runtime.connector_home.held())
-                {
+                match state.store().apply_github_policy(checked) {
                     Ok(remaining) => plan = remaining,
                     Err(error) => failed = Some(error),
                 }
@@ -418,69 +414,58 @@ fn refresh(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> bool {
     refresh_modes(state, peer).0
 }
 
+/// Read this computer's vault and apply the result to this computer's store.
+/// Fonsos can live on any computer, so the read doesn't need `connector_home`.
 fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool) {
-    if !state.runtime.connector_home.held() {
-        return (false, false);
-    }
     let reply = read_active(peer);
     let supported = !matches!(reply, Err(ReadFailure::Unsupported));
     let grants = bot_grants::read_active(peer);
     let grants_supported = !matches!(grants, Err(ReadFailure::Unsupported));
-    if state.runtime.connector_home.held() {
-        let catalog = read_catalog(state);
-        if state.runtime.connector_home.held() {
-            let policy = {
-                let mut snapshot = state
-                    .health
-                    .agent_policy
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                snapshot.observe(reply, catalog.as_ref());
-                snapshot
-                    .checked
-                    .as_ref()
-                    .map(|checked| Arc::clone(&checked.active))
-            };
-            if let Ok(grants) = grants {
-                let held = || state.runtime.connector_home.held();
-                let error = match state.store().observe_github_bot_grants(
-                    &grants,
-                    policy.as_ref().map(|active| &active.policy),
-                    held,
-                ) {
-                    Ok(result) => result.err(),
-                    Err(error) => Some(error.to_string()),
-                };
-                let mut snapshot = state
-                    .health
-                    .agent_policy
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                if error != snapshot.grants_apply_error {
-                    if let Some(error) = &error {
-                        diag!(warn governance: "could not reconcile vault bot grants: {error}");
-                    }
-                    snapshot.grants_apply_error = error;
-                }
+    let catalog = read_catalog(state);
+    let policy = {
+        let mut snapshot = state
+            .health
+            .agent_policy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        snapshot.observe(reply, catalog.as_ref());
+        snapshot
+            .checked
+            .as_ref()
+            .map(|checked| Arc::clone(&checked.active))
+    };
+    if let Ok(grants) = grants {
+        let error = match state
+            .store()
+            .observe_github_bot_grants(&grants, policy.as_ref().map(|active| &active.policy))
+        {
+            Ok(result) => result.err(),
+            Err(error) => Some(error.to_string()),
+        };
+        let mut snapshot = state
+            .health
+            .agent_policy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if error != snapshot.grants_apply_error {
+            if let Some(error) = &error {
+                diag!(warn governance: "could not reconcile vault bot grants: {error}");
             }
-            update_apply(state, true);
+            snapshot.grants_apply_error = error;
         }
     }
+    update_apply(state, true);
     (supported, grants_supported)
 }
 
 fn recheck_catalog(state: &ModuleState) -> bool {
-    if !state.runtime.connector_home.held() {
-        return false;
-    }
     let catalog = read_catalog(state);
-    state.runtime.connector_home.held()
-        && state
-            .health
-            .agent_policy
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .observe_catalog(catalog.as_ref())
+    state
+        .health
+        .agent_policy
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .observe_catalog(catalog.as_ref())
 }
 
 pub(crate) fn spawn(
@@ -496,39 +481,16 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
     let Some(peer) = state.runtime.vault_peer.as_deref() else {
         return;
     };
-    let mut claim = state.runtime.connector_home.decisions();
     let mut watch: Option<CkcredWatch> = None;
     let mut grants_watch: Option<CkcredWatch> = None;
     let mut next_watch_attempt = Instant::now();
     let mut next_grants_watch_attempt = Instant::now();
-    let mut was_home = false;
-    let mut subscribe = false;
-    let mut subscribe_grants = false;
+    let (mut subscribe, mut subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
 
     loop {
-        if !state.runtime.connector_home.held() {
-            watch = None;
-            grants_watch = None;
-            was_home = false;
-            tokio::select! {
-                _ = stop.recv() => return,
-                _ = wakes.read.notified() => {},
-                _ = wakes.catalog.notified() => {},
-                _ = state.health.agent_policy_wake.notified() => blocking_section(|| update_apply(&state, false)),
-                changed = claim.changed() => if changed.is_err() { return; },
-            }
-            continue;
-        }
-        if !was_home {
-            (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
-            was_home = true;
-            next_watch_attempt = Instant::now();
-            next_grants_watch_attempt = next_watch_attempt;
-        }
         tokio::select! {
             biased;
             _ = stop.recv() => return,
-            changed = claim.changed() => if changed.is_err() { return; },
             _ = wakes.read.notified() => {
                 (subscribe, subscribe_grants) = blocking_section(|| refresh_modes(&state, peer));
                 if !subscribe { watch = None; }
@@ -587,15 +549,11 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
             },
             _ = tokio::time::sleep_until(next_watch_attempt), if subscribe && watch.is_none() => {
                 next_watch_attempt = Instant::now() + WATCH_RETRY;
-                if state.runtime.connector_home.held() {
-                    watch = blocking_section(|| peer.watch_policy()).ok();
-                }
+                watch = blocking_section(|| peer.watch_policy()).ok();
             },
             _ = tokio::time::sleep_until(next_grants_watch_attempt), if subscribe_grants && grants_watch.is_none() => {
                 next_grants_watch_attempt = Instant::now() + WATCH_RETRY;
-                if state.runtime.connector_home.held() {
-                    grants_watch = blocking_section(|| peer.watch_bot_grants()).ok();
-                }
+                grants_watch = blocking_section(|| peer.watch_bot_grants()).ok();
             },
         }
     }

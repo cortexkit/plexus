@@ -250,6 +250,82 @@ async fn a_read_at_the_transport_edge_blocks_the_cut_until_it_settles() {
     let _: PrepareReply = accepted(&store, &peers, Op::Prepare, &scope_cut()).await;
 }
 
+/// A transport whose connection is busy: the call waits, and only then asks
+/// whether it may still go out.
+struct BusyConnection {
+    pause: Pause,
+    mock: Arc<plexus_core::MockTransport>,
+}
+
+impl Transport for BusyConnection {
+    fn dispatch_after_check(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+        _github_facade: bool,
+        before_send: &mut plexus_core::transport::BeforeSend<'_>,
+    ) -> TransportResponse {
+        self.pause.block();
+        if before_send() {
+            self.mock.dispatch(request, credential)
+        } else {
+            TransportResponse::transient_not_sent()
+        }
+    }
+
+    fn dispatch(&self, _: TransportRequest, _: &ResolvedCredential) -> TransportResponse {
+        unreachable!("governance dispatches with a check")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bot_that_moves_away_while_its_call_waits_for_the_connection_sends_nothing() {
+    use plexus_core::storage::github_store::GithubGovernanceSeams;
+    use plexus_core::{GovernanceEngine, StubCredentialSource, TransportOutcome};
+    for moves in [true, false] {
+        let (_, store, mock, _scratch) =
+            crate::test_fixtures::imported_runtime_with_actions(&["github.issue_comments.list"]);
+        let (pause, entered, resume) = Pause::new();
+        let local = Arc::new(AtomicBool::new(true));
+        let engine = GovernanceEngine::new(
+            store.clone(),
+            Arc::new(StubCredentialSource::default()),
+            Arc::new(BusyConnection {
+                pause,
+                mock: mock.clone(),
+            }),
+        )
+        .with_governance_seams(Arc::new(GithubGovernanceSeams {
+            store: store.clone(),
+            credential_provider: Some(crate::test_fixtures::anonymous_handle_credentials()),
+        }))
+        .with_github_agent_registry(Arc::new(Residence(local.clone())))
+        .with_test_github_policy_tokens(ScriptedPolicyToken(
+            || Ok(ResolvedCredential::anonymous()),
+        ));
+        let reservation = engine.authorize(generic_handle_read()).unwrap();
+        let inflight =
+            tokio::task::spawn_blocking(move || engine.revalidate_and_dispatch(&reservation));
+        at_barrier(entered).await;
+        local.store(!moves, Ordering::SeqCst);
+        resume.send(()).unwrap();
+        let outcome = inflight.await.unwrap();
+        if moves {
+            assert!(
+                matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "agent_moved"),
+                "{outcome:?}"
+            );
+            assert!(mock.requests().is_empty());
+        } else {
+            assert!(
+                matches!(outcome.outcome, TransportOutcome::Completed { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(mock.requests().len(), 1);
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approve_and_deny_recheck_admin_after_the_residence_lookup() {
     for approve in [true, false] {

@@ -3151,7 +3151,7 @@ mod tests {
                     ),
                     (
                         subscriptions_store::DUE_SCHEDULER_SUBSCRIPTIONS_SELECT.to_string(),
-                        vec![1, 2],
+                        vec![1, 2, 0],
                         "idx_trigger_subscriptions_active_due",
                         "trigger_subscriptions",
                     ),

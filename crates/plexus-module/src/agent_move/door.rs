@@ -10,6 +10,9 @@ use subc_client_rs::{CallError, CallOptions, SubcConsumer};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::sync::OnceCell;
 
+#[cfg(test)]
+mod replay_tests;
+
 const PEER_BOUND: Duration = Duration::from_secs(30);
 const MAX_RECORD_BYTES: usize = 1_048_576;
 
@@ -85,22 +88,25 @@ impl Peers for Local<'_> {
                     ..Default::default()
                 },
             )
-            .await
-            .map_err(|error| match error {
-                CallError::Module(body) => {
-                    let mut error =
-                        ErrorBody::new(RefusalCode::from_code(&body.code), body.message);
-                    error.detail = body.detail;
-                    error
-                }
-                _ => unavailable(),
-            })?;
-        let mut wire: Value = serde_json::from_slice(&reply).map_err(|_| unavailable())?;
-        wire.as_object_mut()
-            .and_then(|object| object.remove("result"))
-            .filter(Value::is_object)
-            .ok_or_else(unavailable)
+            .await;
+        decode_reply(reply)
     }
+}
+
+fn decode_reply(reply: Result<Vec<u8>, CallError>) -> Result<Value, ErrorBody> {
+    let reply = reply.map_err(|error| match error {
+        CallError::Module(body) => {
+            let mut error = ErrorBody::new(RefusalCode::from_code(&body.code), body.message);
+            error.detail = body.detail;
+            error
+        }
+        _ => unavailable(),
+    })?;
+    let mut wire: Value = serde_json::from_slice(&reply).map_err(|_| unavailable())?;
+    wire.as_object_mut()
+        .and_then(|object| object.remove("result"))
+        .filter(Value::is_object)
+        .ok_or_else(unavailable)
 }
 
 pub(super) async fn upload(
@@ -125,29 +131,42 @@ pub(super) async fn upload(
                 else {
                     return Err(different_prefix());
                 };
-                let reply = peers
-                    .call(
-                        Target::Door,
-                        "session.read",
-                        json!({"sessionRef":session,"fromOffset":offset,"limit":record.len()}),
-                    )
-                    .await
-                    .map_err(|_| unavailable())?;
-                if reply["fromOffset"].as_u64() != Some(offset as u64)
-                    || reply["endOffset"].as_u64() != Some(end as u64)
-                    || !reply["streamEnd"]
-                        .as_u64()
-                        .is_some_and(|len| len >= durable && len <= body.len() as u64)
-                    || reply["bytes"].as_str() != Some(bytes.as_str())
-                {
-                    return Err(different_prefix());
-                }
+                verify_admitted_record(peers, session, offset..end, &bytes, durable, body.len())
+                    .await?;
             }
             _ => return Err(unavailable()),
         }
         offset = end;
     }
     cover(peers, session, body.len()).await
+}
+
+async fn verify_admitted_record(
+    peers: &impl Peers,
+    session: &str,
+    range: std::ops::Range<usize>,
+    bytes: &str,
+    durable: u64,
+    body_len: usize,
+) -> Result<(), ErrorBody> {
+    let reply = peers
+        .call(
+            Target::Door,
+            "session.read",
+            json!({"sessionRef":session,"fromOffset":range.start,"limit":range.len()}),
+        )
+        .await
+        .map_err(|_| unavailable())?;
+    if reply["fromOffset"].as_u64() != Some(range.start as u64)
+        || reply["endOffset"].as_u64() != Some(range.end as u64)
+        || !reply["streamEnd"]
+            .as_u64()
+            .is_some_and(|len| len >= durable && len <= body_len as u64)
+        || reply["bytes"].as_str() != Some(bytes)
+    {
+        return Err(different_prefix());
+    }
+    Ok(())
 }
 
 fn different_prefix() -> ErrorBody {
@@ -182,22 +201,37 @@ pub(super) struct Item {
     pub source_cut: Option<String>,
 }
 
+#[derive(PartialEq)]
+struct Header {
+    stream_end: u64,
+    digest: String,
+    source_cut: Option<String>,
+    midstate: serde_json::Map<String, Value>,
+}
+
+struct Page {
+    end: u64,
+    header: Header,
+    bytes: Vec<u8>,
+}
+
+fn read_error(op: Op) -> ErrorBody {
+    ErrorBody::new(
+        if op == Op::Import {
+            RefusalCode::DigestMismatch
+        } else {
+            RefusalCode::InvalidRequest
+        },
+        "The sealed GitHub bot cut could not be verified",
+    )
+}
+
 pub(super) async fn download(
     peers: &impl Peers,
     op: Op,
     session: String,
     cut: &str,
 ) -> Result<Option<Item>, ErrorBody> {
-    let read_error = || {
-        ErrorBody::new(
-            if op == Op::Import {
-                RefusalCode::DigestMismatch
-            } else {
-                RefusalCode::InvalidRequest
-            },
-            "The sealed GitHub bot cut could not be verified",
-        )
-    };
     let mut body = Vec::new();
     let mut header = None;
     loop {
@@ -211,62 +245,74 @@ pub(super) async fn download(
                     RefusalCode::CutNotReady, "The sealed GitHub bot cut is not ready to read")),
                 "cut_takeover_closed" | "cut_digest_mismatch" | "cut_range_not_local"
                 | "offset_out_of_range" | "verify_failed" | "below_floor"
-                | "cut_item_missing" => return Err(read_error()),
+                | "cut_item_missing" => return Err(read_error(op)),
                 _ => return Err(unavailable()),
             },
         };
-        let stream_end = wire["streamEnd"].as_u64().ok_or_else(read_error)?;
-        let page_end = wire["endOffset"]
-            .as_u64()
-            .filter(|end| {
-                *end > offset && *end <= stream_end && *end - offset <= MAX_RECORD_BYTES as u64
-            })
-            .ok_or_else(read_error)?;
-        if wire["floor"].as_u64() != Some(0) || wire["fromOffset"].as_u64() != Some(offset) {
-            return Err(read_error());
+        let page = decode_page(&wire, offset, op)?;
+        if header.as_ref().is_some_and(|prior| prior != &page.header) {
+            return Err(read_error(op));
         }
-        let midstate = wire["midstate"].as_object().ok_or_else(read_error)?;
-        let digest = wire["digest"]
-            .as_str()
-            .filter(|d| d.len() == 64 && lowercase_hex(d))
-            .ok_or_else(read_error)?;
-        let source = match wire.get("sourceCutId") {
-            None => None,
-            Some(source) => Some(
-                source
-                    .as_str()
-                    .filter(|id| id.len() == 32 && lowercase_hex(id))
-                    .ok_or_else(read_error)?,
-            ),
-        };
-        let current = (
-            stream_end,
-            digest.to_owned(),
-            source.map(str::to_owned),
-            midstate.clone(),
-        );
-        if header.get_or_insert_with(|| current.clone()) != &current {
-            return Err(read_error());
-        }
-        let bytes = wire["bytes"]
-            .as_str()
-            .filter(|text| text.len() as u64 == 2 * (page_end - offset) && lowercase_hex(text))
-            .and_then(|text| hex::decode(text).ok())
-            .ok_or_else(read_error)?;
-        body.try_reserve(bytes.len()).map_err(|_| unavailable())?;
-        body.extend(bytes);
-        if page_end == stream_end {
-            if sha256_hex(&body) != digest {
-                return Err(read_error());
+        body.try_reserve(page.bytes.len())
+            .map_err(|_| unavailable())?;
+        body.extend(page.bytes);
+        if page.end == page.header.stream_end {
+            if sha256_hex(&body) != page.header.digest {
+                return Err(read_error(op));
             }
             return Ok(Some(Item {
                 session,
                 body,
-                digest: digest.into(),
-                source_cut: source.map(str::to_owned),
+                digest: page.header.digest,
+                source_cut: page.header.source_cut,
             }));
         }
+        header.get_or_insert(page.header);
     }
+}
+
+fn decode_page(wire: &Value, offset: u64, op: Op) -> Result<Page, ErrorBody> {
+    let invalid = || read_error(op);
+    let stream_end = wire["streamEnd"].as_u64().ok_or_else(invalid)?;
+    let end = wire["endOffset"]
+        .as_u64()
+        .filter(|end| {
+            *end > offset && *end <= stream_end && *end - offset <= MAX_RECORD_BYTES as u64
+        })
+        .ok_or_else(invalid)?;
+    if wire["floor"].as_u64() != Some(0) || wire["fromOffset"].as_u64() != Some(offset) {
+        return Err(invalid());
+    }
+    let midstate = wire["midstate"].as_object().ok_or_else(invalid)?;
+    let digest = wire["digest"]
+        .as_str()
+        .filter(|d| d.len() == 64 && lowercase_hex(d))
+        .ok_or_else(invalid)?;
+    let source_cut = match wire.get("sourceCutId") {
+        None => None,
+        Some(source) => Some(
+            source
+                .as_str()
+                .filter(|id| id.len() == 32 && lowercase_hex(id))
+                .ok_or_else(invalid)?
+                .to_owned(),
+        ),
+    };
+    let bytes = wire["bytes"]
+        .as_str()
+        .filter(|text| text.len() as u64 == 2 * (end - offset) && lowercase_hex(text))
+        .and_then(|text| hex::decode(text).ok())
+        .ok_or_else(invalid)?;
+    Ok(Page {
+        end,
+        header: Header {
+            stream_end,
+            digest: digest.into(),
+            source_cut,
+            midstate: midstate.clone(),
+        },
+        bytes,
+    })
 }
 
 fn lowercase_hex(text: &str) -> bool {

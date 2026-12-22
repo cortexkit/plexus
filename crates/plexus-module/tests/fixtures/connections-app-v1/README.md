@@ -17,6 +17,14 @@ recorded frames, not additional fields on the wire.
   person added, remote or on this computer) has `enabled_for`: how many Fonsos
   hold access to that plugin, counted as `plugin_access.list` reports
   `granted`. Other rows have no `enabled_for`.
+- `overview-tools-held.json` and `overview-tools-none-held.json`: the same
+  connection after discovery holds 135 tools, then after the person approves
+  them. `tools.usable` counts active tools not switched off. `tools.held`
+  counts tools that need approval and can be approved; it excludes tools
+  switched off, tools the server removed, and holds that an approval cannot
+  clear. Only a server-listed connection with a completed listing has `tools`.
+  This includes a completed empty listing, with both counts zero. Desktop,
+  phone, and paired-computer overviews show the same counts.
 - `overview-enabled-for.json`: the body of `connections.overview {}` with a
   catalog plugin no Fonso may use (`plugin-ck__linear`, 0), a catalog plugin
   enabled for three Fonsos (`plugin-ck__notes`, 3), a program on this computer
@@ -47,8 +55,8 @@ recorded frames, not additional fields on the wire.
   listing before sign-in. The labels `setup`, `steps`, `change`, `credential.list_scoped` and
   `tools/list` name the recorded inputs; they are not wire fields.
 - `plugin-tools-listing.json`: an empty first `tools/list` returns `listed`
-  and `tools: []`. The watch sends a new digest even though neither the overview
-  rows nor the tools changed. A failed first attempt returns `failed`; read
+  and `tools: []`. The watch sends a new digest and the overview row gains
+  zero counts. A failed first attempt returns `failed`; read
   the overview row's `state` for the reason. Changing the server address puts
   the list back in `pending` until discovery completes for that address.
 - `monthly-limit.json`: set, replace and clear results, and all refusals. The
@@ -71,6 +79,11 @@ recorded frames, not additional fields on the wire.
 - `tools-approve.json`: approval of a held tool at its displayed revision, after
   the operator completes Verify it's you. A batch checks every revision before approving any.
   An already active tool at the requested revision counts as approved without a change.
+- `tools-approve-many.json`: a 135-tool approval with one Verify it's you
+  request. When individual names do not fit, the summary counts tools by the
+  effective labels shown in the app. At most 1,024 tools can be approved in
+  one request; larger selections must be sent in separate batches, each with
+  its own confirmation.
 - `tools-set.json`: switch a tool off or label it write or destructive without a
   revision or Verify it's you. Turning it back on or marking it read requires both.
 - `tools-stale-revision.json`: discovery changes the requested tool while
@@ -149,3 +162,5 @@ PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES=1 cargo test --locked -p plexus-module --
 
 Each test regenerates its own samples and refreshes the shared `SHA256SUMS`.
 In compare mode the tests check their captures byte for byte.
+Existing overview and watch captures changed only by adding the `tools`
+member to listed connection rows and updating the digests derived from them.

@@ -1,6 +1,10 @@
 use super::*;
 use plexus_core::storage::catalog_plugins::{LocalServer, LocalServerRecord};
-use plexus_core::storage::{ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision};
+use plexus_core::storage::{
+    connection_display_name, ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision,
+};
+
+const MAX_APPROVAL_TOOLS: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,23 +69,84 @@ fn local_change_elsewhere() -> ErrorBody {
     )
 }
 
-/// The presence check for an approval that accepts a changed local program
-/// names that program, as the adopt summary does.
+#[derive(Default)]
+struct LabelCounts([usize; 4]);
+
+impl LabelCounts {
+    fn add(&mut self, label: &str) {
+        self.0[match label {
+            "read" => 0,
+            "write" => 1,
+            "destructive" => 2,
+            _ => 3,
+        }] += 1;
+    }
+
+    fn description(&self) -> String {
+        self.0
+            .into_iter()
+            .zip(["read only", "changes data", "destructive", "not labelled"])
+            .filter(|(count, _)| *count != 0)
+            .map(|(count, label)| format!("{count} {label}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn total(&self) -> String {
+        match self.0.iter().sum::<usize>() {
+            1 => "1 tool".to_owned(),
+            count => format!("{count} tools"),
+        }
+    }
+}
+
+fn summary_name(name: &str, surrounding: usize) -> String {
+    operator_confirmation::label(
+        name,
+        operator_confirmation::MAX_SUMMARY_CHARS - surrounding,
+        "Unknown connection",
+    )
+}
+
+fn approval_summary(name: &str, tools: &str, counts: &LabelCounts) -> String {
+    let name = summary_name(name, 0);
+    let short = format!("Approve tools {tools} on {name:?}");
+    if operator_confirmation::valid_summary(&short) {
+        return short;
+    }
+    let head = format!("Approve {} on ", counts.total());
+    let tail = format!(": {}", counts.description());
+    let name = summary_name(&name, head.len() + tail.len());
+    format!("{head}{name}{tail}")
+}
+
+/// Accepting a changed local program must name the program, as the adopt
+/// summary does. Keep the plain total when the breakdown does not fit.
 fn local_change_summary(
     name: &str,
     record: &LocalServerRecord,
     tools: &str,
-    count: usize,
+    counts: &LabelCounts,
 ) -> String {
     let program = crate::local_mcp::program_line(&record.command, &record.args);
-    let head =
-        format!("Accept the changed local program \u{201c}{name}\u{201d} ({program}) and approve");
-    let summary = format!("{head} {tools}");
-    if summary.chars().count() <= 200 {
-        summary
-    } else {
-        format!("{head} {count} tools")
+    let program = operator_confirmation::label(&program, 72, "");
+    let prefix = "Accept the changed local program \u{201c}";
+    let suffix = format!("\u{201d} ({program}) and approve ");
+    let total = counts.total();
+    let name = summary_name(
+        name,
+        prefix.chars().count() + suffix.chars().count() + total.len(),
+    );
+    let head = format!("{prefix}{name}{suffix}");
+    let summary = format!("{head}{tools}");
+    if operator_confirmation::valid_summary(&summary) {
+        return summary;
     }
+    let summary = format!("{head}{total}: {}", counts.description());
+    if operator_confirmation::valid_summary(&summary) {
+        return summary;
+    }
+    format!("{head}{total}")
 }
 
 fn named(code: &str, message: &str, name: String) -> ErrorBody {
@@ -118,21 +183,28 @@ impl Request {
         params: ApproveTools,
     ) -> Result<Value, ErrorBody> {
         let on_this_computer = self.on_this_computers_app()?;
+        if params.tools.is_empty() {
+            return Err(invalid("tools must list at least one tool"));
+        }
+        if params.tools.len() > MAX_APPROVAL_TOOLS {
+            return Err(invalid(&format!(
+                "tools must list at most {MAX_APPROVAL_TOOLS} tools"
+            )));
+        }
         let (params, summary, accepts_change) = self
             .store_work(state.store(), move |store| {
-                if params.tools.is_empty() {
-                    return Err(invalid("tools must list at least one tool"));
-                }
                 let rows = rows(store, &params.connection_id)?;
+                let by_name: BTreeMap<_, _> =
+                    rows.iter().map(|row| (row.name.as_str(), row)).collect();
                 let mut names = BTreeSet::new();
+                let mut counts = LabelCounts::default();
                 let mut any_held = false;
                 for entry in &params.tools {
                     if !names.insert(&entry.name) {
                         return Err(invalid("tools must not repeat a name"));
                     }
-                    let row = rows
-                        .iter()
-                        .find(|row| row.name == entry.name)
+                    let row = by_name
+                        .get(entry.name.as_str())
                         .ok_or_else(|| refuse(ToolRefusal::UnknownTool(entry.name.clone())))?;
                     if row.held_reason.as_deref() == Some("credential_returning_tool") {
                         return Err(refuse(ToolRefusal::CredentialReturning(entry.name.clone())));
@@ -147,6 +219,7 @@ impl Request {
                         ));
                     }
                     any_held |= row.status == "held";
+                    counts.add(&row.label);
                 }
                 // Activating a held tool of a local server whose settings
                 // changed accepts the changed program.
@@ -162,17 +235,12 @@ impl Request {
                     .map(|name| format!("{name:?}"))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let connection = operator_connection(store, &params.connection_id)?;
+                let manifest = reviewed_manifest(store, &connection)?;
+                let name = connection_display_name(&connection.app_key, Some(&manifest.name));
                 let summary = match &change {
-                    Some(record) => {
-                        let name = reviewed_manifest(
-                            store,
-                            &operator_connection(store, &params.connection_id)?,
-                        )?
-                        .name
-                        .clone();
-                        local_change_summary(&name, record, &names, params.tools.len())
-                    }
-                    None => format!("Approve tools {names} on {:?}", params.connection_id),
+                    Some(record) => local_change_summary(&name, record, &names, &counts),
+                    None => approval_summary(&name, &names, &counts),
                 };
                 Ok((params, summary, change.is_some()))
             })
@@ -283,5 +351,35 @@ impl Request {
             Ok(json!({"outcome":"updated","tool":params.tool}))
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_approval_counts_only_when_the_program_and_breakdown_both_fit() {
+        let record = LocalServerRecord {
+            server: "demo".into(),
+            command: "demo-mcp".into(),
+            args: vec!["--project=demo".into()],
+            server_digest: "seen".into(),
+            reviewed_digest: "previous".into(),
+        };
+        let mut counts = LabelCounts::default();
+        for label in ["read", "write", "unclassified"] {
+            counts.add(label);
+        }
+        let tools = "very_long_tool_name, ".repeat(12);
+        assert_eq!(local_change_summary("Demo", &record, &tools, &counts),
+            "Accept the changed local program “Demo” (demo-mcp --project=demo) and approve 3 tools: 1 read only, 1 changes data, 1 not labelled");
+        let summary = local_change_summary(&"Long name ".repeat(30), &record, &tools, &counts);
+        assert!(operator_confirmation::valid_summary(&summary));
+        assert_eq!(summary.chars().count(), 200);
+        assert!(
+            summary.ends_with("…” (demo-mcp --project=demo) and approve 3 tools"),
+            "{summary}"
+        );
     }
 }

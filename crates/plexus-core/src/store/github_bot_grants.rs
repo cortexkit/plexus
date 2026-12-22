@@ -41,7 +41,6 @@ impl PlexusStore {
         &self,
         active: &ActiveBotGrants,
         policy: Option<&AgentPolicy>,
-        connector_home: impl Fn() -> bool,
     ) -> Result<Result<(), String>, StoreError> {
         let mut routing = self
             .github_bot_routing
@@ -51,7 +50,6 @@ impl PlexusStore {
             *routing = RoutingMode::Fenced;
         }
         let (mode, applied, changed) = self.inner.with_overview_write_if(|conn| {
-            ensure_home(&connector_home)?;
             let (mode, applied, changed) = match active {
                 ActiveBotGrants::Grants {
                     generation,
@@ -95,7 +93,6 @@ impl PlexusStore {
                     (RoutingMode::Policy, Ok(()), changed)
                 }
             };
-            ensure_home(&connector_home)?;
             Ok(((mode, applied, changed), changed))
         })?;
         *routing = mode;
@@ -103,16 +100,6 @@ impl PlexusStore {
             self.wake_github_bot_package();
         }
         Ok(applied)
-    }
-}
-
-fn ensure_home(held: impl Fn() -> bool) -> rusqlite::Result<()> {
-    if held() {
-        Ok(())
-    } else {
-        Err(rusqlite::Error::InvalidParameterName(
-            "connector home lost during bot grants read".into(),
-        ))
     }
 }
 

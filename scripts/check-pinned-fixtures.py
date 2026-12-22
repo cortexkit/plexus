@@ -9,6 +9,7 @@ CORPORA = (
     'catalog-member-v1',
     'catalog-state-v1',
     'claustrum-broker-action',
+    'engram-session-door-v1',
     'flow-audience-v1',
     'github-vocabulary-v1',
     'github-vocabulary-v1.1',
@@ -21,6 +22,8 @@ CORPORA = (
 
 PINNED_MANIFEST_SHA256 = {
     'catalog-state-v1': '24127e12c2f2a1d82d6415bc4b345ec8c08cba0c6027b814667919e8a30d8b3d',
+    # Backup and Restore's recorded session-door corpus, tag engram-session-door-v1.2.
+    'engram-session-door-v1': 'a497aa62e96fe3d052c5b5893d2abd13c59f650afbfecc8a22d40bf051245ed7',
 }
 
 

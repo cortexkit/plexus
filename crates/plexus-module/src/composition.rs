@@ -187,6 +187,27 @@ impl Transport for VendorTransportRouter {
             self.mcp.dispatch(request, credential)
         }
     }
+
+    // Forwarded so the check runs inside the owning transport, after its wait
+    // for the connection; the trait's default would run it here, before.
+    fn dispatch_after_check(
+        &self,
+        request: TransportRequest,
+        credential: &plexus_core::ResolvedCredential,
+        github_facade: bool,
+        before_send: &mut plexus_core::transport::BeforeSend<'_>,
+    ) -> TransportResponse {
+        if self.rest.has_connection(&request.connection_id) {
+            self.rest
+                .dispatch_after_check(request, credential, github_facade, before_send)
+        } else if self.local.has_connection(&request.connection_id) {
+            self.local
+                .dispatch_after_check(request, credential, github_facade, before_send)
+        } else {
+            self.mcp
+                .dispatch_after_check(request, credential, github_facade, before_send)
+        }
+    }
 }
 
 pub struct ModuleRuntime {

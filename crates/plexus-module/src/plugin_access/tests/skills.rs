@@ -205,6 +205,47 @@ fn pin(name: &str, sample: Value) {
 }
 
 #[tokio::test]
+async fn records_bind_and_refused_caller() {
+    let rig = Rig::new().await;
+    let routes = Arc::new(RouteBindings::new());
+    let bind = serde_json::to_value(ModuleControlRequest::RouteBind {
+        route_channel: 17,
+        epoch: 3,
+        target: RouteTarget::ManagementSurface {
+            module_id: DEFAULT_MODULE_ID.into(),
+        },
+        identity: BindIdentity::new("plugin-access-test", "session"),
+        principal: Some(reserved("prefrontal")),
+        scope: None,
+        call_mode: Some(CallMode::Classic),
+        role_versions: None,
+        consumer_capabilities: None,
+        admission_facts: None,
+    })
+    .unwrap();
+    let response = bind_wire(&rig.state, &routes, serde_json::to_vec(&bind).unwrap()).await;
+    assert_eq!(response.header.ty, FrameType::Response);
+    let request = json!({"method":plugin_skills::LIST,"params":{"agent_id":A}});
+    let reply = Call::on_wire(&rig.state, &routes, request.clone())
+        .reply()
+        .await;
+    assert_eq!(reply["result"]["skills"], json!([]));
+    pin(
+        "bind.json",
+        json!({"bind":bind,"request":request,"reply":reply}),
+    );
+
+    let reply = Call::on_wire(&rig.state, &rig.direct, request.clone())
+        .reply()
+        .await;
+    assert_eq!(reply["error"]["code"], "plugin_access_service_required");
+    pin(
+        "refused-caller.json",
+        json!({"principal":Principal::Direct,"request":request,"reply":reply}),
+    );
+}
+
+#[tokio::test]
 async fn lists_only_current_grants_without_fetching_files_and_wakes_on_changes() {
     let rig = Rig::new().await;
     let list_params = json!({"agent_id":A});

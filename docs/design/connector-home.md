@@ -1,8 +1,8 @@
 # Connector home
 
-Plexus runs the fleet's GitHub watching only while it holds Entorhinal's lease
-on the `connector_home` role, so that one computer polls GitHub, holds the
-webhook relays and acts as the GitHub bots, and nothing happens twice. Catalog
+Plexus uses Entorhinal's `watch.github` lease for fleet-wide GitHub polling and
+webhook relays, and the `connector_home` lease for acting as the GitHub bots.
+Each lease limits its work to one computer, so it isn't done twice. Catalog
 plugins, added MCP servers and search use each computer's own sign-ins and owe
 nothing to the fleet, so they run on every computer without the lease (see
 [Effect-path census](#effect-path-census)). Plexus opens one management route
@@ -53,6 +53,46 @@ service at once; `yielded: false` keeps the lease, and service resumes only on a
 fresh holding notice. If the watch ends, a reply is malformed or the store cannot
 journal a generation, Plexus stops admitting and reopens the watch after three
 seconds.
+
+### Which computers ask for the lease
+
+Entorhinal gives an unheld role to the first computer that asks, so Plexus asks
+only while this computer has a GitHub credential it could use. Any one of these
+is enough:
+
+- The vault's `credential.list_scoped` lists an active `github_app:*` record
+  that an enabled handle uses, or one whose App metadata is valid. The App
+  doesn't have to be imported yet.
+- The credential of a live operator GitHub connection resolves.
+- `apikey:github` resolves, even before a connection uses it.
+
+A credential that isn't set up in Plexus yet counts because importing the first
+App and adding the first operator GitHub connection both need the role.
+
+A computer that doesn't qualify never opens the lease route. Health's
+`connectorHome` and `connector-home status` then report `candidate: false` with
+a `candidateReason`: `github_credentials_unavailable` when there is no such
+credential, or `github_credentials_unreadable` when the store or the vault gave
+no answer. Not being a candidate does not degrade health.
+
+Plexus checks again every 30 seconds, when a GitHub handle is imported,
+enabled, disabled or deleted, and when GitHub watching becomes ready or stops
+being ready. After a failed read it checks again after 3 seconds. While this
+computer holds the role, a failed read changes nothing, so a vault restart
+doesn't move the role. A definite answer that no credential is left stops new
+leased acts at once and closes the route. Calls already sent finish within the
+lease time they started with.
+
+The separate `watch.github` lease controls polling and both webhook relays. To
+ask for it, the computer needs a ready watch mirror, the GitHub and relay keys,
+and the connections and poll grants for the watches. A failed key or store read
+while the computer holds `watch.github` leaves its admission and health
+unchanged. Plexus warns once during consecutive failed checks and retries after
+three seconds instead of thirty. Without a grant of the lease, the same failed
+reads keep the route closed; `metrics.watchGithub` reports `candidate: false`
+with `github_keys_unreadable` or `watch_state_unreadable` as `candidateReason`.
+Definite losses, such as a removed key, required sign-in or missing poll grant,
+still close the lease route and stop admitting new work.
 
 An Entorhinal that answers `role.lease` with `unknown_method` or `unsupported`
 predates leases. Plexus then logs once and falls back, for the rest of the
@@ -129,7 +169,7 @@ state, epoch and holder name where known, and `transmission: not_sent`:
 | `github_react`, `github_watch` | Bot reactions; watch reads and polls |
 | `github.handle.import`, `.probe`, `.bind` | Installation reads and credential resolution |
 | `plexus.admin.issue_ticket`, `.rebind_credential` | Vault credential proof |
-| GitHub App import, Fonso bot policy, manifest binding | Vault App import and the relay's App ID check, bot policy and grants, manifest binding passes |
+| GitHub App import, turning on automatic policy changes, manifest binding | Vault App import and the relay's App ID check, `plexus.admin.agent_policy.enable`, manifest binding passes |
 | Acts on operator GitHub connections (`conn-github-*`) and any unclassified connection | `invoke.call`, approval execution, `requests.deny`, `tool.withdraw`, health probes, write reconciliation read-backs and every vendor leg on them |
 
 ### Runs on every computer
@@ -145,6 +185,7 @@ their configured timeouts:
 | `web_search`, `github_code_search` | Backend, cache and rate-limiter admission, provider and public search |
 | Search provider connections | Vault-key auto-connect, `plexus.admin.add_web_search_provider`, search-card withdrawal retries |
 | Added MCP server discovery | Tool listing after an add or sign-in |
+| Fonso bot policy and bot grants | Reads and watches of this computer's vault, catalog rechecks, and applying the result to this computer's store |
 | Scheduler pass, per-connection tasks | Health probes, write reconciliation read-backs and waiting-approval retries on such connections |
 | Scheduler pass, local tasks | Event, search-card, ceremony, audit and reservation retention, the retired-Fonso sweep, store health, search-declaration reconcile, transport pool sweeps |
 | Bus outbox session | Event publishing, plugin-access notices, search route facts, Entorhinal change wakes, card settlements and grant revocations (read from this computer's own JetStream); plugin use reports to Agents and Projects |

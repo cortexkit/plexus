@@ -4,6 +4,66 @@ use super::*;
 use rusqlite::params;
 use std::sync::atomic::Ordering;
 
+// Match the hub-backed subscription even when its connection is not installed
+// here. A watch kept local after a sync conflict is not a fleet mirror.
+macro_rules! mirrored_fleet_watch {
+    ($extra:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM fleet_watch_seen s
+              WHERE s.key='s.' || trigger_subscriptions.subscription_id
+                AND s.body->>'kind'='subscription'",
+            $extra,
+            " AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only l WHERE l.key=s.key))"
+        )
+    };
+}
+pub(super) use mirrored_fleet_watch;
+
+pub(crate) const LOCAL_WATCH_REFUSALS: [&str; 8] = [
+    "action_not_found",
+    "action_risk_not_read",
+    "action_disabled",
+    "action_unavailable",
+    "cursor_kind_unsupported",
+    "connection_not_found",
+    "grant_missing",
+    "grant_expired",
+];
+
+pub(super) fn repair_local_watch_suspensions(store: &SqliteStore) -> Result<(), StoreError> {
+    const REPAIRABLE: &str = concat!(
+        "status='suspended' AND suspended_reason IN (?1,?2,?3,?4,?5,?6,?7,?8) AND ",
+        mirrored_fleet_watch!(" AND s.body->>'status'='active'")
+    );
+    // Opening a store without anything to repair does not need the write fence.
+    let needed = store.with_read(|conn| {
+        conn.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM trigger_subscriptions WHERE {REPAIRABLE})"),
+            rusqlite::params_from_iter(LOCAL_WATCH_REFUSALS),
+            |r| r.get::<_, bool>(0),
+        )
+    })?;
+    if needed {
+        let repaired = store.with_conn_fenced(|conn| {
+            // Match the active hub record locally without queuing an edit back to the hub.
+            conn.execute("UPDATE fleet_watch_sync SET applying=1", [])?;
+            let repaired = conn.execute(
+                &format!(
+                    "UPDATE trigger_subscriptions SET status='active', suspended_reason=NULL,
+                     generation=generation+1 WHERE {REPAIRABLE}"
+                ),
+                rusqlite::params_from_iter(LOCAL_WATCH_REFUSALS),
+            )?;
+            conn.execute("UPDATE fleet_watch_sync SET applying=0", [])?;
+            Ok(repaired)
+        })?;
+        if repaired > 0 {
+            crate::diag!(info storage: "reactivated {repaired} mirrored GitHub watch(es) suspended by local authorization");
+        }
+    }
+    Ok(())
+}
+
 pub struct WatchEdit {
     pub serial: i64,
     pub key: String,
@@ -127,6 +187,37 @@ fn clear_local_only(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
 }
 
 impl PlexusStore {
+    /// Return `None` for a local watch, or whether the mirrored watch is still
+    /// active. Stamp the attempt even when the refusal precedes the usual claim
+    /// so the scheduler retries at cadence rather than on every pass.
+    pub(crate) fn record_mirrored_watch_refusal(
+        &self,
+        principal: &str,
+        subscription_id: &str,
+    ) -> Result<Option<bool>, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let active = conn
+                .query_row(
+                    concat!(
+                        "SELECT status='active' FROM trigger_subscriptions
+                         WHERE principal=?1 AND subscription_id=?2 AND ",
+                        mirrored_fleet_watch!("")
+                    ),
+                    (principal, subscription_id),
+                    |r| r.get::<_, bool>(0),
+                )
+                .optional()?;
+            if active == Some(true) {
+                conn.execute(
+                    "UPDATE trigger_subscriptions SET last_polled_at_ms=?3
+                     WHERE principal=?1 AND subscription_id=?2",
+                    (principal, subscription_id, now_ms()),
+                )?;
+            }
+            Ok(active)
+        })
+    }
+
     fn with_local_only_change<T>(
         &self,
         work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<(T, isize)>,

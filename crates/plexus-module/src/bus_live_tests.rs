@@ -267,6 +267,79 @@ async fn plugin_access_grant_notice_matches_captured_publication() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_skills_notice_matches_captured_publication() {
+    use futures_util::StreamExt;
+
+    let _serial = LIVE.lock().await;
+    let rig = LiveRig::start(false).await;
+    let session = rig.session().await;
+    rig.admin
+        .create_stream(async_nats::jetstream::stream::Config {
+            name: "plugin_skills_live_capture".into(),
+            subjects: vec!["ck.box_example.live.>".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let client = session.client.as_ref().unwrap().connection().client();
+    let mut messages = client
+        .subscribe("ck.box_example.>".to_owned())
+        .await
+        .unwrap();
+    client.flush().await.unwrap();
+
+    let (_scratch, store) = tests::test_store("live-plugin-skills-notice");
+    let runtime = crate::runtime_for_test(store);
+    let bus = Arc::new(RouteFactBus::default());
+    bus.bind(session.client.as_ref().unwrap());
+    assert!(runtime
+        .catalog_plugin_wakes
+        .skills_sink
+        .set(crate::plugin_skills::bus_sink(bus))
+        .is_ok());
+    let state = ModuleState {
+        runtime,
+        health: Arc::new(crate::health::HealthState::new()),
+    };
+    crate::plugin_skills::publish_changes(
+        &state,
+        ["agent_0000000000000001".to_owned()].into_iter().collect(),
+    );
+
+    let message = tokio::time::timeout(LIMIT, messages.next())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut headers = BTreeMap::new();
+    for (key, values) in message.headers.unwrap().iter() {
+        headers.insert(
+            key.to_string(),
+            values
+                .iter()
+                .map(|value| value.as_str().to_owned())
+                .collect::<Vec<_>>(),
+        );
+    }
+    let id = headers.get_mut("Nats-Msg-Id").unwrap();
+    assert_eq!(id.len(), 1);
+    assert!(!id[0].is_empty());
+    id[0] = "<message-id>".into();
+    let captured = json!({"subject":message.subject.as_str(), "headers":headers, "payload":message.payload.to_vec()});
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plugin-skills-v1/notice-publish.json");
+    if std::env::var_os("PLEXUS_REGENERATE_PLUGIN_SKILLS_FIXTURES").is_some() {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&captured).unwrap()),
+        )
+        .unwrap();
+    } else {
+        let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(captured, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn route_fact_exact_body_id_ack_and_duplicate_drain() {
     let _serial = LIVE.lock().await;
     let rig = LiveRig::start(false).await;

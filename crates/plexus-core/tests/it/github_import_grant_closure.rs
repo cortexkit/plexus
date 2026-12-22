@@ -689,9 +689,7 @@ fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
             manifest_version: 41,
             rollout: None,
         };
-        store
-            .apply_github_policy((&active, &checked), || true)
-            .unwrap();
+        store.apply_github_policy((&active, &checked)).unwrap();
     };
     let fixture = with_imported_bot("vault-import-write", |store| {
         let app = AttestedApp {

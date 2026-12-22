@@ -2,7 +2,7 @@ name: Native Windows tests
 description: Verify the native Rust host, install pinned NATS, and test one workspace shard.
 inputs:
   shard:
-    description: core-lib, module-lib, workspace-rest, or workspace (the release default).
+    description: core-lib, module-lib, workspace-rest, or workspace for all of them.
     required: true
     default: workspace
 runs:

@@ -142,7 +142,7 @@
       "change": "discovery",
       "frame": {
         "body": {
-          "digest": "sha256:e0e950103b52460fd9e061e60cf86d721fb07d1b07f78404cda53cb6e53cb7dd"
+          "digest": "sha256:c1964d1ead50646adfe1e0fe485b4225a349618e8827c8505f76cc6d66aee1bf"
         },
         "type": "StreamData"
       },
@@ -160,10 +160,14 @@
               "owner": "direct",
               "plugin": "@cortexkit/plugin-demo-mcp",
               "state": "active",
+              "tools": {
+                "held": 0,
+                "usable": 2
+              },
               "url": "https://mcp.example.test/mcp"
             }
           ],
-          "digest": "sha256:e0e950103b52460fd9e061e60cf86d721fb07d1b07f78404cda53cb6e53cb7dd",
+          "digest": "sha256:c1964d1ead50646adfe1e0fe485b4225a349618e8827c8505f76cc6d66aee1bf",
           "search": []
         },
         "type": "Response"

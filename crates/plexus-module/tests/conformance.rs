@@ -3297,6 +3297,7 @@ async fn vault_route_fixture() {
                 request["method"].as_str(),
                 Some(
                     "auth.watch_scoped"
+                        | "credential.list_scoped"
                         | "manifest.watch"
                         | "policy.active"
                         | "policy.watch"
@@ -3305,6 +3306,9 @@ async fn vault_route_fixture() {
                 )
             )
         {
+            // Before it asks for the connector role, Plexus lists its
+            // credentials (`credential.list_scoped`) and then tries the
+            // operator's GitHub key, which this fixture does serve.
             // Plexus reads four vault feeds in the background as soon as it
             // holds the connector role: stored search keys
             // (`auth.watch_scoped`), one-tap manifest versions

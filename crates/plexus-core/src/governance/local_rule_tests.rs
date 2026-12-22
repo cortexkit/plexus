@@ -6,6 +6,8 @@ use crate::storage::target_rules::{
 use crate::targets::TargetScope;
 use serde_json::json;
 
+#[path = "connection_wait_tests.rs"]
+mod connection_wait_tests;
 #[path = "local_card_tests.rs"]
 mod local_card_tests;
 #[path = "transient_preview_tests.rs"]

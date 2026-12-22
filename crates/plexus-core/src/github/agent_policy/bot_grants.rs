@@ -1,4 +1,4 @@
-//! The connector home's vault snapshot and wake-up stream for GitHub bot grants.
+//! This computer's vault snapshot and wake-up stream for GitHub bot grants.
 
 use super::{model::lower_hex, wire::refuse, ReadFailure};
 use crate::credentials::CkcredRoutePeer;
