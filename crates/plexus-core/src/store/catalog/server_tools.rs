@@ -1,3 +1,4 @@
+use super::tool_changes::{record_tool_list_change, ToolNames};
 use super::*;
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
@@ -83,7 +84,7 @@ pub struct ServerToolAnswerShape {
 
 /// The pins a learned answer shape belongs to: the tool's approved schema
 /// and annotations hashes. A held tool keeps its old pins until it is
-/// approved, so this changes exactly when a new revision is approved.
+/// approved, so this changes exactly when a new revision becomes active.
 const ANSWER_SHAPE_PINS: &str = "(tool_pinned_schema_hash || ' ' || tool_pinned_annotations_hash)";
 
 pub(crate) struct ServerObservation {
@@ -175,60 +176,132 @@ pub(in crate::storage) fn hold_tools_for_url_change(
     Ok(())
 }
 
+/// Whether new and changed tools on this connection become active at once.
+///
+/// They do for a plugin installed from the catalog: the person chose the
+/// service, and its tools follow the same rules as on the day it was
+/// installed. A server the person added by hand (`@local/`) and a connection
+/// without a readable install record keep every such tool held for approval.
+fn follows_service_changes(conn: &rusqlite::Connection, principal: &str, connection: &str) -> bool {
+    if principal != crate::storage::catalog_plugins::OWNER {
+        return false;
+    }
+    conn.query_row(
+        "SELECT i.package FROM catalog_plugin_installs i
+         JOIN connections c ON c.connection_id=i.connection_id AND c.app_key=i.key
+         JOIN app_manifests m ON m.principal=?3 AND m.key=i.key AND m.plugin_package=i.package
+         WHERE c.principal=?1 AND c.connection_id=?2",
+        (principal, connection, CATALOG_PRINCIPAL),
+        |row| row.get::<_, String>(0),
+    )
+    .is_ok_and(|package| !crate::storage::catalog_plugins::is_local_plugin(&package))
+}
+
+/// A tool's row as the previous observation left it.
+struct PreviousTool {
+    schema_pin: Option<String>,
+    annotations_pin: Option<String>,
+    reason: Option<String>,
+    schema_hash: String,
+    annotations_hash: Option<String>,
+    disabled: bool,
+}
+
+/// What one observation did to its tool.
+#[derive(Default)]
+struct Observed {
+    /// The server did not offer the tool before.
+    added: bool,
+    /// The server offered it before, in another form or at another address.
+    changed: bool,
+    /// The tool became active in a form nobody approved, so permissions given
+    /// for its earlier form must be withdrawn.
+    replaced: bool,
+}
+
 fn observe(
     conn: &rusqlite::Connection,
     observation: &ServerObservation,
     first: bool,
+    follows_service: bool,
     now: i64,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<Observed> {
     let mut action = observation.action.clone();
     let key = (&action.principal, &action.connection_id, &action.name);
-    type Previous = (Option<String>, Option<String>, Option<String>);
-    let previous: Option<Previous> = conn.query_row(
-        "SELECT tool_pinned_schema_hash, tool_pinned_annotations_hash, quarantine_reason FROM catalog_actions
-         WHERE principal=?1 AND connection_id=?2 AND name=?3",
-        key, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).optional()?;
-    let mut label = observation.label.to_owned();
-    let mut source = observation.label_source;
-    let choice: Option<(bool, Option<String>)> = conn
+    let previous = conn
         .query_row(
-            "SELECT off, label_override FROM connection_tool_choices
-         WHERE principal=?1 AND connection_id=?2 AND action=?3",
+            "SELECT tool_pinned_schema_hash, tool_pinned_annotations_hash, quarantine_reason,
+                schema_hash, tool_annotations_hash, status='disabled' FROM catalog_actions
+             WHERE principal=?1 AND connection_id=?2 AND name=?3",
             key,
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok(PreviousTool {
+                    schema_pin: row.get(0)?,
+                    annotations_pin: row.get(1)?,
+                    reason: row.get(2)?,
+                    schema_hash: row.get(3)?,
+                    annotations_hash: row.get(4)?,
+                    disabled: row.get(5)?,
+                })
+            },
         )
         .optional()?;
-    if let Some(override_label) = choice.as_ref().and_then(|(_, label)| label.as_ref()) {
-        action.risk = risk_for_choice(override_label).into();
-        action.ask_first = action.risk != "read" || observation.read_ask_first;
-        label.clone_from(override_label);
-        source = "you";
-    }
-    let (schema_pin, annotations_pin, previous_reason) = previous.unwrap_or_default();
-    let mut pins = (schema_pin, annotations_pin);
-    // A held tool keeps its approved pins until an operator reviews the current
-    // revision. Reverting the observation alone does not clear a hold.
-    let reason = if previous_reason.as_deref() == Some(CREDENTIAL_TOOL)
+    let same_as_last_seen = previous.as_ref().is_some_and(|previous| {
+        previous.schema_hash == action.schema_hash
+            && previous.annotations_hash.as_ref() == Some(&observation.annotations_hash)
+    });
+    let was_offered = previous.as_ref().is_some_and(|previous| !previous.disabled);
+    let known = previous.is_some();
+    let (mut pins, previous_reason) = previous.map_or(((None, None), None), |previous| {
+        (
+            (previous.schema_pin, previous.annotations_pin),
+            previous.reason,
+        )
+    });
+    let previous_reason = previous_reason.as_deref();
+    let pinned = pins.0.as_ref() == Some(&action.schema_hash)
+        && pins.1.as_ref() == Some(&observation.annotations_hash);
+    let current_pins = || {
+        (
+            Some(action.schema_hash.clone()),
+            Some(observation.annotations_hash.clone()),
+        )
+    };
+    let mut replaced = false;
+    // A held tool keeps its approved pins until the current revision is
+    // approved or, for a catalog plugin, observed without a hold. Reverting
+    // the observation alone does not clear a hold.
+    let reason = if previous_reason == Some(CREDENTIAL_TOOL)
         || crate::manifest::credential_returning_tool(&action.name)
     {
         Some(CREDENTIAL_TOOL.into())
     } else if let Some(reason) = observation.policy_hold {
         Some(reason.into())
-    } else if previous_reason.as_deref() == Some(crate::targets::SCHEMA_REVIEW_REASON) {
+    } else if follows_service
+        && matches!(
+            previous_reason,
+            None | Some(NEW_TOOL | CHANGED_TOOL | crate::targets::SCHEMA_REVIEW_REASON)
+        )
+    {
+        // A tool that was never active has no pins. If it also looks the same
+        // as when last seen, nothing the person chose for it is out of date.
+        replaced = known
+            && match previous_reason {
+                Some(CHANGED_TOOL | crate::targets::SCHEMA_REVIEW_REASON) => true,
+                _ if pins.0.is_none() => !same_as_last_seen,
+                _ => !pinned,
+            };
+        pins = current_pins();
+        None
+    } else if previous_reason == Some(crate::targets::SCHEMA_REVIEW_REASON) {
         // Once the server supplies a matching schema, the new revision can be reviewed.
         Some(CHANGED_TOOL.into())
     } else if first {
-        pins = (
-            Some(action.schema_hash.clone()),
-            Some(observation.annotations_hash.clone()),
-        );
+        pins = current_pins();
         None
     } else if let Some(reason) = previous_reason {
-        Some(reason)
-    } else if pins.0.as_deref() != Some(&action.schema_hash)
-        || pins.1.as_deref() != Some(&observation.annotations_hash)
-    {
+        Some(reason.into())
+    } else if !pinned {
         Some(
             if pins.0.is_none() {
                 NEW_TOOL
@@ -240,6 +313,38 @@ fn observe(
     } else {
         None
     };
+    let mut label = observation.label.to_owned();
+    let mut source = observation.label_source;
+    if replaced {
+        // The person marked the tool as less risky than its server now does.
+        // That judgement was about the tool as it was.
+        conn.execute(
+            "UPDATE connection_tool_choices SET label_override=NULL
+             WHERE principal=?1 AND connection_id=?2 AND action=?3
+               AND CASE label_override WHEN 'read' THEN 0 WHEN 'write' THEN 1 ELSE 2 END
+                 < CASE ?4 WHEN 'read' THEN 0 WHEN 'destructive' THEN 2 ELSE 1 END",
+            (
+                &action.principal,
+                &action.connection_id,
+                &action.name,
+                observation.label,
+            ),
+        )?;
+    }
+    let choice: Option<(bool, Option<String>)> = conn
+        .query_row(
+            "SELECT off, label_override FROM connection_tool_choices
+         WHERE principal=?1 AND connection_id=?2 AND action=?3",
+            (&action.principal, &action.connection_id, &action.name),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some(override_label) = choice.as_ref().and_then(|(_, label)| label.as_ref()) {
+        action.risk = risk_for_choice(override_label).into();
+        action.ask_first = action.risk != "read" || observation.read_ask_first;
+        label.clone_from(override_label);
+        source = "you";
+    }
     if reason.is_some() {
         action.status = "quarantined".into();
         action.quarantine_reason = reason;
@@ -289,7 +394,7 @@ fn observe(
         ],
     )?;
     let off = choice.is_some_and(|(off, _)| off);
-    if off || action.status == "quarantined" {
+    if off || replaced || action.status == "quarantined" {
         invalidate(conn, &action.principal, &action.connection_id, &action.name)?;
     }
     suspend_subscriptions_for_action(
@@ -303,7 +408,12 @@ fn observe(
             catalog_suspension_reason(&action)
         },
         now,
-    )
+    )?;
+    Ok(Observed {
+        added: !was_offered,
+        changed: was_offered && (replaced || !same_as_last_seen),
+        replaced,
+    })
 }
 
 fn risk_for_choice(label: &str) -> &'static str {
@@ -362,7 +472,7 @@ impl PlexusStore {
         let accepted = self.inner.with_overview_write(|conn| {
             // A response from the previous address cannot finish the new listing.
             if server_url(conn, principal, connection)?.as_deref() != Ok(address) {
-                return Ok(false);
+                return Ok(None);
             }
             let mut query = conn.prepare(
                 "SELECT name, status FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
@@ -373,20 +483,40 @@ impl PlexusStore {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let first = existing.is_empty();
+            let listed_before: bool = conn.query_row(
+                "SELECT tool_listing='listed' OR EXISTS(SELECT 1 FROM catalog_actions a
+                    WHERE a.principal=?1 AND a.connection_id=?2 AND a.tool_annotations_hash IS NOT NULL)
+                 FROM connections WHERE principal=?1 AND connection_id=?2",
+                (principal, connection),
+                |row| row.get(0),
+            )?;
             if observations.is_empty() && existing.iter().any(|(_, status)| status != "disabled") {
-                return Ok(false);
+                return Ok(None);
             }
             let now = now_ms();
+            let follows_service = follows_service_changes(conn, principal, connection);
+            let mut names = ToolNames::default();
+            let mut replaced = Vec::new();
             for observation in observations {
-                observe(conn, observation, first, now)?;
+                let name = observation.action.name.as_str();
+                let observed = observe(conn, observation, first, follows_service, now)?;
+                if observed.added {
+                    names.added.insert(name);
+                } else if observed.changed {
+                    names.changed.insert(name);
+                }
+                if observed.replaced {
+                    replaced.push(name);
+                }
             }
             let present = observations
                 .iter()
                 .map(|o| o.action.name.as_str())
                 .collect::<std::collections::HashSet<_>>();
-            for (name, status) in existing {
+            for (name, status) in &existing {
                 if status != "disabled" && !present.contains(name.as_str()) {
-                    disable_catalog_action_on_conn(conn, principal, connection, &name, now)?;
+                    disable_catalog_action_on_conn(conn, principal, connection, name, now)?;
+                    names.removed.insert(name);
                 }
             }
             conn.execute(
@@ -411,12 +541,30 @@ impl PlexusStore {
                     conn, principal, connection, now,
                 )?;
             }
-            Ok(true)
+            let change = if listed_before {
+                record_tool_list_change(conn, principal, connection, &names, now)?
+            } else {
+                None
+            };
+            // Withdraw standing permissions last: each one is journaled
+            // outside the database, so nothing after it should be able to
+            // fail and leave the journal ahead of the store.
+            for name in replaced {
+                crate::storage::requests_store::withdraw_requests_for_changed_tool(
+                    conn, principal, connection, name,
+                )?;
+                self.withdraw_allows_for_changed_tool(conn, principal, connection, name)?;
+            }
+            Ok(Some(change))
         })?;
-        if !accepted {
+        let Some(change) = accepted else {
             return Err(StoreError::Backend(
                 "server tool observation refused: address changed or observation was empty".into(),
             ));
+        };
+        if let Some(change) = change {
+            crate::diag!(info catalog: "{connection} changed its tools: {} added, {} changed, {} removed",
+                change.added, change.changed, change.removed);
         }
         Ok(())
     }

@@ -168,6 +168,43 @@ fn revoked_plugin_reply() -> Value {
     reply
 }
 
+/// Name the service and the day in a refusal of a tool that the service itself
+/// removed. Other reasons for the same refusal, and removals the store no
+/// longer remembers, keep their message; no other member changes.
+fn explain_removed_tool(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    mut refusal: Value,
+) -> Value {
+    use plexus_core::storage::catalog_plugins::OWNER;
+
+    let store = state.store();
+    let removal = store.tool_removal(
+        OWNER,
+        &tool.connection,
+        &tool.action,
+        plexus_core::storage::now_ms(),
+        "localtime",
+    );
+    let Ok(Some(removal)) = removal else {
+        return refusal;
+    };
+    let title = store.catalog_plugin_installs().ok().and_then(|installs| {
+        let install = installs
+            .into_iter()
+            .find(|install| install.connection_id == tool.connection)?;
+        plexus_core::text::bounded_label(&install.capability_title?, 200)
+    });
+    let Some(title) = title else {
+        return refusal;
+    };
+    refusal["error"]["message"] = json!(format!(
+        "{title} removed this tool on {}. Read the plugin's current tool list.",
+        removal.day
+    ));
+    refusal
+}
+
 fn facade_tool_reply_inner(
     frame: &Frame,
     object: &serde_json::Map<String, Value>,
@@ -1226,7 +1263,18 @@ fn facade_tool_reply_inner(
                     Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
                         plugin_mode_refusal()
                     }
-                    Err(denial) => denial_response(&denial),
+                    Err(denial) => {
+                        let removed = matches!(
+                            denial,
+                            plexus_core::Denial::Catalog(plexus_core::CatalogDenial::Disabled)
+                        );
+                        match plugin_tool.filter(|_| removed) {
+                            Some(tool) => {
+                                explain_removed_tool(state, tool, denial_response(&denial))
+                            }
+                            None => denial_response(&denial),
+                        }
+                    }
                 }
             })
         }

@@ -197,7 +197,7 @@ pub(crate) use catalog_store::{
 pub(crate) use catalog_store::{ServerObservation, CHANGED_TOOL_HOLD};
 pub use catalog_store::{
     ServerToolAnswerShape, ServerToolRow, ServerToolsListing, ToolChoice, ToolChoiceLabel,
-    ToolRefusal, ToolRevision,
+    ToolListChange, ToolRefusal, ToolRemoval, ToolRevision,
 };
 
 #[path = "store/github_outside_watches.rs"]

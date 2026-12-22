@@ -1827,7 +1827,7 @@ mod tests {
     }
 
     #[test]
-    fn server_tools_require_a_new_approval_when_the_plugin_url_changes() {
+    fn a_plugins_tools_are_held_after_its_url_changes_until_the_new_address_lists_them() {
         use crate::storage::catalog_plugins::ReviewedPlugin;
         use crate::storage::{
             ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision,
@@ -1948,10 +1948,6 @@ mod tests {
         assert_eq!(held[0].status, "held");
         assert_eq!(held[1].status, "off");
 
-        reconcile(&v3);
-        let rediscovered = inventory();
-        assert_eq!(rediscovered[0].status, "held");
-        assert_eq!(rediscovered[0].revision, held[0].revision);
         set(ToolChoice {
             name: "read_tool",
             off: Some(true),
@@ -1983,12 +1979,12 @@ mod tests {
         })
         .unwrap();
         assert_eq!(inventory()[0].status, "held");
-        assert_eq!(approve(&held[0]), Ok(()));
-        assert_eq!(approve(&held[1]), Ok(()));
         assert!(apply(&v3).is_empty());
+        // The new address answers with its own list, which needs no approval.
         reconcile(&v3);
         let current = inventory();
         assert_eq!(current[0].status, "active");
+        assert_eq!(current[0].held_reason, None);
         assert_eq!(current[0].revision, held[0].revision);
         assert_eq!(current[1].status, "off");
         assert_eq!(current[1].label, "destructive");

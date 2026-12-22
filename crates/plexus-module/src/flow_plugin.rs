@@ -23,11 +23,11 @@ fn refusal(code: &str, message: &str) -> Value {
     json!({"error": {"code": code, "message": message, "transmission": "not_sent"}})
 }
 
-fn unavailable() -> Value {
+fn unavailable(state: &ModuleState, tool: &tool_provider::PluginTool) -> Value {
     let mut reply = denial_response(&plexus_core::Denial::PluginToolUnavailable);
     reply["error"]["message"] = json!("this plugin tool is held for review or switched off");
     reply["error"]["transmission"] = json!("not_sent");
-    reply
+    explain_removed_tool(state, tool, reply)
 }
 
 fn not_read_only() -> Value {
@@ -50,7 +50,7 @@ pub(super) fn admit(
         ));
     }
     if !tool.active() {
-        return Err(unavailable());
+        return Err(unavailable(state, tool));
     }
     if !tool.reads() {
         return Err(not_read_only());
@@ -64,7 +64,7 @@ pub(super) fn admit(
     ) {
         Ok(Some(action)) => {
             if action.status != "active" {
-                return Err(unavailable());
+                return Err(unavailable(state, tool));
             }
             // A server-listed tool's label already holds the person's choice
             // over the server's hint; a reviewed tool has its reviewed risk.

@@ -341,6 +341,45 @@ pub(super) fn insert_grant_on_conn(
     Ok(())
 }
 
+/// Remove an `allow` policy that names exactly this tool, after the service
+/// behind the plugin changed the tool. The catalog default then governs it
+/// again. Each removal writes one audit row, with plexus itself as the actor.
+pub(super) fn remove_allow_policies_for_changed_tool(
+    conn: &Connection,
+    principal: &str,
+    connection_id: &str,
+    action: &str,
+) -> rusqlite::Result<()> {
+    let removed: Vec<(String, Option<String>)> = conn
+        .prepare(
+            "DELETE FROM policies WHERE principal=?1 AND connection_id=?2
+                AND action_selector=?3 AND effect='allow'
+             RETURNING policy_id,
+                (SELECT app_key FROM connections WHERE principal=?1 AND connection_id=?2)",
+        )?
+        .query_map((principal, connection_id, action), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (policy_id, app_key) in removed {
+        let mut audit = AuditRecord::ceremony(
+            principal,
+            app_key.as_deref(),
+            Some(connection_id),
+            "remove_policy",
+            "write",
+            None,
+        );
+        audit.actor = "plexus".into();
+        audit.risk = None;
+        audit.reason_code = super::target_rules::TOOL_CHANGED_REASON.into();
+        audit.gate = Some("catalog_discovery".into());
+        audit.args_redaction_summary = Some(format!("policy {policy_id} removed; effect=allow"));
+        append_audit_on_conn(conn, &audit, None, None, None, None)?;
+    }
+    Ok(())
+}
+
 /// Insert a policy in the caller's transaction alongside related grant writes.
 pub(crate) fn insert_policy_on_conn(
     conn: &rusqlite::Connection,
